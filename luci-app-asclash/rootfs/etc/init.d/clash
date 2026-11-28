@@ -13,6 +13,7 @@ PROXY_PROVIDERS_TMPFS="/tmp/clash/proxy_providers"
 PROXY_PROVIDERS_LINK="${CLASH_DIR}/proxy_providers"
 DNS_BACKUP_FILE="/opt/clash/.dns_backup"
 CONFIG_UPGRADE_BACKUP="${CLASH_DIR}/.config.yaml.upgrade.bak"
+PACKAGE_UPGRADE_STATE_FILE="/tmp/asclash-package-upgrade-state"
 SETTINGS_FILE="${CLASH_DIR}/settings"
 USE_TMPFS_RULES="true"
 
@@ -24,6 +25,69 @@ fi
 # Function to log messages
 msg() {
 	logger -p daemon.info -st "clash[$$]" "$*"
+}
+
+first_install_marker_path() {
+	printf '%s%s/.first-install-pending\n' "${IPKG_INSTROOT:-}" "$CLASH_DIR"
+}
+
+first_install_pending() {
+	local marker config expected actual
+	marker=$(first_install_marker_path)
+	config="${IPKG_INSTROOT:-}${CLASH_DIR}/config.yaml"
+	[ -f "$marker" ] || return 1
+	expected=$(cat "$marker" 2>/dev/null)
+	[ "$expected" = "PENDING" ] && return 0
+	actual=$(md5sum "$config" 2>/dev/null | cut -d' ' -f1)
+	[ -n "$expected" ] && [ "$expected" = "$actual" ]
+}
+
+enable_autostart_links() {
+	local root="${IPKG_INSTROOT:-}" name="${initscript##*/}"
+	[ -n "${START:-}" ] && \
+		ln -sf "../init.d/$name" "$root/etc/rc.d/S${START}${name##S[0-9][0-9]}" || return 1
+	[ -n "${STOP:-}" ] && \
+		ln -sf "../init.d/$name" "$root/etc/rc.d/K${STOP}${name##K[0-9][0-9]}" || return 1
+}
+
+enable() {
+	local marker
+	marker=$(first_install_marker_path)
+	if first_install_pending; then
+		msg "First-install example config is unchanged; leaving autostart disabled"
+		return 0
+	fi
+	enable_autostart_links || return 1
+	if [ -f "$marker" ]; then
+		rm -f "$marker" || return 1
+	fi
+	return 0
+}
+
+package_upgrade_start_should_be_skipped() {
+	local state
+	if first_install_pending; then
+		[ "${PKG_UPGRADE:-}" = "1" ] && rm -f "$PACKAGE_UPGRADE_STATE_FILE"
+		return 0
+	fi
+	if [ -f "$PACKAGE_UPGRADE_STATE_FILE" ]; then
+		state=$(cat "$PACKAGE_UPGRADE_STATE_FILE" 2>/dev/null)
+		rm -f "$PACKAGE_UPGRADE_STATE_FILE"
+		[ "${PKG_UPGRADE:-}" = "1" ] && [ "$state" = "stopped" ] && return 0
+	fi
+	return 1
+}
+
+record_package_upgrade_state() {
+	local temp_file state
+	[ "${PKG_UPGRADE:-}" = "1" ] || return 0
+	state=stopped
+	pidof clash >/dev/null 2>&1 && state=running
+	temp_file="${PACKAGE_UPGRADE_STATE_FILE}.tmp.$$"
+	if ! (umask 077; printf '%s\n' "$state" > "$temp_file") || ! mv -f "$temp_file" "$PACKAGE_UPGRADE_STATE_FILE"; then
+		rm -f "$temp_file"
+		return 1
+	fi
 }
 
 # Function to check the existence of files/directories
@@ -459,6 +523,10 @@ restart_dnsmasq() {
 
 start_service() {
 	msg "Starting Clash service..."
+	if package_upgrade_start_should_be_skipped; then
+		msg "Service was stopped before package upgrade or first install; preserving the stopped state"
+		return 0
+	fi
 
 	restore_upgrade_config_backup || return 1
 
@@ -511,11 +579,22 @@ start_service() {
 	procd_set_param file "$CLASH_DIR/config.yaml"
 	procd_close_instance
 
+	local first_install_marker
+	first_install_marker=$(first_install_marker_path)
+	if [ -f "$first_install_marker" ]; then
+		if enable_autostart_links; then
+			rm -f "$first_install_marker" || msg "WARNING: Could not remove first-install marker"
+		else
+			msg "WARNING: Could not enable autostart after the first configured start; marker retained for retry"
+		fi
+	fi
+
 	msg "Clash service started successfully"
 }
 
 stop_service() {
 	msg "Stopping Clash service..."
+	record_package_upgrade_state || msg "WARNING: Could not save running state before package upgrade"
 
 	# Remove firewall rules
 	remove_firewall_rules
