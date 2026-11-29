@@ -1436,7 +1436,7 @@ generate_grouped_port_sources_impl() {
     base_dir="$(get_providers_base_dir)"
     local digest_input grouped_digest saved_digest scan_started
     scan_started=$(profile_now_ms)
-    digest_input=$(printf 'generator=5\n%s\n%s\n%s\nlimits=%s|%s\n' \
+    digest_input=$(printf 'generator=6\n%s\n%s\n%s\nlimits=%s|%s\n' \
         "$CONFIG_FILE" "$rules" "$classical_candidates" \
         "$GROUPED_FAKEIP_MAX_GROUPS" "$GROUPED_FAKEIP_MAX_CIDRS")
     # Grouped sources subtract the unconditional AUTO block. Its contents are
@@ -1553,7 +1553,7 @@ EOF
             NF >= 3 && !covered[$1] { print }
         ' "$nested_source" > "$nested_filtered"
         [ -s "$nested_filtered" ] || { rm -f "$nested_source" "$nested_filtered" "$nested_counts"; continue; }
-        sort -u "$nested_filtered" -o "$nested_filtered"
+        sort -u "$nested_filtered" > "${nested_filtered}.sorted.$$" && mv -f "${nested_filtered}.sorted.$$" "$nested_filtered" || { rm -f "${nested_filtered}.sorted.$$"; return 1; }
 
         while IFS='|' read -r nested_cidr nested_network nested_ports; do
             [ -n "$nested_cidr" ] || continue
@@ -1686,7 +1686,7 @@ EOF
         while IFS='|' read -r key network ports action; do
             group_file="/tmp/clash/fakeip_port_group_${key}.cidr"
             if [ -s "$group_file" ]; then
-                sort -u "$group_file" -o "$group_file"
+                sort -u "$group_file" > "${group_file}.sorted.$$" && mv -f "${group_file}.sorted.$$" "$group_file" || { rm -f "${group_file}.sorted.$$"; return 1; }
             else
                 rm -f "$group_file"
             fi
@@ -1695,7 +1695,7 @@ EOF
     # Share one native CIDR set between rules whose final CIDR contents match.
     # Keep each network/port condition as a separate metadata rule, but replace
     # the condition-derived set key with a content-derived key.
-    sort -u "$source_map" -o "$source_map"
+    sort -u "$source_map" > "${source_map}.sorted.$$" && mv -f "${source_map}.sorted.$$" "$source_map" || { rm -f "${source_map}.sorted.$$"; return 1; }
     local normalized_metadata="${metadata}.normalized"
     : > "$normalized_metadata"
     : > "$ui_rows"
@@ -1705,7 +1705,7 @@ EOF
             rm -f "$group_file"
             continue
         fi
-        sort -u "$group_file" -o "$group_file"
+        sort -u "$group_file" > "${group_file}.sorted.$$" && mv -f "${group_file}.sorted.$$" "$group_file" || { rm -f "${group_file}.sorted.$$"; return 1; }
         local set_digest set_key set_file provider_labels set_count
         set_digest=$(md5sum "$group_file" 2>/dev/null | awk '{print $1}')
         [ -n "$set_digest" ] || return 1
@@ -1724,11 +1724,11 @@ EOF
         printf '%s|%s|%s|%s|%s\n' "$set_key" "$provider_labels" "$network" "$ports" "$set_count" >> "$ui_rows"
     done < "$metadata"
     mv -f "$normalized_metadata" "$metadata" || return 1
-    sort -u "$metadata" -o "$metadata"
+    sort -u "$metadata" > "${metadata}.sorted.$$" && mv -f "${metadata}.sorted.$$" "$metadata" || { rm -f "${metadata}.sorted.$$"; return 1; }
 
     # Count each provider's own unique CIDRs for the status table. The active
     # firewall sets remain merged by condition/content for efficient matching.
-    sort -u "$provider_ui_map" -o "$provider_ui_map"
+    sort -u "$provider_ui_map" > "${provider_ui_map}.sorted.$$" && mv -f "${provider_ui_map}.sorted.$$" "$provider_ui_map" || { rm -f "${provider_ui_map}.sorted.$$"; return 1; }
     while IFS='|' read -r provider provider_ui_key source_kind; do
         [ -n "$provider" ] || continue
         local provider_ui_source="/tmp/clash/fakeip_provider_ui_${provider_ui_key}_${source_kind}.cidr"
@@ -1740,7 +1740,7 @@ EOF
         [ -n "$provider" ] || continue
         provider_ui_file="/tmp/clash/fakeip_provider_ui_${provider_ui_key}.cidr"
         [ -s "$provider_ui_file" ] || continue
-        sort -u "$provider_ui_file" -o "$provider_ui_file"
+        sort -u "$provider_ui_file" > "${provider_ui_file}.sorted.$$" && mv -f "${provider_ui_file}.sorted.$$" "$provider_ui_file" || { rm -f "${provider_ui_file}.sorted.$$"; return 1; }
         printf '%s|%s\n' "$provider" "$(wc -l < "$provider_ui_file" | xargs)" >> "$provider_ui_counts"
         rm -f "$provider_ui_file"
     done
@@ -1863,7 +1863,9 @@ apply_grouped_port_nft_rules_impl() {
         awk -v s="$set_name" '
             BEGIN { n=0; line="" }
             NF {
-                if (n++) line = line (line ? ", " : "") $0
+                # Append before incrementing so the first CIDR is retained.
+                line = line (line ? ", " : "") $0
+                n++
                 if (n >= 500) {
                     print "add element inet clash " s " { " line " }"
                     n=0; line=""
@@ -2404,7 +2406,7 @@ intersect_ipv4_cidr_files() {
             return (((octets[1] * 256 + octets[2]) * 256 + octets[3]) * 256 + octets[4])
         }
         {
-            split($0, parts, /[/]/)
+            split($0, parts, "/")
             prefix = (length(parts) > 1 ? parts[2] + 0 : 32)
             size = 2 ^ (32 - prefix)
             first = int(ip_number(parts[1]) / size) * size
@@ -2423,7 +2425,7 @@ intersect_ipv4_cidr_files() {
             return (((octets[1] * 256 + octets[2]) * 256 + octets[3]) * 256 + octets[4])
         }
         {
-            split($0, parts, /[/]/)
+            split($0, parts, "/")
             prefix = (length(parts) > 1 ? parts[2] + 0 : 32)
             size = 2 ^ (32 - prefix)
             first = int(ip_number(parts[1]) / size) * size
@@ -2449,6 +2451,7 @@ intersect_ipv4_cidr_files() {
             left_first = $1 + 0
             left_last = $2 + 0
             while (cursor <= right_count && right_last[cursor] < left_first) cursor++
+            scan_start = cursor
             i = cursor
             while (i <= right_count && right_first[i] <= left_last) {
                 first = (left_first > right_first[i] ? left_first : right_first[i])
@@ -2457,6 +2460,7 @@ intersect_ipv4_cidr_files() {
                 i++
             }
             cursor = i
+            if (i > scan_start && right_last[i - 1] > left_last) cursor = i - 1
         }
     ' "$left_ranges" > "$overlap_ranges" || { rm -f "$left_ranges" "$right_ranges" "$overlap_ranges"; return 1; }
 
