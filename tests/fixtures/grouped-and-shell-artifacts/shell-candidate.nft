@@ -1,0 +1,6 @@
+add set inet clash fp_e0c1c11a2d34 { type ipv4_addr; flags interval; auto-merge; }
+add element inet clash fp_e0c1c11a2d34 { 10.0.0.0/24, 10.0.1.0/24 }
+add rule inet clash CLASH_MARK ip daddr @fp_e0c1c11a2d34 tcp dport 443 counter meta mark set 0x80
+add rule inet clash CLASH_MARK ip daddr @fp_e0c1c11a2d34 udp dport 50000-50100 counter meta mark set 0x81
+add rule inet clash CLASH_MARK ip daddr @fp_e0c1c11a2d34 tcp dport { 80,443 } counter reject
+add rule inet clash CLASH_MARK ip daddr @fp_e0c1c11a2d34 udp dport { 80,443 } counter reject

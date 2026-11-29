@@ -1,0 +1,55 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
+verify="$root/luci-app-asclash/experimental/grouped-and-verify-provider-cache.sh"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/parsed"
+printf '%s\n' 'payload:' '  - IP-CIDR,192.0.2.0/24' '  - IP-CIDR,10.0.0.0/8' '  - IP-CIDR,invalid' '  - IP-CIDR,192.0.2.0/24' > "$tmp/provider.yaml"
+cp "$tmp/provider.yaml" "$tmp/original.yaml"
+printf '%s\n' '192.0.2.0/24' '10.0.0.0/8' 'invalid' '192.0.2.0/24' > "$tmp/raw"
+printf '%s\n' '10.0.0.0/8' '192.0.2.0/24' > "$tmp/normalized"
+digest=$(sha256sum "$tmp/provider.yaml"); digest=${digest%% *}
+key=$(printf '%s\n' "$digest|classical|ipv4|text|v1" | sha256sum); key=${key%% *}
+cp "$tmp/raw" "$tmp/parsed/$key.parsed"
+sh "$verify" "$rules" "$tmp/provider.yaml" classical "$tmp/normalized" "$tmp/parsed" >/dev/null
+mv "$tmp/parsed/$key.parsed" "$tmp/saved.parsed"
+if sh "$verify" "$rules" "$tmp/provider.yaml" classical "$tmp/normalized" "$tmp/parsed" >/dev/null 2>&1; then exit 1; fi
+ln -s "$tmp/saved.parsed" "$tmp/parsed/$key.parsed"
+if sh "$verify" "$rules" "$tmp/provider.yaml" classical "$tmp/normalized" "$tmp/parsed" >/dev/null 2>&1; then exit 1; fi
+rm "$tmp/parsed/$key.parsed"
+mv "$tmp/saved.parsed" "$tmp/parsed/$key.parsed"
+mkdir "$tmp/bin"
+cat > "$tmp/bin/sha256sum" <<'EOF'
+#!/bin/sh
+case "${1:-}" in
+    *.parsed) if [ ! -e "$ASCLASH_TEST_MARKER" ]; then : > "$ASCLASH_TEST_MARKER"; printf 'during-check\n' >> "$ASCLASH_TEST_SOURCE"; fi ;;
+esac
+exec /usr/bin/sha256sum "$@"
+EOF
+chmod +x "$tmp/bin/sha256sum"
+if PATH="$tmp/bin:$PATH" ASCLASH_TEST_SOURCE="$tmp/provider.yaml" ASCLASH_TEST_MARKER="$tmp/marker" sh "$verify" "$rules" "$tmp/provider.yaml" classical "$tmp/normalized" "$tmp/parsed" >/dev/null 2>&1; then exit 1; fi
+cp "$tmp/original.yaml" "$tmp/provider.yaml"
+printf '%s\n' '198.51.100.0/24' > "$tmp/normalized"
+printf '%s\n' '198.51.100.0/24' > "$tmp/parsed/$key.parsed"
+if sh "$verify" "$rules" "$tmp/provider.yaml" classical "$tmp/normalized" "$tmp/parsed" >/dev/null 2>&1; then echo 'Matching corrupted caches must not be trusted' >&2; exit 1; fi
+cp "$tmp/raw" "$tmp/parsed/$key.parsed"
+printf '%s\n' '10.0.0.0/8' '192.0.2.0/24' > "$tmp/normalized"
+printf '%s\n' '198.51.100.0/24' >> "$tmp/normalized"
+if sh "$verify" "$rules" "$tmp/provider.yaml" classical "$tmp/normalized" "$tmp/parsed" >/dev/null 2>&1; then exit 1; fi
+printf '%s\n' '10.0.0.0/8' '192.0.2.0/24' > "$tmp/normalized"
+printf '%s\n' 'changed source' >> "$tmp/provider.yaml"
+if sh "$verify" "$rules" "$tmp/provider.yaml" classical "$tmp/normalized" "$tmp/parsed" >/dev/null 2>&1; then exit 1; fi
+mkdir "$tmp/mrs-conversions"
+printf 'test-mrs-bytes\n' > "$tmp/provider.mrs"
+mrs_hash=$(sha256sum "$tmp/provider.mrs"); mrs_hash=${mrs_hash%% *}
+mrs_key=$(printf '%s\n' "$mrs_hash|ipcidr|ipv4|mrs|v1" | sha256sum); mrs_key=${mrs_key%% *}
+printf '%s\n' '203.0.113.0/24' > "$tmp/parsed/$mrs_key.parsed"
+printf '%s\n' '203.0.113.0/24' > "$tmp/mrs-normalized"
+if ASCLASH_MRS_CACHE_DIR="$tmp/mrs-conversions" sh "$verify" "$rules" "$tmp/provider.mrs" ipcidr "$tmp/mrs-normalized" "$tmp/parsed" >/dev/null 2>&1; then exit 1; fi
+printf '%s\n' '203.0.113.0/24' > "$tmp/mrs-conversions/v1_ipcidr_${mrs_hash}.txt"
+ASCLASH_MRS_CACHE_DIR="$tmp/mrs-conversions" sh "$verify" "$rules" "$tmp/provider.mrs" ipcidr "$tmp/mrs-normalized" "$tmp/parsed" >/dev/null
+printf '%s\n' '198.51.100.0/24' >> "$tmp/mrs-conversions/v1_ipcidr_${mrs_hash}.txt"
+if ASCLASH_MRS_CACHE_DIR="$tmp/mrs-conversions" sh "$verify" "$rules" "$tmp/provider.mrs" ipcidr "$tmp/mrs-normalized" "$tmp/parsed" >/dev/null 2>&1; then exit 1; fi
+echo 'Grouped provider cache verification tests passed.'
