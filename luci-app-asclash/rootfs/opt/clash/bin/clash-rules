@@ -1972,6 +1972,40 @@ capture_grouped_renderer_snapshot() (
     msg "Grouped renderer snapshot: $published"
 )
 
+submit_grouped_batch() {
+    if [ "${ASCLASH_GROUPED_UCODE_RENDERER:-false}" != true ] ||
+       [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" != true ]; then
+        nft -f "$1"
+        return $?
+    fi
+
+    (
+        local shell_batch="$1" udp_mark="$2" stage ucode_path
+        local renderer_dir=/opt/clash/lib/grouped-ucode
+        if ucode_path=$(command -v ucode) && command -v timeout >/dev/null 2>&1 &&
+           [ -r "$renderer_dir/grouped-and-export.sh" ] && [ -r "$renderer_dir/grouped-and.uc" ] &&
+           stage=$(umask 077; mktemp -d /tmp/clash/.grouped-render.XXXXXX); then
+            trap 'rm -rf "$stage"' 0
+            trap 'exit 1' HUP INT TERM
+            if (
+                ulimit -v 65536 && ulimit -f 32768 &&
+                TMPDIR="$stage" timeout -s KILL 5 sh "$renderer_dir/grouped-and-export.sh" \
+                    /tmp/clash/fakeip_port_groups /tmp/clash "$MARK_TPROXY" "$udp_mark" > "$stage/input.json" &&
+                timeout -s KILL 5 "$ucode_path" -S -F "ASCLASH_INPUT=$stage/input.json" \
+                    -D ASCLASH_OUTPUT=shadow-batch "$renderer_dir/grouped-and.uc" > "$stage/batch"
+            ) 2>/dev/null && cmp -s "$shell_batch" "$stage/batch"; then
+                msg "Grouped Ucode renderer matched; submitting its batch"
+                nft -f "$stage/batch"
+                exit $?
+            fi
+            warn "Grouped Ucode renderer failed or differed; submitting the shell batch"
+        else
+            warn "Grouped Ucode renderer unavailable; submitting the shell batch"
+        fi
+        nft -f "$shell_batch"
+    )
+}
+
 apply_grouped_port_nft_rules_impl() {
     [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = "true" ] || return 0
     if [ ! -s /tmp/clash/fakeip_port_groups ]; then
@@ -2115,7 +2149,7 @@ apply_grouped_port_nft_rules_impl() {
     fi
     batch_to_apply="$batch"
     [ "$cache_hit" = "true" ] || batch_to_apply="$batch_tmp"
-    if nft -f "$batch_to_apply"; then
+    if submit_grouped_batch "$batch_to_apply" "$udp_mark"; then
         if [ "$cache_hit" != "true" ]; then
             mv -f "$batch_tmp" "$batch" || return 1
             printf '%s\n' "$batch_digest" > "${batch_digest_file}.tmp.$$" && mv -f "${batch_digest_file}.tmp.$$" "$batch_digest_file"

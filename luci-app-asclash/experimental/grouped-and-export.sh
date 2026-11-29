@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # Convert already-normalized grouped shell artifacts into the Ucode renderer
-# JSON contract. This is an offline/manual tool and is not called by runtime.
+# JSON contract. It can also be called by the opt-in runtime renderer.
 
 set -u
 

@@ -221,6 +221,16 @@ Run `grouped-and-shadow-artifacts.sh` against this directory separately and
 remove the snapshot after comparison. Capture failures are logged and leave
 the grouped apply result intact. Use this flag for individual diagnostic runs.
 
+For an individual `clash-rules` invocation, `ASCLASH_GROUPED_UCODE_RENDERER=true`
+enables guarded candidate selection under the existing service operation lock.
+The shell produces the reference batch. An optional system `ucode` renders a
+second batch from the same grouped artifacts. Each child stage has a 5-second
+deadline and resource limits. If the candidate matches the reference byte for
+byte, the normal nft submission uses it. Missing tools, export/render errors
+and differences use the shell batch. The shell still owns cache publication
+and rollback. An nft failure is returned to the existing rollback path after
+one submission.
+
 `ASCLASH_CAPTURE_GROUPED_SOURCES=true` on the same invocation additionally
 forces grouped generation and batch rendering under the service operation lock.
 After a successful firewall and policy-routing setup, the snapshot can contain
