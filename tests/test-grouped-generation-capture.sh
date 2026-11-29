@@ -15,27 +15,55 @@ printf '%s\n' 'top|ipcidr|file|top.txt' 'voice|classical|file|voice.yaml' > "$tm
 launch() {
     run="$tmp/$1"
     mkdir "$run"
-    TEST_PROXY_RULE_SET_NAMES=voice TEST_CAPTURE_GATE="$run/go" TEST_CAPTURE_GENERATION=1 sh "$harness" "$rules_script" \
+    before_gate="$run/go"
+    after_gate=''
+    if [ "${2:-before}" = after ]; then
+        before_gate=''
+        after_gate="$run/go"
+    fi
+    TEST_PROXY_RULE_SET_NAMES=voice TEST_CAPTURE_GATE="$before_gate" TEST_CAPTURE_PUBLISHED_GATE="$after_gate" \
+        TEST_CAPTURE_GENERATION=1 sh "$harness" "$rules_script" \
         "$tmp/providers" "$tmp/rules" "$tmp/manifest" "$run" > "$run/log" 2>&1 &
     pid=$!
     tries=0
-    while [ ! -f "$run/capture-ready" ]; do
+    while [ ! -f "$run/go.ready" ]; do
         if ! kill -0 "$pid" 2>/dev/null || [ "$tries" -ge 10 ]; then cat "$run/log" >&2; exit 1; fi
         tries=$((tries + 1))
         sleep 1
     done
-    [ -d "$run/operation.lock" ]
-    [ ! -e "$run/capture" ]
+}
+
+capture() {
+    TEST_PROXY_RULE_SET_NAMES=voice TEST_CAPTURE_NAME="$1" TEST_CAPTURE_GENERATION=1 sh "$harness" "$rules_script" \
+        "$tmp/providers" "$tmp/rules" "$tmp/manifest" "$run"
+}
+
+assert_busy() {
+    status=0
+    capture "$1" || status=$?
+    [ "$status" -eq 75 ]
+}
+
+assert_unlocked() (
+    exec 8>>"$run/operation.lock"
+    flock -n 8
+)
+
+stop_capture() {
+    kill "-$1" "$pid"
+    if wait "$pid"; then echo "Capture survived SIG$1" >&2; exit 1; fi
+    pid=''
 }
 
 launch concurrent
-status=0
-TEST_CAPTURE_GENERATION=1 sh "$harness" "$rules_script" "$tmp/providers" "$tmp/rules" "$tmp/manifest" "$run" || status=$?
-[ "$status" -eq 75 ]
+[ ! -e "$run/capture" ]
+cp "$run/capture.pending/provider-sources" "$run/staged-sources"
+assert_busy capture
+cmp "$run/staged-sources" "$run/capture.pending/provider-sources"
 : > "$run/go"
 wait "$pid" || { cat "$run/log" >&2; exit 1; }
 pid=''
-[ ! -e "$run/operation.lock" ]
+assert_unlocked
 cmp "$tmp/rules" "$run/capture/rules"
 grep -Fxq '10.0.0.0/24' "$run/capture/auto"
 top=$(awk -F'|' '$1 == "top" && $2 == "top" { print $3 }' "$run/capture/providers")
@@ -65,11 +93,43 @@ printf '%s\n' '198.51.100.0/24' >> "$tmp/providers/top.txt"
 if wait "$pid"; then echo 'Changed provider was published' >&2; exit 1; fi
 pid=''
 grep -q 'Provider changed while generating the snapshot' "$run/log"
-[ ! -e "$run/capture" ] && [ ! -e "$run/capture.pending" ] && [ ! -e "$run/operation.lock" ]
+[ ! -e "$run/capture" ]
+[ ! -e "$run/capture.pending" ]
+assert_unlocked
 
 launch interrupted
-kill -TERM "$pid"
-if wait "$pid"; then echo 'Interrupted capture unexpectedly succeeded' >&2; exit 1; fi
-pid=''
-[ ! -e "$run/capture" ] && [ ! -e "$run/capture.pending" ] && [ ! -e "$run/operation.lock" ]
+stop_capture TERM
+[ ! -e "$run/capture" ]
+[ ! -e "$run/capture.pending" ]
+assert_unlocked
+
+launch killed-before
+stop_capture KILL
+[ ! -e "$run/capture" ]
+[ -d "$run/capture.pending" ]
+: > "$run/capture.pending/abandoned"
+capture capture
+[ ! -e "$run/capture.pending" ]
+[ ! -e "$run/capture/abandoned" ]
+cmp "$run/capture/batch" "$run/runtime/fakeip_port_groups.nft"
+assert_unlocked
+
+launch killed-after after
+[ -s "$run/capture/batch" ]
+[ ! -e "$run/capture.pending" ]
+assert_busy capture-next
+[ ! -e "$run/capture-next" ]
+cp -R "$run/capture" "$run/original"
+stop_capture KILL
+diff -r "$run/original" "$run/capture"
+printf '%s\n' '192.0.2.0/25' > "$tmp/providers/top.txt"
+capture capture-next
+[ ! -e "$run/capture.pending" ]
+cmp "$run/capture-next/batch" "$run/runtime/fakeip_port_groups.nft"
+if cmp -s "$run/capture/batch" "$run/capture-next/batch"; then
+    echo 'New provider contents did not change the generated batch' >&2
+    exit 1
+fi
+diff -r "$run/original" "$run/capture"
+assert_unlocked
 echo 'Grouped generation capture tests passed.'

@@ -10,12 +10,20 @@ TEST_RUNTIME="$TEST_ROOT/runtime"
 FUNCTIONS="$TEST_ROOT/functions.sh"
 capture=${TEST_CAPTURE_GENERATION:-0}
 if [ "$capture" = 1 ]; then
-	# Mirror the update path's nonblocking mkdir lock in this private fixture.
+	# Hold the private fixture's kernel lock through publication. Keep the
+	# lock file in place so every invocation opens the same inode.
 	capture_lock="$TEST_ROOT/operation.lock"
-	mkdir "$capture_lock" 2>/dev/null || exit 75
+	exec 9>>"$capture_lock"
+	flock -n 9 || exit 75
+	capture_name=${TEST_CAPTURE_NAME:-capture}
+	case "$capture_name" in capture|capture-next) ;; *) exit 1 ;; esac
+	published="$TEST_ROOT/$capture_name"
 	capture_dir="$TEST_ROOT/capture.pending"
-	if [ -e "$TEST_ROOT/capture" ] || [ -e "$capture_dir" ]; then rmdir "$capture_lock"; exit 1; fi
-	trap 'if [ -d "$capture_dir" ]; then rm -rf "$capture_dir"; fi; rmdir "$capture_lock"' 0
+	[ ! -e "$published" ] || exit 1
+	# This path belongs to the fixture. Acquiring the lock proves no other
+	# capture cycle can still be using an abandoned staging directory.
+	rm -rf "$capture_dir"
+	trap 'if [ -d "$capture_dir" ]; then rm -rf "$capture_dir"; fi' 0
 	trap 'exit 1' HUP INT TERM
 fi
 
@@ -108,6 +116,8 @@ nft() {
 }
 
 if [ "$capture" = 1 ]; then
+	# Each capture test observes a complete regeneration, even on retry.
+	rm -f "$GROUPED_FAKEIP_DIGEST_FILE"
 	mkdir "$capture_dir"
 	: > "$capture_dir/provider-sources"
 	: > "$capture_dir/providers"
@@ -137,16 +147,18 @@ apply_grouped_port_nft_rules_impl
 [ -s "$TEST_RUNTIME/fakeip_port_groups.nft" ]
 [ ! -e "$TEST_ROOT/nft-apply-called" ]
 if [ "$capture" = 1 ]; then
-	# A gate in the fixture lets tests pause immediately before publication.
-	if [ -n "${TEST_CAPTURE_GATE:-}" ]; then
-		printf 'ready\n' > "$TEST_ROOT/capture-ready"
+	wait_for_test_gate() {
+		gate=$1
+		[ -n "$gate" ] || return 0
+		printf 'ready\n' > "$gate.ready"
 		tries=0
-		while [ ! -f "$TEST_CAPTURE_GATE" ]; do
+		while [ ! -f "$gate" ]; do
 			tries=$((tries + 1))
 			[ "$tries" -le 10 ] || exit 1
-			sleep 1
+			sleep 1 9>&-
 		done
-	fi
+	}
+	wait_for_test_gate "${TEST_CAPTURE_GATE:-}"
 	cp "$capture_dir/provider-sources" "$TEST_ROOT/provider-sources.before"
 	: > "$capture_dir/provider-sources"
 	while IFS='|' read -r checksum source; do
@@ -161,6 +173,7 @@ if [ "$capture" = 1 ]; then
 	cp "$TEST_RUNTIME/fakeip_port_groups" "$capture_dir/metadata"
 	cp "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE" "$capture_dir/batch-checksum"
 	for set_file in "$TEST_RUNTIME"/fakeip_port_group_set_*.cidr; do cp "$set_file" "$capture_dir/"; done
-	[ ! -e "$TEST_ROOT/capture" ]
-	mv "$capture_dir" "$TEST_ROOT/capture"
+	[ ! -e "$published" ]
+	mv "$capture_dir" "$published"
+	wait_for_test_gate "${TEST_CAPTURE_PUBLISHED_GATE:-}"
 fi

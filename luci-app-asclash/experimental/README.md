@@ -201,10 +201,14 @@ instruments a private copy of the production generator functions. It captures
 canonical shell rules, the AUTO list, provider operands at their point of use,
 and the classical payload bytes used by the nested parser. It publishes the
 capture directory after dry-run batch generation and a final check of provider
-source hashes. The test exercises a concurrent invocation, a provider change
-before publication, and interruption with TERM. With `UCODE_BIN` set, it also
-compares the batch after releasing the fixture lock. The fixture supplies its
-own decoded top-level rule and does not add a capture hook to installed ASClash.
+source hashes. The fixture uses `flock` on a persistent file in its private
+test directory. The test rejects concurrent invocations, catches a provider
+change before publication, and checks TERM cleanup. It kills the fixture with
+SIGKILL on both sides of the rename, then verifies that the next invocation
+reclaims an abandoned staging directory or preserves the published snapshot.
+With `UCODE_BIN` set, it also compares the batch after releasing the fixture
+lock. The fixture supplies its own decoded top-level rule. Installed ASClash
+continues to use its existing operation lock and has no capture hook.
 
 To verify an existing `ipcidr` MRS conversion independently, run
 `sh tests/test-grouped-mrs-conversion.sh /path/to/mihomo provider.mrs cached.txt`
