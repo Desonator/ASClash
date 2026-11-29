@@ -29,6 +29,9 @@ GROUPED_FAKEIP_BATCH_DIGEST_FILE="$TEST_DIR/runtime/batch-digest"
 GROUPED_FAKEIP_BATCH_CHECKSUM_FILE="$TEST_DIR/runtime/batch-checksum"
 GROUPED_FAKEIP_APPLIED_DIGEST_FILE="$TEST_DIR/runtime/applied-digest"
 ASCLASH_PROFILE_FILE=''
+MARK_TPROXY=0x80
+MARK_TUN_UDP=0x81
+PROXY_MODE=mixed
 profile_run() { shift; "$@"; }
 extract_grouped_port_rules() { printf '%s\n' 'IP-CIDR:10.0.0.0/24|tcp|443|VPN'; }
 extract_rule_providers() { printf '%s\n' 'alpha|ipcidr|file|./alpha.txt'; }
@@ -61,9 +64,6 @@ recomputed=$(sh "$digest_helper" "$RULES_SCRIPT" "$CONFIG_FILE" "$FAKEIP_WHITELI
 generate_grouped_port_sources_impl
 [ -s "$TEST_DIR/runtime/fakeip_port_groups" ]
 GROUPED_FAKEIP_PORT_RULES_DRY_RUN=true
-MARK_TPROXY=0x80
-MARK_TUN_UDP=0x81
-PROXY_MODE=mixed
 hash() { return 0; }
 nft() { [ "$1" = "-c" ] && return 0; return 99; }
 apply_grouped_port_nft_rules_impl

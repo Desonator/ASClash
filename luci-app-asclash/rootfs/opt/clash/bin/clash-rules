@@ -1380,6 +1380,8 @@ clear_grouped_port_artifacts() {
         /tmp/clash/fakeip_port_groups.nft \
         /tmp/clash/fakeip_port_groups.nft.tmp.* \
         /tmp/clash/fakeip_port_groups.digest \
+        "${GROUPED_FAKEIP_DIGEST_FILE}.complete" \
+        "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied" \
         /tmp/clash/fakeip_port_groups.stats \
         /tmp/clash/fakeip_port_groups.nft.digest \
         /tmp/clash/fakeip_port_groups.nft.md5 \
@@ -1445,7 +1447,6 @@ generate_grouped_port_sources_impl() {
     # The previous implementation generated diagnostic files even while the
     # feature was disabled, causing unnecessary CPU/RAM pressure on routers.
     [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = "true" ] || return 0
-    rm -f /tmp/clash/fakeip_port_rules_summary
     [ -f "$CONFIG_FILE" ] || return 1
     mkdir -p /tmp/clash
 
@@ -1460,9 +1461,10 @@ generate_grouped_port_sources_impl() {
         rules="$(grouped_source_capture_dir= extract_grouped_port_rules)" || return 1
     fi
     providers="$(profile_run config_parse extract_rule_providers)"
-    local rule_set_names classical_candidates
+    local rule_set_names classical_candidates required_top
     rule_set_names=$(extract_proxy_rule_set_names)
-    classical_candidates=$(printf '%s\n%s\n' "$rule_set_names" "$(printf '%s\n' "$rules" | awk -F'|' 'NF >= 4 { n=split($1,a,";"); for(i=1;i<=n;i++) if(a[i] ~ /^RULE-SET:/) {sub(/^RULE-SET:/,"",a[i]); print a[i]} }')" | grep -v '^$' | sort -u)
+    required_top=$(printf '%s\n' "$rules" | awk -F'|' 'NF >= 4 { n=split($1,a,";"); for(i=1;i<=n;i++) if(a[i] ~ /^RULE-SET:/) {sub(/^RULE-SET:/,"",a[i]); print a[i]} }')
+    classical_candidates=$(printf '%s\n%s\n' "$rule_set_names" "$required_top" | grep -v '^$' | sort -u)
     if [ -z "$rules$classical_candidates" ]; then
         clear_grouped_port_artifacts
         return 0
@@ -1483,6 +1485,16 @@ generate_grouped_port_sources_impl() {
         active && $0 !~ /^#/ && NF { print }
     ' "$FAKEIP_WHITELIST_FILE" 2>/dev/null | md5sum)
     digest_input="$digest_input\nauto=${auto_digest%% *}"
+    # A complete generation can be reused across a provider outage only for
+    # the same policy. Provider bytes are intentionally excluded from this key.
+    local missing_artifacts="" identity config_hash saved_identity
+    config_hash=$(md5sum "$CONFIG_FILE" 2>/dev/null) || config_hash=""
+    identity=""
+    if [ -n "$config_hash" ]; then
+        identity=$(printf '%s\n' "$digest_input" "$referenced_providers" "${config_hash%% *}" \
+            "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" | md5sum)
+        identity=${identity%% *}
+    fi
     while IFS='|' read -r _provider _behavior _type _path; do
         case "$_path" in
             ./*) _full="$base_dir/${_path#./}" ;;
@@ -1490,6 +1502,10 @@ generate_grouped_port_sources_impl() {
             *) _full="$base_dir/$_path" ;;
         esac
         [ -n "$_provider" ] || continue
+        if [ ! -s "$_full" ] &&
+           { [ "$_behavior" = classical ] || printf '%s\n' "$required_top" | grep -Fxq -- "$_provider"; }; then
+            missing_artifacts="${missing_artifacts:+$missing_artifacts, }$_provider"
+        fi
         digest_input="$digest_input\n$_provider|$_behavior|$_type|$_path"
         if [ -f "$_full" ]; then
             digest_input="$digest_input\n$_full:$(md5sum "$_full" 2>/dev/null | awk '{print $1}')"
@@ -1503,8 +1519,25 @@ EOF
     [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'timing|provider_scan|%s|0\n' "$(($(profile_now_ms) - scan_started))" >> "$ASCLASH_PROFILE_FILE"
     saved_digest=""
     [ -f "$GROUPED_FAKEIP_DIGEST_FILE" ] && saved_digest=$(cat "$GROUPED_FAKEIP_DIGEST_FILE" 2>/dev/null)
+    saved_identity=$(cat "${GROUPED_FAKEIP_DIGEST_FILE}.complete" 2>/dev/null) || saved_identity=""
+    if [ -n "$missing_artifacts" ] && [ -n "$identity" ] &&
+       [ "$identity|$saved_digest" = "$saved_identity" ] &&
+       [ -n "$saved_digest" ] &&
+       cmp -s "${GROUPED_FAKEIP_DIGEST_FILE}.complete" "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied" &&
+       [ -s /tmp/clash/fakeip_port_groups ] && [ -s /tmp/clash/fakeip_port_groups.nft ]; then
+        local cached_batch_digest actual_batch expected_batch
+        cached_batch_digest=$(printf '%s|%s|%s|%s' "$saved_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" | md5sum)
+        actual_batch=$(md5sum /tmp/clash/fakeip_port_groups.nft) || actual_batch=""
+        expected_batch=$(cat "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE" 2>/dev/null) || expected_batch=""
+        if [ -n "$expected_batch" ] && [ "${actual_batch%% *}" = "$expected_batch" ] &&
+           [ "${cached_batch_digest%% *}" = "$(cat "$GROUPED_FAKEIP_BATCH_DIGEST_FILE" 2>/dev/null)" ]; then
+            warn "Grouped providers unavailable ($missing_artifacts); reusing the previous complete batch"
+            return 0
+        fi
+    fi
     if [ -z "${grouped_source_capture_dir:-}" ] &&
        [ -n "$saved_digest" ] && [ "$grouped_digest" = "$saved_digest" ] \
+       && { [ -n "$missing_artifacts" ] || [ -z "$identity" ] || [ "$identity|$saved_digest" = "$saved_identity" ]; } \
        && [ -s /tmp/clash/fakeip_port_groups ] \
        && [ -s /tmp/clash/fakeip_port_groups.nft ] \
        && [ -s "$GROUPED_FAKEIP_STATS_FILE" ] \
@@ -1514,6 +1547,7 @@ EOF
         return 0
     fi
     [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'cache|grouped_list|miss\n' >> "$ASCLASH_PROFILE_FILE"
+    rm -f "${GROUPED_FAKEIP_DIGEST_FILE}.complete" || return 1
     : > "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
     auto_file="/tmp/clash/fakeip_auto_entries.$$"
     metadata="/tmp/clash/fakeip_port_groups"
@@ -1569,7 +1603,10 @@ EOF
             /*) full_path="$path" ;;
             *) full_path="$base_dir/$path" ;;
         esac
-        [ -f "$full_path" ] || continue
+        if [ ! -s "$full_path" ]; then
+            printf '%s|%s|missing\n' "$provider" "$full_path" >> "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
+            continue
+        fi
         provider_cache_key=$(printf '%s|%s|%s' "$provider" "$behavior" "$full_path" | md5sum 2>/dev/null | awk '{print $1}')
         nested_source="/tmp/clash/fakeip_nested_${provider_cache_key}.txt"
         nested_filtered="${nested_source}.filtered"
@@ -1848,7 +1885,11 @@ EOF
         return 1
     fi
     printf '%s|%s\n' "${generated_groups:-0}" "${generated_cidrs:-0}" > "$GROUPED_FAKEIP_STATS_FILE"
-    printf '%s\n' "$grouped_digest" > "$GROUPED_FAKEIP_DIGEST_FILE"
+    printf '%s\n' "$grouped_digest" > "$GROUPED_FAKEIP_DIGEST_FILE" || return 1
+    if [ -n "$identity" ] && [ ! -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ]; then
+        printf '%s|%s\n' "$identity" "$grouped_digest" > "${GROUPED_FAKEIP_DIGEST_FILE}.complete" ||
+            warn "Could not record the complete grouped generation"
+    fi
     if [ -n "${grouped_source_capture_dir:-}" ] &&
        [ ! -e "$grouped_source_capture_dir/failed" ] &&
        [ ! -e "$grouped_source_capture_dir/parser-rules.failed" ] &&
@@ -2042,6 +2083,16 @@ apply_grouped_port_nft_rules_impl() {
         printf '%s\n' "$source_digest" > "${GROUPED_FAKEIP_APPLIED_DIGEST_FILE}.tmp.$$" \
             && mv -f "${GROUPED_FAKEIP_APPLIED_DIGEST_FILE}.tmp.$$" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" \
             || { warn "Grouped nft rules were applied but their confirmation marker could not be saved"; return 1; }
+        # Keep evidence of successful batch submission across service stop.
+        # The active digest is cleared on stop and continues to track runtime.
+        local completed="${GROUPED_FAKEIP_DIGEST_FILE}.complete"
+        local verified="${completed}.applied"
+        if [ -s "$completed" ]; then
+            if ! { cp "$completed" "${verified}.tmp.$$" && mv -f "${verified}.tmp.$$" "$verified"; }; then
+                rm -f "${verified}.tmp.$$"
+                warn "Could not record the last complete grouped batch"
+            fi
+        fi
         if [ -n "${grouped_source_capture_dir:-}" ]; then
             printf '%s\n' "$source_digest" > "$grouped_source_capture_dir/applied-in-cycle" ||
                 warn "Could not record grouped application for the source snapshot"
