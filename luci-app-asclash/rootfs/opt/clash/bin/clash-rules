@@ -1413,6 +1413,25 @@ generate_grouped_port_sources() {
     profile_run grouped_list generate_grouped_port_sources_impl
 }
 
+record_grouped_source_operand() {
+    [ -n "${grouped_source_capture_dir:-}" ] || return 0
+    [ ! -e "$grouped_source_capture_dir/failed" ] || return 0
+    local kind="$1" name="$2" source="$3" key target bytes used
+    case "$name" in ''|*[!a-zA-Z0-9_.@-]*) return 1 ;; esac
+    key=$(printf '%s' "$name" | md5sum) || return 1
+    target="$kind-${key%% *}"
+    if [ -f "$grouped_source_capture_dir/$target" ]; then
+        cmp -s "$source" "$grouped_source_capture_dir/$target"
+        return $?
+    fi
+    bytes=$(wc -c < "$source") || return 1
+    used=$(du -sk "$grouped_source_capture_dir") || return 1
+    used=${used%%[[:space:]]*}
+    [ "$((used * 1024 + bytes))" -le 16777216 ] || return 1
+    cp "$source" "$grouped_source_capture_dir/$target" || return 1
+    printf '%s|%s|%s\n' "$kind" "$name" "$target" >> "$grouped_source_capture_dir/providers"
+}
+
 generate_grouped_port_sources_impl() {
     # Do not parse large provider files unless the grouped feature is enabled.
     # The previous implementation generated diagnostic files even while the
@@ -1468,7 +1487,8 @@ EOF
     [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'timing|provider_scan|%s|0\n' "$(($(profile_now_ms) - scan_started))" >> "$ASCLASH_PROFILE_FILE"
     saved_digest=""
     [ -f "$GROUPED_FAKEIP_DIGEST_FILE" ] && saved_digest=$(cat "$GROUPED_FAKEIP_DIGEST_FILE" 2>/dev/null)
-    if [ -n "$saved_digest" ] && [ "$grouped_digest" = "$saved_digest" ] \
+    if [ -z "${grouped_source_capture_dir:-}" ] &&
+       [ -n "$saved_digest" ] && [ "$grouped_digest" = "$saved_digest" ] \
        && [ -s /tmp/clash/fakeip_port_groups ] \
        && [ -s /tmp/clash/fakeip_port_groups.nft ] \
        && [ -s "$GROUPED_FAKEIP_STATS_FILE" ] \
@@ -1511,6 +1531,13 @@ EOF
         ' "$FAKEIP_WHITELIST_FILE" > "$auto_file"
     fi
 
+    if [ -n "${grouped_source_capture_dir:-}" ]; then
+        { printf '%s\n' "$rules" > "$grouped_source_capture_dir/rules" &&
+            cp "$auto_file" "$grouped_source_capture_dir/auto" &&
+            : > "$grouped_source_capture_dir/providers"; } ||
+            touch "$grouped_source_capture_dir/failed"
+    fi
+
     # Scan referenced classical providers for embedded AND/IP-CIDR payload
     # rules. Their own NETWORK/DST-PORT conditions define the grouped target;
     # they are not assigned the ports from the outer RULE-SET rule.
@@ -1542,6 +1569,10 @@ EOF
             return 1
         }
         rm -f "$nested_raw"
+        if [ -n "${grouped_source_capture_dir:-}" ]; then
+            record_grouped_source_operand nested "$provider" "$nested_source" ||
+                touch "$grouped_source_capture_dir/failed"
+        fi
         [ -s "$nested_source" ] || { rm -f "$nested_source" "$nested_filtered" "$nested_counts"; continue; }
         provider_ui_key=$(printf '%s' "$provider" | md5sum 2>/dev/null | awk '{print $1}')
         provider_ui_file="/tmp/clash/fakeip_provider_ui_${provider_ui_key}_nested.cidr"
@@ -1628,6 +1659,10 @@ EOF
                         rm -f "$provider_raw"
                     fi
                     cp "$provider_cache" "$operand_file" || { missing_operand=true; break; }
+                    if [ -n "${grouped_source_capture_dir:-}" ]; then
+                        record_grouped_source_operand top "$provider" "$operand_file" ||
+                            touch "$grouped_source_capture_dir/failed"
+                    fi
                     provider_ui_key=$(printf '%s' "$provider" | md5sum 2>/dev/null | awk '{print $1}')
                     provider_ui_file="/tmp/clash/fakeip_provider_ui_${provider_ui_key}_provider.cidr"
                     if ! grep -Fqx "$provider|$provider_ui_key|provider" "$provider_ui_map"; then
@@ -1785,6 +1820,11 @@ EOF
     fi
     printf '%s|%s\n' "${generated_groups:-0}" "${generated_cidrs:-0}" > "$GROUPED_FAKEIP_STATS_FILE"
     printf '%s\n' "$grouped_digest" > "$GROUPED_FAKEIP_DIGEST_FILE"
+    if [ -n "${grouped_source_capture_dir:-}" ] &&
+       [ ! -e "$grouped_source_capture_dir/failed" ] &&
+       [ ! -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ]; then
+        printf '%s\n' "$grouped_digest" > "$grouped_source_capture_dir/source-digest"
+    fi
     rm -f "$auto_file"
     rm -f "$source_map" "$ui_rows" "$provider_ui_map" "$provider_ui_counts" \
         /tmp/clash/fakeip_provider_ui_*.cidr
@@ -1798,7 +1838,7 @@ apply_grouped_port_nft_rules() {
 
 capture_grouped_renderer_snapshot() (
     umask 077
-    local batch="$1" udp_mark="$2" stage set_file
+    local batch="$1" udp_mark="$2" sources="${3:-}" stage set_file
     stage=$(mktemp -d /tmp/clash/.grouped-shadow.XXXXXX) || exit 1
     trap 'rm -rf "$stage"' 0
     trap 'exit 1' HUP INT TERM
@@ -1810,6 +1850,9 @@ capture_grouped_renderer_snapshot() (
         [ -s "$set_file" ] || continue
         cp "$set_file" "$stage/" || exit 1
     done
+    if [ -n "$sources" ]; then
+        mv "$sources" "$stage/sources" || exit 1
+    fi
     local published="${stage%/*}/${stage##*/.}"
     [ ! -e "$published" ] && [ ! -L "$published" ] || exit 1
     mv "$stage" "$published" || exit 1
@@ -1845,7 +1888,8 @@ apply_grouped_port_nft_rules_impl() {
     [ -s "$batch" ] && batch_checksum=$(md5sum "$batch" 2>/dev/null | awk '{print $1}')
     saved_batch_checksum=""
     [ -f "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE" ] && saved_batch_checksum=$(cat "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE" 2>/dev/null)
-    if [ -s "$batch" ] && [ "$batch_digest" = "$saved_batch_digest" ] \
+    if [ -z "${grouped_source_capture_dir:-}" ] &&
+       [ -s "$batch" ] && [ "$batch_digest" = "$saved_batch_digest" ] \
        && [ -n "$batch_checksum" ] && [ "$batch_checksum" = "$saved_batch_checksum" ]; then
         cache_hit="true"
         msg "Grouped nft batch unchanged, reusing cached batch"
@@ -1968,6 +2012,10 @@ apply_grouped_port_nft_rules_impl() {
         printf '%s\n' "$source_digest" > "${GROUPED_FAKEIP_APPLIED_DIGEST_FILE}.tmp.$$" \
             && mv -f "${GROUPED_FAKEIP_APPLIED_DIGEST_FILE}.tmp.$$" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" \
             || { warn "Grouped nft rules were applied but their confirmation marker could not be saved"; return 1; }
+        if [ -n "${grouped_source_capture_dir:-}" ]; then
+            printf '%s\n' "$source_digest" > "$grouped_source_capture_dir/applied-in-cycle" ||
+                warn "Could not record grouped application for the source snapshot"
+        fi
         if [ "${ASCLASH_CAPTURE_GROUPED_RENDERER:-false}" = "true" ] &&
            [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = "true" ]; then
             capture_grouped_renderer_snapshot "$batch" "$udp_mark" ||
@@ -4375,6 +4423,35 @@ restore_bridge_nf_call() {
 # =============================================================================
 
 start_unlocked() {
+    if [ "${ASCLASH_CAPTURE_GROUPED_SOURCES:-false}" != true ] ||
+       [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" != true ]; then
+        start_unlocked_impl
+        return $?
+    fi
+
+    local grouped_source_capture_dir rc=0
+    grouped_source_capture_dir=$(umask 077; mktemp -d /tmp/clash/.grouped-sources.XXXXXX) || {
+        warn "Could not stage grouped source snapshot"
+        start_unlocked_impl
+        return $?
+    }
+    start_unlocked_impl || rc=$?
+    if [ "$rc" -eq 0 ] && [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != true ] &&
+       [ -s "$grouped_source_capture_dir/source-digest" ] &&
+       cmp -s "$grouped_source_capture_dir/source-digest" "$grouped_source_capture_dir/applied-in-cycle" &&
+       cmp -s "$grouped_source_capture_dir/source-digest" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"; then
+        local udp_mark="$MARK_TPROXY"
+        [ "$PROXY_MODE" != mixed ] || udp_mark="$MARK_TUN_UDP"
+        capture_grouped_renderer_snapshot /tmp/clash/fakeip_port_groups.nft "$udp_mark" "$grouped_source_capture_dir" ||
+            warn "Could not publish grouped source snapshot"
+    else
+        warn "Grouped source snapshot was incomplete"
+    fi
+    rm -rf "$grouped_source_capture_dir"
+    return "$rc"
+}
+
+start_unlocked_impl() {
     msg "Starting Clash rules script"
     [ -n "$ASCLASH_PROGRESS_ID" ] || ASCLASH_PROGRESS_ID="start-$$"
     set_list_progress "building"

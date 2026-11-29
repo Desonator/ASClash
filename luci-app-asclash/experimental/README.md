@@ -221,6 +221,15 @@ Run `grouped-and-shadow-artifacts.sh` against this directory separately and
 remove the snapshot after comparison. Capture failures are logged and leave
 the grouped apply result intact. Use this flag for individual diagnostic runs.
 
+`ASCLASH_CAPTURE_GROUPED_SOURCES=true` on the same invocation additionally
+forces grouped generation and batch rendering under the service operation lock.
+After a successful firewall and policy-routing setup, the snapshot can contain
+`sources/rules` (canonical shell rows), `sources/auto`, the normalized provider
+operands, and a manifest of those operands. The source digest must match the
+applied grouped digest. Snapshots with known missing inputs are suppressed.
+The rows are evidence of what the shell generator consumed. YAML and raw
+classical/MRS provider bytes are outside this snapshot.
+
 To verify an existing `ipcidr` MRS conversion independently, run
 `sh tests/test-grouped-mrs-conversion.sh /path/to/mihomo provider.mrs cached.txt`
 on a Linux host with GNU time and timeout. The test uses a private working

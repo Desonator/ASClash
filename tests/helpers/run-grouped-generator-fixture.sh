@@ -32,7 +32,7 @@ for name in \
 	profile_now_ms select_rule_provider_rows \
 	extract_ipv4_cidr_from_rule_provider_file extract_classical_and_ipcidr_entries \
 	is_valid_ip is_valid_ipv4_cidr intersect_ipv4_cidr_files filter_valid_provider_entries \
-	generate_grouped_port_sources_impl capture_grouped_renderer_snapshot apply_grouped_port_nft_rules_impl; do
+	record_grouped_source_operand generate_grouped_port_sources_impl capture_grouped_renderer_snapshot apply_grouped_port_nft_rules_impl start_unlocked; do
 	awk -v name="$name" '
 		$0 ~ ("^" name "\\(\\) [({]") { active=1 }
 		active && /^[A-Za-z_][A-Za-z0-9_]*\(\) [({]/ && $0 !~ ("^" name "\\(\\) [({]") { exit }
@@ -121,6 +121,7 @@ nft() {
 cp() {
 	case "$2" in
 		*/.grouped-shadow.*/batch) [ "${TEST_FAIL_RENDERER_CAPTURE:-0}" != 1 ] || return 1 ;;
+		*/.grouped-sources.*/top-*) [ "${TEST_FAIL_SOURCE_CAPTURE:-0}" != 1 ] || return 1 ;;
 	esac
 	command cp "$@"
 }
@@ -151,8 +152,17 @@ if [ "$capture" = 1 ]; then
 		fi
 	}
 fi
-generate_grouped_port_sources_impl
-apply_grouped_port_nft_rules_impl
+if [ "${TEST_CAPTURE_SOURCES:-0}" = 1 ]; then
+	start_unlocked_impl() {
+		generate_grouped_port_sources_impl || return 1
+		apply_grouped_port_nft_rules_impl || return 1
+		[ "${TEST_FAIL_AFTER_GROUPED_APPLY:-0}" != 1 ]
+	}
+	ASCLASH_CAPTURE_GROUPED_SOURCES=true start_unlocked
+else
+	generate_grouped_port_sources_impl
+	apply_grouped_port_nft_rules_impl
+fi
 [ -s "$TEST_RUNTIME/fakeip_port_groups" ]
 [ -s "$TEST_RUNTIME/fakeip_port_groups.nft" ]
 if [ "${TEST_APPLY_GROUPED:-0}" = 1 ]; then

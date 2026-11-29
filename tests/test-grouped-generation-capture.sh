@@ -188,3 +188,37 @@ renderer_fixture copy-failed true true 1
 assert_no_renderer_snapshot
 grep -q 'Could not capture grouped renderer snapshot' "$run/log"
 echo 'Grouped renderer snapshot tests passed.'
+
+run="$tmp/renderer-sources"
+mkdir "$run"
+TEST_APPLY_GROUPED=1 TEST_CAPTURE_SOURCES=1 TEST_PROXY_RULE_SET_NAMES=voice ASCLASH_CAPTURE_GROUPED_RENDERER=false \
+    sh "$harness" "$rules_script" "$tmp/providers" "$tmp/rules" "$tmp/manifest" "$run"
+set -- "$run/runtime"/grouped-shadow.*
+[ "$#" -eq 1 ]
+snapshot=$1
+cmp "$snapshot/batch" "$run/nft-apply-called"
+cmp "$snapshot/digest" "$snapshot/sources/source-digest"
+cmp "$snapshot/digest" "$snapshot/sources/applied-in-cycle"
+cmp "$tmp/rules" "$snapshot/sources/rules"
+grep -Fxq '10.0.0.0/24' "$snapshot/sources/auto"
+top=$(awk -F'|' '$1 == "top" && $2 == "top" { print $3 }' "$snapshot/sources/providers")
+nested=$(awk -F'|' '$1 == "nested" && $2 == "voice" { print $3 }' "$snapshot/sources/providers")
+cmp "$tmp/providers/top.txt" "$snapshot/sources/$top"
+grep -Fxq '203.0.113.0/24|udp|50000' "$snapshot/sources/$nested"
+
+run="$tmp/renderer-sources-copy-failed"
+mkdir "$run"
+TEST_APPLY_GROUPED=1 TEST_CAPTURE_SOURCES=1 TEST_FAIL_SOURCE_CAPTURE=1 ASCLASH_CAPTURE_GROUPED_RENDERER=false \
+    sh "$harness" "$rules_script" "$tmp/providers" "$tmp/rules" "$tmp/manifest" "$run" > "$run/log" 2>&1
+assert_no_renderer_snapshot
+grep -q 'Grouped source snapshot was incomplete' "$run/log"
+
+run="$tmp/renderer-sources-start-failed"
+mkdir "$run"
+status=0
+TEST_APPLY_GROUPED=1 TEST_CAPTURE_SOURCES=1 TEST_FAIL_AFTER_GROUPED_APPLY=1 ASCLASH_CAPTURE_GROUPED_RENDERER=false \
+    sh "$harness" "$rules_script" "$tmp/providers" "$tmp/rules" "$tmp/manifest" "$run" > "$run/log" 2>&1 || status=$?
+[ "$status" -eq 1 ]
+[ -s "$run/nft-apply-called" ]
+assert_no_renderer_snapshot
+echo 'Grouped source snapshot tests passed.'
