@@ -8,6 +8,16 @@ PROVIDER_MANIFEST=$4
 TEST_ROOT=$5
 TEST_RUNTIME="$TEST_ROOT/runtime"
 FUNCTIONS="$TEST_ROOT/functions.sh"
+capture=${TEST_CAPTURE_GENERATION:-0}
+if [ "$capture" = 1 ]; then
+	# Mirror the update path's nonblocking mkdir lock in this private fixture.
+	capture_lock="$TEST_ROOT/operation.lock"
+	mkdir "$capture_lock" 2>/dev/null || exit 75
+	capture_dir="$TEST_ROOT/capture.pending"
+	if [ -e "$TEST_ROOT/capture" ] || [ -e "$capture_dir" ]; then rmdir "$capture_lock"; exit 1; fi
+	trap 'if [ -d "$capture_dir" ]; then rm -rf "$capture_dir"; fi; rmdir "$capture_lock"' 0
+	trap 'exit 1' HUP INT TERM
+fi
 
 mkdir -p "$TEST_RUNTIME"
 for name in \
@@ -22,6 +32,34 @@ for name in \
 	' "$RULES_SCRIPT"
 done | awk -v runtime="$TEST_RUNTIME" '{ sub(/\r$/, ""); gsub(/\/tmp\/clash/, runtime); print }' > "$FUNCTIONS"
 
+if [ "$capture" = 1 ]; then
+	awk '
+		/^generate_grouped_port_sources_impl\(\) \{/ { active=1 }
+		active && /rules="\$\(extract_grouped_port_rules\)"/ {
+			print; print "    printf \"%s\\n\" \"$rules\" > \"$capture_dir/rules\" || return 1"; rules++; next
+		}
+		active && /if \[ -f "\$_full" \]; then/ {
+			print "        record_provider_source \"$_full\" || return 1"; sources++
+		}
+		active && /# Scan referenced classical providers/ {
+			print "    cp \"$auto_file\" \"$capture_dir/auto\" || return 1"; auto++
+		}
+		active && /if ! extract_classical_and_ipcidr_entries "\$full_path"/ {
+			print "        record_provider_input payload \"$provider\" \"$full_path\" || return 1"
+			sub(/"\$full_path"/, "\"$capture_dir/$input_id\""); payload++
+		}
+		active && /rm -f "\$nested_raw"$/ {
+			print "        record_provider_input nested \"$provider\" \"$nested_source\" || return 1"; nested++
+		}
+		active && /cp "\$provider_cache" "\$operand_file"/ {
+			print; print "                    record_provider_input top \"$provider\" \"$operand_file\" || exit 1"; top++; next
+		}
+		active && /^    # Deduplicate metadata/ { active=0 }
+		{ print }
+		END { if (rules!=1 || sources!=1 || auto!=1 || payload!=1 || nested!=1 || top!=1) exit 1 }
+	' "$FUNCTIONS" > "$FUNCTIONS.instrumented"
+	FUNCTIONS="$FUNCTIONS.instrumented"
+fi
 . "$FUNCTIONS"
 
 CONFIG_FILE="$TEST_ROOT/config.yaml"
@@ -47,7 +85,7 @@ ASCLASH_PROFILE_FILE=''
 profile_run() { shift; "$@"; }
 extract_grouped_port_rules() { cat "$RULES_FILE"; }
 extract_rule_providers() { cat "$PROVIDER_MANIFEST"; }
-extract_proxy_rule_set_names() { :; }
+extract_proxy_rule_set_names() { printf '%s\n' "${TEST_PROXY_RULE_SET_NAMES:-}"; }
 get_providers_base_dir() { printf '%s\n' "$PROVIDER_DIR"; }
 msg() { :; }
 warn() { printf '%s\n' "$*" >&2; }
@@ -69,8 +107,60 @@ nft() {
 	esac
 }
 
+if [ "$capture" = 1 ]; then
+	mkdir "$capture_dir"
+	: > "$capture_dir/provider-sources"
+	: > "$capture_dir/providers"
+	record_provider_source() {
+		if [ -f "$1" ]; then
+			source_hash=$(md5sum < "$1") || return 1
+			source_hash=${source_hash%% *}
+		else
+			source_hash=missing
+		fi
+		printf '%s|%s\n' "$source_hash" "$1" >> "$capture_dir/provider-sources"
+	}
+	record_provider_input() {
+		input_id=$(printf '%s' "$1|$2" | md5sum) || return 1
+		input_id=${input_id%% *}.input
+		if [ -f "$capture_dir/$input_id" ]; then
+			cmp -s "$3" "$capture_dir/$input_id" || return 1
+		else
+			cp "$3" "$capture_dir/$input_id" || return 1
+			printf '%s|%s|%s\n' "$1" "$2" "$input_id" >> "$capture_dir/providers" || return 1
+		fi
+	}
+fi
 generate_grouped_port_sources_impl
 apply_grouped_port_nft_rules_impl
 [ -s "$TEST_RUNTIME/fakeip_port_groups" ]
 [ -s "$TEST_RUNTIME/fakeip_port_groups.nft" ]
 [ ! -e "$TEST_ROOT/nft-apply-called" ]
+if [ "$capture" = 1 ]; then
+	# A gate in the fixture lets tests pause immediately before publication.
+	if [ -n "${TEST_CAPTURE_GATE:-}" ]; then
+		printf 'ready\n' > "$TEST_ROOT/capture-ready"
+		tries=0
+		while [ ! -f "$TEST_CAPTURE_GATE" ]; do
+			tries=$((tries + 1))
+			[ "$tries" -le 10 ] || exit 1
+			sleep 1
+		done
+	fi
+	cp "$capture_dir/provider-sources" "$TEST_ROOT/provider-sources.before"
+	: > "$capture_dir/provider-sources"
+	while IFS='|' read -r checksum source; do
+		record_provider_source "$source"
+	done < "$TEST_ROOT/provider-sources.before"
+	cmp -s "$TEST_ROOT/provider-sources.before" "$capture_dir/provider-sources" || {
+		echo 'Provider changed while generating the snapshot' >&2
+		exit 1
+	}
+	cp "$GROUPED_FAKEIP_DIGEST_FILE" "$capture_dir/digest"
+	cp "$TEST_RUNTIME/fakeip_port_groups.nft" "$capture_dir/batch"
+	cp "$TEST_RUNTIME/fakeip_port_groups" "$capture_dir/metadata"
+	cp "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE" "$capture_dir/batch-checksum"
+	for set_file in "$TEST_RUNTIME"/fakeip_port_group_set_*.cidr; do cp "$set_file" "$capture_dir/"; done
+	[ ! -e "$TEST_ROOT/capture" ]
+	mv "$capture_dir" "$TEST_ROOT/capture"
+fi

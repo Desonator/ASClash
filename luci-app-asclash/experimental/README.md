@@ -196,6 +196,16 @@ provider are checked during verification. These stages are not wired into the
 one-command helper or the production lock. A capture interrupted by the
 watchdog must be treated as failed even if some temporary files exist.
 
+The generation capture fixture in `tests/test-grouped-generation-capture.sh`
+instruments a private copy of the production generator functions. It captures
+canonical shell rules, the AUTO list, provider operands at their point of use,
+and the classical payload bytes used by the nested parser. It publishes the
+capture directory after dry-run batch generation and a final check of provider
+source hashes. The test exercises a concurrent invocation, a provider change
+before publication, and interruption with TERM. With `UCODE_BIN` set, it also
+compares the batch after releasing the fixture lock. The fixture supplies its
+own decoded top-level rule and does not add a capture hook to installed ASClash.
+
 `grouped-and-export.sh` converts the shell's already-normalized grouped
 metadata (`key|network|ports|action`) and content-keyed CIDR files into the
 renderer portion of the Ucode JSON contract. TCP/UDP marks are explicit
