@@ -1972,6 +1972,25 @@ capture_grouped_renderer_snapshot() (
     msg "Grouped renderer snapshot: $published"
 )
 
+run_grouped_renderer_stage() (
+    local child watchdog rc=0
+    ( exec "$@" ) &
+    child=$!
+    (
+        local timer=""
+        trap '[ -z "$timer" ] || kill "$timer" 2>/dev/null; exit 0' TERM
+        sleep 5 &
+        timer=$!
+        wait "$timer" && kill -KILL "$child" 2>/dev/null
+    ) </dev/null >/dev/null 2>&1 &
+    watchdog=$!
+    trap 'kill -KILL "$child" 2>/dev/null || :; kill "$watchdog" 2>/dev/null || :; exit 1' HUP INT TERM
+    wait "$child" || rc=$?
+    kill "$watchdog" 2>/dev/null || :
+    wait "$watchdog" 2>/dev/null || :
+    exit "$rc"
+)
+
 submit_grouped_batch() {
     if [ "${ASCLASH_GROUPED_UCODE_RENDERER:-false}" != true ] ||
        [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" != true ]; then
@@ -1982,16 +2001,16 @@ submit_grouped_batch() {
     (
         local shell_batch="$1" udp_mark="$2" stage ucode_path
         local renderer_dir=/opt/clash/lib/grouped-ucode
-        if ucode_path=$(command -v ucode) && command -v timeout >/dev/null 2>&1 &&
+        if ucode_path=$(command -v ucode) &&
            [ -r "$renderer_dir/grouped-and-export.sh" ] && [ -r "$renderer_dir/grouped-and.uc" ] &&
            stage=$(umask 077; mktemp -d /tmp/clash/.grouped-render.XXXXXX); then
             trap 'rm -rf "$stage"' 0
             trap 'exit 1' HUP INT TERM
             if (
                 ulimit -v 65536 && ulimit -f 32768 &&
-                TMPDIR="$stage" timeout -s KILL 5 sh "$renderer_dir/grouped-and-export.sh" \
+                TMPDIR="$stage" run_grouped_renderer_stage sh "$renderer_dir/grouped-and-export.sh" \
                     /tmp/clash/fakeip_port_groups /tmp/clash "$MARK_TPROXY" "$udp_mark" > "$stage/input.json" &&
-                timeout -s KILL 5 "$ucode_path" -S -F "ASCLASH_INPUT=$stage/input.json" \
+                run_grouped_renderer_stage "$ucode_path" -S -F "ASCLASH_INPUT=$stage/input.json" \
                     -D ASCLASH_OUTPUT=shadow-batch "$renderer_dir/grouped-and.uc" > "$stage/batch"
             ) 2>/dev/null && cmp -s "$shell_batch" "$stage/batch"; then
                 msg "Grouped Ucode renderer matched; submitting its batch"
