@@ -72,6 +72,12 @@ printf '%s\n' 'data' > "$work/auto-comma.txt"
 rule_provider_files_ready
 : > "$work/top.txt"
 blocked 'empty grouped operand'
+rm "$work/nested.txt"
+status=0
+report=$(rule_provider_files_ready --report) || status=$?
+[ "$status" -eq 1 ]
+[ "$report" = "$(printf '%s\n' 'nested(missing)' 'top(empty)')" ]
+printf '%s\n' 'data' > "$work/nested.txt"
 AUTO_FAKEIP_WHITELIST=false
 blocked 'grouped operand with AUTO disabled'
 printf '%s\n' 'data' > "$work/top.txt"

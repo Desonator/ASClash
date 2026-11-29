@@ -535,6 +535,44 @@ reload_service() {
 	msg "Clash service reloaded"
 }
 
+provider_wait_uptime() {
+	local uptime rest
+	read -r uptime rest < /proc/uptime || return 1
+	printf '%s\n' "${uptime%%.*}"
+}
+
+wait_for_firewall_providers() {
+	local started now elapsed attempt=0 pending previous="" outcome=timeout
+	started=$(provider_wait_uptime) || started=0
+	sleep 5
+	while [ "$attempt" -lt 30 ]; do
+		pgrep -f "$CLASH_BIN -d $CLASH_DIR" >/dev/null 2>&1 || return 0
+		if pending=$("$CLASH_RULES" rule-providers-ready --report 2>/dev/null); then
+			outcome=ready
+			break
+		fi
+		pending=$(printf '%s' "$pending" | tr '\n' ' ')
+		[ -n "$pending" ] || pending="status unavailable"
+		if [ "$pending" != "$previous" ]; then
+			now=$(provider_wait_uptime) || now=$started
+			elapsed=$((now - started))
+			msg "Firewall providers pending after ${elapsed}s: $pending"
+			previous=$pending
+		fi
+		sleep 2
+		attempt=$((attempt + 1))
+	done
+	pgrep -f "$CLASH_BIN -d $CLASH_DIR" >/dev/null 2>&1 || return 0
+	now=$(provider_wait_uptime) || now=$started
+	elapsed=$((now - started))
+	if [ "$outcome" = ready ]; then
+		msg "Firewall providers ready after ${elapsed}s; starting list update"
+	else
+		msg "Firewall provider wait timed out after ${elapsed}s: $previous; starting list update"
+	fi
+	"$CLASH_RULES" post-start-update "$outcome"
+}
+
 service_started() {
 	# Called by procd every time the service process (re)starts, including respawns.
 	# The package-installed /etc/hotplug.d/net/99-clash-tun handles the normal
@@ -567,26 +605,7 @@ service_started() {
 	# Run detached so this callback never delays procd; the WAN hook/cron can retry
 	# later if a provider is still unavailable at timeout.
 	if [ -x "$CLASH_RULES" ]; then
-		(
-			sleep 5
-			attempt=0
-			providers_ready=0
-			while [ "$attempt" -lt 30 ]; do
-				pgrep -f "$CLASH_BIN -d $CLASH_DIR" >/dev/null 2>&1 || exit 0
-				if "$CLASH_RULES" rule-providers-ready >/dev/null 2>&1; then
-					providers_ready=1
-					break
-				fi
-				sleep 2
-				attempt=$((attempt + 1))
-			done
-			pgrep -f "$CLASH_BIN -d $CLASH_DIR" >/dev/null 2>&1 || exit 0
-			if [ "$providers_ready" -eq 1 ]; then
-				"$CLASH_RULES" post-start-update ready
-			else
-				"$CLASH_RULES" post-start-update timeout
-			fi
-		) >/dev/null 2>&1 </dev/null &
+		wait_for_firewall_providers >/dev/null 2>&1 </dev/null &
 	fi
 }
 

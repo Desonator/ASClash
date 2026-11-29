@@ -1138,13 +1138,14 @@ extract_rule_providers() {
 
 # Wait for the provider files consumed by the derived firewall lists.
 rule_provider_files_ready() {
+    local report="${1:-}"
     local fake_ip_config
     fake_ip_config=$(extract_fake_ip_config) || return 1
     local FAKE_IP_FILTER_MODE="${fake_ip_config##*|}"
     is_ipcidr_whitelist_mode || return 0
     CLASH_RULES_QUIET=1 load_all_settings_once
 
-    local providers base_dir provider path full_path
+    local providers base_dir provider path full_path issue pending=0
     local auto_names="" grouped_names="" classical_names="" rules required
     providers=$(extract_rule_providers) || return 1
     if [ "$AUTO_FAKEIP_WHITELIST" = "true" ]; then
@@ -1164,17 +1165,28 @@ rule_provider_files_ready() {
     while IFS= read -r provider; do
         [ -n "$provider" ] || continue
         path=$(printf '%s\n' "$providers" | awk -F'|' -v name="$provider" '$1 == name {print $4; exit}')
-        [ -n "$path" ] || return 1
+        issue=""
         case "$path" in
+            '') issue=no-path ;;
             ./*) full_path="$base_dir/${path#./}" ;;
             /*) full_path="$path" ;;
             *) full_path="$base_dir/$path" ;;
         esac
-        [ -s "$full_path" ] || return 1
+        if [ -z "$issue" ]; then
+            if [ ! -f "$full_path" ]; then
+                issue=missing
+            elif [ ! -s "$full_path" ]; then
+                issue=empty
+            fi
+        fi
+        [ -n "$issue" ] || continue
+        [ "$report" = "--report" ] || return 1
+        printf '%s(%s)\n' "$provider" "$issue"
+        pending=1
     done <<EOF
 $required
 EOF
-    return 0
+    return "$pending"
 }
 
 # Parse the rules: section and return the names of rule-sets that are referenced
@@ -4923,7 +4935,7 @@ case "$1" in
         exit "$update_rc"
         ;;
     rule-providers-ready)
-        rule_provider_files_ready
+        rule_provider_files_ready "${2:-}"
         exit $?
         ;;
     tun_route_setup)
