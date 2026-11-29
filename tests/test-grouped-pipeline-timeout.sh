@@ -12,7 +12,7 @@ md5sum "$tmp/batch" | awk '{print $1}' > "$tmp/batch-checksum"
 printf 'digest\n' > "$tmp/digest"
 cp "$tmp/digest" "$tmp/applied-digest"
 printf '{}\n' > "$tmp/input.json"
-printf '#!/bin/sh\nexec sleep 5\n' > "$tmp/slow-ucode"
+printf '#!/bin/sh\ntrap "" TERM\nexec sleep 10\n' > "$tmp/slow-ucode"
 chmod +x "$tmp/slow-ucode"
 start=$(date +%s)
 if ASCLASH_SHADOW_TIMEOUT_SEC=1 UCODE_BIN="$tmp/slow-ucode" UCODE_MODULE="$root/luci-app-asclash/experimental/grouped-and.uc" \

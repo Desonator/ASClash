@@ -30,11 +30,11 @@ input_size=$(wc -c < "$dir/input.json") || fail 'cannot measure resolver input'
 timeout_seconds=${ASCLASH_SHADOW_TIMEOUT_SEC:-30}
 case "$timeout_seconds" in ''|*[!0-9]*) fail 'invalid resolver timeout' ;; esac
 [ "$timeout_seconds" -ge 1 ] && [ "$timeout_seconds" -le 30 ] || fail 'resolver timeout must be 1 to 30 seconds'
-# The resolver is the expensive stage. Its process is exec'd so that the
-# watchdog signals Ucode itself, not an intermediate shell.
+# The resolver is exec'd so the watchdog can enforce the deadline even if
+# the interpreter ignores TERM. All candidate output belongs to this temp dir.
 ( exec "$UCODE_BIN" -S -F "ASCLASH_INPUT=$dir/input.json" -D ASCLASH_OUTPUT=full "$UCODE_MODULE" ) > "$tmp/result.json" &
 resolver_pid=$!
-( sleep "$timeout_seconds"; kill "$resolver_pid" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+( sleep "$timeout_seconds"; kill -KILL "$resolver_pid" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
 watchdog_pid=$!
 wait "$resolver_pid"; resolver_status=$?
 resolver_pid=''
