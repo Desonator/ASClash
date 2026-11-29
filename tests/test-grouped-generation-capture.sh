@@ -191,7 +191,9 @@ echo 'Grouped renderer snapshot tests passed.'
 
 run="$tmp/renderer-sources"
 mkdir "$run"
-TEST_APPLY_GROUPED=1 TEST_CAPTURE_SOURCES=1 TEST_PROXY_RULE_SET_NAMES=voice ASCLASH_CAPTURE_GROUPED_RENDERER=false \
+decoded='AND,((RULE-SET,top),(NETWORK,tcp),(DST-PORT,443)),VPN'
+printf 'rules:\n  - %s # comment\n' "$decoded" > "$tmp/grouped-config.yaml"
+TEST_GROUPED_CONFIG="$tmp/grouped-config.yaml" TEST_APPLY_GROUPED=1 TEST_CAPTURE_SOURCES=1 TEST_PROXY_RULE_SET_NAMES=voice ASCLASH_CAPTURE_GROUPED_RENDERER=false \
     sh "$harness" "$rules_script" "$tmp/providers" "$tmp/rules" "$tmp/manifest" "$run"
 set -- "$run/runtime"/grouped-shadow.*
 [ "$#" -eq 1 ]
@@ -200,15 +202,28 @@ cmp "$snapshot/batch" "$run/nft-apply-called"
 cmp "$snapshot/digest" "$snapshot/sources/source-digest"
 cmp "$snapshot/digest" "$snapshot/sources/applied-in-cycle"
 cmp "$tmp/rules" "$snapshot/sources/rules"
+printf '%s\n' "$decoded" > "$run/decoded"
+cmp "$run/decoded" "$snapshot/sources/parser-rules"
 grep -Fxq '10.0.0.0/24' "$snapshot/sources/auto"
 top=$(awk -F'|' '$1 == "top" && $2 == "top" { print $3 }' "$snapshot/sources/providers")
 nested=$(awk -F'|' '$1 == "nested" && $2 == "voice" { print $3 }' "$snapshot/sources/providers")
+payload=$(awk -F'|' '$1 == "payload" && $2 == "voice" { print $3 }' "$snapshot/sources/providers")
 cmp "$tmp/providers/top.txt" "$snapshot/sources/$top"
+cmp "$tmp/providers/voice.yaml" "$snapshot/sources/$payload"
 grep -Fxq '203.0.113.0/24|udp|50000' "$snapshot/sources/$nested"
 if [ -n "${UCODE_BIN:-}" ]; then
     UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-replay-sources.sh" "$snapshot" > "$run/replay.log" 2>&1 ||
         { cat "$run/replay.log" >&2; exit 1; }
     grep -q 'shadow: identical' "$run/replay.log"
+    UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-replay-sources.sh" --parser-inputs "$snapshot" > "$run/replay.log" 2>&1 ||
+        { cat "$run/replay.log" >&2; exit 1; }
+    grep -q 'shadow: identical' "$run/replay.log"
+    sed 's/50000/50001/' "$snapshot/sources/$payload" > "$run/other-payload"
+    cp "$run/other-payload" "$snapshot/sources/$payload"
+    status=0
+    UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-replay-sources.sh" --parser-inputs "$snapshot" > "$run/replay.log" 2>&1 || status=$?
+    [ "$status" -eq 1 ]
+    grep -q 'shadow: mismatch' "$run/replay.log"
     printf '%s\n' '198.51.100.0/24' > "$snapshot/sources/$top"
     status=0
     UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-replay-sources.sh" "$snapshot" > "$run/replay.log" 2>&1 || status=$?

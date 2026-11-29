@@ -1269,7 +1269,8 @@ extract_grouped_port_rules() {
     mkdir -p /tmp/clash
     : > "$GROUPED_FAKEIP_DIAGNOSTICS_FILE"
 
-    awk -v diagnostics="$GROUPED_FAKEIP_DIAGNOSTICS_FILE" '
+    awk -v diagnostics="$GROUPED_FAKEIP_DIAGNOSTICS_FILE" \
+        -v capture="${grouped_source_capture_dir:+$grouped_source_capture_dir/parser-rules}" '
     function trim(s) {
         gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
         return s
@@ -1291,6 +1292,11 @@ extract_grouped_port_rules() {
         if (line !~ /^-[[:space:]]*AND,/) next
 
         sub(/^-[[:space:]]*/, "", line)
+        if (capture != "") {
+            captured_bytes += length(line) + 1
+            if (captured_bytes <= 16777216) print line >> capture
+            else capture_overflow = 1
+        }
         if (!match(line, /,[^,()]+$/)) { note("malformed-rule-or-missing-action", line); next }
         action = trim(substr(line, RSTART + 1, RLENGTH - 1))
         if (action == "") { note("missing-action", line); next }
@@ -1357,6 +1363,7 @@ extract_grouped_port_rules() {
         print operand_spec "|" network "|" ports "|" action
     }
     END {
+        if (capture_overflow) print "overflow" > (capture ".failed")
         print "accepted|" (accepted + 0) > diagnostics
         for (reason in skipped)
             print "skipped|" reason "|" skipped[reason] "|" samples[reason] > diagnostics
@@ -1420,6 +1427,7 @@ record_grouped_source_operand() {
     case "$name" in ''|*[!a-zA-Z0-9_.@-]*) return 1 ;; esac
     key=$(printf '%s' "$name" | md5sum) || return 1
     target="$kind-${key%% *}"
+    grouped_captured_operand="$grouped_source_capture_dir/$target"
     if [ -f "$grouped_source_capture_dir/$target" ]; then
         cmp -s "$source" "$grouped_source_capture_dir/$target"
         return $?
@@ -1442,7 +1450,15 @@ generate_grouped_port_sources_impl() {
     mkdir -p /tmp/clash
 
     local rules providers referenced_providers base_dir auto_file metadata rule provider network ports action ui_summary source_map ui_rows provider_ui_map provider_ui_counts
-    rules="$(extract_grouped_port_rules)"
+    local grouped_captured_operand
+    if [ -n "${grouped_source_capture_dir:-}" ]; then
+        : > "$grouped_source_capture_dir/parser-rules" ||
+            touch "$grouped_source_capture_dir/failed"
+    fi
+    if ! rules="$(extract_grouped_port_rules)" && [ -n "${grouped_source_capture_dir:-}" ]; then
+        touch "$grouped_source_capture_dir/failed"
+        rules="$(grouped_source_capture_dir= extract_grouped_port_rules)" || return 1
+    fi
     providers="$(profile_run config_parse extract_rule_providers)"
     local rule_set_names classical_candidates
     rule_set_names=$(extract_proxy_rule_set_names)
@@ -1541,7 +1557,7 @@ EOF
     # Scan referenced classical providers for embedded AND/IP-CIDR payload
     # rules. Their own NETWORK/DST-PORT conditions define the grouped target;
     # they are not assigned the ports from the outer RULE-SET rule.
-    local nested_source nested_filtered nested_counts provider_line behavior path full_path nested_key nested_group provider_ui_key provider_ui_file
+    local nested_source nested_filtered nested_counts provider_line behavior path full_path nested_key nested_group provider_ui_key provider_ui_file nested_input
     for provider in $classical_candidates; do
         provider_line=$(printf '%s\n' "$providers" | awk -F'|' -v n="$provider" '$1 == n { print; exit }')
         [ -n "$provider_line" ] || continue
@@ -1559,7 +1575,20 @@ EOF
         nested_filtered="${nested_source}.filtered"
         nested_counts="${nested_source}.counts"
         local nested_raw="${nested_source}.raw.$$"
-        if ! extract_classical_and_ipcidr_entries "$full_path" > "$nested_raw"; then
+        nested_input="$full_path"
+        if [ -n "${grouped_source_capture_dir:-}" ] && [ ! -e "$grouped_source_capture_dir/failed" ]; then
+            case "$full_path" in
+                *.yaml|*.yml|*.txt)
+                    if record_grouped_source_operand payload "$provider" "$full_path"; then
+                        nested_input="$grouped_captured_operand"
+                    else
+                        touch "$grouped_source_capture_dir/failed"
+                    fi
+                    ;;
+                *) touch "$grouped_source_capture_dir/failed" ;;
+            esac
+        fi
+        if ! extract_classical_and_ipcidr_entries "$nested_input" > "$nested_raw"; then
             rm -f "$nested_raw" "$nested_source" "$nested_filtered" "$nested_counts"
             printf '%s|%s|parse-error\n' "$provider" "$full_path" >> "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
             continue
@@ -1822,6 +1851,7 @@ EOF
     printf '%s\n' "$grouped_digest" > "$GROUPED_FAKEIP_DIGEST_FILE"
     if [ -n "${grouped_source_capture_dir:-}" ] &&
        [ ! -e "$grouped_source_capture_dir/failed" ] &&
+       [ ! -e "$grouped_source_capture_dir/parser-rules.failed" ] &&
        [ ! -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ]; then
         printf '%s\n' "$grouped_digest" > "$grouped_source_capture_dir/source-digest"
     fi

@@ -32,7 +32,7 @@ for name in \
 	profile_now_ms select_rule_provider_rows \
 	extract_ipv4_cidr_from_rule_provider_file extract_classical_and_ipcidr_entries \
 	is_valid_ip is_valid_ipv4_cidr intersect_ipv4_cidr_files filter_valid_provider_entries \
-	record_grouped_source_operand generate_grouped_port_sources_impl capture_grouped_renderer_snapshot apply_grouped_port_nft_rules_impl start_unlocked; do
+	extract_grouped_port_rules record_grouped_source_operand generate_grouped_port_sources_impl capture_grouped_renderer_snapshot apply_grouped_port_nft_rules_impl start_unlocked; do
 	awk -v name="$name" '
 		$0 ~ ("^" name "\\(\\) [({]") { active=1 }
 		active && /^[A-Za-z_][A-Za-z0-9_]*\(\) [({]/ && $0 !~ ("^" name "\\(\\) [({]") { exit }
@@ -43,8 +43,8 @@ done | awk -v runtime="$TEST_RUNTIME" '{ sub(/\r$/, ""); gsub(/\/tmp\/clash/, ru
 if [ "$capture" = 1 ]; then
 	awk '
 		/^generate_grouped_port_sources_impl\(\) \{/ { active=1 }
-		active && /rules="\$\(extract_grouped_port_rules\)"/ {
-			print; print "    printf \"%s\\n\" \"$rules\" > \"$capture_dir/rules\" || return 1"; rules++; next
+	active && /rule_set_names=\$\(extract_proxy_rule_set_names\)/ {
+		print "    printf \"%s\\n\" \"$rules\" > \"$capture_dir/rules\" || return 1"; rules++
 		}
 		active && /if \[ -f "\$_full" \]; then/ {
 			print "        record_provider_source \"$_full\" || return 1"; sources++
@@ -52,9 +52,9 @@ if [ "$capture" = 1 ]; then
 		active && /# Scan referenced classical providers/ {
 			print "    cp \"$auto_file\" \"$capture_dir/auto\" || return 1"; auto++
 		}
-		active && /if ! extract_classical_and_ipcidr_entries "\$full_path"/ {
+		active && /if ! extract_classical_and_ipcidr_entries "\$nested_input"/ {
 			print "        record_provider_input payload \"$provider\" \"$full_path\" || return 1"
-			sub(/"\$full_path"/, "\"$capture_dir/$input_id\""); payload++
+			sub(/"\$nested_input"/, "\"$capture_dir/$input_id\""); payload++
 		}
 		active && /rm -f "\$nested_raw"$/ {
 			print "        record_provider_input nested \"$provider\" \"$nested_source\" || return 1"; nested++
@@ -72,6 +72,7 @@ fi
 
 CONFIG_FILE="$TEST_ROOT/config.yaml"
 : > "$CONFIG_FILE"
+GROUPED_FAKEIP_DIAGNOSTICS_FILE="$TEST_RUNTIME/grouped-diagnostics"
 FAKEIP_WHITELIST_FILE="$TEST_ROOT/whitelist.txt"
 printf '%s\n' '# AUTO-BEGIN' '10.0.0.0/24' '# AUTO-END' > "$FAKEIP_WHITELIST_FILE"
 GROUPED_FAKEIP_PORT_RULES_ENABLED=true
@@ -95,7 +96,11 @@ PROXY_MODE=${TEST_PROXY_MODE:-mixed}
 ASCLASH_PROFILE_FILE=''
 
 profile_run() { shift; "$@"; }
-extract_grouped_port_rules() { cat "$RULES_FILE"; }
+if [ -n "${TEST_GROUPED_CONFIG:-}" ]; then
+	cp "$TEST_GROUPED_CONFIG" "$CONFIG_FILE"
+else
+	extract_grouped_port_rules() { cat "$RULES_FILE"; }
+fi
 extract_rule_providers() { cat "$PROVIDER_MANIFEST"; }
 extract_proxy_rule_set_names() { printf '%s\n' "${TEST_PROXY_RULE_SET_NAMES:-}"; }
 get_providers_base_dir() { printf '%s\n' "$PROVIDER_DIR"; }
