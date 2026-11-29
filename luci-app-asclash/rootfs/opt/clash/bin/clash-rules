@@ -1136,18 +1136,34 @@ extract_rule_providers() {
     ' "$CONFIG_FILE"
 }
 
-# Return success only after every configured rule-provider file is present and
-# non-empty. The init script uses this after procd starts Mihomo, because the
-# firewall's first pass necessarily runs before HTTP providers are downloaded.
+# Wait for the provider files consumed by the derived firewall lists.
 rule_provider_files_ready() {
-    [ -f "$CONFIG_FILE" ] || return 1
-    local providers base_dir provider behavior type path full_path
-    providers=$(extract_rule_providers)
-    [ -n "$providers" ] || return 0
+    local fake_ip_config
+    fake_ip_config=$(extract_fake_ip_config) || return 1
+    local FAKE_IP_FILTER_MODE="${fake_ip_config##*|}"
+    is_ipcidr_whitelist_mode || return 0
+    CLASH_RULES_QUIET=1 load_all_settings_once
+
+    local providers base_dir provider path full_path
+    local auto_names="" grouped_names="" classical_names="" rules required
+    providers=$(extract_rule_providers) || return 1
+    if [ "$AUTO_FAKEIP_WHITELIST" = "true" ]; then
+        auto_names=$(get_fakeip_whitelist_provider_names) || return 1
+    fi
+    if [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = "true" ]; then
+        rules=$(extract_grouped_port_rules "") || return 1
+        grouped_names=$(printf '%s\n' "$rules" | grouped_rule_set_operands)
+        # Nested ANDs can come from ordinary proxy rules with AUTO disabled.
+        classical_names=$(select_rule_provider_rows "$providers" "$(extract_proxy_rule_set_names)" |
+            awk -F'|' '$2 == "classical" { print $1 }')
+    fi
+    required=$(printf '%s\n%s\n%s\n' "$auto_names" "$grouped_names" "$classical_names" | awk 'NF && !seen[$0]++')
+    [ -n "$required" ] || return 0
     base_dir=$(get_providers_base_dir)
 
-    while IFS='|' read -r provider behavior type path; do
+    while IFS= read -r provider; do
         [ -n "$provider" ] || continue
+        path=$(printf '%s\n' "$providers" | awk -F'|' -v name="$provider" '$1 == name {print $4; exit}')
         [ -n "$path" ] || return 1
         case "$path" in
             ./*) full_path="$base_dir/${path#./}" ;;
@@ -1156,7 +1172,7 @@ rule_provider_files_ready() {
         esac
         [ -s "$full_path" ] || return 1
     done <<EOF
-$providers
+$required
 EOF
     return 0
 }
@@ -1266,10 +1282,13 @@ extract_proxy_ip_cidr_rules() {
 # names. This parser supplies input to the grouped nftables implementation.
 extract_grouped_port_rules() {
     [ -f "$CONFIG_FILE" ] || return 1
-    mkdir -p /tmp/clash
-    : > "$GROUPED_FAKEIP_DIAGNOSTICS_FILE"
+    local diagnostics="${1-$GROUPED_FAKEIP_DIAGNOSTICS_FILE}"
+    if [ -n "$diagnostics" ]; then
+        mkdir -p /tmp/clash
+        : > "$diagnostics"
+    fi
 
-    awk -v diagnostics="$GROUPED_FAKEIP_DIAGNOSTICS_FILE" \
+    awk -v diagnostics="$diagnostics" \
         -v capture="${grouped_source_capture_dir:+$grouped_source_capture_dir/parser-rules}" '
     function trim(s) {
         gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
@@ -1364,6 +1383,7 @@ extract_grouped_port_rules() {
     }
     END {
         if (capture_overflow) print "overflow" > (capture ".failed")
+        if (diagnostics == "") exit
         print "accepted|" (accepted + 0) > diagnostics
         for (reason in skipped)
             print "skipped|" reason "|" skipped[reason] "|" samples[reason] > diagnostics
@@ -1442,6 +1462,16 @@ record_grouped_source_operand() {
     printf '%s|%s|%s\n' "$kind" "$name" "$target" >> "$grouped_source_capture_dir/providers"
 }
 
+grouped_rule_set_operands() {
+    awk -F'|' 'NF >= 4 {
+        n=split($1,a,";")
+        for (i=1; i<=n; i++) if (a[i] ~ /^RULE-SET:/) {
+            sub(/^RULE-SET:/,"",a[i])
+            print a[i]
+        }
+    }'
+}
+
 generate_grouped_port_sources_impl() {
     # Do not parse large provider files unless the grouped feature is enabled.
     # The previous implementation generated diagnostic files even while the
@@ -1463,7 +1493,7 @@ generate_grouped_port_sources_impl() {
     providers="$(profile_run config_parse extract_rule_providers)"
     local rule_set_names classical_candidates required_top
     rule_set_names=$(extract_proxy_rule_set_names)
-    required_top=$(printf '%s\n' "$rules" | awk -F'|' 'NF >= 4 { n=split($1,a,";"); for(i=1;i<=n;i++) if(a[i] ~ /^RULE-SET:/) {sub(/^RULE-SET:/,"",a[i]); print a[i]} }')
+    required_top=$(printf '%s\n' "$rules" | grouped_rule_set_operands)
     classical_candidates=$(printf '%s\n%s\n' "$rule_set_names" "$required_top" | grep -v '^$' | sort -u)
     if [ -z "$rules$classical_candidates" ]; then
         clear_grouped_port_artifacts

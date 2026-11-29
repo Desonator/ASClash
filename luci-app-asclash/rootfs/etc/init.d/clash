@@ -563,7 +563,7 @@ service_started() {
 
 	# Firewall preparation in start_service() runs before procd launches Mihomo,
 	# so rule-provider files on the tmpfs-backed ruleset path may not exist yet.
-	# Wait up to 60 seconds for provider files, then refresh the derived sets.
+	# Wait for provider files used by the derived firewall lists, then refresh.
 	# Run detached so this callback never delays procd; the WAN hook/cron can retry
 	# later if a provider is still unavailable at timeout.
 	if [ -x "$CLASH_RULES" ]; then
