@@ -77,15 +77,11 @@ done < "$metadata"
 		$first || printf ','
 		first=false
 		printf '{"key":"%s","cidrs":[' "$set_key"
-		first_cidr=true
-		while IFS= read -r cidr || [ -n "$cidr" ]; do
-			[ -n "$cidr" ] || fail 'empty CIDR row'
-			case "$cidr" in *[!0123456789./]*) fail 'unsafe CIDR characters' ;; esac
-			$first_cidr || printf ','
-			first_cidr=false
-			printf '"%s"' "$cidr"
-		done < "$set_file"
-		[ "$first_cidr" = false ] || fail 'empty set file'
+		LC_ALL=C awk '
+			$0 !~ /^[0-9.\/]+$/ { invalid=1; exit }
+			{ printf "%s\"%s\"", NR == 1 ? "" : ",", $0 }
+			END { if (invalid || !NR) exit 1 }
+		' "$set_file" || fail 'invalid CIDR row in set'
 		printf ']}'
 	done
 	printf '],"groups":['

@@ -244,7 +244,8 @@ function normalizeNftBatch(batch) {
 
 function runShellParser(rules) {
     const source = fs.readFileSync(shellPath, 'utf8').replace(/\r\n?/g, '\n');
-    const awkMatch = source.match(/awk -v diagnostics="\$GROUPED_FAKEIP_DIAGNOSTICS_FILE" '([\s\S]*?)' "\$CONFIG_FILE"/);
+    const parser = source.match(/^extract_grouped_port_rules\(\) \{([\s\S]*?)^\}/m);
+    const awkMatch = parser && parser[1].match(/ '([\s\S]*?)' "\$CONFIG_FILE"/);
     assert.ok(awkMatch, 'Could not extract extract_grouped_port_rules AWK body');
 
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'asclash-shell-diff-'));
@@ -761,6 +762,17 @@ try {
     const invalidPipeline = runShadowArtifacts(invalidMetadataPath, path.join(artifactFixtureDir, 'groups'), '');
     assert.strictEqual(invalidPipeline.error, undefined, `Could not run invalid adapter check: ${invalidPipeline.error || ''}`);
     assert.strictEqual(invalidPipeline.status, 2, 'Combined artifact adapter must fail closed on invalid metadata');
+    const key = 'set_e0c1c11a2d347fda0c71c2b33b0e5671';
+    const cidrPath = path.join(invalidArtifactsDir, `fakeip_port_group_${key}.cidr`);
+    fs.writeFileSync(invalidMetadataPath, `${key}|tcp|443|proxy\n`);
+    fs.writeFileSync(cidrPath, '10.0.0.0/24\n10.0.1.0/24');
+    const noFinalNewline = runExport(invalidMetadataPath, invalidArtifactsDir);
+    assert.strictEqual(noFinalNewline.status, 0, noFinalNewline.stderr);
+    assert.deepStrictEqual(JSON.parse(noFinalNewline.stdout).nft.sets[0].cidrs, ['10.0.0.0/24', '10.0.1.0/24']);
+    fs.writeFileSync(cidrPath, '10.0.0.0/24\n"unsafe"\n');
+    const invalidCidrExport = runExport(invalidMetadataPath, invalidArtifactsDir);
+    assert.strictEqual(invalidCidrExport.status, 2, 'Unsafe set rows must be rejected');
+    assert.strictEqual(invalidCidrExport.stdout, '', 'Unsafe set rows must not produce partial JSON');
 }
 finally {
     fs.rmSync(invalidArtifactsDir, { recursive: true, force: true });
@@ -795,13 +807,17 @@ unsafeCidr.nft.sets[0].cidrs[0] = '10.0.0.0/24; delete table inet clash';
 const rejectedCidr = runUcode(unsafeCidr).generator;
 assert.strictEqual(rejectedCidr.error, 'invalid-cidr-in-set_0123456789abcdef0123456789abcdef');
 assert.deepEqual(rejectedCidr.lines, [], 'Invalid CIDR input must not produce a partial batch');
+for (const value of ['256.0.0.1/24', '10.0.0.1/33', '10.0.0.1/', '10.0.0.1/24\n', '10.0.0.1/24\0junk', '']) {
+    unsafeCidr.nft.sets[0].cidrs[0] = value;
+    assert.strictEqual(runUcode(unsafeCidr).generator.error, rejectedCidr.error, `Invalid CIDR accepted: ${JSON.stringify(value)}`);
+}
 
 const bareAddress = JSON.parse(JSON.stringify(defaultInput));
-bareAddress.nft.sets[0].cidrs = ['198.51.100.17'];
+bareAddress.nft.sets[0].cidrs = ['198.51.100.17', '0.0.0.0/0', '255.255.255.255/32', '001.002.003.004/032'];
 bareAddress.nft.groups = [];
 const bareAddressResult = runUcode(bareAddress).generator;
 assert.strictEqual(bareAddressResult.error, null, 'A bare IPv4 provider entry is a valid /32 address');
-assert.ok(bareAddressResult.lines.some(line => line.includes('198.51.100.17')));
+assert.ok(bareAddressResult.lines.some(line => line.includes(bareAddress.nft.sets[0].cidrs.join(', '))));
 
 const largeSet = JSON.parse(JSON.stringify(defaultInput));
 largeSet.nft.sets[0].cidrs = Array.from({ length: 501 }, (_, i) => `198.18.${Math.floor(i / 256)}.${i % 256}/32`);

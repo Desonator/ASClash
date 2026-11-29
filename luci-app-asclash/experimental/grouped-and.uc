@@ -391,7 +391,15 @@ function resolve_nested_provider_rules(providers, auto_cidrs) {
 }
 
 function valid_ipv4_cidr(value) {
-	return parse_ipv4_cidr_range(value) != null;
+	// Rendering validates the text without computing address ranges.
+	let fields = match(value, /^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)(\/([0-9]+))?$/);
+	if (fields == null || !fields[0] || length(fields[0]) != length(value)) return false;
+	for (let i = 1; i <= 4; i++) {
+		let octet = int(fields[i]);
+		if (!(octet >= 0 && octet <= 255)) return false;
+	}
+	let prefix = fields[6] == null ? 32 : int(fields[6]);
+	return prefix >= 0 && prefix <= 32;
 }
 
 function valid_hex(value) {
