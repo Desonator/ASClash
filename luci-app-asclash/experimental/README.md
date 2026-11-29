@@ -206,6 +206,12 @@ before publication, and interruption with TERM. With `UCODE_BIN` set, it also
 compares the batch after releasing the fixture lock. The fixture supplies its
 own decoded top-level rule and does not add a capture hook to installed ASClash.
 
+To verify an existing `ipcidr` MRS conversion independently, run
+`sh tests/test-grouped-mrs-conversion.sh /path/to/mihomo provider.mrs cached.txt`
+on a Linux host with GNU time and timeout. The test uses a private working
+directory, bounds process address space, file size and execution time, reports
+peak RSS, and compares the converted text byte for byte.
+
 `grouped-and-export.sh` converts the shell's already-normalized grouped
 metadata (`key|network|ports|action`) and content-keyed CIDR files into the
 renderer portion of the Ucode JSON contract. TCP/UDP marks are explicit
