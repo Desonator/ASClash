@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# Download/update only ASClash; package-manager hooks preserve Mihomo run state.
+# Download and install only the latest ASClash package. Mihomo is untouched.
 set -u
 
 API_URL="https://api.github.com/repos/Desonator/ASClash/releases/latest"
@@ -110,7 +110,7 @@ run_update() {
 		return "$install_result"
 	fi
 	write_status done "$version" || return 1
-	log "ASClash package updated to $version; the Mihomo binary was not replaced"
+	log "ASClash package updated to $version; Mihomo was not changed"
 }
 
 case "${1:-}" in

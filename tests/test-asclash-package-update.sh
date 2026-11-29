@@ -7,7 +7,7 @@ TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
 if grep -Fq '/etc/init.d/clash' "$HELPER"; then
-	echo 'ASClash updater must leave service lifecycle handling to the package manager hooks' >&2
+	echo 'ASClash package updater must not restart the Mihomo service' >&2
 	exit 1
 fi
 

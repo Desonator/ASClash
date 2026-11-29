@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-asclash
-PKG_VERSION:=4.8.5.10
+PKG_VERSION:=4.8.5.11
 PKG_RELEASE:=1
 PKG_MAINTAINER:=Desonator <https://github.com/Desonator>
 
@@ -108,89 +108,29 @@ endef
 
 define Package/$(PKG_NAME)/preinst
 #!/bin/sh
-ROOT="$${IPKG_INSTROOT:-}"
-CLASH_DIR="$${ROOT}/opt/clash"
-mkdir -p "$$CLASH_DIR" 2>/dev/null || exit 1
-write_upgrade_copy() {
-	source="$$1"
-	destination="$$2"
-	temp="$${destination}.tmp.$$$$"
-	rm -f "$$temp"
-	cp -p "$$source" "$$temp" && mv -f "$$temp" "$$destination" || {
-		rm -f "$$temp"
-		return 1
-	}
-}
-if [ "$${PKG_UPGRADE:-}" = "1" ]; then
-	[ ! -f "$$CLASH_DIR/config.yaml" ] || \
-		write_upgrade_copy "$$CLASH_DIR/config.yaml" "$$CLASH_DIR/.asclash-config-upgrade-pending" || exit 1
-	if [ -z "$$ROOT" ] && [ ! -f /tmp/asclash-package-upgrade-state ]; then
-		upgrade_state=stopped
-		if pidof clash >/dev/null 2>&1; then
-			upgrade_state=running
-		elif [ -L /etc/rc.d/S21clash ] && \
-		     ! grep -q 'record_package_upgrade_state()' /etc/init.d/clash 2>/dev/null; then
-			# Legacy init scripts were stopped before preinst and could not save
-			# running state; an enabled link is the safest available fallback.
-			upgrade_state=running
-		fi
-		printf '%s\n' "$$upgrade_state" > /tmp/asclash-package-upgrade-state || exit 1
-	fi
-else
-	[ ! -f "$$CLASH_DIR/config.yaml" ] || \
-		write_upgrade_copy "$$CLASH_DIR/config.yaml" "$$CLASH_DIR/.asclash-config-upgrade-pending" || exit 1
-	printf '%s\n' PENDING > "$$CLASH_DIR/.first-install-pending" || exit 1
-fi
-[ ! -f "$$CLASH_DIR/.dns_backup" ] || \
-	write_upgrade_copy "$$CLASH_DIR/.dns_backup" "$$CLASH_DIR/.asclash-dns-upgrade-pending" || exit 1
+mkdir -p /opt/clash 2>/dev/null || true
+[ -f /opt/clash/config.yaml ] && cp -p /opt/clash/config.yaml /opt/clash/.config.yaml.upgrade.bak
 exit 0
 endef
 
 define Package/$(PKG_NAME)/postinst
 #!/bin/sh
-ROOT="$${IPKG_INSTROOT:-}"
-CLASH_DIR="$${ROOT}/opt/clash"
-INIT_SCRIPT="$${ROOT}/etc/init.d/clash"
+if [ -n "$$IPKG_INSTROOT" ]; then
+	INIT_SCRIPT="$$IPKG_INSTROOT/etc/init.d/clash"
+else
+	INIT_SCRIPT="/etc/init.d/clash"
+fi
 if [ -f "$$INIT_SCRIPT" ]; then
 	chown 0:0 "$$INIT_SCRIPT" || exit 1
 	chmod 0755 "$$INIT_SCRIPT" || exit 1
 fi
-
-if [ -f "$$CLASH_DIR/.asclash-config-upgrade-pending" ]; then
-	mv -f "$$CLASH_DIR/.asclash-config-upgrade-pending" "$$CLASH_DIR/config.yaml" || exit 1
-	rm -f "$$CLASH_DIR/.config.yaml.upgrade.bak"
-elif [ -f "$$CLASH_DIR/.config.yaml.upgrade.bak" ]; then
-	mv -f "$$CLASH_DIR/.config.yaml.upgrade.bak" "$$CLASH_DIR/config.yaml" || exit 1
-	FIRST_INSTALL=0
-fi
-if [ "$${PKG_UPGRADE:-}" = "1" ]; then
+if [ -f /opt/clash/.config.yaml.upgrade.bak ]; then
+	mv /opt/clash/.config.yaml.upgrade.bak /opt/clash/config.yaml
 	FIRST_INSTALL=0
 else
 	FIRST_INSTALL=1
 fi
-
-if [ -f "$$CLASH_DIR/.asclash-dns-upgrade-pending" ]; then
-	if [ -f "$$CLASH_DIR/.dns_backup" ]; then
-		rm -f "$$CLASH_DIR/.asclash-dns-upgrade-pending"
-	else
-		mv -f "$$CLASH_DIR/.asclash-dns-upgrade-pending" "$$CLASH_DIR/.dns_backup" || exit 1
-	fi
-fi
-
-if [ "$$FIRST_INSTALL" = "1" ] && [ ! -f "$$CLASH_DIR/.first-install-pending" ]; then
-	printf '%s\n' PENDING > "$$CLASH_DIR/.first-install-pending" || exit 1
-fi
-if [ -f "$$CLASH_DIR/.first-install-pending" ] && [ -f "$$CLASH_DIR/config.yaml" ]; then
-	first_install_hash=$$(md5sum "$$CLASH_DIR/config.yaml" 2>/dev/null | cut -d' ' -f1)
-	[ -n "$$first_install_hash" ] || exit 1
-	temp_marker="$$CLASH_DIR/.first-install-pending.tmp.$$$$"
-	printf '%s\n' "$$first_install_hash" > "$$temp_marker" && mv -f "$$temp_marker" "$$CLASH_DIR/.first-install-pending" || {
-		rm -f "$$temp_marker"
-		exit 1
-	}
-fi
-
-if [ -z "$$ROOT" ]; then
+[ -n "$$IPKG_INSTROOT" ] || {
 	/etc/init.d/rpcd reload
 	rm -f /tmp/luci-*
 
@@ -211,20 +151,12 @@ if [ -z "$$ROOT" ]; then
 		echo "$$CRON_LINE" >> "$$CRON_FILE"
 		/etc/init.d/cron restart >/dev/null 2>&1 || true
 	fi
-else
-	"$$ROOT/etc/rc.common" "$$INIT_SCRIPT" disable 2>/dev/null || true
-fi
+}
 exit 0
 endef
 
 define Package/$(PKG_NAME)/postrm
 #!/bin/sh
-case "$$1" in
-	upgrade|failed-upgrade|abort-upgrade)
-		# opkg calls the old postrm during upgrades; preserve runtime state.
-		exit 0
-		;;
-esac
 [ -n "$$IPKG_INSTROOT" ] || {
 	# Clean up cron job for clash-rules update, if present
 	CRON_FILE="/etc/crontabs/root"
@@ -235,11 +167,11 @@ esac
 
 	rm -rf /opt/clash/ui
 	rm -f /opt/clash/ruleset
-	# A remaining DNS backup means stop/restore could not verify recovery; keep it.
+	rm -f /opt/clash/.dns_backup
 	rm -rf /tmp/clash
-	rm -f /tmp/asclash-package-upgrade-state /opt/clash/.first-install-pending
 	rm -rf /www/luci-static/resources/view/asclash /www/luci-static/resources/view/ssclash
 	rm -f /usr/lib/lua/luci/i18n/asclash.*.lmo /usr/lib/lua/luci/i18n/ssclash.*.lmo
+	rm -f /opt/clash/.config.yaml.upgrade.bak
 	rm -f /etc/hotplug.d/iface/40-clash
 	rm -f /etc/hotplug.d/net/99-clash-tun
 	rm -f /etc/apk/protected_paths.d/asclash.list /etc/apk/protected_paths.d/ssclash.list

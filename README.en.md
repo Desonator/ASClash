@@ -16,7 +16,6 @@ The comparison below is with the LuCI application in the [SSClash repository](ht
 | --- | --- |
 | Diagnostics | A separate page checks service and core state, local Mihomo API availability, and consistency between the configured network mode and nftables, `ip rule`, routes and the TUN interface. Checks are read-only. |
 | Rule-list status | Shows the latest list-generation cycle, states and counters for plain IP-CIDR and grouped AND lists, parser/provider issues, and whether the previous list was retained while provider files were unavailable. Historical log messages remain separately expandable. |
-| Rule refresh | Plain and grouped lists are applied in one nftables transaction; caching avoids repeated parsing, and failed subscription-address updates are retried on the next cycle. |
 | Fake-IP IP-CIDR | Builds an IPv4 list from referenced rule providers and supported inline rules. LuCI shows per-provider counts and an FAQ; manual entries outside the generated block are preserved. |
 | Forced DNS | Redirects client IPv4 TCP/UDP requests to router port 53 and reports active rules and conntrack-flow counters in Diagnostics. It follows interface-processing scope and exempts DIRECT sources. |
 | Grouped AND rules | Supported `AND` rules are translated into IPv4 nftables sets and compact protocol/port rules. Matching sources/sets can be reused while TCP/UDP and port conditions stay separate. |
@@ -25,13 +24,6 @@ The comparison below is with the LuCI application in the [SSClash repository](ht
 | Kernel source | The installer offers official Mihomo or Prizrak-Core. The selection is saved in settings; router architecture is detected automatically. |
 | Project updates | The Status tab can check for and install the latest ASClash package without showing release notes. This action does not update the Mihomo core. |
 | Service operation | Status notifications report service restarts and rule-list generation/application; the configuration page includes service controls and a dashboard link. |
-
-### Using the additions
-
-1. In **Settings**, select interfaces and network mode; optionally enable forced DNS and manage DIRECT for devices with permanent DHCP reservations.
-2. Use **Status** to check the service, IP-CIDR and grouped AND list generation, and available updates. Smart groups require a core exposing the corresponding API.
-3. Use **Diagnostics** to check DNS, firewall, routes and skipped providers. A green list status checks component presence and source digests; it does not compare every kernel set element with the files.
-4. Restart the service after changing DNS or network mode. Routine provider refreshes update IP-CIDR lists without rebuilding the entire firewall table.
 
 See [Traffic processing and IP-CIDR lists](#traffic-processing-and-ip-cidr-lists) for behavior and limitations.
 
@@ -135,15 +127,6 @@ The Diagnostics “Processing performance” section reports the last cycle: con
 Parsed providers are cached in RAM by content, behavior, format and parser version (up to 64 results and 16 MiB). Successful empty results are cached; failed parses are never published. Large intermediate lists are streamed through files in `/tmp`. These optimizations do not change routing order or DIRECT/Fake-IP behavior.
 
 ## Traffic processing and IP-CIDR lists
-
-The path of client IPv4 traffic has four stages:
-
-1. Interface mode selects the clients processed by ASClash. When enabled, forced DNS redirects eligible TCP/UDP port 53 queries to the router.
-2. With Fake-IP, the firewall recognizes the configured range. In `whitelist` and `rule` modes, plain and grouped IP-CIDR lists also select matching connections to real addresses for Mihomo.
-3. The firewall applies exclusions and source policy, then marks traffic. TPROXY, TUN or MIXED delivers it to the core, where Mihomo rules determine the final action.
-4. List refreshes apply the plain and grouped lists in one nftables transaction. A failed transaction leaves the previous active policy in place; service startup rebuilds the table.
-
-The plain set remains connected to firewall rules even if empty at startup, so addresses loaded later take effect without rebuilding the table. Restart the service after changing network mode or DNS configuration.
 
 ASClash installs firewall and policy-routing rules for selected interfaces. Reserved/local networks, proxy-server addresses, service ports and already-marked traffic are excluded to reduce routing loops. The firewall decides which connections reach Mihomo; Mihomo's configuration and rule order decide the final route/action for those connections.
 
