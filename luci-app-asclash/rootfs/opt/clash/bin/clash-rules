@@ -1484,6 +1484,13 @@ grouped_rule_set_operands() {
     }'
 }
 
+grouped_source_artifact_digest() {
+    local hashes digest
+    hashes=$(md5sum /tmp/clash/fakeip_port_groups /tmp/clash/fakeip_port_group_set_*.cidr 2>/dev/null) || return 1
+    digest=$(printf '%s\n' "$hashes" | md5sum) || return 1
+    printf '%s\n' "${digest%% *}"
+}
+
 generate_grouped_port_sources_impl() {
     # Do not parse large provider files unless the grouped feature is enabled.
     # The previous implementation generated diagnostic files even while the
@@ -1581,12 +1588,18 @@ EOF
        [ -n "$saved_digest" ] && [ "$grouped_digest" = "$saved_digest" ] \
        && { [ -n "$missing_artifacts" ] || [ -z "$identity" ] || [ "$identity|$saved_digest" = "$saved_identity" ]; } \
        && [ -s /tmp/clash/fakeip_port_groups ] \
-       && [ -s /tmp/clash/fakeip_port_groups.nft ] \
        && [ -s "$GROUPED_FAKEIP_STATS_FILE" ] \
        && [ -s "$GROUPED_FAKEIP_SUMMARY_FILE" ]; then
-        msg "Grouped fakeip sources unchanged, skipping regeneration"
-        [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'cache|grouped_list|hit\n' >> "$ASCLASH_PROFILE_FILE"
-        return 0
+        if [ -s /tmp/clash/fakeip_port_groups.nft ] ||
+           { [ -z "$missing_artifacts" ] && [ -n "$identity" ] &&
+             [ "$identity|$saved_digest" = "$saved_identity" ] &&
+             [ "${grouped_rebuild_source_digest:-}" = "$saved_digest" ] &&
+             [ -n "${grouped_rebuild_artifact_digest:-}" ] &&
+             [ "$grouped_rebuild_artifact_digest" = "$(grouped_source_artifact_digest)" ]; }; then
+            msg "Grouped fakeip sources unchanged, skipping regeneration"
+            [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'cache|grouped_list|hit\n' >> "$ASCLASH_PROFILE_FILE"
+            return 0
+        fi
     fi
     [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'cache|grouped_list|miss\n' >> "$ASCLASH_PROFILE_FILE"
     rm -f "${GROUPED_FAKEIP_DIGEST_FILE}.complete" || return 1
@@ -4880,6 +4893,9 @@ finalize_grouped_list_diagnostics() {
 
 run_update_cycle() {
     local trigger="$1" readiness="$2" old_grouped_digest new_grouped_digest update_rc
+    # Only the rebuild nested in this locked update may reuse its fresh inputs
+    # when the rendered batch has been invalidated.
+    local grouped_rebuild_source_digest="" grouped_rebuild_artifact_digest=""
     acquire_update_lock || return 0
     ASCLASH_OPERATION_LOCK_HELD="true"
     ASCLASH_UPDATE_DEFERRED="false"
@@ -4902,6 +4918,8 @@ run_update_cycle() {
         if [ -n "$new_grouped_digest" ] && [ "$new_grouped_digest" != "$old_grouped_digest" ]; then
             if hash nft 2>/dev/null; then
                 msg "Grouped fakeip sources changed, rebuilding nftables rules"
+                grouped_rebuild_source_digest="$new_grouped_digest"
+                grouped_rebuild_artifact_digest=$(grouped_source_artifact_digest) || grouped_rebuild_artifact_digest=""
                 rm -f /tmp/clash/fakeip_port_groups.nft
                 start || update_rc=$?
             else

@@ -32,7 +32,7 @@ for name in \
 	profile_now_ms select_rule_provider_rows \
 	extract_ipv4_cidr_from_rule_provider_file extract_classical_and_ipcidr_entries \
 	is_valid_ip is_valid_ipv4_cidr intersect_ipv4_cidr_files filter_valid_provider_entries \
-	extract_grouped_port_rules grouped_rule_set_operands record_grouped_source_operand generate_grouped_port_sources_impl capture_grouped_renderer_snapshot run_grouped_renderer_stage submit_grouped_batch apply_grouped_port_nft_rules_impl start_unlocked; do
+	extract_grouped_port_rules grouped_rule_set_operands grouped_source_artifact_digest record_grouped_source_operand generate_grouped_port_sources_impl capture_grouped_renderer_snapshot run_grouped_renderer_stage submit_grouped_batch apply_grouped_port_nft_rules_impl start_unlocked; do
 	awk -v name="$name" '
 		$0 ~ ("^" name "\\(\\) [({]") { active=1 }
 		active && /^[A-Za-z_][A-Za-z0-9_]*\(\) [({]/ && $0 !~ ("^" name "\\(\\) [({]") { exit }
@@ -96,6 +96,10 @@ MARK_TPROXY=0x80
 MARK_TUN_UDP=0x81
 PROXY_MODE=${TEST_PROXY_MODE:-mixed}
 ASCLASH_PROFILE_FILE=''
+if [ "${TEST_REBUILD_GROUPED:-0}" = 1 ]; then
+	ASCLASH_PROFILE_FILE="$TEST_ROOT/profile"
+	: > "$ASCLASH_PROFILE_FILE"
+fi
 
 profile_run() { shift; "$@"; }
 if [ -n "${TEST_GROUPED_CONFIG:-}" ]; then
@@ -172,6 +176,16 @@ if [ "${TEST_CAPTURE_SOURCES:-0}" = 1 ]; then
 	ASCLASH_CAPTURE_GROUPED_SOURCES=true start_unlocked
 else
 	generate_grouped_port_sources_impl
+	if [ "${TEST_REBUILD_GROUPED:-0}" = 1 ]; then
+		grouped_rebuild_source_digest=$(cat "$GROUPED_FAKEIP_DIGEST_FILE")
+		grouped_rebuild_artifact_digest=$(grouped_source_artifact_digest)
+		if [ "${TEST_DAMAGE_GROUPED_ARTIFACT:-0}" = 1 ]; then
+			set -- "$TEST_RUNTIME"/fakeip_port_group_set_*.cidr
+			printf '%s\n' '198.51.100.0/24' >> "$1"
+		fi
+		rm -f "$TEST_RUNTIME/fakeip_port_groups.nft"
+		generate_grouped_port_sources_impl
+	fi
 	apply_grouped_port_nft_rules_impl
 fi
 [ -s "$TEST_RUNTIME/fakeip_port_groups" ]
