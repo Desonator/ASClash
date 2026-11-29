@@ -207,8 +207,19 @@ change before publication, and checks TERM cleanup. It kills the fixture with
 SIGKILL on both sides of the rename, then verifies that the next invocation
 reclaims an abandoned staging directory or preserves the published snapshot.
 With `UCODE_BIN` set, it also compares the batch after releasing the fixture
-lock. The fixture supplies its own decoded top-level rule. Installed ASClash
-continues to use its existing operation lock and has no capture hook.
+lock. The fixture supplies its own decoded top-level rule.
+
+For a controlled diagnostic invocation of `clash-rules`, set
+`ASCLASH_CAPTURE_GROUPED_RENDERER=true` in its environment. After successful
+grouped nft submission and writing the grouped digest, a process holding the
+service operation lock can publish a private
+`/tmp/clash/grouped-shadow.*` directory. It contains the exact shell batch,
+renderer metadata and CIDR sets, the grouped digest, and the TCP and UDP marks
+on successive lines of `marks`. This captures one grouped step, which can
+still be rolled back by a failure later in the enclosing firewall operation.
+Run `grouped-and-shadow-artifacts.sh` against this directory separately and
+remove the snapshot after comparison. Capture failures are logged and leave
+the grouped apply result intact. Use this flag for individual diagnostic runs.
 
 To verify an existing `ipcidr` MRS conversion independently, run
 `sh tests/test-grouped-mrs-conversion.sh /path/to/mihomo provider.mrs cached.txt`

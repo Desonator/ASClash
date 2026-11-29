@@ -142,3 +142,49 @@ snapshot_checksums "$run/capture" > "$run/actual"
 cmp "$run/original" "$run/actual"
 assert_unlocked
 echo 'Grouped generation capture tests passed.'
+
+renderer_fixture() {
+    run="$tmp/renderer-$1"
+    mkdir "$run"
+    TEST_APPLY_GROUPED=1 ASCLASH_CAPTURE_GROUPED_RENDERER="$2" TEST_OPERATION_LOCK_HELD="$3" \
+        TEST_FAIL_RENDERER_CAPTURE="$4" sh "$harness" "$rules_script" \
+        "$tmp/providers" "$tmp/rules" "$tmp/manifest" "$run" > "$run/log" 2>&1 ||
+        { cat "$run/log" >&2; exit 1; }
+}
+
+renderer_fixture enabled true true 0
+set -- "$run/runtime"/grouped-shadow.*
+[ "$#" -eq 1 ]
+snapshot=$1
+cmp "$snapshot/batch" "$run/nft-apply-called"
+cmp "$snapshot/metadata" "$run/runtime/fakeip_port_groups"
+cmp "$snapshot/digest" "$run/runtime/fakeip_port_groups.applied.digest"
+printf '%s\n' 0x80 0x81 > "$run/marks"
+cmp "$snapshot/marks" "$run/marks"
+for cidr in "$snapshot"/*.cidr; do cmp "$cidr" "$run/runtime/${cidr##*/}"; done
+if [ -n "${UCODE_BIN:-}" ]; then
+    UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-shadow-artifacts.sh" \
+        "$snapshot/metadata" "$snapshot" 0x80 0x81 "$snapshot/batch" > "$run/shadow.log" 2>&1 ||
+        { cat "$run/shadow.log" >&2; exit 1; }
+    sed 's/0x80/0x82/g' "$snapshot/batch" > "$run/wrong-batch"
+    status=0
+    UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-shadow-artifacts.sh" \
+        "$snapshot/metadata" "$snapshot" 0x80 0x81 "$run/wrong-batch" > "$run/shadow.log" 2>&1 || status=$?
+    [ "$status" -eq 1 ]
+    grep -q 'shadow: mismatch' "$run/shadow.log"
+    cmp "$snapshot/batch" "$run/nft-apply-called"
+fi
+
+assert_no_renderer_snapshot() {
+    for snapshot_path in "$run/runtime"/grouped-shadow.* "$run/runtime"/.grouped-shadow.*; do
+        [ ! -e "$snapshot_path" ]
+    done
+}
+renderer_fixture disabled false true 0
+assert_no_renderer_snapshot
+renderer_fixture unlocked true false 0
+assert_no_renderer_snapshot
+renderer_fixture copy-failed true true 1
+assert_no_renderer_snapshot
+grep -q 'Could not capture grouped renderer snapshot' "$run/log"
+echo 'Grouped renderer snapshot tests passed.'

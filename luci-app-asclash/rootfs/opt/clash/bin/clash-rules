@@ -1796,6 +1796,26 @@ apply_grouped_port_nft_rules() {
     profile_run grouped_nft apply_grouped_port_nft_rules_impl
 }
 
+capture_grouped_renderer_snapshot() (
+    umask 077
+    local batch="$1" udp_mark="$2" stage set_file
+    stage=$(mktemp -d /tmp/clash/.grouped-shadow.XXXXXX) || exit 1
+    trap 'rm -rf "$stage"' 0
+    trap 'exit 1' HUP INT TERM
+    cp "$batch" "$stage/batch" || exit 1
+    cp /tmp/clash/fakeip_port_groups "$stage/metadata" || exit 1
+    cp "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" "$stage/digest" || exit 1
+    printf '%s\n' "$MARK_TPROXY" "$udp_mark" > "$stage/marks" || exit 1
+    for set_file in /tmp/clash/fakeip_port_group_set_*.cidr; do
+        [ -s "$set_file" ] || continue
+        cp "$set_file" "$stage/" || exit 1
+    done
+    local published="${stage%/*}/${stage##*/.}"
+    [ ! -e "$published" ] && [ ! -L "$published" ] || exit 1
+    mv "$stage" "$published" || exit 1
+    msg "Grouped renderer snapshot: $published"
+)
+
 apply_grouped_port_nft_rules_impl() {
     [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = "true" ] || return 0
     if [ ! -s /tmp/clash/fakeip_port_groups ]; then
@@ -1948,6 +1968,11 @@ apply_grouped_port_nft_rules_impl() {
         printf '%s\n' "$source_digest" > "${GROUPED_FAKEIP_APPLIED_DIGEST_FILE}.tmp.$$" \
             && mv -f "${GROUPED_FAKEIP_APPLIED_DIGEST_FILE}.tmp.$$" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" \
             || { warn "Grouped nft rules were applied but their confirmation marker could not be saved"; return 1; }
+        if [ "${ASCLASH_CAPTURE_GROUPED_RENDERER:-false}" = "true" ] &&
+           [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = "true" ]; then
+            capture_grouped_renderer_snapshot "$batch" "$udp_mark" ||
+                warn "Could not capture grouped renderer snapshot"
+        fi
         return 0
     fi
     [ "$cache_hit" = "true" ] || rm -f "$batch_tmp"
