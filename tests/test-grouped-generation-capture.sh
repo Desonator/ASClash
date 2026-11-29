@@ -205,6 +205,16 @@ top=$(awk -F'|' '$1 == "top" && $2 == "top" { print $3 }' "$snapshot/sources/pro
 nested=$(awk -F'|' '$1 == "nested" && $2 == "voice" { print $3 }' "$snapshot/sources/providers")
 cmp "$tmp/providers/top.txt" "$snapshot/sources/$top"
 grep -Fxq '203.0.113.0/24|udp|50000' "$snapshot/sources/$nested"
+if [ -n "${UCODE_BIN:-}" ]; then
+    UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-replay-sources.sh" "$snapshot" > "$run/replay.log" 2>&1 ||
+        { cat "$run/replay.log" >&2; exit 1; }
+    grep -q 'shadow: identical' "$run/replay.log"
+    printf '%s\n' '198.51.100.0/24' > "$snapshot/sources/$top"
+    status=0
+    UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-replay-sources.sh" "$snapshot" > "$run/replay.log" 2>&1 || status=$?
+    [ "$status" -eq 1 ]
+    grep -q 'shadow: mismatch' "$run/replay.log"
+fi
 
 run="$tmp/renderer-sources-copy-failed"
 mkdir "$run"

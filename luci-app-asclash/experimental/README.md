@@ -229,6 +229,10 @@ operands, and a manifest of those operands. The source digest must match the
 applied grouped digest. Snapshots with known missing inputs are suppressed.
 The rows are evidence of what the shell generator consumed. YAML and raw
 classical/MRS provider bytes are outside this snapshot.
+Pass the published directory to `grouped-and-replay-sources.sh` with
+`UCODE_BIN` and `UCODE_MODULE` set. It reconstructs equivalent AND strings
+from the canonical rows, feeds the captured operands to the bounded Ucode
+pipeline, and compares its batch with the shell batch in the snapshot.
 
 To verify an existing `ipcidr` MRS conversion independently, run
 `sh tests/test-grouped-mrs-conversion.sh /path/to/mihomo provider.mrs cached.txt`
