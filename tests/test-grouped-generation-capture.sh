@@ -55,6 +55,13 @@ stop_capture() {
     pid=''
 }
 
+snapshot_checksums() (
+    cd "$1"
+    LC_ALL=C
+    export LC_ALL
+    sha256sum ./*
+)
+
 launch concurrent
 [ ! -e "$run/capture" ]
 cp "$run/capture.pending/provider-sources" "$run/staged-sources"
@@ -119,9 +126,10 @@ launch killed-after after
 [ ! -e "$run/capture.pending" ]
 assert_busy capture-next
 [ ! -e "$run/capture-next" ]
-cp -R "$run/capture" "$run/original"
+snapshot_checksums "$run/capture" > "$run/original"
 stop_capture KILL
-diff -r "$run/original" "$run/capture"
+snapshot_checksums "$run/capture" > "$run/actual"
+cmp "$run/original" "$run/actual"
 printf '%s\n' '192.0.2.0/25' > "$tmp/providers/top.txt"
 capture capture-next
 [ ! -e "$run/capture.pending" ]
@@ -130,6 +138,7 @@ if cmp -s "$run/capture/batch" "$run/capture-next/batch"; then
     echo 'New provider contents did not change the generated batch' >&2
     exit 1
 fi
-diff -r "$run/original" "$run/capture"
+snapshot_checksums "$run/capture" > "$run/actual"
+cmp "$run/original" "$run/actual"
 assert_unlocked
 echo 'Grouped generation capture tests passed.'
