@@ -630,38 +630,43 @@ has_network_route() {
 #
 # Pass a single leaf binary (e.g. nslookup, getent) — not a shell wrapper that
 # forks further children, since on timeout only the direct child is signalled.
-run_with_timeout() {
+run_with_timeout() (
     local timeout_secs="$1"
     shift
-    [ $# -gt 0 ] || return 1
+    [ $# -gt 0 ] || exit 1
 
-    local out
-    out=$(mktemp 2>/dev/null) || out="/tmp/clash_rwt.$$"
+    local work child="" watchdog="" rc=0
+    work=$(mktemp -d "${TMPDIR:-/tmp}/asclash-timeout.XXXXXX") || exit 1
+    trap '
+        [ -z "$watchdog" ] || kill "$watchdog" 2>/dev/null || :
+        [ -z "$child" ] || kill -KILL "$child" 2>/dev/null || :
+        rm -rf "$work"
+    ' 0
+    trap 'exit 1' HUP INT TERM
 
-    "$@" >"$out" 2>/dev/null &
-    local pid=$!
-    local waited=0
-
-    while kill -0 "$pid" 2>/dev/null; do
-        if [ "$waited" -ge "$timeout_secs" ]; then
-            kill -TERM "$pid" 2>/dev/null
-            sleep 1
-            kill -KILL "$pid" 2>/dev/null
-            wait "$pid" 2>/dev/null
-            cat "$out" 2>/dev/null
-            rm -f "$out"
-            return 124
+    ( exec "$@" ) > "$work/output" 2>/dev/null &
+    child=$!
+    (
+        local timer=""
+        trap '[ -z "$timer" ] || kill "$timer" 2>/dev/null; exit 0' TERM
+        sleep "$timeout_secs" &
+        timer=$!
+        if wait "$timer"; then
+            : > "$work/timed-out"
+            kill -KILL "$child" 2>/dev/null
         fi
-        sleep 1
-        waited=$((waited + 1))
-    done
+    ) </dev/null >/dev/null 2>&1 &
+    watchdog=$!
 
-    wait "$pid"
-    local rc=$?
-    cat "$out" 2>/dev/null
-    rm -f "$out"
-    return $rc
-}
+    wait "$child" 2>/dev/null || rc=$?
+    child=""
+    kill "$watchdog" 2>/dev/null || :
+    wait "$watchdog" 2>/dev/null || :
+    watchdog=""
+    cat "$work/output" 2>/dev/null
+    if [ "$rc" -ne 0 ] && [ -e "$work/timed-out" ]; then exit 124; fi
+    exit "$rc"
+)
 
 # Function to resolve domain name to IP addresses
 resolve_domain() {
