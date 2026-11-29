@@ -4,7 +4,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 RULES_SCRIPT="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
-for name in profile_now_ms select_rule_provider_rows grouped_rule_set_operands generate_grouped_port_sources_impl submit_grouped_batch apply_grouped_port_nft_rules_impl filter_valid_provider_entries; do
+for name in profile_now_ms profile_run select_rule_provider_rows grouped_rule_set_operands generate_grouped_port_sources_impl submit_grouped_batch render_grouped_port_nft_batch apply_grouped_port_nft_rules_impl filter_valid_provider_entries; do
     awk -v name="$name" '
         $0 ~ ("^" name "\\(\\) \\{") { active=1 }
         active && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ ("^" name "\\(\\) \\{") { exit }
@@ -32,7 +32,6 @@ ASCLASH_PROFILE_FILE=''
 MARK_TPROXY=0x80
 MARK_TUN_UDP=0x81
 PROXY_MODE=mixed
-profile_run() { shift; "$@"; }
 extract_grouped_port_rules() { printf '%s\n' 'IP-CIDR:10.0.0.0/24|tcp|443|VPN'; }
 extract_rule_providers() { printf '%s\n' 'alpha|ipcidr|file|./alpha.txt'; }
 extract_proxy_rule_set_names() { printf '%s\n' alpha; }
@@ -65,8 +64,24 @@ generate_grouped_port_sources_impl
 [ -s "$TEST_DIR/runtime/fakeip_port_groups" ]
 GROUPED_FAKEIP_PORT_RULES_DRY_RUN=true
 hash() { return 0; }
-nft() { [ "$1" = "-c" ] && return 0; return 99; }
+nft() {
+    case "$1" in
+        -c) return 0 ;;
+        -f) [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" = false ] ;;
+        *) return 99 ;;
+    esac
+}
+ASCLASH_PROFILE_FILE="$TEST_DIR/profile"
 apply_grouped_port_nft_rules_impl
+printf "%s\n" grouped_nft_render grouped_nft_check > "$TEST_DIR/expected-stages"
+cut -d "|" -f 2 "$ASCLASH_PROFILE_FILE" | diff - "$TEST_DIR/expected-stages"
+
+# A verified cached batch only needs submission on the next application.
+: > "$ASCLASH_PROFILE_FILE"
+GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
+apply_grouped_port_nft_rules_impl
+printf "%s\n" grouped_nft_apply > "$TEST_DIR/expected-stages"
+cut -d "|" -f 2 "$ASCLASH_PROFILE_FILE" | diff - "$TEST_DIR/expected-stages"
 set_key=$(awk -F'|' 'NR == 1 { print $1; exit }' "$TEST_DIR/runtime/fakeip_port_groups")
 set_short=$(printf '%s' "${set_key#set_}" | cut -c1-12)
 grep -Fqx "add element inet clash fp_${set_short} { 10.0.0.0/24 }" "$TEST_DIR/runtime/fakeip_port_groups.nft"

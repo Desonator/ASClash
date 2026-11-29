@@ -2013,7 +2013,7 @@ run_grouped_renderer_stage() (
 submit_grouped_batch() {
     if [ "${ASCLASH_GROUPED_UCODE_RENDERER:-false}" != true ] ||
        [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" != true ]; then
-        nft -f "$1"
+        profile_run grouped_nft_apply nft -f "$1"
         return $?
     fi
 
@@ -2033,15 +2033,84 @@ submit_grouped_batch() {
                     -D ASCLASH_OUTPUT=shadow-batch "$renderer_dir/grouped-and.uc" > "$stage/batch"
             ) 2>/dev/null && cmp -s "$shell_batch" "$stage/batch"; then
                 msg "Grouped Ucode renderer matched; submitting its batch"
-                nft -f "$stage/batch"
+                profile_run grouped_nft_apply nft -f "$stage/batch"
                 exit $?
             fi
             warn "Grouped Ucode renderer failed or differed; submitting the shell batch"
         else
             warn "Grouped Ucode renderer unavailable; submitting the shell batch"
         fi
-        nft -f "$shell_batch"
+        profile_run grouped_nft_apply nft -f "$shell_batch"
     )
+}
+
+render_grouped_port_nft_batch() {
+    local batch_tmp="$1" udp_mark="$2"
+    local group_file set_key short set_name key network ports action port_expr
+    : > "$batch_tmp"
+    # A content-shared CIDR set can be referenced by several protocol/port
+    # rules. Create and populate every unique set exactly once.
+    for group_file in /tmp/clash/fakeip_port_group_set_*.cidr; do
+        [ -s "$group_file" ] || continue
+        set_key="${group_file##*/fakeip_port_group_}"
+        set_key="${set_key%.cidr}"
+        short=$(printf '%s' "${set_key#set_}" | cut -c1-12)
+        set_name="fp_${short}"
+        printf 'add set inet clash %s { type ipv4_addr; flags interval; auto-merge; }\n' "$set_name" >> "$batch_tmp"
+        awk -v s="$set_name" '
+            BEGIN { n=0; line="" }
+            NF {
+                # Append before incrementing so the first CIDR is retained.
+                line = line (line ? ", " : "") $0
+                n++
+                if (n >= 500) {
+                    print "add element inet clash " s " { " line " }"
+                    n=0; line=""
+                }
+            }
+            END { if (n) print "add element inet clash " s " { " line " }" }
+        ' "$group_file" >> "$batch_tmp"
+    done
+
+    # Keep every distinct NETWORK/DST-PORT condition as its own rule, while
+    # pointing it at the shared set selected above.
+    while IFS='|' read -r key network ports action; do
+        [ -n "$key" ] || continue
+        short=$(printf '%s' "${key#set_}" | cut -c1-12)
+        set_name="fp_${short}"
+        group_file="/tmp/clash/fakeip_port_group_${key}.cidr"
+        [ -s "$group_file" ] || continue
+
+        case "$ports" in
+            *,*) port_expr="{ $ports }" ;;
+            *)   port_expr="$ports" ;;
+        esac
+        case "$network" in
+            tcp)
+                if [ "$action" = "reject" ]; then
+                    printf 'add rule inet clash CLASH_MARK ip daddr @%s tcp dport %s counter reject\n' "$set_name" "$port_expr" >> "$batch_tmp"
+                else
+                    printf 'add rule inet clash CLASH_MARK ip daddr @%s tcp dport %s counter meta mark set %s\n' "$set_name" "$port_expr" "$MARK_TPROXY" >> "$batch_tmp"
+                fi
+                ;;
+            udp)
+                if [ "$action" = "reject" ]; then
+                    printf 'add rule inet clash CLASH_MARK ip daddr @%s udp dport %s counter reject\n' "$set_name" "$port_expr" >> "$batch_tmp"
+                else
+                    printf 'add rule inet clash CLASH_MARK ip daddr @%s udp dport %s counter meta mark set %s\n' "$set_name" "$port_expr" "$udp_mark" >> "$batch_tmp"
+                fi
+                ;;
+            *)
+                if [ "$action" = "reject" ]; then
+                    printf 'add rule inet clash CLASH_MARK ip daddr @%s tcp dport %s counter reject\n' "$set_name" "$port_expr" >> "$batch_tmp"
+                    printf 'add rule inet clash CLASH_MARK ip daddr @%s udp dport %s counter reject\n' "$set_name" "$port_expr" >> "$batch_tmp"
+                else
+                    printf 'add rule inet clash CLASH_MARK ip daddr @%s tcp dport %s counter meta mark set %s\n' "$set_name" "$port_expr" "$MARK_TPROXY" >> "$batch_tmp"
+                    printf 'add rule inet clash CLASH_MARK ip daddr @%s udp dport %s counter meta mark set %s\n' "$set_name" "$port_expr" "$udp_mark" >> "$batch_tmp"
+                fi
+                ;;
+        esac
+    done < /tmp/clash/fakeip_port_groups
 }
 
 apply_grouped_port_nft_rules_impl() {
@@ -2099,81 +2168,17 @@ apply_grouped_port_nft_rules_impl() {
     fi
 
     if [ "$cache_hit" != "true" ]; then
-    : > "$batch_tmp"
-    # A content-shared CIDR set can be referenced by several protocol/port
-    # rules. Create and populate every unique set exactly once.
-    for group_file in /tmp/clash/fakeip_port_group_set_*.cidr; do
-        [ -s "$group_file" ] || continue
-        set_key="${group_file##*/fakeip_port_group_}"
-        set_key="${set_key%.cidr}"
-        short=$(printf '%s' "${set_key#set_}" | cut -c1-12)
-        set_name="fp_${short}"
-        printf 'add set inet clash %s { type ipv4_addr; flags interval; auto-merge; }\n' "$set_name" >> "$batch_tmp"
-        awk -v s="$set_name" '
-            BEGIN { n=0; line="" }
-            NF {
-                # Append before incrementing so the first CIDR is retained.
-                line = line (line ? ", " : "") $0
-                n++
-                if (n >= 500) {
-                    print "add element inet clash " s " { " line " }"
-                    n=0; line=""
-                }
-            }
-            END { if (n) print "add element inet clash " s " { " line " }" }
-        ' "$group_file" >> "$batch_tmp"
-    done
+        profile_run grouped_nft_render render_grouped_port_nft_batch "$batch_tmp" "$udp_mark"
 
-    # Keep every distinct NETWORK/DST-PORT condition as its own rule, while
-    # pointing it at the shared set selected above.
-    while IFS='|' read -r key network ports action; do
-        [ -n "$key" ] || continue
-        local short set_name group_file port_expr
-        short=$(printf '%s' "${key#set_}" | cut -c1-12)
-        set_name="fp_${short}"
-        group_file="/tmp/clash/fakeip_port_group_${key}.cidr"
-        [ -s "$group_file" ] || continue
-
-        case "$ports" in
-            *,*) port_expr="{ $ports }" ;;
-            *)   port_expr="$ports" ;;
-        esac
-        case "$network" in
-            tcp)
-                if [ "$action" = "reject" ]; then
-                    printf 'add rule inet clash CLASH_MARK ip daddr @%s tcp dport %s counter reject\n' "$set_name" "$port_expr" >> "$batch_tmp"
-                else
-                    printf 'add rule inet clash CLASH_MARK ip daddr @%s tcp dport %s counter meta mark set %s\n' "$set_name" "$port_expr" "$MARK_TPROXY" >> "$batch_tmp"
-                fi
-                ;;
-            udp)
-                if [ "$action" = "reject" ]; then
-                    printf 'add rule inet clash CLASH_MARK ip daddr @%s udp dport %s counter reject\n' "$set_name" "$port_expr" >> "$batch_tmp"
-                else
-                    printf 'add rule inet clash CLASH_MARK ip daddr @%s udp dport %s counter meta mark set %s\n' "$set_name" "$port_expr" "$udp_mark" >> "$batch_tmp"
-                fi
-                ;;
-            *)
-                if [ "$action" = "reject" ]; then
-                    printf 'add rule inet clash CLASH_MARK ip daddr @%s tcp dport %s counter reject\n' "$set_name" "$port_expr" >> "$batch_tmp"
-                    printf 'add rule inet clash CLASH_MARK ip daddr @%s udp dport %s counter reject\n' "$set_name" "$port_expr" >> "$batch_tmp"
-                else
-                    printf 'add rule inet clash CLASH_MARK ip daddr @%s tcp dport %s counter meta mark set %s\n' "$set_name" "$port_expr" "$MARK_TPROXY" >> "$batch_tmp"
-                    printf 'add rule inet clash CLASH_MARK ip daddr @%s udp dport %s counter meta mark set %s\n' "$set_name" "$port_expr" "$udp_mark" >> "$batch_tmp"
-                fi
-                ;;
-        esac
-    done < /tmp/clash/fakeip_port_groups
-
-    if [ ! -s "$batch_tmp" ]; then
-        rm -f "$batch_tmp" "$batch" "$batch_digest_file" "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE"
-        return 0
-    fi
-    if ! nft -c -f "$batch_tmp"; then
-        rm -f "$batch_tmp"
-        warn "Generated grouped nft batch failed validation; cached batch was preserved"
-        return 1
-    fi
+        if [ ! -s "$batch_tmp" ]; then
+            rm -f "$batch_tmp" "$batch" "$batch_digest_file" "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE"
+            return 0
+        fi
+        if ! profile_run grouped_nft_check nft -c -f "$batch_tmp"; then
+            rm -f "$batch_tmp"
+            warn "Generated grouped nft batch failed validation; cached batch was preserved"
+            return 1
+        fi
     fi
 
     if [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" = "true" ]; then
