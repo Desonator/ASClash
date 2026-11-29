@@ -94,7 +94,15 @@ grep -q '^timing|provider_parse|0|1$' "$ASCLASH_PROFILE_FILE"
 # A simulated reboot clears only RAM state; persistent conversion is reused.
 calls_before=$(wc -l < "$TEST_DIR/calls")
 rm -f "$TEST_DIR/runtime/parsed_provider_cache"/*.parsed
+sha256sum() {
+    if [ "$#" -eq 1 ] && [ "$1" = "$TEST_DIR/b/same.mrs" ]; then
+        printf '%s\n' source >> "$TEST_DIR/hash-calls"
+    fi
+    command sha256sum "$@"
+}
 [ "$(parse "$TEST_DIR/b/same.mrs")" = 20.0.0.0/24 ]
+[ "$(wc -l < "$TEST_DIR/hash-calls")" -eq 2 ]
+unset -f sha256sum
 [ "$(wc -l < "$TEST_DIR/calls")" -eq "$calls_before" ]
 # Both count and byte limits are enforced on publication.
 cache="$TEST_DIR/runtime/parsed_provider_cache"

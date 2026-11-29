@@ -1541,7 +1541,7 @@ generate_grouped_port_sources_impl() {
     digest_input="$digest_input\nauto=${auto_digest%% *}"
     # A complete generation can be reused across a provider outage only for
     # the same policy. Provider bytes are intentionally excluded from this key.
-    local missing_artifacts="" identity config_hash saved_identity
+    local missing_artifacts="" identity config_hash saved_identity provider_hash
     config_hash=$(md5sum "$CONFIG_FILE" 2>/dev/null) || config_hash=""
     identity=""
     if [ -n "$config_hash" ]; then
@@ -1562,7 +1562,8 @@ generate_grouped_port_sources_impl() {
         fi
         digest_input="$digest_input\n$_provider|$_behavior|$_type|$_path"
         if [ -f "$_full" ]; then
-            digest_input="$digest_input\n$_full:$(md5sum "$_full" 2>/dev/null | awk '{print $1}')"
+            provider_hash=$(md5sum "$_full" 2>/dev/null) || provider_hash=""
+            digest_input="$digest_input\n$_full:${provider_hash%% *}"
         else
             digest_input="$digest_input\nmissing:$_full"
         fi
@@ -2372,7 +2373,7 @@ parsed_provider_cache() {
     [ -z "${ASCLASH_PROFILE_FILE:-}" ] || printf 'cache|provider|miss\n' >> "$ASCLASH_PROFILE_FILE"
     work=$(mktemp "$dir/.parse.XXXXXX") || return 2
     case "$kind" in
-        ipv4) profile_run provider_parse extract_ipv4_cidr_from_rule_provider_file "$file" "$behavior" uncached > "$work" ;;
+        ipv4) profile_run provider_parse extract_ipv4_cidr_from_rule_provider_file "$file" "$behavior" uncached "$hash" "$digest" > "$work" ;;
         nested) profile_run provider_parse extract_classical_and_ipcidr_entries "$file" uncached > "$work" ;;
         *) rm -f "$work"; return 2 ;;
     esac
@@ -2440,11 +2441,17 @@ extract_ipv4_cidr_from_rule_provider_file() {
     local parse_file="$file"
     case "$file" in
         *.mrs)
-            local cache_file conversion_dir="/opt/clash/lst/mrs_cache" conversion_key conversion_entry conversion_hash=sha256sum
+            local cache_file conversion_dir="/opt/clash/lst/mrs_cache" conversion_entry
+            local conversion_hash="${4:-}" conversion_digest="${5:-}" conversion_key
             mkdir -p /tmp/clash || return 2
-            command -v sha256sum >/dev/null 2>&1 || conversion_hash=md5sum
-            conversion_key=$("$conversion_hash" "$file" 2>/dev/null) || return 2
-            conversion_key="v1_${behavior}_${conversion_key%% *}"
+            if [ -z "$conversion_digest" ]; then
+                conversion_hash=sha256sum
+                command -v sha256sum >/dev/null 2>&1 || conversion_hash=md5sum
+                conversion_digest=$("$conversion_hash" "$file" 2>/dev/null) || return 2
+            fi
+            # The locked parsed-provider cache already hashed these bytes.
+            # Both conversion and parsed-cache publication still recheck them.
+            conversion_key="v1_${behavior}_${conversion_digest%% *}"
             conversion_entry="$conversion_dir/$conversion_key.txt"
             if [ -f "$conversion_entry" ] && [ ! -L "$conversion_entry" ]; then
                 parse_file="$conversion_entry"
@@ -4059,7 +4066,7 @@ refresh_fakeip_whitelist_file_impl() {
     # their files. Hashing every provider file alone misses config rule changes
     # when the set of available provider files stays the same.
     local _fp_base_dir _fp_digest_file _fp_current_digest _fp_saved_digest
-    local _fp_selected _fp_providers _fp_inline _fp_summary_count existing_auto_count _fp_issues_file _fp_provider_line _fp_path _fp_full_path _fp_only_missing
+    local _fp_selected _fp_providers _fp_inline _fp_summary_count existing_auto_count _fp_issues_file _fp_only_missing
     _fp_base_dir=$(get_providers_base_dir)
     _fp_digest_file="/opt/clash/lst/mrs_cache/.whitelist_src_digest"
     mkdir -p /opt/clash/lst/mrs_cache 2>/dev/null
@@ -4069,22 +4076,6 @@ refresh_fakeip_whitelist_file_impl() {
     _fp_issues_file="/tmp/clash/fakeip_whitelist_source_issues.$$"
     mkdir -p /tmp/clash 2>/dev/null
     : > "$_fp_issues_file"
-    printf '%s\n' "$_fp_selected" | while IFS= read -r _fp_name; do
-        [ -n "$_fp_name" ] || continue
-        _fp_provider_line=$(printf '%s\n' "$_fp_providers" | awk -F'|' -v n="$_fp_name" '$1 == n { print; exit }')
-        if [ -z "$_fp_provider_line" ]; then
-            printf '%s||undefined\n' "$_fp_name" >> "$_fp_issues_file"
-            continue
-        fi
-        _fp_path=$(printf '%s\n' "$_fp_provider_line" | awk -F'|' '{print $4}')
-        case "$_fp_path" in
-            ./*) _fp_full_path="$_fp_base_dir/${_fp_path#./}" ;;
-            /*) _fp_full_path="$_fp_path" ;;
-            *) _fp_full_path="$_fp_base_dir/$_fp_path" ;;
-        esac
-        [ -f "$_fp_full_path" ] || printf '%s|%s|missing\n' "$_fp_name" "$_fp_full_path" >> "$_fp_issues_file"
-    done
-    FAKEIP_REFRESH_ISSUES=$(cat "$_fp_issues_file" 2>/dev/null)
     local scan_started
     scan_started=$(profile_now_ms)
     _fp_current_digest=$(
@@ -4096,26 +4087,36 @@ refresh_fakeip_whitelist_file_impl() {
                 _provider_line=$(printf '%s\n' "$_fp_providers" | awk -F'|' -v n="$_n" '$1 == n { print; exit }')
                 if [ -z "$_provider_line" ]; then
                     printf 'undefined-provider=%s\n' "$_n"
+                    printf '%s||undefined\n' "$_n" >> "$_fp_issues_file"
                     continue
                 fi
                 printf 'provider=%s\n' "$_provider_line"
-                _beh=$(printf '%s\n' "$_provider_line" | awk -F'|' '{print $2}')
-                _path=$(printf '%s\n' "$_provider_line" | awk -F'|' '{print $4}')
+                IFS='|' read -r _name _beh _kind _path _extra <<EOF
+$_provider_line
+EOF
                 case "$_path" in
                     ./*) _f="$_fp_base_dir/${_path#./}" ;;
                     /*)  _f="$_path" ;;
                     *)   _f="$_fp_base_dir/$_path" ;;
                 esac
-                case "$_beh" in classical|ipcidr) ;; *) printf 'unsupported-behavior=%s\n' "$_beh"; continue ;; esac
+                _exists=false
                 if [ -f "$_f" ]; then
+                    _exists=true
+                else
+                    printf '%s|%s|missing\n' "$_n" "$_f" >> "$_fp_issues_file"
+                fi
+                case "$_beh" in classical|ipcidr) ;; *) printf 'unsupported-behavior=%s\n' "$_beh"; continue ;; esac
+                if [ "$_exists" = true ]; then
                     printf 'source=%s|' "$_f"
-                    md5sum "$_f" 2>/dev/null | awk '{print $1}'
+                    _hash=$(md5sum "$_f" 2>/dev/null) || _hash=""
+                    [ -z "$_hash" ] || printf '%s\n' "${_hash%% *}"
                 else
                     printf 'missing-source=%s\n' "$_f"
                 fi
             done
         } | md5sum | awk '{print $1}'
     )
+    FAKEIP_REFRESH_ISSUES=$(cat "$_fp_issues_file" 2>/dev/null)
     [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'timing|provider_scan|%s|0\n' "$(($(profile_now_ms) - scan_started))" >> "$ASCLASH_PROFILE_FILE"
     _fp_saved_digest=""
     [ -f "$_fp_digest_file" ] && _fp_saved_digest=$(cat "$_fp_digest_file" 2>/dev/null)
