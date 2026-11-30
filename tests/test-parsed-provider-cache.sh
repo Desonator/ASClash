@@ -45,6 +45,11 @@ parse() { extract_ipv4_cidr_from_rule_provider_file "$1" "${2:-classical}"; }
 cp "$TEST_DIR/a/same.mrs" "$TEST_DIR/b/copy.mrs"
 parse "$TEST_DIR/b/copy.mrs" > /dev/null
 [ "$(wc -l < "$TEST_DIR/calls")" -eq 2 ]
+# Preserve plain rows and the existing fallback behavior.
+printf '%s\n' '192.0.2.1/32' '999.0.0.0/80' '  - 192.0.2.2/32 # comment' '2001:db8::/32' 'garbage' > "$TEST_DIR/edges.txt"
+printf '%s\n' '192.0.2.1/32' '999.0.0.0/80' '192.0.2.2/32' 'garbage' > "$TEST_DIR/expected"
+extract_ipv4_cidr_from_rule_provider_file "$TEST_DIR/edges.txt" ipcidr uncached > "$TEST_DIR/result"
+cmp "$TEST_DIR/expected" "$TEST_DIR/result"
 # Behavior and content both invalidate, including same-length replacements.
 parse "$TEST_DIR/a/same.mrs" ipcidr > /dev/null
 printf '%s\n' '- IP-CIDR,30.0.0.0/24' > "$TEST_DIR/a/same.mrs"

@@ -2537,6 +2537,7 @@ extract_ipv4_cidr_from_rule_provider_file() {
             ;;
         ipcidr)
             awk '
+            /^[0-9.]+\/[0-9]+$/ { print; next }
             {
                 line = $0
                 gsub(/\r$/, "", line)
