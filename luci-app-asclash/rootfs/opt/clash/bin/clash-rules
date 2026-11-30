@@ -1652,13 +1652,14 @@ EOF
     # Scan referenced classical providers for embedded AND/IP-CIDR payload
     # rules. Their own NETWORK/DST-PORT conditions define the grouped target;
     # they are not assigned the ports from the outer RULE-SET rule.
-    local nested_source nested_filtered nested_counts provider_line behavior path full_path nested_key nested_group provider_ui_key provider_ui_file nested_input
+    local nested_source nested_filtered nested_counts provider_line provider_name behavior provider_type path provider_extra full_path nested_key nested_group provider_ui_key provider_ui_file nested_input
     for provider in $classical_candidates; do
         provider_line=$(printf '%s\n' "$providers" | awk -F'|' -v n="$provider" '$1 == n { print; exit }')
         [ -n "$provider_line" ] || continue
-        behavior=$(printf '%s\n' "$provider_line" | awk -F'|' '{print $2}')
+        IFS='|' read -r provider_name behavior provider_type path provider_extra <<EOF
+$provider_line
+EOF
         [ "$behavior" = "classical" ] || continue
-        path=$(printf '%s\n' "$provider_line" | awk -F'|' '{print $4}')
         case "$path" in
             ./*) full_path="$base_dir/${path#./}" ;;
             /*) full_path="$path" ;;
@@ -1762,8 +1763,9 @@ EOF
                         missing_operand=true
                         break
                     fi
-                    behavior=$(printf '%s\n' "$provider_line" | awk -F'|' '{print $2}')
-                    path=$(printf '%s\n' "$provider_line" | awk -F'|' '{print $4}')
+                    IFS='|' read -r provider_name behavior provider_type path provider_extra <<EOF
+$provider_line
+EOF
                     case "$path" in
                         ./*) full_path="$base_dir/${path#./}" ;;
                         /*) full_path="$path" ;;
@@ -1787,7 +1789,7 @@ EOF
                         profile_run grouped_provider_filter filter_valid_provider_entries < "$provider_raw" | sort -u > "$provider_cache"
                         rm -f "$provider_raw"
                     fi
-                    cp "$provider_cache" "$operand_file" || { missing_operand=true; break; }
+                    operand_file="$provider_cache"
                     if [ -n "${grouped_source_capture_dir:-}" ]; then
                         record_grouped_source_operand top "$provider" "$operand_file" ||
                             touch "$grouped_source_capture_dir/failed"

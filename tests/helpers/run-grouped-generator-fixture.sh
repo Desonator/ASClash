@@ -61,7 +61,7 @@ if [ "$capture" = 1 ]; then
 		active && /rm -f "\$nested_raw"$/ {
 			print "        record_provider_input nested \"$provider\" \"$nested_source\" || return 1"; nested++
 		}
-		active && /cp "\$provider_cache" "\$operand_file"/ {
+		active && /operand_file="\$provider_cache"/ {
 			print; print "                    record_provider_input top \"$provider\" \"$operand_file\" || exit 1"; top++; next
 		}
 		active && /^    # Deduplicate metadata/ { active=0 }
