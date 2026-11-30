@@ -18,10 +18,9 @@ var ipv4 = regexp.MustCompile(`^(0*([0-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-5])
 
 const space = " \t\r\n\v\f"
 
-func prepare(input io.Reader, output io.Writer) error {
+func scanProvider(input io.Reader, emit func(string) error) error {
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-	seen := make(map[string]struct{})
 	for scanner.Scan() {
 		line, _, _ := strings.Cut(scanner.Text(), "#")
 		line = strings.Trim(line, space)
@@ -29,15 +28,36 @@ func prepare(input io.Reader, output io.Writer) error {
 		if end := strings.IndexAny(line, space); end >= 0 {
 			line = line[:end]
 		}
-		if strings.ContainsRune(line, ':') {
+		if line == "" || strings.ContainsRune(line, ':') {
 			continue
 		}
+		if err := emit(line); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
+}
+
+func extractProvider(input io.Reader, output io.Writer) error {
+	writer := bufio.NewWriter(output)
+	if err := scanProvider(input, func(line string) error {
+		_, err := writer.WriteString(line + "\n")
+		return err
+	}); err != nil {
+		return err
+	}
+	return writer.Flush()
+}
+
+func prepare(input io.Reader, output io.Writer) error {
+	seen := make(map[string]struct{})
+	if err := scanProvider(input, func(line string) error {
 		address, _, _ := strings.Cut(line, "|")
 		if ipv4.MatchString(address) {
 			seen[line] = struct{}{}
 		}
-	}
-	if err := scanner.Err(); err != nil {
+		return nil
+	}); err != nil {
 		return err
 	}
 	rows := make([]string, 0, len(seen))
@@ -159,10 +179,13 @@ func run(args []string) error {
 	if len(args) == 0 {
 		return prepare(os.Stdin, os.Stdout)
 	}
+	if len(args) == 1 && args[0] == "extract-ipcidr" {
+		return extractProvider(os.Stdin, os.Stdout)
+	}
 	if len(args) == 4 && args[0] == "render-grouped" {
 		return renderGrouped(args[1], args[2], args[3], os.Stdout)
 	}
-	return fmt.Errorf("usage: cidr-prepare [render-grouped DIRECTORY TCP_MARK UDP_MARK]")
+	return fmt.Errorf("usage: cidr-prepare [extract-ipcidr | render-grouped DIRECTORY TCP_MARK UDP_MARK]")
 }
 
 func main() {
