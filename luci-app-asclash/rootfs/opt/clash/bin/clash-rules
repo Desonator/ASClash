@@ -2858,6 +2858,12 @@ get_fakeip_whitelist_provider_names() {
     printf '%s\n' "$proxy_sets" | grep -v '^$' | sort -u
 }
 
+filter_auto_fakeip_entries() {
+    # AUTO accepts the same text as is_valid_ipv4_cidr, including padded
+    # IPv4 octets of up to three digits and only unpadded prefix lengths.
+    awk '/^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)[.]){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)(\/([0-9]|[12][0-9]|3[0-2]))?$/'
+}
+
 generate_fakeip_whitelist_auto() {
 	AUTO_FAKEIP_SOURCES=""
 	AUTO_FAKEIP_INCOMPLETE="false"
@@ -2948,15 +2954,12 @@ generate_fakeip_whitelist_auto() {
         printf 'inline-rules|%s\n' "$(printf '%s\n' "$inline_cidrs" | wc -l | xargs)" >> "$tmp_counts"
     fi
 
-    # Validate + dedupe + sort, printing to stdout
-    local line
-    if [ -s "$tmp_out" ]; then
-        sort -u "$tmp_out" | while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            if is_valid_ipv4_cidr "$line"; then
-                echo "$line"
-            fi
-        done
+    # Sort once and keep the diagnostic count of unique raw entries.
+    local tmp_sorted="${tmp_out}.sorted"
+    if ! sort -u "$tmp_out" > "$tmp_sorted" ||
+       ! filter_auto_fakeip_entries < "$tmp_sorted"; then
+        rm -f "$tmp_out" "$tmp_sorted" "$tmp_sources" "$tmp_incomplete" "$tmp_counts"
+        return 1
     fi
 
     if [ -s "$tmp_sources" ]; then
@@ -2969,13 +2972,13 @@ generate_fakeip_whitelist_auto() {
 
     mkdir -p "$(dirname "$FAKEIP_WHITELIST_SUMMARY_FILE")" 2>/dev/null
     {
-        printf 'entries|%s\n' "$(sort -u "$tmp_out" 2>/dev/null | wc -l | xargs)"
+        printf 'entries|%s\n' "$(wc -l < "$tmp_sorted" | xargs)"
         sort -u "$tmp_counts" 2>/dev/null | while IFS='|' read -r _source_count_name _source_count; do
             [ -n "$_source_count_name" ] && printf 'provider|%s|%s\n' "$_source_count_name" "$_source_count"
         done
     } > "$FAKEIP_WHITELIST_SUMMARY_FILE"
 
-    rm -f "$tmp_out" "$tmp_sources" "$tmp_incomplete" "$tmp_counts"
+    rm -f "$tmp_out" "$tmp_sorted" "$tmp_sources" "$tmp_incomplete" "$tmp_counts"
 }
 
 # Function to extract server IPs from config.yaml (with subscription support)
