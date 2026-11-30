@@ -2378,7 +2378,7 @@ parsed_provider_cache() {
         return $?
     fi
     command -v sha256sum >/dev/null 2>&1 || hash=md5sum
-    digest=$("$hash" "$file" 2>/dev/null) || return 2
+    digest=$(profile_run provider_hash "$hash" "$file" 2>/dev/null) || return 2
     digest=${digest%% *}
     key=$(printf '%s\n' "$digest|$behavior|$kind|$format|v1" | "$hash") || return 2
     key=${key%% *}
@@ -2387,7 +2387,7 @@ parsed_provider_cache() {
     entry="$dir/$key.parsed"
     if [ -f "$entry" ] && [ ! -L "$entry" ]; then
         [ -z "${ASCLASH_PROFILE_FILE:-}" ] || printf 'cache|provider|hit\n' >> "$ASCLASH_PROFILE_FILE"
-        cat "$entry"
+        profile_run provider_cache_read cat "$entry"
         return $?
     fi
     [ -z "${ASCLASH_PROFILE_FILE:-}" ] || printf 'cache|provider|miss\n' >> "$ASCLASH_PROFILE_FILE"
@@ -2404,7 +2404,7 @@ parsed_provider_cache() {
     fi
     # Do not publish if a provider download replaced the source during parsing.
     local after
-    after=$("$hash" "$file" 2>/dev/null) || { rm -f "$work"; return 2; }
+    after=$(profile_run provider_hash "$hash" "$file" 2>/dev/null) || { rm -f "$work"; return 2; }
     if [ "${after%% *}" != "$digest" ]; then
         rm -f "$work"
         return 2

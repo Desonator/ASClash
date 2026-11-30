@@ -91,6 +91,8 @@ parse "$TEST_DIR/error.txt" ipcidr > /dev/null
 grep -q '^cache|provider|hit$' "$ASCLASH_PROFILE_FILE"
 grep -q '^cache|provider|miss$' "$ASCLASH_PROFILE_FILE"
 grep -q '^timing|provider_parse|0|1$' "$ASCLASH_PROFILE_FILE"
+grep -q '^timing|provider_hash|0|0$' "$ASCLASH_PROFILE_FILE"
+grep -q '^timing|provider_cache_read|0|0$' "$ASCLASH_PROFILE_FILE"
 # A simulated reboot clears only RAM state; persistent conversion is reused.
 calls_before=$(wc -l < "$TEST_DIR/calls")
 rm -f "$TEST_DIR/runtime/parsed_provider_cache"/*.parsed
