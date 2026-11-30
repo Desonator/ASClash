@@ -2783,6 +2783,7 @@ intersect_ipv4_cidr_files() {
 
     awk -F'|' -v right_file="$right_ranges" '
         BEGIN {
+            cursor = 1
             while ((getline line < right_file) > 0) {
                 split(line, range, /[|]/)
                 right_first[++right_count] = range[1] + 0

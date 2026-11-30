@@ -51,4 +51,14 @@ if [ "$actual" != "$expected" ]; then
 	exit 1
 fi
 
+printf '%s\n' '0.0.0.0/0' > "$TEST_DIR/left.cidrs"
+for expected in '10.0.0.0/24' '0.0.0.0/32'; do
+    printf '%s\n' "$expected" > "$TEST_DIR/right.cidrs"
+    actual=$(intersect_ipv4_cidr_files "$TEST_DIR/left.cidrs" "$TEST_DIR/right.cidrs")
+    [ "$actual" = "$expected" ] || {
+        printf 'Unexpected /0 intersection.\nExpected:\n%s\nActual:\n%s\n' "$expected" "$actual" >&2
+        exit 1
+    }
+done
+
 printf '%s\n' 'Nested AND CIDR intersection tests passed.'
