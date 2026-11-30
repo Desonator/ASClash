@@ -1776,13 +1776,13 @@ EOF
                     provider_cache="/tmp/clash/fakeip_provider_${provider_cache_key}.cidr"
                     if [ ! -f "$provider_cache" ]; then
                         provider_raw="${provider_cache}.raw.$$"
-                        if ! extract_ipv4_cidr_from_rule_provider_file "$full_path" "$behavior" > "$provider_raw"; then
+                        if ! profile_run grouped_provider_read extract_ipv4_cidr_from_rule_provider_file "$full_path" "$behavior" > "$provider_raw"; then
                             rm -f "$provider_raw" "$provider_cache"
                             printf '%s|%s|parse-error\n' "$provider" "$full_path" >> "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
                             missing_operand=true
                             break
                         fi
-                        filter_valid_provider_entries < "$provider_raw" | sort -u > "$provider_cache"
+                        profile_run grouped_provider_filter filter_valid_provider_entries < "$provider_raw" | sort -u > "$provider_cache"
                         rm -f "$provider_raw"
                     fi
                     cp "$provider_cache" "$operand_file" || { missing_operand=true; break; }
@@ -1816,7 +1816,7 @@ EOF
             if [ "$operand_index" -eq 0 ]; then
                 cp "$operand_file" "$rule_result" || { missing_operand=true; break; }
             else
-                intersect_ipv4_cidr_files "$rule_result" "$operand_file" > "${rule_result}.tmp" \
+                profile_run grouped_cidr_intersect intersect_ipv4_cidr_files "$rule_result" "$operand_file" > "${rule_result}.tmp" \
                     && mv -f "${rule_result}.tmp" "$rule_result" || { missing_operand=true; break; }
             fi
             operand_index=$((operand_index + 1))
@@ -1838,6 +1838,9 @@ EOF
         printf '%s|%s|%s|%s\n' "$key" "$network" "$ports" "$action_kind" >> "$metadata"
         rm -f "$rule_result"
     done
+
+    local artifacts_started
+    [ -z "$ASCLASH_PROFILE_FILE" ] || artifacts_started=$(profile_now_ms)
 
     # Deduplicate metadata before comparing rules. Without this early pass,
     # repeated RULE-SET references make the comparison quadratic in the number
@@ -1960,6 +1963,11 @@ EOF
     rm -f "$auto_file"
     rm -f "$source_map" "$ui_rows" "$provider_ui_map" "$provider_ui_counts" \
         /tmp/clash/fakeip_provider_ui_*.cidr
+    local cleanup_rc=$?
+    if [ -n "$ASCLASH_PROFILE_FILE" ]; then
+        printf 'timing|grouped_artifacts|%s|%s\n' "$(($(profile_now_ms) - artifacts_started))" "$cleanup_rc" >> "$ASCLASH_PROFILE_FILE"
+    fi
+    return "$cleanup_rc"
 }
 
 # Apply the grouped port sources as native IPv4 nft sets plus dport rules.
