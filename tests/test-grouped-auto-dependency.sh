@@ -4,10 +4,10 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 RULES_SCRIPT="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
-for name in profile_now_ms profile_run select_rule_provider_rows grouped_rule_set_operands generate_grouped_port_sources_impl prepare_grouped_mrs_with_go submit_grouped_batch render_grouped_port_nft_batch apply_grouped_port_nft_rules_impl filter_valid_provider_entries; do
+for name in profile_now_ms profile_run select_rule_provider_rows grouped_rule_set_operands generate_grouped_port_sources_impl prepare_grouped_mrs_with_go submit_grouped_batch render_grouped_port_nft_batch try_grouped_go_nft_batch apply_grouped_port_nft_rules_impl filter_valid_provider_entries; do
     awk -v name="$name" '
-        $0 ~ ("^" name "\\(\\) \\{") { active=1 }
-        active && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ ("^" name "\\(\\) \\{") { exit }
+        $0 ~ ("^" name "\\(\\) [({]") { active=1 }
+        active && /^[A-Za-z_][A-Za-z0-9_]*\(\) [({]/ && $0 !~ ("^" name "\\(\\) [({]") { exit }
         active { print }
     ' "$RULES_SCRIPT"
 done | sed "s@/tmp/clash@$TEST_DIR/runtime@g" > "$TEST_DIR/functions"

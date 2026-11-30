@@ -2155,6 +2155,28 @@ render_grouped_port_nft_batch() {
     done < /tmp/clash/fakeip_port_groups
 }
 
+try_grouped_go_nft_batch() (
+    [ "${ASCLASH_GROUPED_GO_RENDERER:-false}" = true ] &&
+        [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = true ] || exit 1
+    local batch="$1" udp_mark="$2" helper=/opt/clash/lib/grouped-go/cidr-prepare
+    [ -x "$helper" ] || exit 1
+    if ! (
+        ulimit -f 8192 &&
+        GOMAXPROCS=1 profile_run grouped_nft_render_go run_grouped_renderer_stage \
+            "$helper" render-grouped /tmp/clash "$MARK_TPROXY" "$udp_mark"
+    ) > "$batch" 2>/dev/null || [ ! -s "$batch" ]; then
+        warn "Grouped Go renderer failed; rendering the shell batch"
+        exit 1
+    fi
+    # Rejecting an experimental candidate must not mark the eventual shell
+    # transaction as failed.
+    NFT_FAILURE_TRACKER=""
+    if ! profile_run grouped_nft_check_go nft -c -f "$batch"; then
+        warn "Grouped Go batch failed validation; rendering the shell batch"
+        exit 1
+    fi
+)
+
 apply_grouped_port_nft_rules_impl() {
     [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = "true" ] || return 0
     if [ ! -s /tmp/clash/fakeip_port_groups ]; then
@@ -2209,7 +2231,7 @@ apply_grouped_port_nft_rules_impl() {
         done < /tmp/clash/fakeip_port_rules_summary
     fi
 
-    if [ "$cache_hit" != "true" ]; then
+    if [ "$cache_hit" != "true" ] && ! try_grouped_go_nft_batch "$batch_tmp" "$udp_mark"; then
         profile_run grouped_nft_render render_grouped_port_nft_batch "$batch_tmp" "$udp_mark"
 
         if [ ! -s "$batch_tmp" ]; then
