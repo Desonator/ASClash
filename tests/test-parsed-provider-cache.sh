@@ -77,7 +77,7 @@ if parse "$TEST_DIR/mutate.mrs" > "$TEST_DIR/result"; then exit 1; fi
 [ ! -s "$TEST_DIR/result" ]
 [ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$before" ]
 # A failing parser must not cache partial stdout. Enable real profile_run to
-# check hit/miss records and nonzero provider_parse timing results.
+# check hit/miss records and nonzero per-format parse timing results.
 ASCLASH_PROFILE_FILE="$TEST_DIR/profile"
 profile_now_ms() { printf '1\n'; }
 printf '%s\n' '10.9.0.0/24' > "$TEST_DIR/error.txt"
@@ -90,7 +90,7 @@ parse "$TEST_DIR/error.txt" ipcidr > /dev/null
 parse "$TEST_DIR/error.txt" ipcidr > /dev/null
 grep -q '^cache|provider|hit$' "$ASCLASH_PROFILE_FILE"
 grep -q '^cache|provider|miss$' "$ASCLASH_PROFILE_FILE"
-grep -q '^timing|provider_parse|0|1$' "$ASCLASH_PROFILE_FILE"
+grep -q '^timing|provider_parse_text|0|1$' "$ASCLASH_PROFILE_FILE"
 grep -q '^timing|provider_hash|0|0$' "$ASCLASH_PROFILE_FILE"
 grep -q '^timing|provider_cache_read|0|0$' "$ASCLASH_PROFILE_FILE"
 # A simulated reboot clears only RAM state; persistent conversion is reused.
@@ -105,6 +105,7 @@ sha256sum() {
 [ "$(parse "$TEST_DIR/b/same.mrs")" = 20.0.0.0/24 ]
 [ "$(wc -l < "$TEST_DIR/hash-calls")" -eq 2 ]
 unset -f sha256sum
+grep -q '^timing|provider_parse_mrs|0|0$' "$ASCLASH_PROFILE_FILE"
 [ "$(wc -l < "$TEST_DIR/calls")" -eq "$calls_before" ]
 # Both count and byte limits are enforced on publication.
 cache="$TEST_DIR/runtime/parsed_provider_cache"

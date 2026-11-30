@@ -2372,8 +2372,8 @@ parsed_provider_cache() {
     if [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" != "true" ]; then
         [ -z "${ASCLASH_PROFILE_FILE:-}" ] || printf 'cache|provider|miss\n' >> "$ASCLASH_PROFILE_FILE"
         case "$kind" in
-            ipv4) profile_run provider_parse extract_ipv4_cidr_from_rule_provider_file "$file" "$behavior" uncached ;;
-            nested) profile_run provider_parse extract_classical_and_ipcidr_entries "$file" uncached ;;
+            ipv4) profile_run "provider_parse_$format" extract_ipv4_cidr_from_rule_provider_file "$file" "$behavior" uncached ;;
+            nested) profile_run "provider_parse_$format" extract_classical_and_ipcidr_entries "$file" uncached ;;
         esac
         return $?
     fi
@@ -2393,8 +2393,8 @@ parsed_provider_cache() {
     [ -z "${ASCLASH_PROFILE_FILE:-}" ] || printf 'cache|provider|miss\n' >> "$ASCLASH_PROFILE_FILE"
     work=$(mktemp "$dir/.parse.XXXXXX") || return 2
     case "$kind" in
-        ipv4) profile_run provider_parse extract_ipv4_cidr_from_rule_provider_file "$file" "$behavior" uncached "$hash" "$digest" > "$work" ;;
-        nested) profile_run provider_parse extract_classical_and_ipcidr_entries "$file" uncached > "$work" ;;
+        ipv4) profile_run "provider_parse_$format" extract_ipv4_cidr_from_rule_provider_file "$file" "$behavior" uncached "$hash" "$digest" > "$work" ;;
+        nested) profile_run "provider_parse_$format" extract_classical_and_ipcidr_entries "$file" uncached > "$work" ;;
         *) rm -f "$work"; return 2 ;;
     esac
     rc=$?
