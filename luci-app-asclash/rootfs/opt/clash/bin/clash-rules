@@ -1778,7 +1778,8 @@ EOF
                     fi
                     provider_cache_key=$(printf '%s|%s|%s' "$provider" "$behavior" "$full_path" | md5sum 2>/dev/null | awk '{print $1}')
                     provider_cache="/tmp/clash/fakeip_provider_${provider_cache_key}.cidr"
-                    if [ ! -f "$provider_cache" ]; then
+                    if [ ! -f "$provider_cache" ] &&
+                       ! prepare_grouped_mrs_with_go "$full_path" "$behavior" "$provider_cache"; then
                         provider_raw="${provider_cache}.raw.$$"
                         if ! profile_run grouped_provider_read extract_ipv4_cidr_from_rule_provider_file "$full_path" "$behavior" > "$provider_raw"; then
                             rm -f "$provider_raw" "$provider_cache"
@@ -2024,6 +2025,32 @@ run_grouped_renderer_stage() (
     wait "$watchdog" 2>/dev/null || :
     exit "$rc"
 )
+
+prepare_grouped_mrs_with_go() {
+    [ "${ASCLASH_GROUPED_GO:-false}" = true ] &&
+        [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = true ] &&
+        [ "$2" = ipcidr ] || return 1
+    case "$1" in *.mrs) ;; *) return 1 ;; esac
+    local source="$1" output="$3" helper=/opt/clash/lib/grouped-go/cidr-prepare
+    local hash=sha256sum digest after text size candidate
+    [ -x "$helper" ] || return 1
+    command -v "$hash" >/dev/null 2>&1 || hash=md5sum
+    digest=$("$hash" "$source" 2>/dev/null) || return 1
+    text="/opt/clash/lst/mrs_cache/v1_ipcidr_${digest%% *}.txt"
+    [ -f "$text" ] && [ ! -L "$text" ] || return 1
+    size=$(wc -c < "$text") || return 1
+    [ "$size" -ge 65536 ] && [ "$size" -le 2097152 ] || return 1
+    candidate=$(mktemp "${output}.go.XXXXXX") || return 1
+    if GOMAXPROCS=1 profile_run grouped_provider_go run_grouped_renderer_stage \
+        sh -c 'ulimit -f 8192 && exec "$1" < "$2"' sh "$helper" "$text" \
+        > "$candidate" 2>/dev/null &&
+        after=$("$hash" "$source" 2>/dev/null) && [ "$digest" = "$after" ] &&
+        mv -f "$candidate" "$output"; then
+        return 0
+    fi
+    rm -f "$candidate"
+    return 1
+}
 
 submit_grouped_batch() {
     if [ "${ASCLASH_GROUPED_UCODE_RENDERER:-false}" != true ] ||

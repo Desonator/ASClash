@@ -32,7 +32,7 @@ for name in \
 	profile_now_ms profile_run select_rule_provider_rows \
 	extract_ipv4_cidr_from_rule_provider_file extract_classical_and_ipcidr_entries \
 	is_valid_ip is_valid_ipv4_cidr intersect_ipv4_cidr_files filter_valid_provider_entries \
-	extract_grouped_port_rules grouped_rule_set_operands grouped_source_artifact_digest record_grouped_source_operand generate_grouped_port_sources_impl capture_grouped_renderer_snapshot run_grouped_renderer_stage submit_grouped_batch render_grouped_port_nft_batch apply_grouped_port_nft_rules_impl start_unlocked; do
+	extract_grouped_port_rules grouped_rule_set_operands grouped_source_artifact_digest record_grouped_source_operand generate_grouped_port_sources_impl capture_grouped_renderer_snapshot run_grouped_renderer_stage prepare_grouped_mrs_with_go submit_grouped_batch render_grouped_port_nft_batch apply_grouped_port_nft_rules_impl start_unlocked; do
 	awk -v name="$name" '
 		$0 ~ ("^" name "\\(\\) [({]") { active=1 }
 		active && /^[A-Za-z_][A-Za-z0-9_]*\(\) [({]/ && $0 !~ ("^" name "\\(\\) [({]") { exit }
