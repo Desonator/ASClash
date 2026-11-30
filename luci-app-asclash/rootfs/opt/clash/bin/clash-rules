@@ -1729,6 +1729,8 @@ EOF
         rm -f "$nested_source" "$nested_filtered" "$nested_counts"
     done
 
+    local rules_started rules_rc artifacts_started
+    [ -z "$ASCLASH_PROFILE_FILE" ] || rules_started=$(profile_now_ms)
     echo "$rules" | while IFS='|' read -r operand_spec network ports action; do
         [ -n "$operand_spec" ] || continue
         action_upper=$(printf '%s' "$action" | awk '{ gsub(/["\047[:space:]]/, ""); print toupper($0) }')
@@ -1839,8 +1841,11 @@ EOF
         rm -f "$rule_result"
     done
 
-    local artifacts_started
-    [ -z "$ASCLASH_PROFILE_FILE" ] || artifacts_started=$(profile_now_ms)
+    rules_rc=$?
+    if [ -n "$ASCLASH_PROFILE_FILE" ]; then
+        artifacts_started=$(profile_now_ms)
+        printf 'timing|grouped_rule_loop|%s|%s\n' "$((artifacts_started - rules_started))" "$rules_rc" >> "$ASCLASH_PROFILE_FILE"
+    fi
 
     # Deduplicate metadata before comparing rules. Without this early pass,
     # repeated RULE-SET references make the comparison quadratic in the number
