@@ -1440,14 +1440,24 @@ clear_grouped_port_artifacts() {
 # configured provider on each refresh needlessly rebuilds grouped nft state
 # when an unrelated provider file changes.
 select_rule_provider_rows() {
-    local provider_rows="$1" selected_names="$2"
-    printf '%s\n' "$provider_rows" | awk -F'|' -v selected="$selected_names" '
+    local provider_rows="$1" selected_names="$2" order="${3:-manifest}"
+    printf '%s\n' "$provider_rows" | awk -F'|' -v selected="$selected_names" -v order="$order" '
         BEGIN {
             count = split(selected, names, "\n")
             for (i = 1; i <= count; i++)
                 if (names[i] != "") wanted[names[i]] = 1
         }
-        $1 in wanted { print }
+        $1 in wanted {
+            if (order == "selected") {
+                if (!($1 in first)) first[$1] = $0
+            } else print
+        }
+        END {
+            if (order == "selected")
+                for (i = 1; i <= count; i++)
+                    if (names[i] != "")
+                        print (names[i] in first ? first[names[i]] : names[i])
+        }
     '
 }
 
@@ -2887,8 +2897,9 @@ generate_fakeip_whitelist_auto() {
         return 0
     fi
 
-    local base_dir
+    local base_dir selected_rows
     base_dir=$(get_providers_base_dir)
+    selected_rows=$(select_rule_provider_rows "$providers" "$proxy_sets" selected) || return 1
 
     local tmp_out
     tmp_out="/tmp/clash/clash_autowl_raw.$$"
@@ -2904,21 +2915,14 @@ generate_fakeip_whitelist_auto() {
     : > "$tmp_incomplete"
     : > "$tmp_counts"
 
-    local set_name
-    echo "$proxy_sets" | while IFS= read -r set_name; do
-        [ -z "$set_name" ] && continue
-        local provider_line
-        provider_line=$(echo "$providers" | awk -F'|' -v n="$set_name" '$1 == n { print; exit }')
-        if [ -z "$provider_line" ]; then
+    local set_name behavior type path remaining full_path
+    while IFS='|' read -r set_name behavior type path remaining; do
+        [ -n "$set_name" ] || continue
+        if [ -z "$behavior" ]; then
             msg "Auto fakeip whitelist: provider '$set_name' is referenced but not defined (skipped)"
             printf '%s||undefined\n' "$set_name" >> "$tmp_incomplete"
             continue
         fi
-
-        local behavior type path full_path
-        behavior=$(echo "$provider_line" | awk -F'|' '{print $2}')
-        type=$(echo "$provider_line" | awk -F'|' '{print $3}')
-        path=$(echo "$provider_line" | awk -F'|' '{print $4}')
 
         case "$path" in
             ./*) full_path="$base_dir/${path#./}" ;;
@@ -2946,7 +2950,9 @@ generate_fakeip_whitelist_auto() {
             printf '%s|%s\n' "$set_name" "$(wc -l < "$entries_file" | xargs)" >> "$tmp_counts"
         fi
         rm -f "$entries_file"
-    done
+    done <<EOF
+$selected_rows
+EOF
 
     if [ -n "$inline_cidrs" ]; then
         printf '%s\n' "$inline_cidrs" >> "$tmp_out"

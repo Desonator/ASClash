@@ -34,4 +34,16 @@ beta|classical|file|./beta.yaml'
 	exit 1
 }
 
+cat >> "$TEST_DIR/test.sh" <<'EOF'
+providers="$providers
+alpha|domain|file|./later.txt"
+select_rule_provider_rows "$providers" "$selected" selected
+EOF
+actual=$(sh "$TEST_DIR/test.sh")
+expected="$expected
+beta|classical|file|./beta.yaml
+alpha|ipcidr|http|/rules/alpha.mrs
+not-configured"
+[ "$actual" = "$expected" ]
+
 printf '%s\n' 'Grouped provider digest scope tests passed.'
