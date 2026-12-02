@@ -18,6 +18,7 @@
                 "/tmp/clash/fakeip_port_groups.stats": [ "read" ],
                 "/tmp/clash/fakeip_port_parser_diagnostics.txt": [ "read" ],
                 "/tmp/clash/asclash-list-progress": [ "read" ],
+                "/tmp/clash/device-bypass.suspended": [ "read" ],
                 "/tmp/asclash-update.status": [ "read" ],
                 "/tmp/clash/asclash-list-diagnostics.txt": [ "read" ],
                 "/tmp/clash/fakeip_port_missing_sources.txt": [ "read" ],

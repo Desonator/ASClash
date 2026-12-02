@@ -13,3 +13,14 @@ assert.equal(report.fakeip.state, 'applied');
 assert.deepStrictEqual(parse('subscription|servers|12|3\nsubscription|dns|2|1').performance.subscription, { servers: { total: 12, unique: 3 }, dns: { total: 2, unique: 1 } });
 assert.deepStrictEqual(parse('fakeip|applied|false').performance, { timings: [], cache: [], subscription: {} });
 console.log('Performance diagnostics and legacy reports parsed correctly.');
+
+const groupedStart = source.indexOf('function hasActiveGroupedRules(');
+const groupedEnd = source.indexOf('\nreturn view.extend(', groupedStart);
+const groupedActive = new Function(source.slice(groupedStart, groupedEnd) + '\nreturn hasActiveGroupedRules;')();
+const missing = { ok: false, output: '' };
+const grouped = { ok: true, output: 'ip daddr @fp_0123456789ab tcp dport 443' };
+const parent = { ok: true, output: 'jump CLASH_GROUPED' };
+assert.strictEqual(groupedActive(parent, grouped), true);
+assert.strictEqual(groupedActive(parent, missing), false);
+assert.strictEqual(groupedActive({ ok: true, output: '' }, grouped), false);
+assert.strictEqual(groupedActive(grouped, missing), true);

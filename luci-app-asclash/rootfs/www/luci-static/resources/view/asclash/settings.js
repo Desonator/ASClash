@@ -445,6 +445,7 @@ async function loadSettings() {
             excludedInterfaces: [],
             enableHwid: false,
             hwidUserAgent: 'ASClash',
+            deviceBypassIPs: [],
             hwidDeviceOS: 'OpenWrt',
             mihomoReleaseRepo: 'MetaCubeX/mihomo'
         };
@@ -482,6 +483,9 @@ async function loadSettings() {
                 case 'HWID_DEVICE_OS':
                     settings.hwidDeviceOS = value;
                     break;
+                case 'DEVICE_BYPASS_IPS':
+                    settings.deviceBypassIPs = [...new Set(value.split(',').map(normalizeDhcpIPv4).filter(Boolean))];
+                    break;
                 case 'MIHOMO_RELEASE_REPO':
                     if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value))
                         settings.mihomoReleaseRepo = value;
@@ -507,6 +511,7 @@ async function loadSettings() {
             excludedInterfaces: [],
             enableHwid: false,
             hwidUserAgent: 'ASClash',
+            deviceBypassIPs: [],
             hwidDeviceOS: 'OpenWrt',
             mihomoReleaseRepo: 'MetaCubeX/mihomo'
         };
@@ -539,108 +544,14 @@ async function getPermanentDhcpDevices() {
     return [...byIp.values()].sort((a, b) => a.ip.localeCompare(b.ip, undefined, { numeric: true }));
 }
 
-function getManagedDirectIPs(config) {
-    const result = new Set();
-    for (const line of String(config || '').split(/\r?\n/)) {
-        if (!line.includes('# ASCLASH:DEVICE-DIRECT')) continue;
-        const rule = line.replace(/#.*/, '').trim();
-        const match = rule.match(/^-\s*SRC-IP-CIDR\s*,\s*([^,\s]+)\s*,\s*DIRECT\s*$/i);
-        if (!match || !match[1].endsWith('/32')) continue;
-        const ip = normalizeDhcpIPv4(match[1].slice(0, -3));
-        if (ip) result.add(ip);
-    }
-    return [...result].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-}
-
-function ruleTarget(rule) {
-    let depth = 0;
-    const commas = [];
-    for (let i = 0; i < rule.length; i++) {
-        if (rule[i] === '(') depth++;
-        else if (rule[i] === ')') depth--;
-        else if (rule[i] === ',' && depth === 0) commas.push(i);
-    }
-    if (!commas.length) return '';
-    const actionSeparator = commas.length > 1 ? commas[1] : commas[0];
-    return rule.slice(actionSeparator + 1).split(',')[0].trim().replace(/^['"]|['"]$/g, '').toUpperCase();
-}
-
-function applyManagedDirectRules(config, selectedIPs) {
-    const beginMarker = '  # ASCLASH:DEVICE-DIRECT-BEGIN';
-    const endMarker = '  # ASCLASH:DEVICE-DIRECT-END';
-    const lines = String(config || '').replace(/\r\n/g, '\n').split('\n');
-    let begin = -1;
-    let end = -1;
-    for (let i = 0; i < lines.length; i++) {
-        if (lines[i].trim() === beginMarker.trim()) {
-            if (begin !== -1) throw new Error(_('More than one ASClash device-direct block was found.'));
-            begin = i;
-        } else if (lines[i].trim() === endMarker.trim()) {
-            if (end !== -1) throw new Error(_('More than one ASClash device-direct block was found.'));
-            end = i;
-        }
-    }
-    if ((begin === -1) !== (end === -1) || (begin !== -1 && end < begin))
-        throw new Error(_('The ASClash device-direct block markers are incomplete; repair the marked section in config.yaml before saving.'));
-    if (begin !== -1) lines.splice(begin, end - begin + 1);
-
-    // Older builds surrounded generated rules with a comment block. Newer
-    // output uses the inline ownership tag on each rule, which is sufficient
-    // for safe replacement and keeps the user's rules file uncluttered.
-    for (let i = lines.length - 1; i >= 0; i--) {
-        if (!lines[i].includes('# ASCLASH:DEVICE-DIRECT')) continue;
-        const rule = lines[i].replace(/#.*/, '').trim();
-        if (/^-\s*SRC-IP-CIDR\s*,\s*[^,\s]+\s*,\s*DIRECT\s*$/i.test(rule))
-            lines.splice(i, 1);
-    }
-
-    const ips = [...new Set((selectedIPs || []).map(normalizeDhcpIPv4).filter(Boolean))]
-        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    if (!ips.length) return lines.join('\n');
-
-    const modeLine = lines.find(line => /^mode\s*:/.test(line));
-    const configuredMode = modeLine
-        ? modeLine.replace(/^mode\s*:\s*/, '').replace(/\s+#.*$/, '').trim().replace(/^['"]|['"]$/g, '').toLowerCase()
-        : 'rule';
-    if (configuredMode !== 'rule')
-        throw new Error(_('Per-device DIRECT requires Mihomo mode: rule; global/direct mode does not apply rules.'));
-
-    const rulesIndex = lines.findIndex(line => /^rules:\s*(?:#.*)?$/.test(line));
-    if (rulesIndex === -1) {
-        if (lines.some(line => /^rules\s*:/.test(line)))
-            throw new Error(_('The rules section uses an unsupported YAML form; add a standalone rules: key before enabling device-direct rules.'));
-        const prefix = lines.join('\n').replace(/\n*$/, '\n\n');
-        return prefix + ['rules:',
-            ...ips.map(ip => `  - SRC-IP-CIDR,${ip}/32,DIRECT # ASCLASH:DEVICE-DIRECT`),
-            ''].join('\n');
-    }
-
-    let firstRule = -1;
-    const leadingPolicyIndices = [];
-    let nonRejectSeen = false;
-    for (let i = rulesIndex + 1; i < lines.length; i++) {
-        if (/^[^\s#][^:]*:/.test(lines[i])) break;
-        const match = lines[i].match(/^\s*-\s*(.*)$/);
-        if (!match) continue;
-        if (firstRule === -1) firstRule = i;
-        const target = ruleTarget(match[1].replace(/\s+#.*$/, ''));
-        const isReject = target === 'REJECT' || target.startsWith('REJECT-');
-        if (isReject) {
-            if (nonRejectSeen)
-                throw new Error(_('Move all REJECT/REJECT-DROP rules before other routing rules so they retain priority over device DIRECT rules.'));
-            leadingPolicyIndices.push(i);
-        } else if (target === 'PASS') {
-            if (!nonRejectSeen) leadingPolicyIndices.push(i);
-        } else {
-            nonRejectSeen = true;
-        }
-    }
-
-    const indent = firstRule === -1 ? '  ' : (lines[firstRule].match(/^\s*/) || ['  '])[0];
-    const insertAt = leadingPolicyIndices.length ? leadingPolicyIndices[leadingPolicyIndices.length - 1] + 1 : (firstRule === -1 ? rulesIndex + 1 : firstRule);
-    const generatedRules = ips.map(ip => `${indent}- SRC-IP-CIDR,${ip}/32,DIRECT # ASCLASH:DEVICE-DIRECT`);
-    lines.splice(insertAt, 0, ...generatedRules);
-    return lines.join('\n');
+function removeLegacyDeviceDirectRules(config) {
+    const text = String(config || '');
+    const newline = text.includes('\r\n') ? '\r\n' : '\n';
+    return text.split(/\r?\n/).filter(line => {
+        if (/^\s*# ASCLASH:DEVICE-DIRECT-(BEGIN|END)\s*$/.test(line)) return false;
+        if (/^\s*# Generated from permanent DHCP reservations; packets enter Mihomo and use its DIRECT rule\.\s*$/.test(line)) return false;
+        return !/^\s*-\s*SRC-IP-CIDR\s*,\s*[^,\s]+\s*,\s*DIRECT\s*# ASCLASH:DEVICE-DIRECT\s*$/i.test(line);
+    }).join(newline);
 }
 
 function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
@@ -650,7 +561,7 @@ function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
     });
     container.appendChild(E('h3', { 'style': 'margin:0 0 6px;' }, _('Direct routing for reserved DHCP devices')));
     container.appendChild(E('p', { 'class': 'cbi-section-descr', 'style': 'margin:0 0 10px;' },
-        _('Selected traffic still passes through Mihomo and uses DIRECT, preserving Fake-IP. Applies only on ASClash-processed interfaces; earlier REJECT/PASS rules and enabled QUIC blocking take priority.')));
+        _('Selected devices on the detected LAN bypass Mihomo and use a separate DNS listener. If the listener is unavailable, the regular network policy applies.')));
 
     if (!dhcpAvailable) {
         container.appendChild(E('p', { 'style': 'color:#b42336;margin:0;' },
@@ -790,7 +701,7 @@ async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetect
         const includedInterfaces = mode === 'explicit' ? cleanInterfaces : [];
         const excludedInterfaces = mode === 'exclude' ? cleanInterfaces : [];
 
-        const settingsContent = `INTERFACE_MODE=${mode}
+        let settingsContent = `INTERFACE_MODE=${mode}
 PROXY_MODE=${proxyMode}
 TUN_STACK=${tunStack}
 AUTO_DETECT_LAN=${autoDetectLan}
@@ -810,11 +721,17 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
 `;
 
         const previousSettings = await L.resolveDefault(fs.read('/opt/clash/settings'), '');
+        const preservedBypassKeys = previousSettings.split(/\r?\n/).filter(line =>
+            /^DEVICE_BYPASS_DNS_(PORT|UPSTREAM)=/.test(line) ||
+            (!Array.isArray(managedDirectIPs) && /^DEVICE_BYPASS_IPS=/.test(line)));
+        if (Array.isArray(managedDirectIPs)) {
+            const addresses = [...new Set(managedDirectIPs.map(normalizeDhcpIPv4).filter(Boolean))];
+            preservedBypassKeys.push(`DEVICE_BYPASS_IPS=${addresses.join(',')}`);
+        }
+        if (preservedBypassKeys.length) settingsContent += preservedBypassKeys.join('\n') + '\n';
         let configStage = null;
         const configContent = await L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
         const previousConfig = configContent;
-        if (Array.isArray(managedDirectIPs) && managedDirectIPs.length && !configContent)
-            throw new Error(_('Cannot add device-direct rules because config.yaml is empty.'));
         if (configContent) {
             let updatedConfig = transformProxyMode(configContent, proxyMode, tunStack);
 
@@ -831,7 +748,7 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
             }
 
             if (Array.isArray(managedDirectIPs)) {
-                updatedConfig = applyManagedDirectRules(updatedConfig, managedDirectIPs);
+                updatedConfig = removeLegacyDeviceDirectRules(updatedConfig);
             }
 
             configStage = await view_asclash_utils.stageValidatedConfig(updatedConfig);
@@ -1844,7 +1761,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             E('span', '🔒 ' + _('Force client DNS through the router (TCP/UDP 53)'))
         ]),
         E('span', { 'style': cardDescStyle },
-            _('Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. In Explicit mode with Fake-IP whitelist/rule, SRC-IP-CIDR DIRECT sources are exempt from this redirect. Devices already using router DNS via DHCP still use dnsmasq shared upstream; per-client DNS upstreams are not configured. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked.'))
+            _('Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked.'))
     ]);
     settingsContainer.appendChild(forceDnsLabel);
     settingsContainer.appendChild(blockQuicLabel);
@@ -2130,10 +2047,9 @@ return view.extend({
             dhcpReservationsAvailable = false;
             console.warn('Failed to read static DHCP reservations:', e.message || e);
         }
-        const currentConfig = await L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
         const deviceDirectSection = createDeviceDirectSection(
             dhcpDevices,
-            getManagedDirectIPs(currentConfig),
+            settings.deviceBypassIPs || [],
             dhcpReservationsAvailable
         );
         // Kernel management is rendered on the Status page.

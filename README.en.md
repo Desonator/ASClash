@@ -19,7 +19,7 @@ The comparison below is with the LuCI application in the [SSClash repository](ht
 | Fake-IP IP-CIDR | Builds an IPv4 list from referenced rule providers and supported inline rules. LuCI shows per-provider counts and an FAQ; manual entries outside the generated block are preserved. |
 | Forced DNS | Redirects client IPv4 TCP/UDP requests to router port 53 and reports active rules and conntrack-flow counters in Diagnostics. It follows interface-processing scope and exempts DIRECT sources. |
 | Grouped AND rules | Supported `AND` rules are translated into IPv4 nftables sets and compact protocol/port rules. Matching sources/sets can be reused while TCP/UDP and port conditions stay separate. |
-| Per-device DIRECT | Selecting a permanent IPv4 DHCP reservation adds a LuCI-managed Mihomo rule: the selected device's traffic goes through the core and exits directly. |
+| Per-device DIRECT | Selecting a permanent IPv4 DHCP reservation bypasses Mihomo and uses a separate DNS listener. |
 | Smart groups | An optional Status-page widget displays servers and weights for `type: smart` groups when the selected core exposes the required API. |
 | Kernel source | The installer offers official Mihomo or Prizrak-Core. The selection is saved in settings; router architecture is detected automatically. |
 | Project updates | The Status tab can check for and install the latest ASClash package without showing release notes. This action does not update the Mihomo core. |
@@ -132,7 +132,7 @@ ASClash installs firewall and policy-routing rules for selected interfaces. Rese
 
 ### DIRECT for a selected device
 
-Select a device with a permanent IPv4 DHCP reservation in Settings. ASClash adds a marked `SRC-IP-CIDR,<IP>/32,DIRECT` rule near the start of Mihomo's rules, after leading `REJECT`/`PASS` rules. Traffic still passes through Mihomo, which chooses the DIRECT outbound; this preserves Fake-IP handling. It works with TPROXY, TUN and MIXED, including `redir-host`, when the ingress interface is in ASClash's scope: selected interfaces in Explicit mode, all but excluded interfaces in Exclude mode. Mihomo must use `mode: rule`; earlier `REJECT`/`PASS` rules and enabled QUIC blocking retain priority.
+Select a device with a permanent IPv4 DHCP reservation in Settings. ASClash stores this selection independently of Mihomo and bypasses interception on the detected LAN. A separate DNS listener handles the selected devices. If that listener is unavailable, regular network policy applies.
 
 ### Fake-IP and real IP addresses
 
@@ -150,7 +150,7 @@ When Mihomo DNS is enabled, ASClash points dnsmasq to `dns.listen` from the conf
 
 Load depends on query rate, active clients, caching and upstream configuration. Redirection adds a firewall check for new DNS flows; it is not a separate continuous poll. To estimate overhead on a particular router, compare CPU and free memory during normal use and typical network activity. A universal cost figure without measurements on the device would be misleading.
 
-The redirect follows interface scope: **Explicit** applies only to selected interfaces; **Exclude** applies to all interfaces except excluded ones. WAN ingress, router-originated DNS and the `clash-tun` interface are not redirected. In Explicit mode with Fake-IP `whitelist`/`rule`, sources matching a simple `SRC-IP-CIDR,...,DIRECT` rule are exempt from this firewall redirect. This option does not create a per-device DNS upstream: clients already using the router DNS from DHCP continue to use dnsmasq's shared upstream.
+The redirect follows interface scope: **Explicit** applies only to selected interfaces; **Exclude** applies to all interfaces except excluded ones. WAN ingress, router-originated DNS and the `clash-tun` interface are not redirected. Selected devices in bypass mode use the separate DNS listener.
 
 New port-53 requests are redirected before ordinary firewall redirect rules; already-established conntrack DNAT flows keep their prior destination until the state expires. The option is active only while ASClash is running and **does not block DoT/DoH**. DoT uses a separate port; DoH resembles HTTPS and requires a separate policy. Diagnostics shows active nftables rules and conntrack-flow counters, not a count of every DNS query. If dnsmasq is configured to listen on a non-standard DNS port, ASClash does not apply forced DNS rather than redirecting clients to an unbound port.
 
@@ -199,7 +199,7 @@ Supported rules and skip reasons are shown on the Status and Diagnostics pages.
 ### Limitations and safe configuration
 
 - IPv4 only; IPv6 firewall and routing rules are not generated.
-- Per-device DIRECT requires Mihomo `mode: rule` and applies only on interfaces processed by ASClash.
+- Per-device bypass applies on the detected LAN.
 - Automatic fail-open routing when all servers in a Smart group fail is not implemented.
 - The AND parser handles a documented subset of rule syntax; operands must match that subset.
 - Early firewall rules and IP lists can determine whether a connection reaches the core. Mihomo configuration controls the final route and domain-rule ordering.
