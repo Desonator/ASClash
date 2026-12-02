@@ -29,57 +29,46 @@ ASClash сохраняет базовые возможности исходно�
 
 ## Требования и совместимость
 
-- OpenWrt **22.03 или новее**, только **firewall4/nftables**. Системы только с iptables не поддерживаются; пакеты CI собираются на OpenWrt 24.10 и 25.12.
-- Только **IPv4**. IPv6-маршрутизация ASClash не настраивается.
-- Для TPROXY требуется `kmod-nft-tproxy`; для TUN — `kmod-tun`. Автоустановщик устанавливает необходимые пакеты.
-- Пакет LuCI архитектурно-независимый, но ядро Mihomo должно соответствовать архитектуре роутера.
-- На OpenWrt 22.03–24.10 используется `opkg`; на OpenWrt 25 и новее — `apk`.
+Пакеты собираются для **OpenWrt 24.10 (.ipk, opkg)** и **25.12 (.apk, apk)**. Для работы нужны firewall4/nftables и IPv4. Сверьте архитектуру пакета с полем `DISTRIB_ARCH` в `/etc/openwrt_release`.
 
-Grouped AND-правила применяются только через nftables. Это ограничение относится именно к генератору grouped AND; проект ASClash ориентирован на firewall4/nftables.
+| Архитектура OpenWrt | Типичная платформа | Ядро Mihomo |
+| --- | --- | --- |
+| `aarch64_cortex-a53` | MediaTek MT7622, например Redmi AX6S | `arm64` |
+| `arm_cortex-a7_neon-vfpv4` | Qualcomm IPQ40xx | `armv7` |
+| `mipsel_24kc` | MediaTek MT7621 | `mipsle-softfloat` |
+| `x86_64` | Проводные роутеры x86-64 | `amd64-v1` или `amd64-compatible` |
+
+В каждый пакет входит статический Go-помощник `cidr-intersect`. Он читает конфиг для firewall, обрабатывает CIDR и провайдеры, готовит grouped-наборы и батчи nftables. Shell управляет службой, применением и откатом правил, а также разбирает формы YAML, которые пока не покрывает Go. Компилятор Go на роутере не требуется.
 
 ## Установка
 
 ### Автоматическая установка
 
-Скрипт определяет версию OpenWrt и архитектуру, предлагает выбрать официальный Mihomo или Prizrak-Core, устанавливает зависимости и последний опубликованный пакет ASClash, затем загружает подходящее ядро из выбранного репозитория:
+Установщик определяет архитектуру и формат пакета, затем предлагает официальный Mihomo или Prizrak-Core. Он проверяет наличие точного пакета в последнем релизе ASClash и запуск выбранного ядра перед обновлением пакета. Зависимости устанавливаются через пакетный менеджер OpenWrt. При повторном запуске предлагается сохранённый источник ядра.
 
 ```sh
-wget --no-proxy -qO- https://github.com/Desonator/ASClash/raw/refs/heads/main/install-asclash.sh | ash
+wget -O /tmp/install-asclash.sh https://raw.githubusercontent.com/Desonator/ASClash/main/install-asclash.sh
+ash /tmp/install-asclash.sh
 ```
 
-Перед запуском скрипта рекомендуется ознакомиться с его содержимым. Установщик использует последний опубликованный релиз ASClash. В интерактивном терминале появится выбор официального Mihomo или Prizrak-Core; при повторном запуске сохранённый источник будет выбран по умолчанию. Если терминала нет и источник ещё не сохранён, установщик остановится с подсказкой — задайте `ASCLASH_KERNEL_SOURCE=official` или `ASCLASH_KERNEL_SOURCE=prizrak`. Переменная также позволяет явно переопределить сохранённый выбор. Повторный запуск заменяет ядро на последний релиз выбранного источника.
+Без терминала задайте `ASCLASH_KERNEL_SOURCE=official` или `ASCLASH_KERNEL_SOURCE=prizrak`, если источник ещё не сохранён. Переменная также переопределяет сохранённый выбор. Доступность ядра зависит от того, какие сборки публикует выбранный репозиторий.
 
 ### Ручная установка
 
-1. Откройте [страницу релизов ASClash](https://github.com/Desonator/ASClash/releases) и скачайте пакет для своей версии OpenWrt: `.ipk` для `opkg` или `.apk` для `apk`.
-2. Установите зависимости, если пакетный менеджер не установил их автоматически:
+1. Скачайте из [релизов ASClash](https://github.com/Desonator/ASClash/releases) пакет нужного формата с суффиксом вашей архитектуры и загрузите его в `/tmp`.
+2. Обновите индекс репозиториев и установите файл. Ниже пример для ARM64, замените имя на имя скачанного пакета.
 
 ```sh
-# OpenWrt 22.03–24.10
+# OpenWrt 24.10
 opkg update
-opkg install firewall4 kmod-nft-tproxy kmod-tun coreutils-base64 curl
+opkg install /tmp/luci-app-asclash_4.8.6.0-r1_aarch64_cortex-a53.ipk
 
-# OpenWrt 25+
+# OpenWrt 25.12
 apk update
-apk add firewall4 kmod-nft-tproxy kmod-tun coreutils-base64 curl
+apk add --allow-untrusted /tmp/luci-app-asclash-4.8.6.0-r1_aarch64_cortex-a53.apk
 ```
 
-3. Установите скачанный пакет:
-
-```sh
-# OpenWrt 22.03–24.10
-opkg install /tmp/luci-app-asclash_<версия>_all.ipk
-
-# OpenWrt 25+
-apk add --allow-untrusted /tmp/luci-app-asclash-<версия>-r1.apk
-```
-
-Пакет сохраняет пользовательскую конфигурацию в `/opt/clash`. При первом запуске службы проверьте пример `/opt/clash/config.yaml`, затем включите службу в LuCI или выполните:
-
-```sh
-/etc/init.d/clash enable
-/etc/init.d/clash start
-```
+Пакетный менеджер устанавливает зависимости из feeds прошивки: `luci-base`, `coreutils-base64`, `firewall4`, `kmod-nft-tproxy`, `kmod-tun` и `curl`. Ядро Mihomo устанавливается отдельно через LuCI. Перед первым запуском проверьте `/opt/clash/config.yaml`, затем включите и запустите службу в LuCI.
 
 ## Настройка
 
@@ -202,6 +191,8 @@ nft -c -f /tmp/clash/fakeip_port_groups.nft
 
 Поддерживаемые правила и причины пропуска отображаются на страницах статуса и диагностики.
 
+При обновлении списков ASClash может применить изменение наборов одной транзакцией nftables, если активные правила и маршруты совпадают с сохранённым состоянием. При расхождении выполняется полная пересборка. При недоступности провайдера сохраняется предыдущий полный набор.
+
 ### Ограничения и безопасная настройка
 
 - Проект ориентирован на IPv4; правила IPv6 не формируются.
@@ -218,10 +209,10 @@ nft -c -f /tmp/clash/fakeip_port_groups.nft
 Удалить приложение:
 
 ```sh
-# OpenWrt 22.03–24.10
+# OpenWrt 24.10
 opkg remove luci-app-asclash
 
-# OpenWrt 25+
+# OpenWrt 25.12
 apk del luci-app-asclash
 ```
 

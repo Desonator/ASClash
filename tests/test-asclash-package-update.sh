@@ -72,11 +72,23 @@ for caller in "$HELPER" "$SCRIPT_DIR/../install-asclash.sh"; do
     url=$(release_package_url "$json" ipk aarch64_cortex-a53)
     [ "${url##*/}" = luci-app-asclash_4.8.2.46_aarch64_cortex-a53.ipk ]
     url=$(release_package_url "$json" ipk mipsel_24kc)
-    [ "${url##*/}" = luci-app-asclash_4.8.2.46_all.ipk ]
+    if [ "$caller" = "$HELPER" ]; then
+        [ "${url##*/}" = luci-app-asclash_4.8.2.46_all.ipk ]
+    else
+        [ -z "$url" ]
+    fi
     url=$(release_package_url "$json" apk aarch64_cortex-a53)
     [ "${url##*/}" = luci-app-asclash-4.8.2.46-r1_aarch64_cortex-a53.apk ]
     [ -z "$(release_package_url "$json" apk mipsel_24kc)" ]
     [ -z "$(release_package_url "$json" apk '')" ]
+done
+
+for arch in aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4 mipsel_24kc x86_64; do
+    for format in ipk apk; do
+        asset="https://github.com/Desonator/ASClash/releases/download/v4.8.6.0/luci-app-asclash_4.8.6.0-r1_$arch.$format"
+        json=$(printf '{"browser_download_url": "%s"}\n' "$asset")
+        [ "$(release_package_url "$json" "$format" "$arch")" = "$asset" ]
+    done
 done
 
 printf '%s\n' 'ASClash package update release selection tests passed.'

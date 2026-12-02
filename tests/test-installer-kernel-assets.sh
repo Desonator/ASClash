@@ -59,3 +59,39 @@ if [ "$actual" != "$expected" ]; then
 fi
 
 printf '%s\n' 'Installer kernel asset selection test passed.'
+
+{
+    extract_function detect_arch
+    extract_function find_mihomo_asset
+    extract_function install_deps
+    cat <<'EOF'
+info() { :; }
+log() { :; }
+die() { exit 1; }
+opkg() { printf 'opkg %s\n' "$*"; }
+apk() { printf 'apk %s\n' "$*"; }
+while IFS='|' read -r DISTRIB_ARCH arch asset; do
+    detect_arch
+    [ "$MIHOMO_ARCH" = "$arch" ]
+    for MIHOMO_REPO in MetaCubeX/mihomo legiz-ru/Prizrak-Core; do
+        prefix=$(printf '%s' "${MIHOMO_REPO#*/}" | tr '[:upper:]' '[:lower:]')
+        MIHOMO_VER=v1.2.3
+        expected="$prefix-linux-$asset-$MIHOMO_VER.gz"
+        MIHOMO_ASSET_LIST="$expected|https://github.com/$MIHOMO_REPO/releases/download/$MIHOMO_VER/$expected"
+        find_mihomo_asset
+        [ "$MIHOMO_ASSET_FILENAME" = "$expected" ]
+    done
+done <<'MATRIX'
+aarch64_cortex-a53|arm64|arm64
+arm_cortex-a7_neon-vfpv4|armv7|armv7
+mipsel_24kc|mipsle-softfloat|mipsle-softfloat
+x86_64|amd64-compatible|amd64-v1
+MATRIX
+if (DISTRIB_ARCH=mips_24kc; detect_arch); then exit 1; fi
+deps='luci-base coreutils-base64 firewall4 kmod-nft-tproxy kmod-tun curl'
+[ "$(PKG_MGR=opkg install_deps)" = "opkg install $deps" ]
+[ "$(PKG_MGR=apk install_deps)" = "apk add $deps" ]
+EOF
+} > "$TEST_DIR/matrix.sh"
+sh -eu "$TEST_DIR/matrix.sh"
+printf '%s\n' 'Installer architecture and dependency matrix passed.'

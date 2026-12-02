@@ -2,8 +2,7 @@
 # ================================================================
 #  ASClash Auto-Installer for OpenWrt
 #  Поддерживаемые версии: OpenWrt 22.03+ с firewall4/nftables
-#  Архитектуры: arm64, armv7/armv6/armv5, amd64, 386,
-#  mips/mipsel (soft/hardfloat), mips64/mips64le, riscv64, loong64
+#  Архитектуры пакетов: aarch64_cortex-a53, arm_cortex-a7_neon-vfpv4, mipsel_24kc, x86_64
 #  https://github.com/Desonator/ASClash
 # ================================================================
 
@@ -88,94 +87,23 @@ detect_openwrt() {
     esac
     [ "$OW_MAJOR" -ge 22 ] || die "Требуется OpenWrt 22.03 или новее с firewall4/nftables; iptables не поддерживается"
 
-    TPROXY_PKG="kmod-nft-tproxy"
-    info "Пакет tproxy: ${B}${TPROXY_PKG}${N}"
+    command -v "$PKG_MGR" >/dev/null 2>&1 || die "Не найден пакетный менеджер $PKG_MGR"
 }
 
 # ================================================================
 #  2. Определение архитектуры → имя файла ядра mihomo
 # ================================================================
 detect_arch() {
-    ARCH_RAW=$(uname -m)
-
-    # DISTRIB_ARCH из /etc/openwrt_release — самый надёжный источник на OpenWrt.
-    # Уже было прочитано в detect_openwrt(), но detect_arch может вызываться
-    # отдельно, поэтому подгружаем снова (идемпотентно).
-    . /etc/openwrt_release
-    TARGET="${DISTRIB_TARGET:-}"
     ARCH_PKG="${DISTRIB_ARCH:-}"
-
-    info "CPU (uname -m): ${B}${ARCH_RAW}${N}"
-    info "OpenWrt target: ${B}${TARGET}${N}"
-    info "DISTRIB_ARCH:   ${B}${ARCH_PKG}${N}"
-
-    MIHOMO_ARCH=""
-
-    # --- Основной путь: маппинг по DISTRIB_ARCH ---------------------------
-    # Зеркалирует логику detectSystemArchitecture() в luci-app settings.js,
-    # чтобы инсталлер и веб-интерфейс выбирали одно и то же ядро mihomo.
     case "$ARCH_PKG" in
-        aarch64_*)      MIHOMO_ARCH="arm64" ;;
-        x86_64)         MIHOMO_ARCH="amd64-compatible" ;;
-        i386_*)         MIHOMO_ARCH="386" ;;
-        riscv64_*)      MIHOMO_ARCH="riscv64" ;;
-        loongarch64_*)  MIHOMO_ARCH="loong64" ;;
-        arm_*)
-            # ARMv5/v6/v7 различаются по ядру/float/SIMD-признакам в строке арки.
-            # 32-битные Cortex-A (a5/a7/a8/a9/a15/a17) — это ARMv7-A, поэтому
-            # сразу armv7 (иначе cortex-a9_vfpv3 ошибочно ушёл бы в armv6).
-            case "$ARCH_PKG" in
-                *cortex-a*)      MIHOMO_ARCH="armv7" ;;
-                *_neon-vfp*)     MIHOMO_ARCH="armv7" ;;
-                *_neon*|*_vfp*)  MIHOMO_ARCH="armv6" ;;
-                *)               MIHOMO_ARCH="armv5" ;;
-            esac
-            ;;
-        mips64el_*)     MIHOMO_ARCH="mips64le" ;;
-        mips64_*)       MIHOMO_ARCH="mips64" ;;
-        mipsel_*)
-            case "$ARCH_PKG" in
-                *hardfloat*) MIHOMO_ARCH="mipsle-hardfloat" ;;
-                *)           MIHOMO_ARCH="mipsle-softfloat" ;;
-            esac
-            ;;
-        mips_*)
-            case "$ARCH_PKG" in
-                *hardfloat*) MIHOMO_ARCH="mips-hardfloat" ;;
-                *)           MIHOMO_ARCH="mips-softfloat" ;;
-            esac
-            ;;
+        aarch64_cortex-a53) MIHOMO_ARCH=arm64 ;;
+        arm_cortex-a7_neon-vfpv4) MIHOMO_ARCH=armv7 ;;
+        mipsel_24kc) MIHOMO_ARCH=mipsle-softfloat ;;
+        x86_64) MIHOMO_ARCH=amd64-compatible ;;
+        *) die "Архитектура OpenWrt не поддерживается: ${ARCH_PKG:-DISTRIB_ARCH отсутствует}" ;;
     esac
-
-    # --- Fallback: если DISTRIB_ARCH пуст или незнаком — по uname -m -------
-    if [ -z "$MIHOMO_ARCH" ]; then
-        [ -n "$ARCH_PKG" ] && warn "DISTRIB_ARCH '${ARCH_PKG}' не распознан — пробую uname -m"
-        case "$ARCH_RAW" in
-            aarch64)         MIHOMO_ARCH="arm64" ;;
-            armv7l)          MIHOMO_ARCH="armv7" ;;
-            armv6l)          MIHOMO_ARCH="armv6" ;;
-            armv5l|armv5tel) MIHOMO_ARCH="armv5" ;;
-            x86_64)          MIHOMO_ARCH="amd64-compatible" ;;
-            i686|i386)       MIHOMO_ARCH="386" ;;
-            riscv64)         MIHOMO_ARCH="riscv64" ;;
-            loongarch64)     MIHOMO_ARCH="loong64" ;;
-            mips64el)        MIHOMO_ARCH="mips64le" ;;
-            mips64)          MIHOMO_ARCH="mips64" ;;
-            # uname -m не различает soft/hardfloat для MIPS — берём softfloat
-            # (24kc и большинство OpenWrt MIPS-таргетов именно softfloat).
-            mipsel)          MIHOMO_ARCH="mipsle-softfloat" ;;
-            mips)            MIHOMO_ARCH="mips-softfloat" ;;
-            *)
-                warn "Неизвестная архитектура: uname='${ARCH_RAW}' DISTRIB_ARCH='${ARCH_PKG}'"
-                warn "Посмотри доступные ядра: ${MIHOMO_BASE}/latest"
-                MIHOMO_ARCH=""
-                ;;
-        esac
-    fi
-
-    if [ -n "$MIHOMO_ARCH" ]; then
-        info "Ядро mihomo: ${B}mihomo-linux-${MIHOMO_ARCH}${N}"
-    fi
+    info "OpenWrt target: ${DISTRIB_TARGET:-неизвестен}"
+    info "Архитектура пакета: $ARCH_PKG; ядро Mihomo: $MIHOMO_ARCH"
 }
 
 # ================================================================
@@ -199,14 +127,11 @@ pkg_update() {
 #  4. Установка зависимостей
 # ================================================================
 install_deps() {
-    log "Установка зависимостей: ${TPROXY_PKG} kmod-tun coreutils-base64"
-    if [ "$PKG_MGR" = "apk" ]; then
-        apk add firewall4 "$TPROXY_PKG" kmod-tun coreutils-base64 \
-            || die "Ошибка установки зависимостей"
-    else
-        opkg install firewall4 "$TPROXY_PKG" kmod-tun coreutils-base64 \
-            || die "Ошибка установки зависимостей"
-    fi
+    local action=install
+    [ "$PKG_MGR" != apk ] || action=add
+    set -- luci-base coreutils-base64 firewall4 kmod-nft-tproxy kmod-tun curl
+    log "Установка зависимостей: $*"
+    "$PKG_MGR" "$action" "$@" || die "Ошибка установки зависимостей через $PKG_MGR"
 }
 
 # ================================================================
@@ -282,19 +207,10 @@ release_package_url() {
             if (arch != "" && substr(stem, length(stem) - length(arch)) == "_" arch) {
                 exact = url
                 exact_count++
-            } else if (stem ~ /_(all|noarch)$/) {
-                universal = url
-                universal_count++
-            } else if (format == "apk" && name ~ /^luci-app-asclash-[0-9][0-9.]*(-r[0-9]+)?\.apk$/) {
-                legacy = url
-                legacy_count++
             }
-            total++
         }
         END {
             if (exact_count == 1) print exact
-            else if (!exact_count && universal_count == 1) print universal
-            else if (!exact_count && !universal_count && legacy_count == 1 && total == 1) print legacy
         }
     '
 }
@@ -303,7 +219,7 @@ fetch_asclash_release() {
     log "Определяю последнюю версию ASClash..."
 
     # GitHub API возвращает JSON; парсим grep+sed — без jq (его нет в OpenWrt по умолчанию)
-    RELEASE_JSON=$(curl -s -L "$ASCLASH_API") \
+    RELEASE_JSON=$(curl -fsSL --connect-timeout 15 --max-time 30 "$ASCLASH_API") \
         || die "Не удалось получить данные релиза ASClash"
 
     [ -z "$RELEASE_JSON" ] && die "GitHub API вернул пустой ответ"
@@ -444,15 +360,9 @@ persist_mihomo_source() {
     mv -f "$temp_file" "$settings_file"
 }
 
-install_mihomo() {
-    if [ -z "$MIHOMO_ARCH" ]; then
-        warn "Архитектура не определена автоматически; пропускаю загрузку ядра."
-        warn "Выбранный источник сохраните в LuCI: $MIHOMO_REPO"
-        return 0
-    fi
-
+prepare_mihomo() {
     log "Получаю последний стабильный релиз из $MIHOMO_REPO..."
-    MIHOMO_JSON=$(curl -f -s -L "$MIHOMO_API") \
+    MIHOMO_JSON=$(curl -fsSL --connect-timeout 15 --max-time 30 "$MIHOMO_API") \
         || die "Не удалось получить релиз из $MIHOMO_REPO"
     [ -n "$MIHOMO_JSON" ] || die "GitHub API вернул пустой ответ ($MIHOMO_REPO)"
 
@@ -467,15 +377,33 @@ install_mihomo() {
     fi
     info "Релиз: ${B}${MIHOMO_VER}${N}; asset: ${MIHOMO_ASSET_FILENAME}"
 
-    curl -fL --retry 2 --connect-timeout 15 --max-time 300 \
-        "$MIHOMO_URL" -o /tmp/clash.gz || die "Не удалось загрузить ядро Mihomo"
+    case "$MIHOMO_URL" in
+        "$MIHOMO_BASE"/download/*) ;;
+        *) die "Недопустимый URL ядра для $MIHOMO_REPO" ;;
+    esac
 
-    mkdir -p "$(dirname "$CLASH_BIN")"
-    gunzip -c /tmp/clash.gz > "$CLASH_BIN" || die "Не удалось распаковать ядро Mihomo"
-    chmod +x "$CLASH_BIN"
-    rm -f /tmp/clash.gz
+    INSTALL_WORK=$(mktemp -d /tmp/asclash-install.XXXXXX) || die "Не удалось создать временный каталог"
+    trap 'rm -rf "$INSTALL_WORK"' 0
+    trap 'exit 1' HUP INT TERM
+    curl -fL --retry 2 --connect-timeout 15 --max-time 300 \
+        "$MIHOMO_URL" -o "$INSTALL_WORK/clash.gz" || die "Не удалось загрузить ядро Mihomo"
+    gunzip -c "$INSTALL_WORK/clash.gz" > "$INSTALL_WORK/clash" || die "Не удалось распаковать ядро Mihomo"
+    rm -f "$INSTALL_WORK/clash.gz"
+    chmod 0755 "$INSTALL_WORK/clash" || die "Не удалось сделать ядро исполняемым"
+    MIHOMO_BINARY_VERSION=$("$INSTALL_WORK/clash" -v 2>&1) ||
+        die "Ядро не запускается на $ARCH_PKG: $MIHOMO_BINARY_VERSION"
+}
+
+install_mihomo() {
+    local staged
+    mkdir -p "$(dirname "$CLASH_BIN")" || die "Не удалось создать каталог ядра"
+    staged=$(mktemp "$CLASH_BIN.XXXXXX") || die "Не удалось подготовить файл ядра"
+    if ! cp "$INSTALL_WORK/clash" "$staged" || ! chmod 0755 "$staged" || ! mv -f "$staged" "$CLASH_BIN"; then
+        rm -f "$staged"
+        die "Не удалось заменить ядро Mihomo"
+    fi
     persist_mihomo_source || die "Ядро установлено, но не удалось сохранить выбранный источник в /opt/clash/settings"
-    log "Ядро установлено: $("$CLASH_BIN" -v 2>/dev/null || echo 'версия станет доступна после запуска')"
+    log "Ядро установлено: $MIHOMO_BINARY_VERSION"
 }
 
 # ================================================================
@@ -486,10 +414,11 @@ printf "  ${B}ASClash Auto-Installer${N}\n"
 sep
 
 detect_openwrt
-ensure_curl      # нужен для всех последующих сетевых запросов
-choose_mihomo_source
 detect_arch
+choose_mihomo_source
+ensure_curl
 fetch_asclash_release
+prepare_mihomo
 sep
 
 pkg_update
@@ -502,8 +431,8 @@ if [ -x /etc/init.d/clash ] && /etc/init.d/clash enabled 2>/dev/null; then
     info "Сервис clash был включён — состояние будет восстановлено после обновления"
 fi
 
-remove_legacy_package
 install_deps
+remove_legacy_package
 sep
 install_asclash
 
@@ -517,7 +446,7 @@ sep
 
 # После post-upgrade хука clash мог автоматически стартовать и перехватить трафик
 if [ -x /etc/init.d/clash ] && pidof clash >/dev/null 2>&1; then
-    warn "Сервис clash запущен — останавливаю перед загрузкой ядра mihomo..."
+    warn "Сервис clash запущен — останавливаю перед заменой ядра Mihomo..."
     /etc/init.d/clash stop
 fi
 
@@ -532,6 +461,4 @@ echo "  2. Вставь свою конфигурацию Clash/Mihomo в ред
 printf "  3. Нажми %sSave & Apply%s\n" "$B" "$N"
 printf "  4. Перезапусти сервис: %s/etc/init.d/clash restart%s\n" "$B" "$N"
 echo ""
-warn "Если ядро mihomo не определилось автоматически:"
-warn "  → ${MIHOMO_BASE}/latest"
 sep
