@@ -4,12 +4,18 @@ package main
 
 import (
 	"bufio"
+	"crypto/md5"
+	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -49,9 +55,40 @@ func extractProvider(input io.Reader, output io.Writer) error {
 	return writer.Flush()
 }
 
+func scanClassicalProvider(input io.Reader, emit func(string) error) error {
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line, _, _ := strings.Cut(scanner.Text(), "#")
+		line = strings.Trim(line, space)
+		line = strings.TrimLeft(strings.TrimPrefix(line, "-"), space)
+		if len(line) < 8 || !strings.EqualFold(line[:8], "IP-CIDR,") {
+			continue
+		}
+		address, _, _ := strings.Cut(line[8:], ",")
+		address = strings.Map(func(r rune) rune {
+			if strings.ContainsRune(space, r) {
+				return -1
+			}
+			return r
+		}, address)
+		if strings.ContainsRune(address, ':') {
+			continue
+		}
+		if err := emit(address); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
+}
+
 func prepare(input io.Reader, output io.Writer) error {
+	return prepareProvider(input, output, scanProvider)
+}
+
+func prepareProvider(input io.Reader, output io.Writer, scan func(io.Reader, func(string) error) error) error {
 	seen := make(map[string]struct{})
-	if err := scanProvider(input, func(line string) error {
+	if err := scan(input, func(line string) error {
 		address, _, _ := strings.Cut(line, "|")
 		if ipv4.MatchString(address) {
 			seen[line] = struct{}{}
@@ -74,6 +111,53 @@ func prepare(input io.Reader, output io.Writer) error {
 	return writer.Flush()
 }
 
+// trimProviderField matches AWK sub with a leading-or-trailing space pattern.
+func trimProviderField(value string) string {
+	left := strings.TrimLeft(value, space)
+	if left != value {
+		return left
+	}
+	return strings.TrimRight(value, space)
+}
+
+// filterProvider accepts parser output and preserves the fields after the CIDR.
+func filterProvider(input io.Reader, output io.Writer, unique bool) error {
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	writer := bufio.NewWriter(output)
+	var rows []string
+	for scanner.Scan() {
+		line := trimProviderField(scanner.Text())
+		address, fields, grouped := strings.Cut(line, "|")
+		address = trimProviderField(address)
+		if !ipv4.MatchString(address) {
+			continue
+		}
+		row := address
+		if grouped {
+			row += "|" + fields
+		}
+		if unique {
+			rows = append(rows, row)
+		} else if _, err := writer.WriteString(row + "\n"); err != nil {
+			return err
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	sort.Strings(rows)
+	for i, row := range rows {
+		if i > 0 && row == rows[i-1] {
+			continue
+		}
+		if _, err := writer.WriteString(row + "\n"); err != nil {
+			return err
+		}
+	}
+	return writer.Flush()
+}
+
 func renderSet(w *bufio.Writer, path, name string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -81,7 +165,11 @@ func renderSet(w *bufio.Writer, path, name string) error {
 	}
 	defer f.Close()
 	fmt.Fprintf(w, "add set inet clash %s { type ipv4_addr; flags interval; auto-merge; }\n", name)
-	scanner := bufio.NewScanner(f)
+	return renderSetElements(w, f, name, false)
+}
+
+func renderSetElements(w *bufio.Writer, input io.Reader, name string, validate bool) error {
+	scanner := bufio.NewScanner(input)
 	rows := make([]string, 0, 500)
 	writeRows := func() {
 		fmt.Fprintf(w, "add element inet clash %s { %s }\n", name, strings.Join(rows, ", "))
@@ -91,6 +179,9 @@ func renderSet(w *bufio.Writer, path, name string) error {
 		line := scanner.Text()
 		if strings.Trim(line, " \t") == "" {
 			continue
+		}
+		if validate && !firewallCIDR.MatchString(line) {
+			return fmt.Errorf("invalid IPv4 entry in %s", name)
 		}
 		rows = append(rows, line)
 		if len(rows) == cap(rows) {
@@ -175,17 +266,751 @@ func renderGrouped(dir, tcpMark, udpMark string, output io.Writer) error {
 	return w.Flush()
 }
 
+type ipv4Range struct{ first, last uint64 }
+
+func readRanges(path string) ([]ipv4Range, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	var ranges []ipv4Range
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !ipv4.MatchString(line) {
+			return nil, fmt.Errorf("%s: invalid IPv4 row", path)
+		}
+		ip, mask, hasMask := strings.Cut(line, "/")
+		prefix := uint64(32)
+		if hasMask {
+			prefix, _ = strconv.ParseUint(mask, 10, 8)
+		}
+		var address uint64
+		for _, octet := range strings.Split(ip, ".") {
+			value, _ := strconv.ParseUint(octet, 10, 8)
+			address = address<<8 | value
+		}
+		size := uint64(1) << (32 - prefix)
+		first := address &^ (size - 1)
+		ranges = append(ranges, ipv4Range{first, first + size - 1})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	sort.Slice(ranges, func(i, j int) bool { return ranges[i].first < ranges[j].first })
+	merged := ranges[:0]
+	for _, next := range ranges {
+		if len(merged) == 0 || next.first > merged[len(merged)-1].last+1 {
+			merged = append(merged, next)
+		} else {
+			tail := &merged[len(merged)-1]
+			tail.last = max(tail.last, next.last)
+		}
+	}
+	return merged, nil
+}
+
+func intersectCIDRs(leftPath, rightPath string, output io.Writer) error {
+	left, err := readRanges(leftPath)
+	if err != nil {
+		return err
+	}
+	right, err := readRanges(rightPath)
+	if err != nil {
+		return err
+	}
+	w := bufio.NewWriter(output)
+	for i, j := 0, 0; i < len(left) && j < len(right); {
+		first := max(left[i].first, right[j].first)
+		last := min(left[i].last, right[j].last)
+		for first <= last {
+			power := min(bits.TrailingZeros64(first), bits.Len64(last-first+1)-1)
+			if _, err := fmt.Fprintf(w, "%d.%d.%d.%d/%d\n", first>>24, first>>16&255, first>>8&255, first&255, 32-power); err != nil {
+				return err
+			}
+			first += uint64(1) << power
+		}
+		if left[i].last < right[j].last {
+			i++
+		} else {
+			j++
+		}
+	}
+	return w.Flush()
+}
+
+// normalizeGroupedSets writes content-addressed sets to a separate directory.
+// The caller publishes the output only after the whole command succeeds.
+func normalizeGroupedSets(inputDir, outputDir string) error {
+	entries, err := os.ReadDir(outputDir)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 0 {
+		return fmt.Errorf("%s: grouped output directory must be empty", outputDir)
+	}
+	metadata, err := os.ReadFile(filepath.Join(inputDir, "fakeip_port_groups"))
+	if err != nil {
+		return err
+	}
+	sourceMap, err := os.ReadFile(filepath.Join(inputDir, "fakeip_port_provider_sources"))
+	if err != nil {
+		return err
+	}
+	labels := make(map[string][]string)
+	for _, row := range sortedUnique(strings.Split(string(sourceMap), "\n")) {
+		if key, label, ok := strings.Cut(row, "|"); ok {
+			labels[key] = append(labels[key], label)
+		}
+	}
+	var rows, uiRows []string
+	written := make(map[string]bool)
+	for _, row := range sortedUnique(strings.Split(string(metadata), "\n")) {
+		if row == "" {
+			continue
+		}
+		fields := strings.SplitN(row, "|", 4)
+		if len(fields) != 4 || len(fields[0]) != md5.Size*2 || strings.Trim(fields[0], "0123456789abcdef") != "" {
+			return fmt.Errorf("invalid grouped metadata row %q", row)
+		}
+		key := fields[0]
+		data, err := os.ReadFile(filepath.Join(inputDir, "fakeip_port_group_"+key+".cidr"))
+		if os.IsNotExist(err) || err == nil && len(data) == 0 {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		lines := sortedUnique(strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"))
+		normalized := []byte(strings.Join(lines, "\n") + "\n")
+		setKey := fmt.Sprintf("set_%x", md5.Sum(normalized))
+		if !written[setKey] {
+			if err := os.WriteFile(filepath.Join(outputDir, "fakeip_port_group_"+setKey+".cidr"), normalized, 0644); err != nil {
+				return err
+			}
+			written[setKey] = true
+		}
+		rows = append(rows, strings.Join(append([]string{setKey}, fields[1:]...), "|"))
+		uiRows = append(uiRows, fmt.Sprintf("%s|%s|%s|%s|%d", setKey, strings.Join(labels[key], ", "), fields[1], fields[2], len(lines)))
+	}
+	for _, file := range []struct {
+		name string
+		rows []string
+	}{
+		{"fakeip_port_groups", sortedUnique(rows)},
+		{"fakeip_port_ui_rows", uiRows},
+	} {
+		var data string
+		if len(file.rows) > 0 {
+			data = strings.Join(file.rows, "\n") + "\n"
+		}
+		if err := os.WriteFile(filepath.Join(outputDir, file.name), []byte(data), 0644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// summarizeGroupedProviders counts the union of each provider's contributions
+// and falls back to the set size for labels without their own CIDR source.
+func summarizeGroupedProviders(inputDir, outputDir string) error {
+	providers, err := os.ReadFile(filepath.Join(inputDir, "fakeip_port_provider_ui_map"))
+	if err != nil {
+		return err
+	}
+	counts := make(map[string]int)
+	var current string
+	var cidrs []string
+	for _, row := range sortedUnique(strings.Split(string(providers), "\n")) {
+		if row == "" {
+			continue
+		}
+		fields := strings.Split(row, "|")
+		if len(fields) != 3 || fields[0] == "" || len(fields[1]) != md5.Size*2 ||
+			strings.Trim(fields[1], "0123456789abcdef") != "" {
+			return fmt.Errorf("invalid grouped provider row %q", row)
+		}
+		switch fields[2] {
+		case "nested", "provider", "inline":
+		default:
+			return fmt.Errorf("invalid grouped provider source %q", fields[2])
+		}
+		if fields[0] != current {
+			if len(cidrs) > 0 {
+				counts[current] = len(sortedUnique(cidrs))
+			}
+			current, cidrs = fields[0], nil
+		}
+		data, err := os.ReadFile(filepath.Join(inputDir, "fakeip_provider_ui_"+fields[1]+"_"+fields[2]+".cidr"))
+		if os.IsNotExist(err) || err == nil && len(data) == 0 {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		cidrs = append(cidrs, strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")...)
+	}
+	if len(cidrs) > 0 {
+		counts[current] = len(sortedUnique(cidrs))
+	}
+	uiRows, err := os.ReadFile(filepath.Join(outputDir, "fakeip_port_ui_rows"))
+	if err != nil {
+		return err
+	}
+	var summary []string
+	for _, row := range strings.Split(string(uiRows), "\n") {
+		fields := strings.Split(row, "|")
+		if len(fields) != 5 {
+			continue
+		}
+		for _, label := range strings.FieldsFunc(fields[1], func(r rune) bool { return r == ',' || r == '&' }) {
+			label = strings.Trim(label, space)
+			if label == "" {
+				continue
+			}
+			count := fields[4]
+			if n, ok := counts[label]; ok {
+				count = strconv.Itoa(n)
+			}
+			summary = append(summary, strings.Join([]string{label, fields[2], fields[3], count, fields[0], fields[4]}, "|"))
+		}
+	}
+	var data string
+	if len(summary) > 0 {
+		data = strings.Join(sortedUnique(summary), "\n") + "\n"
+	}
+	return os.WriteFile(filepath.Join(outputDir, "fakeip-port-summary.txt"), []byte(data), 0644)
+}
+
+type configProvider struct {
+	Name     string `json:"name"`
+	Behavior string `json:"behavior"`
+	Type     string `json:"type"`
+	Path     string `json:"path"`
+}
+
+type firewallConfig struct {
+	FakeIPRange    string           `json:"fake_ip_range"`
+	FilterMode     string           `json:"fake_ip_filter_mode"`
+	Providers      []configProvider `json:"providers"`
+	Rules          []string         `json:"rules"`
+	PlainCIDRs     []string         `json:"plain_cidrs"`
+	GroupedRules   []string         `json:"grouped_rules"`
+	AutoProviders  []string         `json:"auto_providers"`
+	ProxyProviders []string         `json:"proxy_providers"`
+	firewallRules  []string
+	fakeIPFilter   []string
+}
+
+var (
+	firewallCIDR = regexp.MustCompile(`^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)[.]){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)(/([0-9]|[12][0-9]|3[0-2]))?$`)
+	groupAction  = regexp.MustCompile(`,([^,()]+)$`)
+	groupSet     = regexp.MustCompile(`RULE-SET,([^,()]+)`)
+	groupCIDR    = regexp.MustCompile(`IP-CIDR,([^,()[:space:]]+)`)
+	groupNet     = regexp.MustCompile(`NETWORK,([A-Za-z0-9_-]+)`)
+	groupPorts   = regexp.MustCompile(`DST-PORT,([0-9,-]+)`)
+)
+
+func (c *firewallConfig) deriveRules() {
+	c.PlainCIDRs, c.GroupedRules = []string{}, []string{}
+	for _, rule := range c.firewallRules {
+		switch {
+		case strings.HasPrefix(rule, "IP-CIDR,"):
+			fields := strings.SplitN(rule, ",", 4)
+			// The Shell extractor requires a field after the action.
+			if len(fields) < 4 {
+				continue
+			}
+			cidr := configScalar(fields[1])
+			switch strings.ToUpper(configScalar(fields[2])) {
+			case "DIRECT", "REJECT", "REJECT-DROP", "PASS":
+				continue
+			}
+			if firewallCIDR.MatchString(cidr) {
+				c.PlainCIDRs = append(c.PlainCIDRs, cidr)
+			}
+		case strings.HasPrefix(rule, "AND,"):
+			if row := groupedRuleRow(rule); row != "" {
+				c.GroupedRules = append(c.GroupedRules, row)
+			}
+		}
+	}
+	c.PlainCIDRs = sortedUnique(c.PlainCIDRs)
+	c.ProxyProviders = c.proxyProviderNames()
+	c.AutoProviders = c.autoProviderNames()
+}
+
+func excludedProviderAction(action string) bool {
+	switch strings.ToUpper(action) {
+	case "DIRECT", "REJECT", "REJECT-DROP", "PASS":
+		return true
+	}
+	return false
+}
+
+func (c *firewallConfig) proxyProviderNames() []string {
+	names := []string{}
+	for _, rule := range c.firewallRules {
+		switch {
+		case strings.HasPrefix(rule, "RULE-SET,"):
+			fields := strings.SplitN(rule, ",", 4)
+			if len(fields) >= 3 && fields[1] != "" && !excludedProviderAction(fields[2]) {
+				names = append(names, fields[1])
+			}
+		case strings.HasPrefix(rule, "OR,("):
+			if strings.Contains(strings.ToUpper(rule), "SRC-IP-CIDR,") {
+				continue
+			}
+			tail := strings.LastIndex(rule, ")),")
+			if tail < 0 {
+				continue
+			}
+			action, _, _ := strings.Cut(rule[tail+3:], ",")
+			action = strings.Map(func(r rune) rune {
+				if strings.ContainsRune(space, r) {
+					return -1
+				}
+				return r
+			}, action)
+			if excludedProviderAction(action) {
+				continue
+			}
+			for rest := rule; ; {
+				_, after, found := strings.Cut(rest, "RULE-SET,")
+				if !found {
+					break
+				}
+				end := strings.IndexAny(after, ",)"+space)
+				if end < 0 {
+					end = len(after)
+				}
+				if end > 0 {
+					names = append(names, after[:end])
+				}
+				rest = after[end:]
+			}
+		}
+	}
+	return sortedUnique(names)
+}
+
+func (c *firewallConfig) autoProviderNames() []string {
+	names := append([]string{}, c.ProxyProviders...)
+	for _, entry := range c.fakeIPFilter {
+		switch c.FilterMode {
+		case "whitelist":
+			if len(entry) >= 9 && strings.EqualFold(entry[:9], "RULE-SET:") {
+				if name := strings.Trim(strings.TrimSpace(entry[9:]), "'\""); name != "" {
+					names = append(names, name)
+				}
+			}
+		case "rule":
+			fields := strings.Split(entry, ",")
+			if len(fields) >= 3 && strings.EqualFold(fields[0], "RULE-SET") &&
+				strings.EqualFold(strings.TrimSpace(fields[len(fields)-1]), "fake-ip") {
+				if name := strings.TrimSpace(fields[1]); name != "" {
+					names = append(names, name)
+				}
+			}
+		}
+	}
+	return sortedUnique(names)
+}
+
+func groupedRuleRow(rule string) string {
+	if strings.Contains(strings.ToUpper(rule), "SRC-IP-CIDR,") {
+		return ""
+	}
+	match := groupAction.FindStringSubmatch(rule)
+	if match == nil {
+		return ""
+	}
+	action := strings.TrimSpace(match[1])
+	check := strings.Map(func(r rune) rune {
+		if strings.ContainsRune(space+"'\"", r) {
+			return -1
+		}
+		return r
+	}, action)
+	switch strings.ToUpper(check) {
+	case "DIRECT", "REJECT", "REJECT-DROP":
+		return ""
+	}
+	network := "*"
+	networks := groupNet.FindAllStringSubmatch(rule, 2)
+	if len(networks) > 1 {
+		return ""
+	}
+	if len(networks) == 1 {
+		network = strings.ToLower(networks[0][1])
+		if network != "tcp" && network != "udp" {
+			return ""
+		}
+	}
+	ports := groupPorts.FindAllStringSubmatch(rule, 2)
+	if action == "" || len(ports) != 1 {
+		return ""
+	}
+	var operands []string
+	for _, operand := range groupSet.FindAllStringSubmatch(rule, -1) {
+		if token := strings.TrimSpace(operand[1]); token != "" {
+			operands = append(operands, "RULE-SET:"+token)
+		}
+	}
+	for _, operand := range groupCIDR.FindAllStringSubmatch(rule, -1) {
+		operands = append(operands, "IP-CIDR:"+operand[1])
+	}
+	if len(operands) == 0 {
+		return ""
+	}
+	return strings.Join(operands, ";") + "|" + network + "|" + ports[0][1] + "|" + action
+}
+
+// readFirewallConfig projects the block-style sections consumed by the
+// firewall. Unknown sections are opaque and the input is never rewritten.
+func readFirewallConfig(input io.Reader) (firewallConfig, error) {
+	result := firewallConfig{Providers: []configProvider{}, Rules: []string{}}
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 4096), 1024*1024)
+	var section, enable, enhanced, ipRange, filter string
+	var fieldIndent, childrenIndent, filterIndent int
+	for scanner.Scan() {
+		raw := stripConfigComment(scanner.Text())
+		line := strings.Trim(raw, space)
+		if line == "" {
+			continue
+		}
+		indent := len(raw) - len(strings.TrimLeft(raw, " "))
+		if line == "-" || strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "-\t") {
+			legacyLine, _, _ := strings.Cut(strings.TrimSpace(scanner.Text()), "#")
+			legacyItem := strings.TrimSpace(legacyLine[1:])
+			if section == "rules" {
+				result.Rules = append(result.Rules, configScalar(strings.TrimSpace(line[1:])))
+				result.firewallRules = append(result.firewallRules, legacyItem)
+				continue
+			}
+			if section == "dns" && filterIndent > 0 && indent >= filterIndent {
+				result.fakeIPFilter = append(result.fakeIPFilter, strings.Trim(legacyItem, "'\""))
+				continue
+			}
+		}
+		key, value, mapping := strings.Cut(line, ":")
+		key, value = configScalar(key), strings.TrimSpace(value)
+		if indent == 0 {
+			section, fieldIndent, childrenIndent, filterIndent = "", 0, 0, 0
+			switch key {
+			case "dns", "rule-providers", "rules":
+				if !mapping {
+					continue
+				}
+				if value == "" {
+					section = key
+				} else if value != "{}" && value != "[]" {
+					return result, fmt.Errorf("unsupported inline %s section", key)
+				}
+			}
+			continue
+		}
+		if !mapping {
+			continue
+		}
+		if fieldIndent == 0 {
+			fieldIndent = indent
+		}
+		switch section {
+		case "dns":
+			if indent <= filterIndent {
+				filterIndent = 0
+			}
+			if indent != fieldIndent {
+				continue
+			}
+			value = configScalar(value)
+			switch key {
+			case "enable":
+				enable = strings.ToLower(value)
+			case "enhanced-mode":
+				enhanced = strings.ToLower(value)
+			case "fake-ip-range":
+				ipRange = value
+			case "fake-ip-filter-mode":
+				filter = strings.ToLower(value)
+			case "fake-ip-filter":
+				if value == "" {
+					filterIndent = indent
+				}
+			}
+		case "rule-providers":
+			if indent == fieldIndent {
+				if value != "" && value != "{}" {
+					return result, fmt.Errorf("unsupported inline rule-provider %q", key)
+				}
+				result.Providers = append(result.Providers, configProvider{Name: key, Behavior: "classical", Type: "http"})
+				childrenIndent = 0
+				continue
+			}
+			if childrenIndent == 0 {
+				childrenIndent = indent
+			}
+			if indent != childrenIndent || len(result.Providers) == 0 {
+				continue
+			}
+			provider := &result.Providers[len(result.Providers)-1]
+			_, legacyValue, _ := strings.Cut(scanner.Text(), ":")
+			legacyValue, _, _ = strings.Cut(legacyValue, "#")
+			value = strings.Trim(strings.TrimSpace(legacyValue), "'\"")
+			switch key {
+			case "behavior":
+				if value != "" {
+					provider.Behavior = value
+				}
+			case "type":
+				if value != "" {
+					provider.Type = value
+				}
+			case "path":
+				provider.Path = value
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return result, err
+	}
+	switch enable {
+	case "", "true", "false":
+	default:
+		return result, fmt.Errorf("invalid dns.enable: %q", enable)
+	}
+	switch enhanced {
+	case "", "fake-ip", "redir-host", "normal":
+	default:
+		return result, fmt.Errorf("invalid dns.enhanced-mode: %q", enhanced)
+	}
+	switch filter {
+	case "", "blacklist", "whitelist", "rule":
+	default:
+		return result, fmt.Errorf("invalid dns.fake-ip-filter-mode: %q", filter)
+	}
+	if enable == "true" && enhanced == "fake-ip" {
+		if ipRange == "" {
+			ipRange = "198.18.0.0/15"
+		}
+		if !firewallCIDR.MatchString(ipRange) {
+			return result, fmt.Errorf("invalid dns.fake-ip-range: %q", ipRange)
+		}
+		if filter == "" {
+			filter = "blacklist"
+		}
+		result.FakeIPRange, result.FilterMode = ipRange, filter
+	}
+	return result, nil
+}
+
+func configScalar(value string) string {
+	value = strings.Trim(value, space)
+	if len(value) >= 2 && value[0] == value[len(value)-1] {
+		switch value[0] {
+		case '\'':
+			return strings.ReplaceAll(value[1:len(value)-1], "''", "'")
+		case '"':
+			if decoded, err := strconv.Unquote(value); err == nil {
+				return decoded
+			}
+		}
+	}
+	return value
+}
+
+func stripConfigComment(line string) string {
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		switch {
+		case quote == '"' && line[i] == '\\':
+			i++
+		case quote != 0 && line[i] == quote:
+			quote = 0
+		case quote == 0 && line[i] == '#' && (i == 0 || strings.ContainsRune(space, rune(line[i-1]))):
+			return line[:i]
+		case quote == 0 && (line[i] == '\'' || line[i] == '"') &&
+			(i == 0 || strings.ContainsRune(space, rune(line[i-1]))):
+			quote = line[i]
+		}
+	}
+	return line
+}
+
+func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
+	providers := make([]string, 0, len(config.Providers))
+	for _, p := range config.Providers {
+		providers = append(providers, strings.Join([]string{p.Name, p.Behavior, p.Type, p.Path}, "|"))
+	}
+	var fakeIP []string
+	if config.FakeIPRange != "" {
+		fakeIP = []string{config.FakeIPRange + "|" + config.FilterMode}
+	}
+	for name, rows := range map[string][]string{
+		"fake-ip": fakeIP, "providers": providers, "proxy-providers": config.ProxyProviders,
+		"auto-providers": config.AutoProviders, "plain-cidrs": config.PlainCIDRs,
+		"grouped-rules": config.GroupedRules,
+	} {
+		var data string
+		if len(rows) != 0 {
+			data = strings.Join(rows, "\n") + "\n"
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var groupedSetName = regexp.MustCompile(`^fp_[0-9a-f]{12}$`)
+
+// groupedRefreshBatch replaces the contents of a dedicated regular chain.
+// The caller must own the chain and supply its last successfully applied batch.
+// All commands are emitted as one transaction and no kernel state is read here.
+func groupedRefreshBatch(previous, next io.Reader, output io.Writer) error {
+	return fakeIPRefreshBatch(previous, next, nil, output)
+}
+
+func fakeIPRefreshBatch(previous, next, whitelist io.Reader, output io.Writer) error {
+	read := func(input io.Reader) (map[string][]string, []string, error) {
+		sets := make(map[string][]string)
+		var rules []string
+		scanner := bufio.NewScanner(input)
+		scanner.Buffer(make([]byte, 4096), 1024*1024)
+		for scanner.Scan() {
+			line := scanner.Text()
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			if len(fields) < 6 || fields[0] != "add" || fields[2] != "inet" || fields[3] != "clash" {
+				return nil, nil, fmt.Errorf("unexpected grouped batch command")
+			}
+			switch fields[1] {
+			case "set", "element":
+				if !groupedSetName.MatchString(fields[4]) {
+					return nil, nil, fmt.Errorf("unexpected grouped set name")
+				}
+				name := fields[4]
+				_, declared := sets[name]
+				if declared != (fields[1] == "element") {
+					return nil, nil, fmt.Errorf("duplicate grouped set or element before declaration")
+				}
+				sets[name] = append(sets[name], line)
+			case "rule":
+				if !strings.HasPrefix(line, "add rule inet clash CLASH_MARK ip daddr @fp_") {
+					return nil, nil, fmt.Errorf("unexpected grouped batch rule")
+				}
+				rules = append(rules, strings.Replace(line, " CLASH_MARK ", " CLASH_GROUPED ", 1))
+			default:
+				return nil, nil, fmt.Errorf("unexpected grouped batch operation")
+			}
+		}
+		return sets, rules, scanner.Err()
+	}
+	sets, _, err := read(previous)
+	if err != nil {
+		return err
+	}
+	nextSets, rules, err := read(next)
+	if err != nil {
+		return err
+	}
+	w := bufio.NewWriter(output)
+	if whitelist != nil {
+		fmt.Fprintln(w, "flush set inet clash fakeip_whitelist")
+		if err := renderSetElements(w, whitelist, "fakeip_whitelist", true); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintln(w, "flush chain inet clash CLASH_GROUPED")
+	for _, name := range slices.Sorted(maps.Keys(sets)) {
+		if !slices.Equal(sets[name], nextSets[name]) {
+			fmt.Fprintln(w, "delete set inet clash "+name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(nextSets)) {
+		if !slices.Equal(sets[name], nextSets[name]) {
+			for _, line := range nextSets[name] {
+				fmt.Fprintln(w, line)
+			}
+		}
+	}
+	for _, line := range rules {
+		fmt.Fprintln(w, line)
+	}
+	return w.Flush()
+}
+
 func run(args []string) error {
 	if len(args) == 0 {
 		return prepare(os.Stdin, os.Stdout)
 	}
+	if len(args) == 1 && args[0] == "prepare-classical" {
+		return prepareProvider(os.Stdin, os.Stdout, scanClassicalProvider)
+	}
 	if len(args) == 1 && args[0] == "extract-ipcidr" {
 		return extractProvider(os.Stdin, os.Stdout)
+	}
+	if len(args) == 1 && (args[0] == "filter-cidr" || args[0] == "filter-cidr-unique") {
+		return filterProvider(os.Stdin, os.Stdout, args[0] == "filter-cidr-unique")
 	}
 	if len(args) == 4 && args[0] == "render-grouped" {
 		return renderGrouped(args[1], args[2], args[3], os.Stdout)
 	}
-	return fmt.Errorf("usage: cidr-prepare [extract-ipcidr | render-grouped DIRECTORY TCP_MARK UDP_MARK]")
+	if len(args) == 3 && args[0] == "intersect-cidr" {
+		return intersectCIDRs(args[1], args[2], os.Stdout)
+	}
+	if len(args) == 3 && args[0] == "normalize-grouped-sets" {
+		return normalizeGroupedSets(args[1], args[2])
+	}
+	if len(args) == 3 && args[0] == "finalize-grouped" {
+		if err := normalizeGroupedSets(args[1], args[2]); err != nil {
+			return err
+		}
+		return summarizeGroupedProviders(args[1], args[2])
+	}
+	if (len(args) == 3 || len(args) == 4) && args[0] == "grouped-refresh-batch" {
+		previous, err := os.Open(args[1])
+		if err != nil {
+			return err
+		}
+		defer previous.Close()
+		next, err := os.Open(args[2])
+		if err != nil {
+			return err
+		}
+		defer next.Close()
+		if len(args) == 4 {
+			whitelist, err := os.Open(args[3])
+			if err != nil {
+				return err
+			}
+			defer whitelist.Close()
+			return fakeIPRefreshBatch(previous, next, whitelist, os.Stdout)
+		}
+		return groupedRefreshBatch(previous, next, os.Stdout)
+	}
+	if (len(args) == 1 || len(args) == 2) && args[0] == "read-firewall-config" {
+		config, err := readFirewallConfig(os.Stdin)
+		if err != nil {
+			return err
+		}
+		config.deriveRules()
+		if len(args) == 2 {
+			return writeFirewallConfigSnapshot(config, args[1])
+		}
+		return json.NewEncoder(os.Stdout).Encode(config)
+	}
+	return fmt.Errorf("usage: cidr-prepare [extract-ipcidr | prepare-classical | filter-cidr | filter-cidr-unique | intersect-cidr LEFT RIGHT | render-grouped DIRECTORY TCP_MARK UDP_MARK | normalize-grouped-sets INPUT_DIR OUTPUT_DIR | finalize-grouped INPUT_DIR OUTPUT_DIR | grouped-refresh-batch PREVIOUS NEXT [WHITELIST] | read-firewall-config [OUTPUT_DIR]]")
+}
+
+func sortedUnique(rows []string) []string {
+	sort.Strings(rows)
+	return slices.Compact(rows)
 }
 
 func main() {

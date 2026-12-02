@@ -19,15 +19,8 @@ nft() {
         active { print }
     ' "$RULES_SCRIPT"
     printf '}\n'
-    printf 'prepare() {\n'
-    awk '
-        /local whitelist_tmp=/ { active=1 }
-        active { print }
-        active && /^    fi$/ { exit }
-    ' "$RULES_SCRIPT"
-    printf '}\n'
 } > "$TEST_DIR/functions"
-for name in is_valid_ip is_valid_ipv4_cidr filter_auto_fakeip_entries; do
+for name in stage_fakeip_whitelist_entries is_valid_ip is_valid_ipv4_cidr filter_auto_fakeip_entries; do
     awk -v name="$name" '
         $0 ~ ("^" name "\\(\\) \\{") { active=1 }
         active { print }
@@ -65,10 +58,10 @@ done
 # Failed reads keep the previous snapshot and clean the staging file.
 read_fakeip_whitelist_entries() { echo partial; return 1; }
 cp "$FAKEIP_WHITELIST_IPS_FILE" "$TEST_DIR/previous"
-if prepare; then exit 1; fi
+if stage_fakeip_whitelist_entries; then exit 1; fi
 cmp "$FAKEIP_WHITELIST_IPS_FILE" "$TEST_DIR/previous"
 [ ! -e "${FAKEIP_WHITELIST_IPS_FILE}.tmp.$$" ]
 read_fakeip_whitelist_entries() { printf '%s\n' '192.0.2.0/24'; }
-prepare
+stage_fakeip_whitelist_entries
 [ "$(cat "$FAKEIP_WHITELIST_IPS_FILE")" = 192.0.2.0/24 ]
 printf '%s\n' 'Whitelist file pipeline tests passed.'

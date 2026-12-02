@@ -1,0 +1,155 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
+init="$root/luci-app-asclash/rootfs/etc/init.d/clash"
+watch="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns-watch"
+sed -e "s@/usr/sbin/dnsmasq@$work/failing-dnsmasq@g" -e "s@/opt/clash/bin/clash-rules@$work/rules-probe@g" "$watch" > "$work/watch"
+printf '%s\n' '#!/bin/sh' 'exit 7' > "$work/failing-dnsmasq"
+printf '%s\n' '#!/bin/sh' 'test "$1" = device-bypass-failed' "printf 'called\\n' > '$work/watcher-call'" > "$work/rules-probe"
+chmod +x "$work/failing-dnsmasq" "$work/rules-probe"
+rc=0
+sh "$work/watch" || rc=$?
+[ "$rc" -eq 7 ] && [ "$(cat "$work/watcher-call")" = called ]
+sed -n -e '/^start_device_bypass_dns() {/,/^}/p' -e '/^stop_device_bypass_dns() {/,/^}/p' "$init" |
+    sed "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" > "$work/lifecycle"
+(
+    . "$work/lifecycle"
+    SETTINGS_FILE="$work/settings"
+    BYPASS_DNS_INIT=bypass_dns
+    CLASH_RULES=clash_rules
+    bypass_dns() { printf '%s\n' "$1" >> "$work/calls"; }
+    clash_rules() {
+        case "$1" in
+            device-bypass-selected) [ "${TEST_SELECTED:-false}" = true ] ;;
+            device-bypass-ready) [ "${TEST_DNS_READY:-false}" = true ] ;;
+        esac
+    }
+    sleep() { :; }
+    : > "$SETTINGS_FILE"
+    start_device_bypass_dns
+    [ ! -e "$work/calls" ]
+    if TEST_SELECTED=true start_device_bypass_dns; then
+        echo 'unready DNS was accepted' >&2
+        exit 1
+    fi
+    printf '%s\n' start stop > "$work/expected"
+    cmp "$work/expected" "$work/calls"
+    : > "$work/calls"
+    touch "$work/suspended"
+    TEST_SELECTED=true TEST_DNS_READY=true start_device_bypass_dns
+    [ "$(cat "$work/calls")" = start ]
+    [ ! -e "$work/suspended" ]
+)
+dns_init="$root/luci-app-asclash/rootfs/etc/init.d/asclash-bypass-dns"
+sed -n '/^bypass_dns_parameters() {/,/^}/p' "$dns_init" |
+    sed -e "s@/opt/clash/settings@$work/settings@g" -e 's@/opt/clash/bin/clash-rules@clash_rules@g' > "$work/dns-parameters"
+(
+    . "$work/dns-parameters"
+    : > "$work/settings"
+    ubus() { printf '%s\n' 2001:db8::53 203.0.113.53; }
+    jsonfilter() { cat; }
+    ip() { printf '%s\n' '1: lo inet 127.0.0.1/8'; }
+    clash_rules() { printf '%s\n' br-lan; }
+    uci() {
+        case "$3" in
+            *.domain) printf '%s\n' lan ;;
+            *.local) printf '%s\n' /lan/ ;;
+            *.port) printf '%s\n' 53 ;;
+        esac
+    }
+    bypass_dns_parameters
+    [ "$bypass_dns_port" = 1053 ] && [ "$bypass_dns_upstream" = 203.0.113.53 ]
+    printf '%s\n' 'DEVICE_BYPASS_DNS_PORT=2053' 'DEVICE_BYPASS_DNS_UPSTREAM=192.0.2.53' > "$work/settings"
+    bypass_dns_parameters
+    [ "$bypass_dns_port" = 2053 ] && [ "$bypass_dns_upstream" = 192.0.2.53 ]
+)
+sed -n -e '/^device_bypass_lan() {/,/^}/p' -e '/^prepare_device_bypass() {/,/^}/p' \
+    -e '/^apply_nft_device_bypass() {/,/^}/p' -e '/^disable_device_bypass_unlocked() {/,/^}/p' "$rules" |
+    sed "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" > "$work/functions"
+if [ -n "${DNSMASQ_BIN:-}" ]; then
+    "${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"
+fi
+
+unshare -Urn sh -eu -c '
+    w=$1
+    nft_bin=$2
+    . "$w/functions"
+    DEVICE_BYPASS_DNS_PORT=1053
+    MARK_TPROXY=0x0001 MARK_TUN_UDP=0x0003
+    extract_device_bypass_sources() { printf "192.0.2.2/32\n"; }
+    get_wan_interface() { printf "wan0\n"; }
+    get_lan_interface() { printf "%s\n" "${TEST_LAN:-router0}"; }
+    netstat() {
+        printf "tcp 0 0 0.0.0.0:1053 0.0.0.0:* LISTEN 123/%s\n" "${TEST_DAEMON:-dnsmasq}"
+        printf "udp 0 0 0.0.0.0:1053 0.0.0.0:* 123/%s\n" "${TEST_DAEMON:-dnsmasq}"
+    }
+    nft() { command "$nft_bin" "$@"; }
+    if TEST_DAEMON=clash prepare_device_bypass || TEST_LAN=wan0 prepare_device_bypass; then
+        echo "unsafe resolver or WAN accepted" >&2; exit 1
+    fi
+    prepare_device_bypass
+
+    unshare -n sleep 60 &
+    peer=$!
+    pids=$peer
+    trap '\''kill $pids 2>/dev/null || :; wait 2>/dev/null || :'\'' EXIT
+    ip link add router0 type veth peer name client0
+    ip link set client0 netns "$peer"
+    ip addr add 192.0.2.1/24 dev router0
+    ip link set router0 up
+    ip link set lo up
+    nsenter -t "$peer" -n ip addr add 192.0.2.2/24 dev client0
+    nsenter -t "$peer" -n ip addr add 192.0.2.3/24 dev client0
+    nsenter -t "$peer" -n ip link set client0 up
+
+    nft add table inet clash
+    nft add chain inet clash mangle "{ type filter hook prerouting priority -150; policy accept; }"
+    apply_nft_device_bypass 198.18.0.0/15
+    nft add rule inet clash mangle ip saddr 192.0.2.3 counter comment control
+    if [ -n "${DNSMASQ_BIN:-}" ]; then
+        start_dns() {
+            "$DNSMASQ_BIN" --no-daemon --pid-file="$w/dns-$1.pid" \
+                --conf-file=/dev/null --no-resolv --no-hosts --cache-size=0 --log-facility=- "$@" > "$w/dns-$1.log" 2>&1 &
+            pids="$pids $!"
+            dns_pid=$!
+        }
+        start_dns --port=53 --local=/home.arpa/ --address=/router.home.arpa/192.0.2.1 --address=/public.test/198.18.0.4
+        start_dns --port=1054 --address=/public.test/203.0.113.4
+        start_dns --port=1053 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
+        bypass_dns_pid=$dns_pid
+        for protocol in udp tcp; do
+            nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 203.0.113.4 ||
+                { cat "$w"/dns-*.log >&2; nft list chain inet clash device_bypass_dns >&2; exit 1; }
+            nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 router.home.arpa 192.0.2.1
+            nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.3 public.test 198.18.0.4
+        done
+        awk "\$1 == \"VmRSS:\" {print \"Device DNS test listener RSS:\", \$2, \$3}" "/proc/$bypass_dns_pid/status"
+    fi
+    nsenter -t "$peer" -n ping -c 1 -W 1 -I 192.0.2.2 192.0.2.1 >/dev/null
+    nsenter -t "$peer" -n ping -c 1 -W 1 -I 192.0.2.3 192.0.2.1 >/dev/null
+    nsenter -t "$peer" -n nc -w 1 -s 192.0.2.2 192.0.2.1 53 </dev/null || :
+    printf x | nsenter -t "$peer" -n nc -u -w 1 -s 192.0.2.2 192.0.2.1 53 || :
+    nft list chain inet clash device_bypass | grep -Eq "ip saddr 192.0.2.2 counter packets [1-9][0-9]* .* accept"
+    nft list chain inet clash mangle | grep -Eq "ip saddr 192.0.2.3 counter packets [1-9][0-9]* .* comment"
+    for proto in tcp udp; do
+        nft list chain inet clash device_bypass_dns |
+            grep -Eq "$proto dport 53 counter packets [1-9][0-9]* .* redirect to :1053"
+    done
+    if [ -n "${DNSMASQ_BIN:-}" ]; then
+        kill "$bypass_dns_pid"
+        wait "$bypass_dns_pid" 2>/dev/null || :
+        warn() { :; }
+        GROUPED_REFRESH_POLICY_FILE="$w/grouped-baseline"
+        touch "$GROUPED_REFRESH_POLICY_FILE"
+        disable_device_bypass_unlocked
+        [ -e "$w/suspended" ] && [ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
+        for protocol in udp tcp; do
+            nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 198.18.0.4
+            nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.3 public.test 198.18.0.4
+        done
+    fi
+' sh "$work" "${NFT_BIN:-nft}"
+echo 'Device bypass and per-client TCP/UDP DNS redirect passed in an isolated network.'

@@ -61,4 +61,20 @@ for expected in '10.0.0.0/24' '0.0.0.0/32'; do
     }
 done
 
+expected='2.16.0.0/20
+13.24.0.0/13
+223.26.0.0/16'
+printf '%s\n' '223.26.0.0/16' '13.24.0.0/13' '2.16.0.0/20' > "$TEST_DIR/left.cidrs"
+printf '%s\n' '0.0.0.0/0' > "$TEST_DIR/right.cidrs"
+for order in left right; do
+    case "$order" in
+        left) actual=$(intersect_ipv4_cidr_files "$TEST_DIR/left.cidrs" "$TEST_DIR/right.cidrs") ;;
+        right) actual=$(intersect_ipv4_cidr_files "$TEST_DIR/right.cidrs" "$TEST_DIR/left.cidrs") ;;
+    esac
+    if [ "$actual" != "$expected" ]; then
+        printf 'IPv4 range ordering failed (%s).\nExpected:\n%s\nActual:\n%s\n' "$order" "$expected" "$actual" >&2
+        exit 1
+    fi
+done
+
 printf '%s\n' 'Nested AND CIDR intersection tests passed.'

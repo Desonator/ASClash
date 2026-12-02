@@ -29,17 +29,17 @@ fi
 
 mkdir -p "$TEST_RUNTIME"
 for name in \
-	profile_now_ms profile_run select_rule_provider_rows \
+	profile_now_ms profile_run select_rule_provider_rows clear_grouped_port_artifacts \
 	extract_ipv4_cidr_from_rule_provider_file extract_classical_and_ipcidr_entries \
 	is_valid_ip is_valid_ipv4_cidr intersect_ipv4_cidr_files filter_valid_provider_entries \
-	extract_grouped_port_rules grouped_rule_set_operands grouped_source_artifact_digest record_grouped_source_operand generate_grouped_port_sources_impl capture_grouped_renderer_snapshot run_grouped_renderer_stage prepare_grouped_mrs_with_go submit_grouped_batch render_grouped_port_nft_batch try_grouped_go_nft_batch apply_grouped_port_nft_rules_impl start_unlocked; do
+	extract_grouped_port_rules grouped_rule_set_operands grouped_source_artifact_digest record_grouped_source_operand grouped_provider_hashes attach_grouped_provider_hashes generate_grouped_port_sources_impl capture_grouped_renderer_snapshot run_grouped_renderer_stage intersect_grouped_cidrs prepare_grouped_text_ipcidr prepare_grouped_ipcidr_file filter_grouped_nested_entries prepare_grouped_mrs_with_go run_grouped_nft_batch submit_grouped_batch render_grouped_port_nft_batch apply_grouped_port_nft_rules_impl start_unlocked apply_firewall_policy_with_capture; do
 	awk -v name="$name" '
 		$0 ~ ("^" name "\\(\\) [({]") { active=1 }
 		active && /^[A-Za-z_][A-Za-z0-9_]*\(\) [({]/ && $0 !~ ("^" name "\\(\\) [({]") { exit }
 		active { print }
 	' "$RULES_SCRIPT"
-done | awk -v runtime="$TEST_RUNTIME" -v tools="$TEST_ROOT/renderer" -v go="$TEST_ROOT/go" '
-    { sub(/\r$/, ""); gsub(/\/tmp\/clash/, runtime); gsub(/\/opt\/clash\/lib\/grouped-ucode/, tools); gsub(/\/opt\/clash\/lib\/grouped-go/, go); print }
+done | awk -v runtime="$TEST_RUNTIME" -v tools="$TEST_ROOT/renderer" -v go="$TEST_ROOT/go" -v cache="${TEST_MRS_CACHE:-$TEST_ROOT/mrs_cache}" '
+    { sub(/\r$/, ""); gsub(/\/tmp\/clash/, runtime); gsub(/\/opt\/clash\/lib\/grouped-ucode/, tools); gsub(/\/opt\/clash\/lib\/grouped-go/, go); gsub(/\/opt\/clash\/lst\/mrs_cache/, cache); print }
 ' > "$FUNCTIONS"
 
 if [ "$capture" = 1 ]; then
@@ -54,7 +54,7 @@ if [ "$capture" = 1 ]; then
 		active && /# Scan referenced classical providers/ {
 			print "    cp \"$auto_file\" \"$capture_dir/auto\" || return 1"; auto++
 		}
-		active && /if ! extract_classical_and_ipcidr_entries "\$nested_input"/ {
+		active && /if extract_classical_and_ipcidr_entries "\$nested_input"/ {
 			print "        record_provider_input payload \"$provider\" \"$full_path\" || return 1"
 			sub(/"\$nested_input"/, "\"$capture_dir/$input_id\""); payload++
 		}
@@ -83,7 +83,7 @@ if [ "${TEST_APPLY_GROUPED:-0}" = 1 ]; then
 	GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
 	ASCLASH_OPERATION_LOCK_HELD=${TEST_OPERATION_LOCK_HELD:-true}
 fi
-GROUPED_FAKEIP_MAX_GROUPS=32
+GROUPED_FAKEIP_MAX_GROUPS=${TEST_GROUPED_MAX_GROUPS:-32}
 GROUPED_FAKEIP_MAX_CIDRS=150000
 GROUPED_FAKEIP_DIGEST_FILE="$TEST_RUNTIME/fakeip_port_groups.digest"
 GROUPED_FAKEIP_STATS_FILE="$TEST_RUNTIME/fakeip_port_groups.stats"
@@ -104,6 +104,9 @@ fi
 if [ -n "${TEST_GROUPED_CONFIG:-}" ]; then
 	cp "$TEST_GROUPED_CONFIG" "$CONFIG_FILE"
 else
+	if [ -n "${TEST_FIXTURE_CONFIG:-}" ]; then
+		cp "$TEST_FIXTURE_CONFIG" "$CONFIG_FILE"
+	fi
 	extract_grouped_port_rules() { cat "$RULES_FILE"; }
 fi
 extract_rule_providers() { cat "$PROVIDER_MANIFEST"; }
@@ -167,7 +170,7 @@ if [ "$capture" = 1 ]; then
 	}
 fi
 if [ "${TEST_CAPTURE_SOURCES:-0}" = 1 ]; then
-	start_unlocked_impl() {
+	apply_firewall_policy() {
 		generate_grouped_port_sources_impl || return 1
 		apply_grouped_port_nft_rules_impl || return 1
 		[ "${TEST_FAIL_AFTER_GROUPED_APPLY:-0}" != 1 ]
@@ -178,11 +181,13 @@ else
 	if [ "${TEST_REBUILD_GROUPED:-0}" = 1 ]; then
 		grouped_rebuild_source_digest=$(cat "$GROUPED_FAKEIP_DIGEST_FILE")
 		grouped_rebuild_artifact_digest=$(grouped_source_artifact_digest)
+		if [ -n "${TEST_REPLACE_GROUPED_PROVIDER:-}" ]; then
+			printf '%s\n' '192.0.2.0/26' > "$PROVIDER_DIR/$TEST_REPLACE_GROUPED_PROVIDER"
+		fi
 		if [ "${TEST_DAMAGE_GROUPED_ARTIFACT:-0}" = 1 ]; then
 			set -- "$TEST_RUNTIME"/fakeip_port_group_set_*.cidr
 			printf '%s\n' '198.51.100.0/24' >> "$1"
 		fi
-		rm -f "$TEST_RUNTIME/fakeip_port_groups.nft"
 		generate_grouped_port_sources_impl
 	fi
 	apply_grouped_port_nft_rules_impl

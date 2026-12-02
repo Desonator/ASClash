@@ -1,0 +1,181 @@
+package main
+
+import (
+	"bytes"
+	"crypto/md5"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestGroupedRefreshBatch(t *testing.T) {
+	first := "add set inet clash fp_0123456789ab { type ipv4_addr; flags interval; auto-merge; }\n"
+	second := "add set inet clash fp_abcdef012345 { type ipv4_addr; flags interval; auto-merge; }\n"
+	elements := "add element inet clash fp_0123456789ab { 192.0.2.128/25 }\n"
+	rule := "add rule inet clash CLASH_MARK ip daddr @fp_0123456789ab tcp dport 443 counter meta mark set 0x0001\n"
+	previous := first + second + strings.Replace(elements, "192.0.2.128/25", "192.0.2.0/25", 1) + rule
+	var got bytes.Buffer
+	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader(first+elements+rule), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := "flush chain inet clash CLASH_GROUPED\ndelete set inet clash fp_0123456789ab\ndelete set inet clash fp_abcdef012345\n" +
+		first + elements + strings.Replace(rule, "CLASH_MARK", "CLASH_GROUPED", 1)
+	if got.String() != want {
+		t.Fatalf("batch = %q; want %q", got.String(), want)
+	}
+	got.Reset()
+	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader(""), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != strings.SplitN(want, first, 2)[0] {
+		t.Fatalf("empty replacement batch = %q", got.String())
+	}
+	got.Reset()
+	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader("delete table inet clash\n"), &got); err == nil || got.Len() != 0 {
+		t.Fatalf("invalid replacement emitted %q, err=%v", got.String(), err)
+	}
+}
+
+func TestReadFirewallConfig(t *testing.T) {
+	input := `dns:
+  enable: 'TRUE'
+  enhanced-mode: fake-ip
+  fake-ip-filter-mode: "RULE" # comment
+  nameserver-policy:
+    enable: false
+rule-providers: # comment
+  first:
+    path: './file#1.yaml'
+    behavior: ipcidr
+    type: file
+  second: {}
+rules:
+- RULE-SET,first,PROXY
+- 'AND,((IP-CIDR,192.0.2.0/24),(NETWORK,tcp),(DST-PORT,443)),PROXY'
+- 'DOMAIN,example.test,group #1' # comment
+proxy-groups:
+  - name: anything
+    type: smart
+`
+	got, err := readFirewallConfig(strings.NewReader(strings.ReplaceAll(input, "\n", "\r\n")))
+	got.firewallRules = nil
+	want := firewallConfig{
+		FakeIPRange: "198.18.0.0/15", FilterMode: "rule",
+		Providers: []configProvider{
+			{Name: "first", Behavior: "ipcidr", Type: "file", Path: "./file"},
+			{Name: "second", Behavior: "classical", Type: "http"},
+		},
+		Rules: []string{
+			"RULE-SET,first,PROXY",
+			"AND,((IP-CIDR,192.0.2.0/24),(NETWORK,tcp),(DST-PORT,443)),PROXY",
+			"DOMAIN,example.test,group #1",
+		},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("readFirewallConfig = %#v, %v; want %#v", got, err, want)
+	}
+}
+
+func TestReadFirewallConfigRejectsUnsupportedInput(t *testing.T) {
+	for _, input := range []string{
+		"dns: {enable: true}",
+		"dns:\n  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-range: ::1",
+		"dns:\n  enable: 1",
+		"rule-providers:\n  first: {type: file}",
+	} {
+		if _, err := readFirewallConfig(strings.NewReader(input)); err == nil {
+			t.Errorf("accepted %q", input)
+		}
+	}
+}
+
+func TestNormalizeGroupedSets(t *testing.T) {
+	input, output := t.TempDir(), t.TempDir()
+	tcp := strings.Repeat("a", 32)
+	udp := strings.Repeat("b", 32)
+	missing := strings.Repeat("c", 32)
+	metadata := tcp + "|tcp|443|proxy\n"
+	for name, data := range map[string]string{
+		"fakeip_port_groups":                 udp + "|udp|53|proxy\n" + metadata + metadata + missing + "|tcp|80|proxy\n",
+		"fakeip_port_provider_sources":       tcp + "|zeta\n" + tcp + "|alpha\n" + tcp + "|alpha\n",
+		"fakeip_port_group_" + tcp + ".cidr": "203.0.113.0/24\n192.0.2.0/24\n203.0.113.0/24\n",
+		"fakeip_port_group_" + udp + ".cidr": "192.0.2.0/24\n203.0.113.0/24\n",
+	} {
+		if err := os.WriteFile(filepath.Join(input, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := run([]string{"normalize-grouped-sets", input, output}); err != nil {
+		t.Fatal(err)
+	}
+	cidrs := "192.0.2.0/24\n203.0.113.0/24\n"
+	key := fmt.Sprintf("set_%x", md5.Sum([]byte(cidrs)))
+	for name, want := range map[string]string{
+		"fakeip_port_group_" + key + ".cidr": cidrs,
+		"fakeip_port_groups":                 key + "|tcp|443|proxy\n" + key + "|udp|53|proxy\n",
+		"fakeip_port_ui_rows":                key + "|alpha, zeta|tcp|443|2\n" + key + "||udp|53|2\n",
+	} {
+		got, err := os.ReadFile(filepath.Join(output, name))
+		if err != nil || string(got) != want {
+			t.Fatalf("%s = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	if err := normalizeGroupedSets(input, output); err == nil {
+		t.Fatal("accepted a nonempty output directory")
+	}
+}
+
+func TestFilterProvider(t *testing.T) {
+	input := " 010.000.000.013/030 |tcp|443 \r\n" +
+		" 010.000.000.013/030 |tcp|443 \r\n" +
+		"255.255.255.255\n256.0.0.0/24\n1.2.3.4/33\n::1\n- 1.2.3.4\n1.2.3.4#comment\n"
+	row := "010.000.000.013/030|tcp|443 \n"
+	for _, tc := range []struct {
+		unique bool
+		want   string
+	}{
+		{false, row + row + "255.255.255.255\n"},
+		{true, row + "255.255.255.255\n"},
+	} {
+		var got bytes.Buffer
+		if err := filterProvider(strings.NewReader(input), &got, tc.unique); err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != tc.want {
+			t.Fatalf("unique=%v: got %q, want %q", tc.unique, got.String(), tc.want)
+		}
+	}
+}
+
+func TestPrepareIPCIDR(t *testing.T) {
+	input := "payload:\r\n  - 192.0.2.1/32 # note\r\n" +
+		"198.51.100.0/24 other\n192.0.2.1/32\n" +
+		"  - 010.000.000.013/030\n2001:db8::/32\n256.0.0.0/24\n"
+	const want = "010.000.000.013/030\n192.0.2.1/32\n198.51.100.0/24\n"
+	var got bytes.Buffer
+	if err := prepare(strings.NewReader(input), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != want {
+		t.Fatalf("got %q, want %q", got.String(), want)
+	}
+}
+
+func TestPrepareClassical(t *testing.T) {
+	input := "payload:\r\n  - iP-cIdR, 192.0.2.0/24 ,no-resolve # note\r\n" +
+		"- IP-CIDR,198.51.100.0/25\nIP-CIDR,192.0.2.0/24\n" +
+		"- IP-CIDR,010.000.000.013/030\n- IP-CIDR,256.1.2.3\n" +
+		"- IP-CIDR,2001:db8::/32\n- IP-CIDR6,2001:db8::/32\n" +
+		"- DOMAIN,example.org\n- AND,((IP-CIDR,203.0.113.0/24),(DST-PORT,443))\n"
+	const want = "010.000.000.013/030\n192.0.2.0/24\n198.51.100.0/25\n"
+	var got bytes.Buffer
+	if err := prepareProvider(strings.NewReader(input), &got, scanClassicalProvider); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != want {
+		t.Fatalf("got %q, want %q", got.String(), want)
+	}
+}

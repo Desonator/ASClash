@@ -7,6 +7,7 @@ USE_PROCD=1
 CLASH_DIR="/opt/clash"
 CLASH_BIN="${CLASH_DIR}/bin/clash"
 CLASH_RULES="${CLASH_DIR}/bin/clash-rules"
+BYPASS_DNS_INIT="/etc/init.d/asclash-bypass-dns"
 RULESET_TMPFS="/tmp/clash/ruleset"
 RULESET_LINK="${CLASH_DIR}/ruleset"
 PROXY_PROVIDERS_TMPFS="/tmp/clash/proxy_providers"
@@ -452,6 +453,29 @@ restart_dnsmasq() {
 	fi
 }
 
+start_device_bypass_dns() {
+    if ! "$CLASH_RULES" device-bypass-selected >/dev/null 2>&1; then
+        rm -f /tmp/clash/device-bypass.suspended
+        return 0
+    fi
+    local attempt=0
+    "$BYPASS_DNS_INIT" start || return 1
+    while [ "$attempt" -lt 5 ]; do
+        if "$CLASH_RULES" device-bypass-ready >/dev/null 2>&1; then
+            rm -f /tmp/clash/device-bypass.suspended
+            return $?
+        fi
+        attempt=$((attempt + 1))
+        sleep 1
+    done
+    "$BYPASS_DNS_INIT" stop
+    return 1
+}
+
+stop_device_bypass_dns() {
+    [ ! -x "$BYPASS_DNS_INIT" ] || "$BYPASS_DNS_INIT" stop
+}
+
 start_service() {
 	msg "Starting Clash service..."
 
@@ -468,11 +492,16 @@ start_service() {
 		msg "ERROR: Clash configuration test failed"
 		return 1
 	fi
+	start_device_bypass_dns || {
+		msg "WARNING: Separate DNS unavailable; device bypass is suspended"
+		mkdir -p /tmp/clash && printf 'suspended\n' > /tmp/clash/device-bypass.suspended || return 1
+	}
 
 	# Apply firewall rules — failure is fatal: without redirect rules traffic
 	# bypasses the proxy entirely, which makes the DNS-to-Clash setup incoherent.
 	apply_firewall_rules || {
 		msg "ERROR: Failed to apply firewall rules, aborting start"
+		stop_device_bypass_dns
 		return 1
 	}
 
@@ -484,6 +513,7 @@ start_service() {
 			/etc/init.d/dnsmasq restart >/dev/null 2>&1 || msg "WARNING: Failed to restart dnsmasq after DNS setup rollback"
 		fi
 		remove_firewall_rules
+		stop_device_bypass_dns
 		return 1
 	}
 
@@ -494,6 +524,7 @@ start_service() {
 		restore_dns
 		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 		remove_firewall_rules
+		stop_device_bypass_dns
 		return 1
 	}
 
@@ -514,6 +545,7 @@ stop_service() {
 
 	# Remove firewall rules
 	remove_firewall_rules
+	stop_device_bypass_dns
 
 	# Restore DNS settings
 	restore_dns

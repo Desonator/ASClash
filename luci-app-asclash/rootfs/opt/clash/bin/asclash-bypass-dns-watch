@@ -1,0 +1,16 @@
+#!/bin/sh
+
+/usr/sbin/dnsmasq "$@" &
+child=$!
+stop_child() {
+    trap - HUP INT TERM
+    kill "$child" 2>/dev/null || :
+    wait "$child" 2>/dev/null || :
+    exit 0
+}
+trap stop_child HUP INT TERM
+wait "$child"
+rc=$?
+/opt/clash/bin/clash-rules device-bypass-failed
+[ "$rc" -ne 0 ] || rc=1
+exit "$rc"

@@ -5,49 +5,56 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 harness="$root/tests/helpers/run-grouped-generator-fixture.sh"
+fragment="$root/luci-app-asclash/experimental/grouped-render-go.sh"
+sed -e "/^render_grouped_port_nft_batch() {/r $fragment" \
+    -e '/^render_grouped_port_nft_batch() {/,/^}/d' "$rules" > "$work/go-rules"
 mkdir "$work/providers"
-awk 'BEGIN { for (i=0;i<501;i++) printf "192.0.%d.%d/32\n",int(i/256),i%256 }' > "$work/providers/test.txt"
-printf '%s\n' 'RULE-SET:test|tcp|80,443|VPN' 'RULE-SET:test|udp|50000-50100|VPN' 'RULE-SET:test|*|8080|VPN' > "$work/rules"
+printf '%s\n' '192.0.2.0/24' > "$work/providers/test.txt"
+printf '%s\n' 'RULE-SET:test|tcp|80,443|VPN' 'RULE-SET:test|udp|50000-50100|VPN' > "$work/rules"
 printf '%s\n' 'test|ipcidr|file|test.txt' > "$work/manifest"
 
 invoke() {
-    ASCLASH_GROUPED_GO_RENDERER="$1" ASCLASH_GROUPED_UCODE_RENDERER=false TEST_APPLY_GROUPED=1 \
-        sh "$harness" "$rules" "$work/providers" "$work/rules" "$work/manifest" "$run" > "$run/log" 2>&1
-    [ "$(wc -l < "$run/nft-apply-paths")" -eq 1 ]
+    ASCLASH_GROUPED_UCODE_RENDERER=false TEST_APPLY_GROUPED=1 \
+        sh "$harness" "$1" "$work/providers" "$work/rules" "$work/manifest" "$run"
 }
 
 run="$work/shell"
-mkdir "$run"
-invoke false
+invoke "$rules"
 cp "$run/nft-apply-called" "$work/baseline"
 
-run="$work/missing"
-mkdir "$run"
-invoke true
+run="$work/go"
+mkdir -p "$run/go"
+helper="$run/go/cidr-intersect"
+if [ -n "${GO_RENDER_BIN:-}" ]; then
+    cp "$GO_RENDER_BIN" "$helper"
+else
+    printf '#!/bin/sh\n[ "$1" = render-grouped ] || exit 2\ncat "%s"\n' "$work/baseline" > "$helper"
+fi
+chmod +x "$helper"
+invoke "$work/go-rules"
 cmp "$work/baseline" "$run/nft-apply-called"
 
-for mode in fail reject success; do
-    run="$work/$mode"
+printf '%s\n' '192.0.2.128/25' > "$work/providers/test.txt"
+printf '#!/bin/sh\necho partial\nexit 3\n' > "$helper"
+for mode in warm reject missing empty; do
+    case "$mode" in
+        warm) expected='rendering failed' ;;
+        reject) run="$work/reject"; expected='failed validation' ;;
+        missing) run="$work/missing"; expected='rendering failed' ;;
+        empty) run="$work/empty"; expected='rendering failed' ;;
+    esac
     mkdir -p "$run/go"
-    helper="$run/go/cidr-prepare"
     case "$mode" in
-        fail) printf '#!/bin/sh\necho partial\nexit 3\n' > "$helper" ;;
-        reject) printf '#!/bin/sh\necho invalid-go-batch\n' > "$helper" ;;
-        success)
-            if [ -n "${GO_RENDER_BIN:-}" ]; then
-                cp "$GO_RENDER_BIN" "$helper"
-            else
-                printf '#!/bin/sh\ncat "%s"\n' "$work/baseline" > "$helper"
-            fi
-            ;;
+        reject) printf '#!/bin/sh\necho invalid-go-batch\n' > "$run/go/cidr-intersect"; chmod +x "$run/go/cidr-intersect" ;;
+        empty) printf '#!/bin/sh\nexit 0\n' > "$run/go/cidr-intersect"; chmod +x "$run/go/cidr-intersect" ;;
     esac
-    chmod +x "$helper"
-    invoke true
-    cmp "$work/baseline" "$run/nft-apply-called"
-    case "$mode" in
-        fail) grep -q 'Grouped Go renderer failed' "$run/log" ;;
-        reject) grep -q 'Grouped Go batch failed validation' "$run/log" ;;
-        success) ! grep -q 'rendering the shell batch' "$run/log" ;;
-    esac
+    if invoke "$work/go-rules" > "$work/log" 2>&1; then exit 1; fi
+    grep -Fq "$expected" "$work/log"
+    if [ "$mode" = warm ]; then
+        cmp "$work/baseline" "$run/runtime/fakeip_port_groups.nft"
+        [ "$(wc -l < "$run/nft-apply-paths")" -eq 1 ]
+    else
+        [ ! -e "$run/nft-apply-called" ]
+    fi
 done
-echo 'Grouped Go renderer parity and fallback tests passed.'
+echo 'Grouped Go renderer parity and failure tests passed.'

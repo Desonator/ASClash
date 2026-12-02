@@ -7,6 +7,8 @@
 # 2. Explicit Mode: Proxies traffic ONLY from specified interfaces (e.g., LAN bridge).
 
 CONFIG_FILE="/opt/clash/config.yaml"
+firewall_config_snapshot=""
+DEVICE_BYPASS_DNS_PORT=1053
 SETTINGS_FILE="/opt/clash/settings"
 
 # Directory to cache subscription IPs for performance
@@ -61,6 +63,7 @@ readonly GROUPED_FAKEIP_BATCH_DIGEST_FILE="/tmp/clash/fakeip_port_groups.nft.dig
 readonly GROUPED_FAKEIP_BATCH_CHECKSUM_FILE="/tmp/clash/fakeip_port_groups.nft.md5"
 readonly GROUPED_FAKEIP_APPLIED_DIGEST_FILE="/tmp/clash/fakeip_port_groups.applied.digest"
 readonly GROUPED_FAKEIP_MISSING_SOURCES_FILE="/tmp/clash/fakeip_port_missing_sources.txt"
+readonly GROUPED_REFRESH_POLICY_FILE="/tmp/clash/grouped-refresh-policy"
 readonly CLASH_RULES_UPDATE_LOCK="/tmp/clash/clash-rules-update.lock"
 ASCLASH_OPERATION_LOCK_HELD="false"
 readonly ASCLASH_LIST_PROGRESS_FILE="/tmp/clash/asclash-list-progress"
@@ -284,6 +287,7 @@ warn() {
 # Function to load all settings from the settings file into global variables.
 # This is called only once to improve performance.
 load_all_settings_once() {
+    DEVICE_BYPASS_DNS_PORT=1053
     TPROXY_PORT=$(get_config_tproxy_port)
     if [ ! -f "$SETTINGS_FILE" ]; then
         msg "Settings file not found. Using default values."
@@ -298,6 +302,7 @@ load_all_settings_once() {
             "AUTO_DETECT_WAN") AUTO_DETECT_WAN="$value" ;;
             "BLOCK_QUIC") BLOCK_QUIC="$value" ;;
             "FORCE_DNS_REDIRECT") FORCE_DNS_REDIRECT="$value" ;;
+            "DEVICE_BYPASS_DNS_PORT") DEVICE_BYPASS_DNS_PORT="${value:-1053}" ;;
             "TUN_STACK") TUN_STACK="$value" ;;
             "DETECTED_LAN") DETECTED_LAN="$value" ;;
             "DETECTED_WAN") DETECTED_WAN="$value" ;;
@@ -494,96 +499,13 @@ is_valid_ipv4_cidr() {
     esac
 }
 
-# Parse rules: and return source IPv4/CIDR entries from SRC-IP-CIDR rules by
-# action class: proxy, direct, or reject. PASS rules are intentionally ignored.
-extract_src_ip_cidrs_by_action() {
-    local wanted_action="$1"
-    [ -f "$CONFIG_FILE" ] || return 0
-
-    awk -v wanted_action="$wanted_action" '
-    function trim(s) {
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
-        gsub(/^["'"'"']|["'"'"']$/, "", s)
-        return s
-    }
-    function action_class(action) {
-        action = toupper(action)
-        if (action == "DIRECT") return "direct"
-        if (action == "REJECT" || action == "REJECT-DROP") return "reject"
-        if (action == "PASS") return "pass"
-        return "proxy"
-    }
-    /^rules:/ { in_rules = 1; next }
-    /^[a-zA-Z][^[:space:]]*:/ && !/^[[:space:]]/ { in_rules = 0 }
-    in_rules {
-        line = $0
-        sub(/#.*/, "", line)
-        gsub(/^[[:space:]]*/, "", line)
-        gsub(/[[:space:]]+$/, "", line)
-        if (line == "") next
-        sub(/^-[[:space:]]*/, "", line)
-        line = trim(line)
-        if (toupper(substr(line, 1, 12)) != "SRC-IP-CIDR,") next
-
-        n = split(line, parts, ",")
-        if (n < 3) next
-        cidr = trim(parts[2])
-        action = trim(parts[3])
-        if (action_class(action) != wanted_action) next
-        if (cidr != "") print cidr
-    }
-    ' "$CONFIG_FILE" | while IFS= read -r cidr; do
-        if is_valid_ipv4_cidr "$cidr"; then
-            echo "$cidr"
-        else
-            warn "Skipping invalid SRC-IP-CIDR rule source: $cidr"
-        fi
-    done | sort -u
-}
-
-extract_proxy_src_ip_cidrs() {
-    extract_src_ip_cidrs_by_action "proxy"
-}
-
-extract_managed_direct_src_ip_cidrs() {
-	[ -f "$CONFIG_FILE" ] || return 0
-	awk '
-	function trim(s) {
-		gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
-		gsub(/^['"'"']|['"'"']$/, "", s)
-		return s
-	}
-	/^rules:/ { in_rules = 1; next }
-	/^[a-zA-Z][^[:space:]]*:/ && !/^[[:space:]]/ { in_rules = 0 }
-	in_rules && index($0, "# ASCLASH:DEVICE-DIRECT") {
-		line = $0
-		sub(/#.*/, "", line)
-		gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-		sub(/^-[[:space:]]*/, "", line)
-		if (toupper(substr(line, 1, 12)) != "SRC-IP-CIDR,") next
-		n = split(line, parts, ",")
-		if (n < 3 || toupper(trim(parts[3])) != "DIRECT") next
-		print trim(parts[2])
-	}
-	' "$CONFIG_FILE" | while IFS= read -r cidr; do
-		is_valid_ipv4_cidr "$cidr" && printf '%s\n' "$cidr"
-	done | sort -u
-}
-
-extract_direct_src_ip_cidrs() {
-	local direct_src_cidrs managed_direct_src_cidrs
-	direct_src_cidrs=$(extract_src_ip_cidrs_by_action "direct")
-	managed_direct_src_cidrs=$(extract_managed_direct_src_ip_cidrs)
-	[ -n "$managed_direct_src_cidrs" ] || { printf '%s\n' "$direct_src_cidrs"; return 0; }
-	printf '%s\n' "$direct_src_cidrs" | while IFS= read -r cidr; do
-		[ -n "$cidr" ] || continue
-		printf '%s\n' "$managed_direct_src_cidrs" | grep -F -x -q "$cidr" && continue
-		printf '%s\n' "$cidr"
-	done
-}
-
-extract_reject_src_ip_cidrs() {
-    extract_src_ip_cidrs_by_action "reject"
+# The managed DHCP bypass list belongs to ASClash settings, not Mihomo rules.
+extract_device_bypass_sources() {
+    [ -f "$SETTINGS_FILE" ] || return 0
+    sed -n 's/^DEVICE_BYPASS_IPS=//p' "$SETTINGS_FILE" | tail -n 1 | tr ',' '\n' |
+        while IFS= read -r ip; do
+            is_valid_ip "$ip" && printf '%s/32\n' "$ip"
+        done | sort -u
 }
 
 # Read and validate entries from the fakeip whitelist file.
@@ -1017,6 +939,10 @@ cache_subscription_ips() {
 
 # Function to extract fake-ip configuration from config.yaml
 extract_fake_ip_config() {
+    if [ -n "${firewall_config_snapshot:-}" ]; then
+        cat "$firewall_config_snapshot/fake-ip"
+        return $?
+    fi
     if [ ! -f "$CONFIG_FILE" ]; then
         warn "Fake-IP config: config file not found at $CONFIG_FILE"
         return 1
@@ -1095,6 +1021,10 @@ extract_fake_ip_config() {
 # type     is one of: http, file.
 # path may be relative (./…) or absolute — consumers must resolve it.
 extract_rule_providers() {
+    if [ -n "${firewall_config_snapshot:-}" ]; then
+        cat "$firewall_config_snapshot/providers"
+        return $?
+    fi
     [ -f "$CONFIG_FILE" ] || return 1
 
     awk '
@@ -1199,6 +1129,10 @@ EOF
 # These are the rule-sets whose IP-CIDR entries should be proxied, and therefore
 # the ones we want in the firewall fakeip whitelist.
 extract_proxy_rule_set_names() {
+    if [ -n "${firewall_config_snapshot:-}" ]; then
+        cat "$firewall_config_snapshot/proxy-providers"
+        return $?
+    fi
     [ -f "$CONFIG_FILE" ] || return 1
 
     awk '
@@ -1225,6 +1159,7 @@ extract_proxy_rule_set_names() {
 
         # Compound OR rule: - OR,((RULE-SET,n1,...),(RULE-SET,n2,...)),ACTION
         if (line ~ /^-[[:space:]]*OR,\(/) {
+            if (toupper(line) ~ /SRC-IP-CIDR,/) next
             # Extract action: everything after the last ")),"
             temp = line
             if (sub(/.*\)\),/, "", temp)) {
@@ -1257,6 +1192,10 @@ extract_proxy_rule_set_names() {
 # final action is not DIRECT/REJECT/PASS. These destinations must still reach
 # Mihomo when DNS returned a real IP (notably fake-ip-filter-mode: rule).
 extract_proxy_ip_cidr_rules() {
+    if [ -n "${firewall_config_snapshot:-}" ]; then
+        cat "$firewall_config_snapshot/plain-cidrs"
+        return $?
+    fi
     [ -f "$CONFIG_FILE" ] || return 0
 
     awk '
@@ -1342,6 +1281,8 @@ extract_grouped_port_rules() {
             note("excluded-action-" action_check, line)
             next
         }
+
+        if (toupper(line) ~ /SRC-IP-CIDR,/) { note("unsupported-source-cidr", line); next }
 
         # Collect the CIDR operands of this AND rule. Multiple operands are
         # intersected later; treating them as separate groups would turn AND
@@ -1506,6 +1447,45 @@ grouped_source_artifact_digest() {
     printf '%s\n' "${digest%% *}"
 }
 
+grouped_provider_hashes() {
+    local base="$1" rows="$2" name behavior type path full
+    set --
+    while IFS='|' read -r name behavior type path; do
+        [ -n "$name" ] || continue
+        case "$path" in
+            ./*) full="$base/${path#./}" ;;
+            /*) full="$path" ;;
+            *) full="$base/$path" ;;
+        esac
+        [ ! -f "$full" ] || set -- "$@" "$full"
+    done <<EOF
+$rows
+EOF
+    [ "$#" -gt 0 ] || return 0
+    md5sum "$@" 2>/dev/null
+}
+
+attach_grouped_provider_hashes() {
+    local base="$1" rows="$2" hashes="$3"
+    {
+        printf '%s\n' "$hashes"
+        printf '%s\n' '-- provider rows --' "$rows"
+    } | ASCLASH_GROUPED_HASH_BASE="$base" awk '
+        $0 == "-- provider rows --" { providers=1; next }
+        !providers {
+            if (substr($0, 33, 2) == "  ") digest[substr($0, 35)]=substr($0, 1, 32)
+            next
+        }
+        NF {
+            path=$0
+            sub(/^[^|]*[|][^|]*[|][^|]*[|]/, "", path)
+            if (substr(path, 1, 1) != "/")
+                path=ENVIRON["ASCLASH_GROUPED_HASH_BASE"] "/" (substr(path, 1, 2) == "./" ? substr(path, 3) : path)
+            print digest[path] "|" $0
+        }
+    '
+}
+
 generate_grouped_port_sources_impl() {
     # Do not parse large provider files unless the grouped feature is enabled.
     # The previous implementation generated diagnostic files even while the
@@ -1559,7 +1539,10 @@ generate_grouped_port_sources_impl() {
             "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" | md5sum)
         identity=${identity%% *}
     fi
-    while IFS='|' read -r _provider _behavior _type _path; do
+    local provider_hashes hashed_provider_rows
+    provider_hashes=$(grouped_provider_hashes "$base_dir" "$referenced_providers") || provider_hashes=""
+    hashed_provider_rows=$(attach_grouped_provider_hashes "$base_dir" "$referenced_providers" "$provider_hashes") || return 1
+    while IFS='|' read -r provider_hash _provider _behavior _type _path; do
         case "$_path" in
             ./*) _full="$base_dir/${_path#./}" ;;
             /*) _full="$_path" ;;
@@ -1572,13 +1555,15 @@ generate_grouped_port_sources_impl() {
         fi
         digest_input="$digest_input\n$_provider|$_behavior|$_type|$_path"
         if [ -f "$_full" ]; then
-            provider_hash=$(md5sum "$_full" 2>/dev/null) || provider_hash=""
+            if [ -z "$provider_hash" ]; then
+                provider_hash=$(md5sum "$_full" 2>/dev/null) || provider_hash=""
+            fi
             digest_input="$digest_input\n$_full:${provider_hash%% *}"
         else
             digest_input="$digest_input\nmissing:$_full"
         fi
     done <<EOF
-$referenced_providers
+$hashed_provider_rows
 EOF
     grouped_digest=$(printf '%b\n' "$digest_input" | md5sum | awk '{print $1}')
     [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'timing|provider_scan|%s|0\n' "$(($(profile_now_ms) - scan_started))" >> "$ASCLASH_PROFILE_FILE"
@@ -1606,7 +1591,7 @@ EOF
        && [ -s /tmp/clash/fakeip_port_groups ] \
        && [ -s "$GROUPED_FAKEIP_STATS_FILE" ] \
        && [ -s "$GROUPED_FAKEIP_SUMMARY_FILE" ]; then
-        if [ -s /tmp/clash/fakeip_port_groups.nft ] ||
+        if { [ -z "${grouped_rebuild_source_digest:-}" ] && [ -s /tmp/clash/fakeip_port_groups.nft ]; } ||
            { [ -z "$missing_artifacts" ] && [ -n "$identity" ] &&
              [ "$identity|$saved_digest" = "$saved_identity" ] &&
              [ "${grouped_rebuild_source_digest:-}" = "$saved_digest" ] &&
@@ -1697,12 +1682,20 @@ EOF
                 *) touch "$grouped_source_capture_dir/failed" ;;
             esac
         fi
-        if ! extract_classical_and_ipcidr_entries "$nested_input" > "$nested_raw"; then
+        local nested_rc
+        if extract_classical_and_ipcidr_entries "$nested_input" > "$nested_raw"; then
+            nested_rc=0
+        else
+            nested_rc=$?
+        fi
+        if [ "$nested_rc" -ne 0 ]; then
             rm -f "$nested_raw" "$nested_source" "$nested_filtered" "$nested_counts"
+            [ "$nested_rc" -ne 3 ] || { rm -f "$auto_file"; return 1; }
             printf '%s|%s|parse-error\n' "$provider" "$full_path" >> "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
             continue
         fi
-        filter_valid_provider_entries < "$nested_raw" > "$nested_source" || {
+        filter_grouped_nested_entries "$nested_raw" > "$nested_source" || {
+            warn "Grouped nested CIDR filtering failed for $provider; aborting generation"
             rm -f "$nested_raw" "$nested_source" "$nested_filtered" "$nested_counts"
             return 1
         }
@@ -1791,14 +1784,24 @@ EOF
                     if [ ! -f "$provider_cache" ] &&
                        ! prepare_grouped_mrs_with_go "$full_path" "$behavior" "$provider_cache"; then
                         provider_raw="${provider_cache}.raw.$$"
-                        if ! profile_run grouped_provider_read extract_ipv4_cidr_from_rule_provider_file "$full_path" "$behavior" > "$provider_raw"; then
-                            rm -f "$provider_raw" "$provider_cache"
-                            printf '%s|%s|parse-error\n' "$provider" "$full_path" >> "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
-                            missing_operand=true
-                            break
+                        if prepare_grouped_text_ipcidr "$full_path" "$behavior" > "$provider_raw"; then
+                            mv -f "$provider_raw" "$provider_cache" || exit 1
+                        else
+                            local prepare_rc=$?
+                            if [ "$prepare_rc" -ne 2 ]; then
+                                rm -f "$provider_raw"
+                                warn "Grouped IP-CIDR preparation failed for $provider; aborting generation"
+                                exit 1
+                            fi
+                            if ! profile_run grouped_provider_read extract_ipv4_cidr_from_rule_provider_file "$full_path" "$behavior" > "$provider_raw"; then
+                                rm -f "$provider_raw" "$provider_cache"
+                                printf '%s|%s|parse-error\n' "$provider" "$full_path" >> "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
+                                missing_operand=true
+                                break
+                            fi
+                            profile_run grouped_provider_filter filter_valid_provider_entries < "$provider_raw" | sort -u > "$provider_cache"
+                            rm -f "$provider_raw"
                         fi
-                        profile_run grouped_provider_filter filter_valid_provider_entries < "$provider_raw" | sort -u > "$provider_cache"
-                        rm -f "$provider_raw"
                     fi
                     operand_file="$provider_cache"
                     if [ -n "${grouped_source_capture_dir:-}" ]; then
@@ -1831,8 +1834,12 @@ EOF
             if [ "$operand_index" -eq 0 ]; then
                 cp "$operand_file" "$rule_result" || { missing_operand=true; break; }
             else
-                profile_run grouped_cidr_intersect intersect_ipv4_cidr_files "$rule_result" "$operand_file" > "${rule_result}.tmp" \
-                    && mv -f "${rule_result}.tmp" "$rule_result" || { missing_operand=true; break; }
+                intersect_grouped_cidrs "$rule_result" "$operand_file" "${rule_result}.tmp" \
+                    && mv -f "${rule_result}.tmp" "$rule_result" || {
+                        warn "Grouped CIDR intersection failed for $operand_spec; aborting generation"
+                        rm -f "${rule_work}.operand."* "$rule_result" "${rule_result}.tmp"
+                        exit 1
+                    }
             fi
             operand_index=$((operand_index + 1))
         done <<EOF
@@ -1860,20 +1867,15 @@ EOF
         printf 'timing|grouped_rule_loop|%s|%s\n' "$((artifacts_started - rules_started))" "$rules_rc" >> "$ASCLASH_PROFILE_FILE"
     fi
 
+    [ "$rules_rc" -eq 0 ] || { rm -f "$auto_file"; return "$rules_rc"; }
+
+    # BEGIN grouped artifact finalization
     # Deduplicate metadata before comparing rules. Without this early pass,
     # repeated RULE-SET references make the comparison quadratic in the number
     # of source rules rather than in the number of unique port groups.
     if [ -f "$metadata" ]; then
         sort -u "$metadata" > "${metadata}.unique"
         mv "${metadata}.unique" "$metadata"
-        while IFS='|' read -r key network ports action; do
-            group_file="/tmp/clash/fakeip_port_group_${key}.cidr"
-            if [ -s "$group_file" ]; then
-                sort -u "$group_file" > "${group_file}.sorted.$$" && mv -f "${group_file}.sorted.$$" "$group_file" || { rm -f "${group_file}.sorted.$$"; return 1; }
-            else
-                rm -f "$group_file"
-            fi
-        done < "$metadata"
     fi
     # Share one native CIDR set between rules whose final CIDR contents match.
     # Keep each network/port condition as a separate metadata rule, but replace
@@ -1952,6 +1954,7 @@ EOF
             }
         }
     ' "$ui_rows" | sort -u > "$ui_summary"
+    # END grouped artifact finalization
     local generated_groups generated_cidrs
     generated_groups=$(wc -l < "$metadata" 2>/dev/null | xargs)
     generated_cidrs=0
@@ -2036,6 +2039,20 @@ run_grouped_renderer_stage() (
     exit "$rc"
 )
 
+intersect_grouped_cidrs() {
+    local left="$1" right="$2" output="$3"
+    profile_run grouped_cidr_intersect intersect_ipv4_cidr_files "$left" "$right" > "$output"
+}
+
+prepare_grouped_text_ipcidr() {
+    # Text Go preparation is selected at package build time.
+    return 2
+}
+
+filter_grouped_nested_entries() {
+    filter_valid_provider_entries < "$1"
+}
+
 prepare_grouped_mrs_with_go() {
     [ "${ASCLASH_GROUPED_GO:-false}" = true ] &&
         [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = true ] &&
@@ -2062,10 +2079,31 @@ prepare_grouped_mrs_with_go() {
     return 1
 }
 
+run_grouped_nft_batch() (
+    local action="$1" batch="$2" stage
+    if [ "${grouped_use_regular_chain:-false}" != true ]; then
+        if [ "$action" = check ]; then
+            nft -c -f "$batch"
+        else
+            nft -f "$batch"
+        fi
+        exit $?
+    fi
+    stage=$(mktemp /tmp/clash/.grouped-chain.XXXXXX) || exit 1
+    trap 'rm -f "$stage"' 0
+    trap 'exit 1' HUP INT TERM
+    sed 's/^add rule inet clash CLASH_MARK /add rule inet clash CLASH_GROUPED /' "$batch" > "$stage" || exit 1
+    if [ "$action" = check ]; then
+        nft -c -f "$stage"
+    else
+        nft -f "$stage"
+    fi
+)
+
 submit_grouped_batch() {
     if [ "${ASCLASH_GROUPED_UCODE_RENDERER:-false}" != true ] ||
        [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" != true ]; then
-        profile_run grouped_nft_apply nft -f "$1"
+        profile_run grouped_nft_apply run_grouped_nft_batch apply "$1"
         return $?
     fi
 
@@ -2085,14 +2123,14 @@ submit_grouped_batch() {
                     -D ASCLASH_OUTPUT=shadow-batch "$renderer_dir/grouped-and.uc" > "$stage/batch"
             ) 2>/dev/null && cmp -s "$shell_batch" "$stage/batch"; then
                 msg "Grouped Ucode renderer matched; submitting its batch"
-                profile_run grouped_nft_apply nft -f "$stage/batch"
+                profile_run grouped_nft_apply run_grouped_nft_batch apply "$stage/batch"
                 exit $?
             fi
             warn "Grouped Ucode renderer failed or differed; submitting the shell batch"
         else
             warn "Grouped Ucode renderer unavailable; submitting the shell batch"
         fi
-        profile_run grouped_nft_apply nft -f "$shell_batch"
+        profile_run grouped_nft_apply run_grouped_nft_batch apply "$shell_batch"
     )
 }
 
@@ -2165,28 +2203,6 @@ render_grouped_port_nft_batch() {
     done < /tmp/clash/fakeip_port_groups
 }
 
-try_grouped_go_nft_batch() (
-    [ "${ASCLASH_GROUPED_GO_RENDERER:-false}" = true ] &&
-        [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = true ] || exit 1
-    local batch="$1" udp_mark="$2" helper=/opt/clash/lib/grouped-go/cidr-prepare
-    [ -x "$helper" ] || exit 1
-    if ! (
-        ulimit -f 8192 &&
-        GOMAXPROCS=1 profile_run grouped_nft_render_go run_grouped_renderer_stage \
-            "$helper" render-grouped /tmp/clash "$MARK_TPROXY" "$udp_mark"
-    ) > "$batch" 2>/dev/null || [ ! -s "$batch" ]; then
-        warn "Grouped Go renderer failed; rendering the shell batch"
-        exit 1
-    fi
-    # Rejecting an experimental candidate must not mark the eventual shell
-    # transaction as failed.
-    NFT_FAILURE_TRACKER=""
-    if ! profile_run grouped_nft_check_go nft -c -f "$batch"; then
-        warn "Grouped Go batch failed validation; rendering the shell batch"
-        exit 1
-    fi
-)
-
 apply_grouped_port_nft_rules_impl() {
     [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = "true" ] || return 0
     if [ ! -s /tmp/clash/fakeip_port_groups ]; then
@@ -2241,14 +2257,18 @@ apply_grouped_port_nft_rules_impl() {
         done < /tmp/clash/fakeip_port_rules_summary
     fi
 
-    if [ "$cache_hit" != "true" ] && ! try_grouped_go_nft_batch "$batch_tmp" "$udp_mark"; then
-        profile_run grouped_nft_render render_grouped_port_nft_batch "$batch_tmp" "$udp_mark"
+    if [ "$cache_hit" != "true" ]; then
+        if ! profile_run grouped_nft_render render_grouped_port_nft_batch "$batch_tmp" "$udp_mark"; then
+            rm -f "$batch_tmp"
+            warn "Grouped nft rendering failed; cached batch was preserved"
+            return 1
+        fi
 
         if [ ! -s "$batch_tmp" ]; then
             rm -f "$batch_tmp" "$batch" "$batch_digest_file" "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE"
             return 0
         fi
-        if ! profile_run grouped_nft_check nft -c -f "$batch_tmp"; then
+        if ! profile_run grouped_nft_check run_grouped_nft_batch check "$batch_tmp"; then
             rm -f "$batch_tmp"
             warn "Generated grouped nft batch failed validation; cached batch was preserved"
             return 1
@@ -2574,6 +2594,13 @@ extract_ipv4_cidr_from_rule_provider_file() {
             ;;
     esac
 
+    if [ "${6:-}" = grouped-go ]; then
+        local go_rc=0
+        prepare_grouped_ipcidr_file "$parse_file" grouped_provider_prepare_mrs_go || go_rc=$?
+        [ -z "${cache_file:-}" ] || rm -f "$cache_file"
+        return "$go_rc"
+    fi
+
     local parse_rc=0
     case "$behavior" in
         classical)
@@ -2684,11 +2711,11 @@ extract_classical_and_ipcidr_entries() {
                 printf '%s\n' "$cidr" > "$current_file"
             else
                 printf '%s\n' "$cidr" > "$single_file"
-                intersect_ipv4_cidr_files "$current_file" "$single_file" > "$next_file" || {
+                intersect_ipv4_cidr_files "$current_file" "$single_file" > "$next_file" &&
+                    mv -f "$next_file" "$current_file" || {
                     rm -f "$rule_file" "$operands_file" "$current_file" "$next_file" "$single_file"
-                    return 1
+                    return 3
                 }
-                mv -f "$next_file" "$current_file"
             fi
             operand_count=$((operand_count + 1))
         done < "$operands_file"
@@ -2740,6 +2767,7 @@ intersect_ipv4_cidr_files() {
     local right_ranges="${prefix}.right"
     local overlap_ranges="${prefix}.overlap"
 
+    # Fixed-width decimal keys keep the full IPv4 range in bytewise sort order.
     [ -s "$left" ] && [ -s "$right" ] || return 0
     mkdir -p /tmp/clash || return 1
 
@@ -2753,9 +2781,9 @@ intersect_ipv4_cidr_files() {
             prefix = (length(parts) > 1 ? parts[2] + 0 : 32)
             size = 2 ^ (32 - prefix)
             first = int(ip_number(parts[1]) / size) * size
-            print first "|" (first + size - 1)
+            printf "%010.0f|%.0f\n", first, first + size - 1
         }
-    ' "$left" | sort -n | awk -F'|' '
+    ' "$left" | LC_ALL=C sort | awk -F'|' '
         NR == 1 { first=$1; last=$2; next }
         $1 <= last + 1 { if ($2 > last) last=$2; next }
         { print first "|" last; first=$1; last=$2 }
@@ -2772,9 +2800,9 @@ intersect_ipv4_cidr_files() {
             prefix = (length(parts) > 1 ? parts[2] + 0 : 32)
             size = 2 ^ (32 - prefix)
             first = int(ip_number(parts[1]) / size) * size
-            print first "|" (first + size - 1)
+            printf "%010.0f|%.0f\n", first, first + size - 1
         }
-    ' "$right" | sort -n | awk -F'|' '
+    ' "$right" | LC_ALL=C sort | awk -F'|' '
         NR == 1 { first=$1; last=$2; next }
         $1 <= last + 1 { if ($2 > last) last=$2; next }
         { print first "|" last; first=$1; last=$2 }
@@ -2848,6 +2876,10 @@ intersect_ipv4_cidr_files() {
 AUTO_FAKEIP_SOURCES=""
 AUTO_FAKEIP_INCOMPLETE="false"
 get_fakeip_whitelist_provider_names() {
+    if [ -n "${firewall_config_snapshot:-}" ]; then
+        cat "$firewall_config_snapshot/auto-providers"
+        return $?
+    fi
     local proxy_sets
     proxy_sets=$(extract_proxy_rule_set_names)
 
@@ -3303,7 +3335,7 @@ apply_nft_force_dns_redirect() {
     nft add rule inet clash dns_redirect iifname "clash-tun" meta nfproto ipv4 udp dport 53 counter return comment "asclash-force-dns-excluded-interface"
     nft add rule inet clash dns_redirect iifname "clash-tun" meta nfproto ipv4 tcp dport 53 counter return comment "asclash-force-dns-excluded-interface"
 
-    local interfaces direct_src_cidrs iface src wan_interface
+    local interfaces iface wan_interface
     # Never expose a DNS redirect on the WAN, even if it was manually selected
     # or WAN auto-detection is disabled for proxy processing.
     wan_interface=$(get_wan_interface true)
@@ -3314,18 +3346,6 @@ apply_nft_force_dns_redirect() {
 
     if [ "$MODE" = "explicit" ]; then
         interfaces=$(get_included_interfaces) || return 1
-        if is_ipcidr_whitelist_mode; then
-            direct_src_cidrs=$(extract_direct_src_ip_cidrs)
-            for iface in $interfaces; do
-                [ -n "$iface" ] || continue
-                [ "$iface" = "$wan_interface" ] && continue
-                for src in $direct_src_cidrs; do
-                    [ -n "$src" ] || continue
-                    nft add rule inet clash dns_redirect iifname "$iface" ip saddr "$src" meta nfproto ipv4 udp dport 53 counter return comment "asclash-force-dns-direct-source"
-                    nft add rule inet clash dns_redirect iifname "$iface" ip saddr "$src" meta nfproto ipv4 tcp dport 53 counter return comment "asclash-force-dns-direct-source"
-                done
-            done
-        fi
         for iface in $interfaces; do
             [ -n "$iface" ] || continue
             nft add rule inet clash dns_redirect iifname "$iface" meta nfproto ipv4 udp dport 53 counter redirect to :53 comment "asclash-force-dns-udp"
@@ -3437,107 +3457,58 @@ apply_nft_marking_mangle() {
     fi
 }
 
-# For nftables - mirror simple SRC-IP-CIDR DIRECT/REJECT rules in explicit
-# fake-ip-filter whitelist/rule mode before any source proxy marking is applied.
-apply_nft_src_ip_cidr_policy() {
-    [ "$MODE" = "explicit" ] || return 0
-    is_ipcidr_whitelist_mode || return 0
-
-    local reject_src_cidrs direct_src_cidrs managed_direct_src_cidrs
-    reject_src_cidrs=$(extract_reject_src_ip_cidrs)
-    direct_src_cidrs=$(extract_direct_src_ip_cidrs)
-    managed_direct_src_cidrs=$(extract_managed_direct_src_ip_cidrs)
-
-    if [ -n "$reject_src_cidrs" ]; then
-        echo "$reject_src_cidrs" | while IFS= read -r src; do
-            [ -n "$src" ] && nft add rule inet clash CLASH_MARK ip saddr "$src" counter reject
-        done
-        msg "SRC-IP-CIDR reject policy applied for: $(echo "$reject_src_cidrs" | tr '\n' ' ')"
-    fi
-
-    if [ -n "$direct_src_cidrs" ]; then
-        echo "$direct_src_cidrs" | while IFS= read -r src; do
-            [ -n "$src" ] && nft add rule inet clash CLASH_MARK ip saddr "$src" return
-        done
-        msg "SRC-IP-CIDR direct policy applied for: $(echo "$direct_src_cidrs" | tr '\n' ' ')"
-    fi
-
-    # The managed LuCI opt-in means "pass through Mihomo, then DIRECT". Do not
-    # let the legacy explicit-mode firewall return shadow that rule.
-    if [ -n "$managed_direct_src_cidrs" ]; then
-        msg "Managed DHCP DIRECT sources excluded from legacy firewall bypass: $(echo "$managed_direct_src_cidrs" | tr '\n' ' ')"
-    fi
+device_bypass_lan() {
+    local lan wan
+    lan=$(get_lan_interface) || return 1
+    case "$lan" in ''|clash-tun|lo|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
+    wan=$(get_wan_interface true)
+    [ -n "$wan" ] && [ "$lan" != "$wan" ] || return 1
+    printf '%s\n' "$lan"
 }
 
-# For nftables - in explicit mode with fake-ip-filter-mode whitelist/rule,
-# route source clients mentioned in non-DIRECT SRC-IP-CIDR rules through Clash
-# before the normal fake-ip destination filter. This lets mihomo actually
-# receive the flow and apply the matching SRC-IP-CIDR rule.
-apply_nft_src_ip_cidr_marking() {
-    local server_ips="$1"
-    [ "$MODE" = "explicit" ] || return 0
-    is_ipcidr_whitelist_mode || return 0
-
-    local src_cidrs
-    src_cidrs=$(extract_proxy_src_ip_cidrs)
-    [ -n "$src_cidrs" ] || return 0
-
-    local udp_mark="$MARK_TPROXY"
-    if [ "$PROXY_MODE" = "mixed" ]; then
-        udp_mark="$MARK_TUN_UDP"
-    fi
-
-    echo "$src_cidrs" | while IFS= read -r src; do
-        [ -n "$src" ] || continue
-
-        local network ip
-        for network in $RESERVED_NETWORKS; do
-            nft add rule inet clash CLASH_MARK ip saddr "$src" ip daddr "$network" return
-        done
-
-        if [ -n "$server_ips" ]; then
-            echo "$server_ips" | while IFS= read -r ip; do
-                [ -n "$ip" ] && nft add rule inet clash CLASH_MARK ip saddr "$src" ip daddr "$ip" return
-            done
-        fi
-
-        nft add rule inet clash CLASH_MARK ip saddr "$src" meta l4proto tcp counter meta mark set "$MARK_TPROXY"
-        nft add rule inet clash CLASH_MARK ip saddr "$src" meta l4proto udp counter meta mark set "$udp_mark"
-    done
-
-    msg "SRC-IP-CIDR source marking applied for: $(echo "$src_cidrs" | tr '\n' ' ') (UDP mark: $udp_mark)"
+prepare_device_bypass() {
+    device_bypass_sources=$(extract_device_bypass_sources) || return 1
+    [ -n "$device_bypass_sources" ] || return 0
+    case "$DEVICE_BYPASS_DNS_PORT" in
+        *[!0-9]*|0*|??????*) return 1 ;;
+    esac
+    [ "$DEVICE_BYPASS_DNS_PORT" -gt 53 ] && [ "$DEVICE_BYPASS_DNS_PORT" -le 65535 ] || return 1
+    device_bypass_interface=$(device_bypass_lan) || return 1
+    # A redirect reaches the LAN address, so a loopback-only socket is insufficient.
+    netstat -lnp 2>/dev/null | awk -v port="$DEVICE_BYPASS_DNS_PORT" '
+        $4 == "0.0.0.0:" port && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "tcp" && $6 == "LISTEN" { tcp=1 }
+        $4 == "0.0.0.0:" port && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "udp" { udp=1 }
+        END { exit !(tcp && udp) }
+    '
 }
 
-# Explicitly managed DHCP-reservation clients are sent through Mihomo even
-# when their matching SRC-IP-CIDR rule targets DIRECT. Mihomo then selects the
-# direct outbound, while Fake-IP mappings still reach the core for domain lookup.
-apply_nft_src_ip_cidr_managed_direct_marking() {
-    local src_cidrs server_ips="$1"
-    src_cidrs=$(extract_managed_direct_src_ip_cidrs)
-    [ -n "$src_cidrs" ] || return 0
-
-    local udp_mark="$MARK_TPROXY"
-    [ "$PROXY_MODE" = "mixed" ] && udp_mark="$MARK_TUN_UDP"
-
-    echo "$src_cidrs" | while IFS= read -r src; do
-        [ -n "$src" ] || continue
-
-        local network ip
-        for network in $RESERVED_NETWORKS; do
-            nft add rule inet clash CLASH_MARK ip saddr "$src" ip daddr "$network" return
-        done
-
-        if [ -n "$server_ips" ]; then
-            echo "$server_ips" | while IFS= read -r ip; do
-                [ -n "$ip" ] && nft add rule inet clash CLASH_MARK ip saddr "$src" ip daddr "$ip" return
-            done
+apply_nft_device_bypass() {
+    [ -n "$device_bypass_sources" ] || return 0
+    local fake_ip_range="$1" source proto
+    nft add chain inet clash device_bypass || return 1
+    nft add rule inet clash mangle iifname "$device_bypass_interface" jump device_bypass || return 1
+    nft add chain inet clash device_bypass_dns '{ type nat hook prerouting priority -102; policy accept; }' || return 1
+    for source in $device_bypass_sources; do
+        if [ -n "$fake_ip_range" ]; then
+            nft add rule inet clash device_bypass ip saddr "$source" ip daddr "$fake_ip_range" counter drop || return 1
         fi
-
-        nft add rule inet clash CLASH_MARK ip saddr "$src" meta l4proto tcp counter meta mark set "$MARK_TPROXY"
-        nft add rule inet clash CLASH_MARK ip saddr "$src" meta l4proto udp counter meta mark set "$udp_mark"
+        nft add rule inet clash device_bypass ip saddr "$source" meta mark "{ $MARK_TPROXY, $MARK_TUN_UDP }" meta mark set 0 || return 1
+        nft add rule inet clash device_bypass ip saddr "$source" counter accept || return 1
+        for proto in tcp udp; do
+            nft add rule inet clash device_bypass_dns iifname "$device_bypass_interface" ip saddr "$source" "$proto" dport 53 counter redirect to ":$DEVICE_BYPASS_DNS_PORT" || return 1
+        done
     done
+}
 
-    msg "Managed DHCP DIRECT clients routed through Mihomo on processed interfaces: $(echo "$src_cidrs" | tr '\n' ' ') (UDP mark: $udp_mark)"
+disable_device_bypass_unlocked() {
+    printf 'suspended\n' > /tmp/clash/device-bypass.suspended || return 1
+    nft list chain inet clash device_bypass >/dev/null 2>&1 || return 0
+    if ! printf '%s\n' 'flush chain inet clash device_bypass' 'flush chain inet clash device_bypass_dns' | nft -f -; then
+        warn "Separate DNS exited and the device bypass could not be disabled"
+        return 1
+    fi
+    rm -f "$GROUPED_REFRESH_POLICY_FILE"
+    warn "Separate DNS exited; selected devices returned to the ordinary firewall policy"
 }
 
 # For nftables - apply TPROXY rules in proxy chain (mode-aware)
@@ -3805,6 +3776,12 @@ apply_nft_rules_impl() {
     local server_ips="$1"
     local fake_ip_range="$2"
     local fake_ip_filter_mode="$3"
+    local device_bypass_sources="" device_bypass_interface=""
+    if [ ! -e /tmp/clash/device-bypass.suspended ] && ! prepare_device_bypass; then
+        warn "Device bypass requires an independent TCP/UDP DNS listener and a known LAN interface"
+        printf 'suspended\n' > /tmp/clash/device-bypass.suspended || return 1
+        device_bypass_sources=""
+    fi
 	local previous_snapshot="/tmp/clash/inet_clash_previous.$$"
 	NFT_PREVIOUS_TABLE_SNAPSHOT=""
 	NFT_PREVIOUS_TUN_FORWARD="false"
@@ -3860,6 +3837,7 @@ apply_nft_rules_impl() {
     # by the transparent proxy and can reach their internal destination.
     nft add rule inet clash mangle ct status dnat return
     msg "DNAT traffic exclusion rule applied"
+    apply_nft_device_bypass "$fake_ip_range" || { rollback_nft_rules "$nft_failure_file"; return 1; }
 
     # Create a named set for proxy server IPs for efficient management
     nft add set inet clash proxy_servers '{ type ipv4_addr; flags interval; auto-merge; }'
@@ -3926,12 +3904,11 @@ apply_nft_rules_impl() {
     # Apply grouped provider/port rules after service, reserved-network and
     # proxy-server exclusions so those returns always take precedence.
     if [ "$fake_ip_filter_mode" = "whitelist" ] || [ "$fake_ip_filter_mode" = "rule" ]; then
-        apply_grouped_port_nft_rules || { rollback_nft_rules "$nft_failure_file"; return 1; }
+        nft add chain inet clash CLASH_GROUPED
+        nft add rule inet clash CLASH_MARK jump CLASH_GROUPED
+        grouped_use_regular_chain=true apply_grouped_port_nft_rules || { rollback_nft_rules "$nft_failure_file"; return 1; }
     fi
 
-    apply_nft_src_ip_cidr_policy
-    apply_nft_src_ip_cidr_marking "$server_ips"
-    apply_nft_src_ip_cidr_managed_direct_marking "$server_ips"
     apply_nft_marking_mangle "$fake_ip_range"
 
     # Apply TPROXY rules
@@ -4162,10 +4139,9 @@ refresh_fakeip_whitelist_file_impl() {
         {
             printf 'generator=3\nmode=%s\nselected=%s\ninline-ipcidr=%s\n' \
                 "$FAKE_IP_FILTER_MODE" "$_fp_selected" "$_fp_inline"
-            printf '%s\n' "$_fp_selected" | while IFS= read -r _n; do
-                [ -n "$_n" ] || continue
-                _provider_line=$(printf '%s\n' "$_fp_providers" | awk -F'|' -v n="$_n" '$1 == n { print; exit }')
-                if [ -z "$_provider_line" ]; then
+            select_rule_provider_rows "$_fp_providers" "$_fp_selected" selected | while IFS= read -r _provider_line; do
+                _n=${_provider_line%%|*}
+                if [ "$_provider_line" = "$_n" ]; then
                     printf 'undefined-provider=%s\n' "$_n"
                     printf '%s||undefined\n' "$_n" >> "$_fp_issues_file"
                     continue
@@ -4345,6 +4321,24 @@ EOF
     return 0
 }
 
+stage_fakeip_whitelist_entries() {
+    local whitelist_tmp="${FAKEIP_WHITELIST_IPS_FILE}.tmp.$$"
+    if ! read_fakeip_whitelist_entries > "$whitelist_tmp" || ! mv -f "$whitelist_tmp" "$FAKEIP_WHITELIST_IPS_FILE"; then
+        rm -f "$whitelist_tmp"
+        return 1
+    fi
+}
+
+fakeip_whitelist_digest() {
+    if [ ! -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
+        printf 'empty\n'
+    elif command -v sha256sum >/dev/null 2>&1; then
+        LC_ALL=C sort -u "$FAKEIP_WHITELIST_IPS_FILE" | sha256sum | awk '{print $1}'
+    else
+        LC_ALL=C sort -u "$FAKEIP_WHITELIST_IPS_FILE" | md5sum | awk '{print $1}'
+    fi
+}
+
 update_fakeip_whitelist_sets() {
     msg "Updating fakeip whitelist IP-CIDR sets..."
     [ -n "$ASCLASH_PROGRESS_ID" ] || ASCLASH_PROGRESS_ID="whitelist-$$"
@@ -4394,11 +4388,7 @@ update_fakeip_whitelist_sets() {
     ASCLASH_FAKEIP_ISSUES="$FAKEIP_REFRESH_ISSUES"
     ASCLASH_FAKEIP_FALLBACK="$FAKEIP_REFRESH_FALLBACK"
     ASCLASH_FAKEIP_STATE="$FAKEIP_REFRESH_STATE"
-    local whitelist_tmp="${FAKEIP_WHITELIST_IPS_FILE}.tmp.$$"
-    if ! read_fakeip_whitelist_entries > "$whitelist_tmp" || ! mv -f "$whitelist_tmp" "$FAKEIP_WHITELIST_IPS_FILE"; then
-        rm -f "$whitelist_tmp"
-        return 1
-    fi
+    stage_fakeip_whitelist_entries || return 1
     # The generator writes only files and logger summaries.  Keep any
     # accidental stdout from nested provider converters out of SSH output.
     generate_grouped_port_sources >/dev/null || {
@@ -4423,15 +4413,17 @@ update_fakeip_whitelist_sets() {
     # blacklist mode above and lost on reboot (full refresh — correct).
     mkdir -p /tmp/clash 2>/dev/null
     local current_digest prev_digest
-    if [ ! -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
-        current_digest="empty"
-    elif command -v sha256sum >/dev/null 2>&1; then
-        current_digest=$(LC_ALL=C sort -u "$FAKEIP_WHITELIST_IPS_FILE" | sha256sum | awk '{print $1}')
-    else
-        current_digest=$(LC_ALL=C sort -u "$FAKEIP_WHITELIST_IPS_FILE" | md5sum | awk '{print $1}')
-    fi
+    current_digest=$(fakeip_whitelist_digest)
     prev_digest=""
     [ -f "$FAKEIP_WHITELIST_DIGEST_FILE" ] && prev_digest=$(tr -d '\r\n' < "$FAKEIP_WHITELIST_DIGEST_FILE")
+    if [ "${grouped_refresh_defer_whitelist:-false}" = true ] &&
+       [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = true ] &&
+       [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != true ] &&
+       { [ "$current_digest" != "$prev_digest" ] ||
+         [ "$(cat "$GROUPED_FAKEIP_DIGEST_FILE" 2>/dev/null)" != "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" 2>/dev/null)" ]; }; then
+        grouped_refresh_whitelist_digest="$current_digest"
+        return 0
+    fi
     if [ -n "$prev_digest" ] && [ "$current_digest" = "$prev_digest" ]; then
         msg "Fakeip whitelist nft set unchanged (same CIDR digest, skipping rewrite)"
         case "$ASCLASH_FAKEIP_STATE" in
@@ -4687,19 +4679,23 @@ restore_bridge_nf_call() {
 # =============================================================================
 
 start_unlocked() {
+    apply_firewall_policy_with_capture startup
+}
+
+apply_firewall_policy_with_capture() {
     if [ "${ASCLASH_CAPTURE_GROUPED_SOURCES:-false}" != true ] ||
        [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" != true ]; then
-        start_unlocked_impl
+        apply_firewall_policy "$@"
         return $?
     fi
 
     local grouped_source_capture_dir rc=0
     grouped_source_capture_dir=$(umask 077; mktemp -d /tmp/clash/.grouped-sources.XXXXXX) || {
         warn "Could not stage grouped source snapshot"
-        start_unlocked_impl
+        apply_firewall_policy "$@"
         return $?
     }
-    start_unlocked_impl || rc=$?
+    apply_firewall_policy "$@" || rc=$?
     if [ "$rc" -eq 0 ] && [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != true ] &&
        [ -s "$grouped_source_capture_dir/source-digest" ] &&
        cmp -s "$grouped_source_capture_dir/source-digest" "$grouped_source_capture_dir/applied-in-cycle" &&
@@ -4715,8 +4711,12 @@ start_unlocked() {
     return "$rc"
 }
 
-start_unlocked_impl() {
-    msg "Starting Clash rules script"
+apply_firewall_policy() {
+    local reason="$1"
+    rm -f "$GROUPED_REFRESH_POLICY_FILE"
+    if [ "$reason" = startup ]; then
+        msg "Starting Clash rules script"
+    fi
     [ -n "$ASCLASH_PROGRESS_ID" ] || ASCLASH_PROGRESS_ID="start-$$"
     set_list_progress "building"
     if [ "$ASCLASH_LIST_CYCLE_ACTIVE" != "true" ]; then
@@ -4767,11 +4767,7 @@ start_unlocked_impl() {
         AUTO_FAKEIP_DEFER_MISSING="true"
         refresh_fakeip_whitelist_file || return 1
         AUTO_FAKEIP_DEFER_MISSING="false"
-        local whitelist_tmp="${FAKEIP_WHITELIST_IPS_FILE}.tmp.$$"
-        if ! read_fakeip_whitelist_entries > "$whitelist_tmp" || ! mv -f "$whitelist_tmp" "$FAKEIP_WHITELIST_IPS_FILE"; then
-            rm -f "$whitelist_tmp"
-            return 1
-        fi
+        stage_fakeip_whitelist_entries || return 1
         generate_grouped_port_sources >/dev/null || {
             warn "Grouped IP-CIDR rule generation failed; refusing to start with an incomplete firewall policy"
             set_list_progress "failed"
@@ -4839,7 +4835,11 @@ start_unlocked_impl() {
     disable_bridge_nf_call
     set_list_progress "applied"
 
-    msg "Clash rules script started successfully (proxy mode: $PROXY_MODE, interface mode: $MODE)"
+    if [ "$reason" = startup ]; then
+        msg "Clash rules script started successfully (proxy mode: $PROXY_MODE, interface mode: $MODE)"
+    else
+        msg "Clash firewall policy refreshed (proxy mode: $PROXY_MODE, interface mode: $MODE)"
+    fi
 
     # Register a fw4 include hook so our clash-tun forward accept rules survive
     # any future firewall reload. When fw4 restarts it wipes the inet fw4 table
@@ -4868,10 +4868,23 @@ UCI_EOF
     if [ "$ASCLASH_LIST_CYCLE_ACTIVE" != "true" ]; then
         write_list_diagnostics || warn "Could not save startup timing diagnostics"
     fi
+    if [ "${ASCLASH_GROUPED_ATOMIC_REFRESH:-false}" = true ]; then
+        if is_ipcidr_whitelist_mode; then
+            local applied_whitelist
+            if applied_whitelist=$(fakeip_whitelist_digest) && [ -n "$applied_whitelist" ]; then
+                printf '%s\n' "$applied_whitelist" > "$FAKEIP_WHITELIST_DIGEST_FILE" ||
+                    rm -f "$FAKEIP_WHITELIST_DIGEST_FILE"
+            else
+                rm -f "$FAKEIP_WHITELIST_DIGEST_FILE"
+            fi
+        fi
+        remember_grouped_refresh_policy
+    fi
 }
 
 stop_unlocked() {
     msg "Stopping Clash rules script"
+    rm -f "$GROUPED_REFRESH_POLICY_FILE"
 
     load_all_settings_once
 
@@ -4966,11 +4979,140 @@ finalize_grouped_list_diagnostics() {
     fi
 }
 
+# The snapshot is local to the locked update cycle. On parser failure the
+# original Shell extractors remain available for the same configuration.
+prepare_firewall_config_snapshot() {
+    local helper="${1:-/opt/clash/lib/grouped-go/cidr-intersect}" stage
+    if [ -n "$firewall_config_snapshot" ]; then
+        if cmp -s "$CONFIG_FILE" "$firewall_config_snapshot/source"; then
+            return 0
+        fi
+        rm -rf "$firewall_config_snapshot"
+        firewall_config_snapshot=""
+    fi
+    [ -x "$helper" ] || return 0
+    stage=$(mktemp -d /tmp/clash/.firewall-config.XXXXXX) || return 0
+    if cp "$CONFIG_FILE" "$stage/source" &&
+       profile_run firewall_config_go "$helper" read-firewall-config "$stage" < "$stage/source" &&
+       cmp -s "$CONFIG_FILE" "$stage/source"; then
+        firewall_config_snapshot="$stage"
+    else
+        rm -rf "$stage"
+        warn "Go firewall config snapshot unavailable; using Shell extractors"
+    fi
+}
+
+# Collect byte-stable evidence while the ASClash operation lock is held.
+# Capture the live policy too: cached digests alone cannot detect an fw4
+# reload or changes made by another program.
+capture_grouped_refresh_policy() (
+    [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = true ] || exit 1
+    local stage
+    stage=$(mktemp -d /tmp/clash/.grouped-policy.XXXXXX) || exit 1
+    trap 'rm -rf "$stage"' 0
+    trap 'exit 1' HUP INT TERM
+    cp "$CONFIG_FILE" "$stage/config" && cp "$SETTINGS_FILE" "$stage/settings" || exit 1
+    if [ -f "$SUBSCRIPTION_CACHE_FILE" ]; then
+        cp "$SUBSCRIPTION_CACHE_FILE" "$stage/subscription" || exit 1
+    else
+        : > "$stage/subscription-missing" || exit 1
+    fi
+    uci export network > "$stage/network" &&
+        uci export dhcp > "$stage/dhcp" &&
+        uci export firewall > "$stage/firewall" &&
+        ip -o link show > "$stage/links" &&
+        ip -o -4 addr show > "$stage/addresses" &&
+        ip -4 rule show > "$stage/rules" &&
+        ip -4 route show table all > "$stage/routes" &&
+        nft -s list table inet clash > "$stage/clash" &&
+        nft -s -t list table inet fw4 > "$stage/fw4" || exit 1
+    awk '
+        $1 == "chain" { chain=$2; if (chain == "CLASH_GROUPED") grouped=1 }
+        $1 == "}" { chain="" }
+        chain == "CLASH_MARK" && $1 == "jump" && $2 == "CLASH_GROUPED" { jumps++ }
+        END { exit !(grouped && jumps == 1) }
+    ' "$stage/clash" || exit 1
+    cmp -s "$CONFIG_FILE" "$stage/config" && cmp -s "$SETTINGS_FILE" "$stage/settings" || exit 1
+    (
+        cd "$stage" || exit 1
+        LC_ALL=C sha256sum ./*
+    )
+)
+
+remember_grouped_refresh_policy() {
+    local stage
+    stage=$(mktemp /tmp/clash/.grouped-policy-record.XXXXXX) || return 0
+    if ! capture_grouped_refresh_policy > "$stage" ||
+       ! mv -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"; then
+        rm -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"
+    fi
+}
+
+# Status 2 means the full apply path is required. After a transaction attempt
+# a failure returns 1 so the previous policy stays active for a retry.
+try_grouped_refresh_transaction() (
+    local whitelist_digest="$1" source_digest="$2"
+    local helper=/opt/clash/lib/grouped-go/cidr-intersect
+    local batch=/tmp/clash/fakeip_port_groups.nft stage checksum udp_mark="$MARK_TPROXY"
+    [ -x "$helper" ] && [ -s "$GROUPED_REFRESH_POLICY_FILE" ] &&
+        [ -n "$source_digest" ] && [ -s /tmp/clash/fakeip_port_groups ] &&
+        [ ! -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ] &&
+        [ "${ASCLASH_CAPTURE_GROUPED_SOURCES:-false}" != true ] &&
+        [ "${ASCLASH_GROUPED_UCODE_RENDERER:-false}" != true ] &&
+        [ -s "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ] && [ -s "$batch" ] || exit 2
+    stage=$(mktemp -d /tmp/clash/.grouped-refresh.XXXXXX) || exit 2
+    trap 'rm -rf "$stage"' 0
+    trap 'exit 1' HUP INT TERM
+    checksum=$(md5sum "$batch") || exit 2
+    [ "${checksum%% *}" = "$(cat "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE" 2>/dev/null)" ] || exit 2
+    [ "$PROXY_MODE" != mixed ] || udp_mark="$MARK_TUN_UDP"
+    profile_run grouped_nft_render render_grouped_port_nft_batch "$stage/next" "$udp_mark" &&
+        [ -s "$stage/next" ] || exit 2
+    set -- grouped-refresh-batch "$batch" "$stage/next"
+    if [ "$whitelist_digest" != "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE" 2>/dev/null)" ]; then
+        set -- "$@" "$FAKEIP_WHITELIST_IPS_FILE"
+    fi
+    "$helper" "$@" > "$stage/transaction" || exit 2
+    checksum=$(md5sum "$stage/next") || exit 2
+    printf '%s\n' "${checksum%% *}" > "$stage/checksum" &&
+        printf '%s|%s|%s|%s' "$source_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" > "$stage/key" || exit 2
+    checksum=$(md5sum "$stage/key") || exit 2
+    printf '%s\n' "${checksum%% *}" > "$stage/digest" &&
+        printf '%s\n' "$source_digest" > "$stage/applied" &&
+        printf '%s\n' "$whitelist_digest" > "$stage/whitelist" || exit 2
+    capture_grouped_refresh_policy > "$stage/current" &&
+        cmp -s "$stage/current" "$GROUPED_REFRESH_POLICY_FILE" || exit 2
+    if ! profile_run grouped_nft_atomic nft -f "$stage/transaction"; then
+        warn "Atomic Fake-IP policy refresh failed; previous policy remains active"
+        exit 1
+    fi
+    rm -f "$GROUPED_REFRESH_POLICY_FILE"
+    if ! mv -f "$stage/next" "$batch" ||
+       ! mv -f "$stage/checksum" "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE" ||
+       ! mv -f "$stage/digest" "$GROUPED_FAKEIP_BATCH_DIGEST_FILE" ||
+       ! mv -f "$stage/whitelist" "$FAKEIP_WHITELIST_DIGEST_FILE" ||
+       ! mv -f "$stage/applied" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"; then
+        rm -f "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" "$FAKEIP_WHITELIST_DIGEST_FILE"
+        warn "Fake-IP policy committed but confirmation files could not be saved"
+        exit 1
+    fi
+    if [ -s "${GROUPED_FAKEIP_DIGEST_FILE}.complete" ]; then
+        cp "${GROUPED_FAKEIP_DIGEST_FILE}.complete" "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied" ||
+            rm -f "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied"
+    else
+        rm -f "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied"
+    fi
+    remember_grouped_refresh_policy
+    msg "Atomically refreshed whitelist and grouped firewall rules"
+)
+
 run_update_cycle() {
-    local trigger="$1" readiness="$2" old_grouped_digest new_grouped_digest update_rc
-    # Only the rebuild nested in this locked update may reuse its fresh inputs
-    # when the rendered batch has been invalidated.
+    local trigger="$1" readiness="$2" old_grouped_digest new_grouped_digest applied_grouped_digest update_rc
+    # Verify that the firewall rebuild uses the inputs prepared by this update.
     local grouped_rebuild_source_digest="" grouped_rebuild_artifact_digest=""
+    local firewall_config_snapshot=""
+    local grouped_refresh_defer_whitelist="${ASCLASH_GROUPED_ATOMIC_REFRESH:-false}"
+    local grouped_refresh_whitelist_digest="" atomic_rc=2
     acquire_update_lock || return 0
     ASCLASH_OPERATION_LOCK_HELD="true"
     ASCLASH_UPDATE_DEFERRED="false"
@@ -4980,6 +5122,9 @@ run_update_cycle() {
     set_list_progress "building"
     old_grouped_digest=""
     [ -f "$GROUPED_FAKEIP_DIGEST_FILE" ] && old_grouped_digest=$(cat "$GROUPED_FAKEIP_DIGEST_FILE" 2>/dev/null)
+    if [ -d /tmp/clash ]; then
+        prepare_firewall_config_snapshot
+    fi
     update_rules
     update_rc=$?
     if [ "$update_rc" -ne 0 ]; then
@@ -4990,13 +5135,35 @@ run_update_cycle() {
     if [ "$update_rc" -eq 0 ] && [ "$ASCLASH_UPDATE_DEFERRED" != "true" ] && [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = "true" ]; then
         new_grouped_digest=""
         [ -f "$GROUPED_FAKEIP_DIGEST_FILE" ] && new_grouped_digest=$(cat "$GROUPED_FAKEIP_DIGEST_FILE" 2>/dev/null)
-        if [ -n "$new_grouped_digest" ] && [ "$new_grouped_digest" != "$old_grouped_digest" ]; then
+        applied_grouped_digest=$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" 2>/dev/null) || applied_grouped_digest=""
+        if [ -n "$grouped_refresh_whitelist_digest" ] ||
+           { [ -n "$new_grouped_digest" ] &&
+           { [ "$new_grouped_digest" != "$old_grouped_digest" ] ||
+             { [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != "true" ] &&
+               { [ -n "$applied_grouped_digest" ] || [ -s /tmp/clash/fakeip_port_groups ]; } &&
+               [ "$new_grouped_digest" != "$applied_grouped_digest" ]; }; }; }; then
             if hash nft 2>/dev/null; then
-                msg "Grouped fakeip sources changed, rebuilding nftables rules"
                 grouped_rebuild_source_digest="$new_grouped_digest"
                 grouped_rebuild_artifact_digest=$(grouped_source_artifact_digest) || grouped_rebuild_artifact_digest=""
-                rm -f /tmp/clash/fakeip_port_groups.nft
-                start || update_rc=$?
+                prepare_firewall_config_snapshot
+                if [ -n "$grouped_refresh_whitelist_digest" ]; then
+                    atomic_rc=0
+                    try_grouped_refresh_transaction "$grouped_refresh_whitelist_digest" "$new_grouped_digest" || atomic_rc=$?
+                fi
+                case "$atomic_rc" in
+                    0)
+                        case "$ASCLASH_FAKEIP_STATE" in
+                            fallback|partial) ;;
+                            manual) ASCLASH_FAKEIP_STATE="applied-manual" ;;
+                            *) ASCLASH_FAKEIP_STATE="applied" ;;
+                        esac
+                        ;;
+                    2)
+                        msg "Grouped fakeip sources changed, rebuilding nftables rules"
+                        apply_firewall_policy_with_capture update || update_rc=$?
+                        ;;
+                    *) update_rc=1; ASCLASH_FAKEIP_STATE="error"; ASCLASH_GROUPED_STATE="error" ;;
+                esac
             else
                 msg "Grouped fakeip sources changed; nftables is unavailable, skipping grouped-rule rebuild"
                 ASCLASH_GROUPED_STATE="error"
@@ -5026,12 +5193,32 @@ run_update_cycle() {
     fi
     write_list_diagnostics || warn "Could not save the last rule-list diagnostics report"
     ASCLASH_LIST_CYCLE_ACTIVE="false"
+    [ -z "$firewall_config_snapshot" ] || rm -rf "$firewall_config_snapshot"
     ASCLASH_OPERATION_LOCK_HELD="false"
     release_update_lock
     return "$update_rc"
 }
 
 case "$1" in
+    device-bypass-selected)
+        sources=$(extract_device_bypass_sources) || exit 1
+        [ -n "$sources" ]
+        exit $?
+        ;;
+    device-bypass-failed)
+        with_operation_lock disable_device_bypass_unlocked
+        exit $?
+        ;;
+    device-bypass-interface)
+        load_all_settings_once
+        device_bypass_lan
+        exit $?
+        ;;
+    device-bypass-ready)
+        load_all_settings_once
+        prepare_device_bypass
+        exit $?
+        ;;
     start)
         start
         ;;

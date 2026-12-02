@@ -1,0 +1,84 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"${GO_BIN:-go}" build -o "$work/helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+
+cat > "$work/initial" <<'EOF'
+add table inet clash
+add chain inet clash CLASH_MARK
+add chain inet clash CLASH_GROUPED
+add set inet clash fakeip_whitelist { type ipv4_addr; flags interval; auto-merge; }
+add rule inet clash CLASH_MARK ip daddr 127.0.0.0/8 return
+add rule inet clash CLASH_MARK jump CLASH_GROUPED
+add rule inet clash CLASH_MARK meta l4proto tcp counter meta mark set 0x0001
+EOF
+cat > "$work/old" <<'EOF'
+add set inet clash fp_000000000000 { type ipv4_addr; flags interval; auto-merge; }
+add element inet clash fp_000000000000 { 203.0.113.0/25 }
+add set inet clash fp_0123456789ab { type ipv4_addr; flags interval; auto-merge; }
+add element inet clash fp_0123456789ab { 192.0.2.0/25 }
+add set inet clash fp_abcdef012345 { type ipv4_addr; flags interval; auto-merge; }
+add element inet clash fp_abcdef012345 { 198.51.100.0/24 }
+add rule inet clash CLASH_MARK ip daddr @fp_0123456789ab tcp dport 443 counter meta mark set 0x0001
+add rule inet clash CLASH_MARK ip daddr @fp_abcdef012345 udp dport 53 counter reject
+add rule inet clash CLASH_MARK ip daddr @fp_000000000000 tcp dport 8443 counter reject
+EOF
+sed -e 's@192.0.2.0/25@192.0.2.128/25@g' -e '/fp_abcdef012345/d' "$work/old" > "$work/new"
+: > "$work/empty"
+printf '%s\n' 192.0.2.128/25 > "$work/old-whitelist"
+printf '%s\n' 192.0.2.0/25 > "$work/new-whitelist"
+"$work/helper" grouped-refresh-batch "$work/empty" "$work/old" "$work/old-whitelist" > "$work/seed"
+"$work/helper" grouped-refresh-batch "$work/old" "$work/new" "$work/new-whitelist" > "$work/refresh"
+if grep -Eq '^(add|delete) (set|element) inet clash fp_000000000000\b' "$work/refresh"; then
+    echo 'unchanged set was rewritten' >&2
+    exit 1
+fi
+"$work/helper" grouped-refresh-batch "$work/new" "$work/empty" "$work/empty" > "$work/clear"
+printf '%s\n' "not-a-CIDR" > "$work/invalid-whitelist"
+if "$work/helper" grouped-refresh-batch "$work/old" "$work/new" "$work/invalid-whitelist" > "$work/invalid" 2>/dev/null; then
+    echo 'invalid whitelist unexpectedly accepted' >&2
+    exit 1
+fi
+cp "$work/refresh" "$work/rejected"
+printf '%s\n' 'delete chain inet clash no_such_chain' >> "$work/rejected"
+rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
+sed -n '/^run_grouped_nft_batch() (/,/^)/p' "$rules" |
+    sed "s@/tmp/clash/.grouped-chain@$work/.grouped-chain@g" > "$work/submit"
+
+# Run nft exclusively in a fresh user and network namespace.
+unshare -Urn sh -eu -c '
+    w=$1
+    nft=$2
+    "$nft" -f "$w/initial"
+    "$nft" -f "$w/seed"
+    "$nft" -a list table inet clash > "$w/before"
+    if "$nft" -f "$w/rejected" 2>"$w/error"; then
+        echo "invalid transaction unexpectedly succeeded" >&2
+        exit 1
+    fi
+    "$nft" -a list table inet clash > "$w/after-rejection"
+    cmp "$w/before" "$w/after-rejection"
+    "$nft" -f "$w/refresh"
+    "$nft" list chain inet clash CLASH_MARK > "$w/parent"
+    "$nft" list table inet clash > "$w/incremental"
+    "$nft" list set inet clash fakeip_whitelist | grep -Fq "192.0.2.0/25"
+    grep -Fq "192.0.2.128/25" "$w/incremental"
+    if grep -Fq "fp_abcdef012345" "$w/incremental"; then exit 1; fi
+    "$nft" -f "$w/clear"
+    "$nft" list table inet clash > "$w/cleared"
+    if grep -Fq "fp_0123456789ab" "$w/cleared" || grep -Fq "192.0.2.0/25" "$w/cleared"; then exit 1; fi
+    "$nft" list chain inet clash CLASH_MARK > "$w/parent-after"
+    cmp "$w/parent" "$w/parent-after"
+    "$nft" delete table inet clash
+    "$nft" -f "$w/initial"
+    "$nft" "add element inet clash fakeip_whitelist { 192.0.2.0/25 }"
+    . "$w/submit"
+    nft() { command "$nft" "$@"; }
+    grouped_use_regular_chain=true run_grouped_nft_batch check "$w/new"
+    grouped_use_regular_chain=true run_grouped_nft_batch apply "$w/new"
+    "$nft" list table inet clash > "$w/full"
+    cmp "$w/full" "$w/incremental"
+' sh "$work" "${NFT_BIN:-nft}"
+echo 'Grouped nft replacement, removal, rollback and rebuild parity passed.'
