@@ -1672,3 +1672,14 @@ msgstr "DNS-запросов подписок: %d · Ошибок: %d"
 msgid "Subscription provider read failures: %d"
 msgstr "Ошибок чтения подписок: %d"
 
+msgid "Device bypass"
+msgstr "Обход прокси для устройств"
+
+msgid "Suspended: separate DNS unavailable"
+msgstr "Приостановлено: отдельный DNS недоступен"
+
+msgid "Selected devices on the detected LAN bypass Mihomo and use a separate DNS listener. If the listener is unavailable, the regular network policy applies."
+msgstr "Выбранные устройства в обнаруженной локальной сети обходят Mihomo и используют отдельный DNS-слушатель. Если он недоступен, применяется обычная сетевая политика."
+
+msgid "Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked."
+msgstr "Перенаправляет DNS-запросы клиентов с интерфейсов, обрабатываемых ASClash, на резолвер роутера (dnsmasq должен слушать порт 53). Запросы самого роутера, входящий трафик WAN и исключённые интерфейсы не перехватываются. Выбранные устройства с DHCP-арендой в режиме обхода используют отдельный DNS-слушатель. Новые соединения на порт 53 обрабатываются раньше последующих правил перенаправления firewall. DoT и DoH не блокируются."

@@ -1656,3 +1656,14 @@ msgstr "订阅 DNS 查询：%d · 失败：%d"
 msgid "Subscription provider read failures: %d"
 msgstr "订阅读取错误：%d"
 
+msgid "Device bypass"
+msgstr "设备直连"
+
+msgid "Suspended: separate DNS unavailable"
+msgstr "已暂停：独立 DNS 不可用"
+
+msgid "Selected devices on the detected LAN bypass Mihomo and use a separate DNS listener. If the listener is unavailable, the regular network policy applies."
+msgstr "检测到的局域网中，选定的设备绕过 Mihomo，并使用独立的 DNS 监听器。如果该监听器不可用，则应用常规网络策略。"
+
+msgid "Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked."
+msgstr "将 ASClash 处理的接口上的客户端 DNS 请求重定向到路由器的解析器（dnsmasq 必须监听 53 端口）。不会拦截路由器自身的请求、WAN 入站流量或已排除接口的流量。处于直连模式的选定 DHCP 设备使用独立的 DNS 监听器。新的 53 端口连接优先于后续防火墙重定向规则。DoT 和 DoH 不会被阻止。"
