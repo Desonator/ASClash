@@ -19,7 +19,7 @@ GROUPED_FAKEIP_MISSING_SOURCES_FILE="$work/missing"
 FAKEIP_WHITELIST_DIGEST_FILE="$work/whitelist-digest"
 FAKEIP_WHITELIST_IPS_FILE="$work/whitelist"
 PROXY_MODE=mixed MARK_TPROXY=0x0001 MARK_TUN_UDP=0x0003
-printf '%s\n' stable > "$GROUPED_REFRESH_POLICY_FILE"
+printf 'before  ./routes\n' > "$GROUPED_REFRESH_POLICY_FILE"
 printf '%s\n' old > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
 printf '%s\n' old-plain > "$FAKEIP_WHITELIST_DIGEST_FILE"
 printf '%s\n' 192.0.2.0/25 > "$FAKEIP_WHITELIST_IPS_FILE"
@@ -33,10 +33,10 @@ md5sum "$work/fakeip_port_groups.nft" | cut -d' ' -f1 > "$GROUPED_FAKEIP_BATCH_C
 cp "$work/fakeip_port_groups.nft" "$work/previous"
 profile_run() { shift; "$@"; }
 render_grouped_port_nft_batch() { sed 's@192.0.2.0/25@192.0.2.128/25@' "$work/previous" > "$1"; }
-capture_grouped_refresh_policy() { printf '%s\n' "${TEST_POLICY:-stable}"; }
+capture_grouped_refresh_policy() { printf '%s  ./routes\n' "${TEST_POLICY:-before}"; }
 remember_grouped_refresh_policy() { capture_grouped_refresh_policy > "$GROUPED_REFRESH_POLICY_FILE"; }
 warn() { :; }
-msg() { :; }
+msg() { printf '%s\n' "$*" >> "$work/messages"; }
 nft() {
     [ "$1" = -f ] || return 1
     cp "$2" "$work/submitted"
@@ -47,6 +47,7 @@ rc=0
 TEST_POLICY=changed try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 2 ]
 [ ! -e "$work/submitted" ]
+grep -Fxq 'Grouped atomic refresh skipped: policy-changed (routes)' "$work/messages"
 rc=0
 TEST_REJECT=1 try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 1 ]

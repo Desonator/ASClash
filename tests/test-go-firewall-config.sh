@@ -11,9 +11,10 @@ rules="$package/rootfs/opt/clash/bin/clash-rules"
 for name in is_valid_ip is_valid_ipv4_cidr extract_fake_ip_config extract_rule_providers \
     extract_proxy_ip_cidr_rules extract_grouped_port_rules extract_proxy_rule_set_names \
     extract_fake_ip_filter_rule_sets extract_fake_ip_filter_rule_sets_comma_fake_ip \
-    get_fakeip_whitelist_provider_names prepare_firewall_config_snapshot; do
+    get_fakeip_whitelist_provider_names prepare_firewall_config_snapshot start_unlocked; do
     sed -n "/^$name() {/,/^}/p" "$rules"
-done | sed "s@/tmp/clash/.firewall-config@$work/.firewall-config@g" > "$work/functions"
+done | sed -e "s@/tmp/clash/.firewall-config@$work/.firewall-config@g" \
+    -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/functions"
 . "$work/functions"
 warn() { printf '%s\n' "$*" >&2; }
 
@@ -70,7 +71,7 @@ for CONFIG_FILE in "$package/rootfs/opt/clash/config.yaml" "$work/config.yaml" "
     FAKE_IP_FILTER_MODE=${fakeip#*|} get_fakeip_whitelist_provider_names > "$work/auto"
     extract_rule_providers > "$work/providers"
     extract_proxy_ip_cidr_rules > "$work/plain"
-    extract_grouped_port_rules "" > "$work/grouped"
+    extract_grouped_port_rules "$work/grouped-diagnostics" > "$work/grouped"
     "$work/helper" read-firewall-config < "$CONFIG_FILE" > "$work/go.json"
     python3 - "$work" <<'PY'
 import json
@@ -90,6 +91,9 @@ assert providers == (work / "providers").read_text().splitlines()
 for key, name in (("plain_cidrs", "plain"), ("grouped_rules", "grouped"), ("auto_providers", "auto")):
     expected = (work / name).read_text().splitlines()
     assert config[key] == expected, key
+assert sorted(config["grouped_diagnostics"]) == sorted(
+    (work / "grouped-diagnostics").read_text().splitlines()
+), "grouped_diagnostics"
 PY
 done
 CONFIG_FILE="$work/config.yaml"
@@ -136,6 +140,22 @@ firewall_config_snapshot=
 prepare_firewall_config_snapshot "$work/helper"
 [ -n "$firewall_config_snapshot" ]
 first=$firewall_config_snapshot
+extract_grouped_port_rules "$work/snapshot-diagnostics" > "$work/snapshot-grouped"
+(firewall_config_snapshot=; extract_grouped_port_rules "$work/shell-diagnostics") > "$work/shell-grouped"
+cmp "$work/shell-grouped" "$work/snapshot-grouped"
+sort "$work/snapshot-diagnostics" > "$work/actual"
+sort "$work/shell-diagnostics" > "$work/expected"
+cmp "$work/expected" "$work/actual"
+if extract_grouped_port_rules "$work/missing/diagnostics" > "$work/bad-output" 2>/dev/null; then
+    echo 'Grouped diagnostics write error was ignored' >&2
+    exit 1
+fi
+[ ! -s "$work/bad-output" ]
+mkdir "$work/capture"
+printf '%s\n' snapshot-only > "$firewall_config_snapshot/grouped-rules"
+grouped_source_capture_dir="$work/capture" extract_grouped_port_rules "" > "$work/captured-grouped"
+cmp "$work/shell-grouped" "$work/captured-grouped"
+grep -q '^AND,' "$work/capture/parser-rules"
 extract_fake_ip_config > "$work/actual"
 printf '%s\n' '198.18.0.1/16|rule' > "$work/expected"
 cmp "$work/expected" "$work/actual"
@@ -157,3 +177,21 @@ printf '%s\n' 'dns: {enable: true}' > "$CONFIG_FILE"
 prepare_firewall_config_snapshot "$work/helper"
 [ -z "$firewall_config_snapshot" ]
 echo 'Go firewall config snapshot reuse, invalidation and fallback passed.'
+
+apply_firewall_policy_with_capture() {
+    [ "$1" = startup ] || return 1
+    printf '%s\n' "$firewall_config_snapshot" > "$work/start-snapshot"
+    [ -z "$firewall_config_snapshot" ] || [ -s "$firewall_config_snapshot/source" ] || return 1
+    return "$apply_status"
+}
+apply_status=0
+start_unlocked
+[ ! -s "$work/start-snapshot" ] || [ -z "$(cat "$work/start-snapshot")" ]
+cp "$work/config.yaml" "$CONFIG_FILE"
+apply_status=7
+status=0
+start_unlocked || status=$?
+[ "$status" -eq 7 ]
+start_snapshot=$(cat "$work/start-snapshot")
+[ -n "$start_snapshot" ] && [ ! -e "$start_snapshot" ]
+echo 'Startup snapshot fallback, exit status and cleanup passed.'

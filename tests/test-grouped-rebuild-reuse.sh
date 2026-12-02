@@ -34,7 +34,8 @@ grep -Fq '192.0.2.0/26' "$work/replaced/nft-apply-called"
 echo 'Grouped rebuild reuse tests passed.'
 
 # A failed application must be retried even when the generation digest is unchanged.
-sed -n '/^run_update_cycle() {/,/^}/p' "$rules" > "$work/update"
+sed -n -e '/^grouped_atomic_refresh_enabled() {/,/^}/p' -e '/^run_update_cycle() {/,/^}/p' "$rules" |
+    sed "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/update"
 . "$work/update"
 GROUPED_FAKEIP_DIGEST_FILE="$work/generated"
 GROUPED_FAKEIP_APPLIED_DIGEST_FILE="$work/applied"
@@ -64,8 +65,15 @@ run_update_cycle update ready
 echo 'Grouped update retries an unapplied digest once.'
 
 FAKEIP_WHITELIST_DIGEST_FILE="$work/plain-digest"
-ASCLASH_GROUPED_ATOMIC_REFRESH=true
-update_rules() { grouped_refresh_whitelist_digest=plain; }
+unset ASCLASH_GROUPED_ATOMIC_REFRESH
+if grouped_atomic_refresh_enabled; then exit 1; fi
+printf '%s\n' '#!/bin/sh' 'exit 0' > "$work/helper"
+chmod +x "$work/helper"
+grouped_atomic_refresh_enabled
+if ASCLASH_GROUPED_ATOMIC_REFRESH=false grouped_atomic_refresh_enabled; then exit 1; fi
+update_rules() {
+    if [ "$grouped_refresh_defer_whitelist" = true ]; then grouped_refresh_whitelist_digest=plain; fi
+}
 try_grouped_refresh_transaction() {
     [ "$1" = plain ] && [ "$2" = new ] || return 1
     printf '%s\n' attempted >> "$work/atomic"
@@ -83,5 +91,7 @@ run_update_cycle update ready
 TEST_ATOMIC_STATUS=0
 run_update_cycle update ready
 [ "$(wc -l < "$work/retries")" -eq 2 ]
+[ "$(wc -l < "$work/atomic")" -eq 3 ]
+ASCLASH_GROUPED_ATOMIC_REFRESH=false run_update_cycle update ready
 [ "$(wc -l < "$work/atomic")" -eq 3 ]
 echo 'Update falls back only when atomic refresh is ineligible.'

@@ -491,16 +491,18 @@ type configProvider struct {
 }
 
 type firewallConfig struct {
-	FakeIPRange    string           `json:"fake_ip_range"`
-	FilterMode     string           `json:"fake_ip_filter_mode"`
-	Providers      []configProvider `json:"providers"`
-	Rules          []string         `json:"rules"`
-	PlainCIDRs     []string         `json:"plain_cidrs"`
-	GroupedRules   []string         `json:"grouped_rules"`
-	AutoProviders  []string         `json:"auto_providers"`
-	ProxyProviders []string         `json:"proxy_providers"`
-	firewallRules  []string
-	fakeIPFilter   []string
+	FakeIPRange        string           `json:"fake_ip_range"`
+	FilterMode         string           `json:"fake_ip_filter_mode"`
+	Providers          []configProvider `json:"providers"`
+	Rules              []string         `json:"rules"`
+	PlainCIDRs         []string         `json:"plain_cidrs"`
+	GroupedRules       []string         `json:"grouped_rules"`
+	GroupedDiagnostics []string         `json:"grouped_diagnostics"`
+	AutoProviders      []string         `json:"auto_providers"`
+	ProxyProviders     []string         `json:"proxy_providers"`
+	firewallRules      []string
+	groupedInputs      []string
+	fakeIPFilter       []string
 }
 
 var (
@@ -514,6 +516,8 @@ var (
 
 func (c *firewallConfig) deriveRules() {
 	c.PlainCIDRs, c.GroupedRules = []string{}, []string{}
+	counts := map[string]int{}
+	samples := map[string]string{}
 	for _, rule := range c.firewallRules {
 		switch {
 		case strings.HasPrefix(rule, "IP-CIDR,"):
@@ -530,13 +534,23 @@ func (c *firewallConfig) deriveRules() {
 			if firewallCIDR.MatchString(cidr) {
 				c.PlainCIDRs = append(c.PlainCIDRs, cidr)
 			}
-		case strings.HasPrefix(rule, "AND,"):
-			if row := groupedRuleRow(rule); row != "" {
-				c.GroupedRules = append(c.GroupedRules, row)
+		}
+	}
+	for _, rule := range c.groupedInputs {
+		if row, reason := groupedRuleRow(rule); reason == "" {
+			c.GroupedRules = append(c.GroupedRules, row)
+		} else {
+			if counts[reason] == 0 {
+				samples[reason] = rule[:min(len(rule), 180)]
 			}
+			counts[reason]++
 		}
 	}
 	c.PlainCIDRs = sortedUnique(c.PlainCIDRs)
+	c.GroupedDiagnostics = []string{fmt.Sprintf("accepted|%d", len(c.GroupedRules))}
+	for _, reason := range slices.Sorted(maps.Keys(counts)) {
+		c.GroupedDiagnostics = append(c.GroupedDiagnostics, fmt.Sprintf("skipped|%s|%d|%s", reason, counts[reason], samples[reason]))
+	}
 	c.ProxyProviders = c.proxyProviderNames()
 	c.AutoProviders = c.autoProviderNames()
 }
@@ -618,39 +632,28 @@ func (c *firewallConfig) autoProviderNames() []string {
 	return sortedUnique(names)
 }
 
-func groupedRuleRow(rule string) string {
-	if strings.Contains(strings.ToUpper(rule), "SRC-IP-CIDR,") {
-		return ""
-	}
+func groupedRuleRow(rule string) (string, string) {
 	match := groupAction.FindStringSubmatch(rule)
 	if match == nil {
-		return ""
+		return "", "malformed-rule-or-missing-action"
 	}
 	action := strings.TrimSpace(match[1])
+	if action == "" {
+		return "", "missing-action"
+	}
 	check := strings.Map(func(r rune) rune {
 		if strings.ContainsRune(space+"'\"", r) {
 			return -1
 		}
 		return r
 	}, action)
-	switch strings.ToUpper(check) {
+	check = strings.ToUpper(check)
+	switch check {
 	case "DIRECT", "REJECT", "REJECT-DROP":
-		return ""
+		return "", "excluded-action-" + check
 	}
-	network := "*"
-	networks := groupNet.FindAllStringSubmatch(rule, 2)
-	if len(networks) > 1 {
-		return ""
-	}
-	if len(networks) == 1 {
-		network = strings.ToLower(networks[0][1])
-		if network != "tcp" && network != "udp" {
-			return ""
-		}
-	}
-	ports := groupPorts.FindAllStringSubmatch(rule, 2)
-	if action == "" || len(ports) != 1 {
-		return ""
+	if strings.Contains(strings.ToUpper(rule), "SRC-IP-CIDR,") {
+		return "", "unsupported-source-cidr"
 	}
 	var operands []string
 	for _, operand := range groupSet.FindAllStringSubmatch(rule, -1) {
@@ -662,9 +665,24 @@ func groupedRuleRow(rule string) string {
 		operands = append(operands, "IP-CIDR:"+operand[1])
 	}
 	if len(operands) == 0 {
-		return ""
+		return "", "no-supported-ip-cidr-operand"
 	}
-	return strings.Join(operands, ";") + "|" + network + "|" + ports[0][1] + "|" + action
+	network := "*"
+	networks := groupNet.FindAllStringSubmatch(rule, 2)
+	if len(networks) > 1 {
+		return "", "unsupported-or-multiple-network"
+	}
+	if len(networks) == 1 {
+		network = strings.ToLower(networks[0][1])
+		if network != "tcp" && network != "udp" {
+			return "", "unsupported-or-multiple-network"
+		}
+	}
+	ports := groupPorts.FindAllStringSubmatch(rule, 2)
+	if len(ports) != 1 {
+		return "", "missing-or-multiple-dst-port"
+	}
+	return strings.Join(operands, ";") + "|" + network + "|" + ports[0][1] + "|" + action, ""
 }
 
 // readFirewallConfig projects the block-style sections consumed by the
@@ -675,8 +693,24 @@ func readFirewallConfig(input io.Reader) (firewallConfig, error) {
 	scanner.Buffer(make([]byte, 4096), 1024*1024)
 	var section, enable, enhanced, ipRange, filter string
 	var fieldIndent, childrenIndent, filterIndent int
+	var inGroupedRules bool
 	for scanner.Scan() {
-		raw := stripConfigComment(scanner.Text())
+		source := scanner.Text()
+		// Match the section boundaries of the original grouped extractor.
+		switch {
+		case strings.TrimRight(source, space) == "rules:":
+			inGroupedRules = true
+		case source != "" && !strings.ContainsRune(space, rune(source[0])) && strings.IndexByte(source[1:], ':') >= 0:
+			inGroupedRules = false
+		case inGroupedRules:
+			item, _, _ := strings.Cut(source, "#")
+			item, found := strings.CutPrefix(strings.Trim(item, space), "-")
+			item = strings.TrimLeft(item, space)
+			if found && strings.HasPrefix(item, "AND,") {
+				result.groupedInputs = append(result.groupedInputs, item)
+			}
+		}
+		raw := stripConfigComment(source)
 		line := strings.Trim(raw, space)
 		if line == "" {
 			continue
@@ -852,7 +886,7 @@ func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 	for name, rows := range map[string][]string{
 		"fake-ip": fakeIP, "providers": providers, "proxy-providers": config.ProxyProviders,
 		"auto-providers": config.AutoProviders, "plain-cidrs": config.PlainCIDRs,
-		"grouped-rules": config.GroupedRules,
+		"grouped-rules": config.GroupedRules, "grouped-diagnostics": config.GroupedDiagnostics,
 	} {
 		var data string
 		if len(rows) != 0 {

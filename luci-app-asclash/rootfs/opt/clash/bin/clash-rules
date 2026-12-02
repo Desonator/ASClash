@@ -1239,6 +1239,22 @@ extract_proxy_ip_cidr_rules() {
 extract_grouped_port_rules() {
     [ -f "$CONFIG_FILE" ] || return 1
     local diagnostics="${1-$GROUPED_FAKEIP_DIAGNOSTICS_FILE}"
+    if [ -n "${firewall_config_snapshot:-}" ] &&
+       [ -z "${grouped_source_capture_dir:-}" ] &&
+       [ -r "$firewall_config_snapshot/grouped-rules" ] &&
+       [ -r "$firewall_config_snapshot/grouped-diagnostics" ] &&
+       cmp -s "$CONFIG_FILE" "$firewall_config_snapshot/source"; then
+        if [ -n "$diagnostics" ]; then
+            local staged_diagnostics="${diagnostics}.tmp.$$"
+            if ! cp "$firewall_config_snapshot/grouped-diagnostics" "$staged_diagnostics" ||
+               ! mv -f "$staged_diagnostics" "$diagnostics"; then
+                rm -f "$staged_diagnostics"
+                return 1
+            fi
+        fi
+        cat "$firewall_config_snapshot/grouped-rules"
+        return $?
+    fi
     if [ -n "$diagnostics" ]; then
         mkdir -p /tmp/clash
         : > "$diagnostics"
@@ -1500,7 +1516,8 @@ generate_grouped_port_sources_impl() {
         : > "$grouped_source_capture_dir/parser-rules" ||
             touch "$grouped_source_capture_dir/failed"
     fi
-    if ! rules="$(extract_grouped_port_rules)" && [ -n "${grouped_source_capture_dir:-}" ]; then
+    if ! rules="$(extract_grouped_port_rules)"; then
+        [ -n "${grouped_source_capture_dir:-}" ] || return 1
         touch "$grouped_source_capture_dir/failed"
         rules="$(grouped_source_capture_dir= extract_grouped_port_rules)" || return 1
     fi
@@ -4679,7 +4696,13 @@ restore_bridge_nf_call() {
 # =============================================================================
 
 start_unlocked() {
-    apply_firewall_policy_with_capture startup
+    local firewall_config_snapshot="" rc=0
+    if [ -f "$CONFIG_FILE" ]; then
+        prepare_firewall_config_snapshot
+    fi
+    apply_firewall_policy_with_capture startup || rc=$?
+    [ -z "$firewall_config_snapshot" ] || rm -rf "$firewall_config_snapshot"
+    return "$rc"
 }
 
 apply_firewall_policy_with_capture() {
@@ -4868,7 +4891,9 @@ UCI_EOF
     if [ "$ASCLASH_LIST_CYCLE_ACTIVE" != "true" ]; then
         write_list_diagnostics || warn "Could not save startup timing diagnostics"
     fi
-    if [ "${ASCLASH_GROUPED_ATOMIC_REFRESH:-false}" = true ]; then
+    if grouped_atomic_refresh_enabled &&
+       [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = true ] &&
+       [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != true ]; then
         if is_ipcidr_whitelist_mode; then
             local applied_whitelist
             if applied_whitelist=$(fakeip_whitelist_digest) && [ -n "$applied_whitelist" ]; then
@@ -5039,6 +5064,11 @@ capture_grouped_refresh_policy() (
     )
 )
 
+grouped_atomic_refresh_enabled() {
+    [ "${ASCLASH_GROUPED_ATOMIC_REFRESH:-true}" = true ] &&
+        [ -x /opt/clash/lib/grouped-go/cidr-intersect ]
+}
+
 remember_grouped_refresh_policy() {
     local stage
     stage=$(mktemp /tmp/clash/.grouped-policy-record.XXXXXX) || return 0
@@ -5054,34 +5084,54 @@ try_grouped_refresh_transaction() (
     local whitelist_digest="$1" source_digest="$2"
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local batch=/tmp/clash/fakeip_port_groups.nft stage checksum udp_mark="$MARK_TPROXY"
-    [ -x "$helper" ] && [ -s "$GROUPED_REFRESH_POLICY_FILE" ] &&
-        [ -n "$source_digest" ] && [ -s /tmp/clash/fakeip_port_groups ] &&
-        [ ! -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ] &&
-        [ "${ASCLASH_CAPTURE_GROUPED_SOURCES:-false}" != true ] &&
-        [ "${ASCLASH_GROUPED_UCODE_RENDERER:-false}" != true ] &&
-        [ -s "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ] && [ -s "$batch" ] || exit 2
-    stage=$(mktemp -d /tmp/clash/.grouped-refresh.XXXXXX) || exit 2
+    fallback() {
+        msg "Grouped atomic refresh skipped: $*"
+        exit 2
+    }
+    [ -x "$helper" ] || fallback helper-unavailable
+    [ -s "$GROUPED_REFRESH_POLICY_FILE" ] || fallback baseline-missing
+    [ -n "$source_digest" ] && [ -s /tmp/clash/fakeip_port_groups ] || fallback grouped-lists-empty
+    [ ! -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ] || fallback provider-unavailable
+    [ "${ASCLASH_CAPTURE_GROUPED_SOURCES:-false}" != true ] || fallback source-capture-enabled
+    [ "${ASCLASH_GROUPED_UCODE_RENDERER:-false}" != true ] || fallback ucode-renderer-enabled
+    [ -s "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ] && [ -s "$batch" ] || fallback applied-batch-missing
+    stage=$(mktemp -d /tmp/clash/.grouped-refresh.XXXXXX) || fallback staging-failed
     trap 'rm -rf "$stage"' 0
     trap 'exit 1' HUP INT TERM
-    checksum=$(md5sum "$batch") || exit 2
-    [ "${checksum%% *}" = "$(cat "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE" 2>/dev/null)" ] || exit 2
+    checksum=$(md5sum "$batch") || fallback applied-batch-unreadable
+    [ "${checksum%% *}" = "$(cat "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE" 2>/dev/null)" ] || fallback applied-batch-checksum-mismatch
     [ "$PROXY_MODE" != mixed ] || udp_mark="$MARK_TUN_UDP"
     profile_run grouped_nft_render render_grouped_port_nft_batch "$stage/next" "$udp_mark" &&
-        [ -s "$stage/next" ] || exit 2
+        [ -s "$stage/next" ] || fallback render-failed
     set -- grouped-refresh-batch "$batch" "$stage/next"
     if [ "$whitelist_digest" != "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE" 2>/dev/null)" ]; then
         set -- "$@" "$FAKEIP_WHITELIST_IPS_FILE"
     fi
-    "$helper" "$@" > "$stage/transaction" || exit 2
-    checksum=$(md5sum "$stage/next") || exit 2
+    "$helper" "$@" > "$stage/transaction" || fallback transaction-build-failed
+    checksum=$(md5sum "$stage/next") || fallback staging-failed
     printf '%s\n' "${checksum%% *}" > "$stage/checksum" &&
-        printf '%s|%s|%s|%s' "$source_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" > "$stage/key" || exit 2
-    checksum=$(md5sum "$stage/key") || exit 2
+        printf '%s|%s|%s|%s' "$source_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" > "$stage/key" || fallback staging-failed
+    checksum=$(md5sum "$stage/key") || fallback staging-failed
     printf '%s\n' "${checksum%% *}" > "$stage/digest" &&
         printf '%s\n' "$source_digest" > "$stage/applied" &&
-        printf '%s\n' "$whitelist_digest" > "$stage/whitelist" || exit 2
-    capture_grouped_refresh_policy > "$stage/current" &&
-        cmp -s "$stage/current" "$GROUPED_REFRESH_POLICY_FILE" || exit 2
+        printf '%s\n' "$whitelist_digest" > "$stage/whitelist" || fallback staging-failed
+    capture_grouped_refresh_policy > "$stage/current" || fallback live-policy-unavailable
+    if ! cmp -s "$stage/current" "$GROUPED_REFRESH_POLICY_FILE"; then
+        local components
+        components=$(awk '
+            $2 !~ /^\.\/(addresses|clash|config|dhcp|firewall|fw4|links|network|routes|rules|settings|subscription|subscription-missing)$/ { next }
+            NR==FNR { saved[$2]=$1; next }
+            saved[$2]!=$1 { changed[$2]=1 }
+            { delete saved[$2] }
+            END {
+                for (name in saved) changed[name]=1
+                count=split("addresses clash config dhcp firewall fw4 links network routes rules settings subscription subscription-missing", names, " ")
+                for (i=1; i<=count; i++)
+                    if ("./" names[i] in changed) { printf "%s%s", separator, names[i]; separator="," }
+            }
+        ' "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
+        fallback "policy-changed (${components:-unknown})"
+    fi
     if ! profile_run grouped_nft_atomic nft -f "$stage/transaction"; then
         warn "Atomic Fake-IP policy refresh failed; previous policy remains active"
         exit 1
@@ -5111,10 +5161,13 @@ run_update_cycle() {
     # Verify that the firewall rebuild uses the inputs prepared by this update.
     local grouped_rebuild_source_digest="" grouped_rebuild_artifact_digest=""
     local firewall_config_snapshot=""
-    local grouped_refresh_defer_whitelist="${ASCLASH_GROUPED_ATOMIC_REFRESH:-false}"
+    local grouped_refresh_defer_whitelist=false
     local grouped_refresh_whitelist_digest="" atomic_rc=2
     acquire_update_lock || return 0
     ASCLASH_OPERATION_LOCK_HELD="true"
+    if grouped_atomic_refresh_enabled; then
+        grouped_refresh_defer_whitelist=true
+    fi
     ASCLASH_UPDATE_DEFERRED="false"
     ASCLASH_PROGRESS_ID="${trigger}-$$"
     ASCLASH_LIST_CYCLE_ACTIVE="true"
