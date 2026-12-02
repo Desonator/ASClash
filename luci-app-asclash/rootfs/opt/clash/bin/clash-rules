@@ -1464,10 +1464,14 @@ grouped_source_artifact_digest() {
 }
 
 grouped_provider_hashes() {
-    local base="$1" rows="$2" name behavior type path full
+    local base="$1" rows="$2" scope="${3:-}" name behavior type path full
     set --
     while IFS='|' read -r name behavior type path; do
         [ -n "$name" ] || continue
+        case "$scope:$behavior" in
+            :*|plain:classical|plain:ipcidr) ;;
+            *) continue ;;
+        esac
         case "$path" in
             ./*) full="$base/${path#./}" ;;
             /*) full="$path" ;;
@@ -4152,11 +4156,17 @@ refresh_fakeip_whitelist_file_impl() {
     : > "$_fp_issues_file"
     local scan_started
     scan_started=$(profile_now_ms)
+    local provider_rows provider_hashes hashed_provider_rows
+    provider_rows=$(select_rule_provider_rows "$_fp_providers" "$_fp_selected" selected) || return 1
+    provider_hashes=$(grouped_provider_hashes "$_fp_base_dir" "$provider_rows" plain) || provider_hashes=""
+    hashed_provider_rows=$(attach_grouped_provider_hashes "$_fp_base_dir" "$provider_rows" "$provider_hashes") || return 1
     _fp_current_digest=$(
         {
             printf 'generator=3\nmode=%s\nselected=%s\ninline-ipcidr=%s\n' \
                 "$FAKE_IP_FILTER_MODE" "$_fp_selected" "$_fp_inline"
-            select_rule_provider_rows "$_fp_providers" "$_fp_selected" selected | while IFS= read -r _provider_line; do
+            while IFS= read -r _hashed_line; do
+                _provider_line=${_hashed_line#*|}
+                [ -n "$_provider_line" ] || continue
                 _n=${_provider_line%%|*}
                 if [ "$_provider_line" = "$_n" ]; then
                     printf 'undefined-provider=%s\n' "$_n"
@@ -4181,12 +4191,17 @@ EOF
                 case "$_beh" in classical|ipcidr) ;; *) printf 'unsupported-behavior=%s\n' "$_beh"; continue ;; esac
                 if [ "$_exists" = true ]; then
                     printf 'source=%s|' "$_f"
-                    _hash=$(md5sum "$_f" 2>/dev/null) || _hash=""
+                    _hash=${_hashed_line%%|*}
+                    if [ -z "$_hash" ]; then
+                        _hash=$(md5sum "$_f" 2>/dev/null) || _hash=""
+                    fi
                     [ -z "$_hash" ] || printf '%s\n' "${_hash%% *}"
                 else
                     printf 'missing-source=%s\n' "$_f"
                 fi
-            done
+            done <<EOF
+$hashed_provider_rows
+EOF
         } | md5sum | awk '{print $1}'
     )
     FAKEIP_REFRESH_ISSUES=$(cat "$_fp_issues_file" 2>/dev/null)

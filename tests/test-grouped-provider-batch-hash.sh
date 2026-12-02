@@ -25,4 +25,10 @@ printf '%s\n' changed > "$w/other"
 attach_grouped_provider_hashes "$w" "$rows" "$(grouped_provider_hashes "$w" "$rows")" > "$w/hashed"
 check "$w/missing" 'missing|ipcidr|file|missing'
 check "$w/other" "other|ipcidr|file|$w/other"
+rows=$(printf '%s\n' "$rows" "domain|domain|file|$w/domain" undefined)
+printf '%s\n' excluded > "$w/domain"
+attach_grouped_provider_hashes "$w" "$rows" "$(grouped_provider_hashes "$w" "$rows" plain)" > "$w/hashed"
+check "$w/first file" 'first|ipcidr|file|./first file'
+grep -Fxq "|domain|domain|file|$w/domain" "$w/hashed"
+grep -Fxq '|undefined' "$w/hashed"
 echo 'Grouped batch hash mapping and file rechecks passed.'
