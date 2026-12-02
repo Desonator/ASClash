@@ -1,6 +1,6 @@
 #!/bin/sh
 # Experimental capture phase. Only run under grouped-and-short-lock.sh with a
-# disposable test lock; validation and Ucode are intentionally deferred.
+# disposable test lock; validation is intentionally deferred.
 set -u
 umask 077
 fail() { printf 'capture under lock: %s\n' "$1" >&2; exit 2; }

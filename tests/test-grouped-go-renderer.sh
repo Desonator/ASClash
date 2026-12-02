@@ -14,7 +14,7 @@ printf '%s\n' 'RULE-SET:test|tcp|80,443|VPN' 'RULE-SET:test|udp|50000-50100|VPN'
 printf '%s\n' 'test|ipcidr|file|test.txt' > "$work/manifest"
 
 invoke() {
-    ASCLASH_GROUPED_UCODE_RENDERER=false TEST_APPLY_GROUPED=1 \
+    TEST_APPLY_GROUPED=1 \
         sh "$harness" "$1" "$work/providers" "$work/rules" "$work/manifest" "$run"
 }
 

@@ -14,15 +14,16 @@ PKG_FILE_MODES:=/etc/init.d/clash:root:root:0755
 
 LUCI_TITLE:=ASClash LuCI Support
 LUCI_DEPENDS:=+luci-base +coreutils-base64 +firewall4 +kmod-nft-tproxy +kmod-tun +curl
-LUCI_PKGARCH:=all
+LUCI_PKGARCH:=$(ARCH_PACKAGES)
 
 PKG_BUILD_DEPENDS:=luci-base/host
 
 ASCLASH_GO ?= go
-ifeq ($(ASCLASH_BUILD_GO_INTERSECT),1)
-  LUCI_PKGARCH:=$(ARCH_PACKAGES)
-  ASCLASH_GOARCH:=$(if $(filter aarch64,$(ARCH)),arm64,$(if $(filter x86_64,$(ARCH)),amd64))
-endif
+ASCLASH_GOARCH_aarch64_cortex-a53:=arm64
+ASCLASH_GOARCH_x86_64:=amd64
+ASCLASH_GOARCH_arm_cortex-a7_neon-vfpv4:=arm
+ASCLASH_GOARCH_mipsel_24kc:=mipsle
+ASCLASH_GOARCH:=$(ASCLASH_GOARCH_$(ARCH_PACKAGES))
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -44,14 +45,12 @@ define Build/Prepare
 	# No preparation steps required
 endef
 
-ifeq ($(ASCLASH_BUILD_GO_INTERSECT),1)
 define Build/Compile/GoIntersect
-	test -n "$(ASCLASH_GOARCH)"
+	@test -n "$(ASCLASH_GOARCH)" || { echo "Unsupported ASClash architecture: $(ARCH_PACKAGES)" >&2; exit 1; }
 	mkdir -p $(PKG_BUILD_DIR)
-	GOOS=linux GOARCH=$(ASCLASH_GOARCH) GOARM64=v8.0 GOAMD64=v1 CGO_ENABLED=0 GOTOOLCHAIN=local \
+	GOOS=linux GOARCH=$(ASCLASH_GOARCH) GOARM64=v8.0 GOAMD64=v1 GOARM=7 GOMIPS=softfloat CGO_ENABLED=0 GOTOOLCHAIN=local \
 		"$(ASCLASH_GO)" build -trimpath -ldflags="-s -w" -o "$(PKG_BUILD_DIR)/cidr-intersect" ./experimental/cidr-prepare.go
 endef
-endif
 
 define Build/Compile
 	@if LC_ALL=C grep -IlP '\r' ./rootfs/etc/init.d/* ./rootfs/etc/hotplug.d/*/* ./rootfs/opt/clash/bin/*; then \
@@ -76,7 +75,6 @@ define Package/$(PKG_NAME)/conffiles
 /opt/clash/config.yaml
 endef
 
-ifeq ($(ASCLASH_BUILD_GO_INTERSECT),1)
 define Package/Install/GoIntersect
 	$(INSTALL_DIR) $(1)/opt/clash/lib/grouped-go
 	$(INSTALL_BIN) "$(PKG_BUILD_DIR)/cidr-intersect" $(1)/opt/clash/lib/grouped-go/
@@ -90,7 +88,6 @@ define Package/Install/GoIntersect
 		-e '/^    # BEGIN grouped artifact finalization/r ./experimental/grouped-finalize-go.sh' \
 		-e '/^    # BEGIN grouped artifact finalization/,/^    # END grouped artifact finalization/d' ./rootfs/opt/clash/bin/clash-rules > $(1)/opt/clash/bin/clash-rules
 endef
-endif
 
 define Package/$(PKG_NAME)/install
 	$(INSTALL_DIR) $(1)/etc/init.d
@@ -109,8 +106,6 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-api $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-reload $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-update $(1)/opt/clash/bin/
-	$(INSTALL_DIR) $(1)/opt/clash/lib/grouped-ucode
-	$(INSTALL_DATA) ./experimental/grouped-and-export.sh ./experimental/grouped-and.uc $(1)/opt/clash/lib/grouped-ucode/
 
 	$(INSTALL_DIR) $(1)/opt/clash
 	$(INSTALL_DATA) ./rootfs/opt/clash/config.yaml $(1)/opt/clash/

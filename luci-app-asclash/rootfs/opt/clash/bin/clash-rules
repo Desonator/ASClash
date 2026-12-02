@@ -106,10 +106,6 @@ nft() {
     return "$rc"
 }
 
-legacy_iptables() {
-    command iptables "$@"
-}
-
 # Helper: returns 0 if the current fake-ip-filter-mode is one of the modes that
 # leaves part of the traffic on real IPs (whitelist or rule). In both cases
 # /opt/clash/lst/fakeip-whitelist-ipcidr.txt is honored by the firewall to
@@ -1803,8 +1799,7 @@ EOF
                     fi
                     provider_cache_key=$(printf '%s|%s|%s' "$provider" "$behavior" "$full_path" | md5sum 2>/dev/null | awk '{print $1}')
                     provider_cache="/tmp/clash/fakeip_provider_${provider_cache_key}.cidr"
-                    if [ ! -f "$provider_cache" ] &&
-                       ! prepare_grouped_mrs_with_go "$full_path" "$behavior" "$provider_cache"; then
+                    if [ ! -f "$provider_cache" ]; then
                         provider_raw="${provider_cache}.raw.$$"
                         if prepare_grouped_text_ipcidr "$full_path" "$behavior" > "$provider_raw"; then
                             mv -f "$provider_raw" "$provider_cache" || exit 1
@@ -2075,32 +2070,6 @@ filter_grouped_nested_entries() {
     filter_valid_provider_entries < "$1"
 }
 
-prepare_grouped_mrs_with_go() {
-    [ "${ASCLASH_GROUPED_GO:-false}" = true ] &&
-        [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = true ] &&
-        [ "$2" = ipcidr ] || return 1
-    case "$1" in *.mrs) ;; *) return 1 ;; esac
-    local source="$1" output="$3" helper=/opt/clash/lib/grouped-go/cidr-prepare
-    local hash=sha256sum digest after text size candidate
-    [ -x "$helper" ] || return 1
-    command -v "$hash" >/dev/null 2>&1 || hash=md5sum
-    digest=$("$hash" "$source" 2>/dev/null) || return 1
-    text="/opt/clash/lst/mrs_cache/v1_ipcidr_${digest%% *}.txt"
-    [ -f "$text" ] && [ ! -L "$text" ] || return 1
-    size=$(wc -c < "$text") || return 1
-    [ "$size" -ge 65536 ] && [ "$size" -le 2097152 ] || return 1
-    candidate=$(mktemp "${output}.go.XXXXXX") || return 1
-    if GOMAXPROCS=1 profile_run grouped_provider_go run_grouped_renderer_stage \
-        sh -c 'ulimit -f 8192 && exec "$1" < "$2"' sh "$helper" "$text" \
-        > "$candidate" 2>/dev/null &&
-        after=$("$hash" "$source" 2>/dev/null) && [ "$digest" = "$after" ] &&
-        mv -f "$candidate" "$output"; then
-        return 0
-    fi
-    rm -f "$candidate"
-    return 1
-}
-
 run_grouped_nft_batch() (
     local action="$1" batch="$2" stage
     if [ "${grouped_use_regular_chain:-false}" != true ]; then
@@ -2121,40 +2090,6 @@ run_grouped_nft_batch() (
         nft -f "$stage"
     fi
 )
-
-submit_grouped_batch() {
-    if [ "${ASCLASH_GROUPED_UCODE_RENDERER:-false}" != true ] ||
-       [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" != true ]; then
-        profile_run grouped_nft_apply run_grouped_nft_batch apply "$1"
-        return $?
-    fi
-
-    (
-        local shell_batch="$1" udp_mark="$2" stage ucode_path
-        local renderer_dir=/opt/clash/lib/grouped-ucode
-        if ucode_path=$(command -v ucode) &&
-           [ -r "$renderer_dir/grouped-and-export.sh" ] && [ -r "$renderer_dir/grouped-and.uc" ] &&
-           stage=$(umask 077; mktemp -d /tmp/clash/.grouped-render.XXXXXX); then
-            trap 'rm -rf "$stage"' 0
-            trap 'exit 1' HUP INT TERM
-            if (
-                ulimit -v 65536 && ulimit -f 32768 &&
-                TMPDIR="$stage" run_grouped_renderer_stage sh "$renderer_dir/grouped-and-export.sh" \
-                    /tmp/clash/fakeip_port_groups /tmp/clash "$MARK_TPROXY" "$udp_mark" > "$stage/input.json" &&
-                run_grouped_renderer_stage "$ucode_path" -S -F "ASCLASH_INPUT=$stage/input.json" \
-                    -D ASCLASH_OUTPUT=shadow-batch "$renderer_dir/grouped-and.uc" > "$stage/batch"
-            ) 2>/dev/null && cmp -s "$shell_batch" "$stage/batch"; then
-                msg "Grouped Ucode renderer matched; submitting its batch"
-                profile_run grouped_nft_apply run_grouped_nft_batch apply "$stage/batch"
-                exit $?
-            fi
-            warn "Grouped Ucode renderer failed or differed; submitting the shell batch"
-        else
-            warn "Grouped Ucode renderer unavailable; submitting the shell batch"
-        fi
-        profile_run grouped_nft_apply run_grouped_nft_batch apply "$shell_batch"
-    )
-}
 
 render_grouped_port_nft_batch() {
     local batch_tmp="$1" udp_mark="$2"
@@ -2308,7 +2243,7 @@ apply_grouped_port_nft_rules_impl() {
     fi
     batch_to_apply="$batch"
     [ "$cache_hit" = "true" ] || batch_to_apply="$batch_tmp"
-    if submit_grouped_batch "$batch_to_apply" "$udp_mark"; then
+    if profile_run grouped_nft_apply run_grouped_nft_batch apply "$batch_to_apply"; then
         if [ "$cache_hit" != "true" ]; then
             mv -f "$batch_tmp" "$batch" || return 1
             printf '%s\n' "$batch_digest" > "${batch_digest_file}.tmp.$$" && mv -f "${batch_digest_file}.tmp.$$" "$batch_digest_file"
@@ -3744,14 +3679,6 @@ apply_nft_output_rules() {
     msg "Output chain rules applied"
 }
 
-# Remove INPUT/FORWARD rules left by pre-nftables ASClash versions.
-teardown_iptables_tun_forward_rules() {
-    legacy_iptables -t filter -D INPUT -i clash-tun -j ACCEPT 2>/dev/null
-    legacy_iptables -t filter -D FORWARD -i clash-tun -j ACCEPT 2>/dev/null
-    legacy_iptables -t filter -D FORWARD -o clash-tun -j ACCEPT 2>/dev/null
-    msg "Removed legacy clash-tun INPUT+FORWARD rules"
-}
-
 # Roll back an incomplete nftables build. Removing the partially constructed
 # table is safer than reporting success with only some chains/rules installed.
 rollback_nft_rules() {
@@ -4934,24 +4861,6 @@ stop_unlocked() {
         nft delete table inet clash 2>/dev/null
         teardown_routing_rules
         msg "nftables rules removed successfully"
-    elif hash iptables 2>/dev/null; then
-        # Compatibility cleanup only: never create new iptables rules.
-        teardown_iptables_tun_forward_rules
-        # Always attempt to remove QUIC rules unconditionally: if the setting was
-        # changed from "true" to "false" before restart, a conditional removal based
-        # on the current value would leave stale rules in the filter table.
-        legacy_iptables -t filter -D INPUT -p udp --dport 443 -j REJECT 2>/dev/null
-        legacy_iptables -t filter -D FORWARD -p udp --dport 443 -j REJECT 2>/dev/null
-        legacy_iptables -t mangle -D PREROUTING -j CLASH 2>/dev/null
-        legacy_iptables -t mangle -F CLASH 2>/dev/null
-        legacy_iptables -t mangle -X CLASH 2>/dev/null
-        legacy_iptables -t mangle -F CLASH_PROCESS 2>/dev/null
-        legacy_iptables -t mangle -X CLASH_PROCESS 2>/dev/null
-        legacy_iptables -t mangle -D OUTPUT -j CLASH_LOCAL 2>/dev/null
-        legacy_iptables -t mangle -F CLASH_LOCAL 2>/dev/null
-        legacy_iptables -t mangle -X CLASH_LOCAL 2>/dev/null
-        teardown_routing_rules
-        msg "iptables rules removed successfully"
     else
         msg "ERROR: nftables/firewall4 is unavailable"
         return 1
@@ -5109,7 +5018,6 @@ try_grouped_refresh_transaction() (
     [ -n "$source_digest" ] && [ -s /tmp/clash/fakeip_port_groups ] || fallback grouped-lists-empty
     [ ! -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ] || fallback provider-unavailable
     [ "${ASCLASH_CAPTURE_GROUPED_SOURCES:-false}" != true ] || fallback source-capture-enabled
-    [ "${ASCLASH_GROUPED_UCODE_RENDERER:-false}" != true ] || fallback ucode-renderer-enabled
     [ -s "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ] && [ -s "$batch" ] || fallback applied-batch-missing
     stage=$(mktemp -d /tmp/clash/.grouped-refresh.XXXXXX) || fallback staging-failed
     trap 'rm -rf "$stage"' 0

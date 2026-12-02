@@ -81,18 +81,6 @@ grep -Fxq '203.0.113.0/24|udp|50000' "$run/capture/$nested"
 cmp "$tmp/providers/voice.yaml" "$run/capture/$payload"
 cmp "$run/capture/batch" "$run/runtime/fakeip_port_groups.nft"
 cmp "$run/capture/digest" "$run/runtime/fakeip_port_groups.digest"
-if [ -n "${UCODE_BIN:-}" ]; then
-    exp="$root/luci-app-asclash/experimental"
-    printf '%s\n' 'AND,((RULE-SET,top),(NETWORK,tcp),(DST-PORT,443)),VPN' > "$run/decoded-rules"
-    printf 'top|%s\n' "$run/capture/$top" > "$run/decoded-providers"
-    printf 'voice|%s\n' "$run/capture/$payload" > "$run/decoded-nested"
-    sh "$exp/grouped-and-resolver-export.sh" "$run/decoded-rules" "$run/decoded-providers" "$run/capture/auto" "$run/decoded-nested" > "$run/capture/input.json"
-    # The fixture uses dry-run, so provide the applied marker only for its verifier.
-    cp "$run/capture/digest" "$run/capture/applied-digest"
-    UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-pipeline.sh" "$run/capture" 0x80 0x81 > "$run/compare.log" 2>&1 ||
-        { cat "$run/compare.log" >&2; exit 1; }
-    grep -q 'shadow: identical' "$run/compare.log"
-fi
 
 launch changed
 printf '%s\n' '198.51.100.0/24' >> "$tmp/providers/top.txt"
@@ -162,18 +150,6 @@ cmp "$snapshot/digest" "$run/runtime/fakeip_port_groups.applied.digest"
 printf '%s\n' 0x80 0x81 > "$run/marks"
 cmp "$snapshot/marks" "$run/marks"
 for cidr in "$snapshot"/*.cidr; do cmp "$cidr" "$run/runtime/${cidr##*/}"; done
-if [ -n "${UCODE_BIN:-}" ]; then
-    UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-shadow-artifacts.sh" \
-        "$snapshot/metadata" "$snapshot" 0x80 0x81 "$snapshot/batch" > "$run/shadow.log" 2>&1 ||
-        { cat "$run/shadow.log" >&2; exit 1; }
-    sed 's/0x80/0x82/g' "$snapshot/batch" > "$run/wrong-batch"
-    status=0
-    UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-shadow-artifacts.sh" \
-        "$snapshot/metadata" "$snapshot" 0x80 0x81 "$run/wrong-batch" > "$run/shadow.log" 2>&1 || status=$?
-    [ "$status" -eq 1 ]
-    grep -q 'shadow: mismatch' "$run/shadow.log"
-    cmp "$snapshot/batch" "$run/nft-apply-called"
-fi
 
 assert_no_renderer_snapshot() {
     for snapshot_path in "$run/runtime"/grouped-shadow.* "$run/runtime"/.grouped-shadow.*; do
@@ -211,58 +187,6 @@ payload=$(awk -F'|' '$1 == "payload" && $2 == "voice" { print $3 }' "$snapshot/s
 cmp "$tmp/providers/top.txt" "$snapshot/sources/$top"
 cmp "$tmp/providers/voice.yaml" "$snapshot/sources/$payload"
 grep -Fxq '203.0.113.0/24|udp|50000' "$snapshot/sources/$nested"
-if [ -n "${UCODE_BIN:-}" ]; then
-    cp "$run/nft-apply-called" "$run/applied-before-shadow"
-    cp "$run/runtime/fakeip_port_groups.applied.digest" "$run/digest-before-shadow"
-    mkdir "$run/shadow-bin"
-    printf '#!/bin/sh\n: > "$UNEXPECTED_NFT_CALL"\nexit 1\n' > "$run/shadow-bin/nft"
-    chmod +x "$run/shadow-bin/nft"
-    replay() {
-        PATH="$run/shadow-bin:$PATH" UNEXPECTED_NFT_CALL="$run/shadow-called-nft" \
-            UCODE_BIN="$1" UCODE_MODULE="$2" sh "$exp/grouped-and-replay-sources.sh" --parser-inputs "$snapshot"
-    }
-    assert_shell_batch_preserved() {
-        [ ! -e "$run/shadow-called-nft" ]
-        cmp "$run/applied-before-shadow" "$run/nft-apply-called"
-        cmp "$run/applied-before-shadow" "$run/runtime/fakeip_port_groups.nft"
-        cmp "$run/digest-before-shadow" "$run/runtime/fakeip_port_groups.applied.digest"
-    }
-    UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-replay-sources.sh" "$snapshot" > "$run/replay.log" 2>&1 ||
-        { cat "$run/replay.log" >&2; exit 1; }
-    grep -q 'shadow: identical' "$run/replay.log"
-    UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-replay-sources.sh" --parser-inputs "$snapshot" > "$run/replay.log" 2>&1 ||
-        { cat "$run/replay.log" >&2; exit 1; }
-    grep -q 'shadow: identical' "$run/replay.log"
-    printf 'let broken = ;\n' > "$run/bad-module.uc"
-    status=0
-    replay "$UCODE_BIN" "$run/bad-module.uc" > "$run/replay.log" 2>&1 || status=$?
-    [ "$status" -eq 2 ]
-    grep -qi 'syntax error' "$run/replay.log"
-    assert_shell_batch_preserved
-
-    printf '#!/bin/sh\ntrap "" TERM\nexec sleep 10\n' > "$run/slow-ucode"
-    chmod +x "$run/slow-ucode"
-    status=0
-    start=$(date +%s)
-    ASCLASH_SHADOW_TIMEOUT_SEC=1 replay "$run/slow-ucode" "$exp/grouped-and.uc" > "$run/replay.log" 2>&1 || status=$?
-    [ "$status" -eq 2 ]
-    [ "$(($(date +%s) - start))" -lt 10 ]
-    grep -q 'resolver failed or exceeded its time limit' "$run/replay.log"
-    assert_shell_batch_preserved
-
-    sed 's/50000/50001/' "$snapshot/sources/$payload" > "$run/other-payload"
-    cp "$run/other-payload" "$snapshot/sources/$payload"
-    status=0
-    replay "$UCODE_BIN" "$exp/grouped-and.uc" > "$run/replay.log" 2>&1 || status=$?
-    [ "$status" -eq 1 ]
-    grep -q 'shadow: mismatch' "$run/replay.log"
-    assert_shell_batch_preserved
-    printf '%s\n' '198.51.100.0/24' > "$snapshot/sources/$top"
-    status=0
-    UCODE_MODULE="$exp/grouped-and.uc" sh "$exp/grouped-and-replay-sources.sh" "$snapshot" > "$run/replay.log" 2>&1 || status=$?
-    [ "$status" -eq 1 ]
-    grep -q 'shadow: mismatch' "$run/replay.log"
-fi
 
 run="$tmp/renderer-sources-copy-failed"
 mkdir "$run"

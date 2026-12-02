@@ -1,3 +1,0 @@
-set_e0c1c11a2d347fda0c71c2b33b0e5671|tcp|443|proxy
-set_e0c1c11a2d347fda0c71c2b33b0e5671|udp|50000-50100|proxy
-set_e0c1c11a2d347fda0c71c2b33b0e5671|*|80,443|reject

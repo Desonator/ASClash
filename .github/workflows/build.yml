@@ -10,11 +10,6 @@ on:
         description: 'Release tag (for example v4.8.2.1)'
         required: true
         type: string
-      multi-arch:
-        description: 'Publish architecture-specific packages after the updater migration release'
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -30,33 +25,35 @@ jobs:
           - version: "24.10.8"
             pkg_format: "ipk"
             arch: "x86/64"
-            package_arch: "all"
-            go_intersect: "0"
-          - version: "24.10.8"
-            pkg_format: "ipk"
-            arch: "x86/64"
             package_arch: "x86_64"
-            go_intersect: "1"
           - version: "24.10.8"
             pkg_format: "ipk"
             arch: "mediatek/mt7622"
             package_arch: "aarch64_cortex-a53"
-            go_intersect: "1"
-          - version: "25.12.6"
-            pkg_format: "apk"
-            arch: "x86/64"
-            package_arch: "all"
-            go_intersect: "0"
+          - version: "24.10.8"
+            pkg_format: "ipk"
+            arch: "ipq40xx/generic"
+            package_arch: "arm_cortex-a7_neon-vfpv4"
+          - version: "24.10.8"
+            pkg_format: "ipk"
+            arch: "ramips/mt7621"
+            package_arch: "mipsel_24kc"
           - version: "25.12.6"
             pkg_format: "apk"
             arch: "x86/64"
             package_arch: "x86_64"
-            go_intersect: "1"
           - version: "25.12.6"
             pkg_format: "apk"
             arch: "mediatek/mt7622"
             package_arch: "aarch64_cortex-a53"
-            go_intersect: "1"
+          - version: "25.12.6"
+            pkg_format: "apk"
+            arch: "ipq40xx/generic"
+            package_arch: "arm_cortex-a7_neon-vfpv4"
+          - version: "25.12.6"
+            pkg_format: "apk"
+            arch: "ramips/mt7621"
+            package_arch: "mipsel_24kc"
 
     env:
       PACKAGE_NAME: luci-app-asclash
@@ -67,7 +64,6 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Go
-        if: matrix.go_intersect == '1'
         uses: actions/setup-go@v5
         with:
           go-version: '1.26.11'
@@ -76,7 +72,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gettext libncurses5-dev rsync xsltproc build-essential gawk unzip zstd
+          sudo apt-get install -y gettext libncurses5-dev rsync xsltproc build-essential gawk unzip zstd nftables
 
       - name: Validate source and run project tests
         shell: bash
@@ -108,7 +104,12 @@ jobs:
           node tests/test-kernel-install.js
           node tests/test-api-helper-acl.js
           node tests/test-config-apply-guard.js
-          for test in tests/*.sh; do sh "$test"; done
+          for test in tests/test-*.sh; do
+            # The live converter check needs a Mihomo binary and matching MRS/cache fixtures.
+            [[ "$test" != tests/test-grouped-mrs-conversion.sh ]] || continue
+            sh "$test"
+          done
+          (cd luci-app-asclash/experimental && GO111MODULE=off go test ./...)
           msgfmt --check -o /dev/null luci-app-asclash/rootfs/po/ru/asclash.po
           msgfmt --check -o /dev/null luci-app-asclash/rootfs/po/zh-cn/asclash.po
 
@@ -160,11 +161,12 @@ jobs:
           ln -s "$GITHUB_WORKSPACE/$PACKAGE_NAME" "$package_path"
 
           printf 'CONFIG_PACKAGE_%s=m\n' "$PACKAGE_NAME" >> .config
-          build_args=(ASCLASH_BUILD_GO_INTERSECT=${{ matrix.go_intersect }})
-          if [[ ${{ matrix.go_intersect }} == 1 ]]; then
-            build_args+=(ASCLASH_GO="$(command -v go)")
-          fi
+          build_args=(ASCLASH_GO="$(command -v go)")
           make defconfig "${build_args[@]}"
+          if ! grep -Fxq 'CONFIG_TARGET_ARCH_PACKAGES="${{ matrix.package_arch }}"' .config; then
+            echo "SDK package architecture does not match the build matrix" >&2
+            exit 1
+          fi
           if ! grep -q "^CONFIG_PACKAGE_${PACKAGE_NAME}=m$" .config; then
             echo "Kconfig did not select $PACKAGE_NAME for compilation" >&2
             exit 1
@@ -220,7 +222,6 @@ jobs:
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release-tag }}
-          MULTI_ARCH: ${{ inputs.multi-arch }}
         run: |
           set -euo pipefail
           if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+(\.[0-9]+){2,3}$ ]]; then
@@ -231,9 +232,6 @@ jobs:
           mkdir -p release_files
           while IFS= read -r -d '' package; do
             filename="${package##*/}"
-            if [[ "$MULTI_ARCH" != true && "$filename" != *_all.ipk && "$filename" != *_all.apk ]]; then
-              continue
-            fi
             if [[ -e "release_files/$filename" ]]; then
               echo "Duplicate release asset: $filename" >&2
               exit 1
