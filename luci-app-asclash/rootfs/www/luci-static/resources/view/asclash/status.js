@@ -615,9 +615,9 @@ return view.extend({
             .asclash-faq-content { margin-top:8px; padding:10px 12px; border-left:3px solid #1684e8; border-radius:3px; background:rgba(127,127,127,.09); }
             .asclash-metric { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 10px; border-radius:4px; background:rgba(127,127,127,.10); }
             .asclash-metric > span:last-child { margin-left:auto; font-size:1.1em; font-weight:700; font-variant-numeric:tabular-nums; }
-            .asclash-table-wrap { max-height:280px; overflow:auto; border-radius:4px; }
+            .asclash-table-wrap { overflow:visible; border-radius:4px; }
             .asclash-data-table { width:100%; table-layout:fixed; margin:0; }
-            .asclash-data-table thead th { position:sticky; top:0; z-index:1; background:var(--background-color, #252a31); }
+            .asclash-data-table thead th { background:var(--background-color, #252a31); }
             .asclash-data-table th, .asclash-data-table td { padding:4px 7px; border-bottom:1px solid rgba(127,127,127,.18); }
             .asclash-data-table tbody tr:last-child td { border-bottom:0; }
             .asclash-grouped-mobile { display:none; }
