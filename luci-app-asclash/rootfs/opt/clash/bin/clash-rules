@@ -1769,6 +1769,7 @@ EOF
         rule_result="${rule_work}.cidr"
         rm -f "${rule_work}.operand."* "$rule_result"
         operand_index=0
+        rule_input=""
         missing_operand=false
         provider_labels=""
 
@@ -1853,33 +1854,33 @@ EOF
             esac
 
             if [ "$operand_index" -eq 0 ]; then
-                cp "$operand_file" "$rule_result" || { missing_operand=true; break; }
+                rule_input="$operand_file"
             else
-                intersect_grouped_cidrs "$rule_result" "$operand_file" "${rule_result}.tmp" \
+                intersect_grouped_cidrs "$rule_input" "$operand_file" "${rule_result}.tmp" \
                     && mv -f "${rule_result}.tmp" "$rule_result" || {
                         warn "Grouped CIDR intersection failed for $operand_spec; aborting generation"
                         rm -f "${rule_work}.operand."* "$rule_result" "${rule_result}.tmp"
                         exit 1
                     }
+                rule_input="$rule_result"
             fi
             operand_index=$((operand_index + 1))
         done <<EOF
 $(printf '%s' "$operand_spec" | tr ';' '\n')
 EOF
 
-        rm -f "${rule_work}.operand."*
-        if [ "$missing_operand" = "true" ] || [ ! -s "$rule_result" ]; then
-            rm -f "$rule_result" "${rule_result}.tmp"
+        if [ "$missing_operand" = "true" ] || [ ! -s "$rule_input" ]; then
+            rm -f "${rule_work}.operand."* "$rule_result" "${rule_result}.tmp"
             continue
         fi
 
         key=$(printf '%s|%s|%s' "$network" "$ports" "$action_kind" | md5sum 2>/dev/null | awk '{print $1}')
         group_file="/tmp/clash/fakeip_port_group_${key}.cidr"
         [ -f "$group_file" ] || : > "$group_file"
-        awk -v auto="$auto_file" 'BEGIN { while ((getline x < auto) > 0) covered[x]=1; close(auto) } NF && !covered[$0] { print }' "$rule_result" >> "$group_file"
+        awk -v auto="$auto_file" 'BEGIN { while ((getline x < auto) > 0) covered[x]=1; close(auto) } NF && !covered[$0] { print }' "$rule_input" >> "$group_file"
         printf '%s|%s\n' "$key" "$provider_labels" >> "$source_map"
         printf '%s|%s|%s|%s\n' "$key" "$network" "$ports" "$action_kind" >> "$metadata"
-        rm -f "$rule_result"
+        rm -f "${rule_work}.operand."* "$rule_result"
     done
 
     rules_rc=$?
