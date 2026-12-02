@@ -33,34 +33,47 @@ release_version() {
 }
 
 release_package_url() {
-	local json="$1" format="$2"
-	printf '%s\n' "$json" | awk -v extension=".$format" '
-		/"name"[[:space:]]*:/ {
-			name = $0
-			sub(/.*"name"[[:space:]]*:[[:space:]]*"/, "", name)
-			sub(/".*/, "", name)
-		}
-		/"browser_download_url"[[:space:]]*:/ {
-			url = $0
-			sub(/.*"browser_download_url"[[:space:]]*:[[:space:]]*"/, "", url)
-			sub(/".*/, "", url)
-			lower_name = tolower(name)
-			if (index(lower_name, "luci-app-asclash") == 1 && length(lower_name) >= length(extension) && substr(lower_name, length(lower_name) - length(extension) + 1) == extension) {
-				print url
-				exit
-			}
-			name = ""
-		}
-	'
+    local json="$1" format="$2" arch="${3:-}"
+    printf '%s\n' "$json" | awk -v format="$format" -v arch="$arch" '
+        /"browser_download_url"[[:space:]]*:/ {
+            url = $0
+            sub(/.*"browser_download_url"[[:space:]]*:[[:space:]]*"/, "", url)
+            sub(/".*/, "", url)
+            if (url !~ /^https:\/\/github\.com\/Desonator\/ASClash\/releases\/download\//)
+                next
+            name = url
+            sub(/^.*\//, "", name)
+            if (name !~ ("^luci-app-asclash[-_].*\\." format "$"))
+                next
+            stem = substr(name, 1, length(name) - length(format) - 1)
+            if (arch != "" && substr(stem, length(stem) - length(arch)) == "_" arch) {
+                exact = url
+                exact_count++
+            } else if (stem ~ /_(all|noarch)$/) {
+                universal = url
+                universal_count++
+            } else if (format == "apk" && name ~ /^luci-app-asclash-[0-9][0-9.]*(-r[0-9]+)?\.apk$/) {
+                legacy = url
+                legacy_count++
+            }
+            total++
+        }
+        END {
+            if (exact_count == 1) print exact
+            else if (!exact_count && universal_count == 1) print universal
+            else if (!exact_count && !universal_count && legacy_count == 1 && total == 1) print legacy
+        }
+    '
 }
 
 fetch_latest_release() {
-	local format json version url
+	local format json version url arch
 	format=$(get_package_format) || return 1
 	json=$(curl -fLsS --connect-timeout 10 --max-time 30 "$API_URL") || return 1
 	version=$(release_version "$json")
 	printf '%s\n' "$version" | awk -F. 'NF < 3 || NF > 4 { exit 1 } { for (i = 1; i <= NF; i++) if ($i !~ /^[0-9]+$/) exit 1 }' || return 1
-	url=$(release_package_url "$json" "$format")
+	arch=$(sed -n "s/^DISTRIB_ARCH=[^a-z0-9]*\([a-z0-9_-]*\).*/\1/p" /etc/openwrt_release 2>/dev/null | head -n 1)
+	url=$(release_package_url "$json" "$format" "$arch")
 	[ -n "$url" ] || return 1
 	case "$url" in
 		https://github.com/Desonator/ASClash/releases/download/*) ;;

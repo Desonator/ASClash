@@ -10,13 +10,18 @@ on:
         description: 'Release tag (for example v4.8.2.1)'
         required: true
         type: string
+      multi-arch:
+        description: 'Publish architecture-specific packages after the updater migration release'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: OpenWrt ${{ matrix.version }} (${{ matrix.pkg_format }})
+    name: OpenWrt ${{ matrix.version }} (${{ matrix.pkg_format }}, ${{ matrix.package_arch }})
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
@@ -25,9 +30,33 @@ jobs:
           - version: "24.10.8"
             pkg_format: "ipk"
             arch: "x86/64"
+            package_arch: "all"
+            go_intersect: "0"
+          - version: "24.10.8"
+            pkg_format: "ipk"
+            arch: "x86/64"
+            package_arch: "x86_64"
+            go_intersect: "1"
+          - version: "24.10.8"
+            pkg_format: "ipk"
+            arch: "mediatek/mt7622"
+            package_arch: "aarch64_cortex-a53"
+            go_intersect: "1"
           - version: "25.12.6"
             pkg_format: "apk"
             arch: "x86/64"
+            package_arch: "all"
+            go_intersect: "0"
+          - version: "25.12.6"
+            pkg_format: "apk"
+            arch: "x86/64"
+            package_arch: "x86_64"
+            go_intersect: "1"
+          - version: "25.12.6"
+            pkg_format: "apk"
+            arch: "mediatek/mt7622"
+            package_arch: "aarch64_cortex-a53"
+            go_intersect: "1"
 
     env:
       PACKAGE_NAME: luci-app-asclash
@@ -36,6 +65,13 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
+      - name: Set up Go
+        if: matrix.go_intersect == '1'
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache: false
 
       - name: Install build dependencies
         run: |
@@ -89,9 +125,10 @@ jobs:
           set -euo pipefail
           cd "$SDK_DL_DIR"
 
-          if ! curl -fsSL "$SDK_URL_PATH/sha256sums" \
-            | awk '$2 ~ /^\*?openwrt-sdk-/ && $2 ~ /\.tar\.zst$/ { print; found=1; exit } END { if (!found) exit 1 }' \
-            > sha256sums.sdk; then
+          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 \
+            "$SDK_URL_PATH/sha256sums" -o sha256sums
+          if ! awk '$2 ~ /^\*?openwrt-sdk-/ && $2 ~ /\.tar\.zst$/ { print; found=1; exit } END { if (!found) exit 1 }' \
+            sha256sums > sha256sums.sdk; then
             echo "Could not find an OpenWrt SDK checksum for $SDK_URL_PATH" >&2
             exit 1
           fi
@@ -103,7 +140,7 @@ jobs:
           fi
 
           echo "Downloading $SDK_FILE"
-          curl -fL --retry 3 --connect-timeout 20 "$SDK_URL_PATH/$SDK_FILE" -o "$SDK_FILE"
+          curl -fL --retry 3 --retry-all-errors --connect-timeout 20 "$SDK_URL_PATH/$SDK_FILE" -o "$SDK_FILE"
           sha256sum -c sha256sums.sdk
           tar --zstd -xf "$SDK_FILE" -C "$SDK_HOME" --strip-components=1
 
@@ -123,29 +160,39 @@ jobs:
           ln -s "$GITHUB_WORKSPACE/$PACKAGE_NAME" "$package_path"
 
           printf 'CONFIG_PACKAGE_%s=m\n' "$PACKAGE_NAME" >> .config
-          make defconfig
+          build_args=(ASCLASH_BUILD_GO_INTERSECT=${{ matrix.go_intersect }})
+          if [[ ${{ matrix.go_intersect }} == 1 ]]; then
+            build_args+=(ASCLASH_GO="$(command -v go)")
+          fi
+          make defconfig "${build_args[@]}"
           if ! grep -q "^CONFIG_PACKAGE_${PACKAGE_NAME}=m$" .config; then
             echo "Kconfig did not select $PACKAGE_NAME for compilation" >&2
             exit 1
           fi
-          make "package/$PACKAGE_NAME/compile" V=s
+          make "package/$PACKAGE_NAME/compile" "${build_args[@]}" V=s
 
           mapfile -t built_packages < <(find "$SDK_HOME/bin/packages" -type f \
             \( -name "${PACKAGE_NAME}_*.${{ matrix.pkg_format }}" \
             -o -name "${PACKAGE_NAME}-*.${{ matrix.pkg_format }}" \))
-          if [[ ${#built_packages[@]} -eq 0 ]]; then
-            echo "No package with the expected format was produced" >&2
+          if [[ ${#built_packages[@]} -ne 1 ]]; then
+            echo "Expected exactly one ASClash package" >&2
             exit 1
           fi
 
-          cp -v "${built_packages[@]}" "$GITHUB_WORKSPACE/"
-          printf 'Copied packages:\n'
-          printf ' - %s\n' "${built_packages[@]##*/}"
+          package="${built_packages[0]}"
+          filename="${package##*/}"
+          if [[ ${{ matrix.pkg_format }} == apk ]]; then
+            filename="${filename%.apk}_${{ matrix.package_arch }}.apk"
+          elif [[ "$filename" != *_${{ matrix.package_arch }}.ipk ]]; then
+            echo "Unexpected IPK architecture: $filename" >&2
+            exit 1
+          fi
+          cp -v "$package" "$GITHUB_WORKSPACE/$filename"
 
       - name: Upload package artifact
         uses: actions/upload-artifact@v4
         with:
-          name: packages-openwrt-${{ matrix.version }}-${{ matrix.pkg_format }}
+          name: packages-openwrt-${{ matrix.version }}-${{ matrix.pkg_format }}-${{ matrix.package_arch }}
           path: "*.${{ matrix.pkg_format }}"
           if-no-files-found: error
           retention-days: 7
@@ -173,6 +220,7 @@ jobs:
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release-tag }}
+          MULTI_ARCH: ${{ inputs.multi-arch }}
         run: |
           set -euo pipefail
           if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+(\.[0-9]+){2,3}$ ]]; then
@@ -181,9 +229,17 @@ jobs:
           fi
 
           mkdir -p release_files
-          find artifacts -type f \
-            \( -name '*.ipk' -o -name '*.apk' \) \
-            -exec cp -v {} release_files/ \;
+          while IFS= read -r -d '' package; do
+            filename="${package##*/}"
+            if [[ "$MULTI_ARCH" != true && "$filename" != *_all.ipk && "$filename" != *_all.apk ]]; then
+              continue
+            fi
+            if [[ -e "release_files/$filename" ]]; then
+              echo "Duplicate release asset: $filename" >&2
+              exit 1
+            fi
+            cp -v "$package" "release_files/$filename"
+          done < <(find artifacts -type f \( -name '*.ipk' -o -name '*.apk' \) -print0)
           if ! find release_files -maxdepth 1 -type f | grep -q .; then
             echo "No .ipk or .apk assets were downloaded" >&2
             exit 1

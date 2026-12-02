@@ -265,6 +265,40 @@ choose_mihomo_source() {
     info "Источник ядра: $MIHOMO_REPO"
 }
 
+release_package_url() {
+    local json="$1" format="$2" arch="${3:-}"
+    printf '%s\n' "$json" | awk -v format="$format" -v arch="$arch" '
+        /"browser_download_url"[[:space:]]*:/ {
+            url = $0
+            sub(/.*"browser_download_url"[[:space:]]*:[[:space:]]*"/, "", url)
+            sub(/".*/, "", url)
+            if (url !~ /^https:\/\/github\.com\/Desonator\/ASClash\/releases\/download\//)
+                next
+            name = url
+            sub(/^.*\//, "", name)
+            if (name !~ ("^luci-app-asclash[-_].*\\." format "$"))
+                next
+            stem = substr(name, 1, length(name) - length(format) - 1)
+            if (arch != "" && substr(stem, length(stem) - length(arch)) == "_" arch) {
+                exact = url
+                exact_count++
+            } else if (stem ~ /_(all|noarch)$/) {
+                universal = url
+                universal_count++
+            } else if (format == "apk" && name ~ /^luci-app-asclash-[0-9][0-9.]*(-r[0-9]+)?\.apk$/) {
+                legacy = url
+                legacy_count++
+            }
+            total++
+        }
+        END {
+            if (exact_count == 1) print exact
+            else if (!exact_count && universal_count == 1) print universal
+            else if (!exact_count && !universal_count && legacy_count == 1 && total == 1) print legacy
+        }
+    '
+}
+
 fetch_asclash_release() {
     log "Определяю последнюю версию ASClash..."
 
@@ -282,23 +316,14 @@ fetch_asclash_release() {
     [ -z "$ASCLASH_VER" ] && die "Не удалось распарсить tag_name из ответа GitHub API"
     info "Последняя версия ASClash: ${B}v${ASCLASH_VER}${N}"
 
-    # Из списка assets берём URL для .apk и .ipk
-    # browser_download_url идут построчно — берём нужные по расширению
-    ASCLASH_APK_URL=$(printf '%s' "$RELEASE_JSON" \
-        | grep '"browser_download_url"' \
-        | grep '\.apk"' | head -1 \
-        | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
-
-    ASCLASH_IPK_URL=$(printf '%s' "$RELEASE_JSON" \
-        | grep '"browser_download_url"' \
-        | grep '\.ipk"' | head -1 \
-        | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
+    ASCLASH_APK_URL=$(release_package_url "$RELEASE_JSON" apk "$ARCH_PKG")
+    ASCLASH_IPK_URL=$(release_package_url "$RELEASE_JSON" ipk "$ARCH_PKG")
 
     if [ "$PKG_MGR" = "apk" ]; then
-        [ -z "$ASCLASH_APK_URL" ] && die "Не найден .apk в assets релиза ASClash"
+        [ -z "$ASCLASH_APK_URL" ] && die "Не найден пакет .apk ASClash для ${ARCH_PKG:-неизвестной архитектуры}"
         info "Пакет: ${B}${ASCLASH_APK_URL##*/}${N}"
     else
-        [ -z "$ASCLASH_IPK_URL" ] && die "Не найден .ipk в assets релиза ASClash"
+        [ -z "$ASCLASH_IPK_URL" ] && die "Не найден пакет .ipk ASClash для ${ARCH_PKG:-неизвестной архитектуры}"
         info "Пакет: ${B}${ASCLASH_IPK_URL##*/}${N}"
     fi
 }

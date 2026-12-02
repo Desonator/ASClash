@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-asclash
-PKG_VERSION:=4.8.5.11
+PKG_VERSION:=4.8.6.0
 PKG_RELEASE:=1
 PKG_MAINTAINER:=Desonator <https://github.com/Desonator>
 
@@ -17,6 +17,12 @@ LUCI_DEPENDS:=+luci-base +coreutils-base64 +firewall4 +kmod-nft-tproxy +kmod-tun
 LUCI_PKGARCH:=all
 
 PKG_BUILD_DEPENDS:=luci-base/host
+
+ASCLASH_GO ?= go
+ifeq ($(ASCLASH_BUILD_GO_INTERSECT),1)
+  LUCI_PKGARCH:=$(ARCH_PACKAGES)
+  ASCLASH_GOARCH:=$(if $(filter aarch64,$(ARCH)),arm64,$(if $(filter x86_64,$(ARCH)),amd64))
+endif
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -38,7 +44,20 @@ define Build/Prepare
 	# No preparation steps required
 endef
 
+ifeq ($(ASCLASH_BUILD_GO_INTERSECT),1)
+define Build/Compile/GoIntersect
+	test -n "$(ASCLASH_GOARCH)"
+	mkdir -p $(PKG_BUILD_DIR)
+	GOOS=linux GOARCH=$(ASCLASH_GOARCH) GOARM64=v8.0 GOAMD64=v1 CGO_ENABLED=0 GOTOOLCHAIN=local \
+		"$(ASCLASH_GO)" build -trimpath -ldflags="-s -w" -o "$(PKG_BUILD_DIR)/cidr-intersect" ./experimental/cidr-prepare.go
+endef
+endif
+
 define Build/Compile
+	@if LC_ALL=C grep -IlP '\r' ./rootfs/etc/init.d/* ./rootfs/etc/hotplug.d/*/* ./rootfs/opt/clash/bin/*; then \
+		echo "Packaged shell scripts must use LF line endings" >&2; exit 1; \
+	fi
+	$(Build/Compile/GoIntersect)
 	@mkdir -p $(PKG_BUILD_DIR)/po/ru
 	@if [ -f "./rootfs/po/ru/asclash.po" ]; then \
 		$(STAGING_DIR_HOSTPKG)/bin/po2lmo \
@@ -57,9 +76,26 @@ define Package/$(PKG_NAME)/conffiles
 /opt/clash/config.yaml
 endef
 
+ifeq ($(ASCLASH_BUILD_GO_INTERSECT),1)
+define Package/Install/GoIntersect
+	$(INSTALL_DIR) $(1)/opt/clash/lib/grouped-go
+	$(INSTALL_BIN) "$(PKG_BUILD_DIR)/cidr-intersect" $(1)/opt/clash/lib/grouped-go/
+	sed -e '/^intersect_ipv4_cidr_files() {/r ./experimental/grouped-intersect-go.sh' \
+		-e '/^intersect_ipv4_cidr_files() {/,/^}/d' \
+		-e '/^prepare_grouped_text_ipcidr() {/r ./experimental/grouped-provider-go.sh' \
+		-e '/^prepare_grouped_text_ipcidr() {/,/^}/d' \
+		-e '/^filter_grouped_nested_entries() {/,/^}/d' \
+		-e '/^render_grouped_port_nft_batch() {/r ./experimental/grouped-render-go.sh' \
+		-e '/^render_grouped_port_nft_batch() {/,/^}/d' \
+		-e '/^    # BEGIN grouped artifact finalization/r ./experimental/grouped-finalize-go.sh' \
+		-e '/^    # BEGIN grouped artifact finalization/,/^    # END grouped artifact finalization/d' ./rootfs/opt/clash/bin/clash-rules > $(1)/opt/clash/bin/clash-rules
+endef
+endif
+
 define Package/$(PKG_NAME)/install
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./rootfs/etc/init.d/clash $(1)/etc/init.d/
+	$(INSTALL_BIN) ./rootfs/etc/init.d/asclash-bypass-dns $(1)/etc/init.d/
 
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
 	$(INSTALL_BIN) ./rootfs/etc/hotplug.d/iface/40-clash $(1)/etc/hotplug.d/iface/
@@ -68,6 +104,8 @@ define Package/$(PKG_NAME)/install
 
 	$(INSTALL_DIR) $(1)/opt/clash/bin
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/clash-rules $(1)/opt/clash/bin/
+	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-bypass-dns-watch $(1)/opt/clash/bin/
+	$(Package/Install/GoIntersect)
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-api $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-reload $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-update $(1)/opt/clash/bin/
@@ -134,7 +172,7 @@ else
 fi
 [ -n "$$IPKG_INSTROOT" ] || {
 	/etc/init.d/rpcd reload
-	rm -f /tmp/luci-*
+	rm -f /tmp/luci-indexcache
 
 	# On first install the default config.yaml is just a usable example
 	# (no real proxies configured). Prevent auto-start on next boot so the
@@ -159,6 +197,10 @@ endef
 
 define Package/$(PKG_NAME)/postrm
 #!/bin/sh
+
+# opkg may run the old removal hook while replacing a package.
+[ "$${PKG_UPGRADE:-}" != "1" ] || exit 0
+[ "$${1:-}" != "upgrade" ] || exit 0
 [ -n "$$IPKG_INSTROOT" ] || {
 	# Clean up cron job for clash-rules update, if present
 	CRON_FILE="/etc/crontabs/root"

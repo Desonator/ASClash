@@ -52,4 +52,31 @@ actual=$(sh "$TEST_DIR/test.sh" "$TEST_DIR/release.json" apk)
 expected='4.8.2.46|https://github.com/Desonator/ASClash/releases/download/v4.8.2.46/luci-app-asclash-4.8.2.46-r1.apk'
 [ "$actual" = "$expected" ] || { printf 'Wrong APK release selected: %s\n' "$actual" >&2; exit 1; }
 
+cat > "$TEST_DIR/multi.json" <<'EOF'
+{
+  "tag_name": "v4.8.2.46",
+  "assets": [
+    { "browser_download_url": "https://github.com/Desonator/ASClash/releases/download/v4.8.2.46/luci-app-asclash_4.8.2.46_x86_64.ipk" },
+    { "browser_download_url": "https://github.com/Desonator/ASClash/releases/download/v4.8.2.46/luci-app-asclash_4.8.2.46_all.ipk" },
+    { "browser_download_url": "https://github.com/Desonator/ASClash/releases/download/v4.8.2.46/luci-app-asclash_4.8.2.46_aarch64_cortex-a53.ipk" },
+    { "browser_download_url": "https://github.com/Desonator/ASClash/releases/download/v4.8.2.46/luci-app-asclash-4.8.2.46-r1_x86_64.apk" },
+    { "browser_download_url": "https://github.com/Desonator/ASClash/releases/download/v4.8.2.46/luci-app-asclash-4.8.2.46-r1_aarch64_cortex-a53.apk" }
+  ]
+}
+EOF
+for caller in "$HELPER" "$SCRIPT_DIR/../install-asclash.sh"; do
+    awk '/^release_package_url\(\) \{/ { active=1 } active { print } active && /^\}$/ { exit }' \
+        "$caller" > "$TEST_DIR/select"
+    . "$TEST_DIR/select"
+    json=$(cat "$TEST_DIR/multi.json")
+    url=$(release_package_url "$json" ipk aarch64_cortex-a53)
+    [ "${url##*/}" = luci-app-asclash_4.8.2.46_aarch64_cortex-a53.ipk ]
+    url=$(release_package_url "$json" ipk mipsel_24kc)
+    [ "${url##*/}" = luci-app-asclash_4.8.2.46_all.ipk ]
+    url=$(release_package_url "$json" apk aarch64_cortex-a53)
+    [ "${url##*/}" = luci-app-asclash-4.8.2.46-r1_aarch64_cortex-a53.apk ]
+    [ -z "$(release_package_url "$json" apk mipsel_24kc)" ]
+    [ -z "$(release_package_url "$json" apk '')" ]
+done
+
 printf '%s\n' 'ASClash package update release selection tests passed.'

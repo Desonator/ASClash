@@ -1,0 +1,5 @@
+*.sh text eol=lf
+luci-app-asclash/Makefile text eol=lf
+luci-app-asclash/rootfs/etc/init.d/* text eol=lf
+luci-app-asclash/rootfs/etc/hotplug.d/** text eol=lf
+luci-app-asclash/rootfs/opt/clash/bin/* text eol=lf
