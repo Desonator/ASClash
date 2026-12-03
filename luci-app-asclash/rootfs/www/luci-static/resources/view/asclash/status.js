@@ -524,38 +524,34 @@ function createSmartWeightsSection(smartGroupNames, configContent, isRussian, sh
     return section;
 }
 
-async function detectFakeIpWhitelistMode() {
-    try {
-        const configContent = await L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
-        if (!configContent) return false;
+function detectFakeIpWhitelistMode(configContent) {
+    let inDns = false;
+    let propertyIndent = null;
+    const dns = {};
 
-        let inDns = false;
-        let dnsEnabled = false;
-        let isEnhancedFakeIp = false;
-        let filterMode = 'blacklist';
-
-        for (const line of configContent.split('\n')) {
-            const trimmed = line.trim();
-            if (trimmed.match(/^dns:\s*$/)) { inDns = true; continue; }
-            if (inDns && trimmed.length > 0 && !line.match(/^[\s]/)) { inDns = false; }
-            if (!inDns) continue;
-            if (trimmed.match(/^enable:\s*true/)) dnsEnabled = true;
-            if (trimmed.match(/^enhanced-mode:\s*fake-ip/)) isEnhancedFakeIp = true;
-            const modeMatch = trimmed.match(/^fake-ip-filter-mode:\s*(\S+)/);
-            if (modeMatch) filterMode = modeMatch[1].toLowerCase().replace(/['"]/g, '');
+    for (const line of configContent.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        if (!/^\s/.test(line)) {
+            if (inDns) break;
+            inDns = /^dns:\s*(?:#.*)?$/.test(line);
+            continue;
         }
-
-        return dnsEnabled && isEnhancedFakeIp && (filterMode === 'whitelist' || filterMode === 'rule');
-    } catch (e) {
-        console.error('Failed to detect fake-ip-filter-mode:', e);
-        return false;
+        if (!inDns) continue;
+        const indent = line.length - line.trimStart().length;
+        if (propertyIndent === null) propertyIndent = indent;
+        if (indent !== propertyIndent) continue;
+        const property = trimmed.match(/^(enable|enhanced-mode|fake-ip-filter-mode):\s*(.*)$/);
+        if (property) dns[property[1]] = yamlScalar(property[2]).toLowerCase();
     }
+
+    return dns.enable === 'true' && dns['enhanced-mode'] === 'fake-ip' &&
+        ['whitelist', 'rule'].includes(dns['fake-ip-filter-mode']);
 }
 
 return view.extend({
     load: async function() {
-        const [isWhitelistMode, whitelistSummary, groupedSummary, configContent, whitelistFile, whitelistSourceDigest, groupedSourceDigest, settingsContent] = await Promise.all([
-            detectFakeIpWhitelistMode(),
+        const [whitelistSummary, groupedSummary, configContent, whitelistFile, whitelistSourceDigest, groupedSourceDigest, settingsContent] = await Promise.all([
             L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
             L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
             L.resolveDefault(fs.read('/opt/clash/config.yaml'), ''),
@@ -565,7 +561,7 @@ return view.extend({
             L.resolveDefault(fs.read('/opt/clash/settings'), '')
         ]);
         return {
-            isWhitelistMode,
+            isWhitelistMode: detectFakeIpWhitelistMode(configContent),
             whitelistSummary,
             groupedSummary,
             configContent,
