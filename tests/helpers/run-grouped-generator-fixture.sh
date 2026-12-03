@@ -32,7 +32,7 @@ for name in \
 	profile_now_ms profile_run select_rule_provider_rows clear_grouped_port_artifacts \
 	extract_ipv4_cidr_from_rule_provider_file extract_classical_and_ipcidr_entries \
 	is_valid_ip is_valid_ipv4_cidr intersect_ipv4_cidr_files filter_valid_provider_entries \
-	extract_grouped_port_rules grouped_rule_set_operands grouped_source_artifact_digest record_grouped_source_operand grouped_provider_hashes attach_grouped_provider_hashes generate_grouped_port_sources_impl capture_grouped_renderer_snapshot run_grouped_renderer_stage intersect_grouped_cidrs prepare_grouped_text_ipcidr prepare_grouped_ipcidr_file filter_grouped_nested_entries run_grouped_nft_batch render_grouped_port_nft_batch apply_grouped_port_nft_rules_impl prepare_firewall_config_snapshot start_unlocked apply_firewall_policy_with_capture; do
+	extract_grouped_port_rules grouped_rule_set_operands grouped_source_artifact_digest record_grouped_source_operand grouped_provider_hashes attach_grouped_provider_hashes firewall_provider_content_rows generate_grouped_port_sources_impl capture_grouped_renderer_snapshot run_grouped_renderer_stage intersect_grouped_cidrs prepare_grouped_text_ipcidr prepare_grouped_ipcidr_file filter_grouped_nested_entries run_grouped_nft_batch render_grouped_port_nft_batch apply_grouped_port_nft_rules_impl prepare_firewall_config_snapshot start_unlocked apply_firewall_policy_with_capture; do
 	awk -v name="$name" '
 		$0 ~ ("^" name "\\(\\) [({]") { active=1 }
 		active && /^[A-Za-z_][A-Za-z0-9_]*\(\) [({]/ && $0 !~ ("^" name "\\(\\) [({]") { exit }

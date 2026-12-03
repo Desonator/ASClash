@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const assert = require('node:assert/strict');
 
 const sourcePath = path.join(__dirname, '..', 'luci-app-asclash', 'rootfs', 'www', 'luci-static', 'resources', 'view', 'asclash', 'kernel.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
@@ -53,6 +54,47 @@ async function runInstall(verifyFails) {
 }
 
 (async () => {
+	const utilsSource = fs.readFileSync(path.join(path.dirname(sourcePath), 'utils.js'), 'utf8');
+	const selector = utilsSource.slice(utilsSource.indexOf('async function detectMihomoArchitecture()'),
+		utilsSource.indexOf('return L.Class.extend('));
+	let arch = 'aarch64_cortex-a53';
+	let packageResult = { code: 3, stdout: '' };
+	const { detectMihomoArchitecture, findMihomoReleaseAsset, checkASClashPackageUpdate } =
+		new Function('fs', 'L', '_', selector + '\nreturn { detectMihomoArchitecture, findMihomoReleaseAsset, checkASClashPackageUpdate };')(
+			{ read: async () => arch ? `DISTRIB_ARCH='${arch}'\n` : '', exec: async () => packageResult },
+			{ resolveDefault: (result, fallback) => result.catch(() => fallback) }, value => value);
+	assert.equal(await detectMihomoArchitecture(), 'arm64');
+	arch = 'x86_64';
+	assert.equal(await detectMihomoArchitecture(), 'amd64-v1');
+	arch = 'mipsel_24kc';
+	assert.equal(await detectMihomoArchitecture(), 'mipsle-softfloat');
+	arch = 'arm_cortex-a7_neon-vfpv4';
+	assert.equal(await detectMihomoArchitecture(), 'armv7');
+	arch = 'unknown_board';
+	assert.equal(await detectMihomoArchitecture(), null);
+	arch = '';
+	assert.equal(await detectMihomoArchitecture(), null);
+	const release = (repo, version, ...names) => ({
+		repo, version, assets: names.map(name => ({
+			name, browser_download_url: `https://github.com/${repo}/releases/download/${version}/${name}`
+		}))
+	});
+	const official = release('MetaCubeX/mihomo', 'v1.19.34',
+		'mihomo-linux-amd64-v2-v1.19.34.gz', 'mihomo-linux-amd64-v1-v1.19.34.gz', 'mihomo-linux-arm64-v1.19.34.gz');
+	const prizrak = release('legiz-ru/Prizrak-Core', 'v1.19.34-r4',
+		'prizrak-core-linux-arm64-v1.19.34-r4.gz', 'prizrak-core-linux-mips-hardfloat-v1.19.34-r4.gz');
+	assert.equal(findMihomoReleaseAsset(official, 'arm64'), official.assets[2]);
+	assert.equal(findMihomoReleaseAsset(official, 'amd64-v1'), official.assets[1]);
+	assert.equal(findMihomoReleaseAsset(official, null), null);
+	assert.equal(findMihomoReleaseAsset(prizrak, 'arm64'), prizrak.assets[0]);
+	assert.equal(findMihomoReleaseAsset(prizrak, 'mipsle-softfloat'), null);
+	assert.equal(findMihomoReleaseAsset({...official, assets: [official.assets[0]]}, 'amd64-v1'), null);
+	assert.equal(findMihomoReleaseAsset({...official, assets: [{...official.assets[2], browser_download_url: 'https://example.invalid/core.gz'}]}, 'arm64'), null);
+	assert.equal(await checkASClashPackageUpdate(), null);
+	packageResult = { code: 0, stdout: '4.8.6.1\n' };
+	assert.equal(await checkASClashPackageUpdate(), '4.8.6.1');
+	packageResult = { code: 1, stdout: '' };
+	await assert.rejects(checkASClashPackageUpdate());
 	const success = await runInstall(false);
 	if (success.error || success.files.get('/opt/clash/bin/clash') !== 'new-kernel' || success.running)
 		throw new Error(`Successful kernel installation had unexpected state: error=${success.error && success.error.message}, binary=${success.files.get('/opt/clash/bin/clash')}, running=${success.running}`);

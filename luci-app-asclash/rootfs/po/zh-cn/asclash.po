@@ -620,11 +620,8 @@ msgstr "服务正在重启…"
 msgid "Clash is starting. Cached or currently available lists are applied first; provider-backed lists may be refreshed after the core starts."
 msgstr "Clash 正在启动。首先应用缓存或当前可用的列表；核心启动后，基于 provider 的列表可能会刷新。"
 
-msgid "Clash is restarting. Cached or currently available lists are applied first; provider-backed lists may be refreshed after the core starts."
-msgstr "Clash 正在重启。首先应用缓存或当前可用的列表；核心启动后，基于 provider 的列表可能会再次刷新。"
-
-msgid "Clash is restarting; firewall lists will be rebuilt and applied."
-msgstr "Clash 正在重启；防火墙列表将重新生成并应用。"
+msgid "Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed."
+msgstr "Clash 正在重启。策略一致时复用防火墙列表，需要时重新生成。"
 
 msgid "Post-start provider refresh completed: firewall lists were updated after the core started. The earlier cached-list application was part of the same startup."
 msgstr "核心启动后已刷新 provider 列表并应用防火墙规则。此前应用缓存列表属于同一次启动流程。"
@@ -1581,6 +1578,12 @@ msgstr "正在检查 ASClash 更新…"
 msgid "Could not check for ASClash updates."
 msgstr "无法检查 ASClash 更新。"
 
+msgid "No compatible ASClash package in the latest release."
+msgstr "最新版本中没有适用于此路由器的 ASClash 软件包。"
+
+msgid "No compatible kernel binary in the latest release."
+msgstr "最新版本中没有兼容的内核程序。"
+
 msgid "ASClash update available: v%s"
 msgstr "ASClash 有可用更新：v%s"
 
@@ -1667,3 +1670,69 @@ msgstr "检测到的局域网中，选定的设备绕过 Mihomo，并使用独�
 
 msgid "Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked."
 msgstr "将 ASClash 处理的接口上的客户端 DNS 请求重定向到路由器的解析器（dnsmasq 必须监听 53 端口）。不会拦截路由器自身的请求、WAN 入站流量或已排除接口的流量。处于直连模式的选定 DHCP 设备使用独立的 DNS 监听器。新的 53 端口连接优先于后续防火墙重定向规则。DoT 和 DoH 不会被阻止。"
+
+msgid "DNS and device bypass"
+msgstr "DNS 与设备直连"
+
+msgid "Diagnostics refresh failed"
+msgstr "诊断刷新失败"
+
+msgid "Diagnostics refresh failed. Last successful check: %s"
+msgstr "诊断刷新失败。上次成功检查：%s"
+
+msgid "Last successful check: %s"
+msgstr "上次成功检查：%s"
+
+msgid "Loading…"
+msgstr "加载中…"
+
+msgid "No devices selected for bypass."
+msgstr "未选择直连设备。"
+
+msgid "Packets: DIRECT %s · DNS UDP %s · DNS TCP %s"
+msgstr "数据包：DIRECT %s · DNS UDP %s · DNS TCP %s"
+
+msgid "Separate DNS listener"
+msgstr "独立 DNS 监听器"
+
+msgid "UDP policy rule"
+msgstr "UDP 策略路由规则"
+
+msgid "UDP route via clash-tun"
+msgstr "经 clash-tun 的 UDP 路由"
+
+msgid "Local route in table 101"
+msgstr "路由表 101 中的本地路由"
+
+msgid "TCP REDIRECT"
+msgstr "TCP 重定向"
+
+msgid "TCP uses REDIRECT and UDP uses TPROXY without a TUN interface."
+msgstr "TCP 使用 REDIRECT，UDP 使用 TPROXY，无需 TUN 接口。"
+
+msgid "TCP uses REDIRECT and UDP uses clash-tun."
+msgstr "TCP 使用 REDIRECT，UDP 使用 clash-tun。"
+
+msgid "ASClash REDIRECT requires a single block-style listeners list."
+msgstr "ASClash REDIRECT 需要一个 YAML 块样式的 listeners 列表。"
+
+msgid "The ASClash REDIRECT listener markers are invalid."
+msgstr "ASClash REDIRECT 监听器标记无效。"
+
+msgid "Choose how TCP and UDP are sent to Mihomo. The selected mode applies to traffic that matches the ASClash interception rules."
+msgstr "选择将 TCP 和 UDP 交给 Mihomo 的方式。该模式适用于匹配 ASClash 拦截规则的流量。"
+
+msgid "TCP and UDP use TPROXY. Choose this to intercept both protocols without a virtual interface."
+msgstr "TCP 和 UDP 均使用 TPROXY。适合在不使用虚拟接口的情况下拦截两种协议。"
+
+msgid "TCP uses TPROXY and UDP uses clash-tun. Choose this to keep TPROXY for TCP while routing UDP through the TUN stack."
+msgstr "TCP 使用 TPROXY，UDP 使用 clash-tun。适合保留 TCP 的 TPROXY 并通过 TUN 协议栈处理 UDP。"
+
+msgid "The REDIR listener runs on the router and receives TCP redirected by ASClash from LAN devices and the router itself. UDP uses TPROXY."
+msgstr "REDIR 监听器在路由器上运行，接收 ASClash 从局域网设备和路由器本机重定向的 TCP 流量。UDP 使用 TPROXY。"
+
+msgid "The REDIR listener runs on the router and receives TCP redirected by ASClash from LAN devices and the router itself. UDP uses clash-tun."
+msgstr "REDIR 监听器在路由器上运行，接收 ASClash 从局域网设备和路由器本机重定向的 TCP 流量。UDP 使用 clash-tun。"
+
+msgid "TCP and UDP use clash-tun. Choose this to route both protocols through the TUN stack without TPROXY."
+msgstr "TCP 和 UDP 均通过 clash-tun。适合在不使用 TPROXY 的情况下通过 TUN 协议栈处理两种协议。"

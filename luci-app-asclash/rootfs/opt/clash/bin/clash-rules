@@ -363,6 +363,22 @@ get_config_tproxy_port() {
     echo "$port"
 }
 
+get_config_redirect_port() {
+    awk '
+        /^[[:space:]]*# ASCLASH:TCP-REDIRECT-BEGIN[[:space:]]*$/ { if (seen++) exit 1; managed=1; next }
+        /^[[:space:]]*# ASCLASH:TCP-REDIRECT-END[[:space:]]*$/ { if (!managed) exit 1; managed=0; next }
+        managed {
+            if ($0 ~ /^[[:space:]]*-[[:space:]]+name:[[:space:]]+asclash-redir[[:space:]]*$/) name++
+            if ($0 ~ /^[[:space:]]*type:[[:space:]]+redir[[:space:]]*$/) type++
+            if ($0 ~ /^[[:space:]]*listen:[[:space:]]+0\.0\.0\.0[[:space:]]*$/) listen++
+            if ($0 ~ /^[[:space:]]*port:[[:space:]]+17893[[:space:]]*$/) port++
+        }
+        END {
+            if (seen != 1 || managed || name != 1 || type != 1 || listen != 1 || port != 1) exit 1
+            print 17893
+        }' "$CONFIG_FILE"
+}
+
 # Parse routing-mark from config.yaml (defaults to 2 if absent).
 get_config_routing_mark() {
     [ -f "$CONFIG_FILE" ] || {
@@ -425,7 +441,7 @@ get_config_tun_auto_flags() {
 
 preflight_check_tun_stack() {
     case "$PROXY_MODE" in
-        "tun"|"mixed") ;;
+        "tun"|"mixed"|redirect_tun) ;;
         *) return 0 ;;
     esac
 
@@ -1460,7 +1476,7 @@ grouped_source_artifact_digest() {
 }
 
 grouped_provider_hashes() {
-    local base="$1" rows="$2" scope="${3:-}" name behavior type path full
+    local base="$1" rows="$2" scope="${3:-}" strict="${4:-false}" name behavior type path full
     set --
     while IFS='|' read -r name behavior type path; do
         [ -n "$name" ] || continue
@@ -1473,6 +1489,7 @@ grouped_provider_hashes() {
             /*) full="$path" ;;
             *) full="$base/$path" ;;
         esac
+        [ "$strict" = false ] || [ -s "$full" ] || return 1
         [ ! -f "$full" ] || set -- "$@" "$full"
     done <<EOF
 $rows
@@ -1499,6 +1516,30 @@ attach_grouped_provider_hashes() {
                 path=ENVIRON["ASCLASH_GROUPED_HASH_BASE"] "/" (substr(path, 1, 2) == "./" ? substr(path, 3) : path)
             print digest[path] "|" $0
         }
+    '
+}
+
+# Output content hashes alongside the already selected provider rows.
+# Shadow checks use strict mode. Generators retain their partial-source fallback.
+firewall_provider_content_rows() {
+    local base="$1" rows="$2" scope="${3:-}" strict="${4:-false}" hashes
+    if ! hashes=$(grouped_provider_hashes "$base" "$rows" "$scope" "$strict"); then
+        [ "$strict" = false ] || return 1
+        hashes=""
+    fi
+    if [ "$strict" = false ]; then
+        attach_grouped_provider_hashes "$base" "$rows" "$hashes"
+        return $?
+    fi
+    local checked
+    checked=$(attach_grouped_provider_hashes "$base" "$rows" "$hashes") || return 1
+    printf '%s\n' "$checked" | awk -F'|' -v scope="$scope" '
+        NF {
+            if (scope == "plain" && $3 != "classical" && $3 != "ipcidr") next
+            if (length($1) != 32 || $1 !~ /^[0-9a-f]+$/) { invalid=1; next }
+            print
+        }
+        END { exit invalid }
     '
 }
 
@@ -1556,9 +1597,8 @@ generate_grouped_port_sources_impl() {
             "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" | md5sum)
         identity=${identity%% *}
     fi
-    local provider_hashes hashed_provider_rows
-    provider_hashes=$(grouped_provider_hashes "$base_dir" "$referenced_providers") || provider_hashes=""
-    hashed_provider_rows=$(attach_grouped_provider_hashes "$base_dir" "$referenced_providers" "$provider_hashes") || return 1
+    local hashed_provider_rows
+    hashed_provider_rows=$(firewall_provider_content_rows "$base_dir" "$referenced_providers") || return 1
     while IFS='|' read -r provider_hash _provider _behavior _type _path; do
         case "$_path" in
             ./*) _full="$base_dir/${_path#./}" ;;
@@ -2175,7 +2215,7 @@ apply_grouped_port_nft_rules_impl() {
     local batch_to_apply
     local udp_mark="$MARK_TPROXY"
     local group_count cidr_count
-    [ "$PROXY_MODE" = "mixed" ] && udp_mark="$MARK_TUN_UDP"
+    case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) udp_mark="$MARK_TUN_UDP" ;; esac
     mkdir -p /tmp/clash
     source_digest=$(cat "$GROUPED_FAKEIP_DIGEST_FILE" 2>/dev/null)
     [ -n "$source_digest" ] || {
@@ -3375,6 +3415,9 @@ apply_nft_clash_exclusions_mangle() {
             nft add rule inet clash CLASH_MARK udp dport "$TPROXY_PORT" return
             ;;
     esac
+    if [ -n "${REDIRECT_PORT:-}" ]; then
+        nft add rule inet clash CLASH_MARK tcp dport "$REDIRECT_PORT" return
+    fi
     msg "Clash ports excluded from proxy in mangle"
 }
 
@@ -3393,9 +3436,7 @@ apply_nft_marking_mangle() {
     local fake_ip_range="$1"
     # In MIXED mode UDP uses a separate mark so it can be routed to a different table
     local udp_mark="$MARK_TPROXY"
-    if [ "$PROXY_MODE" = "mixed" ]; then
-        udp_mark="$MARK_TUN_UDP"
-    fi
+    case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) udp_mark="$MARK_TUN_UDP" ;; esac
 
     if [ -n "$fake_ip_range" ]; then
         nft add rule inet clash CLASH_MARK ip daddr "$fake_ip_range" meta l4proto tcp counter meta mark set "$MARK_TPROXY"
@@ -3431,8 +3472,12 @@ prepare_device_bypass() {
     esac
     [ "$DEVICE_BYPASS_DNS_PORT" -gt 53 ] && [ "$DEVICE_BYPASS_DNS_PORT" -le 65535 ] || return 1
     device_bypass_interface=$(device_bypass_lan) || return 1
+    device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT"
+}
+
+device_bypass_dns_listening() {
     # A redirect reaches the LAN address, so a loopback-only socket is insufficient.
-    netstat -lnp 2>/dev/null | awk -v port="$DEVICE_BYPASS_DNS_PORT" '
+    netstat -lnp 2>/dev/null | awk -v port="$1" '
         $4 == "0.0.0.0:" port && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "tcp" && $6 == "LISTEN" { tcp=1 }
         $4 == "0.0.0.0:" port && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "udp" { udp=1 }
         END { exit !(tcp && udp) }
@@ -3472,9 +3517,28 @@ disable_device_bypass_unlocked() {
 # TPROXY:  TCP+UDP both redirected via the configured TPROXY port
 # MIXED:   TCP only redirected via TPROXY (mark 0x0001); UDP routed to clash-tun by fwmark 0x0003
 # TUN:     no TPROXY; all traffic routed to clash-tun by kernel via fwmark 0x0001
+apply_nft_tcp_redirect() {
+    case "$PROXY_MODE" in redirect_tun|redirect_tproxy) ;; *) return 0 ;; esac
+    local hook redirect_ct_bit=0x40000000
+    for hook in prerouting output; do
+        # Run after fw4 destination NAT and both ASClash DNS redirects.
+        nft add chain inet clash "tcp_redirect_$hook" "{ type nat hook $hook priority -99; policy accept; }"
+        nft add rule inet clash "tcp_redirect_$hook" ct status dnat return
+        nft add rule inet clash "tcp_redirect_$hook" meta nfproto ipv4 fib daddr type local return
+        nft add rule inet clash "tcp_redirect_$hook" meta nfproto ipv4 meta mark "$MARK_TPROXY" meta l4proto tcp ct mark set ct mark or "$redirect_ct_bit" counter redirect to ":$REDIRECT_PORT"
+    done
+    nft add chain inet clash tcp_redirect_guard '{ type filter hook input priority -1; policy accept; }'
+    nft add rule inet clash tcp_redirect_guard meta nfproto ipv4 tcp dport "$REDIRECT_PORT" ct status dnat ct mark and "$redirect_ct_bit" != 0 accept
+    nft add rule inet clash tcp_redirect_guard tcp dport "$REDIRECT_PORT" counter drop
+}
+
 apply_nft_tproxy_proxy() {
     case "$PROXY_MODE" in
-        "tun")
+        redirect_tproxy)
+            nft add rule inet clash proxy ct status dnat return
+            nft add rule inet clash proxy meta nfproto ipv4 meta mark "$MARK_TUN_UDP" meta l4proto udp counter tproxy ip to 127.0.0.1:"$TPROXY_PORT"
+            ;;
+        "tun"|redirect_tun)
             msg "TPROXY rules skipped (TUN mode - all traffic routes via clash-tun)"
             ;;
         "mixed")
@@ -3496,7 +3560,7 @@ apply_nft_tproxy_proxy() {
 # Falls back to inet clash base chains when fw4 is absent.
 apply_nft_tun_forward_rules() {
     case "$PROXY_MODE" in
-        "tun"|"mixed") ;;
+        "tun"|"mixed"|redirect_tun) ;;
         *) return 0 ;;
     esac
 
@@ -3541,7 +3605,7 @@ teardown_nft_tun_forward_rules() {
 validate_forward_state() {
     load_all_settings_once
     case "$PROXY_MODE" in
-        "tun"|"mixed") ;;
+        "tun"|"mixed"|redirect_tun) ;;
         *) return 0 ;;
     esac
 
@@ -3567,7 +3631,7 @@ validate_forward_state() {
 repair_forward_rules() {
     load_all_settings_once
     case "$PROXY_MODE" in
-        "tun"|"mixed") ;;
+        "tun"|"mixed"|redirect_tun) ;;
         *) return 0 ;;
     esac
     if hash nft 2>/dev/null; then
@@ -3644,8 +3708,10 @@ apply_nft_output_rules() {
 
     # In MIXED mode router-originated UDP must use the TUN mark (0x0003 → table 101 → clash-tun)
     local output_udp_mark="$MARK_TPROXY"
-    if [ "$PROXY_MODE" = "mixed" ]; then
-        output_udp_mark="$MARK_TUN_UDP"
+    case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) output_udp_mark="$MARK_TUN_UDP" ;; esac
+
+    if [ -n "${REDIRECT_PORT:-}" ]; then
+        nft add rule inet clash output tcp dport "$REDIRECT_PORT" return
     fi
 
     # Mark fake-ip destinations before the root-process bypass below. Router
@@ -3786,7 +3852,7 @@ apply_nft_rules_impl() {
     # by the transparent proxy and can reach their internal destination.
     nft add rule inet clash mangle ct status dnat return
     msg "DNAT traffic exclusion rule applied"
-    apply_nft_device_bypass "$fake_ip_range" || { rollback_nft_rules "$nft_failure_file"; return 1; }
+    profile_run firewall_nft_device_bypass apply_nft_device_bypass "$fake_ip_range" || { rollback_nft_rules "$nft_failure_file"; return 1; }
 
     # Create a named set for proxy server IPs for efficient management
     nft add set inet clash proxy_servers '{ type ipv4_addr; flags interval; auto-merge; }'
@@ -3812,7 +3878,7 @@ apply_nft_rules_impl() {
                 }
             }
             END { if (count > 0) print "add element inet clash fakeip_whitelist { " line " }" }
-        ' "$FAKEIP_WHITELIST_IPS_FILE" | nft -f -
+        ' "$FAKEIP_WHITELIST_IPS_FILE" | profile_run firewall_nft_whitelist nft -f -
         msg "Populated fakeip_whitelist nft set with $(wc -l < "$FAKEIP_WHITELIST_IPS_FILE" | xargs) entries (mode: $fake_ip_filter_mode)."
     fi
 
@@ -3820,7 +3886,7 @@ apply_nft_rules_impl() {
         "explicit")
             apply_nft_explicit_interface_mangle || { rollback_nft_rules "$nft_failure_file"; return 1; }
             if [ -n "$fake_ip_range" ]; then
-                apply_nft_output_rules "$server_ips" "" "$fake_ip_filter_mode" "$fake_ip_range"
+                profile_run firewall_nft_output apply_nft_output_rules "$server_ips" "" "$fake_ip_filter_mode" "$fake_ip_range"
                 msg "nftables output rules applied for local fake-ip traffic (explicit mode)"
             fi
             ;;
@@ -3830,7 +3896,7 @@ apply_nft_rules_impl() {
             nft add rule inet clash mangle jump CLASH_MARK
 
             # In exclude mode, we also need to process locally generated traffic
-            apply_nft_output_rules "$server_ips" "$excluded_interfaces" "$fake_ip_filter_mode" "$fake_ip_range"
+            profile_run firewall_nft_output apply_nft_output_rules "$server_ips" "$excluded_interfaces" "$fake_ip_filter_mode" "$fake_ip_range"
             msg "nftables output rules applied (exclude mode)"
             ;;
     esac
@@ -3858,13 +3924,13 @@ apply_nft_rules_impl() {
         grouped_use_regular_chain=true apply_grouped_port_nft_rules || { rollback_nft_rules "$nft_failure_file"; return 1; }
     fi
 
-    apply_nft_marking_mangle "$fake_ip_range"
+    profile_run firewall_nft_marking apply_nft_marking_mangle "$fake_ip_range"
 
-    # Apply TPROXY rules
-    apply_nft_tproxy_proxy
+    profile_run firewall_nft_redirect apply_nft_tcp_redirect
+    profile_run firewall_nft_tproxy apply_nft_tproxy_proxy
 
     # Allow forwarding between LAN and clash-tun in TUN/MIXED mode
-    apply_nft_tun_forward_rules
+    profile_run firewall_nft_tun_forward apply_nft_tun_forward_rules
 
     if [ -f "$nft_failure_file" ]; then
         warn "One or more nftables commands failed; rolling back the incomplete firewall setup"
@@ -3991,6 +4057,10 @@ setup_routing_rules() {
     # Keep setup idempotent and mode-safe across restarts/reloads.
     teardown_routing_rules
     case "$PROXY_MODE" in
+        redirect_tproxy)
+            ip route replace local default dev lo table "$TABLE_TUN_UDP" 2>/dev/null || return 1
+            ip rule add pref "$PREF_TUN_UDP" fwmark "$MARK_TUN_UDP" table "$TABLE_TUN_UDP" 2>/dev/null
+            ;;
         "tun")
             # local default dev lo prevents marked packets from being
             # black-holed while clash-tun is still coming up; the hotplug
@@ -4005,14 +4075,16 @@ setup_routing_rules() {
                 msg "TUN route set immediately (clash-tun already up)" || \
                 msg "TUN route will be installed by clash-tun hotplug"
             ;;
-        "mixed")
-            ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
+        "mixed"|redirect_tun)
+            if [ "$PROXY_MODE" = mixed ]; then
+                ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
+                ip rule add pref "$PREF_TPROXY" fwmark "$MARK_TPROXY" table "$TABLE_TPROXY" 2>/dev/null || return 1
+            fi
             # Keep marked UDP from falling through to the main table while
             # clash-tun is absent or being recreated.
             ip route replace unreachable default table "$TABLE_TUN_UDP" 2>/dev/null || return 1
-            ip rule add pref "$PREF_TPROXY" fwmark "$MARK_TPROXY" table "$TABLE_TPROXY" 2>/dev/null || return 1
             ip rule add pref "$PREF_TUN_UDP" fwmark "$MARK_TUN_UDP" table "$TABLE_TUN_UDP" 2>/dev/null || return 1
-            msg "Routing: TCP fwmark $MARK_TPROXY → table $TABLE_TPROXY pref $PREF_TPROXY, UDP fwmark $MARK_TUN_UDP → table $TABLE_TUN_UDP pref $PREF_TUN_UDP (MIXED mode)"
+            msg "Routing: UDP fwmark $MARK_TUN_UDP → table $TABLE_TUN_UDP pref $PREF_TUN_UDP ($PROXY_MODE)"
             # Best-effort: install the real route immediately if already up.
             ip route replace default dev clash-tun table "$TABLE_TUN_UDP" 2>/dev/null && \
                 msg "TUN route set immediately (clash-tun already up)" || \
@@ -4034,8 +4106,11 @@ teardown_routing_rules() {
     # Other policy-routing users may keep unrelated routes in tables 100/101.
     # approach — any stale entries from previous configurations are cleared.
     while ip route del local default dev lo table "$TABLE_TPROXY" 2>/dev/null; do :; done
+    while ip route del unreachable default table "$TABLE_TPROXY" metric 42760 2>/dev/null; do :; done
+    while ip route del unreachable default table "$TABLE_TUN_UDP" metric 42760 2>/dev/null; do :; done
     while ip route del default dev clash-tun table "$TABLE_TPROXY" 2>/dev/null; do :; done
     while ip route del default dev clash-tun table "$TABLE_TUN_UDP" 2>/dev/null; do :; done
+    while ip route del local default dev lo table "$TABLE_TUN_UDP" 2>/dev/null; do :; done
     while ip route del unreachable default table "$TABLE_TUN_UDP" 2>/dev/null; do :; done
 
     # ip rule del removes only ONE matching rule per call; use an unbounded
@@ -4084,10 +4159,9 @@ refresh_fakeip_whitelist_file_impl() {
     : > "$_fp_issues_file"
     local scan_started
     scan_started=$(profile_now_ms)
-    local provider_rows provider_hashes hashed_provider_rows
+    local provider_rows hashed_provider_rows
     provider_rows=$(select_rule_provider_rows "$_fp_providers" "$_fp_selected" selected) || return 1
-    provider_hashes=$(grouped_provider_hashes "$_fp_base_dir" "$provider_rows" plain) || provider_hashes=""
-    hashed_provider_rows=$(attach_grouped_provider_hashes "$_fp_base_dir" "$provider_rows" "$provider_hashes") || return 1
+    hashed_provider_rows=$(firewall_provider_content_rows "$_fp_base_dir" "$provider_rows" plain) || return 1
     _fp_current_digest=$(
         {
             printf 'generator=3\nmode=%s\nselected=%s\ninline-ipcidr=%s\n' \
@@ -4281,12 +4355,39 @@ EOF
     return 0
 }
 
+fakeip_whitelist_source_key() {
+    local hash=sha256sum digest
+    if [ ! -f "$FAKEIP_WHITELIST_FILE" ]; then
+        printf '%s\n' 'v1:missing'
+        return 0
+    fi
+    command -v "$hash" >/dev/null 2>&1 || hash=md5sum
+    digest=$("$hash" < "$FAKEIP_WHITELIST_FILE") || return 1
+    printf 'v1:%s:%s\n' "$hash" "${digest%% *}"
+}
+
 stage_fakeip_whitelist_entries() {
     local whitelist_tmp="${FAKEIP_WHITELIST_IPS_FILE}.tmp.$$"
-    if ! read_fakeip_whitelist_entries > "$whitelist_tmp" || ! mv -f "$whitelist_tmp" "$FAKEIP_WHITELIST_IPS_FILE"; then
+    local key_file="${FAKEIP_WHITELIST_IPS_FILE}.source-key" key previous after
+    key=$(fakeip_whitelist_source_key) || return 1
+    if [ -f "$FAKEIP_WHITELIST_IPS_FILE" ] && [ -f "$key_file" ] &&
+       IFS= read -r previous < "$key_file" && [ "$previous" = "$key" ]; then
+        [ -z "${ASCLASH_PROFILE_FILE:-}" ] || printf 'cache|firewall_whitelist_stage|hit\n' >> "$ASCLASH_PROFILE_FILE"
+        return 0
+    fi
+    [ -z "${ASCLASH_PROFILE_FILE:-}" ] || printf 'cache|firewall_whitelist_stage|miss\n' >> "$ASCLASH_PROFILE_FILE"
+    if ! read_fakeip_whitelist_entries > "$whitelist_tmp" ||
+       ! after=$(fakeip_whitelist_source_key) || [ "$after" != "$key" ] ||
+       ! rm -f "$key_file" || ! mv -f "$whitelist_tmp" "$FAKEIP_WHITELIST_IPS_FILE"; then
         rm -f "$whitelist_tmp"
         return 1
     fi
+    # Publish the key only after the snapshot. A failed key write forces revalidation.
+    if ! printf '%s\n' "$key" > "${whitelist_tmp}.key" ||
+       ! mv -f "${whitelist_tmp}.key" "$key_file"; then
+        rm -f "${whitelist_tmp}.key"
+    fi
+    return 0
 }
 
 fakeip_whitelist_digest() {
@@ -4474,10 +4575,12 @@ tun_route_ensure_policy_state() {
             ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
             tun_route_reset_rule "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY"
             ;;
-        "mixed")
-            ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
+        "mixed"|redirect_tun)
+            if [ "$PROXY_MODE" = mixed ]; then
+                ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
+                tun_route_reset_rule "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" || return 1
+            fi
             ip route replace unreachable default table "$TABLE_TUN_UDP" 2>/dev/null || return 1
-            tun_route_reset_rule "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" || return 1
             tun_route_reset_rule "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" || return 1
             ;;
     esac
@@ -4496,7 +4599,7 @@ tun_route_setup_unlocked() {
                 msg "TUN policy routing restored: fwmark $MARK_TPROXY → table $TABLE_TPROXY (default via clash-tun)" || \
                 { msg "ERROR: Failed to restore TUN route (clash-tun is not ready)"; return 1; }
             ;;
-        "mixed")
+        "mixed"|redirect_tun)
             tun_route_ensure_policy_state || return 1
             ip route replace default dev clash-tun table "$TABLE_TUN_UDP" 2>/dev/null && \
                 msg "MIXED UDP policy routing restored: fwmark $MARK_TUN_UDP → table $TABLE_TUN_UDP (default via clash-tun)" || \
@@ -4514,6 +4617,8 @@ tun_route_setup() {
 
 tun_route_fallback_unlocked() {
     load_all_settings_once
+    # UDP TPROXY uses a local route even if an old TUN device just disappeared.
+    policy_route_exists "$TABLE_TUN_UDP" "local default dev lo" && return 0
     # Settings may already reflect a newly saved mode while the old routes
     # remain active until restart. Restore both reserved-table fallbacks so a
     # tunnel removal cannot make either fwmark rule fall through to main.
@@ -4529,7 +4634,7 @@ tun_route_fallback() {
 tun_route_watch_unlocked() {
     load_all_settings_once
     case "$PROXY_MODE" in
-        "tun"|"mixed") tun_route_setup_unlocked ;;
+        "tun"|"mixed"|redirect_tun) tun_route_setup_unlocked ;;
         *) msg "tun_route_watch: nothing to do for proxy mode '$PROXY_MODE'" ;;
     esac
 }
@@ -4560,6 +4665,14 @@ policy_route_exists() {
 validate_policy_routing_state() {
     load_all_settings_once
     case "$PROXY_MODE" in
+        redirect_tun)
+            policy_rule_exists "$MARK_TUN_UDP" "$TABLE_TUN_UDP" &&
+                policy_route_exists "$TABLE_TUN_UDP" "default dev clash-tun"
+            ;;
+        redirect_tproxy)
+            policy_rule_exists "$MARK_TUN_UDP" "$TABLE_TUN_UDP" &&
+                policy_route_exists "$TABLE_TUN_UDP" "local default dev lo"
+            ;;
         "tun")
             policy_rule_exists "$MARK_TPROXY" "$TABLE_TPROXY" || return 1
             policy_route_exists "$TABLE_TPROXY" "default dev clash-tun" || return 1
@@ -4583,7 +4696,7 @@ validate_policy_routing_state() {
 repair_policy_routing_state() {
     load_all_settings_once
     case "$PROXY_MODE" in
-        "tun"|"mixed")
+        "tun"|"mixed"|redirect_tun)
             tun_route_setup
             ;;
         *)
@@ -4602,7 +4715,7 @@ repair_policy_routing_state() {
 # processing and performance degradation. Disable it on start, restore on stop.
 disable_bridge_nf_call() {
     case "$PROXY_MODE" in
-        "tproxy"|"mixed") ;;
+        "tproxy"|"mixed"|redirect_tproxy) ;;
         *) return 0 ;;
     esac
     lsmod | grep -q br_netfilter || return 0
@@ -4667,7 +4780,7 @@ apply_firewall_policy_with_capture() {
        cmp -s "$grouped_source_capture_dir/source-digest" "$grouped_source_capture_dir/applied-in-cycle" &&
        cmp -s "$grouped_source_capture_dir/source-digest" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"; then
         local udp_mark="$MARK_TPROXY"
-        [ "$PROXY_MODE" != mixed ] || udp_mark="$MARK_TUN_UDP"
+        case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) udp_mark="$MARK_TUN_UDP" ;; esac
         capture_grouped_renderer_snapshot /tmp/clash/fakeip_port_groups.nft "$udp_mark" "$grouped_source_capture_dir" ||
             warn "Could not publish grouped source snapshot"
     else
@@ -4697,7 +4810,22 @@ apply_firewall_policy() {
     fi
 
     # Load all settings once from the file
-    load_all_settings_once
+    profile_run firewall_settings load_all_settings_once
+    local REDIRECT_PORT=""
+    case "$PROXY_MODE" in
+        redirect_tun|redirect_tproxy)
+            REDIRECT_PORT=$(get_config_redirect_port) || {
+                warn "REDIRECT requires the ASClash listener in config.yaml; save the mode in LuCI again"
+                set_list_progress "failed"
+                return 1
+            }
+            if [ "$PROXY_MODE" = redirect_tproxy ] && [ "$REDIRECT_PORT" -eq "$TPROXY_PORT" ]; then
+                warn "REDIRECT and TPROXY require different ports in this mode"
+                set_list_progress "failed"
+                return 1
+            fi
+            ;;
+    esac
     preflight_check_tun_stack
 
     if ! hash nft 2>/dev/null; then
@@ -4707,7 +4835,7 @@ apply_firewall_policy() {
     fi
 
     local server_ips fake_ip_config fake_ip_range fake_ip_filter_mode
-    server_ips=$(extract_server_ips)
+    server_ips=$(profile_run firewall_server_ips extract_server_ips)
     fake_ip_config=$(profile_run config_parse extract_fake_ip_config) || {
         warn "Refusing to apply firewall rules because Fake-IP settings could not be parsed"
         set_list_progress "failed"
@@ -4733,7 +4861,7 @@ apply_firewall_policy() {
         AUTO_FAKEIP_DEFER_MISSING="true"
         refresh_fakeip_whitelist_file || return 1
         AUTO_FAKEIP_DEFER_MISSING="false"
-        stage_fakeip_whitelist_entries || return 1
+        profile_run firewall_whitelist_stage stage_fakeip_whitelist_entries || return 1
         generate_grouped_port_sources >/dev/null || {
             warn "Grouped IP-CIDR rule generation failed; refusing to start with an incomplete firewall policy"
             set_list_progress "failed"
@@ -4759,6 +4887,12 @@ apply_firewall_policy() {
         "mixed")
             msg "Proxy mode: MIXED (TCP via TPROXY port $TPROXY_PORT, UDP via clash-tun)"
             ;;
+        redirect_tun)
+            msg "Proxy mode: TCP REDIRECT port $REDIRECT_PORT, UDP via clash-tun"
+            ;;
+        redirect_tproxy)
+            msg "Proxy mode: TCP REDIRECT port $REDIRECT_PORT, UDP via TPROXY port $TPROXY_PORT"
+            ;;
         *)
             msg "Proxy mode: TPROXY (TCP+UDP via TPROXY port $TPROXY_PORT)"
             ;;
@@ -4783,7 +4917,7 @@ apply_firewall_policy() {
     set_list_progress "applying"
     msg "Using nftables for traffic redirection"
     if apply_nft_rules "$server_ips" "$fake_ip_range" "$fake_ip_filter_mode"; then
-        setup_routing_rules || {
+        profile_run firewall_policy_routing setup_routing_rules || {
             warn "Policy-routing setup failed; rolling back nftables rules"
             teardown_routing_rules
             rollback_nft_rules "" true
@@ -4813,7 +4947,7 @@ apply_firewall_policy() {
     # clash table intact. The include file causes fw4 to call repair_forward_rules
     # after it rebuilds its own tables. Only active in TUN/MIXED modes.
     case "$PROXY_MODE" in
-        "tun"|"mixed")
+        "tun"|"mixed"|redirect_tun)
             mkdir -p /var/etc
             # Remove the old include name during the package-name migration.
             uci -q delete firewall.ssclash 2>/dev/null || true
@@ -4983,6 +5117,36 @@ capture_grouped_refresh_policy() (
         END { exit !(grouped && jumps == 1) }
     ' "$stage/clash" || exit 1
     cmp -s "$CONFIG_FILE" "$stage/config" && cmp -s "$SETTINGS_FILE" "$stage/settings" || exit 1
+    local mode table
+    mode=$(sed -n 's/^PROXY_MODE=//p' "$stage/settings") || exit 1
+    case "$mode" in
+        tun) table="$TABLE_TPROXY" ;;
+        mixed|redirect_tun) table="$TABLE_TUN_UDP" ;;
+        *) table="" ;;
+    esac
+    if [ -n "$table" ]; then
+        awk '$2 != "clash-tun:"' "$stage/links" > "$stage/restart-links" &&
+        awk '$2 != "clash-tun"' "$stage/addresses" > "$stage/restart-addresses" &&
+        awk -v table="$table" -v tcp_table="$TABLE_TPROXY" -v udp_table="$TABLE_TUN_UDP" '
+            {
+                device=""; routing_table=""; metric=""
+                for (i=1; i<NF; i++) {
+                    if ($i=="dev") device=$(i+1)
+                    if ($i=="table") routing_table=$(i+1)
+                    if ($i=="metric") metric=$(i+1)
+                }
+                if (device=="clash-tun") next
+                # The TUN removal hook installs both reserved-table fallbacks.
+                if ($2=="default" && (metric=="" || metric=="0") && routing_table==tcp_table &&
+                    $1=="local" && device=="lo") next
+                if ($2=="default" && (metric=="" || metric=="0") && routing_table==udp_table &&
+                    $1=="unreachable" && device=="") next
+                if ($2=="default" && metric=="42760" && routing_table==table &&
+                    $1=="unreachable" && device=="") next
+                print
+            }
+        ' "$stage/routes" > "$stage/restart-routes" || exit 1
+    fi
     (
         cd "$stage" || exit 1
         LC_ALL=C sha256sum ./*
@@ -4994,14 +5158,166 @@ grouped_atomic_refresh_enabled() {
         [ -x /opt/clash/lib/grouped-go/cidr-intersect ]
 }
 
+changed_firewall_policy_components() {
+    awk '
+        $2 !~ /^\.\/(addresses|clash|config|dhcp|firewall|fw4|links|network|restart-addresses|restart-links|restart-routes|routes|rules|settings|subscription|subscription-missing)$/ { next }
+        FILENAME == ARGV[1] { saved[$2]=$1; next }
+        saved[$2]!=$1 { changed[$2]=1 }
+        { delete saved[$2] }
+        END {
+            for (name in saved) changed[name]=1
+            count=split("addresses clash config dhcp firewall fw4 links network restart-addresses restart-links restart-routes routes rules settings subscription subscription-missing", names, " ")
+            for (i=1; i<=count; i++)
+                if ("./" names[i] in changed) { printf "%s%s", separator, names[i]; separator="," }
+        }
+    ' "$1" "$2"
+}
+
+capture_restart_reuse_sources() {
+    local mode selected providers base rows key
+    mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") || return 1
+    case "$mode" in tproxy|tun|mixed|redirect_tun|redirect_tproxy) ;; *) return 1 ;; esac
+    selected=$(sed -n 's/^DEVICE_BYPASS_IPS=//p' "$SETTINGS_FILE" | tail -n 1)
+    case "$selected" in ''|'""'|"''") ;; *) return 1 ;; esac
+    [ ! -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ] &&
+        cmp -s "$GROUPED_FAKEIP_DIGEST_FILE" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" || return 1
+    providers=$(extract_rule_providers) && base=$(get_providers_base_dir) || return 1
+    rows=$(firewall_provider_content_rows "$base" "$providers" plain true) || return 1
+    key=$(fakeip_whitelist_source_key) || return 1
+    [ "$key" = "$(cat "${FAKEIP_WHITELIST_IPS_FILE}.source-key" 2>/dev/null)" ] || return 1
+    printf 'whitelist|%s\n%s\n' "$key" "$rows"
+}
+
+restart_reuse_policy_view() {
+    local mode="$1" file="$2"
+    case "$mode" in
+        tun|mixed|redirect_tun)
+            awk '$2 !~ /^\.\/(addresses|links|routes)$/' "$file"
+            ;;
+        *) cat "$file" ;;
+    esac
+}
+
 remember_grouped_refresh_policy() {
-    local stage
+    local stage sources="${GROUPED_REFRESH_POLICY_FILE}.sources"
     stage=$(mktemp /tmp/clash/.grouped-policy-record.XXXXXX) || return 0
+    rm -f "$sources"
     if ! capture_grouped_refresh_policy > "$stage" ||
        ! mv -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"; then
         rm -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"
+    elif capture_restart_reuse_sources > "$stage"; then
+        mv -f "$stage" "$sources" || rm -f "$stage"
+    else
+        rm -f "$stage"
     fi
 }
+
+check_restart_reuse_shadow() (
+    local stage sources="${GROUPED_REFRESH_POLICY_FILE}.sources" started ended components mode
+    local require_match="${1:-false}"
+    started=$(profile_now_ms)
+    report() {
+        local result="$1"
+        shift
+        ended=$(profile_now_ms)
+        msg "Firewall restart shadow: $* ($((ended - started)) ms)"
+        [ "$require_match" = true ] || result=0
+        exit "$result"
+    }
+    acquire_update_lock >/dev/null || report 1 "full apply (rules operation busy)"
+    ASCLASH_OPERATION_LOCK_HELD=true
+    stage=$(mktemp -d /tmp/clash/.restart-shadow.XXXXXX) || report 1 "full apply (temporary storage unavailable)"
+    trap 'rm -rf "$stage"; rmdir "$CLASH_RULES_UPDATE_LOCK" 2>/dev/null' EXIT
+    [ -s "$sources" ] && [ -s "$GROUPED_REFRESH_POLICY_FILE" ] || report 1 "full apply (baseline unavailable)"
+    capture_restart_reuse_sources > "$stage/sources" || report 1 "full apply (sources unavailable or mode unsupported)"
+    cmp -s "$stage/sources" "$sources" || report 1 "full apply (provider or whitelist contents changed)"
+    capture_grouped_refresh_policy > "$stage/policy" || report 1 "full apply (live policy unavailable)"
+    mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") || report 1 "full apply (mode unavailable)"
+    case "$mode" in
+        tun|mixed|redirect_tun)
+            grep -q '  ./restart-routes$' "$GROUPED_REFRESH_POLICY_FILE" ||
+                report 1 "full apply (TUN restart baseline unavailable)"
+            ;;
+    esac
+    restart_reuse_policy_view "$mode" "$GROUPED_REFRESH_POLICY_FILE" > "$stage/saved" &&
+        restart_reuse_policy_view "$mode" "$stage/policy" > "$stage/live" ||
+        report 1 "full apply (live policy unavailable)"
+    if ! cmp -s "$stage/live" "$stage/saved"; then
+        components=$(changed_firewall_policy_components "$stage/saved" "$stage/live")
+        report 1 "full apply (live policy changed: ${components:-unknown})"
+    fi
+    report 0 "candidate (sources and live policy match)"
+)
+
+restart_reuse_listeners_ready() {
+    local core_pid="$1" mode tcp_port="" udp_port=""
+    case "$core_pid" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$core_pid" 2>/dev/null || return 1
+    mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") || return 1
+    case "$mode" in
+        redirect_tun|redirect_tproxy) tcp_port=$(get_config_redirect_port) || return 1 ;;
+        tproxy|mixed) tcp_port=$(get_config_tproxy_port) || return 1 ;;
+        tun) return 0 ;;
+        *) return 1 ;;
+    esac
+    case "$mode" in
+        tproxy|redirect_tproxy) udp_port=$(get_config_tproxy_port) || return 1 ;;
+    esac
+    netstat -lnp 2>/dev/null | awk -v pid="$core_pid" -v tcp_port="$tcp_port" -v udp_port="$udp_port" '
+        index($NF, pid "/") != 1 { next }
+        $1 ~ /^tcp6?$/ && $6 == "LISTEN" && $4 ~ (":" tcp_port "$") { tcp=1 }
+        $1 ~ /^udp6?$/ && $4 ~ (":" udp_port "$") { udp=1 }
+        END { exit !((tcp_port == "" || tcp) && (udp_port == "" || udp)) }
+    '
+}
+
+restart_reuse_tun_guard() {
+    local operation="$1" mode table
+    mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") || return 1
+    case "$mode" in
+        tun) table="$TABLE_TPROXY" ;;
+        mixed|redirect_tun) table="$TABLE_TUN_UDP" ;;
+        tproxy|redirect_tproxy) return 0 ;;
+        *) return 1 ;;
+    esac
+    case "$operation" in
+        hold)
+            validate_policy_routing_state &&
+                ip route replace unreachable default table "$table" metric 42760
+            ;;
+        release)
+            validate_policy_routing_state &&
+                ip route del unreachable default table "$table" metric 42760 || return 1
+            case "$mode" in
+                tun) ip route del unreachable default table "$TABLE_TUN_UDP" metric 0 2>/dev/null || : ;;
+                redirect_tun) ip route del local default dev lo table "$TABLE_TPROXY" metric 0 2>/dev/null || : ;;
+            esac
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+confirm_start_dns_policy() (
+    local before="$1" after="$2" stage current
+    [ "$before" != "$after" ] || exit 0
+    [ -s "${GROUPED_REFRESH_POLICY_FILE}.sources" ] || exit 0
+    acquire_update_lock >/dev/null || exit 0
+    stage=$(mktemp /tmp/clash/.grouped-policy-dhcp.XXXXXX) || exit 0
+    trap 'rm -f "$stage"; rmdir "$CLASH_RULES_UPDATE_LOCK" 2>/dev/null' EXIT
+    uci export dhcp > "$stage" && current=$(sha256sum < "$stage") || exit 0
+    [ "${current%% *}" = "$after" ] || exit 0
+    awk -v before="$before" -v after="$after" '
+        $2 == "./dhcp" {
+            if ($1 != before) exit 1
+            print after "  ./dhcp"
+            matched++
+            next
+        }
+        { print }
+        END { if (matched != 1) exit 1 }
+    ' "$GROUPED_REFRESH_POLICY_FILE" > "$stage" || exit 0
+    mv -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"
+)
 
 # Status 2 means the full apply path is required. After a transaction attempt
 # a failure returns 1 so the previous policy stays active for a retry.
@@ -5024,7 +5340,7 @@ try_grouped_refresh_transaction() (
     trap 'exit 1' HUP INT TERM
     checksum=$(md5sum "$batch") || fallback applied-batch-unreadable
     [ "${checksum%% *}" = "$(cat "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE" 2>/dev/null)" ] || fallback applied-batch-checksum-mismatch
-    [ "$PROXY_MODE" != mixed ] || udp_mark="$MARK_TUN_UDP"
+    case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) udp_mark="$MARK_TUN_UDP" ;; esac
     profile_run grouped_nft_render render_grouped_port_nft_batch "$stage/next" "$udp_mark" &&
         [ -s "$stage/next" ] || fallback render-failed
     set -- grouped-refresh-batch "$batch" "$stage/next"
@@ -5042,18 +5358,7 @@ try_grouped_refresh_transaction() (
     capture_grouped_refresh_policy > "$stage/current" || fallback live-policy-unavailable
     if ! cmp -s "$stage/current" "$GROUPED_REFRESH_POLICY_FILE"; then
         local components
-        components=$(awk '
-            $2 !~ /^\.\/(addresses|clash|config|dhcp|firewall|fw4|links|network|routes|rules|settings|subscription|subscription-missing)$/ { next }
-            NR==FNR { saved[$2]=$1; next }
-            saved[$2]!=$1 { changed[$2]=1 }
-            { delete saved[$2] }
-            END {
-                for (name in saved) changed[name]=1
-                count=split("addresses clash config dhcp firewall fw4 links network routes rules settings subscription subscription-missing", names, " ")
-                for (i=1; i<=count; i++)
-                    if ("./" names[i] in changed) { printf "%s%s", separator, names[i]; separator="," }
-            }
-        ' "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
+        components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
         fallback "policy-changed (${components:-unknown})"
     fi
     if ! profile_run grouped_nft_atomic nft -f "$stage/transaction"; then
@@ -5196,6 +5501,20 @@ case "$1" in
         prepare_device_bypass
         exit $?
         ;;
+    device-bypass-status)
+        CLASH_RULES_QUIET=1
+        load_all_settings_once
+        if device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT"; then
+            printf 'listener|active\n'
+        fi
+        if nft list chain inet clash mangle 2>/dev/null | grep -Eq 'jump device_bypass([[:space:]]|$)'; then
+            printf 'direct\n'
+            nft list chain inet clash device_bypass 2>/dev/null
+        fi
+        printf 'dns\n'
+        nft list chain inet clash device_bypass_dns 2>/dev/null || :
+        exit 0
+        ;;
     start)
         start
         ;;
@@ -5204,6 +5523,21 @@ case "$1" in
         ;;
     restart)
         restart
+        ;;
+    restart-reuse-shadow)
+        check_restart_reuse_shadow
+        ;;
+    restart-reuse-eligible)
+        check_restart_reuse_shadow true
+        ;;
+    restart-reuse-listeners-ready)
+        restart_reuse_listeners_ready "${2:-}"
+        ;;
+    restart-reuse-tun-guard)
+        with_operation_lock restart_reuse_tun_guard "${2:-}"
+        ;;
+    confirm-start-dns-policy)
+        confirm_start_dns_policy "${2:-}" "${3:-}"
         ;;
     update)
         run_update_cycle "update" "ready"

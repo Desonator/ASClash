@@ -24,11 +24,13 @@ extract_function() {
 	extract_function teardown_routing_rules
 	extract_function tun_route_ensure_policy_state
 	extract_function tun_route_fallback_unlocked
+	extract_function policy_route_exists
 	cat <<'EOF'
 ip() {
   printf '%s\n' "$*" >> "$IP_CALLS"
   case "$1 $2" in
     'rule del'|'route del') return 1 ;;
+    'route show') [ "${LOCAL_UDP_ROUTE:-false}" = false ] || printf '%s\n' 'local default dev lo';;
     *) return 0 ;;
   esac
 }
@@ -61,6 +63,18 @@ grep -F -q 'route replace unreachable default table 101' "$IP_CALLS" || {
   printf '%s\n' 'A tunnel removal during a saved-mode transition did not restore both reserved-table fallbacks.' >&2
   exit 1
 }
+: > "$IP_CALLS"
+PROXY_MODE=redirect_tun
+setup_routing_rules
+grep -Fq 'route replace unreachable default table 101' "$IP_CALLS"
+! grep -Fq 'rule add pref 1000 ' "$IP_CALLS"
+: > "$IP_CALLS"
+PROXY_MODE=redirect_tproxy
+setup_routing_rules
+grep -Fq 'route replace local default dev lo table 101' "$IP_CALLS"
+! grep -Fq 'rule add pref 1000 ' "$IP_CALLS"
+LOCAL_UDP_ROUTE=true tun_route_fallback_unlocked
+! grep -Fq 'route replace unreachable default table 101' "$IP_CALLS"
 EOF
 } > "$TEST_DIR/test.sh"
 

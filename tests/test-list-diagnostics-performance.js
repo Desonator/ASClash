@@ -24,3 +24,91 @@ assert.strictEqual(groupedActive(parent, grouped), true);
 assert.strictEqual(groupedActive(parent, missing), false);
 assert.strictEqual(groupedActive({ ok: true, output: '' }, grouped), false);
 assert.strictEqual(groupedActive(grouped, missing), true);
+
+const calls = [];
+let packets = 8;
+const mockFs = {
+	async read(file) {
+		calls.push(file);
+		if (file.endsWith('/settings')) return 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112';
+		return '';
+	},
+	async exec(file, args) {
+		calls.push([file, ...args].join(' '));
+		if (args[0] === 'version') return { code: 0, stdout: '{}\n200' };
+		if (args[0] === 'device-bypass-status') return { code: 0, stdout: [
+			'listener|active', 'direct',
+			'ip saddr 192.168.1.111 ip daddr 198.18.0.0/15 counter packets 3 bytes 180 drop',
+			`ip saddr 192.168.1.111 counter packets ${packets} bytes 800 accept`,
+			'dns',
+			'ip saddr 192.168.1.111 udp dport 53 counter packets 2 bytes 120 redirect to :1053',
+			'ip saddr 192.168.1.111 tcp dport 53 counter packets 0 bytes 0 redirect to :1053'
+		].join('\n') };
+		return { code: 0, stdout: '' };
+	}
+};
+const diagnostics = new Function('view', 'fs', 'L', 'view_asclash_utils', '_', 'E', source)(
+	{ extend: view => view }, mockFs, { resolveDefault: (result, fallback) => result.catch(() => fallback) },
+	{ getClashRunning: async () => true },
+	message => Object.assign(new String(message), { format: (...args) => message.replace(/%[ds]/g, () => args.shift()) }),
+	(tag, attrs, children) => ({
+		tag, attrs, children,
+		addEventListener() {}
+	})
+);
+function assertNoNullChildren(node) {
+	if (!node?.tag || !Array.isArray(node.children)) return;
+	for (const child of node.children) {
+		assert.notStrictEqual(child, null, `LuCI renders null as text in <${node.tag}>`);
+		assertNoNullChildren(child);
+	}
+}
+async function checkPolling() {
+	const initial = await diagnostics.load();
+	assert.strictEqual(initial.listener, true);
+	assert.deepStrictEqual(initial.bypass.map(({ previous, ...row }) => row), [
+		{ address: '192.168.1.111', direct: 8, tcp: 0, udp: 2 },
+		{ address: '192.168.1.112', direct: null, tcp: null, udp: null }
+	]);
+	assert(calls.some(call => call.endsWith('fakeip-port-summary.txt')));
+	assert(!calls.some(call => call.includes('logread')));
+	assert(calls.some(call => call.includes('-t list set')));
+	calls.length = 0;
+	packets = 10;
+	const refreshed = await diagnostics.load(initial);
+	assert(!calls.some(call => call.endsWith('fakeip-port-summary.txt')));
+	assert.strictEqual(refreshed.bypass[0].previous.direct, 8);
+	assert.strictEqual(refreshed.bypass[0].direct, 10);
+	for (const bypass of [[], refreshed.bypass]) {
+		const sections = diagnostics.renderSections({ ...refreshed, bypass });
+		for (const section of Object.values(sections)) assertNoNullChildren(section);
+		const overview = sections.overview.children[1].children[0];
+		assert(overview.children.every(item => item.children[0].attrs.class === 'asclash-diagnostics-label'));
+	}
+	const stopped = {
+		...refreshed, serviceRunning: false, api: { state: 'error', detail: 'unreachable' },
+		files: {
+			...refreshed.files,
+			'/opt/clash/settings': 'PROXY_MODE=mixed\nFORCE_DNS_REDIRECT=true',
+			'/tmp/clash/asclash-list-diagnostics.txt': 'cycle|waiting|123|service-start'
+		},
+		dnsRedirect: { ok: true, output: 'comment "asclash-force-dns-udp"\ncomment "asclash-force-dns-tcp"' }
+	};
+	const overviewBadges = data => diagnostics.renderSections(data).overview.children[1].children[0]
+		.children.map(item => item.children[1]);
+	const stoppedBadges = overviewBadges(stopped);
+	assert.deepStrictEqual(stoppedBadges.map(badge => String(badge.children)),
+		['Stopped', 'Not checked', 'Not checked', 'Service stopped', 'Not checked']);
+	assert(stoppedBadges.every(badge => !badge.attrs.style.includes('#198754')));
+	assert.deepStrictEqual(overviewBadges({ ...stopped, serviceRunning: null })
+		.map(badge => String(badge.children)), Array(5).fill('Not checked'));
+	const runningBadges = overviewBadges({ ...stopped, serviceRunning: true });
+	assert.strictEqual(String(runningBadges[1].children), 'Problem');
+	assert.strictEqual(String(runningBadges[3].children), 'Active');
+	assert.strictEqual(String(runningBadges[4].children), 'Needs attention');
+	console.log('Diagnostics polling, cached summaries and DIRECT counters passed.');
+}
+checkPolling().catch(error => {
+	console.error(error);
+	process.exitCode = 1;
+});

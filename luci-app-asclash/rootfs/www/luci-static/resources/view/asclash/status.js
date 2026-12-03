@@ -278,9 +278,13 @@ function createASClashUpdateSection() {
         showAction(updateButton, false);
         setStatus(_('Checking for ASClash updates…'));
         try {
-            const result = await fs.exec('/opt/clash/bin/asclash-update', ['check']);
-            const latest = String(result.stdout || '').trim();
-            if (result.code !== 0 || !latest) throw new Error(result.stderr || _('Could not check for ASClash updates.'));
+            const latest = await view_asclash_utils.checkASClashPackageUpdate();
+            if (!latest) {
+                updateAvailable = false;
+                setStatus(_('No compatible ASClash package in the latest release.'), 'warning');
+                showAction(checkButton, true);
+                return;
+            }
             updateAvailable = compareASClashVersions(latest, currentVersion) > 0;
             if (updateAvailable) {
                 setStatus(_('ASClash update available: v%s').format(latest), 'warning');

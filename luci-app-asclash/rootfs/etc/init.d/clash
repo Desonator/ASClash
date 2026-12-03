@@ -7,7 +7,7 @@ USE_PROCD=1
 CLASH_DIR="/opt/clash"
 CLASH_BIN="${CLASH_DIR}/bin/clash"
 CLASH_RULES="${CLASH_DIR}/bin/clash-rules"
-BYPASS_DNS_INIT="/etc/init.d/asclash-bypass-dns"
+BYPASS_DNS_INIT="${CLASH_DIR}/bin/asclash-bypass-dns"
 RULESET_TMPFS="/tmp/clash/ruleset"
 RULESET_LINK="${CLASH_DIR}/ruleset"
 PROXY_PROVIDERS_TMPFS="/tmp/clash/proxy_providers"
@@ -24,7 +24,9 @@ fi
 
 # Function to log messages
 msg() {
-	logger -p daemon.info -st "clash[$$]" "$*"
+	local priority=info
+	case "$*" in ERROR:*) priority=err ;; WARNING:*) priority=warning ;; esac
+	logger -p "daemon.$priority" -st "clash[$$]" "$*"
 }
 
 # Function to check the existence of files/directories
@@ -182,8 +184,8 @@ write_dns_backup() {
 }
 
 # Function to configure DNS
-setup_dns() {
-	local dns_settings dns_enabled dns_listen dns_host dns_port dns_target dns_server dns_server_owned
+read_dns_target() {
+	local dns_settings dns_enabled dns_listen dns_host dns_port
 	dns_settings=$(awk '
 	function trim(s) {
 		gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
@@ -215,12 +217,6 @@ setup_dns() {
 	dns_enabled=${dns_settings%%|*}
 	dns_listen=${dns_settings#*|}
 	if [ "$dns_enabled" != "enabled" ]; then
-		# Recover DNS settings left behind by an unclean shutdown before leaving
-		# dnsmasq untouched for this disabled-DNS configuration.
-		if [ -f "$DNS_BACKUP_FILE" ]; then
-			restore_dns || return 1
-		fi
-		msg "Mihomo DNS is disabled; leaving dnsmasq upstream settings unchanged"
 		return 0
 	fi
 	case "$dns_listen" in
@@ -241,12 +237,11 @@ setup_dns() {
 		return 1
 	fi
 	case "$dns_host" in
-		0.0.0.0|\*|localhost) dns_target="127.0.0.1#$dns_port" ;;
+		0.0.0.0|\*|localhost) dns_host=127.0.0.1 ;;
 		*[!0-9.]*)
 			msg "ERROR: Unsupported IPv4 DNS listen host: '$dns_host'"
 			return 1
 			;;
-		*) dns_target="$dns_host#$dns_port" ;;
 	esac
 	case "$dns_host" in
 		0.0.0.0|\*|localhost) ;;
@@ -257,11 +252,15 @@ setup_dns() {
 			fi
 			;;
 	esac
-	dns_server="$dns_target"
+	printf '%s#%s\n' "$dns_host" "$dns_port"
+}
+
+setup_dns() {
+	local dns_server="$1" dns_server_owned
 
 	# Check if the server is already added
 	local existing_server
-	existing_server=$(uci get dhcp.@dnsmasq[0].server 2>/dev/null | grep -F -x "$dns_server")
+	existing_server=$(uci -q get dhcp.@dnsmasq[0].server | tr ' ' '\n' | grep -Fx "$dns_server")
 	dns_server_owned=1
 	if [ -n "$existing_server" ] && [ "$dns_server" != "127.0.0.1#7874" ]; then
 		dns_server_owned=0
@@ -322,7 +321,7 @@ setup_dns() {
 		return 1
 	fi
 
-	msg "DNS settings configured: dnsmasq -> $dns_server (Mihomo listen: $dns_listen)"
+	msg "DNS settings configured: dnsmasq -> $dns_server"
 	return 0
 }
 
@@ -438,19 +437,47 @@ remove_firewall_rules() {
 			msg "Firewall rules removed"
 		else
 			msg "WARNING: Failed to remove firewall rules"
+			return 1
 		fi
 	fi
 }
 
 # Function to restart dnsmasq
 restart_dnsmasq() {
-	if /etc/init.d/dnsmasq restart >/dev/null 2>&1; then
+	local output
+	if output=$(/etc/init.d/dnsmasq restart 2>&1); then
 		msg "dnsmasq restarted successfully"
 		return 0
 	else
-		msg "ERROR: Failed to restart dnsmasq"
+		msg "ERROR: Failed to restart dnsmasq${output:+: $output}"
 		return 1
 	fi
+}
+
+restore_dnsmasq() {
+	[ -f "$DNS_BACKUP_FILE" ] || return 0
+	restore_dns || return 1
+	restart_dnsmasq
+}
+
+dns_settings_match() {
+	[ -n "$1" ] && [ -f "$DNS_BACKUP_FILE" ] &&
+		grep -Fxq "DNS_SERVER=$1" "$DNS_BACKUP_FILE" &&
+		[ "$(uci -q get dhcp.@dnsmasq[0].cachesize)" = 0 ] &&
+		[ "$(uci -q get dhcp.@dnsmasq[0].noresolv)" = 1 ] &&
+		uci -q get dhcp.@dnsmasq[0].server | tr ' ' '\n' | grep -Fxq "$1"
+}
+
+wait_for_core_dns() {
+	local target="$1" attempt=0
+	while [ "$attempt" -lt 6 ]; do
+		if busybox nslookup -type=A -timeout=1 -retry=1 "-port=${target##*#}" localhost. "${target%#*}" >/dev/null 2>&1; then
+			return 0
+		fi
+		attempt=$((attempt + 1))
+		sleep 1
+	done
+	return 1
 }
 
 start_device_bypass_dns() {
@@ -468,15 +495,43 @@ start_device_bypass_dns() {
         attempt=$((attempt + 1))
         sleep 1
     done
-    "$BYPASS_DNS_INIT" stop
+    stop_device_bypass_dns
     return 1
 }
 
 stop_device_bypass_dns() {
-    [ ! -x "$BYPASS_DNS_INIT" ] || "$BYPASS_DNS_INIT" stop
+    local response status list
+    response=$(ubus call service delete '{"name":"asclash-bypass-dns"}' 2>&1) && return 0
+    status=$?
+    # A missing optional service is a normal result. Verify that procd
+    # answers before treating Not Found as an already completed stop.
+    # ubus builds can return either the status or its negative (wrapped to 252).
+    if { [ "$status" -eq 4 ] || [ "$status" -eq 252 ]; } &&
+       list=$(ubus call service list '{"name":"asclash-bypass-dns"}' 2>/dev/null) &&
+       ! printf '%s\n' "$list" | grep -q '"asclash-bypass-dns"[[:space:]]*:'; then
+        return 0
+    fi
+    msg "WARNING: Failed to stop separate DNS (ubus status $status)${response:+: $response}"
+    return "$status"
+}
+
+validate_clash_config() {
+	local output result=0
+	output=$("$CLASH_BIN" -d "$CLASH_DIR" -t 2>&1) || result=$?
+	if [ "$result" -ne 0 ]; then
+		printf '%s\n' "$output" >&2
+		return "$result"
+	fi
+	[ -n "$output" ] || return 0
+	printf '%s\n' "$output" | awk '
+		/^WARN\[[^]]+\][[:space:]]+.+ provider is Classical, only matching it contain domain rule[[:space:]]*$/ { next }
+		/^time="[^"]+" level=warning msg="[^"]+ provider is Classical, only matching it contain domain rule"[[:space:]]*$/ { next }
+		{ print }
+	'
 }
 
 start_service() {
+	clash_start_prepared=false
 	msg "Starting Clash service..."
 
 	restore_upgrade_config_backup || return 1
@@ -488,45 +543,25 @@ start_service() {
 	setup_clash_directories || return 1
 
 	# Check Clash configuration
-	if ! "$CLASH_BIN" -d "$CLASH_DIR" -t; then
+	if ! validate_clash_config; then
 		msg "ERROR: Clash configuration test failed"
 		return 1
 	fi
+	clash_dns_target=$(read_dns_target) || return 1
 	start_device_bypass_dns || {
 		msg "WARNING: Separate DNS unavailable; device bypass is suspended"
 		mkdir -p /tmp/clash && printf 'suspended\n' > /tmp/clash/device-bypass.suspended || return 1
 	}
 
-	# Apply firewall rules — failure is fatal: without redirect rules traffic
-	# bypasses the proxy entirely, which makes the DNS-to-Clash setup incoherent.
-	apply_firewall_rules || {
+	if [ "${keep_firewall:-false}" = true ] && "$CLASH_RULES" restart-reuse-eligible; then
+		msg "Keeping the checked firewall policy for this restart"
+	elif ! apply_firewall_rules; then
 		msg "ERROR: Failed to apply firewall rules, aborting start"
 		stop_device_bypass_dns
 		return 1
-	}
-
-	# Set up DNS — on failure, roll back the firewall rules we just applied.
-	setup_dns || {
-		msg "ERROR: Failed to configure DNS, restoring any staged dnsmasq changes and rolling back firewall rules"
-		if [ -f "$DNS_BACKUP_FILE" ]; then
-			restore_dns || msg "WARNING: DNS rollback after setup failure was incomplete; backup retained for retry"
-			/etc/init.d/dnsmasq restart >/dev/null 2>&1 || msg "WARNING: Failed to restart dnsmasq after DNS setup rollback"
-		fi
-		remove_firewall_rules
-		stop_device_bypass_dns
-		return 1
-	}
-
-	# Restart dnsmasq to apply the new DNS settings — on failure, restore DNS
-	# config and roll back firewall rules so the system is left consistent.
-	restart_dnsmasq || {
-		msg "ERROR: Failed to restart dnsmasq, rolling back DNS and firewall rules"
-		restore_dns
-		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-		remove_firewall_rules
-		stop_device_bypass_dns
-		return 1
-	}
+	else
+		keep_firewall=false
+	fi
 
 	# Start Clash via procd
 	procd_open_instance
@@ -537,34 +572,67 @@ start_service() {
 	procd_set_param file "$CLASH_DIR/config.yaml"
 	procd_close_instance
 
-	msg "Clash service started successfully"
+	clash_start_prepared=true
 }
 
 stop_service() {
+	local status=0 registration
 	msg "Stopping Clash service..."
 
-	# Remove firewall rules
-	remove_firewall_rules
-	stop_device_bypass_dns
+	[ "${keep_firewall:-false}" = true ] || remove_firewall_rules || status=1
+	stop_device_bypass_dns || status=1
+	[ "${keep_dns:-false}" = true ] || restore_dnsmasq || status=1
 
-	# Restore DNS settings
-	restore_dns
+	if [ "$status" -eq 0 ]; then
+		msg "Clash firewall and DNS cleanup complete"
+	else
+		msg "WARNING: Clash firewall or DNS cleanup incomplete"
+	fi
 
-	# Restart dnsmasq
-	restart_dnsmasq || {
-		msg "WARNING: Failed to restart dnsmasq during stop"
-	}
+	# rc.common unconditionally deletes the procd service after this hook.
+	# End an explicit stop here if procd confirms it is already absent.
+	if [ "${action:-}" = stop ] && [ "$#" -eq 0 ] &&
+	   registration=$(ubus call service list '{"name":"clash"}' 2>/dev/null) &&
+	   [ "$(printf '%s\n' "$registration" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')" = '{}' ]; then
+		exit "$status"
+	fi
+	return "$status"
+}
 
-	msg "Clash service stopped"
+restart() {
+	local keep_dns=false keep_firewall=false reuse_requested=false target
+	if target=$(read_dns_target) && dns_settings_match "$target" && pidof dnsmasq >/dev/null 2>&1; then
+		keep_dns=true
+		if [ "${ASCLASH_RESTART_REUSE:-true}" = true ] && [ "$#" -eq 0 ] &&
+		   [ -x "$CLASH_RULES" ] && service_running &&
+		   "$CLASH_RULES" restart-reuse-eligible &&
+		   "$CLASH_RULES" restart-reuse-tun-guard hold; then
+			keep_firewall=true
+			reuse_requested=true
+		fi
+	fi
+	trap '' TERM
+	stop "$@"
+	trap - TERM
+	if start "$@"; then
+		return 0
+	fi
+	if [ "$reuse_requested" = true ]; then
+		msg "WARNING: Firewall reuse restart failed, retrying with full application"
+		keep_firewall=false
+		if service_running; then
+			stop
+		else
+			stop_service
+		fi
+		start "$@" && return 0
+	fi
+	restore_dnsmasq || msg "ERROR: Failed to restore DNS after restart failure"
+	return 1
 }
 
 reload_service() {
-	msg "Reloading Clash service..."
-
-	stop
-	start
-
-	msg "Clash service reloaded"
+	restart "$@"
 }
 
 provider_wait_uptime() {
@@ -606,7 +674,23 @@ wait_for_firewall_providers() {
 }
 
 service_started() {
-	# Called by procd every time the service process (re)starts, including respawns.
+	# rc.common calls this after submitting the instance to procd.
+	[ "${clash_start_prepared:-false}" = true ] || return 1
+	if ! activate_clash_dns; then
+		[ "${keep_firewall:-false}" != true ] || return 1
+		msg "ERROR: Clash DNS activation failed, stopping Clash and restoring DNS"
+		keep_dns=false stop
+		return 1
+	fi
+	if [ "${keep_firewall:-false}" = true ]; then
+		local pid
+		pid=$(ubus call service list '{"name":"clash"}' |
+			jsonfilter -e '@.clash.instances.*.pid') || return 1
+		if ! "$CLASH_RULES" restart-reuse-listeners-ready "$pid"; then
+			msg "WARNING: REDIR or TPROXY listener unavailable after reusing firewall"
+			return 1
+		fi
+	fi
 	# The package-installed /etc/hotplug.d/net/99-clash-tun handles the normal
 	# case: when mihomo creates clash-tun, the kernel event fires the hotplug script
 	# which calls `clash-rules tun_route_setup`.
@@ -615,21 +699,34 @@ service_started() {
 	local proxy_mode=""
 	[ -f "$SETTINGS_FILE" ] && proxy_mode=$(grep '^PROXY_MODE=' "$SETTINGS_FILE" | cut -d= -f2 | tr -d '[:space:]')
 	case "$proxy_mode" in
-		mixed|tun)
+		mixed|tun|redirect_tun)
 			if [ -f "$CLASH_RULES" ]; then
-				"$CLASH_RULES" tun_route_watch
+				if [ "${keep_firewall:-false}" != true ]; then
+					"$CLASH_RULES" tun_route_watch
+				fi
 				local i=0
 				while [ "$i" -lt 30 ]; do
 					[ -d /sys/class/net/clash-tun ] && break
 					sleep 1
 					i=$((i + 1))
 				done
-				"$CLASH_RULES" tun_route_setup
-				"$CLASH_RULES" repair_policy
-				"$CLASH_RULES" repair_forward_rules
+				if [ "${keep_firewall:-false}" = true ]; then
+					[ -d /sys/class/net/clash-tun ] &&
+						"$CLASH_RULES" tun_route_setup &&
+						"$CLASH_RULES" repair_forward_rules || return 1
+				else
+					"$CLASH_RULES" tun_route_setup
+					"$CLASH_RULES" repair_policy
+					"$CLASH_RULES" repair_forward_rules
+				fi
 			fi
 			;;
 	esac
+	if [ "${keep_firewall:-false}" = true ]; then
+		CLASH_RULES_QUIET=1 "$CLASH_RULES" validate_policy &&
+			"$CLASH_RULES" restart-reuse-tun-guard release || return 1
+	fi
+	msg "Clash service started successfully"
 
 	# Firewall preparation in start_service() runs before procd launches Mihomo,
 	# so rule-provider files on the tmpfs-backed ruleset path may not exist yet.
@@ -640,6 +737,53 @@ service_started() {
 		wait_for_firewall_providers >/dev/null 2>&1 </dev/null &
 	fi
 }
+
+activate_clash_dns() {
+	if [ -z "$clash_dns_target" ]; then
+		restore_dnsmasq
+		return $?
+	fi
+	if ! wait_for_core_dns "$clash_dns_target"; then
+		msg "ERROR: Mihomo DNS did not answer at $clash_dns_target"
+		return 1
+	fi
+	if [ "${keep_dns:-false}" = true ] && dns_settings_match "$clash_dns_target"; then
+		msg "Mihomo DNS ready at $clash_dns_target, keeping dnsmasq running"
+		return 0
+	fi
+	# A stale backup may belong to a different DNS listener after a crash.
+	if [ -f "$DNS_BACKUP_FILE" ] && ! dns_settings_match "$clash_dns_target"; then
+		restore_dns || return 1
+	fi
+	setup_dns_and_confirm_policy "$clash_dns_target"
+}
+
+setup_dns_and_confirm_policy() (
+	local target="$1" stage="" before after snapshot
+	if [ -s /tmp/clash/grouped-refresh-policy.sources ] &&
+	   stage=$(mktemp -d /tmp/clash/.startup-dns.XXXXXX); then
+		trap 'rm -rf "$stage"' EXIT
+		uci export dhcp > "$stage/before" || rm -f "$stage/before"
+	fi
+	setup_dns "$target" && restart_dnsmasq || return 1
+	if [ -n "$stage" ] && [ -f "$stage/before" ] && dns_settings_match "$target" &&
+	   uci export dhcp > "$stage/after"; then
+		for snapshot in before after; do
+			awk -v server="'$target'" '
+				$1 == "config" { dns = ($2 == "dnsmasq" && ++dns_sections == 1) }
+				dns && ($1 == "option" || $1 == "list") &&
+					(($2 == "server" && $3 == server && NF == 3) ||
+					 $2 == "cachesize" || $2 == "noresolv") { next }
+				{ print }
+			' "$stage/$snapshot" > "$stage/$snapshot.other" || return 0
+		done
+		if cmp -s "$stage/before.other" "$stage/after.other"; then
+			before=$(sha256sum < "$stage/before") && after=$(sha256sum < "$stage/after") &&
+				"$CLASH_RULES" confirm-start-dns-policy "${before%% *}" "${after%% *}" || :
+		fi
+	fi
+	return 0
+)
 
 service_triggers() {
 	procd_add_reload_trigger "clash"

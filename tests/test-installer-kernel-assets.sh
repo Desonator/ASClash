@@ -68,11 +68,20 @@ printf '%s\n' 'Installer kernel asset selection test passed.'
 info() { :; }
 log() { :; }
 die() { exit 1; }
-opkg() { printf 'opkg %s\n' "$*"; }
-apk() { printf 'apk %s\n' "$*"; }
+opkg() {
+    if [ "$1" = print-architecture ]; then printf 'arch %s 10\n' "${MANAGER_ARCH:-$DISTRIB_ARCH}";
+    else printf 'opkg %s\n' "$*"; fi
+}
+apk() {
+    if [ "$1" = --print-arch ]; then printf '%s\n' "${MANAGER_ARCH:-$DISTRIB_ARCH}";
+    else printf 'apk %s\n' "$*"; fi
+}
 while IFS='|' read -r DISTRIB_ARCH arch asset; do
-    detect_arch
-    [ "$MIHOMO_ARCH" = "$arch" ]
+    for PKG_MGR in opkg apk; do
+        detect_arch
+        [ "$MIHOMO_ARCH" = "$arch" ]
+        if (MANAGER_ARCH=unknown_board; detect_arch); then exit 1; fi
+    done
     for MIHOMO_REPO in MetaCubeX/mihomo legiz-ru/Prizrak-Core; do
         prefix=$(printf '%s' "${MIHOMO_REPO#*/}" | tr '[:upper:]' '[:lower:]')
         MIHOMO_VER=v1.2.3

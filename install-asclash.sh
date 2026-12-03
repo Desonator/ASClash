@@ -102,6 +102,18 @@ detect_arch() {
         x86_64) MIHOMO_ARCH=amd64-compatible ;;
         *) die "Архитектура OpenWrt не поддерживается: ${ARCH_PKG:-DISTRIB_ARCH отсутствует}" ;;
     esac
+    case "$PKG_MGR" in
+        apk)
+            [ "$(apk --print-arch 2>/dev/null)" = "$ARCH_PKG" ] ||
+                die "Архитектура apk не совпадает с $ARCH_PKG"
+            ;;
+        opkg)
+            opkg print-architecture 2>/dev/null | awk -v arch="$ARCH_PKG" '
+                $1 == "arch" && $2 == arch { found=1 }
+                END { exit !found }
+            ' || die "opkg не поддерживает архитектуру $ARCH_PKG"
+            ;;
+    esac
     info "OpenWrt target: ${DISTRIB_TARGET:-неизвестен}"
     info "Архитектура пакета: $ARCH_PKG; ядро Mihomo: $MIHOMO_ARCH"
 }
@@ -191,27 +203,30 @@ choose_mihomo_source() {
 }
 
 release_package_url() {
-    local json="$1" format="$2" arch="${3:-}"
-    printf '%s\n' "$json" | awk -v format="$format" -v arch="$arch" '
-        /"browser_download_url"[[:space:]]*:/ {
-            url = $0
-            sub(/.*"browser_download_url"[[:space:]]*:[[:space:]]*"/, "", url)
-            sub(/".*/, "", url)
-            if (url !~ /^https:\/\/github\.com\/Desonator\/ASClash\/releases\/download\//)
-                next
-            name = url
-            sub(/^.*\//, "", name)
-            if (name !~ ("^luci-app-asclash[-_].*\\." format "$"))
-                next
-            stem = substr(name, 1, length(name) - length(format) - 1)
-            if (arch != "" && substr(stem, length(stem) - length(arch)) == "_" arch) {
-                exact = url
-                exact_count++
+    local json="$1" format="$2" arch="$3" version="$4"
+    [ -n "$arch" ] && [ -n "$version" ] || return 1
+    printf '%s\n' "$json" | awk -v format="$format" -v arch="$arch" -v version="$version" '
+        BEGIN {
+            prefix="https://github.com/Desonator/ASClash/releases/download/v" version "/luci-app-asclash"
+            tail="_" arch "." format
+        }
+        {
+            while (match($0, /"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]+"/)) {
+                url=substr($0,RSTART,RLENGTH)
+                $0=substr($0,RSTART+RLENGTH)
+                sub(/^[^:]*:[[:space:]]*"/,"",url)
+                sub(/"$/,"",url)
+                if (index(url,prefix)!=1 || substr(url,length(url)-length(tail)+1)!=tail) continue
+                middle=substr(url,length(prefix)+1,length(url)-length(prefix)-length(tail))
+                if (substr(middle,1,1)!="_" && (format!="apk" || substr(middle,1,1)!="-")) continue
+                if (substr(middle,2,length(version))!=version) continue
+                revision=substr(middle,length(version)+2)
+                if (revision!="" && revision !~ /^-r[0-9]+$/) continue
+                exact=url
+                count++
             }
         }
-        END {
-            if (exact_count == 1) print exact
-        }
+        END { if (count==1) print exact }
     '
 }
 
@@ -232,8 +247,8 @@ fetch_asclash_release() {
     [ -z "$ASCLASH_VER" ] && die "Не удалось распарсить tag_name из ответа GitHub API"
     info "Последняя версия ASClash: ${B}v${ASCLASH_VER}${N}"
 
-    ASCLASH_APK_URL=$(release_package_url "$RELEASE_JSON" apk "$ARCH_PKG")
-    ASCLASH_IPK_URL=$(release_package_url "$RELEASE_JSON" ipk "$ARCH_PKG")
+    ASCLASH_APK_URL=$(release_package_url "$RELEASE_JSON" apk "$ARCH_PKG" "$ASCLASH_VER")
+    ASCLASH_IPK_URL=$(release_package_url "$RELEASE_JSON" ipk "$ARCH_PKG" "$ASCLASH_VER")
 
     if [ "$PKG_MGR" = "apk" ]; then
         [ -z "$ASCLASH_APK_URL" ] && die "Не найден пакет .apk ASClash для ${ARCH_PKG:-неизвестной архитектуры}"
@@ -313,7 +328,7 @@ get_mihomo_asset_list() {
 
 find_mihomo_asset() {
     local owner_repo candidate_arches candidate expected asset_line matches count
-    owner_repo=$(printf '%s' "${MIHOMO_REPO#*/}" | tr '[:upper:]' '[:lower:]')
+    owner_repo=$(printf '%s\n' "${MIHOMO_REPO#*/}" | awk '{ print tolower($0) }')
     case "$MIHOMO_ARCH" in
         amd64-compatible|amd64) candidate_arches="amd64-v1 amd64-compatible" ;;
         *) candidate_arches="$MIHOMO_ARCH" ;;
@@ -321,7 +336,7 @@ find_mihomo_asset() {
 
     for candidate in $candidate_arches; do
         for expected in "${owner_repo}-linux-${candidate}-${MIHOMO_VER}.gz" "mihomo-linux-${candidate}-${MIHOMO_VER}.gz"; do
-            asset_line=$(printf '%s\n' "$MIHOMO_ASSET_LIST" | awk -F'|' -v name="$expected" '$1 == name { print; exit }')
+            asset_line=$(printf '%s\n' "$MIHOMO_ASSET_LIST" | awk -F'|' -v name="$expected" '$1 == name { match_row=$0; count++ } END { if (count==1) print match_row }')
             if [ -n "$asset_line" ]; then
                 MIHOMO_ASSET_FILENAME=${asset_line%%|*}
                 MIHOMO_URL=${asset_line#*|}
@@ -378,7 +393,7 @@ prepare_mihomo() {
     info "Релиз: ${B}${MIHOMO_VER}${N}; asset: ${MIHOMO_ASSET_FILENAME}"
 
     case "$MIHOMO_URL" in
-        "$MIHOMO_BASE"/download/*) ;;
+        "$MIHOMO_BASE/download/$MIHOMO_VER/$MIHOMO_ASSET_FILENAME") ;;
         *) die "Недопустимый URL ядра для $MIHOMO_REPO" ;;
     esac
 

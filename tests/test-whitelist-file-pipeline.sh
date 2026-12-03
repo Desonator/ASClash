@@ -5,7 +5,9 @@ RULES_SCRIPT="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 FAKEIP_WHITELIST_IPS_FILE="$TEST_DIR/whitelist"
+FAKEIP_WHITELIST_FILE="$TEST_DIR/source"
 msg() { :; }
+profile_run() { shift; "$@"; }
 nft() {
     if [ "$*" = '-f -' ]; then cat > "$TEST_DIR/batch"; fi
 }
@@ -20,7 +22,7 @@ nft() {
     ' "$RULES_SCRIPT"
     printf '}\n'
 } > "$TEST_DIR/functions"
-for name in stage_fakeip_whitelist_entries is_valid_ip is_valid_ipv4_cidr filter_auto_fakeip_entries; do
+for name in fakeip_whitelist_source_key stage_fakeip_whitelist_entries is_valid_ip is_valid_ipv4_cidr filter_auto_fakeip_entries; do
     awk -v name="$name" '
         $0 ~ ("^" name "\\(\\) \\{") { active=1 }
         active { print }
@@ -61,7 +63,22 @@ cp "$FAKEIP_WHITELIST_IPS_FILE" "$TEST_DIR/previous"
 if stage_fakeip_whitelist_entries; then exit 1; fi
 cmp "$FAKEIP_WHITELIST_IPS_FILE" "$TEST_DIR/previous"
 [ ! -e "${FAKEIP_WHITELIST_IPS_FILE}.tmp.$$" ]
-read_fakeip_whitelist_entries() { printf '%s\n' '192.0.2.0/24'; }
+read_fakeip_whitelist_entries() { [ ! -f "$FAKEIP_WHITELIST_FILE" ] || cat "$FAKEIP_WHITELIST_FILE"; }
+printf '%s\n' '192.0.2.0/24' > "$FAKEIP_WHITELIST_FILE"
 stage_fakeip_whitelist_entries
 [ "$(cat "$FAKEIP_WHITELIST_IPS_FILE")" = 192.0.2.0/24 ]
+read_fakeip_whitelist_entries() { return 1; }
+stage_fakeip_whitelist_entries
+printf '%s\n' '198.51.100.0/24' > "$FAKEIP_WHITELIST_FILE"
+if stage_fakeip_whitelist_entries; then exit 1; fi
+[ "$(cat "$FAKEIP_WHITELIST_IPS_FILE")" = 192.0.2.0/24 ]
+read_fakeip_whitelist_entries() { cat "$FAKEIP_WHITELIST_FILE"; : > "$FAKEIP_WHITELIST_FILE"; }
+if stage_fakeip_whitelist_entries; then exit 1; fi
+[ "$(cat "$FAKEIP_WHITELIST_IPS_FILE")" = 192.0.2.0/24 ]
+read_fakeip_whitelist_entries() { [ ! -f "$FAKEIP_WHITELIST_FILE" ] || cat "$FAKEIP_WHITELIST_FILE"; }
+stage_fakeip_whitelist_entries
+[ ! -s "$FAKEIP_WHITELIST_IPS_FILE" ]
+rm -f "$FAKEIP_WHITELIST_FILE"
+stage_fakeip_whitelist_entries
+[ ! -s "$FAKEIP_WHITELIST_IPS_FILE" ]
 printf '%s\n' 'Whitelist file pipeline tests passed.'

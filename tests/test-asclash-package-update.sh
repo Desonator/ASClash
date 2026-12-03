@@ -27,7 +27,7 @@ extract_function() {
 json=$(cat "$1")
 version=$(release_version "$json")
 format=${2:-ipk}
-url=$(release_package_url "$json" "$format")
+url=$(release_package_url "$json" "$format" aarch64_cortex-a53 "$version")
 printf '%s|%s\n' "$version" "$url"
 EOF
 } > "$TEST_DIR/test.sh"
@@ -45,11 +45,11 @@ cat > "$TEST_DIR/release.json" <<'EOF'
 EOF
 
 actual=$(sh "$TEST_DIR/test.sh" "$TEST_DIR/release.json" ipk)
-expected='4.8.2.46|https://github.com/Desonator/ASClash/releases/download/v4.8.2.46/luci-app-asclash_4.8.2.46_all.ipk'
+expected='4.8.2.46|'
 [ "$actual" = "$expected" ] || { printf 'Wrong IPK release selected: %s\n' "$actual" >&2; exit 1; }
 
 actual=$(sh "$TEST_DIR/test.sh" "$TEST_DIR/release.json" apk)
-expected='4.8.2.46|https://github.com/Desonator/ASClash/releases/download/v4.8.2.46/luci-app-asclash-4.8.2.46-r1.apk'
+expected='4.8.2.46|'
 [ "$actual" = "$expected" ] || { printf 'Wrong APK release selected: %s\n' "$actual" >&2; exit 1; }
 
 cat > "$TEST_DIR/multi.json" <<'EOF'
@@ -69,25 +69,23 @@ for caller in "$HELPER" "$SCRIPT_DIR/../install-asclash.sh"; do
         "$caller" > "$TEST_DIR/select"
     . "$TEST_DIR/select"
     json=$(cat "$TEST_DIR/multi.json")
-    url=$(release_package_url "$json" ipk aarch64_cortex-a53)
+    url=$(release_package_url "$json" ipk aarch64_cortex-a53 4.8.2.46)
     [ "${url##*/}" = luci-app-asclash_4.8.2.46_aarch64_cortex-a53.ipk ]
-    url=$(release_package_url "$json" ipk mipsel_24kc)
-    if [ "$caller" = "$HELPER" ]; then
-        [ "${url##*/}" = luci-app-asclash_4.8.2.46_all.ipk ]
-    else
-        [ -z "$url" ]
-    fi
-    url=$(release_package_url "$json" apk aarch64_cortex-a53)
+    [ -z "$(release_package_url "$json" ipk mipsel_24kc 4.8.2.46)" ]
+    url=$(release_package_url "$json" apk aarch64_cortex-a53 4.8.2.46)
     [ "${url##*/}" = luci-app-asclash-4.8.2.46-r1_aarch64_cortex-a53.apk ]
-    [ -z "$(release_package_url "$json" apk mipsel_24kc)" ]
-    [ -z "$(release_package_url "$json" apk '')" ]
+    [ -z "$(release_package_url "$json" apk mipsel_24kc 4.8.2.46)" ]
+    [ -z "$(release_package_url "$json" apk '' 4.8.2.46 || :)" ]
+    [ -z "$(release_package_url "$json" apk aarch64_cortex-a53 4.8.2.47)" ]
+    json=$(printf '%s' "$json" | tr '\n' ' ')
+    [ "$(release_package_url "$json" apk aarch64_cortex-a53 4.8.2.46)" = "$url" ]
 done
 
 for arch in aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4 mipsel_24kc x86_64; do
     for format in ipk apk; do
         asset="https://github.com/Desonator/ASClash/releases/download/v4.8.6.0/luci-app-asclash_4.8.6.0-r1_$arch.$format"
         json=$(printf '{"browser_download_url": "%s"}\n' "$asset")
-        [ "$(release_package_url "$json" "$format" "$arch")" = "$asset" ]
+        [ "$(release_package_url "$json" "$format" "$arch" 4.8.6.0)" = "$asset" ]
     done
 done
 

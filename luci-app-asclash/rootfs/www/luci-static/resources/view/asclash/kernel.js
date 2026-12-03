@@ -17,35 +17,6 @@ function localized(english, russian) {
 	return isRussianUi() ? russian : _(english);
 }
 
-async function detectArchitecture() {
-	try {
-		const release = await L.resolveDefault(fs.read('/etc/openwrt_release'), '');
-		const match = release.match(/^DISTRIB_ARCH='([^']*)'/m);
-		const arch = match ? match[1] : '';
-		if (arch.startsWith('aarch64_')) return 'arm64';
-		if (arch === 'x86_64') return 'amd64';
-		if (arch.startsWith('i386_')) return '386';
-		if (arch.startsWith('riscv64_')) return 'riscv64';
-		if (arch.startsWith('loongarch64_')) return 'loong64';
-		if (arch.startsWith('arm_') && arch.includes('cortex-a')) return 'armv7';
-		if (arch.includes('_neon-vfp')) return 'armv7';
-		if (arch.includes('_neon') || arch.includes('_vfp')) return 'armv6';
-		if (arch.startsWith('arm_')) return 'armv5';
-		if (arch.startsWith('mips64el_')) return 'mips64le';
-		if (arch.startsWith('mips64_')) return 'mips64';
-		if (arch.startsWith('mipsel_')) return arch.includes('hardfloat') ? 'mipsle-hardfloat' : 'mipsle-softfloat';
-		if (arch.startsWith('mips_')) return arch.includes('hardfloat') ? 'mips-hardfloat' : 'mips-softfloat';
-	} catch (e) {
-		console.error('Failed to detect system architecture:', e);
-	}
-	ui.addNotification(null, E('p', _('Could not determine system architecture; falling back to amd64.')), 'warning');
-	return 'amd64';
-}
-
-function downloadArchitecture(arch) {
-	return arch === 'amd64' ? 'amd64-compatible' : arch;
-}
-
 async function latestRelease(repo) {
 	if (!REPO_PATTERN.test(repo)) throw new Error(_('Invalid GitHub repository. Use owner/repository format.'));
 	const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
@@ -55,31 +26,6 @@ async function latestRelease(repo) {
 	const data = await response.json();
 	if (data.prerelease) throw new Error(_('Latest release is a pre-release'));
 	return { version: data.tag_name, assets: data.assets || [], repo };
-}
-
-function findAsset(release, arch) {
-	if (!release || !Array.isArray(release.assets)) return null;
-	if (release.repo.toLowerCase() === OFFICIAL_REPO.toLowerCase()) {
-		const name = `mihomo-linux-${arch}-${release.version}.gz`;
-		return release.assets.find(asset => asset.name === name) || null;
-	}
-	const candidates = ({
-		'amd64-compatible': ['amd64-v1', 'amd64-compatible'], amd64: ['amd64-v1', 'amd64-compatible'],
-		arm64: ['arm64'], armv7: ['armv7'], armv6: ['armv6'], armv5: ['armv5'],
-		'mips-softfloat': ['mips-softfloat'], 'mips-hardfloat': ['mips-hardfloat'],
-		'mipsle-softfloat': ['mipsle-softfloat'], 'mipsle-hardfloat': ['mipsle-hardfloat'],
-		mips64: ['mips64'], mips64le: ['mips64le'], riscv64: ['riscv64'], loong64: ['loong64']
-	})[arch] || [arch];
-	const project = release.repo.split('/')[1].toLowerCase();
-	for (const candidate of candidates) {
-		const names = [`${project}-linux-${candidate}-${release.version}.gz`, `mihomo-linux-${candidate}-${release.version}.gz`];
-		const exact = release.assets.find(asset => names.includes(asset.name));
-		if (exact) return exact;
-		const suffix = `-linux-${candidate}-${release.version}.gz`;
-		const matches = release.assets.filter(asset => asset.name.endsWith(suffix) && !asset.name.toLowerCase().includes('compressed'));
-		if (matches.length === 1) return matches[0];
-	}
-	return null;
 }
 
 async function saveRepository(repo) {
@@ -309,15 +255,15 @@ function createKernelManagementSection() {
 		downloadButton.disabled = true;
 		downloadButton.textContent = _('Checking...');
 		try {
-			const [installed, arch, release] = await Promise.all([installedStatus(), detectArchitecture(), latestRelease(repo)]);
+			const [installed, arch, release] = await Promise.all([installedStatus(), view_asclash_utils.detectMihomoArchitecture(), latestRelease(repo)]);
 			const rows = [];
 			rows.push(E('div', {
 				style: `color:${installed.installed ? '#28a745' : '#dc3545'};font-weight:bold`
 			}, `${installed.installed ? '✅' : '❌'} ${_('Kernel Status')}: ${installed.installed ? _('Installed') : _('Not Installed')}`));
 			if (installed.installed)
 				rows.push(E('div', { style: 'margin-top:5px' }, `📦 ${_('Version')}: ${installed.version}`));
-			rows.push(E('div', { style: 'margin-top:5px' }, `🏗️ ${_('System Architecture')}: ${arch}`));
-			if (release) {
+			rows.push(E('div', { style: 'margin-top:5px' }, `🏗️ ${_('System Architecture')}: ${arch || _('Unknown')}`));
+			if (view_asclash_utils.findMihomoReleaseAsset(release, arch)) {
 				rows.push(E('div', { style: 'margin-top:5px' }, `🚀 ${_('Latest Available')}: ${release.version}`));
 				const upToDate = installed.installed && normalizeVersion(installed.version) === normalizeVersion(release.version);
 				if (upToDate)
@@ -325,15 +271,14 @@ function createKernelManagementSection() {
 				downloadButton.textContent = installed.installed ? (upToDate ? _('Reinstall Kernel') : _('Download Update')) : _('Download Latest Kernel');
 				downloadButton.disabled = false;
 			} else {
-				rows.push(E('div', { style: 'margin-top:5px;color:#dc3545' }, `❌ ${_('Failed to check latest version')}`));
-				downloadButton.textContent = installed.installed ? _('Reinstall Kernel') : _('Download Latest Kernel');
+				rows.push(E('div', { style: 'margin-top:5px;color:#dc3545' },
+					release ? _('No compatible kernel binary in the latest release.') : _('Failed to check latest version')));
+				downloadButton.textContent = _('Download Latest Kernel');
 			}
 			statusContent.replaceChildren(...rows);
 		} catch (e) {
 			statusContent.textContent = _('Failed to check kernel status: %s').format(e.message);
 			downloadButton.textContent = _('Download Latest Kernel');
-		} finally {
-			if (!statusContent.textContent.includes(_('Failed to check kernel status'))) downloadButton.disabled = false;
 		}
 	}
 	readRepository().then(value => {
@@ -368,15 +313,14 @@ function createKernelManagementSection() {
 		downloadButton.disabled = true;
 		downloadButton.textContent = _('Downloading...');
 		try {
-			const arch = downloadArchitecture(await detectArchitecture());
+			const arch = await view_asclash_utils.detectMihomoArchitecture();
 			const release = await latestRelease(repo);
-			const asset = findAsset(release, arch);
+			const asset = view_asclash_utils.findMihomoReleaseAsset(release, arch);
 			if (!asset) throw new Error(_('No compatible binary found for architecture %s in %s').format(arch, repo));
 			await installKernel(asset.browser_download_url);
-			await refresh();
 		} catch (e) {
 			ui.addNotification(null, E('p', _('Download failed: %s').format(e.message)), 'error');
-		} finally { downloadButton.disabled = false; }
+		} finally { await refresh(); }
 	});
 	refreshButton.addEventListener('click', () => refresh());
 	restartButton.addEventListener('click', async function() {
@@ -384,7 +328,7 @@ function createKernelManagementSection() {
 		try {
 			const progressBefore = await view_asclash_utils.getListProgress();
 			await view_asclash_utils.execDetached('/etc/init.d/clash restart');
-			ui.addNotification(null, E('p', _('Clash is restarting; firewall lists will be rebuilt and applied.')), 'info');
+			ui.addNotification(null, E('p', _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.')), 'info');
 			view_asclash_utils.monitorListProgress(progressBefore);
 			const [restarted, progress] = await Promise.all([
 				view_asclash_utils.waitForServiceStatus(view_asclash_utils.getClashRunning, true),

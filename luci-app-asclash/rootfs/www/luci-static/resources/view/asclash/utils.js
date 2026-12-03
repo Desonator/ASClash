@@ -343,7 +343,62 @@ function monitorListProgress(previous) {
         .catch(e => console.warn('Failed to monitor list progress:', e));
 }
 
+async function detectMihomoArchitecture() {
+    const release = await L.resolveDefault(fs.read('/etc/openwrt_release'), '');
+    const arch = (release.match(/^DISTRIB_ARCH=['"]?([a-z0-9_-]+)['"]?[ \t\r]*$/m) || [])[1];
+    if (!arch) return null;
+    if (arch === 'x86_64') return 'amd64-v1';
+    if (/^aarch64(?:_|$)/.test(arch)) return 'arm64';
+    if (/^i386(?:_|$)/.test(arch)) return '386';
+    if (/^riscv64(?:_|$)/.test(arch)) return 'riscv64';
+    if (/^loongarch64(?:_|$)/.test(arch)) return 'loong64';
+    if (/^arm_(?:cortex-a|armv7)/.test(arch)) return 'armv7';
+    if (/^arm_(?:arm1176|armv6)/.test(arch)) return 'armv6';
+    if (/^arm_(?:arm9|armv5|xscale|fa526)/.test(arch)) return 'armv5';
+    if (/^mips64el(?:_|$)/.test(arch)) return 'mips64le';
+    if (/^mips64(?:_|$)/.test(arch)) return 'mips64';
+    if (/^mips(?:el)?_/.test(arch))
+        return (arch.startsWith('mipsel_') ? 'mipsle-' : 'mips-') + (arch.includes('hardfloat') ? 'hardfloat' : 'softfloat');
+    return null;
+}
+
+function findMihomoReleaseAsset(release, arch) {
+    if (!arch || !release || !Array.isArray(release.assets) ||
+        !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(release.repo || '') ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(release.version || '')) return null;
+    const repo = release.repo.toLowerCase();
+    const project = repo.split('/')[1];
+    const official = repo === 'metacubex/mihomo';
+    const candidates = arch === 'amd64-v1' ? [arch, 'amd64-compatible'] : [arch];
+    for (const candidate of candidates) {
+        const suffix = `-linux-${candidate}-${release.version}.gz`;
+        const matches = release.assets.filter(asset => typeof asset?.name === 'string' &&
+            asset.name.endsWith(suffix) && !asset.name.toLowerCase().includes('compressed') &&
+            typeof asset.browser_download_url === 'string' &&
+            asset.browser_download_url.toLowerCase() ===
+                `https://github.com/${repo}/releases/download/${release.version}/${asset.name}`.toLowerCase());
+        for (const prefix of [...new Set([project, 'mihomo'])]) {
+            const exact = matches.filter(asset => asset.name === prefix + suffix);
+            if (exact.length) return exact.length === 1 ? exact[0] : null;
+        }
+        if (!official && matches.length === 1) return matches[0];
+    }
+    return null;
+}
+
+async function checkASClashPackageUpdate() {
+    const result = await fs.exec('/opt/clash/bin/asclash-update', ['check']);
+    const version = String(result.stdout || '').trim();
+    if (result.code === 3) return null;
+    if (result.code !== 0 || !/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(version))
+        throw new Error(_('Could not check for ASClash updates.'));
+    return version;
+}
+
 return L.Class.extend({
+    detectMihomoArchitecture,
+    findMihomoReleaseAsset,
+    checkASClashPackageUpdate,
     ASCLASH_VERSION: ASCLASH_VERSION,
     bumpRpcTimeout: bumpRpcTimeout,
     execDetached: execDetached,

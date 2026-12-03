@@ -1,6 +1,8 @@
 mode: rule
+# ASCLASH:PROXY-MODE-BEGIN
 # Proxy Mode: TPROXY
 tproxy-port: 7894
+# ASCLASH:PROXY-MODE-END
 ipv6: false
 log-level: error
 allow-lan: false

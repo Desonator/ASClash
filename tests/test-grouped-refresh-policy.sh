@@ -5,9 +5,16 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 sed -n -e '/^capture_grouped_refresh_policy() (/,/^)/p' \
-    -e '/^remember_grouped_refresh_policy() {/,/^}/p' "$rules" |
-    sed "s@/tmp/clash/.grouped-policy@$work/.grouped-policy@g" > "$work/functions"
+    -e '/^changed_firewall_policy_components() {/,/^}/p' \
+    -e '/^restart_reuse_policy_view() {/,/^}/p' \
+    -e '/^restart_reuse_listeners_ready() {/,/^}/p' \
+    -e '/^remember_grouped_refresh_policy() {/,/^}/p' \
+    -e '/^confirm_start_dns_policy() (/,/^)/p' \
+    -e '/^check_restart_reuse_shadow() (/,/^)/p' "$rules" |
+    sed -e "s@/tmp/clash/.grouped-policy@$work/.grouped-policy@g" \
+        -e "s@/tmp/clash/.restart-shadow@$work/.restart-shadow@g" > "$work/functions"
 . "$work/functions"
+capture_restart_reuse_sources() { printf '%s\n' "${TEST_REUSE_SOURCES:-whitelist|fixture}"; }
 CONFIG_FILE="$work/config"
 SETTINGS_FILE="$work/settings"
 SUBSCRIPTION_CACHE_FILE="$work/subscription"
@@ -33,13 +40,36 @@ nft() {
     esac
 }
 ASCLASH_OPERATION_LOCK_HELD=true
+CLASH_RULES_UPDATE_LOCK="$work/lock"
+profile_now_ms() { printf '%s\n' 0; }
+acquire_update_lock() { mkdir "$CLASH_RULES_UPDATE_LOCK"; }
+msg() { printf '%s\n' "$*"; }
 capture_grouped_refresh_policy > "$work/baseline"
 capture_grouped_refresh_policy > "$work/current"
 cmp "$work/baseline" "$work/current"
 remember_grouped_refresh_policy
 cmp "$work/baseline" "$GROUPED_REFRESH_POLICY_FILE"
+check_restart_reuse_shadow | grep -Fq 'candidate (sources and live policy match)'
+check_restart_reuse_shadow true >/dev/null
+if TEST_REUSE_SOURCES=changed check_restart_reuse_shadow true >/dev/null; then exit 1; fi
+TEST_REUSE_SOURCES=changed check_restart_reuse_shadow | grep -Fq 'full apply (provider or whitelist contents changed)'
+ROUTE_REVISION=2 check_restart_reuse_shadow | grep -Fq 'full apply (live policy changed: addresses,links,routes,rules)'
+NFT_REVISION=2 check_restart_reuse_shadow | grep -Fq 'full apply (live policy changed: clash)'
+before=$(awk '$2=="./dhcp" {print $1}' "$GROUPED_REFRESH_POLICY_FILE")
+uci() { printf '%s %s\n' "$*" "${DHCP_REVISION:-1}"; }
+after=$(DHCP_REVISION=2 uci export dhcp | sha256sum)
+after=${after%% *}
+confirm_start_dns_policy "$before" "$after"
+cmp "$work/baseline" "$GROUPED_REFRESH_POLICY_FILE"
+DHCP_REVISION=2 confirm_start_dns_policy "$before" "$after"
+[ "$(awk '$2=="./dhcp" {print $1}' "$GROUPED_REFRESH_POLICY_FILE")" = "$after" ]
+sed '/ \.\/dhcp$/d' "$GROUPED_REFRESH_POLICY_FILE" > "$work/non-dhcp"
+sed '/ \.\/dhcp$/d' "$work/baseline" > "$work/non-dhcp-baseline"
+cmp "$work/non-dhcp" "$work/non-dhcp-baseline"
+uci() { printf '%s\n' "$*"; }
 FAIL_IP=1 remember_grouped_refresh_policy
 [ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
+[ ! -e "${GROUPED_REFRESH_POLICY_FILE}.sources" ]
 remember_grouped_refresh_policy
 cmp "$work/baseline" "$GROUPED_REFRESH_POLICY_FILE"
 ROUTE_REVISION=2 capture_grouped_refresh_policy > "$work/current"
@@ -56,4 +86,53 @@ if MISSING_JUMP=1 capture_grouped_refresh_policy || FAIL_IP=1 capture_grouped_re
 fi
 set -- "$work"/.grouped-policy.*
 [ ! -e "$1" ]
+
+TABLE_TPROXY=100 TABLE_TUN_UDP=101
+printf 'PROXY_MODE=mixed\n' > "$SETTINGS_FILE"
+ip() {
+    case "$*" in
+        '-o link show')
+            printf '2: br-lan: UP\n'
+            [ "${TUN_GONE:-0}" -eq 1 ] || printf '18: clash-tun: UP\n'
+            ;;
+        '-o -4 addr show')
+            printf '2: br-lan inet 192.0.2.1/24\n'
+            [ "${TUN_GONE:-0}" -eq 1 ] || printf '18: clash-tun inet 198.18.0.1/30\n'
+            ;;
+        '-4 route show table all')
+            printf 'default via %s dev pppoe-wan\n' "${WAN_GATEWAY:-192.0.2.254}"
+            if [ "${TUN_GONE:-0}" -eq 1 ]; then
+                printf 'local default dev lo table 100 scope host\nunreachable default table 101\n'
+                printf 'unreachable default table %s metric 42760\n' "${TUN_TABLE:-101}"
+            else
+                printf 'default dev clash-tun table %s\n' "${TUN_TABLE:-101}"
+            fi
+            [ "${FOREIGN_DEFAULT:-0}" -eq 0 ] || printf 'unreachable default table 100 metric 40000\n'
+            ;;
+        *) printf '%s\n' "$*" ;;
+    esac
+}
+for mode in mixed redirect_tun tun; do
+    printf 'PROXY_MODE=%s\n' "$mode" > "$SETTINGS_FILE"
+    case "$mode" in tun) TUN_TABLE=100 ;; *) TUN_TABLE=101 ;; esac
+    remember_grouped_refresh_policy
+    TUN_GONE=1 check_restart_reuse_shadow true | grep -Fq 'candidate (sources and live policy match)'
+    TUN_GONE=1 WAN_GATEWAY=192.0.2.250 check_restart_reuse_shadow | grep -Fq 'live policy changed: restart-routes'
+    if TUN_GONE=1 FOREIGN_DEFAULT=1 check_restart_reuse_shadow true >/dev/null; then exit 1; fi
+done
+
+get_config_redirect_port() { printf '%s\n' 17893; }
+get_config_tproxy_port() { printf '%s\n' 7894; }
+netstat() {
+    printf '%s\n' "tcp 0 0 0.0.0.0:17893 0.0.0.0:* LISTEN $$/clash"
+    [ "${WITHOUT_TCP_TPROXY:-0}" -eq 1 ] || printf '%s\n' "tcp 0 0 0.0.0.0:7894 0.0.0.0:* LISTEN $$/clash"
+    [ "${WITHOUT_UDP_TPROXY:-0}" -eq 1 ] || printf '%s\n' "udp 0 0 0.0.0.0:7894 0.0.0.0:* $$/clash"
+}
+for mode in tproxy tun mixed redirect_tun redirect_tproxy; do
+    printf 'PROXY_MODE=%s\n' "$mode" > "$SETTINGS_FILE"
+    restart_reuse_listeners_ready "$$"
+done
+if WITHOUT_UDP_TPROXY=1 restart_reuse_listeners_ready "$$"; then exit 1; fi
+printf 'PROXY_MODE=mixed\n' > "$SETTINGS_FILE"
+if WITHOUT_TCP_TPROXY=1 restart_reuse_listeners_ready "$$"; then exit 1; fi
 echo 'Grouped refresh policy evidence and failure tests passed.'

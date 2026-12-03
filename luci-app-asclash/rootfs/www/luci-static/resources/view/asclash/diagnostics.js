@@ -14,7 +14,6 @@ const FILES = {
 	groupedAppliedDigest: '/tmp/clash/fakeip_port_groups.applied.digest',
 	listDiagnostics: '/tmp/clash/asclash-list-diagnostics.txt'
 };
-let diagnosticsRefreshHandler = null;
 
 async function read(path) {
 	return L.resolveDefault(fs.read(path), '');
@@ -27,11 +26,6 @@ async function command(path, args) {
 	} catch (e) {
 		return { ok: false, code: null, output: '', error: e.message || String(e) };
 	}
-}
-
-async function checkKernelRunning() {
-	const script = 'for exe in /proc/[0-9]*/exe; do [ "$(readlink "$exe" 2>/dev/null)" = "/opt/clash/bin/clash" ] && exit 0; done; exit 1';
-	return command('/bin/sh', ['-c', script]);
 }
 
 function parseGroupedSummary(text) {
@@ -410,7 +404,7 @@ function providerIssueNote(state, issues) {
 function statePill(state, label) {
 	const colors = { ok: '#198754', warning: '#b7791f', error: '#b42336', unknown: '#667085' };
 	const labels = { ok: _('OK'), warning: _('Needs attention'), error: _('Problem'), unknown: _('Not checked') };
-	return E('span', { 'style': `display:inline-block;padding:3px 8px;border-radius:12px;background:${colors[state] || colors.unknown};color:#fff;font-size:12px;font-weight:600;white-space:nowrap;` }, label || labels[state] || labels.unknown);
+	return E('span', { 'class': 'asclash-diagnostics-pill', 'style': `display:inline-block;padding:3px 8px;border-radius:12px;background:${colors[state] || colors.unknown};color:#fff;font-size:12px;font-weight:600;` }, label || labels[state] || labels.unknown);
 }
 
 function formatDiagnosticLogLine(line) {
@@ -477,31 +471,112 @@ function hasActiveGroupedRules(markChain, groupedChain) {
 	return /@fp_[a-f0-9]+\b/.test(markChain.output);
 }
 
+function bypassAddresses(settings) {
+	return [...new Set(settingValue(settings, 'DEVICE_BYPASS_IPS').split(',').map(value => value.trim()).filter(value => {
+		const octets = value.split('.');
+		return octets.length === 4 && octets.every(octet => /^\d{1,3}$/.test(octet) && Number(octet) <= 255);
+	}))];
+}
+
+function bypassCounters(addresses, acceptRules, dnsRules) {
+	const rows = new Map(addresses.map(address => [address, { address, direct: null, tcp: null, udp: null }]));
+	for (const [output, dns] of [[acceptRules, false], [dnsRules, true]]) {
+		for (const line of String(output || '').split(/\r?\n/)) {
+			const address = line.match(/\bip saddr (\S+)/)?.[1]?.replace(/\/32$/, '');
+			const row = rows.get(address);
+			const packets = line.match(/\bcounter packets (\d+)/)?.[1];
+			if (!row || packets == null) continue;
+			if (!dns && /\baccept\s*$/.test(line)) row.direct = Number(packets);
+			if (dns && /\bredirect to\b/.test(line)) {
+				const protocol = line.match(/\b(tcp|udp) dport 53\b/)?.[1];
+				if (protocol) row[protocol] = Number(packets);
+			}
+		}
+	}
+	return [...rows.values()];
+}
+
+function detailsPane(title, content) {
+	const body = E('div');
+	const details = E('details', {}, [E('summary', {}, title), body]);
+	details.diagnosticsContent = content;
+	let sequence = 0;
+	details.addEventListener('toggle', async () => {
+		const request = ++sequence;
+		if (!details.open) return;
+		body.textContent = _('Loading…');
+		try {
+			const children = await details.diagnosticsContent();
+			if (request === sequence) body.replaceChildren(...children);
+		} catch (_e) {
+			if (request === sequence) body.textContent = _('Diagnostics refresh failed');
+		}
+	});
+	return details;
+}
+
+function patchDiagnosticsSection(container, next) {
+	const markup = next.outerHTML;
+	if (container.diagnosticsMarkup === markup) {
+		const readers = new Map([...next.querySelectorAll('details')].map(details => [details.firstChild.textContent, details.diagnosticsContent]));
+		for (const details of container.querySelectorAll('details'))
+			details.diagnosticsContent = readers.get(details.firstChild.textContent);
+		return;
+	}
+	const open = new Set([...container.querySelectorAll('details[open] > summary')].map(item => item.textContent));
+	for (const details of next.querySelectorAll('details')) {
+		details.open = open.has(details.firstChild.textContent);
+	}
+	const focused = document.activeElement;
+	const label = container.contains(focused) ? focused.textContent : null;
+	container.replaceChildren(next);
+	container.diagnosticsMarkup = markup;
+	if (label !== null)
+		[...next.querySelectorAll('summary, button')].find(item => item.textContent === label)?.focus({ preventScroll: true });
+}
+
+function formatBypassPackets(value, previous) {
+	if (value == null) return '—';
+	return previous != null && value > previous ? `${value} (+${value - previous})` : String(value);
+}
+
 return view.extend({
-	load: async function() {
-		const paths = Object.values(FILES);
-		const [fileValues, nft, rules, route100, route101, tunLink, logread, serviceRunning, kernelProcess, whitelistSet, markChain, groupedChain, dnsRedirect] = await Promise.all([
-			Promise.all(paths.map(read)),
+	load: async function(previous) {
+		const summaries = [FILES.whitelist, FILES.grouped, FILES.parserDiagnostics];
+		const paths = Object.values(FILES).filter(path => !summaries.includes(path));
+		const [fileValues, nft, rules, route100, route101, tunLink, serviceRunning, whitelistSet, markChain, groupedChain, dnsRedirect, api] = await Promise.all([
+			Promise.all(paths.map(path => path === FILES.settings ? fs.read(path) : read(path))),
 			command('/usr/sbin/nft', ['list', 'chains', 'inet']),
 			command('/sbin/ip', ['rule', 'show']),
 			command('/sbin/ip', ['route', 'show', 'table', '100']),
 			command('/sbin/ip', ['route', 'show', 'table', '101']),
 			command('/sbin/ip', ['link', 'show', 'clash-tun']),
-			command('/sbin/logread', ['-e', 'clash-rules']),
 			view_asclash_utils.getClashRunning().catch(() => null),
-			checkKernelRunning(),
-			command('/usr/sbin/nft', ['list', 'set', 'inet', 'clash', 'fakeip_whitelist']),
+			command('/usr/sbin/nft', ['-t', 'list', 'set', 'inet', 'clash', 'fakeip_whitelist']),
 			command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']),
 			command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_GROUPED']),
-			command('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'dns_redirect'])
+			command('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'dns_redirect']),
+			checkMihomoApi()
 		]);
 		const files = Object.fromEntries(paths.map((path, index) => [path, fileValues[index]]));
-		const api = await checkMihomoApi();
-		return { files, nft, rules, route100, route101, tunLink, logread, serviceRunning, kernelRunning: kernelProcess.ok, whitelistSet, markChain, groupedChain, dnsRedirect, api, checkedAt: new Date().toLocaleString() };
+		const summariesChanged = !previous || [FILES.listDiagnostics, FILES.listProgress, FILES.groupedSourceDigest, FILES.settings]
+			.some(path => previous.files[path] !== files[path]);
+		const addresses = bypassAddresses(files[FILES.settings]);
+		const [bypass, summaryValues] = await Promise.all([
+			addresses.length ? command('/opt/clash/bin/clash-rules', ['device-bypass-status']) : null,
+			summariesChanged ? Promise.all(summaries.map(read)) : summaries.map(path => previous.files[path])
+		]);
+		summaries.forEach((path, index) => { files[path] = summaryValues[index]; });
+		const [directRules, redirectRules] = (bypass?.output || '').split(/^dns$/m);
+		const previousBypass = new Map((previous?.bypass || []).map(row => [row.address, row]));
+		return { files, nft, rules, route100, route101, tunLink, serviceRunning,
+			whitelistSet, markChain, groupedChain, dnsRedirect, api, checkedAt: new Date().toLocaleString(),
+			bypass: bypassCounters(addresses, directRules, redirectRules).map(row => ({ ...row, previous: previousBypass.get(row.address) })),
+			listener: bypass?.ok ? /^listener\|active$/m.test(directRules) : null };
 	},
 
-	render: function(data, skipAutoRefresh) {
-		const { files, nft, rules, route100, route101, tunLink, logread, serviceRunning, kernelRunning, whitelistSet, markChain, groupedChain, dnsRedirect, api, checkedAt } = data;
+	renderSections: function(data) {
+		const { files, nft, rules, route100, route101, tunLink, serviceRunning, whitelistSet, markChain, groupedChain, dnsRedirect, api } = data;
 		const whitelist = parseWhitelistSummary(files[FILES.whitelist]);
 		const grouped = parseGroupedSummary(files[FILES.grouped]);
 		const progressFields = String(files[FILES.listProgress] || '').trim().split('|');
@@ -521,10 +596,11 @@ return view.extend({
 		const forceDnsRulesActive = forceDnsCounters.udp.rules > 0 && forceDnsCounters.tcp.rules > 0;
 		const forceDnsState = !forceDnsEnabled ? _('Disabled')
 			: serviceRunning === false ? _('Service stopped')
+			: serviceRunning == null ? _('Not checked')
 			: forceDnsRulesActive ? _('Active') : _('Rules missing');
-		const forceDnsStatusPill = !forceDnsEnabled || serviceRunning === false
-			? statePill('unknown', forceDnsState)
-			: statusPill(forceDnsRulesActive, forceDnsState);
+		const forceDnsTone = forceDnsEnabled && serviceRunning === true
+			? (forceDnsRulesActive ? 'ok' : 'warning') : 'unknown';
+		const forceDnsStatusPill = statePill(forceDnsTone, forceDnsState);
 		forceDnsStatusPill.id = 'asclash-force-dns-status';
 		const forceDnsCounterText = E('span', { 'id': 'asclash-force-dns-counters' }, forceDnsEnabled ? formatForcedDnsCounters(forceDnsCounters) : '');
 		const hasClashTable = nft.ok && /table\s+inet\s+clash\b/i.test(nft.output);
@@ -535,7 +611,11 @@ return view.extend({
 		const tunRoute100 = /\bdefault\b.*\bdev\s+clash-tun\b/i.test(route100.output);
 		const tunRoute101 = /\bdefault\b.*\bdev\s+clash-tun\b/i.test(route101.output);
 		const tunInterface = tunLink.ok;
+		const redirectReady = /\bchain tcp_redirect_prerouting\b/.test(nft.output) && /\bchain tcp_redirect_output\b/.test(nft.output);
+		const udpLocalRoute = /\blocal\s+default\b.*\bdev\s+lo\b/i.test(route101.output);
 		const routingChecks = {
+			redirect_tun: redirectReady && tunRule && tunInterface && tunRoute101,
+			redirect_tproxy: redirectReady && tunRule && udpLocalRoute,
 			tproxy: tproxyRule && localRoute100,
 			tun: tproxyRule && tunInterface && tunRoute100,
 			mixed: tproxyRule && localRoute100 && tunRule && tunInterface && tunRoute101
@@ -549,25 +629,6 @@ return view.extend({
 		}
 		const skippedSummary = [...skippedCounts.entries()].map(([reason, count]) => `${reason} (${count})`);
 		const listDiagnostics = parseListDiagnostics(files[FILES.listDiagnostics]);
-		const warnings = String(logread.output || '').split(/\r?\n/).filter(line => /skip|invalid|warning|error|failed|exceed|refus/i.test(line)).slice(-30).map(formatDiagnosticLogLine);
-
-		const summary = E('div', { 'class': 'table', 'style': 'text-align:left;line-height:16px;' }, [
-			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:14px;align-items:center;' }, [
-				E('span', {}, [E('strong', {}, _('Clash service')), ' ', serviceRunning == null ? statePill('unknown') : statusPill(serviceRunning, serviceRunning ? _('Running') : _('Stopped'))]),
-				E('span', {}, [E('strong', {}, _('Mihomo API')), ' ', statePill(api.state)]),
-				E('span', {}, [E('strong', {}, _('nftables integration')), ' ', statusPill(nftOk, _('Present'), _('Missing / unreadable'))]),
-				E('span', {}, [E('strong', {}, _('Network mode')), ' ', statusPill(routingOk, routingOk ? _('Consistent') : _('Mismatch'))]),
-				E('span', {}, [E('strong', {}, _('Forced DNS')), ' ', forceDnsStatusPill]),
-				(files[FILES.deviceBypassState] || '').trim() === 'suspended'
-					? E('span', {}, [E('strong', {}, _('Device bypass')), ' ', _('Suspended: separate DNS unavailable')])
-					: null
-			]),
-			E('p', { 'class': 'cbi-section-descr', 'style': 'text-align:left;line-height:16px;margin:6px 0 0;' }, [_('Read-only check. It does not restart the service or modify firewall and routing state. Last checked: %s').format(checkedAt), ' ', api.detail]),
-			forceDnsEnabled ? E('p', { 'class': 'cbi-section-descr', 'style': 'text-align:left;line-height:16px;margin:5px 0 0;' }, [
-				forceDnsCounterText,
-				!forceDnsRulesActive && serviceRunning !== false ? ` — ${_('Check dnsmasq port 53, the dns_redirect chain and the system log.')}` : ''
-			]) : null
-		]);
 
 		const whitelistActive = whitelist.total === 0 || whitelistSet.ok;
 		const groupedActive = grouped.total === 0 || (!!groupedSourceDigest && groupedSourceDigest === groupedAppliedDigest && hasActiveGroupedRules(markChain, groupedChain));
@@ -576,15 +637,18 @@ return view.extend({
 		const listCycle = listDiagnostics.cycle.phase;
 		const listHasError = fakeState === 'error' || groupedState === 'error' || (listCycle === 'complete' && (!whitelistActive || !groupedActive));
 		const listHasWarning = ['timeout', 'partial', 'fallback', 'generated', 'not-applied'].includes(fakeState) || ['timeout', 'partial', 'fallback', 'generated', 'not-applied'].includes(groupedState) || ['timeout', 'deferred'].includes(listCycle) || skippedSummary.length > 0;
-		const listsState = listCycle === 'failed' || listHasError || (listCycle === 'waiting' && (progressPhase === 'failed' || serviceRunning === false)) ? 'error'
+		const listsState = listCycle === 'failed' || (listCycle === 'waiting' && progressPhase === 'failed') ? 'error'
+			: serviceRunning !== true ? 'unknown'
+			: listHasError ? 'error'
 			: ['waiting', 'checking', 'timeout', 'deferred'].includes(listCycle) ? 'warning'
 			: listCycle === 'complete' && !listHasWarning ? 'ok' : listHasWarning ? 'warning' : 'unknown';
-		const listsStatus = listCycle === 'waiting' && serviceRunning === false ? _('Mihomo is not running; provider check has not started')
+		const listsStatus = listCycle === 'failed' || (listCycle === 'waiting' && progressPhase === 'failed') ? _('List update failed')
+			: serviceRunning === false ? _('Service stopped')
+			: serviceRunning == null ? _('Not checked')
 			: listCycle === 'waiting' ? _('Waiting for provider files')
 			: listCycle === 'checking' ? _('Checking provider files')
 			: listCycle === 'timeout' ? _('Provider wait timed out')
 			: listCycle === 'deferred' ? _('Firewall is not active; list refresh is deferred until Clash starts')
-			: listCycle === 'failed' ? _('List update failed')
 			: listsState === 'ok' ? _('OK') : listsState === 'error' ? _('Problem')
 			: listCycle === 'complete' ? _('Completed with warnings') : _('Not checked');
 		const fakeStatus = fakeState === 'waiting' || fakeState === 'checking' ? _('Waiting for providers')
@@ -619,19 +683,20 @@ return view.extend({
 			? _('Accepted: %d · Skipped: %d · nft sets: %d · CIDR entries: %d').format(accepted, skipped.reduce((sum, row) => sum + (Number(row[2]) || 0), 0), grouped.sets.size, grouped.total)
 			: _('Accepted: — · Skipped: — · nft sets: %d · CIDR entries: %d').format(grouped.sets.size, grouped.total);
 		const listsCard = E('section', { 'class': 'cbi-section', 'style': 'margin:10px 0;padding:12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;text-align:left;' }, [
-			E('div', { 'style': 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:10px;row-gap:3px;margin-bottom:5px;' }, [
+			E('div', { class: 'asclash-diagnostics-list-heading' }, [
 				E('h3', { 'style': 'margin:0;text-align:left;min-width:0;font-size:16px;line-height:20px;font-weight:600;' }, _('Rule-list generation and application')),
-				E('div', { 'style': 'display:flex;align-items:center;justify-content:flex-end;gap:6px;white-space:nowrap;line-height:18px;' }, [
+				E('div', { class: 'asclash-diagnostics-list-status' }, [
 					statePill(listsState, listsStatus),
 					E('span', { 'class': 'cbi-section-descr', 'style': 'margin:0;font-size:12px;line-height:18px;' }, compactDate(listDiagnostics.cycle.time || progressTime))
 				])
 			]),
-			E('div', { 'style': 'display:grid;gap:8px;' }, [
-				listSection(_('IP-CIDR list without conditions'), fakeSectionState, fakeStatus,
+			E('div', { 'class': 'asclash-diagnostics-list-grid' }, [
+				listSection(_('IP-CIDR list without conditions'), serviceRunning === true ? fakeSectionState : 'unknown',
+					serviceRunning === true ? fakeStatus : _('Not checked'),
 					_('CIDR entries: %d · Providers: %d').format(whitelist.total, whitelist.providers.length), fakeNote),
-					listSection(_('IP-CIDR list with AND conditions'), groupedSectionState, groupedStatus, groupedMetrics, groupedNote),
-					E('details', {}, [
-						E('summary', {}, _('Processing performance')),
+				listSection(_('IP-CIDR list with AND conditions'), serviceRunning === true ? groupedSectionState : 'unknown',
+					serviceRunning === true ? groupedStatus : _('Not checked'), groupedMetrics, groupedNote),
+				detailsPane(_('Processing performance'), () => [
 						E('p', { 'class': 'cbi-section-descr' }, _('Last rule-list cycle. Timings include nested stages and must not be added together. Clock resolution: approximately 10 ms.')),
 						E('div', {}, listDiagnostics.performance.timings.map(row => E('div', {},
 							performanceStageLabel(row.stage) + ': ' + _('%d ms · Calls: %d · Errors: %d').format(row.ms, row.calls, row.errors)))),
@@ -644,9 +709,12 @@ return view.extend({
 			])
 		]);
 
-		const modeLabel = proxyMode === 'mixed' ? 'MIXED' : proxyMode === 'tun' ? 'TUN' : proxyMode === 'tproxy' ? 'TPROXY' : _('Unknown');
-		const modeChecks = proxyMode === 'mixed'
-			? [[_('Firewall chains'), nftOk], [_('TPROXY rule and local route'), tproxyRule && localRoute100], [_('TUN rule, interface and route'), tunRule && tunInterface && tunRoute101]]
+		const modeLabel = proxyMode === 'redirect_tun' ? 'REDIRECT + TUN' : proxyMode === 'redirect_tproxy' ? 'REDIRECT + TPROXY' : proxyMode === 'mixed' ? 'MIXED' : proxyMode === 'tun' ? 'TUN' : proxyMode === 'tproxy' ? 'TPROXY' : _('Unknown');
+		const modeChecks = proxyMode === 'redirect_tun' || proxyMode === 'redirect_tproxy'
+			? [[_('Firewall chains'), nftOk], [_('TCP REDIRECT'), redirectReady], [_('UDP policy rule'), tunRule],
+				...(proxyMode === 'redirect_tun' ? [[_('TUN interface'), tunInterface], [_('UDP route via clash-tun'), tunRoute101]] : [[_('Local route in table 101'), udpLocalRoute]])]
+			: proxyMode === 'mixed'
+			? [[_('Firewall chains'), nftOk], [_('TPROXY rule and local route'), tproxyRule && localRoute100], [_('UDP policy rule'), tunRule], [_('TUN interface'), tunInterface], [_('UDP route via clash-tun'), tunRoute101]]
 			: proxyMode === 'tun'
 				? [[_('Firewall chains'), nftOk], [_('Policy rule'), tproxyRule], [_('TUN interface and route'), tunInterface && tunRoute100]]
 				: proxyMode === 'tproxy'
@@ -654,118 +722,150 @@ return view.extend({
 					: [[_('Configured network mode'), false]];
 		const missingModeChecks = modeChecks.filter(([, ok]) => !ok).map(([label]) => label);
 		const modeCard = card(_('Network mode consistency'), E('div', {}, [
-			E('p', { 'style': 'margin:0 0 8px;' }, [_('Configured mode: '), E('strong', {}, modeLabel), ' ', statusPill(routingOk, routingOk ? _('Consistent') : _('Mismatch'))]),
-			E('div', { 'style': 'display:flex;flex-wrap:wrap;column-gap:18px;row-gap:4px;' }, modeChecks.map(([label, ok]) => E('div', { 'style': 'display:flex;align-items:center;gap:6px;padding:3px 0;' }, [E('span', {}, label), statusPill(ok, _('Present'), _('Missing'))]))),
-			!routingOk ? E('p', { 'class': 'alert-message warning', 'style': 'margin:10px 0 0;' }, [_('Missing or inconsistent components: %s. Compare the configured mode with the active nftables chains, ip rules, routes and TUN interface; after changing network-mode settings, restart the Clash service.').format(missingModeChecks.join(', '))]) : null,
-			E('details', { 'style': 'margin-top:10px;' }, [
-				E('summary', { 'style': 'cursor:pointer;' }, _('Raw network details')),
+			E('p', { 'style': 'margin:0 0 8px;' }, [_('Configured mode: '), E('strong', {}, modeLabel), ' ',
+				serviceRunning !== true ? statePill('unknown', serviceRunning === false ? _('Service stopped') : _('Not checked')) : statusPill(routingOk, _('Consistent'), _('Mismatch'))]),
+			serviceRunning === true ? E('div', { 'style': 'display:flex;flex-wrap:wrap;column-gap:18px;row-gap:4px;' }, modeChecks.map(([label, ok]) => E('div', { 'style': 'display:flex;align-items:center;gap:6px;padding:3px 0;' }, [E('span', {}, label), statusPill(ok, _('Present'), _('Missing'))]))) : null,
+			serviceRunning === true && !routingOk ? E('p', { 'class': 'alert-message warning', 'style': 'margin:10px 0 0;' }, [_('Missing or inconsistent components: %s. Compare the configured mode with the active nftables chains, ip rules, routes and TUN interface; after changing network-mode settings, restart the Clash service.').format(missingModeChecks.join(', '))]) : null,
+			detailsPane(_('Raw network details'), () => [
 				E('h4', {}, _('nftables chains')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, nft.output || nft.error || _('No output')),
 				E('h4', {}, _('ip rule')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, rules.output || rules.error || _('No output')),
 				E('h4', {}, _('Routing table 100')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, route100.output || route100.error || _('Empty')),
 				E('h4', {}, _('Routing table 101')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, route101.output || route101.error || _('Empty')),
 				E('h4', {}, _('TUN interface')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, tunLink.output || tunLink.error || _('Not present')),
 				E('h4', {}, _('Forced DNS redirect rules (TCP/UDP 53)')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, dnsRedirect.output || dnsRedirect.error || _('No output')),
-				(proxyMode === 'tun' || proxyMode === 'mixed' ? E('p', { 'class': 'cbi-section-descr' }, _('On a virtual TUN interface, state UNKNOWN alone is not an error. Check the UP flag and active route as well.')) : null)
+				(['tun', 'mixed', 'redirect_tun'].includes(proxyMode) ? E('p', { 'class': 'cbi-section-descr' }, _('On a virtual TUN interface, state UNKNOWN alone is not an error. Check the UP flag and active route as well.')) : null)
 			].filter(Boolean))
 		].filter(Boolean)));
 
-		const tproxyTestAvailable = proxyMode === 'tproxy' || proxyMode === 'mixed';
-		let tproxyProbeRunning = false;
-		const tproxyTestMessage = E('p', { 'class': 'cbi-section-descr', 'style': 'margin:6px 0 0;min-height:0;' }, '');
-		tproxyTestMessage.id = 'asclash-tproxy-test-result';
-		const tproxyTestButton = E('button', {
-			'class': 'btn',
-			'click': async function() {
-				tproxyTestButton.disabled = true;
-				tproxyProbeRunning = true;
-				try {
-					await runTproxyProbe(files[FILES.settings] || '', (message, state) => {
-						tproxyTestMessage.textContent = message;
-						tproxyTestMessage.style.color = state === 'ok' ? '#198754' : state === 'error' ? '#b42336' : state === 'warning' ? '#b7791f' : '';
-					});
-				} catch (_e) {
-					tproxyTestMessage.textContent = _('The TPROXY test could not complete; check API access and system diagnostics.');
-					tproxyTestMessage.style.color = '#b42336';
-				} finally {
-					tproxyProbeRunning = false;
-					tproxyTestButton.disabled = !tproxyTestAvailable;
-				}
-			}
-		}, _('Test TPROXY reception'));
-		tproxyTestButton.disabled = !tproxyTestAvailable;
-		const tproxyTestHeader = E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px;' }, [
-			E('h3', { 'style': 'margin:0;text-align:left;font-size:16px;line-height:20px;font-weight:600;' }, _('TPROXY reception test')),
-			tproxyTestButton
-		]);
-		const tproxyTestCard = E('section', { 'class': 'cbi-section', 'style': 'margin:10px 0;padding:12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;text-align:left;min-height:0;box-sizing:border-box;' }, [
-			tproxyTestHeader,
-			E('p', { 'class': 'cbi-section-descr', 'style': 'margin:0;' }, tproxyTestAvailable
-				? _('This check helps verify that Mihomo accepts client TCP traffic redirected through TPROXY, including on kernels or firmware with possible transparent-proxy compatibility issues. It observes current connections only; it does not generate traffic or change firewall rules, and it does not test UDP/QUIC.')
-				: _('This test checks TPROXY TCP reception and is available only in TPROXY or MIXED mode.')),
-			tproxyTestMessage
-		]);
 
-		const warningContent = warnings.length
-			? E('pre', { 'style': 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;' }, warnings.join('\n'))
-			: E('p', { 'class': 'cbi-section-descr' }, _('No parser or firewall warnings found in the current system log buffer.'));
-		const warningCard = card(_('Recent parser and firewall messages'), E('details', {}, [
-			E('summary', { 'style': 'cursor:pointer;' }, _('Historical log messages (not used for current list status)')),
-			E('p', { 'class': 'cbi-section-descr' }, _('Recent matching log lines are shown for troubleshooting. This is not a complete history; the system log buffer may rotate.')),
-			warningContent
-		]));
+		const dnsCard = card(_('DNS and device bypass'), E('div', {}, [
+			E('p', {}, [_('Forced DNS'), ' ', forceDnsStatusPill]),
+			forceDnsEnabled && serviceRunning === true ? E('p', {}, forceDnsCounterText) : null,
+			data.bypass.length ? E('p', {}, [
+				_('Separate DNS listener'), ' ', data.listener == null
+					? statePill('unknown') : statusPill(data.listener, _('Active'), _('Missing'))
+			]) : null,
+			data.bypass.length && (files[FILES.deviceBypassState] || '').trim() === 'suspended'
+				? E('p', { class: 'alert-message warning' }, _('Suspended: separate DNS unavailable')) : null,
+			data.bypass.length ? E('div', { class: 'asclash-diagnostics-bypass' }, data.bypass.map(row => E('div', {}, [
+				E('strong', {}, row.address), ' ',
+				row.direct === null ? statePill('unknown', _('Not confirmed active')) : statePill('ok', _('Active')),
+				E('div', {}, _('Packets: DIRECT %s · DNS UDP %s · DNS TCP %s').format(
+					formatBypassPackets(row.direct, row.previous?.direct),
+					formatBypassPackets(row.udp, row.previous?.udp),
+					formatBypassPackets(row.tcp, row.previous?.tcp)))
+			]))) : E('p', { class: 'cbi-section-descr' }, _('No devices selected for bypass.'))
+		].filter(Boolean)));
+		const issue = serviceRunning === false ? _('Service stopped')
+			: serviceRunning == null ? _('Not checked')
+			: serviceRunning === true && !routingOk ? modeLabel + ': ' + missingModeChecks.join(', ')
+			: api.state !== 'ok' ? api.detail : listsState !== 'ok' ? listsStatus : '';
+		const overviewItems = [
+			[_('Clash service'), serviceRunning == null ? statePill('unknown') : statusPill(serviceRunning, _('Running'), _('Stopped'))],
+			[_('Mihomo API'), statePill(serviceRunning === true ? api.state : 'unknown')],
+			[_('Network mode'), serviceRunning !== true ? statePill('unknown') : statusPill(routingOk, _('Consistent'), _('Mismatch'))],
+			[_('Forced DNS'), statePill(forceDnsTone, forceDnsState)],
+			[_('Rule-list generation and application'), statePill(listsState)]
+		];
+		const overview = card(_('Overall status'), E('div', {}, [
+			E('div', { class: 'asclash-diagnostics-overview' }, overviewItems.map(([label, badge]) =>
+				E('div', {}, [E('span', { class: 'asclash-diagnostics-label' }, label), badge]))),
+			issue ? E('p', { class: 'alert-message warning' }, issue) : null
+		].filter(Boolean)));
+		return { overview, modeCard, listsCard, dnsCard, proxyMode };
+	},
 
-		const refresh = E('button', { 'class': 'btn', 'click': () => diagnosticsRefreshHandler && diagnosticsRefreshHandler() }, _('Refresh diagnostics'));
-		let root = E('div', { 'style': 'max-width:1100px;margin:0 auto;' }, [
-			E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;' }, [
-				E('h2', { 'style': 'margin:0;' }, _('Diagnostics')), refresh
-			]),
-			E('p', { 'class': 'cbi-section-descr' }, _('Read-only overview of parser output, Mihomo API and active network mode. Updates every 15 seconds while this tab is visible.')),
-			card(_('Overall status'), summary, 'padding-bottom:5px;'),
-			modeCard,
-			tproxyTestCard,
-			listsCard,
-			warningCard
-		]);
-
+	render: function(initial) {
+		let current = initial;
 		let polling = false;
-		let refreshTimer = null;
-		const refreshDiagnostics = async () => {
-			if (!root.isConnected) {
-				if (refreshTimer) clearInterval(refreshTimer);
-				if (diagnosticsRefreshHandler === refreshDiagnostics) diagnosticsRefreshHandler = null;
-				return;
-			}
-			if (document.hidden || polling || tproxyProbeRunning) return;
-			polling = true;
+		let probing = false;
+		const lastCheck = E('div', { class: 'cbi-section-descr', 'aria-live': 'polite' });
+		const refresh = E('button', { class: 'btn', click: () => refreshDiagnostics() }, _('Refresh diagnostics'));
+		const probeResult = E('p', { 'aria-live': 'polite' });
+		const probe = E('button', { class: 'btn', click: async () => {
+			probing = true;
+			probe.disabled = true;
 			try {
-				const [nextData] = await Promise.all([this.load()]);
-				if (!root.isConnected) return;
-				const expandedDetails = [...root.querySelectorAll('details')].map(item => item.open);
-				const previousProbeResult = root.querySelector('#asclash-tproxy-test-result');
-				const previousProbeText = previousProbeResult ? previousProbeResult.textContent : '';
-				const previousProbeColor = previousProbeResult ? previousProbeResult.style.color : '';
-				const scrollY = window.scrollY;
-				const replacement = this.render(nextData, true);
-				replacement.querySelectorAll('details').forEach((item, index) => { item.open = !!expandedDetails[index]; });
-				const nextProbeResult = replacement.querySelector('#asclash-tproxy-test-result');
-				if (nextProbeResult) {
-					nextProbeResult.textContent = previousProbeText;
-					nextProbeResult.style.color = previousProbeColor;
-				}
-				root.replaceWith(replacement);
-				root = replacement;
-				diagnosticsRefreshHandler = refreshDiagnostics;
-				window.scrollTo(0, scrollY);
+				await runTproxyProbe(current.files[FILES.settings] || '', (message, state) => {
+					probeResult.textContent = message;
+					probeResult.dataset.state = state;
+				});
 			} catch (_e) {
-				// Keep the last successful snapshot visible; the next poll will retry.
+				probeResult.textContent = _('The TPROXY test could not complete; check API access and system diagnostics.');
+				probeResult.dataset.state = 'error';
 			} finally {
+				probing = false;
+				probe.disabled = false;
+			}
+		} }, _('Test TPROXY reception'));
+		const probeCard = card(_('TPROXY reception test'), E('div', {}, [
+			E('p', { class: 'cbi-section-descr' }, _('This check helps verify that Mihomo accepts client TCP traffic redirected through TPROXY, including on kernels or firmware with possible transparent-proxy compatibility issues. It observes current connections only; it does not generate traffic or change firewall rules, and it does not test UDP/QUIC.')),
+			probe, probeResult
+		]));
+		const journal = card(_('Recent parser and firewall messages'), detailsPane(
+			_('Historical log messages (not used for current list status)'), async () => {
+				const result = await command('/sbin/logread', ['-e', 'clash-rules']);
+				const warnings = result.output.split(/\r?\n/).filter(line => /skip|invalid|warning|error|failed|exceed|refus/i.test(line)).slice(-30).map(formatDiagnosticLogLine);
+				return warnings.length ? [E('pre', {}, warnings.join('\n'))] : [E('p', {},
+					result.code == null ? _('Diagnostics refresh failed') : _('No parser or firewall warnings found in the current system log buffer.'))];
+			}));
+		const slots = Object.fromEntries(['overview', 'modeCard', 'listsCard', 'dnsCard'].map(key => [key, E('div')]));
+		const root = E('div', { class: 'asclash-diagnostics' }, [
+			E('style', {}, `
+				.asclash-diagnostics { max-width:1100px; margin:auto; }
+				.asclash-diagnostics-overview, .asclash-diagnostics-list-grid, .asclash-diagnostics-bypass {
+					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr)); gap:8px;
+				}
+				.asclash-diagnostics-overview > div, .asclash-diagnostics-bypass > div {
+					padding:8px; border:1px solid rgba(127,127,127,.25); border-radius:5px;
+				}
+				.asclash-diagnostics-overview > div {
+					display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 8px; min-width:0;
+				}
+				.asclash-diagnostics-label { flex:1 1 8rem; min-width:0; overflow-wrap:break-word; }
+				.asclash-diagnostics-pill { box-sizing:border-box; max-width:100%; white-space:normal; overflow-wrap:break-word; }
+				.asclash-diagnostics-list-heading, .asclash-diagnostics-list-status {
+					display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-width:0;
+				}
+				.asclash-diagnostics-list-heading { justify-content:space-between; margin-bottom:5px; }
+				.asclash-diagnostics-list-grid > details { grid-column:1/-1; }
+				.asclash-diagnostics summary { cursor:pointer; padding:4px 0; }
+				.asclash-diagnostics pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow:auto; }
+				.asclash-diagnostics [data-state=error] { color:#b42336; }
+				.asclash-diagnostics [data-state=ok] { color:#198754; }
+				.asclash-diagnostics [data-state=warning] { color:#b7791f; }
+			`),
+			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, [
+				E('h2', { style: 'margin:0' }, _('Diagnostics')), refresh
+			]),
+			lastCheck, slots.overview, slots.modeCard, probeCard, slots.listsCard, slots.dnsCard, journal
+		]);
+		const update = data => {
+			const sections = this.renderSections(data);
+			for (const key of Object.keys(slots)) patchDiagnosticsSection(slots[key], sections[key]);
+			probeCard.hidden = data.serviceRunning !== true || !['mixed', 'tproxy'].includes(sections.proxyMode);
+			lastCheck.textContent = _('Last successful check: %s').format(data.checkedAt);
+		};
+		const refreshDiagnostics = async () => {
+			if (!root.isConnected) { clearInterval(timer); return; }
+			if (document.hidden || polling || probing) return;
+			polling = true;
+			refresh.disabled = true;
+			try {
+				const next = await this.load(current);
+				if (!root.isConnected) return;
+				if (next.serviceRunning == null && next.nft.code == null) throw new Error('RPC unavailable');
+				update(next);
+				current = next;
+			} catch (_e) {
+				lastCheck.textContent = _('Diagnostics refresh failed. Last successful check: %s').format(current.checkedAt);
+			} finally {
+				refresh.disabled = false;
 				polling = false;
 			}
 		};
-		diagnosticsRefreshHandler = refreshDiagnostics;
-		if (!skipAutoRefresh)
-			refreshTimer = setInterval(refreshDiagnostics, 15000);
-
+		update(initial);
+		const timer = setInterval(refreshDiagnostics, 15000);
 		return root;
 	},
 

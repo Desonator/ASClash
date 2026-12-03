@@ -75,7 +75,7 @@ async function restartService() {
         const wasRunning = await getServiceStatus();
         const progressBefore = await view_asclash_utils.getListProgress();
         await view_asclash_utils.execDetached('/etc/init.d/clash restart');
-        ui.addNotification(null, E('p', _('Clash is restarting. Cached or currently available lists are applied first; provider-backed lists may be refreshed after the core starts.')), 'info');
+        ui.addNotification(null, E('p', _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.')), 'info');
         watchListProgress(progressBefore);
 
         if (wasRunning && !await view_asclash_utils.waitForServiceStatus(getServiceStatus, false, 15000)) {
@@ -238,7 +238,6 @@ async function initializeAceEditor(content) {
 
 const ASCLASH_REPO = 'Desonator/ASClash';
 const ASCLASH_RELEASES_URL = 'https://github.com/' + ASCLASH_REPO + '/releases';
-const ASCLASH_LATEST_API  = 'https://api.github.com/repos/' + ASCLASH_REPO + '/releases/latest';
 const UPSTREAM_AUTHOR_URL  = 'https://zerolab.net';
 const UPSTREAM_DONATE_URL  = 'https://zerolab.net/donate/';
 
@@ -252,18 +251,6 @@ function cmpSemver(a, b) {
     if (!pa || !pb) return 0;
     for (let i = 0; i < 4; i++) if (pa[i] !== pb[i]) return pa[i] - pb[i];
     return 0;
-}
-
-async function getLatestASClashRelease() {
-    try {
-        const resp = await fetch(ASCLASH_LATEST_API);
-        if (!resp.ok) return null;
-        const d = await resp.json();
-        if (d.prerelease) return null;
-        return { version: d.tag_name, url: d.html_url || ASCLASH_RELEASES_URL };
-    } catch (_e) {
-        return null;
-    }
 }
 
 return view.extend({
@@ -344,7 +331,7 @@ return view.extend({
                 phase = 'dispatching service reload';
                 await view_asclash_utils.execDetached('/etc/init.d/clash reload');
 
-                ui.addNotification(null, E('p', _('Clash is restarting. Cached or currently available lists are applied first; provider-backed lists may be refreshed after the core starts.')), 'info');
+                ui.addNotification(null, E('p', _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.')), 'info');
                 watchListProgress(progressBefore);
 
                 const [serviceRunning, progress] = await Promise.all([
@@ -577,19 +564,23 @@ return view.extend({
             const status = view.querySelector('#asclash-update-status');
             if (!status) return;
 
-            const latest = await getLatestASClashRelease();
+            const latest = await view_asclash_utils.checkASClashPackageUpdate().catch(() => undefined);
+            if (latest === null) {
+                status.textContent = _('No compatible ASClash package in the latest release.');
+                return;
+            }
             if (!latest) {
                 status.textContent = _('Update check failed');
                 return;
             }
 
-            if (cmpSemver(latest.version, view_asclash_utils.ASCLASH_VERSION) > 0) {
+            if (cmpSemver(latest, view_asclash_utils.ASCLASH_VERSION) > 0) {
                 status.textContent = '';
                 status.appendChild(E('a', {
-                    'href': latest.url,
+                    'href': ASCLASH_RELEASES_URL + '/tag/v' + latest,
                     'target': '_blank',
                     'rel': 'noopener'
-                }, latest.version + ' \u2191'));
+                }, 'v' + latest + ' \u2191'));
             } else {
                 status.textContent = '\u2713';
             }

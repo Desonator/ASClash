@@ -1,5 +1,6 @@
 #!/bin/sh /etc/rc.common
 
+# Private procd service started by the Clash init script.
 USE_PROCD=1
 
 bypass_dns_parameters() {

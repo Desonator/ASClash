@@ -33,36 +33,30 @@ release_version() {
 }
 
 release_package_url() {
-    local json="$1" format="$2" arch="${3:-}"
-    printf '%s\n' "$json" | awk -v format="$format" -v arch="$arch" '
-        /"browser_download_url"[[:space:]]*:/ {
-            url = $0
-            sub(/.*"browser_download_url"[[:space:]]*:[[:space:]]*"/, "", url)
-            sub(/".*/, "", url)
-            if (url !~ /^https:\/\/github\.com\/Desonator\/ASClash\/releases\/download\//)
-                next
-            name = url
-            sub(/^.*\//, "", name)
-            if (name !~ ("^luci-app-asclash[-_].*\\." format "$"))
-                next
-            stem = substr(name, 1, length(name) - length(format) - 1)
-            if (arch != "" && substr(stem, length(stem) - length(arch)) == "_" arch) {
-                exact = url
-                exact_count++
-            } else if (stem ~ /_(all|noarch)$/) {
-                universal = url
-                universal_count++
-            } else if (format == "apk" && name ~ /^luci-app-asclash-[0-9][0-9.]*(-r[0-9]+)?\.apk$/) {
-                legacy = url
-                legacy_count++
+    local json="$1" format="$2" arch="$3" version="$4"
+    [ -n "$arch" ] && [ -n "$version" ] || return 1
+    printf '%s\n' "$json" | awk -v format="$format" -v arch="$arch" -v version="$version" '
+        BEGIN {
+            prefix="https://github.com/Desonator/ASClash/releases/download/v" version "/luci-app-asclash"
+            tail="_" arch "." format
+        }
+        {
+            while (match($0, /"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]+"/)) {
+                url=substr($0,RSTART,RLENGTH)
+                $0=substr($0,RSTART+RLENGTH)
+                sub(/^[^:]*:[[:space:]]*"/,"",url)
+                sub(/"$/,"",url)
+                if (index(url,prefix)!=1 || substr(url,length(url)-length(tail)+1)!=tail) continue
+                middle=substr(url,length(prefix)+1,length(url)-length(prefix)-length(tail))
+                if (substr(middle,1,1)!="_" && (format!="apk" || substr(middle,1,1)!="-")) continue
+                if (substr(middle,2,length(version))!=version) continue
+                revision=substr(middle,length(version)+2)
+                if (revision!="" && revision !~ /^-r[0-9]+$/) continue
+                exact=url
+                count++
             }
-            total++
         }
-        END {
-            if (exact_count == 1) print exact
-            else if (!exact_count && universal_count == 1) print universal
-            else if (!exact_count && !universal_count && legacy_count == 1 && total == 1) print legacy
-        }
+        END { if (count==1) print exact }
     '
 }
 
@@ -73,8 +67,13 @@ fetch_latest_release() {
 	version=$(release_version "$json")
 	printf '%s\n' "$version" | awk -F. 'NF < 3 || NF > 4 { exit 1 } { for (i = 1; i <= NF; i++) if ($i !~ /^[0-9]+$/) exit 1 }' || return 1
 	arch=$(sed -n "s/^DISTRIB_ARCH=[^a-z0-9]*\([a-z0-9_-]*\).*/\1/p" /etc/openwrt_release 2>/dev/null | head -n 1)
-	url=$(release_package_url "$json" "$format" "$arch")
-	[ -n "$url" ] || return 1
+	case "$arch" in ''|*[!a-z0-9_-]*|all|noarch) return 3 ;; esac
+	case "$format" in
+		apk) [ "$(apk --print-arch 2>/dev/null)" = "$arch" ] || return 3 ;;
+		ipk) opkg print-architecture 2>/dev/null | awk -v arch="$arch" '$1=="arch" && $2==arch { found=1 } END { exit !found }' || return 3 ;;
+	esac
+	url=$(release_package_url "$json" "$format" "$arch" "$version")
+	[ -n "$url" ] || return 3
 	case "$url" in
 		https://github.com/Desonator/ASClash/releases/download/*) ;;
 		*) return 1 ;;
@@ -128,7 +127,7 @@ run_update() {
 
 case "${1:-}" in
 	check)
-		release=$(fetch_latest_release) || exit 1
+		release=$(fetch_latest_release) || exit $?
 		printf '%s\n' "${release%%|*}"
 		;;
 	status)

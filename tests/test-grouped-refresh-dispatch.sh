@@ -6,7 +6,8 @@ trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 go_bin=${GO_BIN:-go}
 "$go_bin" build -o "$work/helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
-sed -n '/^try_grouped_refresh_transaction() (/,/^)/p' "$rules" |
+sed -n -e '/^changed_firewall_policy_components() {/,/^}/p' \
+    -e '/^try_grouped_refresh_transaction() (/,/^)/p' "$rules" |
     sed -e "s@/tmp/clash@$work@g" -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/functions"
 . "$work/functions"
 

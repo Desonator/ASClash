@@ -21,6 +21,23 @@ sed -n -e '/^start_device_bypass_dns() {/,/^}/p' -e '/^stop_device_bypass_dns() 
     BYPASS_DNS_INIT=bypass_dns
     CLASH_RULES=clash_rules
     bypass_dns() { printf '%s\n' "$1" >> "$work/calls"; }
+    msg() { printf '%s\n' "$*" >> "$work/messages"; }
+    ubus() {
+        case "$3" in
+            delete)
+                printf '%s\n' stop >> "$work/calls"
+                if [ "${UBUS_RESULT:-0}" -ne 0 ]; then
+                    printf '%s\n' 'Command failed: Not found' >&2
+                    return "$UBUS_RESULT"
+                fi ;;
+            list)
+                if [ "${UBUS_REGISTERED:-false}" = true ]; then
+                    printf '%s\n' '{"asclash-bypass-dns":{}}'
+                else
+                    printf '%s\n' '{}'
+                fi ;;
+        esac
+    }
     clash_rules() {
         case "$1" in
             device-bypass-selected) [ "${TEST_SELECTED:-false}" = true ] ;;
@@ -42,8 +59,15 @@ sed -n -e '/^start_device_bypass_dns() {/,/^}/p' -e '/^stop_device_bypass_dns() 
     TEST_SELECTED=true TEST_DNS_READY=true start_device_bypass_dns
     [ "$(cat "$work/calls")" = start ]
     [ ! -e "$work/suspended" ]
+    UBUS_RESULT=4 stop_device_bypass_dns
+    UBUS_RESULT=252 stop_device_bypass_dns
+    [ ! -e "$work/messages" ]
+    if UBUS_RESULT=252 UBUS_REGISTERED=true stop_device_bypass_dns; then
+        exit 1
+    fi
+    grep -q 'Failed to stop separate DNS (ubus status 252)' "$work/messages"
 )
-dns_init="$root/luci-app-asclash/rootfs/etc/init.d/asclash-bypass-dns"
+dns_init="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns"
 sed -n '/^bypass_dns_parameters() {/,/^}/p' "$dns_init" |
     sed -e "s@/opt/clash/settings@$work/settings@g" -e 's@/opt/clash/bin/clash-rules@clash_rules@g' > "$work/dns-parameters"
 (
@@ -67,6 +91,7 @@ sed -n '/^bypass_dns_parameters() {/,/^}/p' "$dns_init" |
     [ "$bypass_dns_port" = 2053 ] && [ "$bypass_dns_upstream" = 192.0.2.53 ]
 )
 sed -n -e '/^device_bypass_lan() {/,/^}/p' -e '/^prepare_device_bypass() {/,/^}/p' \
+    -e '/^device_bypass_dns_listening() {/,/^}/p' \
     -e '/^apply_nft_device_bypass() {/,/^}/p' -e '/^disable_device_bypass_unlocked() {/,/^}/p' "$rules" |
     sed "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" > "$work/functions"
 if [ -n "${DNSMASQ_BIN:-}" ]; then
