@@ -70,6 +70,8 @@ apk add --allow-untrusted /tmp/luci-app-asclash-4.8.6.0-r1_aarch64_cortex-a53.ap
 
 The package manager installs dependencies from the firmware feeds: `luci-base`, `coreutils-base64`, `firewall4`, `kmod-nft-tproxy`, `kmod-tun`, and `curl`. Install the Mihomo core separately through LuCI. Before the first start, review `/opt/clash/config.yaml`, then enable and start the service in LuCI.
 
+The LuCI updater checks the latest stable release for an exact match to the OpenWrt package format and architecture. If that asset is missing, the install button stays hidden. Legacy `all` packages and APK files without an architecture suffix are skipped when updating the current package with its Go component.
+
 ## Configuration
 
 Open ASClash in LuCI under **Services → ASClash**.
@@ -86,12 +88,26 @@ Available network modes:
 - **TPROXY** — transparently intercept TCP and UDP.
 - **TUN** — route traffic through the `clash-tun` interface.
 - **MIXED** — TCP uses TPROXY; UDP uses TUN.
+- **REDIRECT (TCP) + TUN (UDP)** — TCP is redirected to the `asclash-redir` listener; UDP is routed through `clash-tun`.
+- **REDIRECT (TCP) + TPROXY (UDP)** — TCP is redirected to the `asclash-redir` listener; UDP uses `tproxy-port`.
+
+Selecting REDIRECT in LuCI adds the `asclash-redir` listener on TCP port `17893`. It accepts IPv4 TCP traffic that ASClash redirects from LAN clients and the router itself. Begin and end comments mark the managed REDIR, TPROXY and TUN blocks. Custom listeners and the global `allow-lan` setting are preserved. Restart the service after changing modes to update firewall rules and routes.
 
 For TUN/MIXED, ASClash configures policy routing and watches for `clash-tun`. Core-supported TUN stacks are `system`, `gvisor`, `mixed` and `mips`; availability depends on the core build. ASClash lets you select each of these options.
 
 ASClash's network mode and Mihomo's top-level `mode` are separate settings. In `rule`, Mihomo applies `rules`; `global` uses the selected GLOBAL group; `direct` sends connections directly. For TUN/MIXED, the `tun` section must be enabled (`tun.enable: true`). ASClash owns policy routing, so keep Mihomo's `tun.auto-route: false`, `tun.auto-redirect: false`, `tun.auto-detect-interface: false` and `tun.device: clash-tun` (the ASClash settings generator sets these values). Enabling the core's automatic routes in parallel can change traffic scope and routing paths; the service warns about conflicting values. In TPROXY/MIXED, the firewall uses the config's `tproxy-port`, defaulting to `7894` when omitted.
 
 Additional settings include QUIC blocking (reject UDP/443), forced client DNS redirection (IPv4 TCP/UDP 53), placing rule sets and proxy providers in RAM (`tmpfs`), adding HWID headers to proxy-provider requests (Remnawave compatibility; header values are configurable), and showing Smart-group weights on the Status page.
+
+### Service restart
+
+During a normal restart, ASClash keeps the loaded firewall rules and CIDR sets when the configuration, provider files and live policy match. The check covers all five network modes. In TUN modes, ASClash restores routes once `clash-tun` appears. It performs a full rebuild if the policy changed, the snapshot is unavailable, per-device bypass with separate DNS is configured, or the fast restart fails.
+
+When the DNS listener address is unchanged, `dnsmasq` stays running. Queries forwarded to Mihomo DNS can still pause briefly while the core restarts. A full `stop` restores the original DNS settings. To force a full rebuild for one restart, run:
+
+```sh
+ASCLASH_RESTART_REUSE=false /etc/init.d/clash restart
+```
 
 ### Kernel management
 
@@ -101,7 +117,7 @@ In Settings, choose a release source:
 2. Prizrak-Core;
 3. a custom GitHub repository in `owner/repository` format.
 
-ASClash detects the router architecture, compares installed and available versions, downloads the matching binary and installs it as `/opt/clash/bin/clash`. Restart the service after replacing the core. Configuration validation follows the selected source; a core fork may accept additional configuration fields.
+ASClash detects the router architecture and offers a compatible Linux binary from the selected release. Downloads are disabled if the architecture is unknown or the binary is missing. The core is installed as `/opt/clash/bin/clash`. Restart the service after replacing it. The configuration validator uses the installed core. Forks may support additional YAML fields.
 
 ### Configuration, lists and logs
 
