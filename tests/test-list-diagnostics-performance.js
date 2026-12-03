@@ -27,17 +27,18 @@ assert.strictEqual(groupedActive(grouped, missing), true);
 
 const calls = [];
 let packets = 8;
+let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
 const mockFs = {
 	async read(file) {
 		calls.push(file);
-		if (file.endsWith('/settings')) return 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112';
+		if (file.endsWith('/settings')) return settings;
 		return '';
 	},
 	async exec(file, args) {
 		calls.push([file, ...args].join(' '));
 		if (args[0] === 'version') return { code: 0, stdout: '{}\n200' };
 		if (args[0] === 'device-bypass-status') return { code: 0, stdout: [
-			'listener|active', 'direct',
+			'listener|active', 'wan-dns|127.0.0.1:1053|1.1.1.1', 'direct',
 			'ip saddr 192.168.1.111 ip daddr 198.18.0.0/15 counter packets 3 bytes 180 drop',
 			`ip saddr 192.168.1.111 counter packets ${packets} bytes 800 accept`,
 			'dns',
@@ -66,6 +67,8 @@ function assertNoNullChildren(node) {
 async function checkPolling() {
 	const initial = await diagnostics.load();
 	assert.strictEqual(initial.listener, true);
+	assert.strictEqual(initial.wanDnsEnabled, true);
+	assert.deepStrictEqual(initial.wanDns.slice(1), ['127.0.0.1:1053', '1.1.1.1']);
 	assert.deepStrictEqual(initial.bypass.map(({ previous, ...row }) => row), [
 		{ address: '192.168.1.111', direct: 8, tcp: 0, udp: 2 },
 		{ address: '192.168.1.112', direct: null, tcp: null, udp: null }
@@ -106,6 +109,14 @@ async function checkPolling() {
 	assert.strictEqual(String(runningBadges[1].children), 'Problem');
 	assert.strictEqual(String(runningBadges[3].children), 'Active');
 	assert.strictEqual(String(runningBadges[4].children), 'Needs attention');
+	settings = 'WAN_DNS_ENABLED=true';
+	const wanOnly = await diagnostics.load();
+	assert.deepStrictEqual(wanOnly.bypass, []);
+	assert.strictEqual(wanOnly.wanDns[1], '127.0.0.1:1053');
+	settings = 'WAN_DNS_ENABLED=false';
+	calls.length = 0;
+	assert.strictEqual((await diagnostics.load()).wanDnsEnabled, false);
+	assert(!calls.some(call => call.endsWith('device-bypass-status')));
 	console.log('Diagnostics polling, cached summaries and DIRECT counters passed.');
 }
 checkPolling().catch(error => {

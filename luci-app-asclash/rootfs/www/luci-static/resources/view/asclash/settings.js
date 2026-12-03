@@ -1665,27 +1665,30 @@ function createInterfaceSelector(interfaces, selectedInterfaces, currentMode) {
 }
 
 function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, enableHwid, hwidUserAgent, hwidDeviceOS, wanDnsEnabled, wanDnsPort) {
-    const container = E('div', { 'class': 'cbi-section' });
+    const dns = E('div', { class: 'cbi-section' });
+    const advanced = E('details', { class: 'cbi-section' }, [
+        E('summary', { style: 'cursor:pointer;font-weight:600;' }, _('Additional Settings'))
+    ]);
+    const settingsContainer = E('div', { style: 'display:grid;gap:8px;margin:10px 0;' });
 
-    container.appendChild(E('h3', _('Additional Settings')));
-
-    const settingsContainer = E('div', {
-        'style': 'display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px 14px; margin: 15px 0;'
-    });
-
-    const cardStyle = 'display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid ' + PANEL_BORDER + '; border-radius: 4px; background: ' + PANEL_CARD_BG + '; color: ' + PANEL_TEXT + '; cursor: pointer;';
+    const cardStyle = 'display:flex;flex-direction:column;gap:4px;padding:4px 0;';
     const cardHeaderStyle = 'display: flex; align-items: center; gap: 8px;';
     const cardDescStyle = 'font-size: 11px; color: ' + PANEL_MUTED_TEXT + '; line-height: 1.35;';
 
     const wanDnsCheckbox = E('input', { type: 'checkbox', id: 'wan_dns_enabled' });
     wanDnsCheckbox.checked = !!wanDnsEnabled;
-    settingsContainer.appendChild(E('div', { style: cardStyle }, [
+    const wanDnsHelp = E('div', { style: cardDescStyle }, [
+        E('p', {}, _('Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml.')),
+        E('code', '- udp://127.0.0.1:' + (wanDnsPort || '1053'))
+    ]);
+    wanDnsHelp.hidden = !wanDnsCheckbox.checked;
+    wanDnsCheckbox.addEventListener('change', () => { wanDnsHelp.hidden = !wanDnsCheckbox.checked; });
+    const wanDnsRow = E('div', { style: cardStyle }, [
         E('label', { for: 'wan_dns_enabled', style: cardHeaderStyle }, [
             wanDnsCheckbox, E('span', _('DNS via WAN'))
         ]),
-        E('div', { style: cardDescStyle }, _('Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml.')),
-        E('code', '- udp://127.0.0.1:' + (wanDnsPort || '1053'))
-    ]));
+        wanDnsHelp
+    ]);
 
     const blockQuicCheckbox = E('input', {
         'type': 'checkbox',
@@ -1719,7 +1722,8 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         E('span', { 'style': cardDescStyle },
             _('Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked.'))
     ]);
-    settingsContainer.appendChild(forceDnsLabel);
+    dns.appendChild(forceDnsLabel);
+    dns.appendChild(wanDnsRow);
     settingsContainer.appendChild(blockQuicLabel);
 
     const tmpfsCheckbox = E('input', {
@@ -1844,9 +1848,9 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         }
     });
 
-    container.appendChild(settingsContainer);
-    container.appendChild(hwidAdvancedContainer);
-    return container;
+    advanced.appendChild(settingsContainer);
+    advanced.appendChild(hwidAdvancedContainer);
+    return { dns, advanced };
 }
 
 async function updateInterfaceCheckboxes(newMode) {
@@ -2101,13 +2105,14 @@ return view.extend({
                 const savedTunStack = tunStackSelect ? tunStackSelect.value : 'system';
                 const autoDetectLan = autoDetectOptions.querySelector('#auto_detect_lan').checked;
                 const autoDetectWan = autoDetectOptions.querySelector('#auto_detect_wan').checked;
-                const blockQuic = additionalSettings.querySelector('#block_quic').checked;
-                const forceDnsRedirect = additionalSettings.querySelector('#force_dns_redirect').checked;
-                const useTmpfsRules = additionalSettings.querySelector('#use_tmpfs_rules')?.checked ?? true;
-                const showSmartWeights = additionalSettings.querySelector('#show_smart_weights')?.checked ?? true;
-                const enableHwid = additionalSettings.querySelector('#enable_hwid')?.checked || false;
-                const hwidUserAgent = additionalSettings.querySelector('#hwid_user_agent')?.value || 'ASClash';
-                const hwidDeviceOS = additionalSettings.querySelector('#hwid_device_os')?.value || 'OpenWrt';
+                const { dns, advanced } = additionalSettings;
+                const blockQuic = advanced.querySelector('#block_quic').checked;
+                const forceDnsRedirect = dns.querySelector('#force_dns_redirect').checked;
+                const useTmpfsRules = advanced.querySelector('#use_tmpfs_rules')?.checked ?? true;
+                const showSmartWeights = advanced.querySelector('#show_smart_weights')?.checked ?? true;
+                const enableHwid = advanced.querySelector('#enable_hwid')?.checked || false;
+                const hwidUserAgent = advanced.querySelector('#hwid_user_agent')?.value || 'ASClash';
+                const hwidDeviceOS = advanced.querySelector('#hwid_device_os')?.value || 'OpenWrt';
                 const selectedDirectDevices = deviceDirectSection.getSelectedDevices();
                 let managedDirectIPs = null;
                 if (Array.isArray(selectedDirectDevices)) {
@@ -2154,7 +2159,7 @@ return view.extend({
                     hwidDeviceOS,
                     settings.mihomoReleaseRepo,
                     managedDirectIPs,
-                    additionalSettings.querySelector('#wan_dns_enabled').checked
+                    dns.querySelector('#wan_dns_enabled').checked
                 );
 
                 if (success) {
@@ -2294,7 +2299,8 @@ return view.extend({
         }, _('Restart Service'));
 
         const buttonContainer = E('div', { 'style': 'margin: 20px 0; text-align: center;' }, [
-            saveButton, clearButton, restartButton
+            saveButton, clearButton, restartButton,
+            E('p', { class: 'cbi-section-descr' }, _('Restart Clash service after saving changes'))
         ]);
 
         function updateCurrentStatus(mode, autoDetectLan, autoDetectWan, manualInterfaces, detectedLan, detectedWan) {
@@ -2379,11 +2385,6 @@ return view.extend({
                     'id': 'detection-info',
                     'style': 'color: ' + PANEL_STATUS_TEXT_GREEN + ';'
                 })
-            ]),
-            E('div', {
-                'style': 'padding: 8px 12px; background: ' + PANEL_STATUS_WARN + '; border-left: 4px solid #ffc107; border-top: 1px solid ' + PANEL_BORDER + ';'
-            }, [
-                E('span', { 'style': 'color: ' + PANEL_STATUS_TEXT_WARN + '; font-weight: bold;' }, '⚠️ ' + _('Restart Clash service after saving changes'))
             ])
         ]);
 
@@ -2392,14 +2393,15 @@ return view.extend({
         }, 100);
 
         const view = E([
-            modeSelector,
             proxyModeSection,
             tunStackSection,
-            autoDetectOptions,
-            interfaceSelector,
-            statusSection,
-            additionalSettings,
-            deviceDirectSection.element,
+            E('section', { class: 'cbi-section' }, [
+                E('h3', _('Interfaces')), modeSelector, statusSection, autoDetectOptions, interfaceSelector
+            ]),
+            E('section', { class: 'cbi-section' }, [
+                E('h3', _('DNS and device bypass')), additionalSettings.dns, deviceDirectSection.element
+            ]),
+            additionalSettings.advanced,
             buttonContainer
         ]);
 

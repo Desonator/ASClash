@@ -1757,3 +1757,20 @@ msgstr "DNS через WAN"
 
 msgid "Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml."
 msgstr "Открывает общий DNS-слушатель устройств DIRECT на loopback. Чтобы использовать его в ядре, добавьте эту строку в нужный список DNS в config.yaml."
+msgid "Interfaces"
+msgstr "Интерфейсы"
+
+msgid "Upstream DNS: %s"
+msgstr "Вышестоящий DNS: %s"
+
+msgid "Test WAN DNS"
+msgstr "Проверить DNS через WAN"
+
+msgid "Checking…"
+msgstr "Проверка…"
+
+msgid "DNS query answered"
+msgstr "Получен ответ на DNS-запрос"
+
+msgid "DNS query failed"
+msgstr "DNS-запрос завершился ошибкой"

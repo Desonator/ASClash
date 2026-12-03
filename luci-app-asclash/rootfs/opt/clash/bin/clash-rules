@@ -3477,11 +3477,26 @@ prepare_device_bypass() {
 
 device_bypass_dns_listening() {
     # A redirect reaches the LAN address, so a loopback-only socket is insufficient.
-    netstat -lnp 2>/dev/null | awk -v endpoint="${2:-0.0.0.0}:$1" '
+    netstat -lnp 2>/dev/null | awk -v endpoint="${2:-0.0.0.0}:$1" -v report="${3:-}" '
         $4 == endpoint && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "tcp" && $6 == "LISTEN" { tcp=$NF }
         $4 == endpoint && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "udp" { udp=$NF }
-        END { exit !(tcp && tcp == udp) }
+        END {
+            if (!tcp || tcp != udp) exit 1
+            if (report == "pid") { split(tcp, process, "/"); print process[1] }
+        }
     '
+}
+
+wan_dns_listener_status() {
+    local pid args upstream
+    pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 127.0.0.1 pid) ||
+        pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid) || return 1
+    [ -r "/proc/$pid/cmdline" ] || return 1
+    args=$(tr '\000' '\n' < "/proc/$pid/cmdline") || return 1
+    printf '%s\n' "$args" | grep -Fxq -- --pid-file=/var/run/asclash-bypass-dns.pid || return 1
+    if printf '%s\n' "$args" | grep -Fxq -- --except-interface=lo; then return 1; fi
+    upstream=$(printf '%s\n' "$args" | sed -n 's/^--server=\([0-9.]*\)$/\1/p')
+    printf 'wan-dns|127.0.0.1:%s|%s\n' "$DEVICE_BYPASS_DNS_PORT" "$upstream"
 }
 
 apply_nft_device_bypass() {
@@ -5507,6 +5522,7 @@ case "$1" in
         if device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT"; then
             printf 'listener|active\n'
         fi
+        wan_dns_listener_status || :
         if nft list chain inet clash mangle 2>/dev/null | grep -Eq 'jump device_bypass([[:space:]]|$)'; then
             printf 'direct\n'
             nft list chain inet clash device_bypass 2>/dev/null
@@ -5514,6 +5530,18 @@ case "$1" in
         printf 'dns\n'
         nft list chain inet clash device_bypass_dns 2>/dev/null || :
         exit 0
+        ;;
+    wan-dns-probe)
+        CLASH_RULES_QUIET=1
+        load_all_settings_once
+        wan_dns_listener_status >/dev/null || exit 1
+        result=$(run_with_timeout 4 nslookup -type=A example.com "127.0.0.1:$DEVICE_BYPASS_DNS_PORT" 2>/dev/null) || exit 1
+        printf '%s\n' "$result" | awk '
+            /^Name:[[:space:]]+example\.com\.?[[:space:]]*$/ { answer=1; next }
+            answer && /^Address([[:space:]]+[0-9]+)?:[[:space:]]+[0-9.]+[[:space:]]*$/ { found=1 }
+            END { exit !found }
+        '
+        exit $?
         ;;
     wan-dns-ready)
         load_all_settings_once

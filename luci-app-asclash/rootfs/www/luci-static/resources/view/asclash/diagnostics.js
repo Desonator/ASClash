@@ -562,17 +562,20 @@ return view.extend({
 		const summariesChanged = !previous || [FILES.listDiagnostics, FILES.listProgress, FILES.groupedSourceDigest, FILES.settings]
 			.some(path => previous.files[path] !== files[path]);
 		const addresses = bypassAddresses(files[FILES.settings]);
+		const wanDnsEnabled = /^WAN_DNS_ENABLED=true\r?$/m.test(files[FILES.settings] || '');
 		const [bypass, summaryValues] = await Promise.all([
-			addresses.length ? command('/opt/clash/bin/clash-rules', ['device-bypass-status']) : null,
+			addresses.length || wanDnsEnabled ? command('/opt/clash/bin/clash-rules', ['device-bypass-status']) : null,
 			summariesChanged ? Promise.all(summaries.map(read)) : summaries.map(path => previous.files[path])
 		]);
 		summaries.forEach((path, index) => { files[path] = summaryValues[index]; });
 		const [directRules, redirectRules] = (bypass?.output || '').split(/^dns$/m);
+		const wanDns = /^wan-dns\|(127\.0\.0\.1:[0-9]+)\|([0-9.]*)$/m.exec(directRules);
 		const previousBypass = new Map((previous?.bypass || []).map(row => [row.address, row]));
 		return { files, nft, rules, route100, route101, tunLink, serviceRunning,
 			whitelistSet, markChain, groupedChain, dnsRedirect, api, checkedAt: new Date().toLocaleString(),
 			bypass: bypassCounters(addresses, directRules, redirectRules).map(row => ({ ...row, previous: previousBypass.get(row.address) })),
-			listener: bypass?.ok ? /^listener\|active$/m.test(directRules) : null };
+			listener: bypass?.ok ? /^listener\|active$/m.test(directRules) : null,
+			wanDnsEnabled, wanDnsChecked: bypass?.ok === true, wanDns };
 	},
 
 	renderSections: function(data) {
@@ -738,9 +741,33 @@ return view.extend({
 		].filter(Boolean)));
 
 
+		const wanDnsResult = E('span', { role: 'status' });
+		const wanDnsProbe = data.wanDnsEnabled && data.wanDns ? E('button', {
+			type: 'button', class: 'cbi-button',
+			click: async function(event) {
+				const button = event.currentTarget;
+				button.disabled = true;
+				wanDnsResult.textContent = _('Checking…');
+				try {
+					const result = await command('/opt/clash/bin/clash-rules', ['wan-dns-probe']);
+					wanDnsResult.textContent = result.ok ? _('DNS query answered') : _('DNS query failed');
+				} finally {
+					button.disabled = false;
+				}
+			}
+		}, _('Test WAN DNS')) : null;
 		const dnsCard = card(_('DNS and device bypass'), E('div', {}, [
 			E('p', {}, [_('Forced DNS'), ' ', forceDnsStatusPill]),
 			forceDnsEnabled && serviceRunning === true ? E('p', {}, forceDnsCounterText) : null,
+			E('p', {}, [
+				_('DNS via WAN'), ' ',
+				!data.wanDnsEnabled ? statePill('unknown', _('Disabled')) :
+					!data.wanDnsChecked ? statePill('unknown', _('Not checked')) :
+						statusPill(!!data.wanDns, _('Active'), _('Missing')),
+				...(data.wanDnsEnabled && data.wanDns ? [' ', E('code', {}, data.wanDns[1]),
+					...(data.wanDns[2] ? [' · ', _('Upstream DNS: %s').format(data.wanDns[2])] : [])] : [])
+			]),
+			wanDnsProbe ? E('p', {}, [wanDnsProbe, ' ', wanDnsResult]) : null,
 			data.bypass.length ? E('p', {}, [
 				_('Separate DNS listener'), ' ', data.listener == null
 					? statePill('unknown') : statusPill(data.listener, _('Active'), _('Missing'))
