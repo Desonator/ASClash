@@ -3477,10 +3477,10 @@ prepare_device_bypass() {
 
 device_bypass_dns_listening() {
     # A redirect reaches the LAN address, so a loopback-only socket is insufficient.
-    netstat -lnp 2>/dev/null | awk -v port="$1" '
-        $4 == "0.0.0.0:" port && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "tcp" && $6 == "LISTEN" { tcp=1 }
-        $4 == "0.0.0.0:" port && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "udp" { udp=1 }
-        END { exit !(tcp && udp) }
+    netstat -lnp 2>/dev/null | awk -v endpoint="${2:-0.0.0.0}:$1" '
+        $4 == endpoint && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "tcp" && $6 == "LISTEN" { tcp=$NF }
+        $4 == endpoint && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "udp" { udp=$NF }
+        END { exit !(tcp && tcp == udp) }
     '
 }
 
@@ -5514,6 +5514,11 @@ case "$1" in
         printf 'dns\n'
         nft list chain inet clash device_bypass_dns 2>/dev/null || :
         exit 0
+        ;;
+    wan-dns-ready)
+        load_all_settings_once
+        device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 127.0.0.1
+        exit $?
         ;;
     start)
         start

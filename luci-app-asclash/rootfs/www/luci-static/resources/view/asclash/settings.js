@@ -508,6 +508,11 @@ async function loadSettings() {
                 case 'AUTO_DETECT_WAN': settings.autoDetectWan = value === 'true'; break;
                 case 'BLOCK_QUIC': settings.blockQuic = value === 'true'; break;
                 case 'FORCE_DNS_REDIRECT': settings.forceDnsRedirect = value === 'true'; break;
+                case 'WAN_DNS_ENABLED': settings.wanDnsEnabled = value === 'true'; break;
+                case 'DEVICE_BYPASS_DNS_PORT':
+                    if (/^[1-9][0-9]{0,4}$/.test(value) && Number(value) > 53 && Number(value) <= 65535)
+                        settings.wanDnsPort = value;
+                    break;
                 case 'USE_TMPFS_RULES': settings.useTmpfsRules = value === 'true'; break;
                 case 'SHOW_SMART_WEIGHTS': settings.showSmartWeights = value !== 'false'; break;
                 case 'DETECTED_LAN': settings.detectedLan = value; break;
@@ -721,7 +726,7 @@ async function loadInterfacesByMode(mode) {
     }
 }
 
-async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs) {
+async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled) {
     try {
         let detectedLan = '';
         let detectedWan = '';
@@ -752,6 +757,7 @@ AUTO_DETECT_LAN=${autoDetectLan}
 AUTO_DETECT_WAN=${autoDetectWan}
 BLOCK_QUIC=${blockQuic}
 FORCE_DNS_REDIRECT=${forceDnsRedirect}
+WAN_DNS_ENABLED=${wanDnsEnabled}
 USE_TMPFS_RULES=${useTmpfsRules}
 SHOW_SMART_WEIGHTS=${showSmartWeights}
 DETECTED_LAN=${detectedLan}
@@ -1658,7 +1664,7 @@ function createInterfaceSelector(interfaces, selectedInterfaces, currentMode) {
     return container;
 }
 
-function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, enableHwid, hwidUserAgent, hwidDeviceOS) {
+function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, enableHwid, hwidUserAgent, hwidDeviceOS, wanDnsEnabled, wanDnsPort) {
     const container = E('div', { 'class': 'cbi-section' });
 
     container.appendChild(E('h3', _('Additional Settings')));
@@ -1670,6 +1676,16 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const cardStyle = 'display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid ' + PANEL_BORDER + '; border-radius: 4px; background: ' + PANEL_CARD_BG + '; color: ' + PANEL_TEXT + '; cursor: pointer;';
     const cardHeaderStyle = 'display: flex; align-items: center; gap: 8px;';
     const cardDescStyle = 'font-size: 11px; color: ' + PANEL_MUTED_TEXT + '; line-height: 1.35;';
+
+    const wanDnsCheckbox = E('input', { type: 'checkbox', id: 'wan_dns_enabled' });
+    wanDnsCheckbox.checked = !!wanDnsEnabled;
+    settingsContainer.appendChild(E('div', { style: cardStyle }, [
+        E('label', { for: 'wan_dns_enabled', style: cardHeaderStyle }, [
+            wanDnsCheckbox, E('span', _('DNS via WAN'))
+        ]),
+        E('div', { style: cardDescStyle }, _('Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml.')),
+        E('code', '- udp://127.0.0.1:' + (wanDnsPort || '1053'))
+    ]));
 
     const blockQuicCheckbox = E('input', {
         'type': 'checkbox',
@@ -1977,7 +1993,9 @@ return view.extend({
             settings.showSmartWeights,
             settings.enableHwid,
             settings.hwidUserAgent,
-            settings.hwidDeviceOS
+            settings.hwidDeviceOS,
+            settings.wanDnsEnabled,
+            settings.wanDnsPort
         );
         let dhcpDevices = [];
         let dhcpReservationsAvailable = true;
@@ -2135,7 +2153,8 @@ return view.extend({
                     hwidUserAgent,
                     hwidDeviceOS,
                     settings.mihomoReleaseRepo,
-                    managedDirectIPs
+                    managedDirectIPs,
+                    additionalSettings.querySelector('#wan_dns_enabled').checked
                 );
 
                 if (success) {

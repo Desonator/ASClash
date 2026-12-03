@@ -10,6 +10,10 @@ import (
 
 func main() {
 	protocol, source, name, expected := os.Args[1], os.Args[2], os.Args[3], os.Args[4]
+	target := "192.0.2.1:53"
+	if len(os.Args) > 5 {
+		target = os.Args[5]
+	}
 	var local net.Addr = &net.UDPAddr{IP: net.ParseIP(source)}
 	if protocol == "tcp" {
 		local = &net.TCPAddr{IP: net.ParseIP(source)}
@@ -18,7 +22,7 @@ func main() {
 	resolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, protocol+"4", "192.0.2.1:53")
+			return dialer.DialContext(ctx, protocol+"4", target)
 		},
 	}
 	for range 15 {

@@ -11,6 +11,14 @@ stop_child() {
 trap stop_child HUP INT TERM
 wait "$child"
 rc=$?
-/opt/clash/bin/clash-rules device-bypass-failed
+for arg do
+    case "$arg" in
+        --listen-address=127.0.0.1) break ;;
+        --interface=*)
+            /opt/clash/bin/clash-rules device-bypass-failed
+            break
+            ;;
+    esac
+done
 [ "$rc" -ne 0 ] || rc=1
 exit "$rc"

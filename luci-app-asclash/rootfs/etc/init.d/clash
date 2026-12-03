@@ -481,14 +481,17 @@ wait_for_core_dns() {
 }
 
 start_device_bypass_dns() {
-    if ! "$CLASH_RULES" device-bypass-selected >/dev/null 2>&1; then
+    local selected=false wan_dns=false attempt=0
+    "$CLASH_RULES" device-bypass-selected >/dev/null 2>&1 && selected=true
+    grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE" && wan_dns=true
+    if [ "$selected" = false ]; then
         rm -f /tmp/clash/device-bypass.suspended
-        return 0
+        [ "$wan_dns" = true ] || return 0
     fi
-    local attempt=0
     "$BYPASS_DNS_INIT" start || return 1
     while [ "$attempt" -lt 5 ]; do
-        if "$CLASH_RULES" device-bypass-ready >/dev/null 2>&1; then
+        if { [ "$selected" = true ] && "$CLASH_RULES" device-bypass-ready >/dev/null 2>&1; } ||
+           { [ "$selected" = false ] && "$CLASH_RULES" wan-dns-ready >/dev/null 2>&1; }; then
             rm -f /tmp/clash/device-bypass.suspended
             return $?
         fi
@@ -549,8 +552,11 @@ start_service() {
 	fi
 	clash_dns_target=$(read_dns_target) || return 1
 	start_device_bypass_dns || {
-		msg "WARNING: Separate DNS unavailable; device bypass is suspended"
-		mkdir -p /tmp/clash && printf 'suspended\n' > /tmp/clash/device-bypass.suspended || return 1
+		msg "WARNING: WAN DNS listener unavailable"
+		if "$CLASH_RULES" device-bypass-selected >/dev/null 2>&1; then
+			msg "WARNING: Device bypass is suspended"
+			mkdir -p /tmp/clash && printf 'suspended\n' > /tmp/clash/device-bypass.suspended || return 1
+		fi
 	}
 
 	if [ "${keep_firewall:-false}" = true ] && "$CLASH_RULES" restart-reuse-eligible; then

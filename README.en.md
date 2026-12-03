@@ -139,6 +139,10 @@ ASClash installs firewall and policy-routing rules for selected interfaces. Rese
 
 Select a device with a permanent IPv4 DHCP reservation in Settings. ASClash stores this selection independently of Mihomo and bypasses interception on the detected LAN. A separate DNS listener handles the selected devices. If that listener is unavailable, regular network policy applies.
 
+Enable **DNS via WAN** to expose the same listener to the core at `127.0.0.1:1053` (or the existing `DEVICE_BYPASS_DNS_PORT`). With no DIRECT devices selected, it only listens on loopback. After saving and restarting ASClash, you can manually add `- udp://127.0.0.1:1053` to the desired resolver list in `config.yaml`. In `nameserver`, the entry is an additional resolver that can respond while other resolvers are healthy. This option does not switch clients away from Mihomo when the core stops.
+
+At startup, the listener selects the first IPv4 DNS server reported by the `wan` interface. Restart ASClash to pick up a new address after a WAN reconnect. An explicit `DEVICE_BYPASS_DNS_UPSTREAM` applies to both entry points.
+
 ### Fake-IP and real IP addresses
 
 The core's `dns.enhanced-mode` values are `fake-ip`, `redir-host` and `normal`. ASClash recognizes all three; Fake-IP routing is not applied in `normal` mode. `fake-ip-filter-mode` supports `blacklist` (the default), `whitelist` and `rule`. In `whitelist`, Mihomo returns Fake-IP only for matching domains; in `rule`, it checks the list from top to bottom and selects `fake-ip` or `real-ip`. Fake-IP traffic is identified by the configured range.

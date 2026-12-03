@@ -11,8 +11,12 @@ printf '%s\n' '#!/bin/sh' 'exit 7' > "$work/failing-dnsmasq"
 printf '%s\n' '#!/bin/sh' 'test "$1" = device-bypass-failed' "printf 'called\\n' > '$work/watcher-call'" > "$work/rules-probe"
 chmod +x "$work/failing-dnsmasq" "$work/rules-probe"
 rc=0
-sh "$work/watch" || rc=$?
+sh "$work/watch" --interface=br-lan || rc=$?
 [ "$rc" -eq 7 ] && [ "$(cat "$work/watcher-call")" = called ]
+rm "$work/watcher-call"
+rc=0
+sh "$work/watch" --listen-address=127.0.0.1 || rc=$?
+[ "$rc" -eq 7 ] && [ ! -e "$work/watcher-call" ]
 sed -n -e '/^start_device_bypass_dns() {/,/^}/p' -e '/^stop_device_bypass_dns() {/,/^}/p' "$init" |
     sed "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" > "$work/lifecycle"
 (
@@ -41,13 +45,18 @@ sed -n -e '/^start_device_bypass_dns() {/,/^}/p' -e '/^stop_device_bypass_dns() 
     clash_rules() {
         case "$1" in
             device-bypass-selected) [ "${TEST_SELECTED:-false}" = true ] ;;
-            device-bypass-ready) [ "${TEST_DNS_READY:-false}" = true ] ;;
+            device-bypass-ready|wan-dns-ready) [ "${TEST_DNS_READY:-false}" = true ] ;;
         esac
     }
     sleep() { :; }
     : > "$SETTINGS_FILE"
     start_device_bypass_dns
     [ ! -e "$work/calls" ]
+    printf '%s\n' WAN_DNS_ENABLED=true > "$SETTINGS_FILE"
+    TEST_DNS_READY=true start_device_bypass_dns
+    [ "$(cat "$work/calls")" = start ]
+    rm "$work/calls"
+    : > "$SETTINGS_FILE"
     if TEST_SELECTED=true start_device_bypass_dns; then
         echo 'unready DNS was accepted' >&2
         exit 1
@@ -68,7 +77,7 @@ sed -n -e '/^start_device_bypass_dns() {/,/^}/p' -e '/^stop_device_bypass_dns() 
     grep -q 'Failed to stop separate DNS (ubus status 252)' "$work/messages"
 )
 dns_init="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns"
-sed -n '/^bypass_dns_parameters() {/,/^}/p' "$dns_init" |
+sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "$dns_init" |
     sed -e "s@/opt/clash/settings@$work/settings@g" -e 's@/opt/clash/bin/clash-rules@clash_rules@g' > "$work/dns-parameters"
 (
     . "$work/dns-parameters"
@@ -76,7 +85,12 @@ sed -n '/^bypass_dns_parameters() {/,/^}/p' "$dns_init" |
     ubus() { printf '%s\n' 2001:db8::53 203.0.113.53; }
     jsonfilter() { cat; }
     ip() { printf '%s\n' '1: lo inet 127.0.0.1/8'; }
-    clash_rules() { printf '%s\n' br-lan; }
+    clash_rules() {
+        case "$1" in
+            device-bypass-selected) [ "${TEST_SELECTED:-true}" = true ] ;;
+            device-bypass-interface) printf '%s\n' br-lan ;;
+        esac
+    }
     uci() {
         case "$3" in
             *.domain) printf '%s\n' lan ;;
@@ -89,6 +103,26 @@ sed -n '/^bypass_dns_parameters() {/,/^}/p' "$dns_init" |
     printf '%s\n' 'DEVICE_BYPASS_DNS_PORT=2053' 'DEVICE_BYPASS_DNS_UPSTREAM=192.0.2.53' > "$work/settings"
     bypass_dns_parameters
     [ "$bypass_dns_port" = 2053 ] && [ "$bypass_dns_upstream" = 192.0.2.53 ]
+    procd_open_instance() { :; }
+    procd_close_instance() { :; }
+    procd_set_param() {
+        if [ "$1" = command ]; then
+            shift
+            printf '%s\n' "$@" > "$work/dns-args"
+        fi
+    }
+    start_service
+    grep -Fxq -- --except-interface=lo "$work/dns-args"
+    printf '%s\n' WAN_DNS_ENABLED=true >> "$work/settings"
+    start_service
+    grep -Fxq -- --interface=br-lan "$work/dns-args"
+    grep -Fxq -- '--server=/lan/127.0.0.1#53' "$work/dns-args"
+    if grep -Fxq -- --except-interface=lo "$work/dns-args"; then exit 1; fi
+    TEST_SELECTED=false start_service
+    grep -Fxq -- --listen-address=127.0.0.1 "$work/dns-args"
+    grep -Fxq -- --bind-interfaces "$work/dns-args"
+    grep -Fxq -- --port=2053 "$work/dns-args"
+    if grep -Eq '^--interface=|^--server=/' "$work/dns-args"; then exit 1; fi
 )
 sed -n -e '/^device_bypass_lan() {/,/^}/p' -e '/^prepare_device_bypass() {/,/^}/p' \
     -e '/^device_bypass_dns_listening() {/,/^}/p' \
@@ -143,9 +177,10 @@ unshare -Urn sh -eu -c '
         }
         start_dns --port=53 --local=/home.arpa/ --address=/router.home.arpa/192.0.2.1 --address=/public.test/198.18.0.4
         start_dns --port=1054 --address=/public.test/203.0.113.4
-        start_dns --port=1053 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
+        start_dns --port=1053 --interface=router0 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
         bypass_dns_pid=$dns_pid
         for protocol in udp tcp; do
+            "$w/query" "$protocol" 127.0.0.1 public.test 203.0.113.4 127.0.0.1:1053
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 203.0.113.4 ||
                 { cat "$w"/dns-*.log >&2; nft list chain inet clash device_bypass_dns >&2; exit 1; }
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 router.home.arpa 192.0.2.1
@@ -174,6 +209,13 @@ unshare -Urn sh -eu -c '
         for protocol in udp tcp; do
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 198.18.0.4
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.3 public.test 198.18.0.4
+        done
+        start_dns --port=1053 --listen-address=127.0.0.1 --bind-interfaces --server=127.0.0.1#1054
+        for protocol in udp tcp; do
+            "$w/query" "$protocol" 127.0.0.1 public.test 203.0.113.4 127.0.0.1:1053
+            if nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 203.0.113.4 192.0.2.1:1053 2>/dev/null; then
+                echo "WAN-only DNS answered on LAN ($protocol)" >&2; exit 1
+            fi
         done
     fi
 ' sh "$work" "${NFT_BIN:-nft}"
