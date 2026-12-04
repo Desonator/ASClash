@@ -711,64 +711,12 @@ decode_base64() {
 
 # Function to extract proxy-providers configuration from config.yaml
 extract_proxy_providers() {
-    if [ ! -f "$CONFIG_FILE" ]; then
-        return 1
+    if [ -n "${firewall_config_snapshot:-}" ]; then
+        cat "$firewall_config_snapshot/subscription-providers"
+        return $?
     fi
-
-    # Extract proxy-providers section and parse it
-    awk '
-    /^proxy-providers:/ { in_providers = 1; next }
-    /^[a-zA-Z][^[:space:]]*:/ && !/^[[:space:]]/ {
-        if (in_providers) {
-            # Save previous provider if we have all required fields
-            if (provider && path && interval) {
-                print provider "|" path "|" interval
-            }
-            in_providers = 0
-        }
-    }
-    in_providers {
-        # Check for provider name
-        if (/^[[:space:]]*[^[:space:]]+.*:[[:space:]]*$/) {
-            # Save previous provider if we have all required fields
-            if (provider && path && interval) {
-                print provider "|" path "|" interval
-            }
-            # Start new provider - preserve Unicode characters
-            gsub(/^[[:space:]]*/, "")
-            gsub(/:.*/, "")
-            provider = $0
-            path = ""
-            interval = ""
-            next
-        }
-
-        # Extract path
-        if (/^[[:space:]]*path:[[:space:]]*/) {
-            gsub(/^[[:space:]]*path:[[:space:]]*/, "")
-            gsub(/[[:space:]]*$/, "")
-            gsub(/["'"'"']/, "")  # Remove quotes
-            sub(/#.*/, "")
-            path = $0
-            next
-        }
-
-        # Extract interval
-        if (/^[[:space:]]*interval:[[:space:]]*/) {
-            gsub(/^[[:space:]]*interval:[[:space:]]*/, "")
-            gsub(/[[:space:]]*$/, "")
-            sub(/#.*/, "")
-            interval = $0
-            next
-        }
-    }
-    END {
-        # Dont forget the last provider
-        if (provider && path && interval) {
-            print provider "|" path "|" interval
-        }
-    }
-    ' "$CONFIG_FILE"
+    [ -f "$CONFIG_FILE" ] || return 1
+    prepare_grouped_ipcidr_file "$CONFIG_FILE" subscription_config_go read-proxy-providers
 }
 
 # Function to get base directory for proxy-providers paths
@@ -835,7 +783,11 @@ extract_subscription_ips() {
     local providers_info base_dir provider_name path interval full_path server resolved_ips
     local workdir domains_failed domains_total provider_failures candidate_count unique_count scan_start dns_start
 
-    providers_info=$(extract_proxy_providers)
+    if [ "$#" -gt 0 ]; then
+        providers_info="$1"
+    else
+        providers_info=$(extract_proxy_providers) || return 1
+    fi
     if [ -z "$providers_info" ]; then
         return 0
     fi
@@ -910,7 +862,11 @@ EOF
 # Function to create subscription IP cache with locking
 cache_subscription_ips() {
     # Check if we have any proxy-providers first
-    local providers_info=$(extract_proxy_providers)
+    local providers_info
+    providers_info=$(extract_proxy_providers) || {
+        msg "WARNING: Could not parse proxy-providers; preserving previous IP cache"
+        return 1
+    }
     if [ -z "$providers_info" ]; then
         msg "No proxy-providers found, skipping subscription cache"
         mkdir -p "$(dirname "$SUBSCRIPTION_CACHE_FILE")"
@@ -953,7 +909,7 @@ cache_subscription_ips() {
     local cached_ips raw_ips cache_rc=0
     raw_ips="${SUBSCRIPTION_CACHE_FILE}.raw.$$"
     cached_ips="${SUBSCRIPTION_CACHE_FILE}.tmp.$$"
-    if ! extract_subscription_ips > "$raw_ips"; then
+    if ! extract_subscription_ips "$providers_info" > "$raw_ips"; then
         msg "WARNING: Subscription refresh incomplete; preserving previous IP cache"
         cache_rc=0
     elif ! LC_ALL=C sort -u "$raw_ips" > "$cached_ips"; then

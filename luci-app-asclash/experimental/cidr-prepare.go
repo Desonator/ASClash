@@ -582,6 +582,7 @@ type configProvider struct {
 	Behavior string `json:"behavior"`
 	Type     string `json:"type"`
 	Path     string `json:"path"`
+	Interval string `json:"-"`
 }
 
 type firewallConfig struct {
@@ -598,6 +599,23 @@ type firewallConfig struct {
 	groupedInputs      []string
 	flowConfig         bool
 	fakeIPFilter       []string
+	subscriptions      []configProvider
+}
+
+func (c firewallConfig) subscriptionRows() ([]string, error) {
+	var rows []string
+	for _, provider := range c.subscriptions {
+		if provider.Path == "" || provider.Interval == "" {
+			continue
+		}
+		for _, field := range []string{provider.Name, provider.Path, provider.Interval} {
+			if strings.ContainsAny(field, "|\r\n") {
+				return nil, fmt.Errorf("invalid proxy-provider field")
+			}
+		}
+		rows = append(rows, strings.Join([]string{provider.Name, provider.Path, provider.Interval}, "|"))
+	}
+	return rows, nil
 }
 
 var (
@@ -994,7 +1012,7 @@ func expandFirewallFlow(key, value string, indent int, sequence bool) ([]string,
 		if !found || name == "" || scalar == "" || strings.ContainsAny(configScalar(name), ":|\r\n#") {
 			return nil, firewallFlowError{key}
 		}
-		if (key == "rule-providers" || (key == "dns" && configScalar(name) == "fake-ip-filter")) &&
+		if (key == "rule-providers" || key == "proxy-providers" || (key == "dns" && configScalar(name) == "fake-ip-filter")) &&
 			!strings.HasPrefix(scalar, "*") {
 			nested, err := expandFirewallFlow(name, scalar, indent+2, key == "dns")
 			if err != nil {
@@ -1011,12 +1029,17 @@ func expandFirewallFlow(key, value string, indent int, sequence bool) ([]string,
 // readFirewallConfig projects the sections consumed by the
 // firewall. Unknown sections are opaque and the input is never rewritten.
 func readFirewallConfig(input io.Reader) (firewallConfig, error) {
+	return readProjectedConfig(input, false)
+}
+
+func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfig, error) {
 	result := firewallConfig{Providers: []configProvider{}, Rules: []string{}}
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 4096), 1024*1024)
 	var section, enable, enhanced, ipRange, filter string
 	var fieldIndent, childrenIndent, filterIndent int
 	var providerFields map[string]bool
+	providers := &result.Providers
 	var inGroupedRules bool
 	var pending []string
 	var anchors map[string]*firewallAnchor
@@ -1071,19 +1094,21 @@ func readFirewallConfig(input io.Reader) (firewallConfig, error) {
 					}
 				}
 			}
-			top := indent == 0 && (key == "dns" || key == "rules" || key == "rule-providers")
-			provider := section == "rule-providers" && indent > 0 && (fieldIndent == 0 || indent == fieldIndent)
+			top := indent == 0 && (key == "proxy-providers" ||
+				(!subscriptionsOnly && (key == "dns" || key == "rules" || key == "rule-providers")))
+			providerSection := section == "rule-providers" || section == "proxy-providers"
+			provider := providerSection && indent > 0 && (fieldIndent == 0 || indent == fieldIndent)
 			dnsField := section == "dns" && indent > 0 && (fieldIndent == 0 || indent == fieldIndent)
 			filterList := dnsField && key == "fake-ip-filter"
 			selection := top || provider || filterList
 			sequence := (top && key == "rules") || filterList
 			dnsScalar := dnsField && (key == "enable" || key == "enhanced-mode" || key == "fake-ip-range" || key == "fake-ip-filter-mode")
-			providerScalar := section == "rule-providers" && indent > fieldIndent &&
-				(key == "type" || key == "behavior" || key == "path")
+			providerScalar := providerSection && indent > fieldIndent &&
+				(key == "type" || key == "behavior" || key == "path" || (section == "proxy-providers" && key == "interval"))
 			if mapping && key == "<<" && indent > 0 &&
-				(section == "rule-providers" || (section == "dns" && (fieldIndent == 0 || indent == fieldIndent))) {
-				if section != "rule-providers" || indent <= fieldIndent ||
-					(childrenIndent != 0 && indent != childrenIndent) || len(result.Providers) == 0 ||
+				(providerSection || (section == "dns" && (fieldIndent == 0 || indent == fieldIndent))) {
+				if !providerSection || indent <= fieldIndent ||
+					(childrenIndent != 0 && indent != childrenIndent) || len(*providers) == 0 ||
 					!strings.HasPrefix(value, "*") || anchorBytes > anchorLimit {
 					return result, firewallAliasError{section}
 				}
@@ -1106,7 +1131,8 @@ func readFirewallConfig(input io.Reader) (firewallConfig, error) {
 					if !ok || field == "<<" {
 						return result, firewallAliasError{section}
 					}
-					if (field == "behavior" || field == "type" || field == "path") && !providerFields[field] {
+					if (field == "behavior" || field == "type" || field == "path" ||
+						(section == "proxy-providers" && field == "interval")) && !providerFields[field] {
 						inherited = append(inherited, line)
 						aliasBytes += len(line)
 					}
@@ -1200,14 +1226,21 @@ func readFirewallConfig(input io.Reader) (firewallConfig, error) {
 		key, value = configScalar(key), strings.TrimSpace(value)
 		if indent == 0 {
 			section, fieldIndent, childrenIndent, filterIndent = "", 0, 0, 0
+			providers = &result.Providers
+			if key == "proxy-providers" {
+				providers = &result.subscriptions
+			} else if subscriptionsOnly {
+				continue
+			}
 			switch key {
-			case "dns", "rule-providers", "rules":
+			case "dns", "rule-providers", "proxy-providers", "rules":
 				if !mapping {
 					continue
 				}
 				if value == "" {
 					section = key
-				} else if value != "{}" && value != "[]" {
+				} else if value != "{}" && value != "[]" &&
+					!(key == "proxy-providers" && (strings.EqualFold(value, "null") || value == "~")) {
 					return result, fmt.Errorf("unsupported inline %s section", key)
 				}
 			}
@@ -1242,12 +1275,12 @@ func readFirewallConfig(input io.Reader) (firewallConfig, error) {
 					filterIndent = indent
 				}
 			}
-		case "rule-providers":
+		case "rule-providers", "proxy-providers":
 			if indent == fieldIndent {
 				if value != "" && value != "{}" {
 					return result, fmt.Errorf("unsupported inline rule-provider %q", key)
 				}
-				result.Providers = append(result.Providers, configProvider{Name: key, Behavior: "classical", Type: "http"})
+				*providers = append(*providers, configProvider{Name: key, Behavior: "classical", Type: "http"})
 				providerFields = make(map[string]bool, 3)
 				childrenIndent = 0
 				continue
@@ -1255,13 +1288,17 @@ func readFirewallConfig(input io.Reader) (firewallConfig, error) {
 			if childrenIndent == 0 {
 				childrenIndent = indent
 			}
-			if indent != childrenIndent || len(result.Providers) == 0 {
+			if indent != childrenIndent || len(*providers) == 0 {
 				continue
 			}
-			provider := &result.Providers[len(result.Providers)-1]
-			_, legacyValue, _ := strings.Cut(source, ":")
-			legacyValue, _, _ = strings.Cut(legacyValue, "#")
-			value = strings.Trim(strings.TrimSpace(legacyValue), "'\"")
+			provider := &(*providers)[len(*providers)-1]
+			if section == "rule-providers" {
+				_, legacyValue, _ := strings.Cut(source, ":")
+				legacyValue, _, _ = strings.Cut(legacyValue, "#")
+				value = strings.Trim(strings.TrimSpace(legacyValue), "'\"")
+			} else {
+				value = configScalar(value)
+			}
 			switch key {
 			case "behavior":
 				providerFields[key] = true
@@ -1276,6 +1313,11 @@ func readFirewallConfig(input io.Reader) (firewallConfig, error) {
 			case "path":
 				providerFields[key] = true
 				provider.Path = value
+			case "interval":
+				if section == "proxy-providers" {
+					providerFields[key] = true
+					provider.Interval = value
+				}
 			}
 		}
 	}
@@ -1346,6 +1388,10 @@ func stripConfigComment(line string) string {
 }
 
 func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
+	subscriptions, err := config.subscriptionRows()
+	if err != nil {
+		return err
+	}
 	providers := make([]string, 0, len(config.Providers))
 	for _, p := range config.Providers {
 		providers = append(providers, strings.Join([]string{p.Name, p.Behavior, p.Type, p.Path}, "|"))
@@ -1361,6 +1407,7 @@ func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 	for name, rows := range map[string][]string{
 		"fake-ip": fakeIP, "providers": providers, "proxy-providers": config.ProxyProviders,
 		"auto-providers": config.AutoProviders, "plain-cidrs": config.PlainCIDRs,
+		"subscription-providers": subscriptions,
 		"grouped-inputs": config.groupedInputs, "grouped-rules": config.GroupedRules,
 		"grouped-diagnostics": config.GroupedDiagnostics,
 	} {
@@ -1520,6 +1567,20 @@ func run(args []string) error {
 	if len(args) == 1 && args[0] == "http-provider-paths" {
 		return httpProviderPaths(os.Stdin, os.Stdout)
 	}
+	if len(args) == 1 && args[0] == "read-proxy-providers" {
+		config, err := readProjectedConfig(os.Stdin, true)
+		if err != nil {
+			return err
+		}
+		rows, err := config.subscriptionRows()
+		if err != nil {
+			return err
+		}
+		if len(rows) != 0 {
+			_, err = fmt.Fprintln(os.Stdout, strings.Join(rows, "\n"))
+		}
+		return err
+	}
 	if len(args) == 0 {
 		return prepare(os.Stdin, os.Stdout)
 	}
@@ -1591,7 +1652,7 @@ func run(args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(config)
 	}
-	return fmt.Errorf("usage: cidr-prepare [extract-ipcidr | extract-classical | prepare-classical | prepare-classical-and | filter-cidr | filter-cidr-unique | intersect-cidr LEFT RIGHT | render-grouped DIRECTORY TCP_MARK UDP_MARK | normalize-grouped-sets INPUT_DIR OUTPUT_DIR | finalize-grouped INPUT_DIR OUTPUT_DIR | grouped-refresh-batch PREVIOUS NEXT [WHITELIST] | read-firewall-config [OUTPUT_DIR]]")
+	return fmt.Errorf("usage: cidr-prepare [extract-ipcidr | extract-classical | prepare-classical | prepare-classical-and | filter-cidr | filter-cidr-unique | intersect-cidr LEFT RIGHT | render-grouped DIRECTORY TCP_MARK UDP_MARK | normalize-grouped-sets INPUT_DIR OUTPUT_DIR | finalize-grouped INPUT_DIR OUTPUT_DIR | grouped-refresh-batch PREVIOUS NEXT [WHITELIST] | read-proxy-providers | read-firewall-config [OUTPUT_DIR]]")
 }
 
 func sortedUnique(rows []string) []string {
