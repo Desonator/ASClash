@@ -5,6 +5,9 @@ exp="$root/luci-app-asclash/experimental"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+ASCLASH_PROVIDER_GO_HELPER="$tmp/provider-go"
+export ASCLASH_PROVIDER_GO_HELPER
+"${GO_BIN:-go}" build -o "$ASCLASH_PROVIDER_GO_HELPER" "$root/luci-app-asclash/experimental/cidr-prepare.go"
 mkdir -p "$tmp/cache/parsed_provider_cache"
 cat > "$tmp/config.yaml" <<'EOF'
 rule-providers:

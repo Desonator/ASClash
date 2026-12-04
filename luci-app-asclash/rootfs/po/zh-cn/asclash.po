@@ -1823,3 +1823,120 @@ msgstr "SRC-PORT 条件由内核处理。"
 
 msgid "The AND rule contains a condition that ASClash cannot represent in nftables."
 msgstr "此 AND 规则包含 ASClash 无法转换为 nftables 的条件。"
+
+msgid "TPROXY keeps the original destination for Mihomo. REDIR redirects TCP to a listener on the router. TUN sends the selected traffic through clash-tun and uses the configured TUN stack."
+msgstr "TPROXY 为 Mihomo 保留连接的原始目标。REDIR 将 TCP 重定向到路由器上的监听器。TUN 通过 clash-tun 转发选定流量，并使用配置的 TUN 协议栈。"
+
+msgid "How to read the network checks"
+msgstr "如何解读网络检查"
+
+msgid "This check looks for the firewall rules, policy routes or TUN interface required by the selected mode. A consistent result confirms that these components are present. It does not verify that a website is reachable. If a component is missing after startup, open the raw network details to identify it."
+msgstr "此检查会查找所选模式需要的防火墙规则、策略路由或 TUN 接口。“一致”表示这些组件存在。网站是否可访问需单独验证。如果启动后有组件缺失，请打开原始网络详情查看。"
+
+msgid "The table reports CIDR entries by provider. Its counts describe the list contents; packet counters and network checks are available in Diagnostics."
+msgstr "表格按规则提供者显示 CIDR 条目数。这些数字表示列表的大小。数据包计数和网络检查结果可在“诊断”中查看。"
+
+msgid "Grouped rules match a destination CIDR and at least one additional condition. With NETWORK only, all destination ports of the selected protocol match. With DST-PORT only, the specified ports match both TCP and UDP. When both are specified, both must match."
+msgstr "分组规则匹配目标 CIDR 和至少一个附加条件。仅指定 NETWORK 时，所选协议的所有目标端口都匹配。仅指定 DST-PORT 时，指定端口对 TCP 和 UDP 均适用。两者都指定时，两个条件必须同时满足。"
+
+msgid "All ports"
+msgstr "所有端口"
+
+msgid "Specify NETWORK (TCP or UDP), DST-PORT, or both."
+msgstr "请指定 NETWORK（TCP 或 UDP）、DST-PORT 或两者。"
+
+msgid "Bypassed DNS packets"
+msgstr "绕过的 DNS 数据包"
+
+msgid "Excluded interfaces: %d"
+msgstr "已排除的接口：%d"
+
+msgid "DIRECT sources: %d"
+msgstr "DIRECT 来源：%d"
+
+msgid "Existing DNAT: %d"
+msgstr "现有 DNAT：%d"
+
+msgid "In Exclude mode, ASClash processes eligible interfaces except the selected ones. Enable automatic WAN detection if the uplink name can change."
+msgstr "排除模式处理符合条件的接口，但跳过已选接口。如果上联接口名称可能改变，请启用 WAN 自动检测。"
+
+msgid "In Explicit mode, ASClash processes only the selected interfaces. Automatic LAN detection adds the detected bridge. Select guest networks separately if they also need proxy processing."
+msgstr "显式模式只处理已选接口。LAN 自动检测会加入检测到的网桥。若访客网络也需要代理，请单独选择。"
+
+msgid "How to read DNS diagnostics"
+msgstr "如何解读 DNS 诊断"
+
+msgid "Forced DNS counts traffic affected by the TCP/UDP port 53 firewall rules. Bypass counters show why traffic skipped those rules. These counters do not measure DNS response time or DoH and DoT."
+msgstr "强制 DNS 计数器显示 TCP/UDP 53 端口防火墙规则统计的流量。绕过计数器说明数据包为何跳过重定向。这些计数器不衡量 DNS 响应时间，也不统计 DoH 或 DoT。"
+
+msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use Test WAN DNS to check whether the listener can resolve a name."
+msgstr "环回地址属于本地 WAN DNS 监听器。上游列表显示监听器将查询转发到哪里。使用“测试 WAN DNS”检查该监听器能否解析域名。"
+
+msgid "Clash is still running after the stop request."
+msgstr "发出停止请求后 Clash 服务仍在运行。"
+
+msgid "Could not change the Clash service state: %s"
+msgstr "无法更改 Clash 服务状态：%s"
+
+msgid "DIRECT device bypass"
+msgstr "DIRECT 设备绕过 Mihomo"
+
+msgid "Firewall configuration parser"
+msgstr "防火墙配置解析器"
+
+msgid "Go snapshot ready"
+msgstr "Go 快照已就绪"
+
+msgid "Shell fallback"
+msgstr "已回退到 Shell 解析器"
+
+msgid "Application blocked"
+msgstr "已阻止应用"
+
+msgid "Go helper unavailable"
+msgstr "Go 辅助程序不可用"
+
+msgid "Could not create the snapshot directory"
+msgstr "无法创建快照目录"
+
+msgid "Could not copy config.yaml for analysis"
+msgstr "无法复制 config.yaml 进行解析"
+
+msgid "config.yaml changed during analysis"
+msgstr "config.yaml 在解析期间发生变化"
+
+msgid "Invalid or unsupported inline YAML"
+msgstr "无效或不受支持的行内 YAML"
+
+msgid "Unsupported DNS section format"
+msgstr "不受支持的 DNS 段格式"
+
+msgid "Unsupported rules section format"
+msgstr "不受支持的规则段格式"
+
+msgid "Unsupported rule-provider format"
+msgstr "不受支持的规则提供者格式"
+
+msgid "Invalid DNS configuration value"
+msgstr "DNS 配置值无效"
+
+msgid "Go helper could not prepare the snapshot"
+msgstr "Go 辅助程序无法准备快照"
+
+msgid "All eligible traffic intercepted"
+msgstr "接管所有符合条件的流量"
+
+msgid "Selective traffic interception"
+msgstr "选择性流量接管"
+
+msgid "Traffic interception inactive"
+msgstr "未向内核转交流量"
+
+msgid "Traffic interception not verified"
+msgstr "流量接管状态未验证"
+
+msgid "Checking traffic interception…"
+msgstr "正在检查流量接管…"
+
+msgid "Invalid or unsupported YAML alias"
+msgstr "无效或不受支持的 YAML 别名"

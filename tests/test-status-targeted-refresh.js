@@ -9,7 +9,7 @@ const status = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www/luci
 
 const kernelSection = kernel.slice(kernel.indexOf('function createKernelManagementSection()'));
 assert(!kernelSection.includes('window.location.reload()'), 'Kernel runtime badge polling must not reload the page');
-assert(kernelSection.includes('await updateRuntimeBadges(serviceBadge, kernelBadge)'), 'Kernel runtime badges must refresh independently');
+assert(kernelSection.includes('await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge)'), 'Kernel runtime badges must refresh independently');
 
 assert(status.includes('firewallContainer.replaceChildren(...buildFirewallSections())'), 'Firewall summaries must refresh their cards in place');
 assert(status.includes('if (current[0] !== configContent)'), 'Full reload should be reserved for actual config changes');

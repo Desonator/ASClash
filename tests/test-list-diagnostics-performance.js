@@ -109,6 +109,16 @@ async function checkPolling() {
 	assert.strictEqual(String(runningBadges[1].children), 'Problem');
 	assert.strictEqual(String(runningBadges[3].children), 'Active');
 	assert.strictEqual(String(runningBadges[4].children), 'Needs attention');
+	const bypassBadge = data => {
+		const { dnsCard: card } = diagnostics.renderSections(data);
+		const row = card.children[1].children.find(node => String(node?.children?.[0]) === 'DIRECT device bypass');
+		return String(row.children[1].children);
+	};
+	const healthyBypass = { ...stopped, serviceRunning: true, bypass: [refreshed.bypass[0]] };
+	assert.strictEqual(bypassBadge(healthyBypass), 'Active');
+	assert.strictEqual(bypassBadge({ ...stopped, serviceRunning: true }), 'Not confirmed active');
+	assert.strictEqual(bypassBadge({ ...healthyBypass, listener: false }), 'Not confirmed active');
+	assert.strictEqual(bypassBadge(stopped), 'Service stopped');
 	settings = 'WAN_DNS_ENABLED=true';
 	const wanOnly = await diagnostics.load();
 	assert.deepStrictEqual(wanOnly.bypass, []);

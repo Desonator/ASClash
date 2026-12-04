@@ -6,6 +6,27 @@ const assert = require('node:assert/strict');
 
 const sourcePath = path.join(__dirname, '..', 'luci-app-asclash', 'rootfs', 'www', 'luci-static', 'resources', 'view', 'asclash', 'kernel.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
+const trafficScope = new Function(source.slice(source.indexOf('function asclashTrafficScope('),
+	source.indexOf('async function updateRuntimeBadges(')) + '\nreturn asclashTrafficScope;')();
+const trafficTable = (mark, jump = 'iifname "br-lan" jump CLASH_MARK') => `table inet clash {
+	chain mangle {
+		type filter hook prerouting priority mangle; policy accept;
+		${jump}
+	}
+	chain CLASH_MARK {
+		${mark}
+	}
+	chain CLASH_GROUPED {
+		ip daddr @fp_0123456789ab tcp dport 443 counter packets 2 bytes 120 meta mark set 0x00000001
+	}
+}`;
+const globalMarks = 'meta l4proto tcp counter packets 0 bytes 0 meta mark set 0x00000001\n' +
+	'meta l4proto udp counter packets 0 bytes 0 meta mark set 0x00000003';
+assert.equal(trafficScope(trafficTable(globalMarks)), 'all');
+assert.equal(trafficScope(trafficTable('ip daddr 198.18.0.0/15 meta l4proto tcp counter packets 0 bytes 0 meta mark set 0x00000001')), 'selective');
+assert.equal(trafficScope(trafficTable('jump CLASH_GROUPED')), 'selective');
+assert.equal(trafficScope(trafficTable(globalMarks, '')), 'none');
+assert.equal(trafficScope(trafficTable('meta mark 0x00000002 return')), 'none');
 const start = source.indexOf('async function installKernel(');
 const end = source.indexOf('\nasync function readRepository', start);
 if (start < 0 || end < 0) throw new Error('Could not locate installKernel');

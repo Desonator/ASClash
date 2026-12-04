@@ -44,7 +44,9 @@ async function toggleService() {
         const target = !running;
         const progressBefore = target ? await view_asclash_utils.getListProgress() : '';
         if (running) {
-            await dispatchServiceActions(['stop', 'disable']);
+            const result = await fs.exec('/etc/init.d/clash', ['stop']);
+            if (result.code !== 0)
+                throw new Error((result.stderr || result.stdout || '').trim() || 'exit ' + result.code);
         } else {
             await dispatchServiceActions(['start', 'enable']);
             ui.addNotification(null, E('p', _('Clash is starting. Cached or currently available lists are applied first; provider-backed lists may be refreshed after the core starts.')), 'info');
@@ -58,11 +60,18 @@ async function toggleService() {
                     ui.addNotification(null, E('p', _('The service started, but list application could not be confirmed yet. Check Diagnostics and the system log.')), 'warning');
                 if (startStopButton) startStopButton.textContent = _('Stop Service');
             } else {
-                window.location.reload();
+                if (startStopButton) startStopButton.textContent = _('Start Service');
+                const result = await fs.exec('/etc/init.d/clash', ['disable']);
+                if (result.code !== 0)
+                    throw new Error((result.stderr || result.stdout || '').trim() || 'exit ' + result.code);
             }
         } else {
+            if (!target)
+                throw new Error(_('Clash is still running after the stop request.'));
             notifyRestartPending();
         }
+    } catch (e) {
+        ui.addNotification(null, E('p', _('Could not change the Clash service state: %s').format(e.message)), 'error');
     } finally {
         if (startStopButton) startStopButton.disabled = false;
     }

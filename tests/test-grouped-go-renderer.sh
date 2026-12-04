@@ -7,7 +7,8 @@ rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 harness="$root/tests/helpers/run-grouped-generator-fixture.sh"
 mkdir "$work/providers"
 printf '%s\n' '192.0.2.0/24' > "$work/providers/test.txt"
-printf '%s\n' 'RULE-SET:test|tcp|80,443|VPN' 'RULE-SET:test|udp|50000-50100|VPN' > "$work/rules"
+printf '%s\n' 'RULE-SET:test|tcp|80,443|VPN' 'RULE-SET:test|udp|50000-50100|VPN' \
+    'IP-CIDR:198.51.100.0/24|tcp||VPN' 'IP-CIDR:203.0.113.0/24|*|8443|VPN' > "$work/rules"
 printf '%s\n' 'test|ipcidr|file|test.txt' > "$work/manifest"
 
 invoke() {
@@ -20,6 +21,12 @@ invoke "$rules"
 cp "$run/nft-apply-called" "$work/baseline"
 grep -Fq 'tcp dport { 80,443 }' "$work/baseline"
 grep -Fq 'udp dport 50000-50100' "$work/baseline"
+grep -Eq 'ip daddr @fp_[0-9a-f]+ meta l4proto tcp counter meta mark set ' "$work/baseline"
+if grep -Fq 'meta l4proto udp counter' "$work/baseline"; then exit 1; fi
+grep -Fq '198.51.100.0/24|tcp||1|' "$run/runtime/fakeip_port_summary.txt"
+grep -Fq '203.0.113.0/24|*|8443|1|' "$run/runtime/fakeip_port_summary.txt"
+grep -Fq 'tcp dport 8443' "$work/baseline"
+grep -Fq 'udp dport 8443' "$work/baseline"
 mv "$run/go/cidr-intersect" "$work/helper"
 
 stub_render() {

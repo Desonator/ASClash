@@ -101,7 +101,23 @@ async function updateRuntimeBadgesLegacy(serviceBadge, kernelBadge) {
 	return { serviceRunning: !!serviceRunning, kernelRunning };
 }
 
-async function updateRuntimeBadges(serviceBadge, kernelBadge) {
+function asclashTrafficScope(table) {
+	const mangle = /\bchain mangle\s*\{([\s\S]*?)^\s*\}/m.exec(table)?.[1] || '';
+	if (!/\bhook prerouting\b/.test(mangle) || !/\bjump CLASH_MARK\b/.test(mangle))
+		return 'none';
+	const mark = /\bchain CLASH_MARK\s*\{([\s\S]*?)^\s*\}/m.exec(table)?.[1] || '';
+	const lines = mark.split('\n');
+	const full = protocol => lines.some(line =>
+		new RegExp('^\\s*(?:meta nfproto ipv4 )?meta l4proto ' + protocol +
+			' (?:counter(?: packets \\d+ bytes \\d+)? )?meta mark set (?:0x0*[13]|[13])\\b').test(line));
+	if (full('tcp') && full('udp'))
+		return 'all';
+	const selected = /\bjump CLASH_GROUPED\b/.test(mark)
+		? /\bchain CLASH_GROUPED\s*\{([\s\S]*?)^\s*\}/m.exec(table)?.[1] || '' : '';
+	return /\bip daddr\s+.*\bmeta mark set (?:0x0*[13]|[13])\b/.test(mark + '\n' + selected) ? 'selective' : 'none';
+}
+
+async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge) {
 	const badgeStyle = 'display:inline-block;padding:4px 10px;border-radius:3px;font-size:12px;font-weight:bold;text-transform:uppercase;color:#fff;margin:0;';
 	if (!serviceBadge.dataset.initialized) {
 		serviceBadge.textContent = localized('Checking...', 'Проверка...');
@@ -111,9 +127,10 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge) {
 	}
 	const kernelExecutable = '/opt/clash/bin/clash';
 	const findKernelProcess = `for exe in /proc/[0-9]*/exe; do [ "$(readlink "$exe" 2>/dev/null)" = "${kernelExecutable}" ] && exit 0; done; exit 1`;
-	const [serviceRunning, kernelResult] = await Promise.all([
+	const [serviceRunning, kernelResult, firewall] = await Promise.all([
 		view_asclash_utils.getClashRunning(),
-		fs.exec('/bin/sh', ['-c', findKernelProcess]).catch(() => ({ code: 1 }))
+		fs.exec('/bin/sh', ['-c', findKernelProcess]).catch(() => ({ code: null })),
+		fs.exec('/usr/sbin/nft', ['-t', 'list', 'table', 'inet', 'clash']).catch(() => null)
 	]);
 	const kernelRunning = kernelResult.code === 0;
 	const serviceText = serviceRunning ? localized('Service is running', 'Служба запущена') : localized('Service is stopped', 'Служба остановлена');
@@ -122,6 +139,19 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge) {
 	if (kernelBadge.textContent !== kernelText) kernelBadge.textContent = kernelText;
 	serviceBadge.style.backgroundColor = serviceRunning ? '#5cb85c' : '#d9534f';
 	kernelBadge.style.backgroundColor = kernelRunning ? '#5cb85c' : '#d9534f';
+	const scope = kernelResult.code === 1 ? 'none'
+		: !kernelRunning || !firewall ? 'unknown'
+		: firewall.code === 0 ? asclashTrafficScope(firewall.stdout || '')
+		: /No such file or directory/.test(firewall.stderr || '') ? 'none' : 'unknown';
+	const trafficStates = {
+		all: [_('All eligible traffic intercepted'), '#345b85'],
+		selective: [_('Selective traffic interception'), '#654990'],
+		none: [_('Traffic interception inactive'), '#626a74'],
+		unknown: [_('Traffic interception not verified'), '#626a74']
+	};
+	const [trafficText, trafficColor] = trafficStates[scope];
+	if (trafficBadge.textContent !== trafficText) trafficBadge.textContent = trafficText;
+	trafficBadge.style.cssText = badgeStyle + 'background-color:' + trafficColor + ';';
 	serviceBadge.dataset.initialized = 'true';
 	kernelBadge.dataset.initialized = 'true';
 	return { serviceRunning: !!serviceRunning, kernelRunning };
@@ -176,10 +206,12 @@ function createKernelManagementSection() {
 	const container = E('section', { 'class': 'cbi-section' });
 	const serviceBadge = E('span', { 'aria-live': 'polite' }, localized('Checking...', 'Проверка...'));
 	const kernelBadge = E('span', { 'aria-live': 'polite' }, localized('Checking...', 'Проверка...'));
+	const trafficBadge = E('span', { 'aria-live': 'polite' }, _('Checking traffic interception…'));
 	container.appendChild(E('div', { style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
 		E('h2', { style: 'margin:0;' }, _('Mihomo Kernel Management')),
 		serviceBadge,
-		kernelBadge
+		kernelBadge,
+		trafficBadge
 	]));
 	container.appendChild(E('div', { 'class': 'cbi-section-descr' }, _('Download and manage the Mihomo (Clash Meta) kernel binary.')));
 	const sourceSelect = E('select', { 'class': 'cbi-input-select' }, [
@@ -211,7 +243,7 @@ function createKernelManagementSection() {
 		if (badgesUpdating || !container.isConnected) return;
 		badgesUpdating = true;
 		try {
-			await updateRuntimeBadges(serviceBadge, kernelBadge);
+			await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge);
 		} finally {
 			badgesUpdating = false;
 		}

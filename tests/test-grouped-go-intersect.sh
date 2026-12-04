@@ -4,7 +4,7 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-for fn in profile_now_ms profile_run run_grouped_renderer_stage intersect_grouped_cidrs is_valid_ip is_valid_ipv4_cidr extract_classical_and_ipcidr_entries intersect_ipv4_cidr_files; do
+for fn in profile_now_ms profile_run run_grouped_renderer_stage intersect_grouped_cidrs is_valid_ip is_valid_ipv4_cidr prepare_grouped_ipcidr_file extract_classical_and_ipcidr_entries intersect_ipv4_cidr_files; do
     awk -v fn="$fn" '
         $0 ~ ("^" fn "\\(\\) [({]") { active=1 }
         active { print }
@@ -22,7 +22,11 @@ printf '%s\n' '192.0.2.0/25' > "$work/expected"
 
 cat > "$work/cidr-intersect" <<'EOF'
 #!/bin/sh
-[ "$1" = intersect-cidr ] || exit 2
+case "$1" in
+    prepare-classical-and) cat >/dev/null; printf '%s\n' '192.0.2.0/25|tcp|443'; exit ;;
+    intersect-cidr) ;;
+    *) exit 2 ;;
+esac
 cat "$3"
 EOF
 chmod +x "$work/cidr-intersect"

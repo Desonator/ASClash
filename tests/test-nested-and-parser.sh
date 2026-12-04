@@ -18,6 +18,7 @@ extract_function() {
 	extract_function is_valid_ip
 	extract_function is_valid_ipv4_cidr
 	extract_function intersect_ipv4_cidr_files
+	extract_function prepare_grouped_ipcidr_file
 	extract_function extract_classical_and_ipcidr_entries
 } | sed "s@/opt/clash/lib/grouped-go@$TEST_DIR@g; s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/functions.sh"
 "${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/experimental/cidr-prepare.go"
@@ -32,10 +33,19 @@ cat > "$TEST_DIR/rules.yaml" <<'EOF'
 - AND,((IP-CIDR,10.1.2.0/24),(DOMAIN,example.org),(NETWORK,tcp),(DST-PORT,443))
 - NOT,((AND,((IP-CIDR,10.1.4.0/24),(NETWORK,tcp),(DST-PORT,443))))
 - AND,((IP-CIDR,10.1.5.0/24),(SRC-PORT,1337),(NETWORK,tcp),(DST-PORT,443))
+- AND,((IP-CIDR,10.1.6.0/24),(NETWORK,udp))
+- AND,((IP-CIDR,10.1.7.0/24),(NETWORK,icmp))
+- AND,((IP-CIDR,10.1.8.0/24))
+- AND,((IP-CIDR,10.1.9.0/24),(IP-CIDR,2001:db8::/32),(NETWORK,tcp))
+- AND,((IP-CIDR,10.1.10.0/24),(DST-PORT,53,443))
+- AND,((IP-CIDR,10.1.11.5),(IP-CIDR,10.1.11.0/24),(NETWORK,tcp))
 EOF
 
 actual=$(sh "$TEST_DIR/parser.sh" "$TEST_DIR/rules.yaml")
-expected='10.1.2.128/25|tcp|443'
+expected='10.1.2.128/25|tcp|443
+10.1.6.0/24|udp|
+10.1.10.0/24|*|53,443
+10.1.11.5/32|tcp|'
 
 if [ "$actual" != "$expected" ]; then
 	printf 'Unexpected parser result.\nExpected: %s\nActual:   %s\n' "$expected" "$actual" >&2

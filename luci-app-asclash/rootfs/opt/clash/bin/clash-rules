@@ -1293,10 +1293,18 @@ extract_grouped_port_rules() {
     [ -f "$CONFIG_FILE" ] || return 1
     local diagnostics="${1-$GROUPED_FAKEIP_DIAGNOSTICS_FILE}"
     if [ -n "${firewall_config_snapshot:-}" ] &&
-       [ -z "${grouped_source_capture_dir:-}" ] &&
        [ -r "$firewall_config_snapshot/grouped-rules" ] &&
        [ -r "$firewall_config_snapshot/grouped-diagnostics" ] &&
        cmp -s "$CONFIG_FILE" "$firewall_config_snapshot/source"; then
+        if [ -n "${grouped_source_capture_dir:-}" ]; then
+            local input_bytes
+            if [ ! -r "$firewall_config_snapshot/grouped-inputs" ] ||
+               ! input_bytes=$(wc -c < "$firewall_config_snapshot/grouped-inputs") ||
+               [ "$input_bytes" -gt 16777216 ] ||
+               ! cp "$firewall_config_snapshot/grouped-inputs" "$grouped_source_capture_dir/parser-rules"; then
+                touch "$grouped_source_capture_dir/parser-rules.failed" || return 1
+            fi
+        fi
         if [ -n "$diagnostics" ]; then
             local staged_diagnostics="${diagnostics}.tmp.$$"
             if ! cp "$firewall_config_snapshot/grouped-diagnostics" "$staged_diagnostics" ||
@@ -1360,7 +1368,7 @@ extract_grouped_port_rules() {
         }
         body=substr(body,3,length(body)-4)
         count=split(body,leaves,/\)[[:space:]]*,[[:space:]]*\(/)
-        providers=addresses=reason=""
+        providers=addresses=ports=reason=""
         network="*"
         network_count=port_count=0
         for (i=1; i<=count; i++) {
@@ -1392,7 +1400,7 @@ extract_grouped_port_rules() {
         if (reason != "") { note(reason,line); next }
         operand_spec=providers (providers != "" && addresses != "" ? ";" : "") addresses
         if (operand_spec == "") { note("no-supported-ip-cidr-operand", line); next }
-        if (port_count != 1) { note("missing-or-multiple-dst-port", line); next }
+        if (port_count == 0 && network_count == 0) { note("missing-network-and-dst-port", line); next }
 
         accepted++
         print operand_spec "|" network "|" ports "|" action
@@ -1605,7 +1613,7 @@ generate_grouped_port_sources_impl() {
     base_dir="$(get_providers_base_dir)"
     local digest_input grouped_digest saved_digest scan_started
     scan_started=$(profile_now_ms)
-    digest_input=$(printf 'generator=7\n%s\n%s\n%s\nlimits=%s|%s\n' \
+    digest_input=$(printf 'generator=9\n%s\n%s\n%s\nlimits=%s|%s\n' \
         "$CONFIG_FILE" "$rules" "$classical_candidates" \
         "$GROUPED_FAKEIP_MAX_GROUPS" "$GROUPED_FAKEIP_MAX_CIDRS")
     # Grouped sources subtract the unconditional AUTO block. Its contents are
@@ -1781,12 +1789,11 @@ EOF
             printf '%s|%s|parse-error\n' "$provider" "$full_path" >> "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
             continue
         fi
-        filter_grouped_nested_entries "$nested_raw" > "$nested_source" || {
-            warn "Grouped nested CIDR filtering failed for $provider; aborting generation"
+        mv -f "$nested_raw" "$nested_source" || {
+            warn "Grouped nested CIDR publication failed for $provider; aborting generation"
             rm -f "$nested_raw" "$nested_source" "$nested_filtered" "$nested_counts"
             return 1
         }
-        rm -f "$nested_raw"
         if [ -n "${grouped_source_capture_dir:-}" ]; then
             record_grouped_source_operand nested "$provider" "$nested_source" ||
                 touch "$grouped_source_capture_dir/failed"
@@ -2107,15 +2114,6 @@ prepare_grouped_ipcidr_file() {
         sh -c 'helper=$1; input=$2; shift 2; exec "$helper" "$@" < "$input"' sh "$helper" "$input" "$@"
 }
 
-filter_grouped_nested_entries() {
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect
-    [ -x "$helper" ] || return 1
-    # Open the file inside the monitored child, which runs in the background.
-    GOMAXPROCS=1 profile_run grouped_nested_filter_go run_grouped_renderer_stage \
-        sh -c 'exec "$1" filter-cidr < "$2"' sh "$helper" "$1"
-}
-
-
 run_grouped_nft_batch() (
     local action="$1" batch="$2" stage
     if [ "${grouped_use_regular_chain:-false}" != true ]; then
@@ -2419,7 +2417,9 @@ parsed_provider_cache() {
     command -v sha256sum >/dev/null 2>&1 || hash=md5sum
     digest=$(profile_run provider_hash "$hash" "$file" 2>/dev/null) || return 2
     digest=${digest%% *}
-    key=$(printf '%s\n' "$digest|$behavior|$kind|$format|v2" | "$hash") || return 2
+    local cache_version=v2
+    [ "$kind" != nested ] || cache_version=v4
+    key=$(printf '%s\n' "$digest|$behavior|$kind|$format|$cache_version" | "$hash") || return 2
     key=${key%% *}
     [ ! -L "$dir" ] || return 2
     mkdir -p "$dir" || return 2
@@ -2490,12 +2490,6 @@ extract_ipv4_cidr_from_rule_provider_file() {
 
     [ -f "$file" ] || return 0
 
-    # domain behavior never contributes IP-CIDRs
-    case "$behavior" in
-        classical|ipcidr) ;;
-        *) return 0 ;;
-    esac
-
     # Preserve reboot reuse with content/behavior keyed, atomic conversions.
     local parse_file="$file"
     case "$file" in
@@ -2561,51 +2555,9 @@ extract_ipv4_cidr_from_rule_provider_file() {
         return "$go_rc"
     fi
 
-    local parse_rc=0
-    case "$behavior" in
-        classical)
-            awk '
-            {
-                line = $0
-                gsub(/\r$/, "", line)
-                sub(/#.*/, "", line)
-                gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-                if (line == "") next
-                sub(/^-[[:space:]]*/, "", line)
-                if (line == "") next
-                if (toupper(substr(line, 1, 8)) != "IP-CIDR,") next
-                n=split(substr(line,9),parts,",")
-                valid=1
-                for (i=2; i<=n; i++) {
-                    option=parts[i]
-                    gsub(/^[[:space:]]+|[[:space:]]+$/, "", option)
-                    if (tolower(option) != "no-resolve") valid=0
-                }
-                if (!valid) next
-                rest=parts[1]
-                gsub(/[[:space:]]+/, "", rest)
-                if (rest == "" || index(rest, ":") > 0) next
-                print rest
-            }' "$parse_file"
-            ;;
-        ipcidr)
-            awk '
-            /^[0-9.]+\/[0-9]+$/ { print; next }
-            {
-                line = $0
-                gsub(/\r$/, "", line)
-                sub(/#.*/, "", line)
-                gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-                if (line == "") next
-                sub(/^-[[:space:]]*/, "", line)
-                if (line == "") next
-                sub(/[[:space:]].*$/, "", line)
-                if (index(line, ":") > 0) next
-                print line
-            }' "$parse_file"
-            ;;
-    esac
-    parse_rc=$?
+    local parse_rc=0 subcommand=extract-ipcidr
+    [ "$behavior" != classical ] || subcommand=extract-classical
+    prepare_grouped_ipcidr_file "$parse_file" "provider_extract_${behavior}_go" "$subcommand" || parse_rc=$?
     [ -z "${cache_file:-}" ] || rm -f "$cache_file"
     return "$parse_rc"
 }
@@ -2620,84 +2572,10 @@ extract_classical_and_ipcidr_entries() {
         return $?
     fi
     [ -f "$file" ] || return 0
-    local temp_dir rule_file rule_id operand_csv network ports current_file next_file single_file operand_count valid_rule cidr
-    temp_dir="/tmp/clash/nested_and_$$"
-    rule_file="$temp_dir.rules"
-    mkdir -p /tmp/clash || return 1
-    awk '
-    {
-        line=$0
-        sub(/#.*/, "", line)
-        sub(/^[[:space:]]*(-[[:space:]]*)?/, "", line)
-        sub(/[[:space:]]+$/, "", line)
-        if (line !~ /^AND,/) next
-        body=substr(line, 5)
-        if (body !~ /^\(\([^()]+\)([[:space:]]*,[[:space:]]*\([^()]+\))*\)$/) next
-        residual=body
-        network_count=gsub(/NETWORK,[A-Za-z0-9_-]+/, "", residual)
-        port_count=gsub(/DST-PORT,[0-9,-]+/, "", residual)
-        gsub(/IP-CIDR,[^,()[:space:]]+/, "", residual)
-        gsub(/[(),[:space:]]/, "", residual)
-        if (residual != "" || network_count > 1 || port_count != 1) next
-        network="*"
-        if (match(line, /NETWORK,[A-Za-z0-9_-]+/)) {
-            network=substr(line, RSTART+8, RLENGTH-8)
-            network=tolower(network)
-        }
-        if (!match(line, /DST-PORT,[0-9,-]+/)) next
-        ports=substr(line, RSTART+9, RLENGTH-9)
-        rest=line
-        operands=""
-        count=0
-        while (match(rest, /IP-CIDR,[^,()[:space:]]+/)) {
-            cidr=substr(rest, RSTART+8, RLENGTH-8)
-            if (cidr != "" && index(cidr, ":") == 0) {
-                if (count++) operands=operands ","
-                operands=operands cidr
-            }
-            rest=substr(rest, RSTART+RLENGTH)
-        }
-        if (count > 0) print NR "|" operands "|" network "|" ports
-    }' "$file" > "$rule_file" || { rm -f "$rule_file"; return 1; }
-
-    while IFS='|' read -r rule_id operand_csv network ports; do
-        [ -n "$operand_csv" ] || continue
-        local operands_file="${temp_dir}.${rule_id}.operands"
-        printf '%s\n' "$operand_csv" | tr ',' '\n' > "$operands_file"
-        current_file="${temp_dir}.${rule_id}.0"
-        next_file="${temp_dir}.${rule_id}.next"
-        single_file="${temp_dir}.${rule_id}.single"
-        : > "$current_file"
-        operand_count=0
-        valid_rule="true"
-
-        while IFS= read -r cidr; do
-            [ -n "$cidr" ] || continue
-            if ! is_valid_ipv4_cidr "$cidr"; then
-                valid_rule="false"
-                break
-            fi
-            if [ "$operand_count" -eq 0 ]; then
-                printf '%s\n' "$cidr" > "$current_file"
-            else
-                printf '%s\n' "$cidr" > "$single_file"
-                intersect_ipv4_cidr_files "$current_file" "$single_file" > "$next_file" &&
-                    mv -f "$next_file" "$current_file" || {
-                    rm -f "$rule_file" "$operands_file" "$current_file" "$next_file" "$single_file"
-                    return 3
-                }
-            fi
-            operand_count=$((operand_count + 1))
-        done < "$operands_file"
-
-        if [ "$valid_rule" = "true" ] && [ -s "$current_file" ]; then
-            while IFS= read -r cidr; do
-                [ -n "$cidr" ] && printf '%s|%s|%s\n' "$cidr" "$network" "$ports"
-            done < "$current_file"
-        fi
-        rm -f "$operands_file" "$current_file" "$next_file" "$single_file"
-    done < "$rule_file"
-    rm -f "$rule_file"
+    if ! prepare_grouped_ipcidr_file "$file" grouped_nested_parse_go prepare-classical-and; then
+        warn "Grouped classical AND Go helper missing or failed"
+        return 3
+    fi
 }
 
 # Validate a provider stream in one AWK process rather than spawning grep for
@@ -4846,14 +4724,19 @@ restore_bridge_nf_call() {
 # SECTION: Entry points — start / stop / restart / update / update-ip-whitelist
 # =============================================================================
 
-start_unlocked() {
-    local firewall_config_snapshot="" rc=0
+with_firewall_config_snapshot() {
+    local report_mode="$1" firewall_config_snapshot="" rc=0
+    shift
     if [ -f "$CONFIG_FILE" ]; then
-        prepare_firewall_config_snapshot
+        prepare_firewall_config_snapshot "" "$report_mode" || return $?
     fi
-    apply_firewall_policy_with_capture startup || rc=$?
+    "$@" || rc=$?
     [ -z "$firewall_config_snapshot" ] || rm -rf "$firewall_config_snapshot"
     return "$rc"
+}
+
+start_unlocked() {
+    with_firewall_config_snapshot report apply_firewall_policy_with_capture startup
 }
 
 apply_firewall_policy_with_capture() {
@@ -5160,9 +5043,14 @@ stop() {
     with_operation_lock stop_unlocked
 }
 
-restart_unlocked() {
+restart_firewall_unlocked() {
+    [ -f "$CONFIG_FILE" ] || return 1
     stop_unlocked || return 1
-    start_unlocked
+    apply_firewall_policy_with_capture startup
+}
+
+restart_unlocked() {
+    with_firewall_config_snapshot report restart_firewall_unlocked
 }
 
 restart() {
@@ -5204,7 +5092,10 @@ finalize_grouped_list_diagnostics() {
 # The snapshot is local to the locked update cycle. On parser failure the
 # original Shell extractors remain available for the same configuration.
 prepare_firewall_config_snapshot() {
-    local helper="${1:-/opt/clash/lib/grouped-go/cidr-intersect}" stage
+    local helper="${1:-/opt/clash/lib/grouped-go/cidr-intersect}" stage="" parse_rc=0
+    local report_mode="${2:-report}"
+    local parser_state=shell parser_reason="" parser_error="" timestamp
+    local report="/tmp/clash/asclash-config-parser.txt" report_tmp="/tmp/clash/asclash-config-parser.txt.$$"
     if [ -n "$firewall_config_snapshot" ]; then
         if cmp -s "$CONFIG_FILE" "$firewall_config_snapshot/source"; then
             return 0
@@ -5212,15 +5103,61 @@ prepare_firewall_config_snapshot() {
         rm -rf "$firewall_config_snapshot"
         firewall_config_snapshot=""
     fi
-    [ -x "$helper" ] || return 0
-    stage=$(mktemp -d /tmp/clash/.firewall-config.XXXXXX) || return 0
-    if cp "$CONFIG_FILE" "$stage/source" &&
-       profile_run firewall_config_go "$helper" read-firewall-config "$stage" < "$stage/source" &&
-       cmp -s "$CONFIG_FILE" "$stage/source"; then
+    if [ ! -x "$helper" ]; then
+        parser_reason=helper-unavailable
+    elif ! stage=$(mktemp -d /tmp/clash/.firewall-config.XXXXXX); then
+        parser_reason=stage-unavailable
+    elif ! cp "$CONFIG_FILE" "$stage/source"; then
+        parser_reason=config-copy-failed
+    elif profile_run firewall_config_go "$helper" read-firewall-config "$stage" < "$stage/source" 2>"$stage/parser-error"; then
+        if cmp -s "$CONFIG_FILE" "$stage/source"; then
+            parser_state=go
+        else
+            parser_state=blocked
+            parser_reason=config-changed
+        fi
+    else
+        parse_rc=$?
+        IFS= read -r parser_error < "$stage/parser-error" || :
+        if [ "$parse_rc" -eq 2 ]; then
+            parser_state=blocked
+            parser_reason=invalid-flow
+        elif [ "$parse_rc" -eq 3 ]; then
+            parser_state=blocked
+            parser_reason=invalid-alias
+        else
+            case "$parser_error" in
+                'unsupported inline dns section'*) parser_reason=unsupported-dns ;;
+                'unsupported inline rules section'*) parser_reason=unsupported-rules ;;
+                'unsupported inline rule-provider'*) parser_reason=unsupported-provider ;;
+                'invalid dns.'*) parser_reason=invalid-dns-value ;;
+                *) parser_reason=helper-failed ;;
+            esac
+        fi
+    fi
+
+    if [ "$report_mode" = report ]; then
+        timestamp=$(date +%s)
+        if ! (umask 077; printf '%s|%s|%s\n' "$parser_state" "$parser_reason" "$timestamp" > "$report_tmp") ||
+           ! mv -f "$report_tmp" "$report"; then
+            rm -f "$report_tmp"
+            warn "Could not save firewall config parser diagnostics"
+        fi
+    fi
+
+    if [ "$parser_state" = go ]; then
         firewall_config_snapshot="$stage"
     else
-        rm -rf "$stage"
-        warn "Go firewall config snapshot unavailable; using Shell extractors"
+        [ -z "$stage" ] || rm -rf "$stage"
+        if [ "$parser_state" = blocked ]; then
+            case "$parser_reason" in
+                config-changed) warn "Firewall config changed during parsing; firewall update canceled" ;;
+                invalid-alias) warn "Invalid or unsupported YAML alias; refusing to apply incomplete firewall rules" ;;
+                *) warn "Invalid flow YAML in firewall configuration; refusing to apply incomplete rules" ;;
+            esac
+            return 1
+        fi
+        warn "Go firewall config snapshot unavailable ($parser_reason); using Shell extractors"
     fi
 }
 
@@ -5367,7 +5304,8 @@ check_restart_reuse_shadow() (
     stage=$(mktemp -d /tmp/clash/.restart-shadow.XXXXXX) || report 1 "full apply (temporary storage unavailable)"
     trap 'rm -rf "$stage"; rmdir "$CLASH_RULES_UPDATE_LOCK" 2>/dev/null' EXIT
     [ -s "$sources" ] && [ -s "$GROUPED_REFRESH_POLICY_FILE" ] || report 1 "full apply (baseline unavailable)"
-    capture_restart_reuse_sources > "$stage/sources" || report 1 "full apply (sources unavailable or mode unsupported)"
+    with_firewall_config_snapshot quiet capture_restart_reuse_sources > "$stage/sources" ||
+        report 1 "full apply (sources unavailable or mode unsupported)"
     cmp -s "$stage/sources" "$sources" || report 1 "full apply (provider or whitelist contents changed)"
     capture_grouped_refresh_policy > "$stage/policy" || report 1 "full apply (live policy unavailable)"
     mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") || report 1 "full apply (mode unavailable)"
@@ -5545,11 +5483,13 @@ run_update_cycle() {
     set_list_progress "building"
     old_grouped_digest=""
     [ -f "$GROUPED_FAKEIP_DIGEST_FILE" ] && old_grouped_digest=$(cat "$GROUPED_FAKEIP_DIGEST_FILE" 2>/dev/null)
+    update_rc=0
     if [ -d /tmp/clash ]; then
-        prepare_firewall_config_snapshot
+        prepare_firewall_config_snapshot || update_rc=$?
     fi
-    update_rules
-    update_rc=$?
+    if [ "$update_rc" -eq 0 ]; then
+        update_rules || update_rc=$?
+    fi
     if [ "$update_rc" -ne 0 ]; then
         set_list_progress "failed"
         [ "$ASCLASH_FAKEIP_STATE" = "checking" ] && ASCLASH_FAKEIP_STATE="error"
@@ -5570,8 +5510,9 @@ run_update_cycle() {
             if hash nft 2>/dev/null; then
                 grouped_rebuild_source_digest="$new_grouped_digest"
                 grouped_rebuild_artifact_digest=$(grouped_source_artifact_digest) || grouped_rebuild_artifact_digest=""
-                prepare_firewall_config_snapshot
-                if [ -n "$grouped_refresh_whitelist_digest" ]; then
+                if ! prepare_firewall_config_snapshot; then
+                    atomic_rc=1
+                elif [ -n "$grouped_refresh_whitelist_digest" ]; then
                     atomic_rc=0
                     try_grouped_refresh_transaction "$grouped_refresh_whitelist_digest" "$new_grouped_digest" || atomic_rc=$?
                 fi
@@ -5660,7 +5601,7 @@ case "$1" in
         attempt=0
         while [ "$attempt" -lt 5 ] && kill -0 "$2" 2>/dev/null; do
             if [ "$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid)" = "$2" ]; then
-                with_operation_lock recover_device_bypass_unlocked "$2"
+                with_operation_lock with_firewall_config_snapshot report recover_device_bypass_unlocked "$2"
                 exit $?
             fi
             attempt=$((attempt + 1))
@@ -5753,8 +5694,8 @@ case "$1" in
         ASCLASH_LIST_CYCLE_ACTIVE="true"
         begin_list_diagnostics "checking" "whitelist-$$" "whitelist-update"
         set_list_progress "building"
-        update_fakeip_whitelist_sets
-        update_rc=$?
+        update_rc=0
+        with_firewall_config_snapshot report update_fakeip_whitelist_sets || update_rc=$?
         if [ "$update_rc" -eq 0 ]; then
             set_list_progress "applied"
             finalize_grouped_list_diagnostics
@@ -5772,7 +5713,7 @@ case "$1" in
         exit "$update_rc"
         ;;
     rule-providers-ready)
-        rule_provider_files_ready "${2:-}"
+        with_firewall_config_snapshot quiet rule_provider_files_ready "${2:-}"
         exit $?
         ;;
     tun_route_setup)

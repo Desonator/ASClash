@@ -8,7 +8,8 @@ fail() { printf 'provider cache verify: %s\n' "$1" >&2; exit 2; }
 rules=$1 source=$2 behavior=$3 normalized=$4 parsed_dir=$5
 [ -r "$rules" ] && [ -s "$source" ] && [ -r "$source" ] && [ -r "$normalized" ] || fail 'source or cache unreadable'
 case "$behavior" in classical|ipcidr) ;; *) fail 'unsupported behavior' ;; esac
-grep -Fq 'digest|$behavior|$kind|$format|v2' "$rules" || fail 'unsupported parsed-cache key format'
+grep -Fq 'local cache_version=v2' "$rules" &&
+    grep -Fq 'digest|$behavior|$kind|$format|$cache_version' "$rules" || fail 'unsupported parsed-cache key format'
 hash=sha256sum
 command -v "$hash" >/dev/null 2>&1 || hash=md5sum
 source_before=$("$hash" "$source") || fail 'cannot hash source'; source_before=${source_before%% *}
@@ -31,20 +32,15 @@ awk '
     active { sub(/\r$/, ""); print }
 ' "$rules" > "$work/filter.sh" || fail 'cannot extract filter'
 [ -s "$work/filter.sh" ] || fail 'provider filter missing'
-awk '
-    /^extract_ipv4_cidr_from_rule_provider_file\(\) \{/ { active=1 }
-    active && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ /^extract_ipv4_cidr_from_rule_provider_file\(\) \{/ { exit }
-    active { sub(/\r$/, ""); print }
-' "$rules" > "$work/parser.sh" || fail 'cannot extract parser'
-[ -s "$work/parser.sh" ] || fail 'provider parser missing'
+helper=${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}
+[ -x "$helper" ] || fail 'Go provider parser missing'
 . "$work/filter.sh"
-. "$work/parser.sh"
 parsed_before=$("$hash" "$parsed") || fail 'cannot hash parsed cache'; parsed_before=${parsed_before%% *}
 parse_before=$("$hash" "$parse_source") || fail 'cannot hash parse source'; parse_before=${parse_before%% *}
 filter_valid_provider_entries < "$parsed" > "$work/filtered" || fail 'cannot filter parsed cache'
 LC_ALL=C sort -u "$work/filtered" > "$work/normalized" || fail 'cannot sort parsed cache'
 cmp -s "$work/normalized" "$normalized" || fail 'normalized cache differs from content-keyed parsed cache'
-extract_ipv4_cidr_from_rule_provider_file "$parse_source" "$behavior" uncached > "$work/reparsed" || fail 'cannot reparse provider text'
+"$helper" "extract-$behavior" < "$parse_source" > "$work/reparsed" || fail 'cannot reparse provider text'
 filter_valid_provider_entries < "$work/reparsed" > "$work/reparsed-filtered" || fail 'cannot filter reparsed provider'
 LC_ALL=C sort -u "$work/reparsed-filtered" > "$work/reparsed-normalized" || fail 'cannot sort reparsed provider'
 cmp -s "$work/reparsed-normalized" "$normalized" || fail 'parsed cache differs from provider text'

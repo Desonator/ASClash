@@ -1837,3 +1837,120 @@ msgstr "Условия SRC-PORT обрабатываются ядром."
 
 msgid "The AND rule contains a condition that ASClash cannot represent in nftables."
 msgstr "Правило AND содержит условие, которое ASClash не может перенести в nftables."
+
+msgid "TPROXY keeps the original destination for Mihomo. REDIR redirects TCP to a listener on the router. TUN sends the selected traffic through clash-tun and uses the configured TUN stack."
+msgstr "TPROXY сохраняет исходное назначение соединения для Mihomo. REDIR перенаправляет TCP на слушатель роутера. TUN передаёт выбранный трафик через clash-tun и использует настроенный стек TUN."
+
+msgid "How to read the network checks"
+msgstr "Как читать результаты сетевых проверок"
+
+msgid "This check looks for the firewall rules, policy routes or TUN interface required by the selected mode. A consistent result confirms that these components are present. It does not verify that a website is reachable. If a component is missing after startup, open the raw network details to identify it."
+msgstr "Проверка ищет правила firewall, маршруты или интерфейс TUN, необходимые выбранному режиму. Статус «Соответствует» означает, что эти компоненты найдены. Доступность сайтов проверяется отдельно. Если после запуска чего-то не хватает, откройте подробные сетевые данные."
+
+msgid "The table reports CIDR entries by provider. Its counts describe the list contents; packet counters and network checks are available in Diagnostics."
+msgstr "Таблица показывает количество записей CIDR по провайдерам. Это размер списка. Счётчики пакетов и результаты сетевых проверок доступны в «Диагностике»."
+
+msgid "Grouped rules match a destination CIDR and at least one additional condition. With NETWORK only, all destination ports of the selected protocol match. With DST-PORT only, the specified ports match both TCP and UDP. When both are specified, both must match."
+msgstr "Групповое правило проверяет подсеть назначения и хотя бы одно дополнительное условие. Только NETWORK — все порты назначения выбранного протокола. Только DST-PORT — указанные порты для TCP и UDP. Если заданы оба условия, должны совпасть оба."
+
+msgid "All ports"
+msgstr "Все порты"
+
+msgid "Specify NETWORK (TCP or UDP), DST-PORT, or both."
+msgstr "Укажите NETWORK (TCP или UDP), DST-PORT или оба условия."
+
+msgid "Bypassed DNS packets"
+msgstr "Обойдённые DNS-пакеты"
+
+msgid "Excluded interfaces: %d"
+msgstr "Исключённые интерфейсы: %d"
+
+msgid "DIRECT sources: %d"
+msgstr "Источники DIRECT: %d"
+
+msgid "Existing DNAT: %d"
+msgstr "Существующий DNAT: %d"
+
+msgid "In Exclude mode, ASClash processes eligible interfaces except the selected ones. Enable automatic WAN detection if the uplink name can change."
+msgstr "В режиме исключения ASClash обрабатывает трафик на подходящих интерфейсах, кроме выбранных. Включите автоопределение WAN, если имя интерфейса провайдера может меняться."
+
+msgid "In Explicit mode, ASClash processes only the selected interfaces. Automatic LAN detection adds the detected bridge. Select guest networks separately if they also need proxy processing."
+msgstr "В явном режиме ASClash обрабатывает трафик только на выбранных интерфейсах. Автоопределение LAN добавляет найденный мост. Гостевые сети выбирайте отдельно, если их трафик тоже нужно проксировать."
+
+msgid "How to read DNS diagnostics"
+msgstr "Как читать диагностику DNS"
+
+msgid "Forced DNS counts traffic affected by the TCP/UDP port 53 firewall rules. Bypass counters show why traffic skipped those rules. These counters do not measure DNS response time or DoH and DoT."
+msgstr "Счётчики принудительного DNS показывают трафик, учтённый правилами firewall для TCP/UDP на порту 53. Счётчики обхода показывают, почему пакет миновал перенаправление. По ним нельзя оценить время ответа DNS или трафик DoH и DoT."
+
+msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use Test WAN DNS to check whether the listener can resolve a name."
+msgstr "Адрес loopback относится к локальному слушателю DNS через WAN. Список вышестоящих серверов показывает, куда слушатель передаёт запросы. Кнопка «Проверить DNS через WAN» проверяет, может ли слушатель разрешить имя."
+
+msgid "Clash is still running after the stop request."
+msgstr "Служба Clash осталась запущенной после команды остановки."
+
+msgid "Could not change the Clash service state: %s"
+msgstr "Не удалось изменить состояние службы Clash: %s"
+
+msgid "DIRECT device bypass"
+msgstr "Обход Mihomo для устройств DIRECT"
+
+msgid "Firewall configuration parser"
+msgstr "Парсер конфигурации firewall"
+
+msgid "Go snapshot ready"
+msgstr "Снимок Go готов"
+
+msgid "Shell fallback"
+msgstr "Резервный парсер Shell"
+
+msgid "Application blocked"
+msgstr "Применение заблокировано"
+
+msgid "Go helper unavailable"
+msgstr "Помощник Go недоступен"
+
+msgid "Could not create the snapshot directory"
+msgstr "Не удалось создать каталог снимка"
+
+msgid "Could not copy config.yaml for analysis"
+msgstr "Не удалось скопировать config.yaml для разбора"
+
+msgid "config.yaml changed during analysis"
+msgstr "config.yaml изменился во время разбора"
+
+msgid "Invalid or unsupported inline YAML"
+msgstr "Ошибочный или неподдерживаемый однострочный YAML"
+
+msgid "Unsupported DNS section format"
+msgstr "Неподдерживаемый формат секции DNS"
+
+msgid "Unsupported rules section format"
+msgstr "Неподдерживаемый формат секции правил"
+
+msgid "Unsupported rule-provider format"
+msgstr "Неподдерживаемый формат провайдера правил"
+
+msgid "Invalid DNS configuration value"
+msgstr "Недопустимое значение в настройках DNS"
+
+msgid "Go helper could not prepare the snapshot"
+msgstr "Помощник Go не смог подготовить снимок"
+
+msgid "All eligible traffic intercepted"
+msgstr "Перехват всего подходящего трафика"
+
+msgid "Selective traffic interception"
+msgstr "Выборочный перехват трафика"
+
+msgid "Traffic interception inactive"
+msgstr "Передача трафика в ядро не активна"
+
+msgid "Traffic interception not verified"
+msgstr "Перехват трафика не проверен"
+
+msgid "Checking traffic interception…"
+msgstr "Проверка перехвата трафика…"
+
+msgid "Invalid or unsupported YAML alias"
+msgstr "Ошибочный или неподдерживаемый алиас YAML"

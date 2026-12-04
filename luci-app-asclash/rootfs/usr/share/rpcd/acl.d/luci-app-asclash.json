@@ -24,6 +24,7 @@
                 "/tmp/asclash-kernel-install.status": [ "read" ],
                 "/tmp/asclash-config-save.status": [ "read" ],
                 "/tmp/clash/asclash-list-diagnostics.txt": [ "read" ],
+                "/tmp/clash/asclash-config-parser.txt": [ "read" ],
                 "/tmp/clash/fakeip_port_missing_sources.txt": [ "read" ],
                 "/proc/net/dev": [ "read" ],
                 "/proc/net/route": [ "read" ],

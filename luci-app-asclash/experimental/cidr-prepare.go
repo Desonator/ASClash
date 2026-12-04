@@ -34,11 +34,14 @@ func scanProvider(input io.Reader, emit func(string) error) error {
 	for scanner.Scan() {
 		line, _, _ := strings.Cut(scanner.Text(), "#")
 		line = strings.Trim(line, space)
+		if line == "" {
+			continue
+		}
 		line = strings.TrimLeft(strings.TrimPrefix(line, "-"), space)
 		if end := strings.IndexAny(line, space); end >= 0 {
 			line = line[:end]
 		}
-		if line == "" || strings.ContainsRune(line, ':') {
+		if strings.ContainsRune(line, ':') {
 			continue
 		}
 		if err := emit(line); err != nil {
@@ -48,9 +51,9 @@ func scanProvider(input io.Reader, emit func(string) error) error {
 	return scanner.Err()
 }
 
-func extractProvider(input io.Reader, output io.Writer) error {
+func extractProvider(input io.Reader, output io.Writer, scan func(io.Reader, func(string) error) error) error {
 	writer := bufio.NewWriter(output)
-	if err := scanProvider(input, func(line string) error {
+	if err := scan(input, func(line string) error {
 		_, err := writer.WriteString(line + "\n")
 		return err
 	}); err != nil {
@@ -80,7 +83,7 @@ func scanClassicalProvider(input io.Reader, emit func(string) error) error {
 			}
 			return r
 		}, address)
-		if strings.ContainsRune(address, ':') {
+		if address == "" || strings.ContainsRune(address, ':') {
 			continue
 		}
 		if err := emit(address); err != nil {
@@ -254,6 +257,9 @@ func renderGrouped(dir, tcpMark, udpMark string, output io.Writer) error {
 			continue
 		}
 		ports := fields[2]
+		if ports == "" && fields[1] != "tcp" && fields[1] != "udp" {
+			return fmt.Errorf("missing protocol for unrestricted grouped ports: %q", row)
+		}
 		if strings.ContainsRune(ports, ',') {
 			ports = "{ " + ports + " }"
 		}
@@ -265,7 +271,11 @@ func renderGrouped(dir, tcpMark, udpMark string, output io.Writer) error {
 			if fields[3] != "reject" {
 				action = "meta mark set " + protocol.mark
 			}
-			fmt.Fprintf(w, "add rule inet clash CLASH_MARK ip daddr @%s %s dport %s counter %s\n", name, protocol.name, ports, action)
+			match := "meta l4proto " + protocol.name
+			if ports != "" {
+				match = protocol.name + " dport " + ports
+			}
+			fmt.Fprintf(w, "add rule inet clash CLASH_MARK ip daddr @%s %s counter %s\n", name, match, action)
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -275,6 +285,94 @@ func renderGrouped(dir, tcpMark, udpMark string, output io.Writer) error {
 }
 
 type ipv4Range struct{ first, last uint64 }
+
+func cidrRange(line string) ipv4Range {
+	ip, mask, hasMask := strings.Cut(line, "/")
+	prefix := uint64(32)
+	if hasMask {
+		prefix, _ = strconv.ParseUint(mask, 10, 8)
+	}
+	var address uint64
+	for _, octet := range strings.Split(ip, ".") {
+		value, _ := strconv.ParseUint(octet, 10, 8)
+		address = address<<8 | value
+	}
+	size := uint64(1) << (32 - prefix)
+	first := address &^ (size - 1)
+	return ipv4Range{first, first + size - 1}
+}
+
+func prepareClassicalAND(input io.Reader, output io.Writer) error {
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	writer := bufio.NewWriter(output)
+	for scanner.Scan() {
+		line, _, _ := strings.Cut(scanner.Text(), "#")
+		line = strings.TrimLeft(strings.TrimPrefix(strings.Trim(line, space), "-"), space)
+		body, found := strings.CutPrefix(line, "AND,")
+		if !found {
+			continue
+		}
+		address, network, ports := classicalANDCondition(flatLogicLeaves(body))
+		if address != "" {
+			if _, err := fmt.Fprintf(writer, "%s|%s|%s\n", address, network, ports); err != nil {
+				return err
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return writer.Flush()
+}
+
+func classicalANDCondition(leaves []string) (string, string, string) {
+	address, network, ports := "", "*", ""
+	var overlap ipv4Range
+	count := 0
+	for _, leaf := range leaves {
+		key, value, found := strings.Cut(strings.TrimRight(leaf, space), ",")
+		if !found {
+			return "", "", ""
+		}
+		switch key {
+		case "IP-CIDR":
+			if !firewallCIDR.MatchString(value) {
+				return "", "", ""
+			}
+			next := cidrRange(value)
+			if count == 0 {
+				address, overlap = value, next
+			} else {
+				overlap.first = max(overlap.first, next.first)
+				overlap.last = min(overlap.last, next.last)
+			}
+			count++
+		case "NETWORK":
+			value = strings.ToLower(value)
+			if network != "*" || (value != "tcp" && value != "udp") {
+				return "", "", ""
+			}
+			network = value
+		case "DST-PORT":
+			if ports != "" || !portList.MatchString(value) {
+				return "", "", ""
+			}
+			ports = value
+		default:
+			return "", "", ""
+		}
+	}
+	if count == 0 || overlap.first > overlap.last || (network == "*" && ports == "") {
+		return "", "", ""
+	}
+	if count > 1 {
+		first := overlap.first
+		address = fmt.Sprintf("%d.%d.%d.%d/%d", first>>24, first>>16&255, first>>8&255, first&255,
+			32-(bits.Len64(overlap.last-first+1)-1))
+	}
+	return address, network, ports
+}
 
 func readRanges(path string) ([]ipv4Range, error) {
 	file, err := os.Open(path)
@@ -289,19 +387,7 @@ func readRanges(path string) ([]ipv4Range, error) {
 		if !ipv4.MatchString(line) {
 			return nil, fmt.Errorf("%s: invalid IPv4 row", path)
 		}
-		ip, mask, hasMask := strings.Cut(line, "/")
-		prefix := uint64(32)
-		if hasMask {
-			prefix, _ = strconv.ParseUint(mask, 10, 8)
-		}
-		var address uint64
-		for _, octet := range strings.Split(ip, ".") {
-			value, _ := strconv.ParseUint(octet, 10, 8)
-			address = address<<8 | value
-		}
-		size := uint64(1) << (32 - prefix)
-		first := address &^ (size - 1)
-		ranges = append(ranges, ipv4Range{first, first + size - 1})
+		ranges = append(ranges, cidrRange(line))
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
@@ -510,6 +596,7 @@ type firewallConfig struct {
 	ProxyProviders     []string         `json:"proxy_providers"`
 	firewallRules      []string
 	groupedInputs      []string
+	flowConfig         bool
 	fakeIPFilter       []string
 }
 
@@ -734,13 +821,194 @@ func groupedRuleRow(rule string) (string, string) {
 	if len(operands) == 0 {
 		return "", "no-supported-ip-cidr-operand"
 	}
-	if portCount != 1 {
-		return "", "missing-or-multiple-dst-port"
+	if portCount == 0 && networkCount == 0 {
+		return "", "missing-network-and-dst-port"
 	}
 	return strings.Join(operands, ";") + "|" + network + "|" + ports + "|" + action, ""
 }
 
-// readFirewallConfig projects the block-style sections consumed by the
+type firewallFlowError struct{ section string }
+
+func (e firewallFlowError) Error() string {
+	return "invalid or unsupported flow YAML in " + e.section
+}
+
+type firewallAliasError struct{ section string }
+
+func (e firewallAliasError) Error() string {
+	return "invalid or unsupported YAML alias in " + e.section
+}
+
+type firewallAnchor struct {
+	value  string
+	lines  []string
+	indent int
+}
+
+var firewallAnchorName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+func (anchor firewallAnchor) expand(key string, indent int, sequence bool) ([]string, error) {
+	if anchor.value != "" {
+		lines, err := expandFirewallFlow(key, anchor.value, indent, sequence)
+		if err != nil {
+			return nil, firewallAliasError{key}
+		}
+		return lines, nil
+	}
+	if len(anchor.lines) == 0 {
+		return nil, firewallAliasError{key}
+	}
+	first := strings.TrimLeft(anchor.lines[0], " ")
+	if strings.HasPrefix(first, "- ") != sequence {
+		return nil, firewallAliasError{key}
+	}
+	base := len(anchor.lines[0]) - len(first)
+	prefix := strings.Repeat(" ", indent)
+	lines := []string{prefix + key + ":"}
+	for _, line := range anchor.lines {
+		if len(line)-len(strings.TrimLeft(line, " ")) < base {
+			return nil, firewallAliasError{key}
+		}
+		lines = append(lines, prefix+"  "+line[base:])
+	}
+	return lines, nil
+}
+
+// flowItems splits a flow collection without splitting quoted
+// rules, URLs, or nested collections.
+func flowItems(value string, open, close byte) ([]string, bool) {
+	if len(value) < 2 || value[0] != open || value[len(value)-1] != close {
+		return nil, false
+	}
+	body := value[1 : len(value)-1]
+	var items []string
+	var stack []byte
+	var quote byte
+	start := 0
+	for i := 0; i < len(body); i++ {
+		ch := body[i]
+		if quote != 0 {
+			if quote == '"' && ch == '\\' {
+				i++
+			} else if ch == quote {
+				if quote == '\'' && i+1 < len(body) && body[i+1] == quote {
+					i++
+				} else {
+					quote = 0
+				}
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			if i == start || strings.ContainsRune(space+"[{,:", rune(body[i-1])) {
+				quote = ch
+			}
+		case '[', '{':
+			stack = append(stack, ch)
+		case ']', '}':
+			if len(stack) == 0 || (ch == ']') != (stack[len(stack)-1] == '[') {
+				return nil, false
+			}
+			stack = stack[:len(stack)-1]
+		case ',':
+			if len(stack) == 0 {
+				item := strings.TrimSpace(body[start:i])
+				if item == "" {
+					return nil, false
+				}
+				items = append(items, item)
+				start = i + 1
+			}
+		}
+	}
+	if quote != 0 || len(stack) != 0 {
+		return nil, false
+	}
+	if item := strings.TrimSpace(body[start:]); item != "" {
+		items = append(items, item)
+	}
+	return items, true
+}
+
+func readFirewallFlow(scanner *bufio.Scanner, key, value string, indent int, sequence bool) ([]string, error) {
+	open, close := byte('{'), byte('}')
+	if sequence {
+		open, close = '[', ']'
+	}
+	if value[0] != open {
+		return nil, firewallFlowError{key}
+	}
+	const maxFlowBytes = 16 * 1024 * 1024
+	var joined strings.Builder
+	joined.WriteString(value)
+	for {
+		if value != "" && value[len(value)-1] == close {
+			if _, complete := flowItems(joined.String(), open, close); complete {
+				return expandFirewallFlow(key, joined.String(), indent, sequence)
+			}
+		}
+		if !scanner.Scan() {
+			return nil, firewallFlowError{key}
+		}
+		raw := stripConfigComment(scanner.Text())
+		value = strings.TrimSpace(raw)
+		if value == "" {
+			continue
+		}
+		lineIndent := len(raw) - len(strings.TrimLeft(raw, " "))
+		// Do not consume a following block mapping key if a closing
+		// delimiter was omitted. A closing delimiter may align with its key.
+		if (lineIndent <= indent && value[0] != close) || joined.Len()+len(value)+1 > maxFlowBytes {
+			return nil, firewallFlowError{key}
+		}
+		joined.WriteByte(' ')
+		joined.WriteString(value)
+	}
+}
+
+func expandFirewallFlow(key, value string, indent int, sequence bool) ([]string, error) {
+	open, close := byte('{'), byte('}')
+	if sequence {
+		open, close = '[', ']'
+	}
+	items, ok := flowItems(value, open, close)
+	if !ok {
+		return nil, firewallFlowError{key}
+	}
+	prefix := strings.Repeat(" ", indent)
+	lines := []string{prefix + key + ":"}
+	child := prefix + "  "
+	for _, item := range items {
+		if sequence {
+			text := configScalar(item)
+			// The normalized firewall input uses plain scalar rule tokens.
+			if text == "" || strings.ContainsAny(text, "\r\n#") || strings.ContainsAny(text[:1], "[{&*!|>") {
+				return nil, firewallFlowError{key}
+			}
+			lines = append(lines, child+"- "+text)
+			continue
+		}
+		name, scalar, found := strings.Cut(item, ":")
+		name, scalar = strings.TrimSpace(name), strings.TrimSpace(scalar)
+		if !found || name == "" || scalar == "" || strings.ContainsAny(configScalar(name), ":|\r\n#") {
+			return nil, firewallFlowError{key}
+		}
+		if (key == "rule-providers" || (key == "dns" && configScalar(name) == "fake-ip-filter")) &&
+			!strings.HasPrefix(scalar, "*") {
+			nested, err := expandFirewallFlow(name, scalar, indent+2, key == "dns")
+			if err != nil {
+				return nil, err
+			}
+			lines = append(lines, nested...)
+		} else {
+			lines = append(lines, child+name+": "+scalar)
+		}
+	}
+	return lines, nil
+}
+
+// readFirewallConfig projects the sections consumed by the
 // firewall. Unknown sections are opaque and the input is never rewritten.
 func readFirewallConfig(input io.Reader) (firewallConfig, error) {
 	result := firewallConfig{Providers: []configProvider{}, Rules: []string{}}
@@ -748,9 +1016,153 @@ func readFirewallConfig(input io.Reader) (firewallConfig, error) {
 	scanner.Buffer(make([]byte, 4096), 1024*1024)
 	var section, enable, enhanced, ipRange, filter string
 	var fieldIndent, childrenIndent, filterIndent int
+	var providerFields map[string]bool
 	var inGroupedRules bool
-	for scanner.Scan() {
-		source := scanner.Text()
+	var pending []string
+	var anchors map[string]*firewallAnchor
+	var openAnchors []*firewallAnchor
+	const anchorLimit = 1024 * 1024
+	var anchorBytes, aliasBytes int
+	for len(pending) != 0 || scanner.Scan() {
+		var source string
+		fromScanner := len(pending) == 0
+		if !fromScanner {
+			source, pending = pending[0], pending[1:]
+		} else {
+			source = scanner.Text()
+		}
+		if len(openAnchors) != 0 || strings.ContainsAny(source, "{[&*") || strings.Contains(source, "<<:") {
+			raw := stripConfigComment(source)
+			indent := len(raw) - len(strings.TrimLeft(raw, " "))
+			name, value, mapping := strings.Cut(strings.TrimSpace(raw), ":")
+			key := configScalar(name)
+			value = strings.TrimSpace(value)
+			if fromScanner && strings.TrimSpace(raw) != "" {
+				for len(openAnchors) != 0 && indent <= openAnchors[len(openAnchors)-1].indent {
+					openAnchors = openAnchors[:len(openAnchors)-1]
+				}
+				for _, anchor := range openAnchors {
+					anchorBytes += len(raw)
+					if anchorBytes <= anchorLimit {
+						anchor.lines = append(anchor.lines, strings.TrimRight(raw, space))
+					}
+				}
+				if mapping && strings.HasPrefix(value, "&") {
+					end := strings.IndexAny(value, space)
+					if end < 0 {
+						end = len(value)
+					}
+					anchorName := value[1:end]
+					if firewallAnchorName.MatchString(anchorName) && len(anchors) < 128 {
+						if anchors == nil {
+							anchors = make(map[string]*firewallAnchor)
+						}
+						value = strings.TrimSpace(value[end:])
+						anchorBytes += len(value)
+						anchor := &firewallAnchor{value: value, indent: indent}
+						anchors[anchorName] = anchor
+						if value == "" {
+							openAnchors = append(openAnchors, anchor)
+						}
+						source = strings.Repeat(" ", indent) + strings.TrimSpace(name) + ":"
+						if value != "" {
+							source += " " + value
+						}
+					}
+				}
+			}
+			top := indent == 0 && (key == "dns" || key == "rules" || key == "rule-providers")
+			provider := section == "rule-providers" && indent > 0 && (fieldIndent == 0 || indent == fieldIndent)
+			dnsField := section == "dns" && indent > 0 && (fieldIndent == 0 || indent == fieldIndent)
+			filterList := dnsField && key == "fake-ip-filter"
+			selection := top || provider || filterList
+			sequence := (top && key == "rules") || filterList
+			dnsScalar := dnsField && (key == "enable" || key == "enhanced-mode" || key == "fake-ip-range" || key == "fake-ip-filter-mode")
+			providerScalar := section == "rule-providers" && indent > fieldIndent &&
+				(key == "type" || key == "behavior" || key == "path")
+			if mapping && key == "<<" && indent > 0 &&
+				(section == "rule-providers" || (section == "dns" && (fieldIndent == 0 || indent == fieldIndent))) {
+				if section != "rule-providers" || indent <= fieldIndent ||
+					(childrenIndent != 0 && indent != childrenIndent) || len(result.Providers) == 0 ||
+					!strings.HasPrefix(value, "*") || anchorBytes > anchorLimit {
+					return result, firewallAliasError{section}
+				}
+				anchor := anchors[value[1:]]
+				if anchor == nil {
+					return result, firewallAliasError{section}
+				}
+				lines, err := anchor.expand("provider", indent-2, false)
+				if err != nil {
+					return result, err
+				}
+				var inherited []string
+				for _, line := range lines[1:] {
+					child := strings.TrimLeft(line, " ")
+					if len(line)-len(child) != indent {
+						continue
+					}
+					field, _, ok := strings.Cut(child, ":")
+					field = configScalar(field)
+					if !ok || field == "<<" {
+						return result, firewallAliasError{section}
+					}
+					if (field == "behavior" || field == "type" || field == "path") && !providerFields[field] {
+						inherited = append(inherited, line)
+						aliasBytes += len(line)
+					}
+				}
+				if aliasBytes > anchorLimit {
+					return result, firewallAliasError{section}
+				}
+				pending = append(inherited, pending...)
+				result.flowConfig = true
+				continue
+			}
+			if mapping && selection && strings.HasPrefix(value, "*") {
+				anchor := anchors[value[1:]]
+				if anchor == nil || anchorBytes > anchorLimit {
+					return result, firewallAliasError{key}
+				}
+				lines, err := anchor.expand(key, indent, sequence)
+				if err != nil {
+					return result, err
+				}
+				for _, line := range lines {
+					aliasBytes += len(line)
+				}
+				if aliasBytes > anchorLimit {
+					return result, firewallAliasError{key}
+				}
+				result.flowConfig = true
+				source, pending = lines[0], append(lines[1:], pending...)
+			}
+			if mapping && (dnsScalar || providerScalar) && strings.HasPrefix(value, "*") {
+				anchor := anchors[value[1:]]
+				if anchor == nil || anchor.value == "" || strings.ContainsAny(anchor.value[:1], "[{&*!|>") {
+					return result, firewallAliasError{key}
+				}
+				result.flowConfig = true
+				source = strings.Repeat(" ", indent) + name + ": " + anchor.value
+			}
+			if mapping && value != "" && value != "{}" && value != "[]" &&
+				selection && strings.ContainsAny(value[:1], "{[") {
+				if top {
+					name = key
+				}
+				var err error
+				var lines []string
+				if fromScanner {
+					lines, err = readFirewallFlow(scanner, name, value, indent, sequence)
+				} else {
+					lines, err = expandFirewallFlow(name, value, indent, sequence)
+				}
+				if err != nil {
+					return result, err
+				}
+				result.flowConfig = true
+				source, pending = lines[0], append(lines[1:], pending...)
+			}
+		}
 		// Match the section boundaries of the original grouped extractor.
 		switch {
 		case strings.TrimRight(source, space) == "rules:":
@@ -772,7 +1184,7 @@ func readFirewallConfig(input io.Reader) (firewallConfig, error) {
 		}
 		indent := len(raw) - len(strings.TrimLeft(raw, " "))
 		if line == "-" || strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "-\t") {
-			legacyLine, _, _ := strings.Cut(strings.TrimSpace(scanner.Text()), "#")
+			legacyLine, _, _ := strings.Cut(strings.TrimSpace(source), "#")
 			legacyItem := strings.TrimSpace(legacyLine[1:])
 			if section == "rules" {
 				result.Rules = append(result.Rules, configScalar(strings.TrimSpace(line[1:])))
@@ -836,6 +1248,7 @@ func readFirewallConfig(input io.Reader) (firewallConfig, error) {
 					return result, fmt.Errorf("unsupported inline rule-provider %q", key)
 				}
 				result.Providers = append(result.Providers, configProvider{Name: key, Behavior: "classical", Type: "http"})
+				providerFields = make(map[string]bool, 3)
 				childrenIndent = 0
 				continue
 			}
@@ -846,19 +1259,22 @@ func readFirewallConfig(input io.Reader) (firewallConfig, error) {
 				continue
 			}
 			provider := &result.Providers[len(result.Providers)-1]
-			_, legacyValue, _ := strings.Cut(scanner.Text(), ":")
+			_, legacyValue, _ := strings.Cut(source, ":")
 			legacyValue, _, _ = strings.Cut(legacyValue, "#")
 			value = strings.Trim(strings.TrimSpace(legacyValue), "'\"")
 			switch key {
 			case "behavior":
+				providerFields[key] = true
 				if value != "" {
 					provider.Behavior = value
 				}
 			case "type":
+				providerFields[key] = true
 				if value != "" {
 					provider.Type = value
 				}
 			case "path":
+				providerFields[key] = true
 				provider.Path = value
 			}
 		}
@@ -922,7 +1338,7 @@ func stripConfigComment(line string) string {
 		case quote == 0 && line[i] == '#' && (i == 0 || strings.ContainsRune(space, rune(line[i-1]))):
 			return line[:i]
 		case quote == 0 && (line[i] == '\'' || line[i] == '"') &&
-			(i == 0 || strings.ContainsRune(space, rune(line[i-1]))):
+			(i == 0 || strings.ContainsRune(space+"[{,:", rune(line[i-1]))):
 			quote = line[i]
 		}
 	}
@@ -938,11 +1354,21 @@ func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 	if config.FakeIPRange != "" {
 		fakeIP = []string{config.FakeIPRange + "|" + config.FilterMode}
 	}
+	var groupedInputBytes int
+	for _, line := range config.groupedInputs {
+		groupedInputBytes += len(line) + 1
+	}
 	for name, rows := range map[string][]string{
 		"fake-ip": fakeIP, "providers": providers, "proxy-providers": config.ProxyProviders,
 		"auto-providers": config.AutoProviders, "plain-cidrs": config.PlainCIDRs,
-		"grouped-rules": config.GroupedRules, "grouped-diagnostics": config.GroupedDiagnostics,
+		"grouped-inputs": config.groupedInputs, "grouped-rules": config.GroupedRules,
+		"grouped-diagnostics": config.GroupedDiagnostics,
 	} {
+		// Omit oversized evidence. The parsed rules remain usable, but the
+		// Shell capture path will mark the evidence as incomplete.
+		if name == "grouped-inputs" && groupedInputBytes > 16*1024*1024 {
+			continue
+		}
 		var data string
 		if len(rows) != 0 {
 			data = strings.Join(rows, "\n") + "\n"
@@ -1100,8 +1526,14 @@ func run(args []string) error {
 	if len(args) == 1 && args[0] == "prepare-classical" {
 		return prepareProvider(os.Stdin, os.Stdout, scanClassicalProvider)
 	}
+	if len(args) == 1 && args[0] == "prepare-classical-and" {
+		return prepareClassicalAND(os.Stdin, os.Stdout)
+	}
 	if len(args) == 1 && args[0] == "extract-ipcidr" {
-		return extractProvider(os.Stdin, os.Stdout)
+		return extractProvider(os.Stdin, os.Stdout, scanProvider)
+	}
+	if len(args) == 1 && args[0] == "extract-classical" {
+		return extractProvider(os.Stdin, os.Stdout, scanClassicalProvider)
 	}
 	if len(args) == 1 && (args[0] == "filter-cidr" || args[0] == "filter-cidr-unique") {
 		return filterProvider(os.Stdin, os.Stdout, args[0] == "filter-cidr-unique")
@@ -1145,6 +1577,12 @@ func run(args []string) error {
 	if (len(args) == 1 || len(args) == 2) && args[0] == "read-firewall-config" {
 		config, err := readFirewallConfig(os.Stdin)
 		if err != nil {
+			if _, ok := err.(firewallAliasError); ok {
+				return err
+			}
+			if config.flowConfig {
+				return firewallFlowError{"firewall configuration: " + err.Error()}
+			}
 			return err
 		}
 		config.deriveRules()
@@ -1153,7 +1591,7 @@ func run(args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(config)
 	}
-	return fmt.Errorf("usage: cidr-prepare [extract-ipcidr | prepare-classical | filter-cidr | filter-cidr-unique | intersect-cidr LEFT RIGHT | render-grouped DIRECTORY TCP_MARK UDP_MARK | normalize-grouped-sets INPUT_DIR OUTPUT_DIR | finalize-grouped INPUT_DIR OUTPUT_DIR | grouped-refresh-batch PREVIOUS NEXT [WHITELIST] | read-firewall-config [OUTPUT_DIR]]")
+	return fmt.Errorf("usage: cidr-prepare [extract-ipcidr | extract-classical | prepare-classical | prepare-classical-and | filter-cidr | filter-cidr-unique | intersect-cidr LEFT RIGHT | render-grouped DIRECTORY TCP_MARK UDP_MARK | normalize-grouped-sets INPUT_DIR OUTPUT_DIR | finalize-grouped INPUT_DIR OUTPUT_DIR | grouped-refresh-batch PREVIOUS NEXT [WHITELIST] | read-firewall-config [OUTPUT_DIR]]")
 }
 
 func sortedUnique(rows []string) []string {
@@ -1164,6 +1602,12 @@ func sortedUnique(rows []string) []string {
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if _, ok := err.(firewallFlowError); ok {
+			os.Exit(2)
+		}
+		if _, ok := err.(firewallAliasError); ok {
+			os.Exit(3)
+		}
 		os.Exit(1)
 	}
 }

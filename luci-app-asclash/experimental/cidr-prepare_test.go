@@ -167,10 +167,10 @@ proxy-groups:
 
 func TestReadFirewallConfigRejectsUnsupportedInput(t *testing.T) {
 	for _, input := range []string{
-		"dns: {enable: true}",
+		"dns: {enable: true",
 		"dns:\n  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-range: ::1",
 		"dns:\n  enable: 1",
-		"rule-providers:\n  first: {type: file}",
+		"rule-providers:\n  first: {type: file",
 	} {
 		if _, err := readFirewallConfig(strings.NewReader(input)); err == nil {
 			t.Errorf("accepted %q", input)

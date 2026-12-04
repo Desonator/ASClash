@@ -10,7 +10,7 @@ extract_function() {
 }
 
 {
-    for name in profile_now_ms profile_run run_grouped_renderer_stage parsed_provider_cache extract_ipv4_cidr_from_rule_provider_file extract_classical_and_ipcidr_entries is_valid_ip is_valid_ipv4_cidr intersect_ipv4_cidr_files; do
+    for name in profile_now_ms profile_run run_grouped_renderer_stage parsed_provider_cache extract_ipv4_cidr_from_rule_provider_file prepare_grouped_ipcidr_file extract_classical_and_ipcidr_entries is_valid_ip is_valid_ipv4_cidr intersect_ipv4_cidr_files; do
         extract_function "$name"
     done
 } | sed -e 's@/tmp/clash@'"$TEST_DIR"'/runtime@g' \
@@ -49,6 +49,19 @@ printf '%s\n' '192.0.2.1/32' '999.0.0.0/80' '  - 192.0.2.2/32 # comment' '2001:d
 printf '%s\n' '192.0.2.1/32' '999.0.0.0/80' '192.0.2.2/32' 'garbage' > "$TEST_DIR/expected"
 extract_ipv4_cidr_from_rule_provider_file "$TEST_DIR/edges.txt" ipcidr uncached > "$TEST_DIR/result"
 cmp "$TEST_DIR/expected" "$TEST_DIR/result"
+printf '%s\n' 'payload:' ' - ip-cidr,192.0.2.1/32,No-Resolve' \
+    ' - IP-CIDR,192.0.2.2/32,src' ' - IP-CIDR,192.0.2.1/32' ' - IP-CIDR,invalid' > "$TEST_DIR/classical.yaml"
+printf '%s\n' '192.0.2.1/32' '192.0.2.1/32' invalid > "$TEST_DIR/expected"
+parse "$TEST_DIR/classical.yaml" > "$TEST_DIR/result"
+cmp "$TEST_DIR/expected" "$TEST_DIR/result"
+
+mv "$TEST_DIR/cidr-intersect" "$TEST_DIR/cidr-intersect.saved"
+printf '%s\n' '198.51.100.0/24' > "$TEST_DIR/parse-failure.txt"
+before=$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)
+if parse "$TEST_DIR/parse-failure.txt" ipcidr > "$TEST_DIR/result"; then exit 1; fi
+[ ! -s "$TEST_DIR/result" ]
+[ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$before" ]
+mv "$TEST_DIR/cidr-intersect.saved" "$TEST_DIR/cidr-intersect"
 # Behavior and content both invalidate, including same-length replacements.
 parse "$TEST_DIR/a/same.mrs" ipcidr > /dev/null
 printf '%s\n' '- IP-CIDR,30.0.0.0/24' > "$TEST_DIR/a/same.mrs"
@@ -85,9 +98,15 @@ if parse "$TEST_DIR/mutate.mrs" > "$TEST_DIR/result"; then exit 1; fi
 ASCLASH_PROFILE_FILE="$TEST_DIR/profile"
 profile_now_ms() { printf '1\n'; }
 printf '%s\n' '10.9.0.0/24' > "$TEST_DIR/error.txt"
-awk() { printf '%s\n' partial; return 1; }
+mv "$TEST_DIR/cidr-intersect" "$TEST_DIR/cidr-intersect.saved"
+cat > "$TEST_DIR/cidr-intersect" <<'EOF'
+#!/bin/sh
+printf '%s\n' partial
+exit 1
+EOF
+chmod +x "$TEST_DIR/cidr-intersect"
 if parse "$TEST_DIR/error.txt" ipcidr > "$TEST_DIR/result"; then exit 1; fi
-unset -f awk
+mv -f "$TEST_DIR/cidr-intersect.saved" "$TEST_DIR/cidr-intersect"
 [ ! -s "$TEST_DIR/result" ]
 [ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$before" ]
 parse "$TEST_DIR/error.txt" ipcidr > /dev/null

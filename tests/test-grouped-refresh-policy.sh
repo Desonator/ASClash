@@ -15,6 +15,7 @@ sed -n -e '/^capture_grouped_refresh_policy() (/,/^)/p' \
         -e "s@/tmp/clash/.restart-shadow@$work/.restart-shadow@g" > "$work/functions"
 . "$work/functions"
 capture_restart_reuse_sources() { printf '%s\n' "${TEST_REUSE_SOURCES:-whitelist|fixture}"; }
+with_firewall_config_snapshot() { shift; "$@"; }
 CONFIG_FILE="$work/config"
 SETTINGS_FILE="$work/settings"
 SUBSCRIPTION_CACHE_FILE="$work/subscription"

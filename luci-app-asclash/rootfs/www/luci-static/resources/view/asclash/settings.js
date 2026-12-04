@@ -608,8 +608,8 @@ function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
         'class': 'cbi-section',
         'style': 'margin:12px 0;padding:12px;border:1px solid ' + PANEL_BORDER + ';border-radius:5px;background:' + PANEL_CARD_BG + ';color:' + PANEL_TEXT + ';'
     });
-    container.appendChild(E('h3', { 'style': SETTINGS_HEADING_STYLE + 'margin:0 0 6px;' }, _('Direct routing for reserved DHCP devices')));
-    container.appendChild(settingsFaq(
+    container.appendChild(settingsFaq('direct-devices-faq',
+        E('div', { style: SETTINGS_LABEL_STYLE }, _('Direct routing for reserved DHCP devices')),
         _('Selected devices on the detected LAN bypass Mihomo and use a separate DNS listener. If the listener is unavailable, the regular network policy applies.')));
 
     if (!dhcpAvailable) {
@@ -1205,8 +1205,9 @@ function createKernelDownloadSection(releaseRepo = OFFICIAL_MIHOMO_REPO, onRepoS
 // =============================================================================
 
 let PANEL_TEXT = '#1f2937';
-const SETTINGS_HEADING_STYLE = 'font-size:1.1rem;line-height:1.3;';
+const SETTINGS_HEADING_STYLE = 'font-size:1.1rem;line-height:1.35;font-weight:600;';
 const SETTINGS_DESCRIPTION_STYLE = 'font-size:13px;line-height:1.4;';
+const SETTINGS_LABEL_STYLE = SETTINGS_DESCRIPTION_STYLE + 'font-weight:400;';
 let PANEL_MUTED_TEXT = '#4b5563';
 let PANEL_INPUT_STYLE = 'background: #fff; color: #1f2937; border-color: #93c5fd;';
 let PANEL_CARD_BG = '#f9f9f9';
@@ -1302,9 +1303,9 @@ function createModeSelector(currentMode) {
 }
 
 function createProxyModeSection(currentProxyMode) {
-    const container = E('div', { 'class': 'cbi-section' });
+    const container = E('section', { class: 'cbi-section', style: settingsCardStyle() });
 
-    container.appendChild(E('h3', { style: SETTINGS_HEADING_STYLE }, _('Proxy Mode')));
+
     container.appendChild(E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE },
         _("Choose how TCP and UDP are sent to Mihomo. The selected mode applies to traffic that matches the ASClash interception rules.")));
 
@@ -1315,6 +1316,17 @@ function createProxyModeSection(currentProxyMode) {
         { id: 'redirect_tun', label: 'REDIR (TCP) + TUN (UDP)', description: _("The REDIR listener runs on the router and receives TCP redirected by ASClash from LAN devices and the router itself. UDP uses clash-tun."), color: '#28a745' },
         { id: 'tun', label: 'TUN (TCP + UDP)', description: _("TCP and UDP use clash-tun. Choose this to route both protocols through the TUN stack without TPROXY."), color: '#28a745' }
     ];
+    container.prepend(settingsFaq('proxy-mode-faq',
+        E('h3', { style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Proxy Mode')),
+        E('div', {}, [
+            E('p', { style: 'margin:0 0 10px;' }, _('TPROXY keeps the original destination for Mihomo. REDIR redirects TCP to a listener on the router. TUN sends the selected traffic through clash-tun and uses the configured TUN stack.')),
+            E('dl', { style: 'margin:0;display:grid;gap:8px;' },
+                modes.map(mode => E('div', {
+                    style: 'padding-top:8px;border-top:1px solid ' + PANEL_BORDER + ';'
+                }, [E('dt', { style: 'display:inline;color:var(--asclash-faq-accent);font-weight:600;' }, mode.label),
+                    ' — ',
+                    E('dd', { style: 'display:inline;margin:0;' }, mode.description)])))
+        ])));
     const fieldContainer = E('div', { style: 'margin:10px 0;' });
     const select = E('select', {
         class: 'cbi-input-select',
@@ -1330,12 +1342,11 @@ function createProxyModeSection(currentProxyMode) {
     function updateHint() {
         const mode = modes.find(item => item.id === select.value) || modes[0];
         hint.style.borderLeftColor = mode.color;
-        hint.replaceChildren(E('strong', {}, mode.label), E('div', {}, mode.description));
+        hint.textContent = mode.description;
     }
 
     fieldContainer.appendChild(select);
-    fieldContainer.appendChild(settingsFaq(E('ul', { style: 'margin:0;padding-inline-start:20px;' },
-        modes.map(mode => E('li', {}, [E('strong', {}, mode.label), E('div', {}, mode.description)])))));
+
     fieldContainer.appendChild(hint);
     container.appendChild(fieldContainer);
 
@@ -1646,23 +1657,45 @@ function createInterfaceSelector(interfaces, selectedInterfaces, currentMode) {
     return container;
 }
 
-function settingsFaq(content) {
-    const panelStyle = 'border:1px solid ' + PANEL_BORDER + ';border-radius:4px;background:' + PANEL_ITEM_BG + ';';
-    return E('details', { style: 'margin:6px 0;' }, [
-        E('summary', {
-            style: SETTINGS_DESCRIPTION_STYLE + panelStyle + 'display:list-item;width:fit-content;padding:4px 8px;cursor:pointer;font-weight:600;'
-        }, _('FAQ')),
-        E('div', { style: SETTINGS_DESCRIPTION_STYLE + panelStyle + 'margin-top:8px;padding:10px 12px;overflow-wrap:anywhere;' }, content)
+function settingsFaq(id, heading, content) {
+    const light = view_asclash_utils.isLightTheme();
+    const accent = light ? '#5b368f' : '#d8baff';
+    const accentLine = light ? '#8b63bb' : '#a57cd4';
+    const tint = light ? 'rgba(91,54,143,.07)' : 'rgba(203,166,255,.08)';
+    const marker = E('span', { 'aria-hidden': 'true' }, '▸');
+    const panel = E('div', {
+        id,
+        style: SETTINGS_DESCRIPTION_STYLE + 'margin:8px 0;padding:10px 12px;border:1px solid ' + PANEL_BORDER +
+            ';border-inline-start:3px solid ' + accentLine + ';border-radius:4px;background:' + tint +
+            ';color:' + PANEL_TEXT + ';overflow-wrap:anywhere;--asclash-faq-accent:' + accent + ';'
+    }, content);
+    panel.hidden = true;
+    const button = E('button', {
+        type: 'button',
+        'aria-expanded': 'false',
+        'aria-controls': id,
+        style: SETTINGS_DESCRIPTION_STYLE + 'display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid ' +
+            accentLine + ';border-radius:4px;background:' + tint + ';color:' + accent + ';font-weight:600;white-space:nowrap;cursor:pointer;',
+        click: () => {
+            panel.hidden = !panel.hidden;
+            button.setAttribute('aria-expanded', String(!panel.hidden));
+            marker.textContent = panel.hidden ? '▸' : '▾';
+        }
+    }, [marker, E('span', {}, _('FAQ'))]);
+    return E('div', { style: 'min-width:0;margin-bottom:4px;' }, [
+        E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [heading, button]),
+        panel
     ]);
 }
 
-function settingsDisclosure(title, children) {
-    return E('details', {
-        style: 'box-sizing:border-box;min-width:0;margin:10px 0;padding:8px 10px;border:1px solid ' + PANEL_BORDER + ';border-radius:5px;background:' + PANEL_CARD_BG + ';'
-    }, [
-        E('summary', { style: 'cursor:pointer;' }, [
-            E('h3', { style: SETTINGS_HEADING_STYLE + 'display:inline;margin:0;' }, title)
-        ]),
+function settingsCardStyle() {
+    return 'box-sizing:border-box;min-width:0;margin:10px 0;padding:10px 12px;border:1px solid ' +
+        PANEL_BORDER + ';border-radius:6px;background:' + PANEL_CARD_BG + ';';
+}
+
+function settingsDisclosure(title, children, titleStyle = SETTINGS_HEADING_STYLE) {
+    return E('details', { style: settingsCardStyle() }, [
+        E('summary', { style: titleStyle + 'cursor:pointer;' }, title),
         ...children
     ]);
 }
@@ -1672,21 +1705,22 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const settingsContainer = E('div', { style: 'display:grid;gap:8px;margin:10px 0;' });
 
     const cardStyle = 'display:flex;flex-direction:column;gap:4px;box-sizing:border-box;min-width:0;overflow-wrap:anywhere;padding:8px 10px;border:1px solid ' + PANEL_BORDER + ';border-radius:4px;background:' + PANEL_ITEM_BG + ';';
-    const cardHeaderStyle = 'display: flex; align-items: center; gap: 8px;';
+    const cardHeaderStyle = 'display:flex;align-items:center;gap:8px;min-width:0;margin:0;';
     const cardDescStyle = SETTINGS_DESCRIPTION_STYLE + 'color:' + PANEL_MUTED_TEXT + ';';
 
     const wanDnsCheckbox = E('input', { type: 'checkbox', id: 'wan_dns_enabled' });
     wanDnsCheckbox.checked = !!wanDnsEnabled;
-    const wanDnsFaq = settingsFaq(_('Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml.'));
+
     const wanDnsHelp = E('div', { style: cardDescStyle },
         E('code', '- udp://127.0.0.1:' + (wanDnsPort || '1053')));
     wanDnsHelp.hidden = !wanDnsCheckbox.checked;
     wanDnsCheckbox.addEventListener('change', () => { wanDnsHelp.hidden = !wanDnsCheckbox.checked; });
     const wanDnsRow = E('div', { style: cardStyle }, [
-        E('label', { for: 'wan_dns_enabled', style: cardHeaderStyle }, [
-            wanDnsCheckbox, E('span', _('DNS via WAN'))
-        ]),
-        wanDnsFaq,
+        settingsFaq('wan-dns-faq',
+            E('label', { for: 'wan_dns_enabled', style: cardHeaderStyle }, [
+                wanDnsCheckbox, E('span', _('DNS via WAN'))
+            ]),
+            _('Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml.')),
         wanDnsHelp
     ]);
 
@@ -1712,11 +1746,11 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         'id': 'force_dns_redirect'
     });
     const forceDnsRow = E('div', { style: cardStyle }, [
-        E('label', { for: 'force_dns_redirect', style: cardHeaderStyle }, [
-            forceDnsCheckbox,
-            E('span', '🔒 ' + _('Force client DNS through the router (TCP/UDP 53)'))
-        ]),
-        settingsFaq(
+        settingsFaq('force-dns-faq',
+            E('label', { for: 'force_dns_redirect', style: cardHeaderStyle }, [
+                forceDnsCheckbox,
+                E('span', '🔒 ' + _('Force client DNS through the router (TCP/UDP 53)'))
+            ]),
             _('Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked.'))
     ]);
     dns.appendChild(forceDnsRow);
@@ -2379,14 +2413,19 @@ return view.extend({
             updateCurrentStatus(settings.mode, settings.autoDetectLan, settings.autoDetectWan, selectedInterfaces, detectedLanBridge, detectedWanInterface);
         }, 100);
 
+        proxyModeSection.appendChild(tunStackSection);
         const view = E([
             proxyModeSection,
-            tunStackSection,
-            E('section', { class: 'cbi-section' }, [
-                E('h3', { style: SETTINGS_HEADING_STYLE }, _('Interfaces')),
+            E('section', { class: 'cbi-section', style: settingsCardStyle() }, [
+                settingsFaq('interfaces-faq',
+                    E('h3', { style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Interfaces')),
+                    E('ul', { style: 'margin:0;padding-inline-start:20px;display:grid;gap:6px;' }, [
+                        E('li', {}, _('In Exclude mode, ASClash processes eligible interfaces except the selected ones. Enable automatic WAN detection if the uplink name can change.')),
+                        E('li', {}, _('In Explicit mode, ASClash processes only the selected interfaces. Automatic LAN detection adds the detected bridge. Select guest networks separately if they also need proxy processing.'))
+                    ])),
                 E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE }, _('Choose how to handle network interfaces for proxy processing.')),
                 statusSection,
-                settingsDisclosure(_('Interface Processing Mode'), [modeSelector, autoDetectOptions, interfaceSelector])
+                settingsDisclosure(_('Interface Processing Mode'), [modeSelector, autoDetectOptions, interfaceSelector], SETTINGS_LABEL_STYLE)
             ]),
             settingsDisclosure(_('DNS and device bypass'), [additionalSettings.dns, deviceDirectSection.element]),
             additionalSettings.advanced,

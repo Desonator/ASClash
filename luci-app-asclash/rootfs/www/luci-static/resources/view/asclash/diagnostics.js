@@ -8,6 +8,7 @@ const FILES = {
 	whitelist: '/opt/clash/lst/fakeip-whitelist-summary.txt',
 	grouped: '/opt/clash/lst/fakeip-port-summary.txt',
 	parserDiagnostics: '/tmp/clash/fakeip_port_parser_diagnostics.txt',
+	configParser: '/tmp/clash/asclash-config-parser.txt',
 	listProgress: '/tmp/clash/asclash-list-progress',
 	deviceBypassState: '/tmp/clash/device-bypass.suspended',
 	groupedSourceDigest: '/tmp/clash/fakeip_port_groups.digest',
@@ -48,7 +49,7 @@ function parseGroupedSummary(text) {
 			if (!providers.has(provider)) providers.set(provider, { cidrs: 0, conditions: new Set() });
 			const item = providers.get(provider);
 			item.cidrs = Math.max(item.cidrs, row.cidrs);
-			item.conditions.add(`${row.network} · ${row.ports}`);
+			item.conditions.add(`${row.network} · ${row.ports || _('All ports')}`);
 		}
 	}
 	return { rows, sets, providers, total: [...sets.values()].reduce((a, b) => a + b, 0) };
@@ -95,9 +96,16 @@ function parseForcedDnsCounters(redirectChainText) {
 
 function formatForcedDnsCounters(counters) {
 	return [
-		_('Redirected DNS packets: UDP %d · TCP %d').format(counters.udp.flows, counters.tcp.flows),
-		_('Bypassed DNS packets: excluded interfaces %d · DIRECT sources %d · existing DNAT %d').format(counters.excludedInterfaces.flows, counters.directSources.flows, counters.existingDnat.flows)
-	].join(' · ');
+		E('div', {}, _('Redirected DNS packets: UDP %d · TCP %d').format(counters.udp.flows, counters.tcp.flows)),
+		E('div', {}, [
+			E('div', {}, _('Bypassed DNS packets')),
+			E('ul', {}, [
+				E('li', {}, _('Excluded interfaces: %d').format(counters.excludedInterfaces.flows)),
+				E('li', {}, _('DIRECT sources: %d').format(counters.directSources.flows)),
+				E('li', {}, _('Existing DNAT: %d').format(counters.existingDnat.flows))
+			])
+		])
+	];
 }
 
 function parseApiResponse(result) {
@@ -338,6 +346,7 @@ function formatGroupedSkipReason(reason) {
 		'no-supported-ip-cidr-operand': _('No supported IP-CIDR or RULE-SET operand was found inside the AND expression.'),
 		'unsupported-or-multiple-network': _('NETWORK is unsupported or specified more than once; use one TCP or UDP condition.'),
 		'missing-or-multiple-dst-port': _('DST-PORT is missing or repeated; provide exactly one destination-port condition.'),
+		'missing-network-and-dst-port': _('Specify NETWORK (TCP or UDP), DST-PORT, or both.'),
 		'empty-dst-port': _('DST-PORT has no usable port values; specify ports or ranges.')
 	};
 	if (labels[reason]) return labels[reason];
@@ -440,9 +449,10 @@ function statusPill(ok, yes, no) {
 	return E('span', { 'style': `display:inline-block;padding:3px 8px;border-radius:12px;background:${color};color:#fff;font-size:12px;font-weight:600;` }, ok ? yes : no);
 }
 
-function card(title, content, extraStyle) {
+function card(title, content, extraStyle, help) {
+	const heading = E('h3', { class: 'asclash-diagnostics-heading' }, title);
 	return E('section', { 'class': 'cbi-section', 'style': `margin:10px 0;padding:12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;text-align:left;min-height:0;box-sizing:border-box;${extraStyle || ''}` }, [
-		E('h3', { 'style': 'margin:0 0 6px;text-align:left;font-size:16px;line-height:20px;font-weight:600;' }, title), content
+		help ? detailsPane(help.title, help.content, heading) : heading, content
 	]);
 }
 
@@ -499,9 +509,12 @@ function bypassCounters(addresses, acceptRules, dnsRules) {
 	return [...rows.values()];
 }
 
-function detailsPane(title, content) {
+function detailsPane(title, content, heading) {
 	const body = E('div');
-	const details = E('details', {}, [E('summary', {}, title), body]);
+	const details = E('details', heading ? { class: 'asclash-diagnostics-help' } : {}, [
+		E('summary', {}, heading ? [heading, E('span', { class: 'asclash-diagnostics-help-label' }, title)] : title),
+		body
+	]);
 	details.diagnosticsContent = content;
 	let sequence = 0;
 	details.addEventListener('toggle', async () => {
@@ -536,6 +549,36 @@ function patchDiagnosticsSection(container, next) {
 	container.diagnosticsMarkup = markup;
 	if (label !== null)
 		[...next.querySelectorAll('summary, button')].find(item => item.textContent === label)?.focus({ preventScroll: true });
+}
+
+function configParserStatus(text) {
+	const [state, reason, timestamp] = String(text || '').trim().split('|');
+	const statuses = {
+		go: ['ok', _('Go snapshot ready')],
+		shell: ['warning', _('Shell fallback')],
+		blocked: ['error', _('Application blocked')]
+	};
+	const reasons = {
+		'helper-unavailable': _('Go helper unavailable'),
+		'stage-unavailable': _('Could not create the snapshot directory'),
+		'config-copy-failed': _('Could not copy config.yaml for analysis'),
+		'config-changed': _('config.yaml changed during analysis'),
+		'invalid-flow': _('Invalid or unsupported inline YAML'),
+		'invalid-alias': _('Invalid or unsupported YAML alias'),
+		'unsupported-dns': _('Unsupported DNS section format'),
+		'unsupported-rules': _('Unsupported rules section format'),
+		'unsupported-provider': _('Unsupported rule-provider format'),
+		'invalid-dns-value': _('Invalid DNS configuration value'),
+		'helper-failed': _('Go helper could not prepare the snapshot')
+	};
+	const [tone, label] = Object.hasOwn(statuses, state) ? statuses[state] : ['unknown', _('Not checked')];
+	return E('div', { class: 'asclash-diagnostics-tile' }, [
+		E('div', { class: 'asclash-diagnostics-row' }, [
+			_('Firewall configuration parser'), statePill(tone, label),
+			...(Number(timestamp) > 0 ? [E('small', {}, compactDate(Number(timestamp)))] : [])
+		]),
+		...(Object.hasOwn(reasons, reason) ? [E('div', {}, reasons[reason])] : [])
+	]);
 }
 
 function formatBypassPackets(value, previous) {
@@ -610,7 +653,8 @@ return view.extend({
 			? (forceDnsRulesActive ? 'ok' : 'warning') : 'unknown';
 		const forceDnsStatusPill = statePill(forceDnsTone, forceDnsState);
 		forceDnsStatusPill.id = 'asclash-force-dns-status';
-		const forceDnsCounterText = E('span', { 'id': 'asclash-force-dns-counters' }, forceDnsEnabled ? formatForcedDnsCounters(forceDnsCounters) : '');
+		const forceDnsCounterText = E('div', { id: 'asclash-force-dns-counters', class: 'asclash-diagnostics-dns-counters' },
+			forceDnsEnabled ? formatForcedDnsCounters(forceDnsCounters) : []);
 		const hasClashTable = nft.ok && /table\s+inet\s+clash\b/i.test(nft.output);
 		const nftOk = hasClashTable && /chain\s+mangle\b/i.test(nft.output) && /chain\s+proxy\b/i.test(nft.output) && /chain\s+CLASH_MARK\b/i.test(nft.output);
 		const tproxyRule = /^1000:[ \t]+from all fwmark (?:0x0*1|1)(?:\/(?:0xffffffff|4294967295))?[ \t]+lookup 100[ \t]*$/im.test(rules.output);
@@ -698,6 +742,7 @@ return view.extend({
 					E('span', { 'class': 'cbi-section-descr', 'style': 'margin:0;font-size:12px;line-height:18px;' }, compactDate(listDiagnostics.cycle.time || progressTime))
 				])
 			]),
+			configParserStatus(files[FILES.configParser]),
 			E('div', { 'class': 'asclash-diagnostics-list-grid' }, [
 				listSection(_('IP-CIDR list without conditions'), serviceRunning === true ? fakeSectionState : 'unknown',
 					serviceRunning === true ? fakeStatus : _('Not checked'),
@@ -735,6 +780,9 @@ return view.extend({
 			serviceRunning === true ? E('div', { class: 'asclash-diagnostics-grid' }, modeChecks.map(([label, ok]) =>
 				E('div', { class: 'asclash-diagnostics-tile asclash-diagnostics-row' }, [E('span', { class: 'asclash-diagnostics-label' }, label), statusPill(ok, _('Present'), _('Missing'))]))) : null,
 			serviceRunning === true && !routingOk ? E('p', { 'class': 'alert-message warning', 'style': 'margin:10px 0 0;' }, [_('Missing or inconsistent components: %s. Compare the configured mode with the active nftables chains, ip rules, routes and TUN interface; after changing network-mode settings, restart the Clash service.').format(missingModeChecks.join(', '))]) : null,
+			detailsPane(_('How to read the network checks'), () => [
+				E('p', {}, _('This check looks for the firewall rules, policy routes or TUN interface required by the selected mode. A consistent result confirms that these components are present. It does not verify that a website is reachable. If a component is missing after startup, open the raw network details to identify it.'))
+			]),
 			detailsPane(_('Raw network details'), () => [
 				E('h4', {}, _('nftables chains')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, nft.output || nft.error || _('No output')),
 				E('h4', {}, _('ip rule')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, rules.output || rules.error || _('No output')),
@@ -762,6 +810,22 @@ return view.extend({
 				}
 			}
 		}, _('Test WAN DNS')) : null;
+		const bypassSuspended = (files[FILES.deviceBypassState] || '').trim() === 'suspended';
+		const bypassConfigured = data.bypass.length > 0;
+		const bypassReady = row => !bypassSuspended && data.listener === true &&
+			row.direct !== null && row.udp !== null && row.tcp !== null;
+		const bypassHealthy = serviceRunning === true && bypassConfigured && data.bypass.every(bypassReady);
+		const bypassStatus = !bypassConfigured ? statePill('unknown', _('No devices selected for bypass.'))
+			: serviceRunning === false ? statePill('unknown', _('Service stopped'))
+			: serviceRunning !== true || data.listener === null ? statePill('unknown', _('Not checked'))
+			: statusPill(bypassHealthy, _('Active'), _('Not confirmed active'));
+		const dnsHelp = {
+			title: _('How to read DNS diagnostics'),
+			content: () => [
+				E('p', {}, _('Forced DNS counts traffic affected by the TCP/UDP port 53 firewall rules. Bypass counters show why traffic skipped those rules. These counters do not measure DNS response time or DoH and DoT.')),
+				E('p', {}, _('The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use Test WAN DNS to check whether the listener can resolve a name.'))
+			]
+		};
 		const dnsCard = card(_('DNS and device bypass'), E('div', {}, [
 			...(data.competingDnsUpstream ? [E('p', { class: 'alert-message warning' },
 				_('dnsmasq has another global DNS server. Some queries may bypass the core DNS and its Fake-IP policy.'))] : []),
@@ -778,27 +842,31 @@ return view.extend({
 								statusPill(!!data.wanDns, _('Active'), _('Missing'))
 					]),
 					...(wanDnsProbe ? [
-						E('div', { class: 'asclash-diagnostics-row' }, [E('code', {}, data.wanDns[1]),
-							...(data.wanDns[2] ? [_('Upstream DNS: %s').format(data.wanDns[2].split(',').join(', '))] : [])]),
+						E('div', { class: 'asclash-diagnostics-row' }, E('code', {}, data.wanDns[1])),
+						...(data.wanDns[2] ? [
+							E('div', { class: 'asclash-diagnostics-row' }, _('Upstream DNS: %s').format(data.wanDns[2].split(',').join(', ')))
+						] : []),
 						E('div', { class: 'asclash-diagnostics-row' }, [wanDnsProbe, wanDnsResult])
 					] : [])
 				])
 			]),
+			E('div', { class: 'asclash-diagnostics-row' }, [_('DIRECT device bypass'), bypassStatus]),
 			data.bypass.length ? E('p', {}, [
 				_('Separate DNS listener'), ' ', data.listener == null
 					? statePill('unknown') : statusPill(data.listener, _('Active'), _('Missing'))
 			]) : null,
-			data.bypass.length && (files[FILES.deviceBypassState] || '').trim() === 'suspended'
+			data.bypass.length && bypassSuspended
 				? E('p', { class: 'alert-message warning' }, _('Suspended: separate DNS unavailable')) : null,
 			data.bypass.length ? E('div', { class: 'asclash-diagnostics-bypass' }, data.bypass.map(row => E('div', {}, [
 				E('strong', {}, row.address), ' ',
-				row.direct === null ? statePill('unknown', _('Not confirmed active')) : statePill('ok', _('Active')),
+				serviceRunning === true && bypassReady(row)
+					? statePill('ok', _('Active')) : statePill('unknown', _('Not confirmed active')),
 				E('div', {}, _('Packets: DIRECT %s · DNS UDP %s · DNS TCP %s').format(
 					formatBypassPackets(row.direct, row.previous?.direct),
 					formatBypassPackets(row.udp, row.previous?.udp),
 					formatBypassPackets(row.tcp, row.previous?.tcp)))
-			]))) : E('p', { class: 'cbi-section-descr' }, _('No devices selected for bypass.'))
-		].filter(Boolean)));
+			]))) : null
+		].filter(Boolean)), undefined, dnsHelp);
 		const issue = serviceRunning === false ? _('Service stopped')
 			: serviceRunning == null ? _('Not checked')
 			: serviceRunning === true && !routingOk ? modeLabel + ': ' + missingModeChecks.join(', ')
@@ -875,7 +943,26 @@ return view.extend({
 				.asclash-diagnostics-grid, .asclash-diagnostics-list-grid { margin:6px 0; }
 				.asclash-diagnostics-row { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
 				.asclash-diagnostics-tile > .asclash-diagnostics-row + .asclash-diagnostics-row { margin-top:6px; }
+				.asclash-diagnostics-dns-counters { display:grid; gap:6px; margin-top:6px; }
+				.asclash-diagnostics-dns-counters ul { margin:2px 0 0; padding-inline-start:1.25em; }
 				.asclash-diagnostics summary { cursor:pointer; padding:4px 0; }
+				.asclash-diagnostics-heading { margin:0 0 6px; text-align:left; font-size:16px; line-height:20px; font-weight:600; }
+				.asclash-diagnostics .asclash-diagnostics-help > summary {
+					display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px;
+					list-style:none; padding:0; margin:0 0 6px;
+				}
+				.asclash-diagnostics-help > summary::-webkit-details-marker { display:none; }
+				.asclash-diagnostics-help > summary::before { display:none; }
+				.asclash-diagnostics-help .asclash-diagnostics-heading { margin:0; }
+				.asclash-diagnostics-help-label {
+					margin-inline-start:auto; max-width:100%; padding:4px 8px; border:1px solid rgba(127,127,127,.35);
+					border-radius:4px; background:rgba(127,127,127,.08);
+				}
+				.asclash-diagnostics-help-label::before { content:'▸'; margin-inline-end:5px; }
+				.asclash-diagnostics-help[open] .asclash-diagnostics-help-label::before { content:'▾'; }
+				.asclash-diagnostics-help > div { margin:8px 0; padding:8px 10px; border:1px solid rgba(127,127,127,.35); border-radius:4px; }
+				.asclash-diagnostics-help p { margin:0; }
+				.asclash-diagnostics-help p + p { margin-top:6px; }
 				.asclash-diagnostics pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow:auto; }
 				.asclash-diagnostics [data-state=error] { color:#b42336; }
 				.asclash-diagnostics [data-state=ok] { color:#198754; }

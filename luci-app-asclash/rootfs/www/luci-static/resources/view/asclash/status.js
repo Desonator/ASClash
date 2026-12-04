@@ -680,6 +680,7 @@ return view.extend({
                 E('details', { 'class': 'asclash-faq' }, [
                     E('summary', {}, _('FAQ')),
                     E('div', { 'class': 'asclash-faq-content' }, [
+                        E('p', {}, _('The table reports CIDR entries by provider. Its counts describe the list contents; packet counters and network checks are available in Diagnostics.')),
                         E('p', { 'class': 'cbi-section-descr', 'style': 'margin-bottom: 10px;' },
                             isRussian ? 'Этот список используется файрволом (nftables/iptables) для маркировки трафика к указанным подсетям при fake-ip-filter-mode "whitelist" или "rule". Сохранение применяется без перезапуска Mihomo.' : _('This list is used by the firewall (nftables/iptables) to mark traffic to the listed subnets when fake-ip-filter-mode is set to "whitelist" or "rule". Saving applies changes immediately without restarting Mihomo.')
                         ),
@@ -721,11 +722,12 @@ return view.extend({
                     const row = data.providers.get(provider);
                     row.count = Math.max(row.count, providerCount);
                     const network = String(networkValue || '*').trim().toLowerCase();
+                    const networkLabel = network === '*' ? 'TCP + UDP' : network.toUpperCase();
                     let ports = String(portsValue || '').trim();
                     const networkPrefix = new RegExp('^' + network.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ':\\s*', 'i');
                     ports = ports.replace(networkPrefix, '');
                     const conditionKey = `${network}|${ports}`;
-                    row.conditions.set(conditionKey, { network, ports });
+                    row.conditions.set(conditionKey, { network: networkLabel, ports });
                 });
                 return data;
             }, { providers: new Map(), setTotals: new Map() });
@@ -747,7 +749,7 @@ return view.extend({
                         cells.push(E('td', { 'rowspan': String(networkCounts.get(condition.network)), 'data-label': isRussian ? 'Сеть' : _('Network'), 'style': 'text-align:left;vertical-align:middle;font-weight:600;text-transform:uppercase;' }, condition.network));
                         seenNetworks.add(condition.network);
                     }
-                    cells.push(E('td', { 'data-label': isRussian ? 'Порты назначения' : _('Destination ports'), 'style': 'text-align:left;word-break:break-word;' }, condition.ports));
+                    cells.push(E('td', { 'data-label': isRussian ? 'Порты назначения' : _('Destination ports'), 'style': 'text-align:left;word-break:break-word;' }, condition.ports || _('All ports')));
                     if (index === 0)
                         cells.push(E('td', { 'rowspan': String(conditions.length), 'data-label': isRussian ? 'CIDR записей' : _('CIDR entries'), 'style': 'text-align:right;vertical-align:middle;' }, String(count)));
                     groupedRows.push(E('tr', {}, cells));
@@ -760,7 +762,7 @@ return view.extend({
                 ]),
                 ...conditions.map(condition => E('div', { 'class': 'asclash-grouped-condition' }, [
                     E('span', { 'class': 'asclash-grouped-condition-network' }, condition.network),
-                    E('span', { 'class': 'asclash-grouped-condition-ports' }, condition.ports)
+                    E('span', { 'class': 'asclash-grouped-condition-ports' }, condition.ports || _('All ports'))
                 ]))
             ])) : [E('div', {}, _('No grouped rules found.'))];
             const groupedTotal = Array.from(groupedSummaryData.setTotals.values()).reduce((sum, value) => sum + value, 0);
@@ -772,6 +774,7 @@ return view.extend({
                 E('details', { 'class': 'asclash-faq' }, [
                     E('summary', {}, _('FAQ')),
                     E('div', { 'class': 'asclash-faq-content' }, [
+                        E('p', {}, _('Grouped rules match a destination CIDR and at least one additional condition. With NETWORK only, all destination ports of the selected protocol match. With DST-PORT only, the specified ports match both TCP and UDP. When both are specified, both must match.')),
                         E('p', { 'class': 'cbi-section-descr' }, isRussian ? 'Этот список используется файрволом (nftables) для маркировки трафика к подсетям с условиями при fake-ip-filter-mode "whitelist" или "rule". Сохранение применяется без перезапуска Mihomo.' : _('This list is used by nftables to mark traffic to subnets matching the conditions when fake-ip-filter-mode is set to "whitelist" or "rule". Saving applies changes immediately without restarting Mihomo.')),
                         E('p', { 'class': 'cbi-section-descr' }, isRussian ? 'Блок формируется автоматически из IP-CIDR, указанных в AND-правилах напрямую или через provider-ы, на которые ссылаются правила не DIRECT. Записи загружаются в отдельные IPv4-наборы nftables; диапазоны портов и транспорт сохраняются, без разворачивания в пары IP/порт. Блок обновляется при старте службы и каждом clash-rules update (раз в 30 минут) только при изменениях в конфигурации, rules или данных provider-ов.' : _('This block is generated from IP-CIDR entries in AND rules, specified directly or through providers referenced by non-DIRECT rules. Entries are loaded into separate nftables IPv4 sets; port ranges and transport are preserved instead of expanding into IP/port pairs. It is refreshed on service start and every clash-rules update (every 30 minutes) only when the configuration, rules or provider data changes.'))
                     ])
