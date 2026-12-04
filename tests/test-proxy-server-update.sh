@@ -38,9 +38,9 @@ resolve_domain() {
 }
 nft() {
     if [ "${FAIL_COMMIT:-false}" = true ] && [ "$1" = -f ]; then
-        { cat "$2"; printf '%s\n' 'delete chain inet clash invalid_chain'; } | "$real_nft" -f -
+        { cat "$2"; printf '%s\n' 'delete chain inet clash invalid_chain'; } | command "$real_nft" -f -
     else
-        "$real_nft" "$@"
+        command "$real_nft" "$@"
     fi
 }
 hash() { [ "$1" = nft ]; }

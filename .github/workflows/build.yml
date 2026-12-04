@@ -107,6 +107,7 @@ jobs:
           for test in tests/test-*.sh; do
             # The live converter check needs a Mihomo binary and matching MRS/cache fixtures.
             [[ "$test" != tests/test-grouped-mrs-conversion.sh ]] || continue
+            printf 'Running %s\n' "$test"
             sh "$test"
           done
           (cd luci-app-asclash/experimental && GO111MODULE=off go test ./...)
