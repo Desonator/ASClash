@@ -41,11 +41,15 @@ rules:
   - OR,((RULE-SET,alpha),(RULE-SET,or-only)),PROXY
   - OR,((RULE-SET,ignored),(RULE-SET,ignored-too)),DIRECT
   - OR,((RULE-SET,ignored-source),(SRC-IP-CIDR,192.0.2.1/32)),PROXY
+  - OR,((RULE-SET,ignored-port),(SRC-PORT,12345)),PROXY
+  - OR,((NOT,((RULE-SET,negated))),(RULE-SET,nested-only)),PROXY
+  - RULE-SET,source-provider,PROXY,src
   - SRC-IP-CIDR,192.0.2.1/32,PROXY
   - RULE-SET,ignored,PASS
   - IP-CIDR,203.0.113.0/24,PROXY
   - IP-CIDR,192.0.2.0/24,PROXY,no-resolve
   - IP-CIDR,192.0.2.0/24,PROXY
+  - IP-CIDR,192.0.2.33/32,PROXY,src
   - IP-CIDR,198.51.100.0/24,DIRECT
   - IP-CIDR,198.51.100.0/24,PASS
   - IP-CIDR,::/0,PROXY
@@ -62,6 +66,11 @@ rules:
   - AND,((DOMAIN,example.test),(DST-PORT,53)),PROXY
   - AND,((SRC-IP-CIDR,192.0.2.1/32),(DST-PORT,53)),PROXY
   - AND,((IP-CIDR,203.0.113.0/24),(SRC-IP-CIDR,192.0.2.1/32),(NETWORK,tcp),(DST-PORT,443)),PROXY
+  - AND,((IP-CIDR,198.51.100.1/32),(SRC-PORT,12345),(NETWORK,tcp),(DST-PORT,443)),PROXY
+  - AND,((IP-CIDR,198.51.100.2/32),(DOMAIN,example.test),(NETWORK,tcp),(DST-PORT,443)),PROXY
+  - AND,((NOT,((IP-CIDR,198.51.100.3/32))),(NETWORK,tcp),(DST-PORT,443)),PROXY
+  - AND,((IP-CIDR,198.51.100.4/32,src),(NETWORK,tcp),(DST-PORT,443)),PROXY
+  - AND,((IP-CIDR,198.51.100.5/32),(NETWORK,tcp),(DST-PORT,443)),PASS
   - AND,((RULE-SET,missing),(DST-PORT,53)),PROXY # unresolved provider stays in the grouped result
 EOF
 sed "s/fake-ip-filter-mode: 'rule'/fake-ip-filter-mode: 'whitelist'/" "$work/config.yaml" > "$work/whitelist.yaml"
@@ -97,6 +106,16 @@ assert sorted(config["grouped_diagnostics"]) == sorted(
 PY
 done
 CONFIG_FILE="$work/config.yaml"
+extract_proxy_ip_cidr_rules > "$work/actual"
+grep -Fxq '203.0.113.0/24' "$work/actual"
+if grep -Fxq '192.0.2.33/32' "$work/actual"; then exit 1; fi
+extract_proxy_rule_set_names > "$work/actual"
+if grep -Eq '^(ignored-port|negated|nested-only|source-provider)$' "$work/actual"; then exit 1; fi
+extract_grouped_port_rules "$work/skip-reasons" > "$work/actual"
+if grep -Fq '198.51.100.' "$work/actual"; then exit 1; fi
+grep -Fq 'skipped|unsupported-source-port|1|' "$work/skip-reasons"
+grep -Fq 'skipped|unsupported-and-condition|4|' "$work/skip-reasons"
+grep -Fq 'skipped|excluded-action-PASS|1|' "$work/skip-reasons"
 printf '%s\n' alpha beta comma-only or-only > "$work/expected"
 FAKE_IP_FILTER_MODE=rule get_fakeip_whitelist_provider_names > "$work/actual"
 cmp "$work/expected" "$work/actual"

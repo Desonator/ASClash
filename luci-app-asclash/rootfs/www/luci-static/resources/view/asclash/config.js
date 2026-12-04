@@ -258,6 +258,7 @@ return view.extend({
         return L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
     },
     render: async function(config) {
+        let editorBaseConfig = config;
         const running = await getServiceStatus();
         const validatorInfo = await getConfigValidatorInfo();
         const isRussianUI = String((L.env && L.env.lang) || document.documentElement.lang || navigator.language || '').toLowerCase().startsWith('ru');
@@ -291,9 +292,12 @@ return view.extend({
 
         const validateAndStageConfig = async function() {
             const value = editor.getValue().trim() + '\n';
-            let previousConfig;
+            let previousConfig, previousRevision;
             try {
-                previousConfig = await L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
+                previousRevision = (await view_asclash_utils.configRevisions()).config;
+                previousConfig = await fs.read('/opt/clash/config.yaml');
+                if (previousConfig !== editorBaseConfig)
+                    throw new Error(_('The configuration changed after this page was opened. Reload the page before saving.'));
             } catch (e) {
                 throw new Error(_('Unable to save contents: %s').format('reading current config: ' + (e.message || String(e))));
             }
@@ -309,7 +313,7 @@ return view.extend({
                 return null;
             }
 
-            return { value, previousConfig, stagedPath: staged.path };
+            return { value, previousConfig, previousRevision, stagedPath: staged.path };
         };
 
         const saveAndRestartCore = async function() {
@@ -326,7 +330,8 @@ return view.extend({
                 const progressBefore = await view_asclash_utils.getListProgress();
 
                 phase = 'committing configuration';
-                await view_asclash_utils.commitStagedConfig(stagedConfig.stagedPath);
+                await view_asclash_utils.commitStagedConfig(stagedConfig.stagedPath, stagedConfig.previousRevision);
+                editorBaseConfig = stagedConfig.value;
                 ui.addNotification(null, E('p', _('Configuration saved successfully.')), 'info');
                 phase = 'dispatching service reload';
                 await view_asclash_utils.execDetached('/etc/init.d/clash reload');
@@ -362,8 +367,8 @@ return view.extend({
             configApplyButtons.forEach(button => { if (button) button.disabled = true; });
             let phase = 'checking service status';
             let staged = null;
-            let configCommitted = false;
-            let reloadAccepted = false;
+            const notifyUnknownReload = () => ui.addNotification(null, E('p',
+                _('Could not confirm the reload outcome. The new config remains saved. Restart Clash to synchronize the running core.')), 'warning');
             try {
                 if (!(await getServiceStatus())) {
                     ui.addNotification(null, E('p',
@@ -374,31 +379,41 @@ return view.extend({
 
                 staged = await validateAndStageConfig();
                 if (staged === null) return;
-                const value = staged.value;
-
                 phase = 'committing configuration';
-                await view_asclash_utils.commitStagedConfig(staged.stagedPath);
-                configCommitted = true;
+                const newRevision = await view_asclash_utils.commitStagedConfig(staged.stagedPath, staged.previousRevision);
+                editorBaseConfig = staged.value;
 
                 // The helper reads the secret from config.yaml into a mode-600
                 // tmpfs curl config and refuses non-loopback controller addresses.
                 phase = 'reloading config through Mihomo API';
-                const res = await fs.exec('/opt/clash/bin/asclash-reload', []);
+                let res;
+                try {
+                    res = await fs.exec('/opt/clash/bin/asclash-reload', [newRevision]);
+                } catch (_e) {
+                    notifyUnknownReload();
+                    return;
+                }
                 const responseLines = String(res.stdout || '').split(/\r?\n/);
                 const httpCode = (responseLines.pop() || '').trim();
                 const responseBody = responseLines.join('\n').trim();
 
+                if (res.code === 12) {
+                    ui.addNotification(null, E('p', _('Settings or configuration changed. Reload the page and retry.')), 'warning');
+                    return;
+                }
                 const reloadAcceptedByHttp = httpCode === '204' || httpCode === '200';
-                if (!reloadAcceptedByHttp && res.code === 10 && (!httpCode || httpCode === '000')) {
-                    ui.addNotification(null, E('p', _('The reload outcome is unknown because no HTTP response was received. The new config remains saved; restart Clash to synchronize the running core.')), 'warning');
+                const reloadRejected = /^4\d\d$/.test(httpCode) ||
+                    (!httpCode && [1, 2, 3, 4, 5].includes(res.code));
+                if (!reloadAcceptedByHttp && !reloadRejected) {
+                    notifyUnknownReload();
                     return;
                 }
 
                 if (!reloadAcceptedByHttp) {
                     let rollbackMessage = '';
                     try {
-                        await view_asclash_utils.writeFileAtomic('/opt/clash/config.yaml', staged.previousConfig);
-                        configCommitted = false;
+                        await view_asclash_utils.writeConfigFileChecked('/opt/clash/config.yaml', staged.previousConfig, newRevision);
+                        editorBaseConfig = staged.previousConfig;
                         rollbackMessage = _('The previous configuration was restored on disk.');
                     } catch (rollbackError) {
                         rollbackMessage = _('The previous configuration could not be restored: %s').format(rollbackError.message || String(rollbackError));
@@ -416,7 +431,6 @@ return view.extend({
                     ), 'error');
                     return;
                 }
-                reloadAccepted = true;
                 ui.addNotification(null, E('p', _('Configuration saved successfully.')), 'info');
 
                 const progressBefore = await view_asclash_utils.getListProgress();
@@ -440,13 +454,6 @@ return view.extend({
             } catch(e) {
                 if (staged && staged.stagedPath)
                     await view_asclash_utils.discardStagedConfig(staged.stagedPath);
-                if (configCommitted && !reloadAccepted && staged) {
-                    try {
-                        await view_asclash_utils.writeFileAtomic('/opt/clash/config.yaml', staged.previousConfig);
-                    } catch (rollbackError) {
-                        e.message += '; ' + _('The previous configuration could not be restored: %s').format(rollbackError.message || String(rollbackError));
-                    }
-                }
                 ui.addNotification(null, E('p',
                     _('Config reload error: %s. Try "Save & Restart core" for a full restart.').format(phase + ': ' + (e.message || String(e)))
                 ), 'error');

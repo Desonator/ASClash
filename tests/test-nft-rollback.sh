@@ -10,11 +10,14 @@ awk '
   /^rollback_nft_rules\(\) \{/ { active=1 }
   active && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ /^rollback_nft_rules\(\) \{/ { exit }
   active { print }
-' "$RULES_SCRIPT" > "$TEST_DIR/rollback.sh"
+' "$RULES_SCRIPT" | sed "s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/rollback.sh"
+sed -n -e '/^nft_stage_command() {/,/^}/p' -e '/^nft() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
+sed -n '/^restore_nft_policy_routes() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
 
 cat > "$TEST_DIR/nft" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$NFT_CALLS"
+if [ "$1" = -f ]; then cat "$2" >> "$NFT_CALLS"; fi
 exit 0
 EOF
 chmod +x "$TEST_DIR/nft"
@@ -32,7 +35,9 @@ msg() { :; }
 warn() { :; }
 teardown_nft_tun_forward_rules() { :; }
 apply_nft_tun_forward_rules() { printf 'forward-rules-restored-in-%s\n' "$PROXY_MODE" >> "$NFT_CALLS"; }
-setup_routing_rules() { printf '%s\n' 'policy-routes-restored' >> "$NFT_CALLS"; }
+TABLE_TPROXY=100 TABLE_TUN_UDP=101 PREF_TPROXY=1000 PREF_TUN_UDP=1001
+MARK_TPROXY=0x1 MARK_TUN_UDP=0x3
+ip() { printf 'ip %s\n' "$*" >> "$NFT_CALLS"; }
 export NFT_CALLS
 if rollback_nft_rules '' true; then
   printf '%s\n' 'Rollback should report the failed rebuild.' >&2
@@ -41,10 +46,52 @@ fi
 EOF
 
 printf '%s\n' 'table inet clash { }' > "$TEST_DIR/previous.nft"
+printf '%s\n' '101|local' '101|rule' > "$TEST_DIR/previous.nft.routes"
 if PATH="$TEST_DIR:$PATH" sh "$TEST_DIR/test.sh" "$TEST_DIR/rollback.sh" "$TEST_DIR/previous.nft" "$TEST_DIR/nft-calls"; then :; fi
 grep -F -q 'delete table inet clash' "$TEST_DIR/nft-calls"
-grep -F -q -- "-f $TEST_DIR/previous.nft" "$TEST_DIR/nft-calls"
+grep -F -q 'table inet clash { }' "$TEST_DIR/nft-calls"
 grep -F -q 'forward-rules-restored-in-mixed' "$TEST_DIR/nft-calls"
-grep -F -q 'policy-routes-restored' "$TEST_DIR/nft-calls"
+grep -Fxq 'ip -4 route replace local default dev lo table 101' "$TEST_DIR/nft-calls"
+grep -Fxq 'ip -4 rule add pref 1001 fwmark 0x3 table 101' "$TEST_DIR/nft-calls"
 [ ! -e "$TEST_DIR/previous.nft" ] || { printf '%s\n' 'Rollback snapshot was not cleaned.' >&2; exit 1; }
+[ ! -e "$TEST_DIR/previous.nft.routes" ]
+
+# Exercise the real route snapshot/restore on every mode without touching
+# the host network. Keep a foreign route and rule as negative controls.
+sed -n \
+    -e '/^snapshot_nft_policy_routes() (/,/^)/p' \
+    -e '/^restore_nft_policy_routes() {/,/^}/p' \
+    -e '/^setup_routing_rules() {/,/^}/p' \
+    -e '/^teardown_routing_rules() {/,/^}/p' \
+    -e '/^policy_rule_exists() {/,/^}/p' "$RULES_SCRIPT" > "$TEST_DIR/routing"
+unshare -Urn sh -eu -c '
+    w=$1
+    . "$w/routing"
+    TABLE_TPROXY=100 TABLE_TUN_UDP=101 PREF_TPROXY=1000 PREF_TUN_UDP=1001
+    MARK_TPROXY=0x1 MARK_TUN_UDP=0x3
+    msg() { :; }
+    ip link add clash-tun type dummy
+    ip link set clash-tun up
+    ip -4 route add blackhole 192.0.2.0/24 table 101
+    ip -4 rule add pref 900 fwmark 0x9 table 101
+    for mode in redirect_tproxy tproxy mixed tun redirect_tun; do
+        PROXY_MODE=$mode
+        setup_routing_rules
+        snapshot_nft_policy_routes > "$w/before"
+        ip -4 rule show > "$w/rules-before"
+        ip -4 route show table all > "$w/routes-before"
+        PROXY_MODE=tun
+        teardown_routing_rules
+        restore_nft_policy_routes "$w/before"
+        ip -4 rule show > "$w/rules-after"
+        ip -4 route show table all > "$w/routes-after"
+        cmp "$w/rules-before" "$w/rules-after"
+        sort "$w/routes-before" > "$w/routes-sorted-before"
+        sort "$w/routes-after" > "$w/routes-sorted-after"
+        cmp "$w/routes-sorted-before" "$w/routes-sorted-after"
+        grep -q "blackhole 192.0.2.0/24" "$w/routes-after"
+        grep -q "^900:" "$w/rules-after"
+        printf "Rollback routing parity: %s\n" "$mode"
+    done
+' sh "$TEST_DIR"
 printf '%s\n' 'nftables rollback snapshot tests passed.'

@@ -6,7 +6,8 @@ INIT_SCRIPT="$SCRIPT_DIR/../luci-app-asclash/rootfs/etc/init.d/clash"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
-sed -n '/^restore_dns() {/,/^# Function to apply firewall rules/p' "$INIT_SCRIPT" | sed '$d' > "$TEST_DIR/restore.sh"
+sed -n -e '/^restore_dns() {/,/^}/p' -e '/^restore_dnsmasq() {/,/^}/p' "$INIT_SCRIPT" > "$TEST_DIR/restore.sh"
+sed -n -e '/^write_dns_backup() {/,/^}/p' -e '/^setup_dns() {/,/^}/p' "$INIT_SCRIPT" >> "$TEST_DIR/restore.sh"
 
 cat > "$TEST_DIR/test.sh" <<'EOF'
 #!/bin/sh
@@ -17,8 +18,15 @@ DNS_SERVERS="$3"
 DNS_CACHESIZE=0
 DNS_NORESOLV=1
 UCI_COMMIT_FAIL="$4"
+DNS_RESTART_FAIL="${6:-false}"
 msg() { :; }
+restart_attempts=0
+restart_dnsmasq() {
+  restart_attempts=$((restart_attempts + 1))
+  [ "$restart_attempts" -gt 1 ] || [ "$DNS_RESTART_FAIL" != true ]
+}
 uci() {
+  [ "$1" != -q ] || shift
   case "$1" in
     get)
       case "$2" in
@@ -29,7 +37,8 @@ uci() {
       ;;
     del_list)
       value=${2#*=}
-      DNS_SERVERS=$(printf '%s\n' "$DNS_SERVERS" | grep -F -x -v "$value" || true)
+      DNS_SERVERS=$(printf '%s\n' "$DNS_SERVERS" | tr ' ' '\n' |
+        grep -F -x -v "$value" | paste -sd ' ' -)
       ;;
     set)
       case "$2" in
@@ -48,21 +57,48 @@ uci() {
   esac
 }
 
-restore_dns
+if [ "${7:-false}" = true ]; then
+  DNS_CACHESIZE=150
+  DNS_NORESOLV=0
+  setup_dns '127.0.0.1#7874'
+  grep -Fxq 'DNS_SERVER_OWNED=0' "$DNS_BACKUP_FILE"
+fi
+if [ "${6:-false}" = true ]; then
+  if restore_dnsmasq; then
+    echo 'Restore unexpectedly succeeded when dnsmasq restart failed.' >&2
+    exit 1
+  fi
+  [ -f "$DNS_BACKUP_FILE" ]
+  [ "$DNS_SERVERS" = "$5" ]
+fi
+restore_dnsmasq
+[ "$DNS_SERVERS" = "$5" ]
+[ "$DNS_CACHESIZE" = 150 ]
+[ "$DNS_NORESOLV" = 0 ]
+[ ! -f "$DNS_BACKUP_FILE" ]
+if [ "${6:-false}" = true ]; then
+  [ "$restart_attempts" -eq 2 ]
+else
+  [ "$restart_attempts" -eq 1 ]
+fi
 EOF
 
 printf 'CACHESIZE=150\nNORESOLV=0\nDNS_SERVER=127.0.0.1#7874\nDNS_SERVER_OWNED=1\n' > "$TEST_DIR/backup"
-if sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/backup" '127.0.0.1#7874' true 2>/dev/null; then
+if sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/backup" '127.0.0.1#7874' true '' 2>/dev/null; then
 	printf '%s\n' 'Restore unexpectedly succeeded when UCI commit failed.' >&2
 	exit 1
 fi
 [ -f "$TEST_DIR/backup" ] || { printf '%s\n' 'DNS backup was removed after failed commit.' >&2; exit 1; }
 
-sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/backup" '127.0.0.1#7874' false
+sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/backup" \
+	'9.9.9.9 127.0.0.1#7874 /lan/192.168.1.1' false '9.9.9.9 /lan/192.168.1.1' true
 [ ! -f "$TEST_DIR/backup" ] || { printf '%s\n' 'DNS backup was not removed after verified restore.' >&2; exit 1; }
 
 printf 'CACHESIZE=150\nNORESOLV=0\nDNS_SERVER=9.9.9.9\nDNS_SERVER_OWNED=0\n' > "$TEST_DIR/external-backup"
-sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/external-backup" '9.9.9.9' false
+sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/external-backup" '9.9.9.9' false '9.9.9.9'
 [ ! -f "$TEST_DIR/external-backup" ] || { printf '%s\n' 'Externally owned DNS config was not restored.' >&2; exit 1; }
+
+sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/existing-default" \
+	'127.0.0.1#7874' false '127.0.0.1#7874' false true
 
 printf '%s\n' 'DNS restore ownership and backup-retention tests passed.'

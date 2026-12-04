@@ -89,4 +89,26 @@ for arch in aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4 mipsel_24kc x86_64; do
     done
 done
 
-printf '%s\n' 'ASClash package update release selection tests passed.'
+extract_function package_install_confirmed > "$TEST_DIR/confirm"
+. "$TEST_DIR/confirm"
+opkg() { printf 'Package: luci-app-asclash\nVersion: %s\nStatus: %s\n' "$test_version" "$test_status"; }
+apk() {
+    [ "$*" = 'list --installed luci-app-asclash' ] || return 1
+    printf 'luci-app-asclash-%s aarch64_cortex-a53 {luci-app-asclash} (GPL-2.0) [installed]\n' "$test_version"
+}
+test_version=4.8.6.0-r1
+test_status='install ok installed'
+ipk='https://github.com/Desonator/ASClash/releases/download/v4.8.6.0/luci-app-asclash_4.8.6.0-r1_aarch64_cortex-a53.ipk'
+apk_url="${ipk%.ipk}.apk"
+package_install_confirmed ipk "$ipk"
+package_install_confirmed apk "$apk_url"
+package_install_confirmed ipk 'https://github.com/Desonator/ASClash/releases/download/v4.8.6.0/luci-app-asclash_4.8.6.0_aarch64_cortex-a53.ipk'
+test_status='install ok unpacked'
+if package_install_confirmed ipk "$ipk"; then exit 1; fi
+test_status='install ok installed'
+test_version=4.8.6.0-r2
+if package_install_confirmed ipk "$ipk" || package_install_confirmed apk "$apk_url"; then exit 1; fi
+test_version=4.8.5.0-r1
+if package_install_confirmed ipk "$ipk" || package_install_confirmed apk "$apk_url"; then exit 1; fi
+
+printf '%s\n' 'ASClash package release selection and installed version confirmation tests passed.'

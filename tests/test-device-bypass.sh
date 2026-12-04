@@ -77,14 +77,41 @@ sed -n -e '/^start_device_bypass_dns() {/,/^}/p' -e '/^stop_device_bypass_dns() 
     grep -q 'Failed to stop separate DNS (ubus status 252)' "$work/messages"
 )
 dns_init="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns"
+hotplug="$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash"
+sed -n '1,/^\[ "\$ACTION" = "ifup" \] || exit 0$/p' "$hotplug" |
+    sed -e "s@/opt/clash/settings@$work/hotplug-settings@" \
+        -e 's@/opt/clash/bin/asclash-bypass-dns@bypass_dns@' \
+        -e 's@/opt/clash/bin/clash-rules device-bypass-selected@selected@' > "$work/hotplug"
+(
+    pgrep() { [ "${CORE_RUNNING:-true}" = true ]; }
+    ip() { printf '%s\n' 'default dev backup0'; }
+    selected() { [ "${DIRECT_SELECTED:-false}" = true ]; }
+    bypass_dns() { printf '%s\n' "$1" >> "$work/hotplug-calls"; }
+    printf '%s\n' WAN_DNS_ENABLED=true > "$work/hotplug-settings"
+    (ACTION=ifupdate INTERFACE=wan; . "$work/hotplug")
+    (ACTION=ifup INTERFACE=lan; . "$work/hotplug")
+    (ACTION=ifupdate INTERFACE=backup DEVICE=backup0; . "$work/hotplug")
+    (ACTION=ifdown INTERFACE=wan; . "$work/hotplug")
+    (ACTION=ifup INTERFACE=wan CORE_RUNNING=false; . "$work/hotplug")
+    printf '%s\n' WAN_DNS_ENABLED=false > "$work/hotplug-settings"
+    (ACTION=ifupdate INTERFACE=wan; . "$work/hotplug")
+    (ACTION=ifup INTERFACE=wan DIRECT_SELECTED=true; . "$work/hotplug")
+    printf '%s\n' start start start start > "$work/hotplug-expected"
+    cmp "$work/hotplug-expected" "$work/hotplug-calls"
+)
 sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "$dns_init" |
     sed -e "s@/opt/clash/settings@$work/settings@g" -e 's@/opt/clash/bin/clash-rules@clash_rules@g' > "$work/dns-parameters"
 (
     . "$work/dns-parameters"
     : > "$work/settings"
-    ubus() { printf '%s\n' 2001:db8::53 203.0.113.53; }
+    ubus() { printf '%s\n' 2001:db8::53 127.0.0.1 192.0.2.1 203.0.113.53; }
     jsonfilter() { cat; }
-    ip() { printf '%s\n' '1: lo inet 127.0.0.1/8'; }
+    ip() {
+        case "$1" in
+            -4) printf '%s\n' 'default dev backup0 metric 20' "default dev ${TEST_WAN:-pppoe-wan} metric 10" ;;
+            *) printf '%s\n' '1: lo inet 127.0.0.1/8' '2: br-lan inet 192.0.2.1/24' ;;
+        esac
+    }
     clash_rules() {
         case "$1" in
             device-bypass-selected) [ "${TEST_SELECTED:-true}" = true ] ;;
@@ -99,10 +126,10 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "
         esac
     }
     bypass_dns_parameters
-    [ "$bypass_dns_port" = 1053 ] && [ "$bypass_dns_upstream" = 203.0.113.53 ]
+    [ "$bypass_dns_port" = 1053 ] && [ "$bypass_dns_upstreams" = 203.0.113.53 ]
     printf '%s\n' 'DEVICE_BYPASS_DNS_PORT=2053' 'DEVICE_BYPASS_DNS_UPSTREAM=192.0.2.53' > "$work/settings"
     bypass_dns_parameters
-    [ "$bypass_dns_port" = 2053 ] && [ "$bypass_dns_upstream" = 192.0.2.53 ]
+    [ "$bypass_dns_port" = 2053 ] && [ "$bypass_dns_upstreams" = 192.0.2.53 ]
     procd_open_instance() { :; }
     procd_close_instance() { :; }
     procd_set_param() {
@@ -113,6 +140,7 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "
     }
     start_service
     grep -Fxq -- --except-interface=lo "$work/dns-args"
+    if grep -Fxq -- --all-servers "$work/dns-args"; then exit 1; fi
     printf '%s\n' WAN_DNS_ENABLED=true >> "$work/settings"
     start_service
     grep -Fxq -- --interface=br-lan "$work/dns-args"
@@ -123,10 +151,37 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "
     grep -Fxq -- --bind-interfaces "$work/dns-args"
     grep -Fxq -- --port=2053 "$work/dns-args"
     if grep -Eq '^--interface=|^--server=/' "$work/dns-args"; then exit 1; fi
+    printf '%s\n' WAN_DNS_ENABLED=true > "$work/settings"
+    ubus() { printf '%s\n' 192.0.2.53 203.0.113.53 192.0.2.53; }
+    TEST_SELECTED=false start_service
+    grep -Fxq -- --all-servers "$work/dns-args"
+    printf '%s\n' --server=192.0.2.53 --server=203.0.113.53 > "$work/wan-upstreams"
+    grep '^--server=' "$work/dns-args" | cmp - "$work/wan-upstreams"
+    jsonfilter() {
+        case "$2" in
+            *"l3_device='backup0'"*) printf '%s\n' 198.51.100.53 ;;
+            *"l3_device='pppoe-wan'"*) cat ;;
+            *) return 1 ;;
+        esac
+    }
+    TEST_SELECTED=false TEST_WAN=backup0 start_service
+    grep '^--server=' "$work/dns-args" | grep -Fxq -- --server=198.51.100.53
+    TEST_SELECTED=false start_service
+    grep '^--server=' "$work/dns-args" | cmp - "$work/wan-upstreams"
+    ubus() { printf '%s\n' 2001:db8::53 127.0.0.1 203.0.113.53; }
+    TEST_SELECTED=false start_service
+    grep -Fxq -- --server=203.0.113.53 "$work/dns-args"
+    if grep -Eq '^--all-servers$|^--server=192\.0\.2\.53$' "$work/dns-args"; then exit 1; fi
+    ubus() { printf '%s\n' 127.0.0.1 192.0.2.1; }
+    if TEST_SELECTED=false start_service; then
+        echo 'unusable WAN DNS candidates were accepted' >&2
+        exit 1
+    fi
 )
 sed -n -e '/^device_bypass_lan() {/,/^}/p' -e '/^prepare_device_bypass() {/,/^}/p' \
     -e '/^device_bypass_dns_listening() {/,/^}/p' \
-    -e '/^apply_nft_device_bypass() {/,/^}/p' -e '/^disable_device_bypass_unlocked() {/,/^}/p' "$rules" |
+    -e '/^apply_nft_device_bypass() {/,/^}/p' -e '/^disable_device_bypass_unlocked() {/,/^}/p' \
+    -e '/^recover_device_bypass_unlocked() {/,/^}/p' "$rules" |
     sed "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" > "$work/functions"
 if [ -n "${DNSMASQ_BIN:-}" ]; then
     "${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"
@@ -177,7 +232,7 @@ unshare -Urn sh -eu -c '
         }
         start_dns --port=53 --local=/home.arpa/ --address=/router.home.arpa/192.0.2.1 --address=/public.test/198.18.0.4
         start_dns --port=1054 --address=/public.test/203.0.113.4
-        start_dns --port=1053 --interface=router0 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
+        start_dns --port=1053 --interface=router0 --all-servers --server=127.0.0.1#1055 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
         bypass_dns_pid=$dns_pid
         for protocol in udp tcp; do
             "$w/query" "$protocol" 127.0.0.1 public.test 203.0.113.4 127.0.0.1:1053
@@ -185,6 +240,11 @@ unshare -Urn sh -eu -c '
                 { cat "$w"/dns-*.log >&2; nft list chain inet clash device_bypass_dns >&2; exit 1; }
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 router.home.arpa 192.0.2.1
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.3 public.test 198.18.0.4
+            for source in 192.0.2.2 192.0.2.3; do
+                if nsenter -t "$peer" -n "$w/query" "$protocol" "$source" public.test 203.0.113.4 192.0.2.1:1053 2>/dev/null; then
+                    echo "Direct access to the bypass DNS port from $source ($protocol)" >&2; exit 1
+                fi
+            done
         done
         awk "\$1 == \"VmRSS:\" {print \"Device DNS test listener RSS:\", \$2, \$3}" "/proc/$bypass_dns_pid/status"
     fi
@@ -210,6 +270,21 @@ unshare -Urn sh -eu -c '
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 198.18.0.4
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.3 public.test 198.18.0.4
         done
+        start_dns --port=1053 --interface=router0 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
+        load_all_settings_once() { :; }
+        extract_fake_ip_config() { printf "198.18.0.0/15|whitelist\n"; }
+        msg() { :; }
+        if recover_device_bypass_unlocked 321; then
+            echo "DIRECT recovered using an unrelated DNS process" >&2; exit 1
+        fi
+        recover_device_bypass_unlocked 123
+        [ ! -e "$w/suspended" ]
+        for protocol in udp tcp; do
+            nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 203.0.113.4
+            nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.3 public.test 198.18.0.4
+        done
+        kill "$dns_pid"
+        wait "$dns_pid" 2>/dev/null || :
         start_dns --port=1053 --listen-address=127.0.0.1 --bind-interfaces --server=127.0.0.1#1054
         for protocol in udp tcp; do
             "$w/query" "$protocol" 127.0.0.1 public.test 203.0.113.4 127.0.0.1:1053

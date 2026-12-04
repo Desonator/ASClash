@@ -18,7 +18,7 @@ run intact 0
 printf '%s\n' 'cache|grouped_list|miss' 'cache|grouped_list|hit' > "$work/expected"
 grep '^cache|grouped_list|' "$work/intact/profile" > "$work/actual"
 cmp "$work/expected" "$work/actual"
-for stage in grouped_rule_loop grouped_provider_read grouped_provider_filter grouped_cidr_intersect grouped_artifacts; do
+for stage in grouped_rule_loop grouped_provider_prepare_go grouped_cidr_intersect_go grouped_cidr_intersect grouped_finalize_go grouped_artifacts; do
     grep -Eq "^timing\|$stage\|[0-9]+\|0$" "$work/intact/profile"
     [ "$(grep -c "^timing|$stage|" "$work/intact/profile")" -eq 1 ]
 done

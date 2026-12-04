@@ -1554,6 +1554,36 @@ msgstr "无法释放内核安装锁；请删除 %s 后重试。"
 msgid "The reload outcome is unknown because no HTTP response was received. The new config remains saved; restart Clash to synchronize the running core."
 msgstr "未收到 HTTP 响应，无法确定重载结果。新配置仍已保存；请重启 Clash 以同步正在运行的内核。"
 
+msgid "Could not confirm the reload outcome. The new config remains saved. Restart Clash to synchronize the running core."
+msgstr "无法确认重载结果。新配置已保留。请重启 Clash 以同步内核。"
+
+msgid "Could not read the current configuration revisions."
+msgstr "无法读取当前配置文件的版本。"
+
+msgid "Could not save the configuration file."
+msgstr "无法保存配置文件。"
+
+msgid "Could not start saving settings."
+msgstr "无法开始保存设置。"
+
+msgid "Settings or configuration changed. Reload the page and retry."
+msgstr "设置或配置已更改。请刷新页面后重试。"
+
+msgid "Could not restore the previous configuration. Check the system log."
+msgstr "无法恢复之前的配置。请检查系统日志。"
+
+msgid "Could not save settings. The previous configuration was retained."
+msgstr "无法保存设置。之前的配置已保留。"
+
+msgid "The result of saving settings is unknown. Reload the page to check before retrying."
+msgstr "无法确认设置是否已保存。请刷新页面检查后再重试。"
+
+msgid "The current configuration is empty."
+msgstr "当前配置为空。"
+
+msgid "The configuration changed after this page was opened. Reload the page before saving."
+msgstr "打开此页面后配置已更改。请刷新页面后再保存。"
+
 msgid "Firewall is not active; provider-derived firewall lists will be refreshed when Clash starts."
 msgstr "防火墙尚未启用；Clash 启动后将刷新基于 provider 的防火墙列表。"
 
@@ -1598,6 +1628,21 @@ msgstr "正在安装 ASClash 更新…"
 
 msgid "ASClash updated to v%s. Reloading page…"
 msgstr "ASClash 已更新到 v%s。正在重新加载页面…"
+
+msgid "Could not start kernel installation."
+msgstr "无法启动内核安装。"
+
+msgid "Kernel installed successfully."
+msgstr "内核安装成功。"
+
+msgid "Kernel installation failed. Stage: %s. Check the system log."
+msgstr "内核安装失败。阶段：%s。请检查系统日志。"
+
+msgid "Could not confirm that the router accepted the kernel installation."
+msgstr "无法确认路由器已接受内核安装任务。"
+
+msgid "Kernel installation status is unavailable. Check the system log before retrying."
+msgstr "无法获取内核安装状态。请先检查系统日志，再重试。"
 
 msgid "ASClash update failed. Check the system log."
 msgstr "ASClash 更新失败。请检查系统日志。"
@@ -1736,3 +1781,45 @@ msgstr "REDIR 监听器在路由器上运行，接收 ASClash 从局域网设备
 
 msgid "TCP and UDP use clash-tun. Choose this to route both protocols through the TUN stack without TPROXY."
 msgstr "TCP 和 UDP 均通过 clash-tun。适合在不使用 TPROXY 的情况下通过 TUN 协议栈处理两种协议。"
+
+msgid "Kernel"
+msgstr "内核"
+
+msgid "Interfaces"
+msgstr "网络接口"
+
+msgid "dnsmasq has another global DNS server. Some queries may bypass the core DNS and its Fake-IP policy."
+msgstr "dnsmasq 配置了另一个全局 DNS 服务器。部分查询可能绕过内核 DNS 及其 Fake-IP 策略。"
+
+msgid "DNS via WAN"
+msgstr "通过 WAN 解析 DNS"
+
+msgid "Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml."
+msgstr "与直连设备共用 DNS 监听器，并通过环回地址提供服务。要让内核使用此监听器，请将下行添加到 config.yaml 中相应的 DNS 解析器列表。"
+
+msgid "Upstream DNS: %s"
+msgstr "上游 DNS：%s"
+
+msgid "Test WAN DNS"
+msgstr "测试 WAN DNS"
+
+msgid "Checking…"
+msgstr "正在检查…"
+
+msgid "DNS query answered"
+msgstr "已收到 DNS 响应"
+
+msgid "DNS query failed"
+msgstr "DNS 查询失败"
+
+msgid "Configured mode"
+msgstr "已配置的模式"
+
+msgid "Source address conditions are handled by the core."
+msgstr "源地址条件由内核处理。"
+
+msgid "SRC-PORT conditions are handled by the core."
+msgstr "SRC-PORT 条件由内核处理。"
+
+msgid "The AND rule contains a condition that ASClash cannot represent in nftables."
+msgstr "此 AND 规则包含 ASClash 无法转换为 nftables 的条件。"

@@ -3,13 +3,99 @@ package main
 import (
 	"bytes"
 	"crypto/md5"
+	"encoding/binary"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestWANDNSProbeRetriesTruncatedReplyOverTCP(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	port := listener.Addr().(*net.TCPAddr).Port
+	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+
+	go func() {
+		packet := make([]byte, 4096)
+		if n, client, err := udp.ReadFromUDP(packet); err == nil && n >= 29 {
+			// Return a truncated response containing only the original question.
+			reply := []byte{packet[0], packet[1], 0x83, 0x80, 0, 1, 0, 0, 0, 0, 0, 0}
+			reply = append(reply, packet[12:29]...)
+			_, _ = udp.WriteToUDP(reply, client)
+		}
+	}()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var size uint16
+		if binary.Read(conn, binary.BigEndian, &size) != nil {
+			return
+		}
+		query := make([]byte, size)
+		if _, err := io.ReadFull(conn, query); err != nil || len(query) < 29 {
+			return
+		}
+		// Copy the question for example.com and answer with one IPv4 record.
+		reply := []byte{query[0], query[1], 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0}
+		reply = append(reply, query[12:29]...)
+		reply = append(reply, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1)
+		_, _ = conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(reply))), reply...))
+	}()
+
+	if err := probeWANDNS(fmt.Sprint(port)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHTTPProviderPaths(t *testing.T) {
+	input := `{"providers":{
+		"Subscription":{"proxies":[{"name":"Node"}],"vehicleType":"HTTP"},
+		"Рус / #":{"vehicleType":"Http"},
+		"Local":{"vehicleType":"File"},
+		"Builtin":{"vehicleType":"Compatible"},
+		"..":{"vehicleType":"HTTP"}
+	}}`
+	var got bytes.Buffer
+	if err := httpProviderPaths(strings.NewReader(input), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := "%2E%2E\nSubscription\n%D0%A0%D1%83%D1%81%20%2F%20%23\n"
+	if got.String() != want {
+		t.Fatalf("provider paths = %q, want %q", got.String(), want)
+	}
+	for _, invalid := range []string{`{"providers":null}`, `{}`, input + `{}`, `{"providers":[1]}`} {
+		got.Reset()
+		if err := httpProviderPaths(strings.NewReader(invalid), &got); err == nil || got.Len() != 0 {
+			t.Fatalf("invalid response %q produced %q, err=%v", invalid, got.String(), err)
+		}
+	}
+}
+
+func TestClassicalProviderUsesDestinationCIDRs(t *testing.T) {
+	input := "IP-CIDR,192.0.2.1/32,src\nIP-CIDR,192.0.2.2/32,no-resolve\nIP-CIDR,192.0.2.3/32\n"
+	var got bytes.Buffer
+	if err := prepareProvider(strings.NewReader(input), &got, scanClassicalProvider); err != nil {
+		t.Fatal(err)
+	}
+	if want := "192.0.2.2/32\n192.0.2.3/32\n"; got.String() != want {
+		t.Fatalf("destination CIDRs = %q, want %q", got.String(), want)
+	}
+}
 
 func TestGroupedRefreshBatch(t *testing.T) {
 	first := "add set inet clash fp_0123456789ab { type ipv4_addr; flags interval; auto-merge; }\n"

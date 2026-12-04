@@ -4,12 +4,15 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/md5"
 	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
 	"math/bits"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Preserve accepted zero padding and bare IPv4 addresses for byte parity.
@@ -65,7 +69,11 @@ func scanClassicalProvider(input io.Reader, emit func(string) error) error {
 		if len(line) < 8 || !strings.EqualFold(line[:8], "IP-CIDR,") {
 			continue
 		}
-		address, _, _ := strings.Cut(line[8:], ",")
+		fields := strings.Split(line[8:], ",")
+		if !destinationIPOptions(fields[1:]) {
+			continue
+		}
+		address := fields[0]
 		address = strings.Map(func(r rune) rune {
 			if strings.ContainsRune(space, r) {
 				return -1
@@ -506,12 +514,11 @@ type firewallConfig struct {
 }
 
 var (
-	firewallCIDR = regexp.MustCompile(`^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)[.]){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)(/([0-9]|[12][0-9]|3[0-2]))?$`)
-	groupAction  = regexp.MustCompile(`,([^,()]+)$`)
-	groupSet     = regexp.MustCompile(`RULE-SET,([^,()]+)`)
-	groupCIDR    = regexp.MustCompile(`IP-CIDR,([^,()[:space:]]+)`)
-	groupNet     = regexp.MustCompile(`NETWORK,([A-Za-z0-9_-]+)`)
-	groupPorts   = regexp.MustCompile(`DST-PORT,([0-9,-]+)`)
+	firewallCIDR  = regexp.MustCompile(`^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)[.]){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)(/([0-9]|[12][0-9]|3[0-2]))?$`)
+	groupAction   = regexp.MustCompile(`,([^,()]+)$`)
+	flatLogicBody = regexp.MustCompile(`^\(\([^()]+\)([[:space:]]*,[[:space:]]*\([^()]+\))*\)$`)
+	logicSep      = regexp.MustCompile(`\)[[:space:]]*,[[:space:]]*\(`)
+	portList      = regexp.MustCompile(`^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$`)
 )
 
 func (c *firewallConfig) deriveRules() {
@@ -521,14 +528,12 @@ func (c *firewallConfig) deriveRules() {
 	for _, rule := range c.firewallRules {
 		switch {
 		case strings.HasPrefix(rule, "IP-CIDR,"):
-			fields := strings.SplitN(rule, ",", 4)
-			// The Shell extractor requires a field after the action.
-			if len(fields) < 4 {
+			fields := strings.Split(rule, ",")
+			if len(fields) < 3 || !destinationIPOptions(fields[3:]) {
 				continue
 			}
 			cidr := configScalar(fields[1])
-			switch strings.ToUpper(configScalar(fields[2])) {
-			case "DIRECT", "REJECT", "REJECT-DROP", "PASS":
+			if action := configScalar(fields[2]); action == "" || excludedProviderAction(action) {
 				continue
 			}
 			if firewallCIDR.MatchString(cidr) {
@@ -563,17 +568,49 @@ func excludedProviderAction(action string) bool {
 	return false
 }
 
+func destinationIPOptions(options []string) bool {
+	for _, option := range options {
+		if !strings.EqualFold(strings.TrimSpace(option), "no-resolve") {
+			return false
+		}
+	}
+	return true
+}
+
+func flatLogicLeaves(body string) []string {
+	body = strings.TrimSpace(body)
+	if !flatLogicBody.MatchString(body) {
+		return nil
+	}
+	return logicSep.Split(body[2:len(body)-2], -1)
+}
+
+func providerOperand(fields []string) string {
+	if len(fields) < 2 || !destinationIPOptions(fields[2:]) {
+		return ""
+	}
+	name := strings.TrimSpace(fields[1])
+	if strings.ContainsAny(name, space+";|") {
+		return ""
+	}
+	return name
+}
+
 func (c *firewallConfig) proxyProviderNames() []string {
 	names := []string{}
 	for _, rule := range c.firewallRules {
 		switch {
 		case strings.HasPrefix(rule, "RULE-SET,"):
-			fields := strings.SplitN(rule, ",", 4)
-			if len(fields) >= 3 && fields[1] != "" && !excludedProviderAction(fields[2]) {
-				names = append(names, fields[1])
+			fields := strings.Split(rule, ",")
+			if len(fields) >= 3 && fields[2] != "" && !excludedProviderAction(fields[2]) &&
+				destinationIPOptions(fields[3:]) {
+				if name := providerOperand(fields[:2]); name != "" {
+					names = append(names, name)
+				}
 			}
 		case strings.HasPrefix(rule, "OR,("):
-			if strings.Contains(strings.ToUpper(rule), "SRC-IP-CIDR,") {
+			upper := strings.ToUpper(rule)
+			if strings.Contains(upper, "SRC-IP-CIDR,") || strings.Contains(upper, "SRC-PORT,") {
 				continue
 			}
 			tail := strings.LastIndex(rule, ")),")
@@ -590,19 +627,13 @@ func (c *firewallConfig) proxyProviderNames() []string {
 			if excludedProviderAction(action) {
 				continue
 			}
-			for rest := rule; ; {
-				_, after, found := strings.Cut(rest, "RULE-SET,")
-				if !found {
-					break
+			for _, leaf := range flatLogicLeaves(rule[3 : tail+2]) {
+				fields := strings.Split(leaf, ",")
+				if strings.TrimSpace(fields[0]) == "RULE-SET" {
+					if name := providerOperand(fields); name != "" {
+						names = append(names, name)
+					}
 				}
-				end := strings.IndexAny(after, ",)"+space)
-				if end < 0 {
-					end = len(after)
-				}
-				if end > 0 {
-					names = append(names, after[:end])
-				}
-				rest = after[end:]
 			}
 		}
 	}
@@ -633,11 +664,11 @@ func (c *firewallConfig) autoProviderNames() []string {
 }
 
 func groupedRuleRow(rule string) (string, string) {
-	match := groupAction.FindStringSubmatch(rule)
-	if match == nil {
+	match := groupAction.FindStringSubmatchIndex(rule)
+	if match == nil || !strings.HasPrefix(rule, "AND,") || match[0] < len("AND,") {
 		return "", "malformed-rule-or-missing-action"
 	}
-	action := strings.TrimSpace(match[1])
+	action := strings.TrimSpace(rule[match[2]:match[3]])
 	if action == "" {
 		return "", "missing-action"
 	}
@@ -648,41 +679,65 @@ func groupedRuleRow(rule string) (string, string) {
 		return r
 	}, action)
 	check = strings.ToUpper(check)
-	switch check {
-	case "DIRECT", "REJECT", "REJECT-DROP":
+	if excludedProviderAction(check) {
 		return "", "excluded-action-" + check
 	}
 	if strings.Contains(strings.ToUpper(rule), "SRC-IP-CIDR,") {
 		return "", "unsupported-source-cidr"
 	}
-	var operands []string
-	for _, operand := range groupSet.FindAllStringSubmatch(rule, -1) {
-		if token := strings.TrimSpace(operand[1]); token != "" {
-			operands = append(operands, "RULE-SET:"+token)
+	if strings.Contains(strings.ToUpper(rule), "SRC-PORT,") {
+		return "", "unsupported-source-port"
+	}
+	leaves := flatLogicLeaves(rule[4:match[0]])
+	if len(leaves) == 0 {
+		return "", "unsupported-and-condition"
+	}
+	var providers, addresses []string
+	network, ports := "*", ""
+	networkCount, portCount := 0, 0
+	for _, leaf := range leaves {
+		fields := strings.Split(leaf, ",")
+		key := strings.TrimSpace(fields[0])
+		if len(fields) < 2 {
+			return "", "unsupported-and-condition"
+		}
+		value := strings.TrimSpace(fields[1])
+		switch key {
+		case "RULE-SET":
+			name := providerOperand(fields)
+			if name == "" {
+				return "", "unsupported-and-condition"
+			}
+			providers = append(providers, "RULE-SET:"+name)
+		case "IP-CIDR":
+			if !firewallCIDR.MatchString(value) || !destinationIPOptions(fields[2:]) {
+				return "", "unsupported-and-condition"
+			}
+			addresses = append(addresses, "IP-CIDR:"+value)
+		case "NETWORK":
+			networkCount++
+			network = strings.ToLower(value)
+			if len(fields) != 2 || networkCount > 1 || (network != "tcp" && network != "udp") {
+				return "", "unsupported-or-multiple-network"
+			}
+		case "DST-PORT":
+			portCount++
+			ports = strings.TrimSpace(strings.Join(fields[1:], ","))
+			if !portList.MatchString(ports) || portCount > 1 {
+				return "", "missing-or-multiple-dst-port"
+			}
+		default:
+			return "", "unsupported-and-condition"
 		}
 	}
-	for _, operand := range groupCIDR.FindAllStringSubmatch(rule, -1) {
-		operands = append(operands, "IP-CIDR:"+operand[1])
-	}
+	operands := append(providers, addresses...)
 	if len(operands) == 0 {
 		return "", "no-supported-ip-cidr-operand"
 	}
-	network := "*"
-	networks := groupNet.FindAllStringSubmatch(rule, 2)
-	if len(networks) > 1 {
-		return "", "unsupported-or-multiple-network"
-	}
-	if len(networks) == 1 {
-		network = strings.ToLower(networks[0][1])
-		if network != "tcp" && network != "udp" {
-			return "", "unsupported-or-multiple-network"
-		}
-	}
-	ports := groupPorts.FindAllStringSubmatch(rule, 2)
-	if len(ports) != 1 {
+	if portCount != 1 {
 		return "", "missing-or-multiple-dst-port"
 	}
-	return strings.Join(operands, ";") + "|" + network + "|" + ports[0][1] + "|" + action, ""
+	return strings.Join(operands, ";") + "|" + network + "|" + ports + "|" + action, ""
 }
 
 // readFirewallConfig projects the block-style sections consumed by the
@@ -979,7 +1034,66 @@ func fakeIPRefreshBatch(previous, next, whitelist io.Reader, output io.Writer) e
 	return w.Flush()
 }
 
+func httpProviderPaths(input io.Reader, output io.Writer) error {
+	var response struct {
+		Providers map[string]struct {
+			VehicleType string `json:"vehicleType"`
+		} `json:"providers"`
+	}
+	decoder := json.NewDecoder(input)
+	if err := decoder.Decode(&response); err != nil {
+		return err
+	}
+	if response.Providers == nil || decoder.Decode(new(any)) != io.EOF {
+		return fmt.Errorf("invalid provider API response")
+	}
+	for _, name := range slices.Sorted(maps.Keys(response.Providers)) {
+		if name == "" || !strings.EqualFold(response.Providers[name].VehicleType, "HTTP") {
+			continue
+		}
+		path := url.PathEscape(name)
+		if path == "." || path == ".." {
+			path = strings.ReplaceAll(path, ".", "%2E")
+		}
+		if _, err := fmt.Fprintln(output, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func probeWANDNS(port string) error {
+	number, err := strconv.Atoi(port)
+	if err != nil || number <= 53 || number > 65535 {
+		return fmt.Errorf("invalid WAN DNS port: %q", port)
+	}
+	target := net.JoinHostPort("127.0.0.1", strconv.Itoa(number))
+	dialer := net.Dialer{}
+	resolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, target)
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	addresses, err := resolver.LookupNetIP(ctx, "ip4", "example.com.")
+	if err != nil {
+		return err
+	}
+	if len(addresses) == 0 {
+		return fmt.Errorf("WAN DNS did not return an IPv4 address")
+	}
+	return nil
+}
+
 func run(args []string) error {
+	if len(args) == 2 && args[0] == "wan-dns-probe" {
+		return probeWANDNS(args[1])
+	}
+	if len(args) == 1 && args[0] == "http-provider-paths" {
+		return httpProviderPaths(os.Stdin, os.Stdout)
+	}
 	if len(args) == 0 {
 		return prepare(os.Stdin, os.Stdout)
 	}

@@ -2,7 +2,6 @@
 set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 source_file="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-short_lock="$root/luci-app-asclash/experimental/grouped-and-short-lock.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/runtime"
@@ -19,19 +18,36 @@ ASCLASH_OPERATION_LOCK_HELD=false
 msg() { :; }
 warn() { :; }
 observe() { printf 'ran\n' > "$tmp/operation-ran"; }
-sh "$short_lock" "$CLASH_RULES_UPDATE_LOCK" 5 sh -c 'sleep 2' > "$tmp/holder.log" 2>&1 &
+flock "$CLASH_RULES_UPDATE_LOCK" sh -c 'touch "$1"; sleep 2' sh "$tmp/ready" &
 holder=$!
 tries=0
-while [ ! -d "$CLASH_RULES_UPDATE_LOCK" ]; do
+while [ ! -f "$tmp/ready" ]; do
     tries=$((tries + 1)); [ "$tries" -lt 4 ] || exit 1
     sleep 1
 done
 if acquire_update_lock; then echo 'Production update acquired a held lock' >&2; exit 1; fi
 [ ! -e "$tmp/operation-ran" ]
 with_operation_lock observe
-# The production release function resets EXIT traps; restore test cleanup.
-trap 'rm -rf "$tmp"' EXIT
 wait "$holder"
 [ -f "$tmp/operation-ran" ] || { echo 'Production start did not resume after release' >&2; exit 1; }
-[ ! -e "$CLASH_RULES_UPDATE_LOCK" ]
+flock -n "$CLASH_RULES_UPDATE_LOCK" true
+
+export CLASH_RULES_UPDATE_LOCK
+for signal in TERM KILL; do
+    rm -f "$tmp/ready"
+    sh -c '
+        . "$1/functions.sh"
+        msg() { :; }
+        acquire_update_lock || exit 1
+        touch "$1/ready"
+        sleep 1
+        touch "$1/continued"
+    ' sh "$tmp" &
+    holder=$!
+    while [ ! -f "$tmp/ready" ]; do sleep 0.05; done
+    kill "-$signal" "$holder"
+    wait "$holder" 2>/dev/null || :
+    [ ! -e "$tmp/continued" ]
+    with_operation_lock observe
+done
 echo 'Grouped lock interoperability tests passed.'

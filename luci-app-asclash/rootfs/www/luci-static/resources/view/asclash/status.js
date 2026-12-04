@@ -606,13 +606,11 @@ return view.extend({
             .asclash-faq { margin:0 0 8px; }
             .asclash-faq summary { display:flex; align-items:center; gap:8px; cursor:pointer; list-style:none; }
             .asclash-faq summary::-webkit-details-marker { display:none; }
-            .asclash-faq summary::before { content:'+'; display:inline-grid; place-items:center; width:15px; height:15px; border-radius:50%; background:rgba(0,102,204,.16); font-size:14px; line-height:1; }
-            .asclash-faq[open] summary::before { content:'−'; }
-            .asclash-faq-label { display:inline-flex; align-items:center; gap:7px; margin-left:auto; padding:5px 10px; border:1px solid rgba(0,102,204,.45); border-radius:4px; background:rgba(0,102,204,.08); color:#1684e8; font-weight:600; white-space:nowrap; }
             .asclash-faq summary::before { display:none; }
-            .asclash-faq-label::before { content:'+'; font-weight:bold; }
-            .asclash-faq[open] .asclash-faq-label::before { content:'−'; }
-            .asclash-faq-content { margin-top:8px; padding:10px 12px; border-left:3px solid #1684e8; border-radius:3px; background:rgba(127,127,127,.09); }
+            .asclash-faq-label { display:inline-flex; align-items:center; gap:6px; margin-left:auto; padding:4px 8px; border:1px solid rgba(127,127,127,.35); border-radius:4px; background:rgba(127,127,127,.08); color:inherit; font-weight:600; white-space:nowrap; }
+            .asclash-faq-label::before { content:'▸'; }
+            .asclash-faq[open] .asclash-faq-label::before { content:'▾'; }
+            .asclash-faq-content { margin-top:8px; padding:10px 12px; border:1px solid rgba(127,127,127,.35); border-radius:4px; background:rgba(127,127,127,.08); }
             .asclash-metric { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 10px; border-radius:4px; background:rgba(127,127,127,.10); }
             .asclash-metric > span:last-child { margin-left:auto; font-size:1.1em; font-weight:700; font-variant-numeric:tabular-nums; }
             .asclash-table-wrap { overflow:visible; border-radius:4px; }

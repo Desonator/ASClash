@@ -7,7 +7,8 @@ rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 go_bin=${GO_BIN:-go}
 "$go_bin" build -o "$work/helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
 sed -n -e '/^changed_firewall_policy_components() {/,/^}/p' \
-    -e '/^try_grouped_refresh_transaction() (/,/^)/p' "$rules" |
+    -e '/^try_grouped_refresh_transaction() (/,/^)/p' \
+    -e '/^run_update_cycle() {/,/^}/p' "$rules" |
     sed -e "s@/tmp/clash@$work@g" -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/functions"
 . "$work/functions"
 
@@ -66,4 +67,39 @@ if grep -Fq fakeip_whitelist "$work/submitted"; then
     echo 'unchanged whitelist was rewritten' >&2
     exit 1
 fi
+
+# If every previous grouped rule is now unsupported, the digest disappears.
+# The active batch still has to be replaced, except in dry-run.
+(
+    GROUPED_FAKEIP_PORT_RULES_ENABLED=true
+    GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
+    acquire_update_lock() { :; }
+    release_update_lock() { :; }
+    grouped_atomic_refresh_enabled() { :; }
+    begin_list_diagnostics() { :; }
+    set_list_progress() { :; }
+    prepare_firewall_config_snapshot() { :; }
+    grouped_source_artifact_digest() { :; }
+    finalize_grouped_list_diagnostics() { :; }
+    write_list_diagnostics() { :; }
+    hash() { :; }
+    update_rules() { rm -f "$GROUPED_FAKEIP_DIGEST_FILE"; }
+    apply_firewall_policy_with_capture() {
+        printf '%s\n' "$1" >> "$work/rebuilds"
+        rm -f "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
+    }
+
+    printf '%s\n' old > "$GROUPED_FAKEIP_DIGEST_FILE"
+    printf '%s\n' old > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
+    run_update_cycle update ready
+    [ "$(cat "$work/rebuilds")" = update ]
+    [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+
+    GROUPED_FAKEIP_PORT_RULES_DRY_RUN=true
+    printf '%s\n' old > "$GROUPED_FAKEIP_DIGEST_FILE"
+    printf '%s\n' old > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
+    run_update_cycle update ready
+    [ "$(cat "$work/rebuilds")" = update ]
+    [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
+)
 echo 'Grouped refresh dispatch, rollback and confirmation tests passed.'

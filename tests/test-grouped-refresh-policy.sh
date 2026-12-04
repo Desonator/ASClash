@@ -7,7 +7,7 @@ rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 sed -n -e '/^capture_grouped_refresh_policy() (/,/^)/p' \
     -e '/^changed_firewall_policy_components() {/,/^}/p' \
     -e '/^restart_reuse_policy_view() {/,/^}/p' \
-    -e '/^restart_reuse_listeners_ready() {/,/^}/p' \
+    -e '/^core_listeners_ready() {/,/^}/p' \
     -e '/^remember_grouped_refresh_policy() {/,/^}/p' \
     -e '/^confirm_start_dns_policy() (/,/^)/p' \
     -e '/^check_restart_reuse_shadow() (/,/^)/p' "$rules" |
@@ -130,9 +130,9 @@ netstat() {
 }
 for mode in tproxy tun mixed redirect_tun redirect_tproxy; do
     printf 'PROXY_MODE=%s\n' "$mode" > "$SETTINGS_FILE"
-    restart_reuse_listeners_ready "$$"
+    core_listeners_ready "$$"
 done
-if WITHOUT_UDP_TPROXY=1 restart_reuse_listeners_ready "$$"; then exit 1; fi
+if WITHOUT_UDP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
 printf 'PROXY_MODE=mixed\n' > "$SETTINGS_FILE"
-if WITHOUT_TCP_TPROXY=1 restart_reuse_listeners_ready "$$"; then exit 1; fi
+if WITHOUT_TCP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
 echo 'Grouped refresh policy evidence and failure tests passed.'

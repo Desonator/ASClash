@@ -38,7 +38,7 @@ const mockFs = {
 		calls.push([file, ...args].join(' '));
 		if (args[0] === 'version') return { code: 0, stdout: '{}\n200' };
 		if (args[0] === 'device-bypass-status') return { code: 0, stdout: [
-			'listener|active', 'wan-dns|127.0.0.1:1053|1.1.1.1', 'direct',
+			'listener|active', 'wan-dns|127.0.0.1:1053|1.1.1.1,9.9.9.9', 'direct',
 			'ip saddr 192.168.1.111 ip daddr 198.18.0.0/15 counter packets 3 bytes 180 drop',
 			`ip saddr 192.168.1.111 counter packets ${packets} bytes 800 accept`,
 			'dns',
@@ -68,7 +68,7 @@ async function checkPolling() {
 	const initial = await diagnostics.load();
 	assert.strictEqual(initial.listener, true);
 	assert.strictEqual(initial.wanDnsEnabled, true);
-	assert.deepStrictEqual(initial.wanDns.slice(1), ['127.0.0.1:1053', '1.1.1.1']);
+	assert.deepStrictEqual(initial.wanDns.slice(1), ['127.0.0.1:1053', '1.1.1.1,9.9.9.9']);
 	assert.deepStrictEqual(initial.bypass.map(({ previous, ...row }) => row), [
 		{ address: '192.168.1.111', direct: 8, tcp: 0, udp: 2 },
 		{ address: '192.168.1.112', direct: null, tcp: null, udp: null }

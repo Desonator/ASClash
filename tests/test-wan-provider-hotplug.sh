@@ -1,0 +1,90 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export TEST_ROOT="$work"
+mkdir "$work/bin"
+printf 'external-controller: 127.0.0.1:9090\nsecret: fixture-secret\n' > "$work/config.yaml"
+: > "$work/settings"
+sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
+    -e "s@/opt/clash/settings@$work/settings@g" \
+    -e "s@/opt/clash/bin/clash-rules@$work/bin/clash-rules@g" \
+    -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/bin/provider-helper@g" \
+    -e "s@/tmp/asclash-wan-provider-update.lock@$work/lock@g" \
+    "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
+"${GO_BIN:-go}" build -o "$work/bin/provider-helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+
+cat > "$work/bin/clash-rules" <<'EOF'
+#!/bin/sh
+[ "$1" = wan-update ] || exit 1
+printf '%s\n' "$1" >> "$TEST_ROOT/local"
+exit 75
+EOF
+cat > "$work/bin/curl" <<'EOF'
+#!/bin/sh
+for arg do
+    case "$arg" in *fixture-secret*) exit 99 ;; esac
+done
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -X) method="$2"; shift ;;
+        -o) output="$2"; shift ;;
+        --config) grep -Fxq 'header = "Authorization: Bearer fixture-secret"' "$2" || exit 98; shift ;;
+        http://127.0.0.1:9090/*) resource=${1#http://127.0.0.1:9090} ;;
+    esac
+    shift
+done
+printf '%s %s\n' "$method" "$resource" >> "$TEST_ROOT/http"
+case "$method $resource" in
+    'GET /providers/proxies')
+        printf '%s\n' '{"providers":{"Subscription":{"proxies":[{"name":"Node"}],"vehicleType":"HTTP"},"Local":{"vehicleType":"File"}}}' > "$output"
+        printf 200 ;;
+    'GET /providers/rules')
+        printf '%s\n' '{"providers":{"Remote":{"vehicleType":"HTTP"},"Rules File":{"vehicleType":"File"}}}' > "$output"
+        printf 200 ;;
+    'PUT /providers/proxies/Subscription') printf 502 ;;
+    'PUT /providers/rules/Remote') printf 000; exit 28 ;;
+    *) exit 97 ;;
+esac
+EOF
+cat > "$work/bin/ip" <<'EOF'
+#!/bin/sh
+printf '%s\n' 'default dev pppoe-wan scope link'
+EOF
+cat > "$work/bin/sleep" <<'EOF'
+#!/bin/sh
+: > "$TEST_ROOT/in-delay"
+for n in 1 2 3 4 5; do
+    [ ! -e "$TEST_ROOT/in-delay" ] && exit 0
+    /bin/sleep 1
+done
+EOF
+printf '%s\n' '#!/bin/sh' 'exit 0' > "$work/bin/pgrep"
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$TEST_ROOT/messages"' > "$work/bin/logger"
+chmod +x "$work/bin/"*
+PATH="$work/bin:$PATH"
+export PATH
+
+ACTION=ifup INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
+[ ! -e "$work/http" ]
+ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" &
+first=$!
+i=0
+while [ ! -f "$work/in-delay" ] && [ "$i" -lt 5 ]; do
+    /bin/sleep 1
+    i=$((i + 1))
+done
+[ -f "$work/in-delay" ]
+ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+rm -f "$work/in-delay"
+wait "$first"
+[ ! -e "$work/lock" ]
+printf '%s\n' 'GET /providers/proxies' 'PUT /providers/proxies/Subscription' \
+    'GET /providers/rules' 'PUT /providers/rules/Remote' > "$work/expected"
+cmp "$work/expected" "$work/http"
+[ "$(cat "$work/local")" = wan-update ]
+grep -Fq 'PUT /providers/proxies/Subscription failed (HTTP 502)' "$work/messages"
+grep -Fq 'PUT /providers/rules/Remote failed (curl exit 28)' "$work/messages"
+grep -Fq 'Local update deferred' "$work/messages"
+echo 'WAN provider hotplug selects HTTP providers, coalesces events and reports partial failures.'

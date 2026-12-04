@@ -16,7 +16,8 @@ extract_function() {
 }
 
 {
-	printf '%s\n' '#!/bin/sh' 'MARK_TPROXY=0x0001' 'MARK_TUN_UDP=0x0003' 'TABLE_TPROXY=100' 'TABLE_TUN_UDP=101' 'PREF_TPROXY=1000' 'PREF_TUN_UDP=1001' 'ASCLASH_OPERATION_LOCK_HELD=false' 'CLASH_RULES_UPDATE_LOCK=/tmp/asclash-route-test-lock' 'msg() { :; }' 'warn() { :; }'
+	printf '%s\n' '#!/bin/sh' 'MARK_TPROXY=0x0001' 'MARK_TUN_UDP=0x0003' 'TABLE_TPROXY=100' 'TABLE_TUN_UDP=101' 'PREF_TPROXY=1000' 'PREF_TUN_UDP=1001' 'ASCLASH_OPERATION_LOCK_HELD=false' "CLASH_RULES_UPDATE_LOCK=$TEST_DIR/operation.flock" 'msg() { :; }' 'warn() { :; }'
+	extract_function acquire_update_lock
 	extract_function release_update_lock
 	extract_function with_operation_lock
 	extract_function tun_route_reset_rule
@@ -28,12 +29,14 @@ extract_function() {
 	cat <<'EOF'
 ip() {
   printf '%s\n' "$*" >> "$IP_CALLS"
-  case "$1 $2" in
-    'rule del'|'route del') return 1 ;;
-    'route show') [ "${LOCAL_UDP_ROUTE:-false}" = false ] || printf '%s\n' 'local default dev lo';;
+  case "$*" in
+    'link show dev clash-tun') [ "${TUN_PRESENT:-false}" = true ];;
+    'rule del '*|'route del '*) return 1 ;;
+    '-4 route show '*) [ "${LOCAL_UDP_ROUTE:-false}" = false ] || printf '%s\n' 'local default dev lo';;
     *) return 0 ;;
   esac
 }
+nft() { [ "${FIREWALL_ACTIVE:-true}" = true ]; }
 load_all_settings_once() { :; }
 PROXY_MODE=mixed
 setup_routing_rules
@@ -75,6 +78,12 @@ grep -Fq 'route replace local default dev lo table 101' "$IP_CALLS"
 ! grep -Fq 'rule add pref 1000 ' "$IP_CALLS"
 LOCAL_UDP_ROUTE=true tun_route_fallback_unlocked
 ! grep -Fq 'route replace unreachable default table 101' "$IP_CALLS"
+: > "$IP_CALLS"
+TUN_PRESENT=true tun_route_fallback_unlocked
+! grep -Fq 'route replace' "$IP_CALLS"
+: > "$IP_CALLS"
+FIREWALL_ACTIVE=false tun_route_fallback_unlocked
+[ ! -s "$IP_CALLS" ]
 EOF
 } > "$TEST_DIR/test.sh"
 

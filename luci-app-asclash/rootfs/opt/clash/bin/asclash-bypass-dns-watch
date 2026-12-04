@@ -9,6 +9,16 @@ stop_child() {
     exit 0
 }
 trap stop_child HUP INT TERM
+for arg do
+    case "$arg" in
+        --interface=*)
+            if [ -e /tmp/clash/device-bypass.suspended ]; then
+                /opt/clash/bin/clash-rules device-bypass-recover "$child" </dev/null &
+            fi
+            break
+            ;;
+    esac
+done
 wait "$child"
 rc=$?
 for arg do

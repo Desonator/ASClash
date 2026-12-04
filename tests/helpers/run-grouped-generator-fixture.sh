@@ -28,6 +28,15 @@ if [ "$capture" = 1 ]; then
 fi
 
 mkdir -p "$TEST_RUNTIME"
+if [ ! -x "$TEST_ROOT/go/cidr-intersect" ]; then
+    root=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
+    mkdir -p "$TEST_ROOT/go"
+    if [ -n "${ASCLASH_TEST_GO_HELPER:-}" ]; then
+        cp "$ASCLASH_TEST_GO_HELPER" "$TEST_ROOT/go/cidr-intersect"
+    else
+        "${GO_BIN:-go}" build -o "$TEST_ROOT/go/cidr-intersect" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+    fi
+fi
 for name in \
 	profile_now_ms profile_run select_rule_provider_rows clear_grouped_port_artifacts \
 	extract_ipv4_cidr_from_rule_provider_file extract_classical_and_ipcidr_entries \
@@ -64,7 +73,7 @@ if [ "$capture" = 1 ]; then
 		active && /operand_file="\$provider_cache"/ {
 			print; print "                    record_provider_input top \"$provider\" \"$operand_file\" || exit 1"; top++; next
 		}
-		active && /^    # Deduplicate metadata/ { active=0 }
+		active && /^    local finalized_dir / { active=0 }
 		{ print }
 		END { if (rules!=1 || sources!=1 || auto!=1 || payload!=1 || nested!=1 || top!=1) exit 1 }
 	' "$FUNCTIONS" > "$FUNCTIONS.instrumented"

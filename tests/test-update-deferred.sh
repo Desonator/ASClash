@@ -6,11 +6,9 @@ RULES_SCRIPT="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
-awk '
-  /^update_rules\(\) \{/ { active=1 }
-  active && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ /^update_rules\(\) \{/ { exit }
-  active { print }
-' "$RULES_SCRIPT" > "$TEST_DIR/update-function.sh"
+sed -n -e '/^update_rules() {/,/^}/p' \
+    -e '/^update_fakeip_whitelist_sets() {/,/^}/p' "$RULES_SCRIPT" |
+    sed "s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/update-function.sh"
 
 cat > "$TEST_DIR/test.sh" <<'EOF'
 #!/bin/sh
@@ -32,4 +30,65 @@ update_rules
 EOF
 
 sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
-printf '%s\n' 'Update deferral without active firewall tests passed.'
+
+(
+    . "$TEST_DIR/update-function.sh"
+    GROUPED_FAKEIP_PORT_RULES_ENABLED=true
+    GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
+    grouped_refresh_defer_whitelist=true
+    grouped_refresh_whitelist_digest=""
+    ASCLASH_PROGRESS_ID=test
+    ASCLASH_UPDATE_DEFERRED=false
+    GROUPED_FAKEIP_MISSING_SOURCES_FILE="$TEST_DIR/missing"
+    GROUPED_FAKEIP_DIGEST_FILE="$TEST_DIR/generated"
+    GROUPED_FAKEIP_APPLIED_DIGEST_FILE="$TEST_DIR/applied"
+    FAKEIP_WHITELIST_DIGEST_FILE="$TEST_DIR/whitelist"
+    SUBSCRIPTION_CACHE_FILE="$TEST_DIR/subscription"
+    PROXY_SERVERS_APPLIED_FILE="$TEST_DIR/proxy-applied"
+    : > "$PROXY_SERVERS_APPLIED_FILE"
+    printf '%s\n' previous > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
+    printf '%s\n' previous-plain > "$FAKEIP_WHITELIST_DIGEST_FILE"
+    hash() { :; }
+    nft() { case "$*" in 'list table inet clash'|'list set inet clash proxy_servers') return 0 ;; esac; return 1; }
+    msg() { :; }
+    warn() { :; }
+    set_list_progress() { :; }
+    load_all_settings_once() { :; }
+    profile_run() { shift; "$@"; }
+    extract_fake_ip_config() { printf '%s\n' '198.18.0.0/15|whitelist'; }
+    refresh_fakeip_whitelist_file() {
+        FAKEIP_REFRESH_ISSUES=""
+        FAKEIP_REFRESH_FALLBACK=false
+        FAKEIP_REFRESH_STATE=generated
+    }
+    stage_fakeip_whitelist_entries() { :; }
+    fakeip_whitelist_digest() { printf '%s\n' new-plain; }
+    generate_grouped_port_sources() {
+        printf '%s\n' new > "$GROUPED_FAKEIP_DIGEST_FILE"
+    }
+    cache_subscription_ips() { touch "$TEST_DIR/cache-refreshed"; }
+    extract_server_ips() { :; }
+    printf '%s\n' 'provider-a|/missing|missing' > "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
+    update_rules
+    [ "$ASCLASH_UPDATE_DEFERRED" = true ]
+    [ "$ASCLASH_GROUPED_STATE" = partial ]
+    [ ! -e "$TEST_DIR/cache-refreshed" ]
+    [ -z "$grouped_refresh_whitelist_digest" ]
+    [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = previous ]
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = previous-plain ]
+
+    ASCLASH_UPDATE_DEFERRED=false
+    rm "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
+    update_rules
+    [ "$ASCLASH_UPDATE_DEFERRED" = false ]
+    [ "$grouped_refresh_whitelist_digest" = new-plain ]
+    [ -e "$TEST_DIR/cache-refreshed" ]
+
+    grouped_refresh_whitelist_digest=""
+    rm "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
+    printf '%s\n' 'provider-a|/missing|missing' > "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
+    update_rules
+    [ "$ASCLASH_UPDATE_DEFERRED" = false ]
+    [ "$grouped_refresh_whitelist_digest" = new-plain ]
+)
+printf '%s\n' 'Update deferral and incomplete provider recovery tests passed.'

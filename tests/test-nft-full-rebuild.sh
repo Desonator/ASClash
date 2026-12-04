@@ -1,0 +1,148 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/bin" "$work/state"
+sed '/^case "$1" in$/,$d' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
+    sed -e "s@/tmp/clash@$work/state@g" -e "s@/var/run/asclash-rules.flock@$work/state/operation.flock@g" \
+        -e "s@/opt/clash/lib/grouped-go@$work/bin@g" > "$work/functions"
+"${GO_BIN:-go}" build -o "$work/bin/cidr-intersect" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+cat > "$work/bin/nft" <<'EOF'
+#!/bin/sh
+if [ "$1" = -f ] && [ "${2##*/}" = transaction ]; then
+    if [ "${FAIL_NFT_COMMIT:-false}" = true ] ||
+       { [ -n "${FAIL_NFT_COMMIT_ONCE:-}" ] && [ ! -e "$FAIL_NFT_COMMIT_ONCE" ] &&
+         touch "$FAIL_NFT_COMMIT_ONCE"; }; then
+        { cat "$2"; printf '%s\n' 'delete chain inet clash chain_that_does_not_exist'; } |
+            "$REAL_NFT" -f -
+        exit $?
+    fi
+fi
+exec "$REAL_NFT" "$@"
+EOF
+chmod +x "$work/bin/nft"
+REAL_NFT=${NFT_BIN:-$(command -v nft)}
+export REAL_NFT
+PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
+    w=$1
+    . "$w/functions"
+    ASCLASH_PROFILE_FILE=""
+    load_all_settings_once() { :; }
+    msg() { :; }
+    warn() { :; }
+    prepare_device_bypass() { return 0; }
+    get_included_interfaces() { printf "br-lan\n"; }
+    get_wan_interface() { printf "pppoe-wan\n"; }
+    uci() { printf "53\n"; }
+    MODE=explicit GROUPED_FAKEIP_PORT_RULES_ENABLED=true GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
+    FORCE_DNS_REDIRECT=true REDIRECT_PORT=17893 TPROXY_PORT=7894 BLOCK_QUIC=true
+    printf "set_0123456789ab|tcp|443|proxy\n" > "$w/state/fakeip_port_groups"
+    printf "203.0.113.0/24\n" > "$w/state/fakeip_port_group_set_0123456789ab.cidr"
+    printf "original\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
+    command nft add table inet fw4
+    command nft add chain inet fw4 input
+    command nft add chain inet fw4 forward
+    PROXY_MODE=mixed
+    repair_forward_rules
+    ! command nft list table inet fw4 | grep -q asclash-fwd
+    apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+    publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+    rm -rf "$NFT_REBUILD_PENDING"
+    [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
+    validate_forward_state
+    handle=$(command nft -a list chain inet fw4 forward |
+        sed -n "s/.*oifname.*asclash-fwd.*# handle //p")
+    command nft delete rule inet fw4 forward handle "$handle"
+    if validate_forward_state; then echo "incomplete TUN hooks accepted" >&2; exit 1; fi
+    command nft add rule inet fw4 forward oifname clash-tun drop comment asclash-fwd
+    if validate_forward_state; then echo "invalid TUN hook accepted" >&2; exit 1; fi
+    command nft -s list table inet fw4 > "$w/partial-fw4"
+    if FAIL_NFT_COMMIT=true repair_forward_rules; then
+        echo "invalid TUN repair unexpectedly committed" >&2; exit 1
+    fi
+    command nft -s list table inet fw4 > "$w/failed-fw4"
+    cmp "$w/partial-fw4" "$w/failed-fw4"
+    FAIL_NFT_COMMIT_ONCE="$w/retry-triggered" repair_forward_rules_after_reload
+    [ -f "$w/retry-triggered" ]
+    validate_forward_state
+    command nft flush table inet fw4
+    command nft add chain inet fw4 input
+    command nft add chain inet fw4 forward
+    command nft add rule inet fw4 forward ip daddr 192.0.2.1 accept comment foreign
+    flock "$CLASH_RULES_UPDATE_LOCK" sh -c "touch \"\$1/fw4-lock-ready\"; for i in 1 2 3 4 5; do [ ! -e \"\$1/fw4-lock-release\" ] || exit 0; sleep 1; done" sh "$w" &
+    holder=$!
+    while [ ! -e "$w/fw4-lock-ready" ]; do command sleep 0.05; done
+    (
+        sleep() {
+            # Collapse the initial lock wait and release only for the retry.
+            if [ "$1" -eq 2 ]; then
+                touch "$w/fw4-lock-release"
+                while ! flock -n "$CLASH_RULES_UPDATE_LOCK" true; do command sleep 0.05; done
+            fi
+        }
+        repair_forward_rules_after_reload
+    )
+    wait "$holder"
+    [ -e "$w/fw4-lock-release" ]
+    validate_forward_state
+    repair_forward_rules
+    [ "$(command nft list table inet fw4 | grep -c asclash-fwd)" -eq 3 ]
+    command nft list chain inet fw4 forward | grep -q foreign
+    command nft -s list table inet clash > "$w/before"
+    command nft -s list table inet fw4 > "$w/fw4-before"
+    printf "replacement\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
+    PROXY_MODE=redirect_tproxy
+    if FAIL_NFT_COMMIT=true apply_nft_rules_impl "" 198.18.0.0/15 whitelist; then
+        echo "invalid transaction unexpectedly committed" >&2; exit 1
+    fi
+    command nft -s list table inet clash > "$w/after"
+    command nft -s list table inet fw4 > "$w/fw4-after"
+    cmp "$w/before" "$w/after"
+    cmp "$w/fw4-before" "$w/fw4-after"
+    [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
+    apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    command nft list chain inet clash tcp_redirect_prerouting | grep -q "redirect to :17893"
+    command nft list chain inet clash CLASH_GROUPED | grep -q "@fp_0123456789ab"
+    ! command nft list table inet fw4 | grep -q asclash-fwd
+    rollback_nft_rules "" || :
+    command nft -s list table inet clash > "$w/after"
+    command nft -s list table inet fw4 > "$w/fw4-after"
+    cmp "$w/before" "$w/after"
+    cmp "$w/fw4-before" "$w/fw4-after"
+    [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
+    rm -rf "$NFT_REBUILD_PENDING"
+    apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+    [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = replacement ]
+    rm -rf "$NFT_REBUILD_PENDING"
+    for mode in tproxy tun mixed redirect_tun redirect_tproxy; do
+        PROXY_MODE=$mode
+        apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+        command nft list chain inet clash CLASH_GROUPED | grep -q "@fp_0123456789ab"
+        case "$mode" in
+            tun|mixed|redirect_tun)
+                [ "$(command nft list table inet fw4 | grep -c asclash-fwd)" -eq 3 ] ;;
+            *)
+                ! command nft list table inet fw4 | grep -q asclash-fwd ;;
+        esac
+        publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+        rm -rf "$NFT_REBUILD_PENDING"
+        printf "Full nftables rebuild: %s\n" "$mode"
+    done
+    ip -4 rule add pref 777 fwmark 0x3 lookup 101
+    ip -4 rule add pref 1001 fwmark 0x3/0xff lookup 101
+    if policy_rule_exists 0x3 101 1001; then echo "foreign policy rule accepted" >&2; exit 1; fi
+    ip -4 rule add pref 1001 fwmark 0x3 lookup 101
+    policy_rule_exists 0x3 101 1001
+    rm -f "$w/state/fakeip_port_groups"
+    apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+    [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+    if command nft list chain inet clash CLASH_GROUPED | grep -q "ip daddr @fp_"; then
+        echo "old grouped rules survived an empty rebuild" >&2
+        exit 1
+    fi
+' sh "$work"
+echo 'Full nftables rebuild commits rules and fw4 hooks together, and preserves live state on failure.'

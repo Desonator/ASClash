@@ -8,12 +8,12 @@ fail() { printf 'provider cache verify: %s\n' "$1" >&2; exit 2; }
 rules=$1 source=$2 behavior=$3 normalized=$4 parsed_dir=$5
 [ -r "$rules" ] && [ -s "$source" ] && [ -r "$source" ] && [ -r "$normalized" ] || fail 'source or cache unreadable'
 case "$behavior" in classical|ipcidr) ;; *) fail 'unsupported behavior' ;; esac
-grep -Fq 'digest|$behavior|$kind|$format|v1' "$rules" || fail 'unsupported parsed-cache key format'
+grep -Fq 'digest|$behavior|$kind|$format|v2' "$rules" || fail 'unsupported parsed-cache key format'
 hash=sha256sum
 command -v "$hash" >/dev/null 2>&1 || hash=md5sum
 source_before=$("$hash" "$source") || fail 'cannot hash source'; source_before=${source_before%% *}
 format=text; case "$source" in *.mrs) format=mrs ;; esac
-key=$(printf '%s\n' "$source_before|$behavior|ipv4|$format|v1" | "$hash") || fail 'cannot derive key'; key=${key%% *}
+key=$(printf '%s\n' "$source_before|$behavior|ipv4|$format|v2" | "$hash") || fail 'cannot derive key'; key=${key%% *}
 parsed="$parsed_dir/$key.parsed"
 [ -f "$parsed" ] && [ ! -L "$parsed" ] && [ -r "$parsed" ] || fail 'content-keyed parsed cache missing'
 parse_source=$source

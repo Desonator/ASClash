@@ -4,14 +4,13 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-for fn in profile_now_ms profile_run run_grouped_renderer_stage intersect_grouped_cidrs is_valid_ip is_valid_ipv4_cidr extract_classical_and_ipcidr_entries; do
+for fn in profile_now_ms profile_run run_grouped_renderer_stage intersect_grouped_cidrs is_valid_ip is_valid_ipv4_cidr extract_classical_and_ipcidr_entries intersect_ipv4_cidr_files; do
     awk -v fn="$fn" '
         $0 ~ ("^" fn "\\(\\) [({]") { active=1 }
         active { print }
         active && /^[})]$/ { exit }
     ' "$rules"
 done > "$work/raw"
-cat "$root/luci-app-asclash/experimental/grouped-intersect-go.sh" >> "$work/raw"
 sed "s@/opt/clash/lib/grouped-go@$work@g; s@/tmp/clash@$work@g" "$work/raw" > "$work/functions"
 . "$work/functions"
 

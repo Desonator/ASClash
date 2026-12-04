@@ -1,0 +1,84 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export work
+mkdir -p "$work/bin"
+sed -e "s@/opt/clash@$work@g" \
+    -e "s@/tmp/asclash-config-save.status@$work/status@g" \
+    -e "s@/var/run/asclash-rules.flock@$work/operation.flock@g" \
+    "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-config-save" > "$work/worker"
+REAL_MV=$(command -v mv)
+export REAL_MV
+cat > "$work/bin/mv" <<'EOF'
+#!/bin/sh
+if [ "${FAIL_SETTINGS_RENAME:-false}" = true ] && [ "$3" = "$work/settings" ]; then
+    exit 1
+fi
+exec "$REAL_MV" "$@"
+EOF
+chmod +x "$work/bin/mv"
+export PATH="$work/bin:$PATH"
+
+snapshot() {
+    local snapshot
+    snapshot=$(sh "$work/worker" snapshot) || return 1
+    settings_revision=${snapshot%%|*}
+    config_revision=${snapshot#*|}
+}
+
+run_job() {
+    local token="$1" expected="$2" i=0
+    printf 'new mode\n' > "$work/settings.tmp-$token"
+    printf 'new config\n' > "$work/config.yaml.tmp-$token"
+    sh "$work/worker" save-pair "$token" "$work/settings.tmp-$token" "$work/config.yaml.tmp-$token" \
+        "$settings_revision" "$config_revision" > /dev/null
+    while ! grep -Fxq "$token|$expected" "$work/status" 2>/dev/null; do
+        i=$((i + 1))
+        if [ "$i" -gt 10 ]; then cat "$work/status"; return 1; fi
+        sleep 1
+    done
+    flock "$work/operation.flock" true
+    [ ! -e "$work/settings.tmp-$token" ] && [ ! -e "$work/config.yaml.tmp-$token" ]
+}
+
+printf 'old config\n' > "$work/config.yaml"
+snapshot
+[ "$settings_revision" = missing ]
+run_job first-save done
+grep -Fxq 'new config' "$work/config.yaml"
+grep -Fxq 'new mode' "$work/settings"
+
+printf 'old mode\n' > "$work/settings"
+printf 'old config\n' > "$work/config.yaml"
+snapshot
+FAIL_SETTINGS_RENAME=true run_job failed-settings failed
+grep -Fxq 'old config' "$work/config.yaml"
+grep -Fxq 'old mode' "$work/settings"
+
+printf 'newer config\n' > "$work/config.yaml"
+run_job stale-config conflict
+grep -Fxq 'newer config' "$work/config.yaml"
+grep -Fxq 'old mode' "$work/settings"
+
+snapshot
+printf 'editor config\n' > "$work/config.yaml.tmp-editor"
+new_revision=$(sh "$work/worker" commit-config "$work/config.yaml.tmp-editor" "$config_revision")
+printf 'another config\n' > "$work/config.yaml"
+printf 'older config\n' > "$work/config.yaml.tmp-rollback"
+if sh "$work/worker" commit-config "$work/config.yaml.tmp-rollback" "$new_revision"; then exit 1; fi
+grep -Fxq 'another config' "$work/config.yaml"
+
+sed -e "s@/opt/clash@$work@g" \
+    -e "s@/var/run/asclash-rules.flock@$work/operation.flock@g" \
+    "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-reload" > "$work/reload"
+status=0
+sh "$work/reload" "$new_revision" || status=$?
+[ "$status" -eq 12 ]
+snapshot
+status=0
+flock "$work/operation.flock" sh "$work/reload" "$config_revision" || status=$?
+[ "$status" -eq 11 ]
+
+printf '%s\n' 'Settings pair rollback, first save and stale revision guards passed.'

@@ -1,0 +1,144 @@
+#!/bin/sh
+
+set -u
+umask 077
+
+CLASH_DIR=/opt/clash
+CLASH_INIT=/etc/init.d/clash
+STATUS_FILE=/tmp/asclash-kernel-install.status
+LOCK_FILE=/var/run/asclash-kernel-install.flock
+LOG_FILE=/var/run/asclash-kernel-install.log
+
+write_status() {
+    local state="$1" detail="${2:-}" temp
+    temp=$(mktemp "$STATUS_FILE.XXXXXX") || return 1
+    if printf '%s|%s|%s\n' "$state" "$token" "$detail" > "$temp" &&
+       mv -f "$temp" "$STATUS_FILE"; then
+        return 0
+    fi
+    rm -f "$temp"
+    return 1
+}
+
+wait_for_stop() {
+    local attempts=0
+    while "$CLASH_INIT" running; do
+        [ "$attempts" -lt 10 ] || return 1
+        attempts=$((attempts + 1))
+        sleep 1
+    done
+}
+
+install_kernel() {
+    local work target="$CLASH_DIR/bin/clash" was_running=false
+    local stop_requested=false replace_attempted=false committed=false detail=download
+
+    work=$(mktemp -d "$CLASH_DIR/bin/.kernel-install.XXXXXX") || {
+        write_status failed staging
+        exit 1
+    }
+
+    finish_install() {
+        local status=$?
+        trap - EXIT
+        # If cleanup itself is interrupted, keep the backup on the router.
+        trap '' HUP INT TERM
+        if [ "$committed" = false ]; then
+            if [ "$replace_attempted" = true ]; then
+                if "$CLASH_INIT" running && { ! "$CLASH_INIT" stop || ! wait_for_stop; }; then
+                    detail=rollback
+                elif [ -f "$work/previous" ]; then
+                    if [ ! "$work/previous" -ef "$target" ]; then
+                        mv -f "$work/previous" "$target" || detail=rollback
+                    fi
+                else
+                    rm -f "$target" || detail=rollback
+                fi
+            fi
+            if [ "$detail" != rollback ] && [ "$was_running" = true ] &&
+               [ "$stop_requested" = true ] && ! "$CLASH_INIT" running; then
+                { "$CLASH_INIT" start && "$CLASH_INIT" running; } || detail=rollback
+            fi
+            if [ "$detail" = rollback ]; then
+                logger -t asclash-kernel-install "Rollback incomplete; staging directory retained: $work"
+            else
+                rm -rf "$work"
+            fi
+            logger -t asclash-kernel-install "Kernel installation failed at $detail; see $LOG_FILE"
+            write_status failed "$detail" || :
+        else
+            rm -rf "$work"
+            write_status done || :
+        fi
+        exit "$status"
+    }
+    trap finish_install EXIT
+    trap 'exit 1' HUP INT TERM
+
+    write_status downloading || exit 1
+    detail=staging
+    # A successful decompressor alone cannot confirm a successful download.
+    # Both processes must finish before the service or its binary is touched.
+    if ! {
+        curl -fLsS --proto-redir '=https' --connect-timeout 15 --max-time 300 "$url" &&
+            : > "$work/downloaded"
+    } | gzip -dc > "$work/kernel"; then
+        exit 1
+    fi
+    detail=download
+    [ -f "$work/downloaded" ] || exit 1
+    detail=validation
+    chmod 0755 "$work/kernel" &&
+        "$work/kernel" -v &&
+        "$work/kernel" -d "$CLASH_DIR" -t || exit 1
+
+    detail=backup
+    if [ -f "$target" ]; then
+        ln "$target" "$work/previous" 2>/dev/null ||
+            cp -p "$target" "$work/previous" || exit 1
+    fi
+    detail=stop
+    write_status activating || exit 1
+    if "$CLASH_INIT" running; then
+        was_running=true
+        stop_requested=true
+        "$CLASH_INIT" stop && wait_for_stop || exit 1
+    fi
+
+    detail=install
+    replace_attempted=true
+    mv -f "$work/kernel" "$target" || exit 1
+    if [ "$was_running" = true ]; then
+        detail=start
+        "$CLASH_INIT" start && "$CLASH_INIT" running || exit 1
+    fi
+
+    local fingerprint
+    if fingerprint=$(md5sum "$target"); then
+        printf '{"repo":"%s","fingerprint":"%s"}\n' "$repo" "${fingerprint%% *}" > "$work/origin" &&
+            mv -f "$work/origin" "$CLASH_DIR/bin/kernel-origin.json" || :
+    fi
+    committed=true
+    exit 0
+}
+
+[ "$#" -eq 4 ] && [ "$1" = start ] || exit 2
+token="$2" repo="$3" url="$4"
+case "$token" in *[!a-zA-Z0-9-]*) exit 2 ;; esac
+case "$repo" in *[!a-zA-Z0-9_./-]*) exit 2 ;; esac
+case "$url" in *[!a-zA-Z0-9_./:+-]*) exit 2 ;; esac
+printf '%s\n' "$token" | grep -Eq '^[a-zA-Z0-9-]{1,64}$' || exit 2
+printf '%s\n' "$repo" | grep -Eq '^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$' || exit 2
+case "$url" in
+    "https://github.com/$repo/releases/download/"*.gz) ;;
+    *) exit 2 ;;
+esac
+printf '%s\n' "$url" | grep -Eq '^https://github\.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/releases/download/[a-zA-Z0-9_.+-]+/[a-zA-Z0-9_.+-]+\.gz$' ||
+    exit 2
+
+exec 7>>"$LOCK_FILE" || exit 1
+flock -n 7 || { printf '%s\n' 'Another kernel installation is running' >&2; exit 1; }
+write_status queued || exit 1
+: > "$LOG_FILE" || { write_status failed staging; exit 1; }
+( install_kernel ) </dev/null >"$LOG_FILE" 2>&1 &
+printf '%s\n' started

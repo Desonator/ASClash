@@ -11,7 +11,7 @@ const WRITE_INLINE_MAX = 32768;
 const MAX_CLASH_TEST_ERROR_LEN = 8000;
 const LIST_PROGRESS_PATH = '/tmp/clash/asclash-list-progress';
 // Keep in sync with luci-app-asclash/Makefile PKG_VERSION.
-const ASCLASH_VERSION = '4.8.6.0';
+const ASCLASH_VERSION = '4.8.6.1';
 
 function unescapeLogString(s) {
     return String(s)
@@ -190,17 +190,69 @@ async function removeFile(path) {
     } catch (_e) {}
 }
 
-async function writeFileAtomic(path, content) {
+const CONFIG_SAVE_HELPER = '/opt/clash/bin/asclash-config-save';
+
+async function configRevisions() {
+    const result = await fs.exec(CONFIG_SAVE_HELPER, ['snapshot']);
+    const revisions = String(result.stdout || '').trim().split('|');
+    if (result.code !== 0 || revisions.length !== 2 ||
+        revisions.some(value => !/^(?:missing|[a-f0-9]{64})$/.test(value)))
+        throw new Error((result.stderr || '').trim() || _('Could not read the current configuration revisions.'));
+    return { settings: revisions[0], config: revisions[1] };
+}
+
+async function commitConfigFile(action, tempPath, revision) {
+    const result = await fs.exec(CONFIG_SAVE_HELPER, [action, tempPath, revision]);
+    if (result.code !== 0)
+        throw new Error((result.stderr || '').trim() || _('Could not save the configuration file.'));
+    return result.stdout.trim();
+}
+
+async function writeConfigFileChecked(path, content, revision) {
     const tempPath = path + '.tmp-' + Date.now() + '-' + Math.random().toString(36).slice(2);
     try {
         await writeFile(tempPath, content);
-        const result = await fs.exec('/bin/mv', ['-f', tempPath, path]);
-        if (result.code !== 0)
-            throw new Error((result.stderr || result.stdout || '').trim() || 'atomic rename failed');
-    } catch (e) {
+        const action = path === '/opt/clash/settings' ? 'commit-settings' : 'commit-config';
+        return await commitConfigFile(action, tempPath, revision);
+    } finally {
         await removeFile(tempPath);
+    }
+}
+
+async function saveSettingsPair(content, configPath, revisions) {
+    const token = Date.now() + '-' + Math.random().toString(36).slice(2);
+    const settingsPath = '/opt/clash/settings.tmp-' + token;
+    try {
+        await writeFile(settingsPath, content);
+    } catch (e) {
+        await removeFile(settingsPath);
+        await removeFile(configPath);
         throw e;
     }
+    let response;
+    try {
+        response = await fs.exec(CONFIG_SAVE_HELPER, ['save-pair', token, settingsPath, configPath,
+            revisions.settings, revisions.config]);
+    } catch (_e) {
+        // The router may already own the staged files.
+    }
+    if (response && response.code !== 0) {
+        await removeFile(settingsPath);
+        await removeFile(configPath);
+        throw new Error((response.stderr || '').trim() || _('Could not start saving settings.'));
+    }
+    for (let attempt = 0; attempt < 20; attempt++) {
+        const status = await L.resolveDefault(fs.read('/tmp/asclash-config-save.status'), '');
+        const [job, state] = status.trim().split('|');
+        if (job === token) {
+            if (state === 'done') return;
+            if (state === 'conflict') throw new Error(_('Settings or configuration changed. Reload the page and retry.'));
+            if (state === 'rollback-failed') throw new Error(_('Could not restore the previous configuration. Check the system log.'));
+            if (state === 'failed') throw new Error(_('Could not save settings. The previous configuration was retained.'));
+        }
+        await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    throw new Error(_('The result of saving settings is unknown. Reload the page to check before retrying.'));
 }
 
 async function stageValidatedConfig(content) {
@@ -222,12 +274,8 @@ async function stageValidatedConfig(content) {
     }
 }
 
-async function commitStagedConfig(tempPath) {
-    const result = await fs.exec('/bin/mv', ['-f', tempPath, '/opt/clash/config.yaml']);
-    if (result.code !== 0) {
-        await removeFile(tempPath);
-        throw new Error((result.stderr || result.stdout || '').trim() || 'config rename failed');
-    }
+async function commitStagedConfig(tempPath, revision) {
+    return commitConfigFile('commit-config', tempPath, revision);
 }
 
 async function discardStagedConfig(tempPath) {
@@ -403,7 +451,9 @@ return L.Class.extend({
     bumpRpcTimeout: bumpRpcTimeout,
     execDetached: execDetached,
     writeFile: writeFile,
-    writeFileAtomic: writeFileAtomic,
+    configRevisions: configRevisions,
+    writeConfigFileChecked: writeConfigFileChecked,
+    saveSettingsPair: saveSettingsPair,
     stageValidatedConfig: stageValidatedConfig,
     commitStagedConfig: commitStagedConfig,
     discardStagedConfig: discardStagedConfig,

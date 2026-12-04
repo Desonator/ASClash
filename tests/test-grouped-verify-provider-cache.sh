@@ -11,7 +11,7 @@ cp "$tmp/provider.yaml" "$tmp/original.yaml"
 printf '%s\n' '192.0.2.0/24' '10.0.0.0/8' 'invalid' '192.0.2.0/24' > "$tmp/raw"
 printf '%s\n' '10.0.0.0/8' '192.0.2.0/24' > "$tmp/normalized"
 digest=$(sha256sum "$tmp/provider.yaml"); digest=${digest%% *}
-key=$(printf '%s\n' "$digest|classical|ipv4|text|v1" | sha256sum); key=${key%% *}
+key=$(printf '%s\n' "$digest|classical|ipv4|text|v2" | sha256sum); key=${key%% *}
 cp "$tmp/raw" "$tmp/parsed/$key.parsed"
 sh "$verify" "$rules" "$tmp/provider.yaml" classical "$tmp/normalized" "$tmp/parsed" >/dev/null
 mv "$tmp/parsed/$key.parsed" "$tmp/saved.parsed"
@@ -44,7 +44,7 @@ if sh "$verify" "$rules" "$tmp/provider.yaml" classical "$tmp/normalized" "$tmp/
 mkdir "$tmp/mrs-conversions"
 printf 'test-mrs-bytes\n' > "$tmp/provider.mrs"
 mrs_hash=$(sha256sum "$tmp/provider.mrs"); mrs_hash=${mrs_hash%% *}
-mrs_key=$(printf '%s\n' "$mrs_hash|ipcidr|ipv4|mrs|v1" | sha256sum); mrs_key=${mrs_key%% *}
+mrs_key=$(printf '%s\n' "$mrs_hash|ipcidr|ipv4|mrs|v2" | sha256sum); mrs_key=${mrs_key%% *}
 printf '%s\n' '203.0.113.0/24' > "$tmp/parsed/$mrs_key.parsed"
 printf '%s\n' '203.0.113.0/24' > "$tmp/mrs-normalized"
 if ASCLASH_MRS_CACHE_DIR="$tmp/mrs-conversions" sh "$verify" "$rules" "$tmp/provider.mrs" ipcidr "$tmp/mrs-normalized" "$tmp/parsed" >/dev/null 2>&1; then exit 1; fi

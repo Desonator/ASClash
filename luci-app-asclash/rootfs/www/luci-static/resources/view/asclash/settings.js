@@ -608,8 +608,8 @@ function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
         'class': 'cbi-section',
         'style': 'margin:12px 0;padding:12px;border:1px solid ' + PANEL_BORDER + ';border-radius:5px;background:' + PANEL_CARD_BG + ';color:' + PANEL_TEXT + ';'
     });
-    container.appendChild(E('h3', { 'style': 'margin:0 0 6px;' }, _('Direct routing for reserved DHCP devices')));
-    container.appendChild(E('p', { 'class': 'cbi-section-descr', 'style': 'margin:0 0 10px;' },
+    container.appendChild(E('h3', { 'style': SETTINGS_HEADING_STYLE + 'margin:0 0 6px;' }, _('Direct routing for reserved DHCP devices')));
+    container.appendChild(E('p', { 'class': 'cbi-section-descr', 'style': SETTINGS_DESCRIPTION_STYLE + 'margin:0 0 10px;' },
         _('Selected devices on the detected LAN bypass Mihomo and use a separate DNS listener. If the listener is unavailable, the regular network policy applies.')));
 
     if (!dhcpAvailable) {
@@ -770,7 +770,8 @@ HWID_DEVICE_OS=${hwidDeviceOS}
 MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
 `;
 
-        const previousSettings = await L.resolveDefault(fs.read('/opt/clash/settings'), '');
+        const revisions = await view_asclash_utils.configRevisions();
+        const previousSettings = revisions.settings === 'missing' ? '' : await fs.read('/opt/clash/settings');
         const preservedBypassKeys = previousSettings.split(/\r?\n/).filter(line =>
             /^DEVICE_BYPASS_DNS_(PORT|UPSTREAM)=/.test(line) ||
             (!Array.isArray(managedDirectIPs) && /^DEVICE_BYPASS_IPS=/.test(line)));
@@ -779,61 +780,37 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
             preservedBypassKeys.push(`DEVICE_BYPASS_IPS=${addresses.join(',')}`);
         }
         if (preservedBypassKeys.length) settingsContent += preservedBypassKeys.join('\n') + '\n';
-        let configStage = null;
-        const configContent = await L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
-        const previousConfig = configContent;
-        if (configContent) {
-            let updatedConfig = transformProxyMode(configContent, proxyMode, tunStack);
+        const configContent = await fs.read('/opt/clash/config.yaml');
+        if (!configContent.trim()) throw new Error(_('The current configuration is empty.'));
+        let updatedConfig = transformProxyMode(configContent, proxyMode, tunStack);
 
-            if (enableHwid) {
-                const hwidValues = await getHwidValues();
-                updatedConfig = addHwidToYaml(
-                    updatedConfig,
-                    hwidUserAgent,
-                    hwidDeviceOS,
-                    hwidValues.hwid,
-                    hwidValues.verOs,
-                    hwidValues.deviceModel
-                );
-            }
-
-            if (Array.isArray(managedDirectIPs)) {
-                updatedConfig = removeLegacyDeviceDirectRules(updatedConfig);
-            }
-
-            configStage = await view_asclash_utils.stageValidatedConfig(updatedConfig);
-            if (!configStage.ok) {
-                ui.addNotification(null, E('div', {}, [
-                    E('p', _('Updated Clash configuration failed validation; settings were not saved.')),
-                    E('pre', {
-                        'style': 'margin:6px 0 0;padding:0 0 0 10px;font-size:11px;line-height:1.45;font-family:monospace;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto;background:none;border:0;border-left:2px solid rgba(0,0,0,0.18);'
-                    }, configStage.detail || _('unknown error'))
-                ]), 'error');
-                return false;
-            }
+        if (enableHwid) {
+            const hwidValues = await getHwidValues();
+            updatedConfig = addHwidToYaml(
+                updatedConfig,
+                hwidUserAgent,
+                hwidDeviceOS,
+                hwidValues.hwid,
+                hwidValues.verOs,
+                hwidValues.deviceModel
+            );
         }
 
-        try {
-            await view_asclash_utils.writeFileAtomic('/opt/clash/settings', settingsContent);
-            if (configStage)
-                await view_asclash_utils.commitStagedConfig(configStage.path);
-        } catch (e) {
-            if (configStage)
-                await view_asclash_utils.discardStagedConfig(configStage.path);
-            if (configStage && previousConfig !== null) {
-                try {
-                    await view_asclash_utils.writeFileAtomic('/opt/clash/config.yaml', previousConfig);
-                } catch (rollbackError) {
-                    e.message += '; ' + _('Failed to restore previous config.yaml: %s').format(rollbackError.message || String(rollbackError));
-                }
-            }
-            try {
-                await view_asclash_utils.writeFileAtomic('/opt/clash/settings', previousSettings);
-            } catch (rollbackError) {
-                e.message += '; failed to restore previous settings: ' + (rollbackError.message || String(rollbackError));
-            }
-            throw e;
+        if (Array.isArray(managedDirectIPs)) {
+            updatedConfig = removeLegacyDeviceDirectRules(updatedConfig);
         }
+
+        const configStage = await view_asclash_utils.stageValidatedConfig(updatedConfig);
+        if (!configStage.ok) {
+            ui.addNotification(null, E('div', {}, [
+                E('p', _('Updated Clash configuration failed validation; settings were not saved.')),
+                E('pre', {
+                    'style': 'margin:6px 0 0;padding:0 0 0 10px;font-size:11px;line-height:1.45;font-family:monospace;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto;background:none;border:0;border-left:2px solid rgba(0,0,0,0.18);'
+                }, configStage.detail || _('unknown error'))
+            ]), 'error');
+            return false;
+        }
+        await view_asclash_utils.saveSettingsPair(settingsContent, configStage.path, revisions);
 
         ui.addNotification(null, E('p', _('Settings saved. Please restart the Clash service for changes to take effect.')), 'info');
         return true;
@@ -967,10 +944,12 @@ async function getLatestMihomoRelease(repo = activeMihomoReleaseRepo) {
 async function persistMihomoReleaseRepo(repo) {
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo))
         throw new Error(_('Invalid GitHub repository. Use owner/repository format.'));
-    const current = await L.resolveDefault(fs.read('/opt/clash/settings'), '');
+    const revisions = await view_asclash_utils.configRevisions();
+    const current = revisions.settings === 'missing' ? '' : await fs.read('/opt/clash/settings');
     const lines = current.split(/\r?\n/).filter(line => !/^MIHOMO_RELEASE_REPO=/.test(line));
     lines.push(`MIHOMO_RELEASE_REPO=${repo}`);
-    await fs.write('/opt/clash/settings', lines.filter((line, index, all) => line || index < all.length - 1).join('\n') + '\n');
+    await view_asclash_utils.writeConfigFileChecked('/opt/clash/settings',
+        lines.filter((line, index, all) => line || index < all.length - 1).join('\n') + '\n', revisions.settings);
 }
 
 function normalizeVersion(str) {
@@ -1097,7 +1076,7 @@ function createKernelDownloadSection(releaseRepo = OFFICIAL_MIHOMO_REPO, onRepoS
     const isRussianUi = uiLang.startsWith('ru');
 
     container.appendChild(E('h2', _('Mihomo Kernel Management')));
-    container.appendChild(E('div', { 'class': 'cbi-section-descr' },
+    container.appendChild(E('div', { 'class': 'cbi-section-descr', 'style': SETTINGS_DESCRIPTION_STYLE },
         _('Download and manage the Mihomo (Clash Meta) kernel binary.')));
 
     const sourceSelect = E('select', { 'class': 'cbi-input-select', 'style': 'min-width: 190px;' }, [
@@ -1226,6 +1205,8 @@ function createKernelDownloadSection(releaseRepo = OFFICIAL_MIHOMO_REPO, onRepoS
 // =============================================================================
 
 let PANEL_TEXT = '#1f2937';
+const SETTINGS_HEADING_STYLE = 'font-size:1.1rem;line-height:1.3;';
+const SETTINGS_DESCRIPTION_STYLE = 'font-size:13px;line-height:1.4;';
 let PANEL_MUTED_TEXT = '#4b5563';
 let PANEL_INPUT_STYLE = 'background: #fff; color: #1f2937; border-color: #93c5fd;';
 let PANEL_CARD_BG = '#f9f9f9';
@@ -1242,13 +1223,8 @@ let PANEL_STATUS_TEXT_GREEN = '#155724';
 let PANEL_STATUS_TEXT_WARN = '#856404';
 
 function createModeSelector(currentMode) {
-    const container = E('div', { 'class': 'cbi-section' });
-
-    container.appendChild(E('h2', _('Interface Processing Mode')));
-    container.appendChild(E('div', { 'class': 'cbi-section-descr' },
-        _('Choose how to handle network interfaces for proxy processing.')));
-
-    const modeContainer = E('div', { 'style': 'margin: 15px 0;' });
+    const container = E('div');
+    const modeContainer = E('div', { style: 'margin:10px 0;' });
 
     const excludeRadio = E('input', {
         'type': 'radio', 'id': 'mode_exclude', 'name': 'interface_mode', 'value': 'exclude'
@@ -1263,7 +1239,7 @@ function createModeSelector(currentMode) {
             E('div', {}, [
                 E('strong', { 'style': 'display: block; margin-bottom: 5px;' },
                     '⭕ ' + _('Exclude Mode (Universal approach)')),
-                E('div', { 'style': 'color: ' + PANEL_MUTED_TEXT + '; font-size: 13px; line-height: 1.4;' },
+                E('div', { 'style': SETTINGS_DESCRIPTION_STYLE + 'color:' + PANEL_MUTED_TEXT + ';' },
                     _('Process traffic from ALL interfaces except selected ones. Automatically detects and excludes WAN. Recommended for most users.'))
             ])
         ])
@@ -1282,7 +1258,7 @@ function createModeSelector(currentMode) {
             E('div', {}, [
                 E('strong', { 'style': 'display: block; margin-bottom: 5px;' },
                     '🎯 ' + _('Explicit Mode (Precise control)')),
-                E('div', { 'style': 'color: ' + PANEL_MUTED_TEXT + '; font-size: 13px; line-height: 1.4;' },
+                E('div', { 'style': SETTINGS_DESCRIPTION_STYLE + 'color:' + PANEL_MUTED_TEXT + ';' },
                     _('Process traffic ONLY from selected interfaces. More secure but requires manual configuration. Recommended for advanced users.'))
             ])
         ])
@@ -1328,8 +1304,8 @@ function createModeSelector(currentMode) {
 function createProxyModeSection(currentProxyMode) {
     const container = E('div', { 'class': 'cbi-section' });
 
-    container.appendChild(E('h3', _('Proxy Mode')));
-    container.appendChild(E('div', { class: 'cbi-section-descr' },
+    container.appendChild(E('h3', { style: SETTINGS_HEADING_STYLE }, _('Proxy Mode')));
+    container.appendChild(E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE },
         _("Choose how TCP and UDP are sent to Mihomo. The selected mode applies to traffic that matches the ASClash interception rules.")));
 
     const modes = [
@@ -1348,7 +1324,7 @@ function createProxyModeSection(currentProxyMode) {
     }, modes.map(mode => E('option', { value: mode.id }, mode.label)));
     const hint = E('div', {
         id: 'proxy-mode-hint',
-        style: 'margin-top:8px;padding:10px;border-left:3px solid transparent;border-radius:3px;font-size:12px;background:' + PANEL_CARD_BG + ';color:' + PANEL_TEXT + ';'
+        style: SETTINGS_DESCRIPTION_STYLE + 'margin-top:8px;padding:10px;border-left:3px solid transparent;border-radius:3px;background:' + PANEL_CARD_BG + ';color:' + PANEL_TEXT + ';'
     });
 
     function updateHint() {
@@ -1378,8 +1354,8 @@ function createTunStackSection(currentTunStack) {
         'class': 'cbi-section'
     });
 
-    container.appendChild(E('h3', _('TUN Stack')));
-    container.appendChild(E('div', { 'class': 'cbi-section-descr' },
+    container.appendChild(E('h3', { style: SETTINGS_HEADING_STYLE }, _('TUN Stack')));
+    container.appendChild(E('div', { 'class': 'cbi-section-descr', 'style': SETTINGS_DESCRIPTION_STYLE },
         _('Choose Mihomo TUN stack. `system` uses the kernel; `gvisor` uses a userspace stack; `mixed` combines them; `mips` uses Mihomo’s own stack.')
     ));
 
@@ -1395,7 +1371,7 @@ function createTunStackSection(currentTunStack) {
 
     const hint = E('div', {
         'id': 'tun-stack-hint',
-        'style': 'margin-top: 8px; padding: 8px; background: ' + PANEL_CARD_BG + '; border-left: 3px solid #777; border-radius: 3px; font-size: 12px; color: ' + PANEL_TEXT + ';'
+        'style': SETTINGS_DESCRIPTION_STYLE + 'margin-top: 8px; padding: 8px; background: ' + PANEL_CARD_BG + '; border-left: 3px solid #777; border-radius: 3px; color: ' + PANEL_TEXT + ';'
     });
 
     function updateHint() {
@@ -1432,9 +1408,11 @@ function createAutoDetectOptions(currentMode, autoDetectLan, autoDetectWan) {
         'class': 'cbi-section'
     });
 
-    container.appendChild(E('h3', _('Automatic Interface Detection')));
+    container.appendChild(E('h3', { style: SETTINGS_HEADING_STYLE }, _('Automatic Interface Detection')));
 
     const optionsContainer = E('div', { 'style': 'display: grid; gap: 10px;' });
+    const detectionHintStyle = 'padding:6px 10px;background:' + PANEL_STATUS_GREEN +
+        ';color:' + PANEL_STATUS_TEXT_GREEN + ';border-left:3px solid #28a745;border-radius:3px;font-size:12px;';
 
     const lanContainer = E('div', {
         'id': 'auto-detect-lan-container',
@@ -1455,7 +1433,8 @@ function createAutoDetectOptions(currentMode, autoDetectLan, autoDetectWan) {
     ]);
 
     lanContainer.appendChild(autoDetectLanLabel);
-    lanContainer.appendChild(E('div', { 'class': 'cbi-section-descr', 'style': 'margin-top: 5px; font-size: 12px;' },
+    lanContainer.appendChild(E('div', { id: 'lan-detection-info', style: detectionHintStyle }));
+    lanContainer.appendChild(E('div', { 'class': 'cbi-section-descr', 'style': SETTINGS_DESCRIPTION_STYLE + 'margin-top:5px;' },
         _('When enabled, automatically finds the main LAN bridge. Disable to manually select specific interfaces.')));
 
     const wanContainer = E('div', {
@@ -1477,7 +1456,8 @@ function createAutoDetectOptions(currentMode, autoDetectLan, autoDetectWan) {
     ]);
 
     wanContainer.appendChild(autoDetectWanLabel);
-    wanContainer.appendChild(E('div', { 'class': 'cbi-section-descr', 'style': 'margin-top: 5px; font-size: 12px;' },
+    wanContainer.appendChild(E('div', { id: 'wan-detection-info', style: detectionHintStyle }));
+    wanContainer.appendChild(E('div', { 'class': 'cbi-section-descr', 'style': SETTINGS_DESCRIPTION_STYLE + 'margin-top:5px;' },
         _('When enabled, automatically detects and excludes WAN interface. Disable to manually select interfaces to exclude.')));
 
     optionsContainer.appendChild(lanContainer);
@@ -1541,8 +1521,8 @@ function createInterfaceSelector(interfaces, selectedInterfaces, currentMode) {
         ? _('Traffic from these interfaces will be processed by the proxy.')
         : _('Traffic from these interfaces will bypass the proxy (direct routing).');
 
-    container.appendChild(E('h3', title));
-    container.appendChild(E('div', { 'class': 'cbi-section-descr' }, description));
+    container.appendChild(E('h3', { style: SETTINGS_HEADING_STYLE }, title));
+    container.appendChild(E('div', { 'class': 'cbi-section-descr', 'style': SETTINGS_DESCRIPTION_STYLE }, description));
 
     const groupedInterfaces = {};
     const categoryNames = {
@@ -1664,16 +1644,24 @@ function createInterfaceSelector(interfaces, selectedInterfaces, currentMode) {
     return container;
 }
 
-function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, enableHwid, hwidUserAgent, hwidDeviceOS, wanDnsEnabled, wanDnsPort) {
-    const dns = E('div', { class: 'cbi-section' });
-    const advanced = E('details', { class: 'cbi-section' }, [
-        E('summary', { style: 'cursor:pointer;font-weight:600;' }, _('Additional Settings'))
+function settingsDisclosure(title, children) {
+    return E('details', {
+        style: 'box-sizing:border-box;min-width:0;margin:10px 0;padding:8px 10px;border:1px solid ' + PANEL_BORDER + ';border-radius:5px;background:' + PANEL_CARD_BG + ';'
+    }, [
+        E('summary', { style: 'cursor:pointer;' }, [
+            E('h3', { style: SETTINGS_HEADING_STYLE + 'display:inline;margin:0;' }, title)
+        ]),
+        ...children
     ]);
+}
+
+function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, enableHwid, hwidUserAgent, hwidDeviceOS, wanDnsEnabled, wanDnsPort) {
+    const dns = E('div', { style: 'display:grid;gap:8px;margin:10px 0;min-width:0;' });
     const settingsContainer = E('div', { style: 'display:grid;gap:8px;margin:10px 0;' });
 
-    const cardStyle = 'display:flex;flex-direction:column;gap:4px;padding:4px 0;';
+    const cardStyle = 'display:flex;flex-direction:column;gap:4px;box-sizing:border-box;min-width:0;overflow-wrap:anywhere;padding:8px 10px;border:1px solid ' + PANEL_BORDER + ';border-radius:4px;background:' + PANEL_ITEM_BG + ';';
     const cardHeaderStyle = 'display: flex; align-items: center; gap: 8px;';
-    const cardDescStyle = 'font-size: 11px; color: ' + PANEL_MUTED_TEXT + '; line-height: 1.35;';
+    const cardDescStyle = SETTINGS_DESCRIPTION_STYLE + 'color:' + PANEL_MUTED_TEXT + ';';
 
     const wanDnsCheckbox = E('input', { type: 'checkbox', id: 'wan_dns_enabled' });
     wanDnsCheckbox.checked = !!wanDnsEnabled;
@@ -1713,7 +1701,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     });
     const forceDnsLabel = E('label', {
         'for': 'force_dns_redirect',
-        'style': cardStyle + ' grid-column: 1 / -1;'
+        'style': cardStyle
     }, [
         E('span', { 'style': cardHeaderStyle }, [
             forceDnsCheckbox,
@@ -1827,7 +1815,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     ]);
 
     const hwidHint = E('div', {
-        'style': 'font-size: 11px; color: ' + PANEL_MUTED_TEXT + '; margin-top: 8px;'
+        'style': cardDescStyle + 'margin-top:8px;'
     }, _('Values sent in HTTP headers of proxy-provider requests (User-Agent / x-device-os).'));
 
     hwidAdvancedContainer.appendChild(hwidFieldsGrid);
@@ -1848,8 +1836,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         }
     });
 
-    advanced.appendChild(settingsContainer);
-    advanced.appendChild(hwidAdvancedContainer);
+    const advanced = settingsDisclosure(_('Additional Settings'), [settingsContainer, hwidAdvancedContainer]);
     return { dns, advanced };
 }
 
@@ -1941,7 +1928,8 @@ return view.extend({
     render: async function(data) {
         const [interfaces, settings] = data;
 
-        if (!view_asclash_utils.isLightTheme()) {
+        const light = view_asclash_utils.isLightTheme();
+        if (!light) {
             PANEL_TEXT = 'inherit';
             PANEL_MUTED_TEXT = 'rgba(255,255,255,0.55)';
             PANEL_INPUT_STYLE = 'color: inherit; border-color: rgba(255,255,255,0.25);';
@@ -2299,13 +2287,18 @@ return view.extend({
         }, _('Restart Service'));
 
         const buttonContainer = E('div', { 'style': 'margin: 20px 0; text-align: center;' }, [
-            saveButton, clearButton, restartButton,
-            E('p', { class: 'cbi-section-descr' }, _('Restart Clash service after saving changes'))
+            E('div', {
+                style: 'margin:12px 0 6px;padding:8px 12px;background:' + PANEL_STATUS_WARN +
+                    ';border-left:4px solid #ffc107;border-radius:4px;font-size:12px;text-align:start;color:' +
+                    (light ? '#856404' : '#fcd34d') + ';'
+            }, _('Restart Clash service after saving changes')),
+            saveButton, clearButton, restartButton
         ]);
 
         function updateCurrentStatus(mode, autoDetectLan, autoDetectWan, manualInterfaces, detectedLan, detectedWan) {
             const statusElement = document.getElementById('current-status');
-            const detectionInfoElement = document.getElementById('detection-info');
+            const lanDetectionInfo = document.getElementById('lan-detection-info');
+            const wanDetectionInfo = document.getElementById('wan-detection-info');
 
             if (statusElement) {
                 let statusLines = [];
@@ -2350,24 +2343,17 @@ return view.extend({
                 });
             }
 
-            if (detectionInfoElement) {
-                let infoText = '';
-                if (mode === 'explicit') {
-                    infoText = detectedLan
-                        ? '💡 ' + _('Available LAN bridge: %s').format(detectedLan)
-                        : '💡 ' + _('No LAN bridge detected');
-                } else {
-                    infoText = detectedWan
-                        ? '💡 ' + _('Available WAN interface: %s').format(detectedWan)
-                        : '💡 ' + _('No WAN interface detected');
-                }
-                detectionInfoElement.textContent = infoText;
-            }
+            if (lanDetectionInfo)
+                lanDetectionInfo.textContent = '💡 ' + (detectedLan
+                    ? _('Available LAN bridge: %s').format(detectedLan) : _('No LAN bridge detected'));
+            if (wanDetectionInfo)
+                wanDetectionInfo.textContent = '💡 ' + (detectedWan
+                    ? _('Available WAN interface: %s').format(detectedWan) : _('No WAN interface detected'));
         }
 
         const statusSection = E('div', {
             'class': 'cbi-section',
-            'style': 'margin: 20px 0; padding: 0; border: 1px solid ' + PANEL_BORDER + '; border-radius: 6px; overflow: hidden; font-size: 12px;'
+            'style': 'margin:8px 0;padding:0;border:1px solid ' + PANEL_BORDER + ';border-radius:5px;overflow:hidden;font-size:12px;'
         }, [
             E('div', {
                 'style': 'padding: 8px 12px; background: ' + PANEL_STATUS_BG + '; border-left: 4px solid #0066cc;'
@@ -2376,14 +2362,6 @@ return view.extend({
                 E('span', {
                     'id': 'current-status',
                     'style': 'color: #0066cc; font-weight: bold;'
-                })
-            ]),
-            E('div', {
-                'style': 'padding: 8px 12px; background: ' + PANEL_STATUS_GREEN + '; border-left: 4px solid #28a745; border-top: 1px solid ' + PANEL_BORDER + ';'
-            }, [
-                E('span', {
-                    'id': 'detection-info',
-                    'style': 'color: ' + PANEL_STATUS_TEXT_GREEN + ';'
                 })
             ])
         ]);
@@ -2396,11 +2374,12 @@ return view.extend({
             proxyModeSection,
             tunStackSection,
             E('section', { class: 'cbi-section' }, [
-                E('h3', _('Interfaces')), modeSelector, statusSection, autoDetectOptions, interfaceSelector
+                E('h3', { style: SETTINGS_HEADING_STYLE }, _('Interfaces')),
+                E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE }, _('Choose how to handle network interfaces for proxy processing.')),
+                statusSection,
+                settingsDisclosure(_('Interface Processing Mode'), [modeSelector, autoDetectOptions, interfaceSelector])
             ]),
-            E('section', { class: 'cbi-section' }, [
-                E('h3', _('DNS and device bypass')), additionalSettings.dns, deviceDirectSection.element
-            ]),
+            settingsDisclosure(_('DNS and device bypass'), [additionalSettings.dns, deviceDirectSection.element]),
             additionalSettings.advanced,
             buttonContainer
         ]);

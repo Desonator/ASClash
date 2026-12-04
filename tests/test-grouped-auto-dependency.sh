@@ -4,13 +4,14 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 RULES_SCRIPT="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
-for name in profile_now_ms profile_run select_rule_provider_rows grouped_rule_set_operands grouped_provider_hashes attach_grouped_provider_hashes firewall_provider_content_rows generate_grouped_port_sources_impl prepare_grouped_text_ipcidr filter_grouped_nested_entries run_grouped_nft_batch render_grouped_port_nft_batch apply_grouped_port_nft_rules_impl filter_valid_provider_entries; do
+for name in profile_now_ms profile_run select_rule_provider_rows grouped_rule_set_operands grouped_provider_hashes attach_grouped_provider_hashes firewall_provider_content_rows generate_grouped_port_sources_impl prepare_grouped_text_ipcidr prepare_grouped_ipcidr_file filter_grouped_nested_entries run_grouped_renderer_stage run_grouped_nft_batch render_grouped_port_nft_batch apply_grouped_port_nft_rules_impl filter_valid_provider_entries; do
     awk -v name="$name" '
         $0 ~ ("^" name "\\(\\) [({]") { active=1 }
         active && /^[A-Za-z_][A-Za-z0-9_]*\(\) [({]/ && $0 !~ ("^" name "\\(\\) [({]") { exit }
         active { print }
     ' "$RULES_SCRIPT"
-done | sed "s@/tmp/clash@$TEST_DIR/runtime@g" > "$TEST_DIR/functions"
+done | sed "s@/tmp/clash@$TEST_DIR/runtime@g; s@/opt/clash/lib/grouped-go@$TEST_DIR@g" > "$TEST_DIR/functions"
+"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/experimental/cidr-prepare.go"
 . "$TEST_DIR/functions"
 mkdir -p "$TEST_DIR/runtime"
 CONFIG_FILE="$TEST_DIR/config"
@@ -73,7 +74,7 @@ nft() {
 }
 ASCLASH_PROFILE_FILE="$TEST_DIR/profile"
 apply_grouped_port_nft_rules_impl
-printf "%s\n" grouped_nft_render grouped_nft_check > "$TEST_DIR/expected-stages"
+printf "%s\n" grouped_nft_render_go grouped_nft_render grouped_nft_check > "$TEST_DIR/expected-stages"
 cut -d "|" -f 2 "$ASCLASH_PROFILE_FILE" | diff - "$TEST_DIR/expected-stages"
 
 # A verified cached batch only needs submission on the next application.

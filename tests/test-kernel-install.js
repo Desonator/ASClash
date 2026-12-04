@@ -6,54 +6,65 @@ const assert = require('node:assert/strict');
 
 const sourcePath = path.join(__dirname, '..', 'luci-app-asclash', 'rootfs', 'www', 'luci-static', 'resources', 'view', 'asclash', 'kernel.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
-const start = source.indexOf('async function installKernel(url) {');
+const start = source.indexOf('async function installKernel(');
 const end = source.indexOf('\nasync function readRepository', start);
 if (start < 0 || end < 0) throw new Error('Could not locate installKernel');
-const factory = new Function('fs', 'L', 'ui', 'E', '_', 'view_asclash_utils', `${source.slice(start, end)}\nreturn installKernel;`);
+const factory = new Function('fs', 'L', 'ui', 'E', '_', 'view_asclash_utils',
+	`${source.slice(0, source.indexOf('function isRussianUi('))}
+	${source.slice(source.indexOf('async function kernelFingerprint('), source.indexOf('async function installedStatus('))}
+	${source.slice(start, end)}\nreturn installKernel;`);
 
-async function runInstall(verifyFails) {
-	const files = new Map([['/opt/clash/bin/clash', 'old-kernel']]);
-	let running = true;
+const statusStart = source.indexOf('function identifyKernel(');
+const statusEnd = source.indexOf('async function updateRuntimeBadgesLegacy(', statusStart);
+const statusFactory = new Function('fs', 'L', '_', `${source.slice(0, source.indexOf('function isRussianUi('))}
+${source.slice(statusStart, statusEnd)}
+return installedStatus;`);
+
+async function checkKernelIdentity() {
+	const fingerprint = 'a'.repeat(32);
+	let output = 'Mihomo Meta v1.19.34-r4 linux arm64 with go1.26.11';
+	let metadata = { repo: 'legiz-ru/Prizrak-Core', fingerprint };
+	const status = statusFactory({
+		stat: async () => ({ size: 1024 }),
+		exec: async (_path, args) => args[0] === '-v'
+			? { code: 0, stdout: output }
+			: { code: 0, stdout: fingerprint + '  /opt/clash/bin/clash' },
+		read: async () => JSON.stringify(metadata)
+	}, { resolveDefault: async value => value }, value => value);
+	assert.equal((await status()).kind, 'prizrak');
+	metadata.fingerprint = 'b'.repeat(32);
+	assert.equal((await status()).kind, 'mihomo');
+	assert.equal((await status()).repo, null);
+	output = 'Meow Meta 0.30.0-alpha+52d9b14';
+	assert.equal((await status()).kind, 'meow');
+	assert.equal((await status()).version, '0.30.0-alpha+52d9b14');
+	output = 'Prizrak-Core v1.19.34-r4';
+	assert.equal((await status()).kind, 'prizrak');
+	output = 'Other Kernel v1.2.3';
+	assert.equal((await status()).kind, null);
+}
+
+async function runInstall(state, loseStartResponse) {
+	let token;
 	const calls = [];
 	const fsMock = {
-		stat: async file => files.has(file) ? { size: files.get(file).length } : null,
 		exec: async (command, args) => {
 			calls.push([command, ...args]);
-			if (command === 'curl') return { code: 0, stderr: '' };
-			if (command === 'gzip') { files.set(args[1].replace(/\.gz$/, ''), 'new-kernel'); return { code: 0, stderr: '' }; }
-			if (command === '/bin/mkdir') {
-				if (files.has(args[0])) return { code: 1, stderr: 'lock exists' };
-				files.set(args[0], 'lock');
-				return { code: 0, stderr: '' };
-			}
-			if (command === 'chmod') return { code: 0, stderr: '' };
-			if (command === '/etc/init.d/clash' && args[0] === 'stop') { running = false; return { code: 0, stderr: '' }; }
-			if (command === '/bin/mv') {
-				const [src, dst] = args.slice(1);
-				if (!files.has(src)) return { code: 1, stderr: 'missing source' };
-				files.set(dst, files.get(src)); files.delete(src);
-				return { code: 0, stderr: '' };
-			}
-			if (command === '/bin/rm') { for (const file of args.slice(1)) files.delete(file); return { code: 0, stderr: '' }; }
-			if (command === '/opt/clash/bin/clash' && args[0] === '-v')
-				return { code: verifyFails ? 1 : 0, stderr: verifyFails ? 'bad kernel' : '' };
-			return { code: 0, stderr: '' };
-		}
+			token = args[1];
+			if (loseStartResponse) throw new Error('RPC connection lost');
+			return { code: 0 };
+		},
+		read: async () => [state, token, 'start'].join('|')
 	};
-	const utils = {
-		getClashRunning: async () => running,
-		waitForServiceStatus: async (_fn, target) => running === target,
-		execDetached: async command => { calls.push(['detached', command]); if (command.endsWith('clash start')) running = true; return { code: 0 }; }
-	};
-	const notices = [];
-	const installKernel = factory(fsMock, { resolveDefault: async (value, fallback) => value || fallback }, { addNotification: (...args) => notices.push(args) }, (...args) => args, value => value, utils);
-	let error = null;
-	try { await installKernel('https://example.invalid/core.gz'); }
-	catch (e) { error = e; }
-	return { files, running, calls, notices, error };
+	const installKernel = factory(fsMock, { resolveDefault: (value, fallback) => value.catch(() => fallback) },
+		{ addNotification: () => {} }, (...args) => args, value => ({ format: () => value }));
+	await installKernel('https://github.com/MetaCubeX/mihomo/releases/download/v1/mihomo.gz', 'MetaCubeX/mihomo');
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0][0], '/opt/clash/bin/asclash-kernel-install');
 }
 
 (async () => {
+	await checkKernelIdentity();
 	const utilsSource = fs.readFileSync(path.join(path.dirname(sourcePath), 'utils.js'), 'utf8');
 	const selector = utilsSource.slice(utilsSource.indexOf('async function detectMihomoArchitecture()'),
 		utilsSource.indexOf('return L.Class.extend('));
@@ -95,21 +106,9 @@ async function runInstall(verifyFails) {
 	assert.equal(await checkASClashPackageUpdate(), '4.8.6.1');
 	packageResult = { code: 1, stdout: '' };
 	await assert.rejects(checkASClashPackageUpdate());
-	const success = await runInstall(false);
-	if (success.error || success.files.get('/opt/clash/bin/clash') !== 'new-kernel' || success.running)
-		throw new Error(`Successful kernel installation had unexpected state: error=${success.error && success.error.message}, binary=${success.files.get('/opt/clash/bin/clash')}, running=${success.running}`);
-	if (success.files.has('/tmp/mihomo-kernel-install.lock'))
-		throw new Error('Successful kernel installation left its concurrency lock behind');
-	if ([...success.files.keys()].some(file => file.includes('.backup-')))
-		throw new Error('Successful kernel installation left the old binary backup behind');
+	await runInstall('done', false);
+	await runInstall('done', true);
+	await assert.rejects(runInstall('failed', false), /Kernel installation failed/);
 
-	const failed = await runInstall(true);
-	if (!failed.error || failed.files.get('/opt/clash/bin/clash') !== 'old-kernel' || !failed.running)
-		throw new Error('Failed verification did not restore the previous binary and running service');
-	if (failed.files.has('/tmp/mihomo-kernel-install.lock'))
-		throw new Error('Failed kernel installation left its concurrency lock behind');
-	if ([...failed.files.keys()].some(file => file.includes('.backup-')))
-		throw new Error('Rollback left a stale backup despite a successful restore');
-
-	console.log('Kernel install rollback tests passed.');
+	console.log('Kernel install status and lost RPC response tests passed.');
 })().catch(e => { console.error(e); process.exitCode = 1; });

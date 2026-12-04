@@ -10,9 +10,6 @@ fixture="$root/tests/helpers/run-grouped-generator-fixture.sh"
 
 mkdir -p "$work/providers" "$work/go/go" "$work/failed/go"
 "${GO_BIN:-go}" build -o "$work/go/go/cidr-intersect" "$experimental/cidr-prepare.go"
-sed -e "/^    # BEGIN grouped artifact finalization\$/r $experimental/grouped-finalize-go.sh" \
-    -e '/^    # BEGIN grouped artifact finalization$/,/^    # END grouped artifact finalization$/d' \
-    "$rules" > "$work/packaged"
 cat > "$work/manifest" <<'EOF'
 alpha|ipcidr|file|alpha.txt
 beta|ipcidr|file|beta.txt
@@ -28,35 +25,35 @@ printf '%s\n' 192.0.2.128/25 192.0.2.0/25 > "$work/providers/beta.txt"
 run() {
     TEST_APPLY_GROUPED=1 sh "$fixture" "$1" "$work/providers" "$work/rules" "$work/manifest" "$work/$2"
 }
-run "$rules" shell
-run "$work/packaged" go
-for f in fakeip_port_groups fakeip_port_groups.stats fakeip_port_summary.txt fakeip_port_groups.nft; do
-    cmp "$work/shell/runtime/$f" "$work/go/runtime/$f"
-done
-for f in "$work/shell/runtime"/fakeip_port_group_set_*.cidr; do
-    cmp "$f" "$work/go/runtime/${f##*/}"
-done
-cmp "$work/shell/nft-apply-called" "$work/go/nft-apply-called"
+run "$rules" go
+grep -Fq 'alpha|tcp|443|2|' "$work/go/runtime/fakeip_port_summary.txt"
+grep -Fq 'beta|udp|53|2|' "$work/go/runtime/fakeip_port_summary.txt"
+[ "$(cut -d'|' -f1 "$work/go/runtime/fakeip_port_groups" | sort -u | wc -l)" -eq 2 ]
+grep -Fq 'tcp dport 8443' "$work/go/nft-apply-called"
 
-printf '%s\n' '#!/bin/sh' 'exit 1' > "$work/failed/go/cidr-intersect"
+cat > "$work/failed/go/cidr-intersect" <<EOF
+#!/bin/sh
+[ "\$1" != finalize-grouped ] || exit 1
+exec "$work/go/go/cidr-intersect" "\$@"
+EOF
 chmod +x "$work/failed/go/cidr-intersect"
 mkdir -p "$work/failed/runtime"
-cp "$work/shell/runtime/fakeip_port_groups.nft" "$work/failed/runtime/"
-if run "$work/packaged" failed; then
+cp "$work/go/runtime/fakeip_port_groups.nft" "$work/failed/runtime/"
+if run "$rules" failed; then
     echo 'Go finalization failure was ignored' >&2
     exit 1
 fi
 [ ! -e "$work/failed/nft-apply-called" ]
 [ ! -e "$work/failed/runtime/fakeip_port_groups.digest" ]
-cmp "$work/shell/runtime/fakeip_port_groups.nft" "$work/failed/runtime/fakeip_port_groups.nft"
+cmp "$work/go/runtime/fakeip_port_groups.nft" "$work/failed/runtime/fakeip_port_groups.nft"
 set -- "$work/failed/runtime"/.grouped-finalize.*
 [ ! -e "$1" ]
 mkdir -p "$work/limited/go"
 cp "$work/go/go/cidr-intersect" "$work/limited/go/"
-if TEST_GROUPED_MAX_GROUPS=1 run "$work/packaged" limited; then
+if TEST_GROUPED_MAX_GROUPS=1 run "$rules" limited; then
     echo 'Grouped limit was ignored' >&2
     exit 1
 fi
 [ ! -e "$work/limited/nft-apply-called" ]
 [ ! -e "$work/limited/runtime/fakeip_port_groups.digest" ]
-echo 'Grouped Go finalization parity and failure tests passed.'
+echo 'Grouped Go finalization and failure tests passed.'

@@ -7,20 +7,20 @@ TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
 extract_function() {
-	awk -v name="$1" '
-		$0 ~ ("^" name "\\(\\) \\{") { active=1 }
-		active && $0 ~ /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ ("^" name "\\(\\) \\{") { exit }
-		active { print }
-	' "$RULES_SCRIPT"
+	sed -n -e "/^$1() {/,/^}/p" -e "/^$1() (/,/^)/p" "$RULES_SCRIPT"
 }
 
 {
-	printf '%s\n' '#!/bin/sh' 'mkdir -p /tmp/clash'
+	printf '%s\n' '#!/bin/sh' 'ASCLASH_PROFILE_FILE=""' 'warn() { printf "%s\n" "$*" >&2; }'
+	extract_function profile_now_ms
+	extract_function profile_run
+	extract_function run_grouped_renderer_stage
 	extract_function is_valid_ip
 	extract_function is_valid_ipv4_cidr
 	extract_function intersect_ipv4_cidr_files
 	extract_function extract_classical_and_ipcidr_entries
-} > "$TEST_DIR/functions.sh"
+} | sed "s@/opt/clash/lib/grouped-go@$TEST_DIR@g; s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/functions.sh"
+"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/experimental/cidr-prepare.go"
 {
 	cat "$TEST_DIR/functions.sh"
 	printf '%s\n' 'extract_classical_and_ipcidr_entries "$1"'
@@ -30,6 +30,8 @@ cat > "$TEST_DIR/rules.yaml" <<'EOF'
 - AND,((IP-CIDR,10.1.2.0/24),(IP-CIDR,10.1.2.128/25),(NETWORK,tcp),(DST-PORT,443))
 - AND,((IP-CIDR,10.1.2.0/24),(IP-CIDR,10.1.3.0/24),(NETWORK,udp),(DST-PORT,53))
 - AND,((IP-CIDR,10.1.2.0/24),(DOMAIN,example.org),(NETWORK,tcp),(DST-PORT,443))
+- NOT,((AND,((IP-CIDR,10.1.4.0/24),(NETWORK,tcp),(DST-PORT,443))))
+- AND,((IP-CIDR,10.1.5.0/24),(SRC-PORT,1337),(NETWORK,tcp),(DST-PORT,443))
 EOF
 
 actual=$(sh "$TEST_DIR/parser.sh" "$TEST_DIR/rules.yaml")

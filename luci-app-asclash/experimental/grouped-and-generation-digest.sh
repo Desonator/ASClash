@@ -1,5 +1,5 @@
 #!/bin/sh
-# Recompute the current generator=6 source digest without modifying runtime.
+# Recompute the current source digest without modifying runtime.
 # Extract parser functions from the supplied trusted clash-rules, but direct
 # parser diagnostics to a private temporary file.
 set -u
@@ -9,7 +9,7 @@ fail() { printf 'generation digest: %s\n' "$1" >&2; exit 2; }
 rules_script=$1 CONFIG_FILE=$2 FAKEIP_WHITELIST_FILE=$3 max_groups=$4 max_cidrs=$5
 [ -r "$rules_script" ] && [ -r "$CONFIG_FILE" ] && [ -r "$FAKEIP_WHITELIST_FILE" ] || fail 'input is unreadable'
 case "$max_groups:$max_cidrs" in *[!0-9:]*|:*|*:) fail 'invalid limits' ;; esac
-grep -Fq 'generator=6\n' "$rules_script" || fail 'unsupported generator version'
+grep -Fq 'generator=7\n' "$rules_script" || fail 'unsupported generator version'
 work=$(mktemp -d "${TMPDIR:-/tmp}/asclash-generation.XXXXXX") || fail 'cannot create temporary directory'
 trap 'rm -rf "$work"' 0
 trap 'exit 1' HUP INT TERM
@@ -38,7 +38,7 @@ if [ -n "${ASCLASH_CAPTURE_DIR:-}" ]; then
     printf '%s\n' "$referenced_providers" > "$ASCLASH_CAPTURE_DIR/providers" || fail 'cannot capture provider metadata'
 fi
 base_dir=$(dirname "$CONFIG_FILE")
-digest_input=$(printf 'generator=6\n%s\n%s\n%s\nlimits=%s|%s\n' "$CONFIG_FILE" "$rules" "$classical_candidates" "$max_groups" "$max_cidrs")
+digest_input=$(printf 'generator=7\n%s\n%s\n%s\nlimits=%s|%s\n' "$CONFIG_FILE" "$rules" "$classical_candidates" "$max_groups" "$max_cidrs")
 auto_digest=$(awk '/^#[[:space:]]*AUTO-BEGIN/ { active=1; next } /^#[[:space:]]*AUTO-END/ { active=0; next } active && $0 !~ /^#/ && NF { print }' "$FAKEIP_WHITELIST_FILE" | md5sum) || fail 'cannot hash AUTO'
 digest_input="$digest_input\nauto=${auto_digest%% *}"
 while IFS='|' read -r provider behavior kind path; do

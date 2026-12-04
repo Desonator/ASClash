@@ -81,6 +81,38 @@ fetch_latest_release() {
 	printf '%s|%s\n' "$version" "$url"
 }
 
+package_install_confirmed() {
+	local format="$1" url="$2" filename expected installed
+	filename=${url##*/}
+	expected=${filename#luci-app-asclash}
+	expected=${expected#_}
+	expected=${expected#-}
+	expected=${expected%%_*}
+	[ -n "$expected" ] || return 1
+	case "$format" in
+		ipk)
+			installed=$(opkg status luci-app-asclash | awk '
+				/^Version: / { version=$2 }
+				/^Status: / && $NF=="installed" { installed=1 }
+				END { if (installed && version!="") print version; else exit 1 }
+			') || return 1
+			;;
+		apk)
+			installed=$(apk list --installed luci-app-asclash | awk '
+				$1 ~ /^luci-app-asclash-[0-9][0-9.]*-r[0-9]+$/ {
+					sub(/^luci-app-asclash-/, "", $1)
+					print $1
+				}
+			')
+			;;
+		*) return 1 ;;
+	esac
+	case "$expected" in
+		*-r*) [ "$installed" = "$expected" ] ;;
+		*) [ "${installed%-r*}" = "$expected" ] ;;
+	esac
+}
+
 run_update() {
 	local release version url format package_file
 	trap 'rm -f "$LOCK_DIR/pid"; rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
@@ -120,6 +152,11 @@ run_update() {
 		done < /tmp/asclash-update-install.log
 		log "Package manager failed installing ASClash $version"
 		return "$install_result"
+	fi
+	if ! package_install_confirmed "$format" "$url"; then
+		write_status failed "$version"
+		log "Package manager returned success but the requested ASClash version could not be confirmed"
+		return 1
 	fi
 	write_status done "$version" || return 1
 	log "ASClash package updated to $version; Mihomo was not changed"

@@ -6,19 +6,18 @@ TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 export TEST_DIR
 extract_function() {
-    awk -v name="$1" '
-        $0 ~ ("^" name "\\(\\) \\{") { active=1 }
-        active && $0 ~ /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ ("^" name "\\(\\) \\{") { exit }
-        active { print }
-    ' "$RULES_SCRIPT"
+    sed -n -e "/^$1() {/,/^}/p" -e "/^$1() (/,/^)/p" "$RULES_SCRIPT"
 }
+
 {
-    for name in profile_now_ms profile_run parsed_provider_cache extract_ipv4_cidr_from_rule_provider_file extract_classical_and_ipcidr_entries is_valid_ip is_valid_ipv4_cidr intersect_ipv4_cidr_files; do
+    for name in profile_now_ms profile_run run_grouped_renderer_stage parsed_provider_cache extract_ipv4_cidr_from_rule_provider_file extract_classical_and_ipcidr_entries is_valid_ip is_valid_ipv4_cidr intersect_ipv4_cidr_files; do
         extract_function "$name"
     done
 } | sed -e 's@/tmp/clash@'"$TEST_DIR"'/runtime@g' \
     -e 's@/opt/clash/lst/mrs_cache@'"$TEST_DIR"'/persistent@g' \
+    -e "s@/opt/clash/lib/grouped-go@$TEST_DIR@g" \
     -e 's@/opt/clash/bin/clash@'"$TEST_DIR"'/converter@g' > "$TEST_DIR/functions"
+"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/experimental/cidr-prepare.go"
 . "$TEST_DIR/functions"
 ASCLASH_PROFILE_FILE=""
 mkdir -p "$TEST_DIR/a" "$TEST_DIR/b" "$TEST_DIR/runtime"

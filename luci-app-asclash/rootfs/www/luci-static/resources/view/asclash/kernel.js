@@ -7,6 +7,7 @@
 const OFFICIAL_REPO = 'MetaCubeX/mihomo';
 const PRIZRAK_REPO = 'legiz-ru/Prizrak-Core';
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const KERNEL_ORIGIN_PATH = '/opt/clash/bin/kernel-origin.json';
 
 function isRussianUi() {
 	const lang = String((L.env && L.env.lang) || document.documentElement.lang || navigator.language || '').toLowerCase();
@@ -41,16 +42,41 @@ function normalizeVersion(value) {
 	return match ? match[1] : String(value || '').trim().replace(/^v/i, '');
 }
 
+function identifyKernel(output, repo) {
+	const lines = String(output || '').trim().split(/\r?\n/);
+	if (lines.some(line => /^meow(?:-rs| meta)?\s+v?\d/i.test(line.trim()))) return 'meow';
+	if (lines.some(line => /^prizrak(?:-core)?(?:\s|$)/i.test(line.trim()))) return 'prizrak';
+	if (lines.some(line => /^mihomo(?:\s|$)/i.test(line.trim()))) {
+		if (repo?.toLowerCase() === PRIZRAK_REPO.toLowerCase()) return 'prizrak';
+		return 'mihomo';
+	}
+	return null;
+}
+
+async function kernelFingerprint(path) {
+	const result = await fs.exec('/usr/bin/md5sum', [path]);
+	const match = String(result.stdout || '').match(/^([a-f0-9]{32})\s/i);
+	return result.code === 0 && match ? match[1] : null;
+}
+
 async function installedStatus() {
 	const path = '/opt/clash/bin/clash';
 	const stat = await L.resolveDefault(fs.stat(path), null);
 	if (!stat) return { installed: false, version: null };
 	try {
 		const result = await fs.exec(path, ['-v']);
-		const output = (result.stdout || result.stderr || '').trim();
-		const match = output.match(/v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/i);
-		if (match) return { installed: true, version: match[0] };
-		if (output.toLowerCase().includes('mihomo')) return { installed: true, version: output.split('\n')[0].slice(0, 90) };
+		if (result.code !== 0) throw new Error('Version check failed');
+		const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+		let repo = null;
+		try {
+			const metadata = JSON.parse(await fs.read(KERNEL_ORIGIN_PATH));
+			if (REPO_PATTERN.test(metadata.repo || '') && /^[a-f0-9]{32}$/i.test(metadata.fingerprint || '') &&
+			    metadata.fingerprint === await kernelFingerprint(path))
+				repo = metadata.repo;
+		} catch (_e) {}
+		const kind = identifyKernel(output, repo);
+		const match = output.match(/v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/i);
+		return { installed: true, version: match?.[0] || output.split('\n')[0].slice(0, 90) || _('Unknown'), kind, repo };
 	} catch (e) {}
 	return { installed: true, version: _('Installed (%dMB)').format(Math.round(stat.size / 1024 / 1024)) };
 }
@@ -101,88 +127,38 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge) {
 	return { serviceRunning: !!serviceRunning, kernelRunning };
 }
 
-async function installKernel(url) {
+async function installKernel(url, sourceRepo) {
 	const token = Date.now() + '-' + Math.random().toString(36).slice(2);
-	const path = '/tmp/mihomo-kernel-' + token + '.gz';
-	const extracted = '/tmp/mihomo-kernel-' + token;
-	const installLock = '/tmp/mihomo-kernel-install.lock';
-	const target = '/opt/clash/bin/clash';
-	const backup = target + '.backup-' + token;
-	const lockResult = await fs.exec('/bin/mkdir', [installLock]);
-	if (lockResult.code !== 0) throw new Error(_('Another kernel installation is already running.'));
-	let hadPreviousBinary = false;
-	let serviceWasRunning = false;
-	let backupCreated = false;
-	let newBinaryInstalled = false;
+	const helper = '/opt/clash/bin/asclash-kernel-install';
+	const statusPath = '/tmp/asclash-kernel-install.status';
+
+	let start;
 	try {
-		hadPreviousBinary = !!await L.resolveDefault(fs.stat(target), null);
-		serviceWasRunning = await view_asclash_utils.getClashRunning();
-		ui.addNotification(null, E('p', _('Downloading Mihomo kernel...')), 'info');
-		const curl = await fs.exec('curl', ['-fL', '--retry', '2', '--connect-timeout', '15', '--max-time', '300', url, '-o', path]);
-		if (curl.code !== 0) throw new Error((curl.stderr || '').trim() || _('Download failed'));
-		const extract = await fs.exec('gzip', ['-df', path]);
-		if (extract.code !== 0) throw new Error((extract.stderr || '').trim() || _('Extraction failed'));
-		const chmodStaged = await fs.exec('chmod', ['0755', extracted]);
-		if (chmodStaged.code !== 0) throw new Error((chmodStaged.stderr || '').trim() || _('Failed to set executable permissions'));
-
-		const stop = await fs.exec('/etc/init.d/clash', ['stop']);
-		if (stop.code !== 0) throw new Error((stop.stderr || '').trim() || _('Failed to stop Clash before replacing the kernel.'));
-		if (!(await view_asclash_utils.waitForServiceStatus(view_asclash_utils.getClashRunning, false, 30000)))
-			throw new Error(_('Could not confirm that the Clash service stopped; the kernel was not replaced.'));
-
-		if (hadPreviousBinary) {
-			const moveOld = await fs.exec('/bin/mv', ['-f', target, backup]);
-			if (moveOld.code !== 0) throw new Error((moveOld.stderr || '').trim() || _('Failed to preserve the previous kernel binary'));
-			backupCreated = true;
-		}
-
-		const moveNew = await fs.exec('/bin/mv', ['-f', extracted, target]);
-		if (moveNew.code !== 0) throw new Error((moveNew.stderr || '').trim() || _('Failed to install new binary'));
-		newBinaryInstalled = true;
-		const verify = await fs.exec(target, ['-v']);
-		if (verify.code !== 0) throw new Error(_('Installed binary failed its version check'));
-
-		if (backupCreated) {
-			const removeBackup = await fs.exec('/bin/rm', ['-f', backup]);
-			if (removeBackup.code === 0) backupCreated = false;
-			else ui.addNotification(null, E('p', _('Kernel was installed, but the previous binary backup could not be removed: %s').format(backup)), 'warning');
-		}
-		ui.addNotification(null, E('p', _('Kernel installed. The Clash service was stopped; restart it to activate the new version.')), 'info');
-	} catch (e) {
-		const recoveryErrors = [];
-		if (newBinaryInstalled) {
-			const removeNew = await fs.exec('/bin/rm', ['-f', target]);
-			if (removeNew.code !== 0) recoveryErrors.push(_('Could not remove the failed kernel binary.'));
-		} else if (!hadPreviousBinary && !backupCreated) {
-			// A cross-filesystem mv may fail after creating a partial destination.
-			await fs.exec('/bin/rm', ['-f', target]);
-		}
-		if (backupCreated) {
-			const restoreOld = await fs.exec('/bin/mv', ['-f', backup, target]);
-			if (restoreOld.code === 0) backupCreated = false;
-			else recoveryErrors.push(_('Could not restore the previous kernel binary; backup remains at %s.').format(backup));
-		}
-		if (serviceWasRunning && !await view_asclash_utils.getClashRunning() && (!hadPreviousBinary || !backupCreated)) {
-			try {
-				await view_asclash_utils.execDetached('/etc/init.d/clash start');
-				if (!(await view_asclash_utils.waitForServiceStatus(view_asclash_utils.getClashRunning, true, 30000)))
-					recoveryErrors.push(_('Previous Clash service could not be restarted.'));
-			} catch (restartError) {
-				recoveryErrors.push(_('Previous Clash service could not be restarted: %s').format(restartError.message || String(restartError)));
-			}
-		}
-		if (recoveryErrors.length) e.message = (e.message || String(e)) + ' ' + recoveryErrors.join(' ');
-		throw e;
-	} finally {
-		try { await fs.exec('/bin/rm', ['-f', path, extracted]); } catch (_e) {}
-		try {
-			const unlock = await fs.exec('/bin/rm', ['-rf', installLock]);
-			if (unlock.code !== 0)
-				ui.addNotification(null, E('p', _('Could not release the kernel installation lock; remove %s before retrying.').format(installLock)), 'warning');
-		} catch (_e) {
-			ui.addNotification(null, E('p', _('Could not release the kernel installation lock; remove %s before retrying.').format(installLock)), 'warning');
-		}
+		start = await fs.exec(helper, ['start', token, sourceRepo, url]);
+	} catch (_e) {
+		// The router may have accepted the job before the RPC connection was lost.
 	}
+	if (start && start.code !== 0)
+		throw new Error((start.stderr || '').trim() || _('Could not start kernel installation.'));
+
+	let accepted = false;
+	for (let attempt = 0; attempt < 420; attempt++) {
+		const status = await L.resolveDefault(fs.read(statusPath), '');
+		const [state, job, detail] = status.trim().split('|');
+		if (job === token) {
+			accepted = true;
+			if (state === 'done') {
+				ui.addNotification(null, E('p', _('Kernel installed successfully.')), 'info');
+				return;
+			}
+			if (state === 'failed')
+				throw new Error(_('Kernel installation failed. Stage: %s. Check the system log.').format(detail));
+		}
+		if (!accepted && attempt >= 10)
+			throw new Error(_('Could not confirm that the router accepted the kernel installation.'));
+		await new Promise(resolve => setTimeout(resolve, 2000));
+	}
+	throw new Error(_('Kernel installation status is unavailable. Check the system log before retrying.'));
 }
 
 async function readRepository() {
@@ -255,17 +231,21 @@ function createKernelManagementSection() {
 		downloadButton.disabled = true;
 		downloadButton.textContent = _('Checking...');
 		try {
-			const [installed, arch, release] = await Promise.all([installedStatus(), view_asclash_utils.detectMihomoArchitecture(), latestRelease(repo)]);
+			const [installed, arch, release] = await Promise.all([installedStatus(), view_asclash_utils.detectMihomoArchitecture(), latestRelease(repo).catch(() => null)]);
 			const rows = [];
 			rows.push(E('div', {
 				style: `color:${installed.installed ? '#28a745' : '#dc3545'};font-weight:bold`
 			}, `${installed.installed ? '✅' : '❌'} ${_('Kernel Status')}: ${installed.installed ? _('Installed') : _('Not Installed')}`));
-			if (installed.installed)
+			if (installed.installed) {
+				const names = { mihomo: 'Mihomo', prizrak: 'Prizrak-Core', meow: 'meow-rs' };
+				rows.push(E('div', { style: 'margin-top:5px' }, `${localized('Kernel', 'Ядро')}: ${names[installed.kind] || _('Unknown')}`));
 				rows.push(E('div', { style: 'margin-top:5px' }, `📦 ${_('Version')}: ${installed.version}`));
+			}
 			rows.push(E('div', { style: 'margin-top:5px' }, `🏗️ ${_('System Architecture')}: ${arch || _('Unknown')}`));
 			if (view_asclash_utils.findMihomoReleaseAsset(release, arch)) {
 				rows.push(E('div', { style: 'margin-top:5px' }, `🚀 ${_('Latest Available')}: ${release.version}`));
-				const upToDate = installed.installed && normalizeVersion(installed.version) === normalizeVersion(release.version);
+				const upToDate = installed.repo?.toLowerCase() === release.repo.toLowerCase() &&
+					normalizeVersion(installed.version) === normalizeVersion(release.version);
 				if (upToDate)
 					rows.push(E('div', { style: 'margin-top:5px;color:#28a745' }, `✨ ${_('Kernel is up to date')}`));
 				downloadButton.textContent = installed.installed ? (upToDate ? _('Reinstall Kernel') : _('Download Update')) : _('Download Latest Kernel');
@@ -317,7 +297,7 @@ function createKernelManagementSection() {
 			const release = await latestRelease(repo);
 			const asset = view_asclash_utils.findMihomoReleaseAsset(release, arch);
 			if (!asset) throw new Error(_('No compatible binary found for architecture %s in %s').format(arch, repo));
-			await installKernel(asset.browser_download_url);
+			await installKernel(asset.browser_download_url, release.repo);
 		} catch (e) {
 			ui.addNotification(null, E('p', _('Download failed: %s').format(e.message)), 'error');
 		} finally { await refresh(); }

@@ -1,0 +1,75 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+sed -n -e '/^extract_server_ips() {/,/^}/p' -e '/^update_rules() {/,/^}/p' \
+    "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
+    sed "s@/tmp/clash@$work@g" > "$work/functions"
+
+unshare -Urn sh -eu -s "$work" "${NFT_BIN:-nft}" <<'EOF'
+work=$1
+real_nft=$2
+. "$work/functions"
+CONFIG_FILE="$work/config"
+SUBSCRIPTION_CACHE_FILE="$work/subscription"
+PROXY_SERVERS_APPLIED_FILE="$work/applied"
+ASCLASH_UPDATE_DEFERRED=false
+cat > "$CONFIG_FILE" <<'YAML'
+proxies:
+  - name: static
+    server: "static.example" # comment
+proxy-providers:
+  example:
+    type: file
+YAML
+
+msg() { :; }
+warn() { :; }
+update_fakeip_whitelist_sets() { :; }
+cache_subscription_ips() { printf '%s\n' 192.0.2.11 > "$SUBSCRIPTION_CACHE_FILE"; }
+extract_proxy_providers() { printf '%s\n' example; }
+is_valid_ip() { case "$1" in 192.0.2.*) return 0 ;; esac; return 1; }
+resolve_domain() {
+    [ "$1" = static.example ] || return 1
+    [ "${FAIL_DNS:-false}" = false ] || return 1
+    printf '%s\n' 192.0.2.20
+}
+nft() {
+    if [ "${FAIL_COMMIT:-false}" = true ] && [ "$1" = -f ]; then
+        { cat "$2"; printf '%s\n' 'delete chain inet clash invalid_chain'; } | "$real_nft" -f -
+    else
+        "$real_nft" "$@"
+    fi
+}
+hash() { [ "$1" = nft ]; }
+
+nft add table inet clash
+nft 'add set inet clash proxy_servers { type ipv4_addr; flags interval; auto-merge; }'
+nft 'add element inet clash proxy_servers { 192.0.2.10, 192.0.2.20 }'
+printf '%s\n' 192.0.2.10 192.0.2.20 > "$PROXY_SERVERS_APPLIED_FILE"
+
+if FAIL_COMMIT=true update_rules; then
+    echo 'Injected nft commit failure was ignored' >&2
+    exit 1
+fi
+[ "$(cat "$SUBSCRIPTION_CACHE_FILE")" = 192.0.2.11 ]
+[ ! -e "$PROXY_SERVERS_APPLIED_FILE" ]
+nft list set inet clash proxy_servers | grep -q 192.0.2.10
+
+FAIL_DNS=true update_rules
+[ "$ASCLASH_UPDATE_DEFERRED" = true ]
+nft list set inet clash proxy_servers | grep -q 192.0.2.10
+nft list set inet clash proxy_servers | grep -q 192.0.2.20
+
+ASCLASH_UPDATE_DEFERRED=false
+update_rules
+[ "$ASCLASH_UPDATE_DEFERRED" = false ]
+nft list set inet clash proxy_servers | grep -q 192.0.2.11
+nft list set inet clash proxy_servers | grep -q 192.0.2.20
+printf '%s\n' 192.0.2.11 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
+# An unchanged complete list must not submit another transaction.
+FAIL_COMMIT=true update_rules
+EOF
+printf '%s\n' 'Proxy server commit retry and incomplete static DNS checks passed.'

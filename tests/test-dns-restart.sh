@@ -5,7 +5,9 @@ script="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sed -n -e '/^activate_clash_dns() {/,/^}/p' -e '/^restart() {/,/^}/p' \
-    -e '/^stop_service() {/,/^}/p' -e '/^validate_clash_config() {/,/^}/p' "$script" > "$work/functions"
+    -e '/^wait_for_clash_stop() {/,/^}/p' \
+    -e '/^stop_service() {/,/^}/p' -e '/^validate_clash_config() {/,/^}/p' \
+    -e '/^wait_for_clash_runtime() {/,/^}/p' -e '/^service_started() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
 
 record() { printf '%s\n' "$1" >> "$work/calls"; }
@@ -20,7 +22,9 @@ restart_dnsmasq() { record dnsmasq; }
 setup_dns() { record setup; }
 setup_dns_and_confirm_policy() { setup_dns "$1" && restart_dnsmasq; }
 wait_for_core_dns() { record probe; [ "${ready:-true}" = true ]; }
-stop() { stop_service; }
+running=false
+service_running() { [ "$running" = true ]; }
+stop() { stop_service && running=false; }
 start() {
     if ! activate_clash_dns; then
         keep_dns=false stop
@@ -72,6 +76,18 @@ ubus() {
 grep -Fxq registered "$work/calls"
 grep -Fxq restarting "$work/calls"
 
+status=0
+(
+    action=stop
+    remove_firewall_rules() { return 1; }
+    stop_device_bypass_dns() { record unexpected-bypass-stop; }
+    restore_dnsmasq() { record unexpected-dns-restore; }
+    stop_service
+    record unexpected-procd-kill
+) || status=$?
+[ "$status" -eq 1 ]
+if grep -q '^unexpected-' "$work/calls"; then exit 1; fi
+
 fake_core() {
     printf '%s\n' 'WARN[2026-12-03T07:59:19Z] proxy-domain provider is Classical, only matching it contain domain rule' >&2
     printf '%s\n' 'time="2026-12-03T08:03:08.070315774Z" level=warning msg="ru-block provider is Classical, only matching it contain domain rule"' >&2
@@ -94,7 +110,6 @@ exit 1
 EOF
 chmod +x "$work/clash-rules"
 CLASH_RULES="$work/clash-rules"
-service_running() { :; }
 remove_firewall_rules() { record remove-firewall; }
 start() {
     if [ "$keep_firewall" = true ]; then
@@ -104,11 +119,73 @@ start() {
     record full-start
 }
 : > "$work/calls"
+running=true
 matching=true restart
 printf '%s\n' reuse-failed remove-firewall full-start > "$work/expected"
 cmp "$work/expected" "$work/calls"
 : > "$work/calls"
+running=true
 ASCLASH_RESTART_REUSE=false matching=true restart
 printf '%s\n' remove-firewall full-start > "$work/expected"
+cmp "$work/expected" "$work/calls"
+
+(
+    stop() { return 1; }
+    start() { record unexpected-start; }
+    if restart; then exit 1; fi
+)
+(
+    running=true
+    stop() { :; }
+    sleep() { :; }
+    start() { record unexpected-start; }
+    if restart; then exit 1; fi
+)
+if grep -q '^unexpected-start$' "$work/calls"; then exit 1; fi
+(
+    running=true
+    stop() { :; }
+    sleep() { running=false; }
+    start() { record delayed-stop-start; }
+    restart
+)
+grep -Fxq delayed-stop-start "$work/calls"
+
+cat > "$CLASH_RULES" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$1" >> "$READINESS_CALLS"
+case "$1" in
+    core-listeners-ready) [ "${FAIL_LISTENERS:-false}" = false ] ;;
+    repair_forward_rules) [ "${FAIL_FORWARD:-false}" = false ] ;;
+    *) exit 0 ;;
+esac
+EOF
+READINESS_CALLS="$work/calls"
+export READINESS_CALLS
+SETTINGS_FILE="$work/settings"
+clash_start_prepared=true
+ubus() { :; }
+jsonfilter() { printf '%s\n' 42; }
+ip() { return 0; }
+sleep() { :; }
+activate_clash_dns() { record dns; }
+wait_for_firewall_providers() { :; }
+stop() { record cleanup; }
+printf '%s\n' 'PROXY_MODE=redirect_tproxy' > "$SETTINGS_FILE"
+: > "$work/calls"
+if FAIL_LISTENERS=true service_started; then exit 1; fi
+[ "$(grep -c '^core-listeners-ready$' "$work/calls")" = 6 ]
+grep -Fxq cleanup "$work/calls"
+if grep -Fxq dns "$work/calls"; then exit 1; fi
+
+printf '%s\n' 'PROXY_MODE=mixed' > "$SETTINGS_FILE"
+: > "$work/calls"
+if FAIL_FORWARD=true service_started; then exit 1; fi
+printf '%s\n' core-listeners-ready tun_route_setup repair_forward_rules cleanup > "$work/expected"
+cmp "$work/expected" "$work/calls"
+
+: > "$work/calls"
+keep_firewall=true service_started
+printf '%s\n' core-listeners-ready tun_route_setup repair_forward_rules validate_policy dns restart-reuse-tun-guard > "$work/expected"
 cmp "$work/expected" "$work/calls"
 printf '%s\n' 'DNS restart and readiness ordering passed.'

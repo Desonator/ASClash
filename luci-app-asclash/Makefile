@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-asclash
-PKG_VERSION:=4.8.6.0
+PKG_VERSION:=4.8.6.1
 PKG_RELEASE:=1
 PKG_MAINTAINER:=Desonator <https://github.com/Desonator>
 
@@ -78,15 +78,6 @@ endef
 define Package/Install/GoIntersect
 	$(INSTALL_DIR) $(1)/opt/clash/lib/grouped-go
 	$(INSTALL_BIN) "$(PKG_BUILD_DIR)/cidr-intersect" $(1)/opt/clash/lib/grouped-go/
-	sed -e '/^intersect_ipv4_cidr_files() {/r ./experimental/grouped-intersect-go.sh' \
-		-e '/^intersect_ipv4_cidr_files() {/,/^}/d' \
-		-e '/^prepare_grouped_text_ipcidr() {/r ./experimental/grouped-provider-go.sh' \
-		-e '/^prepare_grouped_text_ipcidr() {/,/^}/d' \
-		-e '/^filter_grouped_nested_entries() {/,/^}/d' \
-		-e '/^render_grouped_port_nft_batch() {/r ./experimental/grouped-render-go.sh' \
-		-e '/^render_grouped_port_nft_batch() {/,/^}/d' \
-		-e '/^    # BEGIN grouped artifact finalization/r ./experimental/grouped-finalize-go.sh' \
-		-e '/^    # BEGIN grouped artifact finalization/,/^    # END grouped artifact finalization/d' ./rootfs/opt/clash/bin/clash-rules > $(1)/opt/clash/bin/clash-rules
 endef
 
 define Package/$(PKG_NAME)/install
@@ -106,6 +97,8 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-api $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-reload $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-update $(1)/opt/clash/bin/
+	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-kernel-install $(1)/opt/clash/bin/
+	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-config-save $(1)/opt/clash/bin/
 
 	$(INSTALL_DIR) $(1)/opt/clash
 	$(INSTALL_DATA) ./rootfs/opt/clash/config.yaml $(1)/opt/clash/

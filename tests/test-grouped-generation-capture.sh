@@ -15,18 +15,18 @@ printf '%s\n' 'top|ipcidr|file|top.txt' 'voice|classical|file|voice.yaml' > "$tm
 launch() {
     run="$tmp/$1"
     mkdir "$run"
-    before_gate="$run/go"
+    before_gate="$run/continue"
     after_gate=''
     if [ "${2:-before}" = after ]; then
         before_gate=''
-        after_gate="$run/go"
+        after_gate="$run/continue"
     fi
     TEST_PROXY_RULE_SET_NAMES=voice TEST_CAPTURE_GATE="$before_gate" TEST_CAPTURE_PUBLISHED_GATE="$after_gate" \
         TEST_CAPTURE_GENERATION=1 sh "$harness" "$rules_script" \
         "$tmp/providers" "$tmp/rules" "$tmp/manifest" "$run" > "$run/log" 2>&1 &
     pid=$!
     tries=0
-    while [ ! -f "$run/go.ready" ]; do
+    while [ ! -f "$run/continue.ready" ]; do
         if ! kill -0 "$pid" 2>/dev/null || [ "$tries" -ge 10 ]; then cat "$run/log" >&2; exit 1; fi
         tries=$((tries + 1))
         sleep 1
@@ -67,7 +67,7 @@ launch concurrent
 cp "$run/capture.pending/provider-sources" "$run/staged-sources"
 assert_busy capture
 cmp "$run/staged-sources" "$run/capture.pending/provider-sources"
-: > "$run/go"
+: > "$run/continue"
 wait "$pid" || { cat "$run/log" >&2; exit 1; }
 pid=''
 assert_unlocked
@@ -84,7 +84,7 @@ cmp "$run/capture/digest" "$run/runtime/fakeip_port_groups.digest"
 
 launch changed
 printf '%s\n' '198.51.100.0/24' >> "$tmp/providers/top.txt"
-: > "$run/go"
+: > "$run/continue"
 if wait "$pid"; then echo 'Changed provider was published' >&2; exit 1; fi
 pid=''
 grep -q 'Provider changed while generating the snapshot' "$run/log"

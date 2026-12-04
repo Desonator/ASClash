@@ -26,7 +26,7 @@ printf '%s\n' '# AUTO-BEGIN' '10.0.0.0/24' '# AUTO-END' > "$tmp/whitelist"
 key=$(printf 'alpha|ipcidr|%s' "$tmp/alpha.txt" | md5sum); key=${key%% *}
 cp "$tmp/alpha.txt" "$tmp/cache/fakeip_provider_${key}.cidr"
 source_hash=$(sha256sum "$tmp/alpha.txt"); source_hash=${source_hash%% *}
-parsed_key=$(printf '%s\n' "$source_hash|ipcidr|ipv4|text|v1" | sha256sum); parsed_key=${parsed_key%% *}
+parsed_key=$(printf '%s\n' "$source_hash|ipcidr|ipv4|text|v2" | sha256sum); parsed_key=${parsed_key%% *}
 cp "$tmp/alpha.txt" "$tmp/cache/parsed_provider_cache/$parsed_key.parsed"
 sh "$exp/grouped-and-collect-input.sh" "$rules" "$tmp/config.yaml" "$tmp/whitelist" "$tmp/cache" 32 150000 "$tmp/input.json" > /dev/null
 python3 -c 'import json,sys; x=json.load(open(sys.argv[1])); assert len(x["rules"])==1 and x["provider_cidrs"]["alpha"]==["192.0.2.0/24"] and x["auto_cidrs"]==["10.0.0.0/24"] and len(x["nested_provider_rules"]["nested"])==1' "$tmp/input.json"
