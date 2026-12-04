@@ -2742,6 +2742,20 @@ device_bypass_lan() {
     printf '%s\n' "$lan"
 }
 
+apply_nft_traffic_observation() {
+    local lan
+    lan=$(device_bypass_lan) || return 0
+    # Sample new IPv4 TCP/UDP traffic after ASClash marks it. Local services
+    # and traffic outside the detected LAN are outside this observation.
+    nft add chain inet clash traffic_observation '{ type filter hook prerouting priority -140; policy accept; }' &&
+    nft add rule inet clash traffic_observation iifname "$lan" meta nfproto ipv4 meta l4proto '{ tcp, udp }' \
+        ct state new fib daddr type unicast meta mark "{ $MARK_TPROXY, $MARK_TUN_UDP }" \
+        counter comment '"asclash-observed-core"' &&
+    nft add rule inet clash traffic_observation iifname "$lan" meta nfproto ipv4 meta l4proto '{ tcp, udp }' \
+        ct state new fib daddr type unicast meta mark '!=' "{ $MARK_TPROXY, $MARK_TUN_UDP }" \
+        counter comment '"asclash-observed-direct"'
+}
+
 prepare_device_bypass() {
     device_bypass_sources=$(extract_device_bypass_sources) || return 1
     [ -n "$device_bypass_sources" ] || return 0
@@ -3407,6 +3421,7 @@ build_nft_rules() {
     fi
 
     profile_run firewall_nft_marking apply_nft_marking_mangle "$fake_ip_range"
+    apply_nft_traffic_observation || return 1
 
     profile_run firewall_nft_redirect apply_nft_tcp_redirect
     profile_run firewall_nft_tproxy apply_nft_tproxy_proxy

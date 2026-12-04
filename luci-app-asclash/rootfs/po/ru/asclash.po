@@ -1954,3 +1954,24 @@ msgstr "Проверка перехвата трафика…"
 
 msgid "Invalid or unsupported YAML alias"
 msgstr "Ошибочный или неподдерживаемый алиас YAML"
+
+msgid "All observed LAN traffic marked for Mihomo"
+msgstr "Весь наблюдаемый трафик LAN помечен для Mihomo"
+
+msgid "Observed LAN traffic split"
+msgstr "Наблюдаемый трафик LAN идёт выборочно"
+
+msgid "Observed LAN traffic bypassed Mihomo"
+msgstr "Наблюдаемый трафик LAN идёт мимо Mihomo"
+
+msgid "No new LAN traffic observed"
+msgstr "Нового трафика LAN пока нет"
+
+msgid "Mihomo unavailable"
+msgstr "Mihomo недоступен"
+
+msgid "Traffic marked, Mihomo unavailable"
+msgstr "Трафик помечен, Mihomo недоступен"
+
+msgid "Observation covers new IPv4 TCP/UDP traffic on the detected LAN. Counters show firewall marks, not delivery to Mihomo."
+msgstr "Проверяется новый IPv4-трафик TCP и UDP на обнаруженном LAN. Счётчики показывают маркировку firewall."

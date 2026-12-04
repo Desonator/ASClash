@@ -101,23 +101,27 @@ async function updateRuntimeBadgesLegacy(serviceBadge, kernelBadge) {
 	return { serviceRunning: !!serviceRunning, kernelRunning };
 }
 
-function asclashTrafficScope(table) {
-	const mangle = /\bchain mangle\s*\{([\s\S]*?)^\s*\}/m.exec(table)?.[1] || '';
-	if (!/\bhook prerouting\b/.test(mangle) || !/\bjump CLASH_MARK\b/.test(mangle))
-		return 'none';
-	const mark = /\bchain CLASH_MARK\s*\{([\s\S]*?)^\s*\}/m.exec(table)?.[1] || '';
-	const lines = mark.split('\n');
-	const full = protocol => lines.some(line =>
-		new RegExp('^\\s*(?:meta nfproto ipv4 )?meta l4proto ' + protocol +
-			' (?:counter(?: packets \\d+ bytes \\d+)? )?meta mark set (?:0x0*[13]|[13])\\b').test(line));
-	if (full('tcp') && full('udp'))
-		return 'all';
-	const selected = /\bjump CLASH_GROUPED\b/.test(mark)
-		? /\bchain CLASH_GROUPED\s*\{([\s\S]*?)^\s*\}/m.exec(table)?.[1] || '' : '';
-	return /\bip daddr\s+.*\bmeta mark set (?:0x0*[13]|[13])\b/.test(mark + '\n' + selected) ? 'selective' : 'none';
+function interceptionCounters(text) {
+	const chain = /\bchain traffic_observation\s*\{\s*# handle (\d+)/.exec(text)?.[1];
+	const counters = {};
+	for (const line of text.split('\n')) {
+		const match = /\bcounter packets (\d+) bytes \d+\s+comment "asclash-observed-(core|direct)"/.exec(line);
+		if (match) counters[match[2]] = Number(match[1]);
+	}
+	return chain && Number.isSafeInteger(counters.core) && Number.isSafeInteger(counters.direct)
+		? { chain, ...counters } : null;
 }
 
-async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge) {
+function observedTrafficScope(previous, current) {
+	if (!previous || !current || previous.chain !== current.chain ||
+	    current.core < previous.core || current.direct < previous.direct)
+		return 'unknown';
+	const core = current.core > previous.core;
+	const direct = current.direct > previous.direct;
+	return core ? (direct ? 'selective' : 'all') : direct ? 'direct' : 'idle';
+}
+
+async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation) {
 	const badgeStyle = 'display:inline-block;padding:4px 10px;border-radius:3px;font-size:12px;font-weight:bold;text-transform:uppercase;color:#fff;margin:0;';
 	if (!serviceBadge.dataset.initialized) {
 		serviceBadge.textContent = localized('Checking...', 'Проверка...');
@@ -127,10 +131,12 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge) {
 	}
 	const kernelExecutable = '/opt/clash/bin/clash';
 	const findKernelProcess = `for exe in /proc/[0-9]*/exe; do [ "$(readlink "$exe" 2>/dev/null)" = "${kernelExecutable}" ] && exit 0; done; exit 1`;
+	const now = Date.now();
+	const sampleDue = now - observation.checkedAt >= 15000;
 	const [serviceRunning, kernelResult, firewall] = await Promise.all([
 		view_asclash_utils.getClashRunning(),
 		fs.exec('/bin/sh', ['-c', findKernelProcess]).catch(() => ({ code: null })),
-		fs.exec('/usr/sbin/nft', ['-t', 'list', 'table', 'inet', 'clash']).catch(() => null)
+		sampleDue ? fs.exec('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'traffic_observation']).catch(() => null) : null
 	]);
 	const kernelRunning = kernelResult.code === 0;
 	const serviceText = serviceRunning ? localized('Service is running', 'Служба запущена') : localized('Service is stopped', 'Служба остановлена');
@@ -139,14 +145,24 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge) {
 	if (kernelBadge.textContent !== kernelText) kernelBadge.textContent = kernelText;
 	serviceBadge.style.backgroundColor = serviceRunning ? '#5cb85c' : '#d9534f';
 	kernelBadge.style.backgroundColor = kernelRunning ? '#5cb85c' : '#d9534f';
-	const scope = kernelResult.code === 1 ? 'none'
-		: !kernelRunning || !firewall ? 'unknown'
-		: firewall.code === 0 ? asclashTrafficScope(firewall.stdout || '')
-		: /No such file or directory/.test(firewall.stderr || '') ? 'none' : 'unknown';
+	if (sampleDue) {
+		const counters = firewall?.code === 0 ? interceptionCounters(firewall.stdout || '') : null;
+		observation.scope = observedTrafficScope(now - observation.checkedAt <= 45000 ? observation.previous : null, counters);
+		observation.previous = counters;
+		observation.checkedAt = now;
+	}
+	let scope = observation.scope;
+	if (kernelResult.code === 1)
+		scope = scope === 'all' || scope === 'selective' ? 'coreUnavailable' : 'none';
+	else if (!kernelRunning)
+		scope = 'unknown';
 	const trafficStates = {
-		all: [_('All eligible traffic intercepted'), '#345b85'],
-		selective: [_('Selective traffic interception'), '#654990'],
-		none: [_('Traffic interception inactive'), '#626a74'],
+		all: [_('All observed LAN traffic marked for Mihomo'), '#345b85'],
+		selective: [_('Observed LAN traffic split'), '#654990'],
+		direct: [_('Observed LAN traffic bypassed Mihomo'), '#626a74'],
+		idle: [_('No new LAN traffic observed'), '#626a74'],
+		none: [_('Mihomo unavailable'), '#626a74'],
+		coreUnavailable: [_('Traffic marked, Mihomo unavailable'), '#b42336'],
 		unknown: [_('Traffic interception not verified'), '#626a74']
 	};
 	const [trafficText, trafficColor] = trafficStates[scope];
@@ -206,7 +222,10 @@ function createKernelManagementSection() {
 	const container = E('section', { 'class': 'cbi-section' });
 	const serviceBadge = E('span', { 'aria-live': 'polite' }, localized('Checking...', 'Проверка...'));
 	const kernelBadge = E('span', { 'aria-live': 'polite' }, localized('Checking...', 'Проверка...'));
-	const trafficBadge = E('span', { 'aria-live': 'polite' }, _('Checking traffic interception…'));
+	const trafficBadge = E('span', {
+		'aria-live': 'polite',
+		title: _('Observation covers new IPv4 TCP/UDP traffic on the detected LAN. Counters show firewall marks, not delivery to Mihomo.')
+	}, _('Checking traffic interception…'));
 	container.appendChild(E('div', { style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
 		E('h2', { style: 'margin:0;' }, _('Mihomo Kernel Management')),
 		serviceBadge,
@@ -238,12 +257,13 @@ function createKernelManagementSection() {
 	container.appendChild(status);
 	container.appendChild(actions);
 
+	const observation = { checkedAt: 0, previous: null, scope: 'unknown' };
 	let badgesUpdating = false;
 	async function refreshRuntimeState() {
 		if (badgesUpdating || !container.isConnected) return;
 		badgesUpdating = true;
 		try {
-			await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge);
+			await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation);
 		} finally {
 			badgesUpdating = false;
 		}

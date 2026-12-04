@@ -1940,3 +1940,24 @@ msgstr "正在检查流量接管…"
 
 msgid "Invalid or unsupported YAML alias"
 msgstr "无效或不受支持的 YAML 别名"
+
+msgid "All observed LAN traffic marked for Mihomo"
+msgstr "观察到的所有 LAN 流量均标记给 Mihomo"
+
+msgid "Observed LAN traffic split"
+msgstr "观察到的 LAN 流量分流"
+
+msgid "Observed LAN traffic bypassed Mihomo"
+msgstr "观察到的 LAN 流量绕过 Mihomo"
+
+msgid "No new LAN traffic observed"
+msgstr "未观察到新的 LAN 流量"
+
+msgid "Mihomo unavailable"
+msgstr "Mihomo 不可用"
+
+msgid "Traffic marked, Mihomo unavailable"
+msgstr "流量已标记，Mihomo 不可用"
+
+msgid "Observation covers new IPv4 TCP/UDP traffic on the detected LAN. Counters show firewall marks, not delivery to Mihomo."
+msgstr "观察检测到的 LAN 上的新 IPv4 TCP/UDP 流量。计数器显示防火墙标记，不代表流量已送达 Mihomo。"
