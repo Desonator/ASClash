@@ -1123,7 +1123,7 @@ rule_provider_files_ready() {
     CLASH_RULES_QUIET=1 load_all_settings_once
 
     local providers base_dir provider path full_path issue pending=0
-    local auto_names="" grouped_names="" classical_names="" rules required
+    local auto_names="" grouped_names="" classical_names="" rules required proxy_names
     providers=$(extract_rule_providers) || return 1
     if [ "$AUTO_FAKEIP_WHITELIST" = "true" ]; then
         auto_names=$(get_fakeip_whitelist_provider_names) || return 1
@@ -1132,7 +1132,8 @@ rule_provider_files_ready() {
         rules=$(extract_grouped_port_rules "") || return 1
         grouped_names=$(printf '%s\n' "$rules" | grouped_rule_set_operands)
         # Nested ANDs can come from ordinary proxy rules with AUTO disabled.
-        classical_names=$(select_rule_provider_rows "$providers" "$(extract_proxy_rule_set_names)" |
+        proxy_names=$(extract_proxy_rule_set_names) || return 1
+        classical_names=$(select_rule_provider_rows "$providers" "$proxy_names" |
             awk -F'|' '$2 == "classical" { print $1 }')
     fi
     required=$(printf '%s\n%s\n%s\n' "$auto_names" "$grouped_names" "$classical_names" | awk 'NF && !seen[$0]++')
@@ -1600,9 +1601,9 @@ generate_grouped_port_sources_impl() {
         touch "$grouped_source_capture_dir/failed"
         rules="$(grouped_source_capture_dir= extract_grouped_port_rules)" || return 1
     fi
-    providers="$(profile_run config_parse extract_rule_providers)"
+    providers="$(profile_run config_parse extract_rule_providers)" || return 1
     local rule_set_names classical_candidates required_top
-    rule_set_names=$(extract_proxy_rule_set_names)
+    rule_set_names=$(extract_proxy_rule_set_names) || return 1
     required_top=$(printf '%s\n' "$rules" | grouped_rule_set_operands)
     classical_candidates=$(printf '%s\n%s\n' "$rule_set_names" "$required_top" | grep -v '^$' | sort -u)
     if [ -z "$rules$classical_candidates" ]; then
@@ -2666,8 +2667,8 @@ generate_fakeip_whitelist_auto() {
 	AUTO_FAKEIP_ISSUES=""
 
 	local proxy_sets inline_cidrs
-	proxy_sets=$(get_fakeip_whitelist_provider_names)
-	inline_cidrs=$(extract_proxy_ip_cidr_rules)
+	proxy_sets=$(get_fakeip_whitelist_provider_names) || return 1
+	inline_cidrs=$(extract_proxy_ip_cidr_rules) || return 1
 	if [ -z "$proxy_sets" ] && [ -z "$inline_cidrs" ]; then
 		mkdir -p "$(dirname "$FAKEIP_WHITELIST_SUMMARY_FILE")" 2>/dev/null
 		printf 'entries|0\n' > "$FAKEIP_WHITELIST_SUMMARY_FILE"
@@ -2675,7 +2676,7 @@ generate_fakeip_whitelist_auto() {
 	fi
 
     local providers
-    providers=$(extract_rule_providers)
+    providers=$(extract_rule_providers) || return 1
     if [ -n "$proxy_sets" ] && [ -z "$providers" ]; then
         AUTO_FAKEIP_INCOMPLETE="true"
         AUTO_FAKEIP_ISSUES="*||providers-unavailable"
@@ -4110,9 +4111,9 @@ refresh_fakeip_whitelist_file_impl() {
     _fp_base_dir=$(get_providers_base_dir)
     _fp_digest_file="/opt/clash/lst/mrs_cache/.whitelist_src_digest"
     mkdir -p /opt/clash/lst/mrs_cache 2>/dev/null
-    _fp_selected=$(get_fakeip_whitelist_provider_names)
-    _fp_inline=$(extract_proxy_ip_cidr_rules)
-    _fp_providers=$(profile_run config_parse extract_rule_providers)
+    _fp_selected=$(get_fakeip_whitelist_provider_names) || return 1
+    _fp_inline=$(extract_proxy_ip_cidr_rules) || return 1
+    _fp_providers=$(profile_run config_parse extract_rule_providers) || return 1
     _fp_issues_file="/tmp/clash/fakeip_whitelist_source_issues.$$"
     mkdir -p /tmp/clash 2>/dev/null
     : > "$_fp_issues_file"

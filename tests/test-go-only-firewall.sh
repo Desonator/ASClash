@@ -1,0 +1,150 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
+helper="$work/cidr-intersect"
+"${GO_BIN:-go}" build -o "$helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+
+# Guard the production extractors in the fixture copy. A missing or stale
+# Go snapshot must fail the scenario before a Shell parser can run.
+awk '
+    { print }
+    /^extract_(fake_ip_config|rule_providers|proxy_ip_cidr_rules|proxy_rule_set_names|grouped_port_rules)\(\) \{$/ ||
+    /^get_fakeip_whitelist_provider_names\(\) \{$/ {
+        print "    [ -n \"${firewall_config_snapshot:-}\" ] && cmp -s \"$CONFIG_FILE\" \"$firewall_config_snapshot/source\" || { printf \"Shell parser reached\\n\" >&2; return 97; }"
+    }
+    /warn "Go firewall config snapshot unavailable .*using Shell extractors"/ { print "        return 97" }
+' "$rules" > "$work/strict-rules"
+
+mkdir "$work/providers" "$work/runtime"
+printf '%s\n' 198.51.100.0/24 > "$work/providers/alpha.txt"
+printf '%s\n' 203.0.113.0/24 > "$work/providers/beta.txt"
+cat > "$work/config" <<'YAML'
+x-anchors:
+  defaults: &provider {type: file, behavior: ipcidr}
+  dns: &fake_dns
+    enable: true
+    enhanced-mode: fake-ip
+    fake-ip-filter-mode: whitelist
+dns: *fake_dns
+rule-providers:
+  alpha:
+    <<: *provider
+    path: ./alpha.txt
+  beta:
+    path: ./beta.txt
+    <<: *provider
+rules: [
+  'IP-CIDR,192.0.2.1/32,PROXY',
+  'AND,((RULE-SET,alpha),(NETWORK,tcp)),PROXY',
+  'AND,((RULE-SET,beta),(DST-PORT,443)),PROXY',
+  'AND,((IP-CIDR,192.0.2.2/32),(NETWORK,udp)),DIRECT',
+]
+YAML
+
+for fn in prepare_firewall_config_snapshot with_firewall_config_snapshot start_unlocked restart_unlocked \
+    restart_firewall_unlocked run_update_cycle rule_provider_files_ready is_ipcidr_whitelist_mode \
+    extract_fake_ip_config extract_rule_providers extract_proxy_rule_set_names get_fakeip_whitelist_provider_names \
+    extract_grouped_port_rules select_rule_provider_rows grouped_rule_set_operands \
+    extract_proxy_ip_cidr_rules capture_restart_reuse_sources update_fakeip_whitelist_sets; do
+    sed -n "/^$fn() {/,/^}/p" "$work/strict-rules"
+done | sed "s@/tmp/clash@$work/runtime@g; s@/opt/clash/lib/grouped-go/cidr-intersect@$helper@g" > "$work/functions"
+. "$work/functions"
+
+CONFIG_FILE="$work/live.yaml"
+cp "$work/config" "$CONFIG_FILE"
+warn() { printf '%s\n' "$*" >&2; }
+msg() { :; }
+profile_run() { shift; "$@"; }
+get_providers_base_dir() { printf '%s\n' "$work/providers"; }
+load_all_settings_once() { :; }
+AUTO_FAKEIP_WHITELIST=true
+GROUPED_FAKEIP_PORT_RULES_ENABLED=true
+GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
+GROUPED_FAKEIP_DIGEST_FILE="$work/grouped-digest"
+GROUPED_FAKEIP_APPLIED_DIGEST_FILE="$work/grouped-applied"
+GROUPED_FAKEIP_MISSING_SOURCES_FILE="$work/grouped-missing"
+FAKEIP_WHITELIST_IPS_FILE="$work/whitelist"
+FAKEIP_WHITELIST_DIGEST_FILE="$work/whitelist-digest"
+SETTINGS_FILE="$work/settings"
+printf '%s\n' 'PROXY_MODE=tproxy' > "$SETTINGS_FILE"
+printf '%s\n' source-key > "$FAKEIP_WHITELIST_IPS_FILE.source-key"
+printf '%s\n' baseline > "$GROUPED_FAKEIP_DIGEST_FILE"
+cp "$GROUPED_FAKEIP_DIGEST_FILE" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
+
+verify_projection() {
+    [ "$(extract_fake_ip_config)" = '198.18.0.0/15|whitelist' ] &&
+        [ "$(extract_proxy_ip_cidr_rules)" = '192.0.2.1/32' ] &&
+        [ "$(extract_grouped_port_rules '')" = 'RULE-SET:alpha|tcp||PROXY
+RULE-SET:beta|*|443|PROXY' ]
+}
+apply_firewall_policy_with_capture() { verify_projection && printf '%s\n' "$1" >> "$work/applied"; }
+stop_unlocked() { printf '%s\n' stop >> "$work/applied"; }
+update_rules() { verify_projection && update_fakeip_whitelist_sets && printf '%s\n' update >> "$work/applied"; }
+acquire_update_lock() { :; }
+release_update_lock() { :; }
+grouped_atomic_refresh_enabled() { return 1; }
+begin_list_diagnostics() { ASCLASH_FAKEIP_STATE=checking; ASCLASH_GROUPED_STATE=checking; }
+set_list_progress() { :; }
+finalize_grouped_list_diagnostics() { :; }
+write_list_diagnostics() { :; }
+firewall_provider_content_rows() { printf '%s\n' "$2"; }
+fakeip_whitelist_source_key() { printf '%s\n' source-key; }
+hash() { [ "$1" = nft ]; }
+refresh_fakeip_whitelist_file() {
+    [ "$FAKE_IP_FILTER_MODE" = whitelist ] || return 1
+    FAKEIP_REFRESH_ISSUES= FAKEIP_REFRESH_FALLBACK=false FAKEIP_REFRESH_STATE=manual
+}
+stage_fakeip_whitelist_entries() { extract_proxy_ip_cidr_rules > "$FAKEIP_WHITELIST_IPS_FILE"; }
+generate_grouped_port_sources() { verify_projection; }
+fakeip_whitelist_digest() { sha256sum < "$FAKEIP_WHITELIST_IPS_FILE" | cut -d' ' -f1; }
+nft() {
+    case "$1" in
+        list) [ "$*" = 'list set inet clash fakeip_whitelist' ] ;;
+        -f) cp "$2" "$work/plain-applied" ;;
+        *) return 1 ;;
+    esac
+}
+
+start_unlocked
+restart_unlocked
+run_update_cycle update ready
+with_firewall_config_snapshot report update_fakeip_whitelist_sets
+grep -Fxq 'add element inet clash fakeip_whitelist { 192.0.2.1/32 }' "$work/plain-applied"
+cp "$work/plain-applied" "$work/plain-before"
+with_firewall_config_snapshot quiet rule_provider_files_ready --report
+with_firewall_config_snapshot quiet capture_restart_reuse_sources > "$work/reuse"
+grep -qx 'alpha|ipcidr|file|./alpha.txt' "$work/reuse"
+grep -qx 'beta|ipcidr|file|./beta.txt' "$work/reuse"
+
+# Run the real grouped generator and capture path with the same strict guard.
+TEST_USE_GO_SNAPSHOT=1 TEST_GROUPED_CONFIG="$work/config" TEST_CAPTURE_SOURCES=1 \
+    TEST_APPLY_GROUPED=1 ASCLASH_TEST_GO_HELPER="$helper" \
+    sh "$root/tests/helpers/run-grouped-generator-fixture.sh" "$work/strict-rules" \
+        "$work/providers" /dev/null /dev/null "$work/batch"
+grep -Eq 'ip daddr @fp_[0-9a-f]+ meta l4proto tcp counter meta mark set' "$work/batch/nft-apply-called"
+grep -Fq 'tcp dport 443' "$work/batch/nft-apply-called"
+grep -Fq 'udp dport 443' "$work/batch/nft-apply-called"
+cp "$work/applied" "$work/before"
+
+printf '%s\n' 'rules: [' '  "IP-CIDR,192.0.2.0/24,PROXY"' > "$CONFIG_FILE"
+if restart_unlocked || run_update_cycle update ready; then exit 1; fi
+grep -q '^blocked|invalid-flow|' "$work/runtime/asclash-config-parser.txt"
+cp "$work/config" "$CONFIG_FILE"
+mv "$helper" "$helper.saved"
+if start_unlocked || run_update_cycle update ready; then exit 1; fi
+mv "$helper.saved" "$helper"
+grep -q '^shell|helper-unavailable|' "$work/runtime/asclash-config-parser.txt"
+profile_run() {
+    shift
+    "$@" || return $?
+    printf '\n# changed during parsing\n' >> "$CONFIG_FILE"
+}
+if restart_unlocked || run_update_cycle update ready; then exit 1; fi
+grep -q '^blocked|config-changed|' "$work/runtime/asclash-config-parser.txt"
+cmp "$work/before" "$work/applied"
+cmp "$work/plain-before" "$work/plain-applied"
+echo 'Go-only startup, restart, update, provider readiness, rebuild and failure checks passed.'
