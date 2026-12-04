@@ -609,7 +609,7 @@ function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
         'style': 'margin:12px 0;padding:12px;border:1px solid ' + PANEL_BORDER + ';border-radius:5px;background:' + PANEL_CARD_BG + ';color:' + PANEL_TEXT + ';'
     });
     container.appendChild(E('h3', { 'style': SETTINGS_HEADING_STYLE + 'margin:0 0 6px;' }, _('Direct routing for reserved DHCP devices')));
-    container.appendChild(E('p', { 'class': 'cbi-section-descr', 'style': SETTINGS_DESCRIPTION_STYLE + 'margin:0 0 10px;' },
+    container.appendChild(settingsFaq(
         _('Selected devices on the detected LAN bypass Mihomo and use a separate DNS listener. If the listener is unavailable, the regular network policy applies.')));
 
     if (!dhcpAvailable) {
@@ -1334,6 +1334,8 @@ function createProxyModeSection(currentProxyMode) {
     }
 
     fieldContainer.appendChild(select);
+    fieldContainer.appendChild(settingsFaq(E('ul', { style: 'margin:0;padding-inline-start:20px;' },
+        modes.map(mode => E('li', {}, [E('strong', {}, mode.label), E('div', {}, mode.description)])))));
     fieldContainer.appendChild(hint);
     container.appendChild(fieldContainer);
 
@@ -1644,6 +1646,16 @@ function createInterfaceSelector(interfaces, selectedInterfaces, currentMode) {
     return container;
 }
 
+function settingsFaq(content) {
+    const panelStyle = 'border:1px solid ' + PANEL_BORDER + ';border-radius:4px;background:' + PANEL_ITEM_BG + ';';
+    return E('details', { style: 'margin:6px 0;' }, [
+        E('summary', {
+            style: SETTINGS_DESCRIPTION_STYLE + panelStyle + 'display:list-item;width:fit-content;padding:4px 8px;cursor:pointer;font-weight:600;'
+        }, _('FAQ')),
+        E('div', { style: SETTINGS_DESCRIPTION_STYLE + panelStyle + 'margin-top:8px;padding:10px 12px;overflow-wrap:anywhere;' }, content)
+    ]);
+}
+
 function settingsDisclosure(title, children) {
     return E('details', {
         style: 'box-sizing:border-box;min-width:0;margin:10px 0;padding:8px 10px;border:1px solid ' + PANEL_BORDER + ';border-radius:5px;background:' + PANEL_CARD_BG + ';'
@@ -1665,16 +1677,16 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
 
     const wanDnsCheckbox = E('input', { type: 'checkbox', id: 'wan_dns_enabled' });
     wanDnsCheckbox.checked = !!wanDnsEnabled;
-    const wanDnsHelp = E('div', { style: cardDescStyle }, [
-        E('p', {}, _('Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml.')),
-        E('code', '- udp://127.0.0.1:' + (wanDnsPort || '1053'))
-    ]);
+    const wanDnsFaq = settingsFaq(_('Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml.'));
+    const wanDnsHelp = E('div', { style: cardDescStyle },
+        E('code', '- udp://127.0.0.1:' + (wanDnsPort || '1053')));
     wanDnsHelp.hidden = !wanDnsCheckbox.checked;
     wanDnsCheckbox.addEventListener('change', () => { wanDnsHelp.hidden = !wanDnsCheckbox.checked; });
     const wanDnsRow = E('div', { style: cardStyle }, [
         E('label', { for: 'wan_dns_enabled', style: cardHeaderStyle }, [
             wanDnsCheckbox, E('span', _('DNS via WAN'))
         ]),
+        wanDnsFaq,
         wanDnsHelp
     ]);
 
@@ -1699,18 +1711,15 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         'type': 'checkbox',
         'id': 'force_dns_redirect'
     });
-    const forceDnsLabel = E('label', {
-        'for': 'force_dns_redirect',
-        'style': cardStyle
-    }, [
-        E('span', { 'style': cardHeaderStyle }, [
+    const forceDnsRow = E('div', { style: cardStyle }, [
+        E('label', { for: 'force_dns_redirect', style: cardHeaderStyle }, [
             forceDnsCheckbox,
             E('span', '🔒 ' + _('Force client DNS through the router (TCP/UDP 53)'))
         ]),
-        E('span', { 'style': cardDescStyle },
+        settingsFaq(
             _('Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked.'))
     ]);
-    dns.appendChild(forceDnsLabel);
+    dns.appendChild(forceDnsRow);
     dns.appendChild(wanDnsRow);
     settingsContainer.appendChild(blockQuicLabel);
 
