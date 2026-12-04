@@ -10,7 +10,6 @@ rules="$package/rootfs/opt/clash/bin/clash-rules"
 "${GO_BIN:-go}" build -o "$work/helper" "$package/experimental/cidr-prepare.go"
 for name in is_valid_ip is_valid_ipv4_cidr extract_fake_ip_config extract_rule_providers \
     extract_proxy_ip_cidr_rules extract_grouped_port_rules extract_proxy_rule_set_names \
-    extract_fake_ip_filter_rule_sets extract_fake_ip_filter_rule_sets_comma_fake_ip \
     get_fakeip_whitelist_provider_names prepare_firewall_config_snapshot with_firewall_config_snapshot \
     start_unlocked restart_unlocked restart_firewall_unlocked; do
     sed -n "/^$name() {/,/^}/p" "$rules"
@@ -80,7 +79,10 @@ rules:
   - AND,((RULE-SET,missing),(DST-PORT,53)),PROXY # unresolved provider stays in the grouped result
 EOF
 sed "s/fake-ip-filter-mode: 'rule'/fake-ip-filter-mode: 'whitelist'/" "$work/config.yaml" > "$work/whitelist.yaml"
+profile_run() { shift; "$@"; }
+firewall_config_snapshot=
 for CONFIG_FILE in "$package/rootfs/opt/clash/config.yaml" "$work/config.yaml" "$work/whitelist.yaml" "$@"; do
+    prepare_firewall_config_snapshot "$work/helper"
     extract_fake_ip_config > "$work/fakeip"
     fakeip=$(cat "$work/fakeip")
     FAKE_IP_FILTER_MODE=${fakeip#*|} get_fakeip_whitelist_provider_names > "$work/auto"
@@ -112,6 +114,7 @@ assert sorted(config["grouped_diagnostics"]) == sorted(
 PY
 done
 CONFIG_FILE="$work/config.yaml"
+prepare_firewall_config_snapshot "$work/helper"
 extract_grouped_port_rules "$work/grouped-diagnostics" > "$work/actual"
 grep -Fxq 'IP-CIDR:192.0.2.128/25|tcp||PROXY' "$work/actual"
 grep -Fxq 'RULE-SET:beta|udp||PROXY' "$work/actual"
@@ -131,7 +134,9 @@ printf '%s\n' alpha beta comma-only or-only > "$work/expected"
 FAKE_IP_FILTER_MODE=rule get_fakeip_whitelist_provider_names > "$work/actual"
 cmp "$work/expected" "$work/actual"
 printf '%s\n' alpha beta colon-only or-only > "$work/expected"
-FAKE_IP_FILTER_MODE=whitelist get_fakeip_whitelist_provider_names > "$work/actual"
+CONFIG_FILE="$work/whitelist.yaml"
+prepare_firewall_config_snapshot "$work/helper"
+get_fakeip_whitelist_provider_names > "$work/actual"
 cmp "$work/expected" "$work/actual"
 cat > "$work/quoted.yaml" <<'EOF'
 rule-providers:
@@ -143,6 +148,7 @@ rules:
   - 'AND,((RULE-SET,alpha),(DST-PORT,443)),PROXY'
 EOF
 CONFIG_FILE="$work/quoted.yaml"
+prepare_firewall_config_snapshot "$work/helper"
 extract_rule_providers > "$work/providers"
 extract_proxy_ip_cidr_rules > "$work/plain"
 extract_grouped_port_rules "" > "$work/grouped"
@@ -161,52 +167,42 @@ assert config["providers"][0]["path"] == "./alpha"
 assert config["plain_cidrs"] == config["grouped_rules"] == []
 assert config["rules"][0] == "IP-CIDR,192.0.2.0/24,PROXY,no-resolve"
 PY
-echo 'Go firewall config projection matches Shell for Fake-IP, providers, AUTO, plain CIDRs and grouped rules.'
+echo 'Go firewall JSON and snapshot agree for Fake-IP, providers, AUTO, plain CIDRs and grouped rules.'
 
-profile_run() { shift; "$@"; }
 CONFIG_FILE="$work/live.yaml"
 cp "$work/config.yaml" "$CONFIG_FILE"
-firewall_config_snapshot=
 prepare_firewall_config_snapshot "$work/helper"
 [ -n "$firewall_config_snapshot" ]
 grep -Eq '^go\|\|[0-9]+$' "$work/config-parser.txt"
 first=$firewall_config_snapshot
 extract_grouped_port_rules "$work/snapshot-diagnostics" > "$work/snapshot-grouped"
-(firewall_config_snapshot=; extract_grouped_port_rules "$work/shell-diagnostics") > "$work/shell-grouped"
-cmp "$work/shell-grouped" "$work/snapshot-grouped"
-sort "$work/snapshot-diagnostics" > "$work/actual"
-sort "$work/shell-diagnostics" > "$work/expected"
-cmp "$work/expected" "$work/actual"
+cmp "$firewall_config_snapshot/grouped-rules" "$work/snapshot-grouped"
+cmp "$firewall_config_snapshot/grouped-diagnostics" "$work/snapshot-diagnostics"
+if (firewall_config_snapshot=; extract_grouped_port_rules "$work/no-snapshot"); then exit 1; fi
 if extract_grouped_port_rules "$work/missing/diagnostics" > "$work/bad-output" 2>/dev/null; then
     echo 'Grouped diagnostics write error was ignored' >&2
     exit 1
 fi
 [ ! -s "$work/bad-output" ]
 mkdir "$work/capture"
-(firewall_config_snapshot=; grouped_source_capture_dir="$work/capture" extract_grouped_port_rules "") > "$work/shell-captured-grouped"
-cp "$work/capture/parser-rules" "$work/shell-captured-inputs"
-rm "$work/capture/parser-rules"
+
 cp "$firewall_config_snapshot/grouped-rules" "$work/original-grouped"
 printf '%s\n' snapshot-only > "$firewall_config_snapshot/grouped-rules"
 grouped_source_capture_dir="$work/capture" extract_grouped_port_rules "" > "$work/captured-grouped"
 grep -qx 'snapshot-only' "$work/captured-grouped"
-cmp "$work/shell-captured-inputs" "$work/capture/parser-rules"
+cmp "$firewall_config_snapshot/grouped-inputs" "$work/capture/parser-rules"
 mv "$work/original-grouped" "$firewall_config_snapshot/grouped-rules"
 mv "$firewall_config_snapshot/grouped-inputs" "$work/original-inputs"
 truncate -s 16777217 "$firewall_config_snapshot/grouped-inputs"
 grouped_source_capture_dir="$work/capture" extract_grouped_port_rules "" > "$work/captured-grouped"
-cmp "$work/shell-grouped" "$work/captured-grouped"
+cmp "$work/snapshot-grouped" "$work/captured-grouped"
 [ -e "$work/capture/parser-rules.failed" ]
 mv "$work/original-inputs" "$firewall_config_snapshot/grouped-inputs"
 rm "$work/capture/parser-rules.failed"
 extract_fake_ip_config > "$work/actual"
 printf '%s\n' '198.18.0.1/16|rule' > "$work/expected"
 cmp "$work/expected" "$work/actual"
-for extractor in extract_rule_providers extract_proxy_rule_set_names extract_proxy_ip_cidr_rules get_fakeip_whitelist_provider_names; do
-    FAKE_IP_FILTER_MODE=rule "$extractor" > "$work/actual"
-    (firewall_config_snapshot=; FAKE_IP_FILTER_MODE=rule "$extractor") > "$work/expected"
-    cmp "$work/expected" "$work/actual"
-done
+
 prepare_firewall_config_snapshot "$work/helper"
 [ "$first" = "$firewall_config_snapshot" ]
 cp "$work/whitelist.yaml" "$CONFIG_FILE"
@@ -290,11 +286,11 @@ beta|classical|file|./default.yaml
 gamma|classical|http|./default.yaml' ]
 [ "$(extract_grouped_port_rules '')" = 'RULE-SET:alpha|tcp||PROXY' ]
 printf '%s\n' 'dns: null' > "$CONFIG_FILE"
-prepare_firewall_config_snapshot "$work/helper"
+if prepare_firewall_config_snapshot "$work/helper"; then exit 1; fi
 [ -z "$firewall_config_snapshot" ]
-grep -Eq '^shell\|unsupported-dns\|[0-9]+$' "$work/config-parser.txt"
-prepare_firewall_config_snapshot "$work/missing-helper"
-grep -Eq '^shell\|helper-unavailable\|[0-9]+$' "$work/config-parser.txt"
+grep -Eq '^blocked\|unsupported-dns\|[0-9]+$' "$work/config-parser.txt"
+if prepare_firewall_config_snapshot "$work/missing-helper"; then exit 1; fi
+grep -Eq '^blocked\|helper-unavailable\|[0-9]+$' "$work/config-parser.txt"
 cat > "$CONFIG_FILE" <<'YAML'
 dns: {
   enable: true,
@@ -363,7 +359,7 @@ if prepare_firewall_config_snapshot "$work/helper"; then
 fi
 grep -Eq '^blocked\|invalid-flow\|[0-9]+$' "$work/config-parser.txt"
 printf '%s\n' 'dns: null' > "$CONFIG_FILE"
-echo 'Go firewall config snapshot reuse, invalidation and fallback passed.'
+echo 'Go firewall config snapshot reuse, invalidation and error handling passed.'
 
 apply_firewall_policy_with_capture() {
     [ "$1" = startup ] || return 1
@@ -372,9 +368,8 @@ apply_firewall_policy_with_capture() {
     return "$apply_status"
 }
 apply_status=0
-start_unlocked
-[ ! -s "$work/start-snapshot" ] || [ -z "$(cat "$work/start-snapshot")" ]
-rm -f "$work/start-snapshot"
+if start_unlocked; then exit 1; fi
+[ ! -e "$work/start-snapshot" ]
 printf '%s\n' 'rules: ["IP-CIDR,192.0.2.0/24,PROXY"' > "$CONFIG_FILE"
 if start_unlocked; then
     echo 'Malformed flow configuration reached startup' >&2
@@ -419,4 +414,4 @@ cmp "$work/parser-report-before" "$work/config-parser.txt"
     [ -z "$firewall_config_snapshot" ]
     grep -Eq '^blocked\|config-changed\|[0-9]+$' "$work/config-parser.txt"
 )
-echo 'Startup snapshot fallback, exit status and cleanup passed.'
+echo 'Startup and restart snapshot failure handling, exit status and cleanup passed.'

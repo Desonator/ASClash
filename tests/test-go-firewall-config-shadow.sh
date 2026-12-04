@@ -42,10 +42,10 @@ printf '%s\n' 192.0.2.0/24 198.51.100.0/24 > "$work/providers/grouped.txt"
 fi
 "${GO_BIN:-go}" build -o "$work/cidr-intersect" "$root/luci-app-asclash/experimental/cidr-prepare.go"
 for name in extract_rule_providers extract_proxy_rule_set_names extract_grouped_port_rules \
-    extract_proxy_ip_cidr_rules get_fakeip_whitelist_provider_names extract_fake_ip_filter_rule_sets_comma_fake_ip \
+    extract_proxy_ip_cidr_rules get_fakeip_whitelist_provider_names \
     is_valid_ipv4_cidr is_valid_ip generate_fakeip_whitelist_auto filter_auto_fakeip_entries \
     select_rule_provider_rows extract_ipv4_cidr_from_rule_provider_file extract_fake_ip_config \
-    extract_fake_ip_filter_rule_sets prepare_grouped_ipcidr_file run_grouped_renderer_stage; do
+    prepare_grouped_ipcidr_file run_grouped_renderer_stage; do
     sed -n -e "/^$name() {/,/^}/p" -e "/^$name() (/,/^)/p" "$rules"
 done | sed -e "s@/tmp/clash@$work/runtime@g" \
     -e "s@/opt/clash/lib/grouped-go@$work@g" \
@@ -55,22 +55,26 @@ warn() { printf '%s\n' "$*" >&2; }
 msg() { :; }
 profile_run() { shift; "$@"; }
 get_providers_base_dir() { printf '%s\n' "$provider_dir"; }
+firewall_config_snapshot="$work/snapshot"
+mkdir "$firewall_config_snapshot"
+cp "$CONFIG_FILE" "$firewall_config_snapshot/source"
+"$work/cidr-intersect" read-firewall-config "$firewall_config_snapshot" < "$firewall_config_snapshot/source"
 fake_ip_config=$(extract_fake_ip_config)
 FAKE_IP_FILTER_MODE=${fake_ip_config#*|}
 AUTO_FAKEIP_DEFER_MISSING=false
 grouped_source_capture_dir=
 
-mkdir "$work/shell" "$work/go"
-extract_rule_providers > "$work/shell/providers"
-if [ -n "$snapshot" ] && awk -F'|' '$4 ~ /^\// || $4 ~ /(^|\/)\.\.(\/|$)/ { invalid=1 } END { exit !invalid }' "$work/shell/providers"; then
+mkdir "$work/runtime-projection" "$work/go"
+extract_rule_providers > "$work/runtime-projection/providers"
+if [ -n "$snapshot" ] && awk -F'|' '$4 ~ /^\// || $4 ~ /(^|\/)\.\.(\/|$)/ { invalid=1 } END { exit !invalid }' "$work/runtime-projection/providers"; then
     echo 'Snapshot contains a provider path outside the test directory.' >&2
     exit 1
 fi
-extract_proxy_rule_set_names > "$work/shell/proxy"
-extract_grouped_port_rules "" > "$work/shell/grouped"
-FAKEIP_WHITELIST_SUMMARY_FILE="$work/shell/plain-summary"
-generate_fakeip_whitelist_auto > "$work/shell/plain"
-printf '%s\n' "$AUTO_FAKEIP_ISSUES" > "$work/shell/plain-issues"
+extract_proxy_rule_set_names > "$work/runtime-projection/proxy"
+extract_grouped_port_rules "" > "$work/runtime-projection/grouped"
+FAKEIP_WHITELIST_SUMMARY_FILE="$work/runtime-projection/plain-summary"
+generate_fakeip_whitelist_auto > "$work/runtime-projection/plain"
+printf '%s\n' "$AUTO_FAKEIP_ISSUES" > "$work/runtime-projection/plain-issues"
 
 "$work/cidr-intersect" read-firewall-config < "$CONFIG_FILE" > "$work/config.json"
 python3 - "$work" <<'PY'
@@ -99,9 +103,9 @@ PY
     generate_fakeip_whitelist_auto > "$work/go/plain"
     printf '%s\n' "$AUTO_FAKEIP_ISSUES" > "$work/go/plain-issues"
 )
-cmp "$work/shell/plain" "$work/go/plain"
-cmp "$work/shell/plain-summary" "$work/go/plain-summary"
-cmp "$work/shell/plain-issues" "$work/go/plain-issues"
+cmp "$work/runtime-projection/plain" "$work/go/plain"
+cmp "$work/runtime-projection/plain-summary" "$work/go/plain-summary"
+cmp "$work/runtime-projection/plain-issues" "$work/go/plain-issues"
 
 run_grouped() {
     path="$work/$1"
@@ -110,16 +114,16 @@ run_grouped() {
         TEST_PROXY_RULE_SET_NAMES="$(cat "$path/proxy")" TEST_AUTO_CIDR="$(cat "$path/plain")" \
         sh "$fixture" "$rules" "$provider_dir" "$path/grouped" "$path/providers" "$path/result"
 }
-run_grouped shell
+run_grouped runtime-projection
 run_grouped go
 for f in fakeip_port_groups fakeip_port_groups.stats fakeip_port_summary.txt fakeip_port_groups.nft; do
-    cmp "$work/shell/result/runtime/$f" "$work/go/result/runtime/$f"
+    cmp "$work/runtime-projection/result/runtime/$f" "$work/go/result/runtime/$f"
 done
-for f in "$work/shell/result/runtime"/fakeip_port_group_set_*.cidr; do
+for f in "$work/runtime-projection/result/runtime"/fakeip_port_group_set_*.cidr; do
     cmp "$f" "$work/go/result/runtime/${f##*/}"
 done
 if [ -n "$snapshot" ]; then
-    cmp "$work/shell/result/nft-apply-called" "$work/go/result/nft-apply-called"
+    cmp "$work/runtime-projection/result/nft-apply-called" "$work/go/result/nft-apply-called"
     printf 'Snapshot grouped stats: '
     cat "$work/go/result/runtime/fakeip_port_groups.stats"
     printf 'Snapshot plain entries: '
@@ -137,8 +141,8 @@ if grep -Fq '192.0.2.0/24' "$work/go/result/nft-apply-called"; then
 fi
 cp "$work/go/result/nft-apply-called" "$work/original"
 mv "$work/providers/grouped.txt" "$work/offline"
-run_grouped shell
+run_grouped runtime-projection
 run_grouped go
-cmp "$work/original" "$work/shell/result/nft-apply-called"
+cmp "$work/original" "$work/runtime-projection/result/nft-apply-called"
 cmp "$work/original" "$work/go/result/nft-apply-called"
-echo 'Go and Shell produced the same whitelist, grouped sets and nft batch, including provider outage.'
+echo 'Go JSON and runtime snapshot produced the same whitelist, grouped sets and nft batch, including provider outage.'

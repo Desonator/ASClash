@@ -8,17 +8,6 @@ rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 helper="$work/cidr-intersect"
 "${GO_BIN:-go}" build -o "$helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
 
-# Guard the production extractors in the fixture copy. A missing or stale
-# Go snapshot must fail the scenario before a Shell parser can run.
-awk '
-    { print }
-    /^extract_(fake_ip_config|rule_providers|proxy_ip_cidr_rules|proxy_rule_set_names|grouped_port_rules)\(\) \{$/ ||
-    /^get_fakeip_whitelist_provider_names\(\) \{$/ {
-        print "    [ -n \"${firewall_config_snapshot:-}\" ] && cmp -s \"$CONFIG_FILE\" \"$firewall_config_snapshot/source\" || { printf \"Shell parser reached\\n\" >&2; return 97; }"
-    }
-    /warn "Go firewall config snapshot unavailable .*using Shell extractors"/ { print "        return 97" }
-' "$rules" > "$work/strict-rules"
-
 mkdir "$work/providers" "$work/runtime"
 printf '%s\n' 198.51.100.0/24 > "$work/providers/alpha.txt"
 printf '%s\n' 203.0.113.0/24 > "$work/providers/beta.txt"
@@ -50,7 +39,7 @@ for fn in prepare_firewall_config_snapshot with_firewall_config_snapshot start_u
     extract_fake_ip_config extract_rule_providers extract_proxy_rule_set_names get_fakeip_whitelist_provider_names \
     extract_grouped_port_rules select_rule_provider_rows grouped_rule_set_operands \
     extract_proxy_ip_cidr_rules capture_restart_reuse_sources update_fakeip_whitelist_sets; do
-    sed -n "/^$fn() {/,/^}/p" "$work/strict-rules"
+    sed -n "/^$fn() {/,/^}/p" "$rules"
 done | sed "s@/tmp/clash@$work/runtime@g; s@/opt/clash/lib/grouped-go/cidr-intersect@$helper@g" > "$work/functions"
 . "$work/functions"
 
@@ -120,10 +109,10 @@ with_firewall_config_snapshot quiet capture_restart_reuse_sources > "$work/reuse
 grep -qx 'alpha|ipcidr|file|./alpha.txt' "$work/reuse"
 grep -qx 'beta|ipcidr|file|./beta.txt' "$work/reuse"
 
-# Run the real grouped generator and capture path with the same strict guard.
+# Run the real grouped generator and capture path using the production Go snapshot.
 TEST_USE_GO_SNAPSHOT=1 TEST_GROUPED_CONFIG="$work/config" TEST_CAPTURE_SOURCES=1 \
     TEST_APPLY_GROUPED=1 ASCLASH_TEST_GO_HELPER="$helper" \
-    sh "$root/tests/helpers/run-grouped-generator-fixture.sh" "$work/strict-rules" \
+    sh "$root/tests/helpers/run-grouped-generator-fixture.sh" "$rules" \
         "$work/providers" /dev/null /dev/null "$work/batch"
 grep -Eq 'ip daddr @fp_[0-9a-f]+ meta l4proto tcp counter meta mark set' "$work/batch/nft-apply-called"
 grep -Fq 'tcp dport 443' "$work/batch/nft-apply-called"
@@ -137,7 +126,7 @@ cp "$work/config" "$CONFIG_FILE"
 mv "$helper" "$helper.saved"
 if start_unlocked || run_update_cycle update ready; then exit 1; fi
 mv "$helper.saved" "$helper"
-grep -q '^shell|helper-unavailable|' "$work/runtime/asclash-config-parser.txt"
+grep -q '^blocked|helper-unavailable|' "$work/runtime/asclash-config-parser.txt"
 profile_run() {
     shift
     "$@" || return $?

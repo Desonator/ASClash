@@ -12,6 +12,8 @@ for name in profile_now_ms profile_run select_rule_provider_rows grouped_rule_se
     ' "$RULES_SCRIPT"
 done | sed "s@/tmp/clash@$TEST_DIR/runtime@g; s@/opt/clash/lib/grouped-go@$TEST_DIR@g" > "$TEST_DIR/functions"
 "${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/experimental/cidr-prepare.go"
+ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/cidr-intersect"
+export ASCLASH_PROVIDER_GO_HELPER
 . "$TEST_DIR/functions"
 mkdir -p "$TEST_DIR/runtime"
 CONFIG_FILE="$TEST_DIR/config"

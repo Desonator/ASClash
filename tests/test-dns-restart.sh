@@ -105,11 +105,20 @@ grep -Fq 'unrelated warning' "$work/core.log"
 
 cat > "$work/clash-rules" <<'EOF'
 #!/bin/sh
-case "$1" in restart-reuse-eligible|restart-reuse-tun-guard) exit 0 ;; esac
+case "$1" in
+    check-firewall-config) exit "${ASCLASH_TEST_PREFLIGHT_STATUS:-0}" ;;
+    restart-reuse-eligible|restart-reuse-tun-guard) exit 0 ;;
+esac
 exit 1
 EOF
 chmod +x "$work/clash-rules"
 CLASH_RULES="$work/clash-rules"
+(
+    : > "$work/calls"
+    stop() { record unexpected-stop; }
+    if ASCLASH_TEST_PREFLIGHT_STATUS=1 restart; then exit 1; fi
+    [ ! -s "$work/calls" ]
+)
 remove_firewall_rules() { record remove-firewall; }
 start() {
     if [ "$keep_firewall" = true ]; then

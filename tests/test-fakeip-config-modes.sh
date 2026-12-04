@@ -14,14 +14,11 @@ extract_function() {
 	' "$RULES_SCRIPT"
 }
 
-{
-	printf '%s\n' '#!/bin/sh' 'warn() { printf "%s\n" "$*" >&2; }'
-	extract_function is_valid_ip
-	extract_function is_valid_ipv4_cidr
-	extract_function extract_fake_ip_config
-	printf '%s\n' 'CONFIG_FILE="$1"' 'extract_fake_ip_config'
-} > "$TEST_DIR/check.sh"
-chmod +x "$TEST_DIR/check.sh"
+"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/experimental/cidr-prepare.go"
+check_fake_ip() {
+	"$TEST_DIR/cidr-intersect" read-firewall-config "$TEST_DIR" < "$1" || return 1
+	cat "$TEST_DIR/fake-ip"
+}
 
 for mode in fake-ip redir-host normal; do
 	for filter_mode in blacklist whitelist rule; do
@@ -32,7 +29,7 @@ dns:
   fake-ip-range: "198.18.0.0/15"
   fake-ip-filter-mode: "$filter_mode"
 EOF
-		actual=$("$TEST_DIR/check.sh" "$TEST_DIR/config.yaml")
+		actual=$(check_fake_ip "$TEST_DIR/config.yaml")
 		case "$mode" in
 			fake-ip)
 				[ "$actual" = "198.18.0.0/15|$filter_mode" ] || {
@@ -56,7 +53,7 @@ dns:
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.0/15
 EOF
-[ -z "$("$TEST_DIR/check.sh" "$TEST_DIR/config.yaml")" ] || {
+[ -z "$(check_fake_ip "$TEST_DIR/config.yaml")" ] || {
 	echo 'Disabled Mihomo DNS unexpectedly enabled Fake-IP firewall policy' >&2
 	exit 1
 }

@@ -188,6 +188,9 @@ if [ "${TEST_CAPTURE_SOURCES:-0}" = 1 ]; then
 	}
 	ASCLASH_CAPTURE_GROUPED_SOURCES=true start_unlocked
 else
+	if [ -n "${TEST_GROUPED_CONFIG:-}" ]; then
+		prepare_firewall_config_snapshot
+	fi
 	generate_grouped_port_sources_impl
 	if [ "${TEST_REBUILD_GROUPED:-0}" = 1 ]; then
 		grouped_rebuild_source_digest=$(cat "$GROUPED_FAKEIP_DIGEST_FILE")

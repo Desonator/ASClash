@@ -1,7 +1,6 @@
 #!/bin/sh
 # Recompute the current source digest without modifying runtime.
-# Extract parser functions from the supplied trusted clash-rules, but direct
-# parser diagnostics to a private temporary file.
+# Use the same Go projection as the runtime and keep inputs in a private snapshot.
 set -u
 umask 077
 fail() { printf 'generation digest: %s\n' "$1" >&2; exit 2; }
@@ -13,7 +12,10 @@ grep -Fq 'generator=9\n' "$rules_script" || fail 'unsupported generator version'
 work=$(mktemp -d "${TMPDIR:-/tmp}/asclash-generation.XXXXXX") || fail 'cannot create temporary directory'
 trap 'rm -rf "$work"' 0
 trap 'exit 1' HUP INT TERM
-for name in extract_rule_providers extract_proxy_rule_set_names extract_grouped_port_rules select_rule_provider_rows; do
+helper=${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}
+[ -x "$helper" ] || fail 'Go configuration parser missing'
+"$helper" read-firewall-config "$work" < "$CONFIG_FILE" || fail 'cannot parse configuration'
+for name in select_rule_provider_rows; do
     awk -v name="$name" '
         $0 ~ ("^" name "\\(\\) \\{") { active=1 }
         active && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ ("^" name "\\(\\) \\{") { exit }
@@ -21,14 +23,10 @@ for name in extract_rule_providers extract_proxy_rule_set_names extract_grouped_
     ' "$rules_script" > "$work/$name" || fail 'cannot extract parser function'
     [ -s "$work/$name" ] || fail 'parser function missing'
 done
-GROUPED_FAKEIP_DIAGNOSTICS_FILE="$work/diagnostics"
-. "$work/extract_rule_providers"
-. "$work/extract_proxy_rule_set_names"
-. "$work/extract_grouped_port_rules"
 . "$work/select_rule_provider_rows"
-rules=$(extract_grouped_port_rules) || fail 'cannot extract grouped rules'
-providers=$(extract_rule_providers) || fail 'cannot extract providers'
-rule_set_names=$(extract_proxy_rule_set_names) || fail 'cannot extract provider names'
+rules=$(cat "$work/grouped-rules") || fail 'cannot extract grouped rules'
+providers=$(cat "$work/providers") || fail 'cannot extract providers'
+rule_set_names=$(cat "$work/proxy-providers") || fail 'cannot extract provider names'
 classical_candidates=$(printf '%s\n%s\n' "$rule_set_names" "$(printf '%s\n' "$rules" | awk -F'|' 'NF >= 4 { n=split($1,a,";"); for(i=1;i<=n;i++) if(a[i] ~ /^RULE-SET:/) {sub(/^RULE-SET:/,"",a[i]); print a[i]} }')" | grep -v '^$' | sort -u)
 referenced_providers=$(select_rule_provider_rows "$providers" "$classical_candidates") || fail 'cannot select providers'
 if [ -n "${ASCLASH_CAPTURE_DIR:-}" ]; then

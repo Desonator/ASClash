@@ -608,6 +608,10 @@ wait_for_clash_stop() {
 
 restart() {
 	local keep_dns=false keep_firewall=false reuse_requested=false target stop_rc=0
+	if [ -x "$CLASH_RULES" ] && ! "$CLASH_RULES" check-firewall-config; then
+		msg "ERROR: Firewall configuration check failed; keeping the current Clash service"
+		return 1
+	fi
 	if target=$(read_dns_target) && dns_settings_match "$target" && pidof dnsmasq >/dev/null 2>&1; then
 		keep_dns=true
 		if [ "${ASCLASH_RESTART_REUSE:-true}" = true ] && [ "$#" -eq 0 ] &&

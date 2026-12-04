@@ -4,10 +4,11 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
+"${GO_BIN:-go}" build -o "$work/helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
 awk '
     /^[A-Za-z_][A-Za-z_0-9]*\(\) \{/ {
         name=$1; sub(/\(\)$/, "", name)
-        active=(name ~ /^(rule_provider_files_ready|is_ipcidr_whitelist_mode|extract_fake_ip_config|is_valid_ipv4_cidr|is_valid_ip|extract_rule_providers|get_providers_base_dir|extract_grouped_port_rules|extract_proxy_rule_set_names|grouped_rule_set_operands|select_rule_provider_rows|get_fakeip_whitelist_provider_names|extract_fake_ip_filter_rule_sets|extract_fake_ip_filter_rule_sets_comma_fake_ip)$/)
+        active=(name ~ /^(rule_provider_files_ready|is_ipcidr_whitelist_mode|extract_fake_ip_config|extract_rule_providers|get_providers_base_dir|extract_grouped_port_rules|extract_proxy_rule_set_names|grouped_rule_set_operands|select_rule_provider_rows|get_fakeip_whitelist_provider_names)$/)
     }
     active { print }
 ' "$rules" > "$work/functions"
@@ -18,6 +19,14 @@ CONFIG_FILE="$work/config.yaml"
 GROUPED_FAKEIP_DIAGNOSTICS_FILE="$work/diagnostics"
 AUTO_FAKEIP_WHITELIST=true
 GROUPED_FAKEIP_PORT_RULES_ENABLED=true
+
+readiness() (
+    firewall_config_snapshot="$work/snapshot"
+    mkdir -p "$firewall_config_snapshot"
+    cp "$CONFIG_FILE" "$firewall_config_snapshot/source"
+    "$work/helper" read-firewall-config "$firewall_config_snapshot" < "$firewall_config_snapshot/source" || exit 1
+    rule_provider_files_ready "$@"
+)
 
 config() {
     cat > "$CONFIG_FILE" <<EOF
@@ -52,7 +61,7 @@ EOF
 }
 
 blocked() {
-    if rule_provider_files_ready; then
+    if readiness; then
         echo "Startup readiness ignored $1" >&2
         exit 1
     fi
@@ -63,18 +72,18 @@ printf '%s\n' 'data' > "$work/nested.txt"
 printf '%s\n' 'data' > "$work/top.txt"
 blocked 'missing AUTO provider in whitelist mode'
 printf '%s\n' 'data' > "$work/auto-colon.txt"
-rule_provider_files_ready
+readiness
 [ ! -e "$GROUPED_FAKEIP_DIAGNOSTICS_FILE" ]
 
 config rule
 blocked 'missing AUTO provider in rule mode'
 printf '%s\n' 'data' > "$work/auto-comma.txt"
-rule_provider_files_ready
+readiness
 : > "$work/top.txt"
 blocked 'empty grouped operand'
 rm "$work/nested.txt"
 status=0
-report=$(rule_provider_files_ready --report) || status=$?
+report=$(readiness --report) || status=$?
 [ "$status" -eq 1 ]
 [ "$report" = "$(printf '%s\n' 'nested(missing)' 'top(empty)')" ]
 printf '%s\n' 'data' > "$work/nested.txt"
@@ -84,10 +93,10 @@ printf '%s\n' 'data' > "$work/top.txt"
 rm "$work/nested.txt"
 blocked 'nested classical provider with AUTO disabled'
 GROUPED_FAKEIP_PORT_RULES_ENABLED=false
-rule_provider_files_ready
+readiness
 
 AUTO_FAKEIP_WHITELIST=true
 GROUPED_FAKEIP_PORT_RULES_ENABLED=true
 config blacklist
-rule_provider_files_ready
+readiness
 echo 'Rule-provider readiness tests passed.'

@@ -937,76 +937,8 @@ cache_subscription_ips() {
 
 # Function to extract fake-ip configuration from config.yaml
 extract_fake_ip_config() {
-    if [ -n "${firewall_config_snapshot:-}" ]; then
-        cat "$firewall_config_snapshot/fake-ip"
-        return $?
-    fi
-    if [ ! -f "$CONFIG_FILE" ]; then
-        warn "Fake-IP config: config file not found at $CONFIG_FILE"
-        return 1
-    fi
-
-    # Parse exact DNS keys and normalize YAML scalar quoting before using values
-    # in firewall commands. This intentionally handles only simple scalars.
-    local parsed parse_status range filter_mode
-    parsed=$(awk '
-    function scalar(s, first, last) {
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
-        if (length(s) >= 2) {
-            first = substr(s, 1, 1)
-            last = substr(s, length(s), 1)
-            if ((first == "\047" || first == "\"") && first == last)
-                s = substr(s, 2, length(s) - 2)
-        }
-        return s
-    }
-    function value(line, key) {
-        sub("^[[:space:]]*" key "[[:space:]]*:[[:space:]]*", "", line)
-        sub(/[[:space:]]+#.*/, "", line)
-        return scalar(line)
-    }
-    /^dns:[[:space:]]*(#.*)?$/ { in_dns = 1; next }
-    /^[^[:space:]#][^:]*:[[:space:]]*/ { if ($1 != "dns:") in_dns = 0 }
-    in_dns {
-        if ($0 ~ /^[[:space:]]*enable[[:space:]]*:/) enable = tolower(value($0, "enable"))
-        else if ($0 ~ /^[[:space:]]*enhanced-mode[[:space:]]*:/) mode = tolower(value($0, "enhanced-mode"))
-        else if ($0 ~ /^[[:space:]]*fake-ip-range[[:space:]]*:/) range = value($0, "fake-ip-range")
-        else if ($0 ~ /^[[:space:]]*fake-ip-filter-mode[[:space:]]*:/) filter_mode = tolower(value($0, "fake-ip-filter-mode"))
-    }
-    END {
-        if (enable != "" && enable != "true" && enable != "false") {
-            print "Invalid dns.enable value: " enable
-            exit 1
-        }
-        if (mode != "" && mode != "fake-ip" && mode != "redir-host" && mode != "normal") {
-            print "Invalid dns.enhanced-mode value: " mode
-            exit 1
-        }
-        if (filter_mode != "" && filter_mode != "blacklist" && filter_mode != "whitelist" && filter_mode != "rule") {
-            print "Invalid dns.fake-ip-filter-mode value: " filter_mode
-            exit 1
-        }
-        if (enable == "true" && mode == "fake-ip") {
-            if (range == "") range = "198.18.0.0/15"
-            if (filter_mode == "") filter_mode = "blacklist"
-            print range "|" filter_mode
-        }
-    }
-    ' "$CONFIG_FILE")
-    parse_status=$?
-    if [ "$parse_status" -ne 0 ]; then
-        warn "Fake-IP config parsing failed: $parsed"
-        return 1
-    fi
-    [ -n "$parsed" ] || return 0
-
-    range=${parsed%|*}
-    filter_mode=${parsed#*|}
-    if ! is_valid_ipv4_cidr "$range"; then
-        warn "Invalid dns.fake-ip-range IPv4 address/range: '$range'"
-        return 1
-    fi
-    printf '%s|%s\n' "$range" "$filter_mode"
+    [ -n "${firewall_config_snapshot:-}" ] || return 1
+    cat "$firewall_config_snapshot/fake-ip"
 }
 
 # =============================================================================
@@ -1019,54 +951,8 @@ extract_fake_ip_config() {
 # type     is one of: http, file.
 # path may be relative (./…) or absolute — consumers must resolve it.
 extract_rule_providers() {
-    if [ -n "${firewall_config_snapshot:-}" ]; then
-        cat "$firewall_config_snapshot/providers"
-        return $?
-    fi
-    [ -f "$CONFIG_FILE" ] || return 1
-
-    awk '
-    function flush() {
-        if (name != "") {
-            if (behavior == "") behavior = "classical"
-            if (type == "") type = "http"
-            print name "|" behavior "|" type "|" path
-        }
-        name = ""; behavior = ""; type = ""; path = ""
-    }
-    /^rule-providers:/ { in_rp = 1; next }
-    # Leaving the rule-providers block: any non-indented top-level key.
-    /^[a-zA-Z][^[:space:]]*:/ && !/^[[:space:]]/ {
-        if (in_rp) { flush(); in_rp = 0 }
-    }
-    in_rp {
-        # Provider name: a line like "  my-provider:" with nothing after the colon.
-        if (match($0, /^[[:space:]]+[^[:space:]#].*:[[:space:]]*(#.*)?$/)) {
-            flush()
-            line = $0
-            sub(/#.*/, "", line)
-            gsub(/^[[:space:]]*/, "", line)
-            sub(/:[[:space:]]*$/, "", line)
-            name = line
-            next
-        }
-        # Key: value lines inside a provider block.
-        if (match($0, /^[[:space:]]+(behavior|type|path):[[:space:]]*/)) {
-            key = $0
-            gsub(/^[[:space:]]+/, "", key)
-            sub(/:.*/, "", key)
-            val = $0
-            sub(/^[[:space:]]+[a-zA-Z]+:[[:space:]]*/, "", val)
-            sub(/[[:space:]]*#.*/, "", val)
-            sub(/[[:space:]]+$/, "", val)
-            gsub(/^["'"'"']|["'"'"']$/, "", val)
-            if (key == "behavior") behavior = val
-            else if (key == "type")     type = val
-            else if (key == "path")     path = val
-        }
-    }
-    END { flush() }
-    ' "$CONFIG_FILE"
+    [ -n "${firewall_config_snapshot:-}" ] || return 1
+    cat "$firewall_config_snapshot/providers"
 }
 
 # Wait for the provider files consumed by the derived firewall lists.
@@ -1128,112 +1014,16 @@ EOF
 # These are the rule-sets whose IP-CIDR entries should be proxied, and therefore
 # the ones we want in the firewall fakeip whitelist.
 extract_proxy_rule_set_names() {
-    if [ -n "${firewall_config_snapshot:-}" ]; then
-        cat "$firewall_config_snapshot/proxy-providers"
-        return $?
-    fi
-    [ -f "$CONFIG_FILE" ] || return 1
-
-    awk '
-    function clean(s) {
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
-        return s
-    }
-    function ipopts(parts, first, n, j) {
-        for (j=first; j<=n; j++) if (tolower(clean(parts[j])) != "no-resolve") return 0
-        return 1
-    }
-    /^rules:/ { in_rules = 1; next }
-    /^[a-zA-Z][^[:space:]]*:/ && !/^[[:space:]]/ { in_rules = 0 }
-    in_rules {
-        line = $0
-        sub(/#.*/, "", line)
-        gsub(/^[[:space:]]*/, "", line)
-        gsub(/[[:space:]]+$/, "", line)
-
-        # Simple rule: - RULE-SET,name,action
-        if (line ~ /^-[[:space:]]*RULE-SET,/) {
-            sub(/^-[[:space:]]*RULE-SET,/, "", line)
-            n = split(line, parts, ",")
-            if (n < 2) next
-            name = parts[1]
-            action = toupper(clean(parts[2]))
-            if (action == "DIRECT" || action == "REJECT" || action == "REJECT-DROP" || action == "PASS") next
-            if (name == "" || action == "" || name ~ /[[:space:];|]/ || !ipopts(parts,3,n)) next
-            print name
-            next
-        }
-
-        # Compound OR rule: - OR,((RULE-SET,n1,...),(RULE-SET,n2,...)),ACTION
-        if (line ~ /^-[[:space:]]*OR,\(/) {
-            if (toupper(line) ~ /SRC-IP-CIDR,|SRC-PORT,/) next
-            # Extract action: everything after the last ")),"
-            temp = line
-            if (sub(/.*\)\),/, "", temp)) {
-                action = toupper(temp)
-                sub(/,.*$/, "", action)
-                gsub(/[[:space:]]/, "", action)
-            } else {
-                next
-            }
-            if (action == "DIRECT" || action == "REJECT" || action == "REJECT-DROP" || action == "PASS") next
-            body = line
-            sub(/^-[[:space:]]*OR,/, "", body)
-            sub(/\)\),[^()]*$/, "))", body)
-            if (body !~ /^\(\([^()]+\)([[:space:]]*,[[:space:]]*\([^()]+\))*\)$/) next
-            body=substr(body,3,length(body)-4)
-            count=split(body,leaves,/\)[[:space:]]*,[[:space:]]*\(/)
-            for (i=1; i<=count; i++) {
-                n=split(leaves[i],parts,",")
-                name=clean(parts[2])
-                if (clean(parts[1]) == "RULE-SET" && n >= 2 && name != "" &&
-                    name !~ /[[:space:];|]/ && ipopts(parts,3,n)) print name
-            }
-            next
-        }
-    }
-    ' "$CONFIG_FILE" | sort -u
+    [ -n "${firewall_config_snapshot:-}" ] || return 1
+    cat "$firewall_config_snapshot/proxy-providers"
 }
 
 # Extract literal IPv4 IP-CIDR matchers from top-level routing rules whose
 # final action is not DIRECT/REJECT/PASS. These destinations must still reach
 # Mihomo when DNS returned a real IP (notably fake-ip-filter-mode: rule).
 extract_proxy_ip_cidr_rules() {
-    if [ -n "${firewall_config_snapshot:-}" ]; then
-        cat "$firewall_config_snapshot/plain-cidrs"
-        return $?
-    fi
-    [ -f "$CONFIG_FILE" ] || return 0
-
-    awk '
-    function trim(s) {
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
-        gsub(/^\047|\047$/, "", s)
-        gsub(/^\"|\"$/, "", s)
-        return s
-    }
-    /^rules:[[:space:]]*$/ { in_rules = 1; next }
-    /^[^[:space:]][^:]*:/ { if (in_rules) in_rules = 0; next }
-    !in_rules { next }
-    {
-        line = $0
-        sub(/#.*/, "", line)
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-        if (line !~ /^-[[:space:]]*IP-CIDR,/) next
-        sub(/^-[[:space:]]*IP-CIDR,/, "", line)
-        n = split(line, parts, ",")
-        if (n < 2) next
-        cidr = trim(parts[1])
-        action = toupper(trim(parts[2]))
-        if (cidr == "" || action == "" || action == "DIRECT" || action == "REJECT" || action == "REJECT-DROP" || action == "PASS") next
-        valid=1
-        for (i=3; i<=n; i++) if (tolower(trim(parts[i])) != "no-resolve") valid=0
-        if (!valid) next
-        print cidr
-    }
-    ' "$CONFIG_FILE" | while IFS= read -r cidr; do
-        [ -n "$cidr" ] && is_valid_ipv4_cidr "$cidr" && printf '%s\n' "$cidr"
-    done | sort -u
+    [ -n "${firewall_config_snapshot:-}" ] || return 1
+    cat "$firewall_config_snapshot/plain-cidrs"
 }
 
 # Parse complex AND rules that combine RULE-SET and/or direct IP-CIDR with
@@ -1247,130 +1037,28 @@ extract_proxy_ip_cidr_rules() {
 # latter feeds AUTO_FAKEIP_WHITELIST and must continue returning only provider
 # names. This parser supplies input to the grouped nftables implementation.
 extract_grouped_port_rules() {
-    [ -f "$CONFIG_FILE" ] || return 1
-    local diagnostics="${1-$GROUPED_FAKEIP_DIAGNOSTICS_FILE}"
-    if [ -n "${firewall_config_snapshot:-}" ] &&
-       [ -r "$firewall_config_snapshot/grouped-rules" ] &&
-       [ -r "$firewall_config_snapshot/grouped-diagnostics" ] &&
-       cmp -s "$CONFIG_FILE" "$firewall_config_snapshot/source"; then
-        if [ -n "${grouped_source_capture_dir:-}" ]; then
-            local input_bytes
-            if [ ! -r "$firewall_config_snapshot/grouped-inputs" ] ||
-               ! input_bytes=$(wc -c < "$firewall_config_snapshot/grouped-inputs") ||
-               [ "$input_bytes" -gt 16777216 ] ||
-               ! cp "$firewall_config_snapshot/grouped-inputs" "$grouped_source_capture_dir/parser-rules"; then
-                touch "$grouped_source_capture_dir/parser-rules.failed" || return 1
-            fi
+    local diagnostics="${1-$GROUPED_FAKEIP_DIAGNOSTICS_FILE}" input_bytes
+    [ -n "${firewall_config_snapshot:-}" ] &&
+        [ -r "$firewall_config_snapshot/grouped-rules" ] &&
+        [ -r "$firewall_config_snapshot/grouped-diagnostics" ] &&
+        cmp -s "$CONFIG_FILE" "$firewall_config_snapshot/source" || return 1
+    if [ -n "${grouped_source_capture_dir:-}" ]; then
+        if [ ! -r "$firewall_config_snapshot/grouped-inputs" ] ||
+           ! input_bytes=$(wc -c < "$firewall_config_snapshot/grouped-inputs") ||
+           [ "$input_bytes" -gt 16777216 ] ||
+           ! cp "$firewall_config_snapshot/grouped-inputs" "$grouped_source_capture_dir/parser-rules"; then
+            touch "$grouped_source_capture_dir/parser-rules.failed" || return 1
         fi
-        if [ -n "$diagnostics" ]; then
-            local staged_diagnostics="${diagnostics}.tmp.$$"
-            if ! cp "$firewall_config_snapshot/grouped-diagnostics" "$staged_diagnostics" ||
-               ! mv -f "$staged_diagnostics" "$diagnostics"; then
-                rm -f "$staged_diagnostics"
-                return 1
-            fi
-        fi
-        cat "$firewall_config_snapshot/grouped-rules"
-        return $?
     fi
     if [ -n "$diagnostics" ]; then
-        mkdir -p /tmp/clash
-        : > "$diagnostics"
+        local staged_diagnostics="${diagnostics}.tmp.$$"
+        if ! cp "$firewall_config_snapshot/grouped-diagnostics" "$staged_diagnostics" ||
+           ! mv -f "$staged_diagnostics" "$diagnostics"; then
+            rm -f "$staged_diagnostics"
+            return 1
+        fi
     fi
-
-    awk -v diagnostics="$diagnostics" \
-        -v capture="${grouped_source_capture_dir:+$grouped_source_capture_dir/parser-rules}" '
-    function trim(s) {
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
-        return s
-    }
-
-    function note(reason, source) {
-        skipped[reason]++
-        if (samples[reason] == "") samples[reason] = substr(source, 1, 180)
-    }
-
-    /^rules:[[:space:]]*$/ { in_rules = 1; next }
-    /^[^[:space:]][^:]*:/ { if (in_rules) in_rules = 0; next }
-    !in_rules { next }
-
-    {
-        line = $0
-        sub(/#.*/, "", line)
-        line = trim(line)
-        if (line !~ /^-[[:space:]]*AND,/) next
-
-        sub(/^-[[:space:]]*/, "", line)
-        if (capture != "") {
-            captured_bytes += length(line) + 1
-            if (captured_bytes <= 16777216) print line >> capture
-            else capture_overflow = 1
-        }
-        if (!match(line, /,[^,()]+$/)) { note("malformed-rule-or-missing-action", line); next }
-        action = trim(substr(line, RSTART + 1, RLENGTH - 1))
-        if (action == "") { note("missing-action", line); next }
-        action_check = toupper(action)
-        gsub(/["\047[:space:]]/, "", action_check)
-        if (action_check ~ /^(DIRECT|REJECT|REJECT-DROP|PASS)$/) {
-            note("excluded-action-" action_check, line)
-            next
-        }
-        if (toupper(line) ~ /SRC-IP-CIDR,/) { note("unsupported-source-cidr", line); next }
-        if (toupper(line) ~ /SRC-PORT,/) { note("unsupported-source-port", line); next }
-
-        body=trim(substr(line,5,RSTART-5))
-        if (body !~ /^\(\([^()]+\)([[:space:]]*,[[:space:]]*\([^()]+\))*\)$/) {
-            note("unsupported-and-condition", line)
-            next
-        }
-        body=substr(body,3,length(body)-4)
-        count=split(body,leaves,/\)[[:space:]]*,[[:space:]]*\(/)
-        providers=addresses=ports=reason=""
-        network="*"
-        network_count=port_count=0
-        for (i=1; i<=count; i++) {
-            n=split(leaves[i],parts,",")
-            key=trim(parts[1])
-            value=trim(parts[2])
-            if (n < 2) { reason="unsupported-and-condition"; break }
-            if (key == "RULE-SET" || key == "IP-CIDR") {
-                valid=1
-                for (j=3; j<=n; j++) if (tolower(trim(parts[j])) != "no-resolve") valid=0
-                if (key == "RULE-SET" && value != "" && value !~ /[[:space:];|]/ && valid) {
-                    providers=providers (providers != "" ? ";" : "") "RULE-SET:" value
-                } else if (key == "IP-CIDR" && valid &&
-                    value ~ /^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)[.]){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)(\/([0-9]|[12][0-9]|3[0-2]))?$/) {
-                    addresses=addresses (addresses != "" ? ";" : "") "IP-CIDR:" value
-                } else { reason="unsupported-and-condition"; break }
-            } else if (key == "NETWORK") {
-                network=tolower(value)
-                if (++network_count > 1 || n != 2 || (network != "tcp" && network != "udp")) {
-                    reason="unsupported-or-multiple-network"; break
-                }
-            } else if (key == "DST-PORT") {
-                ports=trim(substr(leaves[i],index(leaves[i],",")+1))
-                if (++port_count > 1 || ports !~ /^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$/) {
-                    reason="missing-or-multiple-dst-port"; break
-                }
-            } else { reason="unsupported-and-condition"; break }
-        }
-        if (reason != "") { note(reason,line); next }
-        operand_spec=providers (providers != "" && addresses != "" ? ";" : "") addresses
-        if (operand_spec == "") { note("no-supported-ip-cidr-operand", line); next }
-        if (port_count == 0 && network_count == 0) { note("missing-network-and-dst-port", line); next }
-
-        accepted++
-        print operand_spec "|" network "|" ports "|" action
-    }
-    END {
-        if (capture_overflow) print "overflow" > (capture ".failed")
-        if (diagnostics == "") exit
-        print "accepted|" (accepted + 0) > diagnostics
-        for (reason in skipped)
-            print "skipped|" reason "|" skipped[reason] "|" samples[reason] > diagnostics
-        close(diagnostics)
-    }
-    ' "$CONFIG_FILE"
+    cat "$firewall_config_snapshot/grouped-rules"
 }
 
 # Remove all generated grouped-rule state. This is used when there are no
@@ -2237,117 +1925,6 @@ apply_grouped_port_nft_rules_impl() {
     return 1
 }
 
-# Parse the dns.fake-ip-filter: list and return the names of rule-sets referenced
-# via "- RULE-SET:<name>" entries (Mihomo fake-ip-filter-mode: whitelist syntax).
-# Note the separator is a colon, unlike the comma used in top-level rules:.
-# Plain domain entries (e.g. "- +.lan") are ignored.
-extract_fake_ip_filter_rule_sets() {
-    [ -f "$CONFIG_FILE" ] || return 1
-
-    awk '
-    function indent_of(s,    i) {
-        for (i = 1; i <= length(s); i++) {
-            if (substr(s, i, 1) != " ") return i - 1
-        }
-        return length(s)
-    }
-    /^dns:/ { in_dns = 1; in_filter = 0; next }
-    /^[a-zA-Z][^[:space:]]*:/ && !/^[[:space:]]/ {
-        in_dns = 0; in_filter = 0
-    }
-    in_dns {
-        # Enter the fake-ip-filter: sub-block.
-        if ($0 ~ /^[[:space:]]+fake-ip-filter:[[:space:]]*(#.*)?$/) {
-            in_filter = 1
-            filter_indent = indent_of($0)
-            next
-        }
-        if (in_filter) {
-            # Blank / comment-only lines do not close the block.
-            stripped = $0
-            sub(/#.*/, "", stripped)
-            gsub(/^[[:space:]]+|[[:space:]]+$/, "", stripped)
-            if (stripped == "") next
-
-            # Any key at the same or lower indentation ends the block.
-            this_indent = indent_of($0)
-            if ($0 ~ /^[[:space:]]+[^-[:space:]#][^:]*:[[:space:]]*(#.*)?$/ && this_indent <= filter_indent) {
-                in_filter = 0
-                # Still evaluate the line in case it opens a new section (handled above).
-            } else if (substr(stripped, 1, 1) == "-") {
-                val = stripped
-                sub(/^-[[:space:]]*/, "", val)
-                # We only want list items of the form RULE-SET:<name> (strip quotes).
-                gsub(/^["'"'"']|["'"'"']$/, "", val)
-                if (toupper(substr(val, 1, 9)) == "RULE-SET:") {
-                    name = substr(val, 10)
-                    gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
-                    gsub(/^["'"'"']|["'"'"']$/, "", name)
-                    if (name != "") print name
-                }
-            }
-        }
-    }
-    ' "$CONFIG_FILE" | sort -u
-}
-
-# Parse dns.fake-ip-filter: for Mihomo fake-ip-filter-mode: rule syntax — list
-# items like "- RULE-SET,<name>,fake-ip" (routing-style, comma-separated). Only
-# rows whose last field is "fake-ip" (case-insensitive) contribute a name;
-# "real-ip" and other outcomes are skipped. GEOSITE/DOMAIN/MATCH are ignored here.
-extract_fake_ip_filter_rule_sets_comma_fake_ip() {
-    [ -f "$CONFIG_FILE" ] || return 1
-
-    awk '
-    function indent_of(s,    i) {
-        for (i = 1; i <= length(s); i++) {
-            if (substr(s, i, 1) != " ") return i - 1
-        }
-        return length(s)
-    }
-    function trim(s) {
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
-        return s
-    }
-    /^dns:/ { in_dns = 1; in_filter = 0; next }
-    /^[a-zA-Z][^[:space:]]*:/ && !/^[[:space:]]/ {
-        in_dns = 0; in_filter = 0
-    }
-    in_dns {
-        if ($0 ~ /^[[:space:]]+fake-ip-filter:[[:space:]]*(#.*)?$/) {
-            in_filter = 1
-            filter_indent = indent_of($0)
-            next
-        }
-        if (in_filter) {
-            stripped = $0
-            sub(/#.*/, "", stripped)
-            gsub(/^[[:space:]]+|[[:space:]]+$/, "", stripped)
-            if (stripped == "") next
-
-            this_indent = indent_of($0)
-            if ($0 ~ /^[[:space:]]+[^-[:space:]#][^:]*:[[:space:]]*(#.*)?$/ && this_indent <= filter_indent) {
-                in_filter = 0
-            } else if (substr(stripped, 1, 1) == "-") {
-                val = stripped
-                sub(/^-[[:space:]]*/, "", val)
-                gsub(/^["'"'"']|["'"'"']$/, "", val)
-                if (val == "") next
-                # Must be RULE-SET,<name>,<fake-ip> — not RULE-SET:<name>
-                if (toupper(substr(val, 1, 9)) != "RULE-SET,") next
-                n = split(val, parts, ",")
-                if (n < 3) next
-                for (i = 1; i <= n; i++) parts[i] = trim(parts[i])
-                if (toupper(parts[1]) != "RULE-SET") next
-                if (tolower(parts[n]) != "fake-ip") next
-                name = parts[2]
-                if (name != "") print name
-            }
-        }
-    }
-    ' "$CONFIG_FILE" | sort -u
-}
-
 # Extract IPv4 CIDR entries from a single rule-provider file.
 # Arguments:
 #   $1 — absolute path to the provider file
@@ -2586,29 +2163,8 @@ intersect_ipv4_cidr_files() {
 AUTO_FAKEIP_SOURCES=""
 AUTO_FAKEIP_INCOMPLETE="false"
 get_fakeip_whitelist_provider_names() {
-    if [ -n "${firewall_config_snapshot:-}" ]; then
-        cat "$firewall_config_snapshot/auto-providers"
-        return $?
-    fi
-    local proxy_sets
-    proxy_sets=$(extract_proxy_rule_set_names)
-
-    # dns.fake-ip-filter: supplements rule-providers used for IP-CIDR extraction:
-    # - whitelist: Mihomo uses "- RULE-SET:<name>" in this list only.
-    # - rule: comma routing-style "- RULE-SET,<name>,fake-ip" / real-ip; only
-    #   fake-ip rows are merged (colon entries are not used in rule mode per docs).
-    local filter_colon filter_comma
-    if [ "$FAKE_IP_FILTER_MODE" = "whitelist" ]; then
-        filter_colon=$(extract_fake_ip_filter_rule_sets)
-        proxy_sets=$(printf '%s\n%s\n' "$proxy_sets" "$filter_colon" \
-            | grep -v '^$' | sort -u)
-    elif [ "$FAKE_IP_FILTER_MODE" = "rule" ]; then
-        filter_comma=$(extract_fake_ip_filter_rule_sets_comma_fake_ip)
-        proxy_sets=$(printf '%s\n%s\n' "$proxy_sets" "$filter_comma" \
-            | grep -v '^$' | sort -u)
-    fi
-
-    printf '%s\n' "$proxy_sets" | grep -v '^$' | sort -u
+    [ -n "${firewall_config_snapshot:-}" ] || return 1
+    cat "$firewall_config_snapshot/auto-providers"
 }
 
 filter_auto_fakeip_entries() {
@@ -4684,9 +4240,7 @@ restore_bridge_nf_call() {
 with_firewall_config_snapshot() {
     local report_mode="$1" firewall_config_snapshot="" rc=0
     shift
-    if [ -f "$CONFIG_FILE" ]; then
-        prepare_firewall_config_snapshot "" "$report_mode" || return $?
-    fi
+    prepare_firewall_config_snapshot "" "$report_mode" || return $?
     "$@" || rc=$?
     [ -z "$firewall_config_snapshot" ] || rm -rf "$firewall_config_snapshot"
     return "$rc"
@@ -5046,14 +4600,14 @@ finalize_grouped_list_diagnostics() {
     fi
 }
 
-# The snapshot is local to the locked update cycle. On parser failure the
-# original Shell extractors remain available for the same configuration.
+# The snapshot is local to the operation. A failed parse must stop the
+# operation before it applies a partial firewall configuration.
 prepare_firewall_config_snapshot() {
     local helper="${1:-/opt/clash/lib/grouped-go/cidr-intersect}" stage="" parse_rc=0
     local report_mode="${2:-report}"
-    local parser_state=shell parser_reason="" parser_error="" timestamp
+    local parser_state=blocked parser_reason="" parser_error="" timestamp
     local report="/tmp/clash/asclash-config-parser.txt" report_tmp="/tmp/clash/asclash-config-parser.txt.$$"
-    if [ -n "$firewall_config_snapshot" ]; then
+    if [ -n "${firewall_config_snapshot:-}" ]; then
         if cmp -s "$CONFIG_FILE" "$firewall_config_snapshot/source"; then
             return 0
         fi
@@ -5062,7 +4616,8 @@ prepare_firewall_config_snapshot() {
     fi
     if [ ! -x "$helper" ]; then
         parser_reason=helper-unavailable
-    elif ! stage=$(mktemp -d /tmp/clash/.firewall-config.XXXXXX); then
+    elif ! mkdir -p "$(dirname "$report")" ||
+         ! stage=$(mktemp -d /tmp/clash/.firewall-config.XXXXXX); then
         parser_reason=stage-unavailable
     elif ! cp "$CONFIG_FILE" "$stage/source"; then
         parser_reason=config-copy-failed
@@ -5086,7 +4641,7 @@ prepare_firewall_config_snapshot() {
             case "$parser_error" in
                 'unsupported inline dns section'*) parser_reason=unsupported-dns ;;
                 'unsupported inline rules section'*) parser_reason=unsupported-rules ;;
-                'unsupported inline rule-provider'*) parser_reason=unsupported-provider ;;
+                'unsupported inline rule-provider'*|'unsupported inline proxy-provider'*) parser_reason=unsupported-provider ;;
                 'invalid dns.'*) parser_reason=invalid-dns-value ;;
                 *) parser_reason=helper-failed ;;
             esac
@@ -5106,15 +4661,8 @@ prepare_firewall_config_snapshot() {
         firewall_config_snapshot="$stage"
     else
         [ -z "$stage" ] || rm -rf "$stage"
-        if [ "$parser_state" = blocked ]; then
-            case "$parser_reason" in
-                config-changed) warn "Firewall config changed during parsing; firewall update canceled" ;;
-                invalid-alias) warn "Invalid or unsupported YAML alias; refusing to apply incomplete firewall rules" ;;
-                *) warn "Invalid flow YAML in firewall configuration; refusing to apply incomplete rules" ;;
-            esac
-            return 1
-        fi
-        warn "Go firewall config snapshot unavailable ($parser_reason); using Shell extractors"
+        warn "Go firewall config snapshot unavailable ($parser_reason); firewall update canceled"
+        return 1
     fi
 }
 
@@ -5441,9 +4989,7 @@ run_update_cycle() {
     old_grouped_digest=""
     [ -f "$GROUPED_FAKEIP_DIGEST_FILE" ] && old_grouped_digest=$(cat "$GROUPED_FAKEIP_DIGEST_FILE" 2>/dev/null)
     update_rc=0
-    if [ -d /tmp/clash ]; then
-        prepare_firewall_config_snapshot || update_rc=$?
-    fi
+    prepare_firewall_config_snapshot || update_rc=$?
     if [ "$update_rc" -eq 0 ]; then
         update_rules || update_rc=$?
     fi
@@ -5611,6 +5157,10 @@ case "$1" in
     restart)
         restart
         ;;
+    check-firewall-config)
+        with_firewall_config_snapshot report :
+        exit $?
+        ;;
     restart-reuse-shadow)
         check_restart_reuse_shadow
         ;;
@@ -5722,7 +5272,7 @@ case "$1" in
         exit $?
         ;;
     *)
-        echo "Usage: $0 {start|stop|restart|update|post-start-update [ready|timeout]|update-ip-whitelist|rule-providers-ready|tun_route_setup|tun_route_fallback|tun_route_watch|validate_policy|repair_policy|validate_forward|repair_forward_rules}"
+        echo "Usage: $0 {start|stop|restart|check-firewall-config|update|post-start-update [ready|timeout]|update-ip-whitelist|rule-providers-ready|tun_route_setup|tun_route_fallback|tun_route_watch|validate_policy|repair_policy|validate_forward|repair_forward_rules}"
         exit 1
         ;;
 esac
