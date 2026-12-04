@@ -2750,10 +2750,10 @@ apply_nft_traffic_observation() {
     nft add chain inet clash traffic_observation '{ type filter hook prerouting priority -140; policy accept; }' &&
     nft add rule inet clash traffic_observation iifname "$lan" meta nfproto ipv4 meta l4proto '{ tcp, udp }' \
         ct state new fib daddr type unicast meta mark "{ $MARK_TPROXY, $MARK_TUN_UDP }" \
-        counter comment '"asclash-observed-core"' &&
+        counter comment asclash-observed-core &&
     nft add rule inet clash traffic_observation iifname "$lan" meta nfproto ipv4 meta l4proto '{ tcp, udp }' \
         ct state new fib daddr type unicast meta mark '!=' "{ $MARK_TPROXY, $MARK_TUN_UDP }" \
-        counter comment '"asclash-observed-direct"'
+        counter comment asclash-observed-direct
 }
 
 prepare_device_bypass() {

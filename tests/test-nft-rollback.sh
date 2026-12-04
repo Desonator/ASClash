@@ -13,6 +13,21 @@ awk '
 ' "$RULES_SCRIPT" | sed "s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/rollback.sh"
 sed -n -e '/^nft_stage_command() {/,/^}/p' -e '/^nft() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
 sed -n '/^restore_nft_policy_routes() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
+sed -n '/^apply_nft_traffic_observation() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
+
+(
+    . "$TEST_DIR/rollback.sh"
+    NFT_FAILURE_TRACKER="$TEST_DIR/observation-failed"
+    nft_rebuild_batch="$TEST_DIR/observation.nft"
+    MARK_TPROXY=0x0001 MARK_TUN_UDP=0x0003
+    device_bypass_lan() { printf '%s\n' br-lan; }
+    apply_nft_traffic_observation
+    [ ! -e "$NFT_FAILURE_TRACKER" ]
+    [ "$(wc -l < "$nft_rebuild_batch")" -eq 3 ]
+    grep -Fq 'iifname "br-lan"' "$nft_rebuild_batch"
+    grep -Fq 'counter comment "asclash-observed-core"' "$nft_rebuild_batch"
+    grep -Fq 'counter comment "asclash-observed-direct"' "$nft_rebuild_batch"
+)
 
 cat > "$TEST_DIR/nft" <<'EOF'
 #!/bin/sh
