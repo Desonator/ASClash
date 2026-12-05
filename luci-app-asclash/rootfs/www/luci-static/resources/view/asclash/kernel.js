@@ -147,7 +147,8 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 	kernelBadge.style.backgroundColor = kernelRunning ? '#5cb85c' : '#d9534f';
 	if (sampleDue) {
 		const counters = firewall?.code === 0 ? interceptionCounters(firewall.stdout || '') : null;
-		observation.scope = observedTrafficScope(now - observation.checkedAt <= 45000 ? observation.previous : null, counters);
+		const scope = observedTrafficScope(now - observation.checkedAt <= 45000 ? observation.previous : null, counters);
+		observation.scope = !counters ? 'unavailable' : scope === 'unknown' ? 'sampling' : scope;
 		observation.previous = counters;
 		observation.checkedAt = now;
 	}
@@ -163,6 +164,8 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 		idle: [_('No new LAN traffic observed'), '#626a74'],
 		none: [_('Mihomo unavailable'), '#626a74'],
 		coreUnavailable: [_('Traffic marked, Mihomo unavailable'), '#b42336'],
+		sampling: [_('Collecting LAN traffic sample'), '#626a74'],
+		unavailable: [_('LAN traffic counters unavailable'), '#626a74'],
 		unknown: [_('Traffic interception not verified'), '#626a74']
 	};
 	const [trafficText, trafficColor] = trafficStates[scope];

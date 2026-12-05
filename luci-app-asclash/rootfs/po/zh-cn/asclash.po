@@ -1961,3 +1961,9 @@ msgstr "流量已标记，Mihomo 不可用"
 
 msgid "Observation covers new IPv4 TCP/UDP traffic on the detected LAN. Counters show firewall marks, not delivery to Mihomo."
 msgstr "观察检测到的 LAN 上的新 IPv4 TCP/UDP 流量。计数器显示防火墙标记，不代表流量已送达 Mihomo。"
+
+msgid "Collecting LAN traffic sample"
+msgstr "正在采集 LAN 流量"
+
+msgid "LAN traffic counters unavailable"
+msgstr "LAN 流量计数器不可用"

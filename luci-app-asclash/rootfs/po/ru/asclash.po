@@ -1975,3 +1975,9 @@ msgstr "Трафик помечен, Mihomo недоступен"
 
 msgid "Observation covers new IPv4 TCP/UDP traffic on the detected LAN. Counters show firewall marks, not delivery to Mihomo."
 msgstr "Проверяется новый IPv4-трафик TCP и UDP на обнаруженном LAN. Счётчики показывают маркировку firewall."
+
+msgid "Collecting LAN traffic sample"
+msgstr "Собираем данные о трафике LAN"
+
+msgid "LAN traffic counters unavailable"
+msgstr "Счётчики трафика LAN недоступны"
