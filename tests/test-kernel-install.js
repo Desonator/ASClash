@@ -6,9 +6,9 @@ const assert = require('node:assert/strict');
 
 const sourcePath = path.join(__dirname, '..', 'luci-app-asclash', 'rootfs', 'www', 'luci-static', 'resources', 'view', 'asclash', 'kernel.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
-const { interceptionCounters, observedTrafficScope } = new Function(source.slice(
+const { interceptionCounters, observedTrafficScope, trafficPollInterval } = new Function(source.slice(
 	source.indexOf('function interceptionCounters('), source.indexOf('async function updateRuntimeBadges(')) +
-	'\nreturn { interceptionCounters, observedTrafficScope };')();
+	'\nreturn { interceptionCounters, observedTrafficScope, trafficPollInterval };')();
 const traffic = (core, direct, chain = 7) => interceptionCounters(
 	'chain traffic_observation { # handle ' + chain + '\n' +
 	'counter packets ' + core + ' bytes 100 comment "asclash-observed-core" # handle 8\n' +
@@ -22,6 +22,10 @@ assert.equal(observedTrafficScope(baseline, traffic(4, 7)), 'idle');
 assert.equal(observedTrafficScope(baseline, traffic(1, 7)), 'unknown');
 assert.equal(observedTrafficScope(baseline, traffic(6, 8, 10)), 'unknown');
 assert.equal(observedTrafficScope(baseline, interceptionCounters('')), 'unknown');
+assert.equal(trafficPollInterval('sampling'), 2500);
+assert.equal(trafficPollInterval('idle'), 5000);
+assert.equal(trafficPollInterval('selective'), 10000);
+assert.equal(trafficPollInterval('unavailable'), 15000);
 const start = source.indexOf('async function installKernel(');
 const end = source.indexOf('\nasync function readRepository', start);
 if (start < 0 || end < 0) throw new Error('Could not locate installKernel');

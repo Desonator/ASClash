@@ -121,6 +121,14 @@ function observedTrafficScope(previous, current) {
 	return core ? (direct ? 'selective' : 'all') : direct ? 'direct' : 'idle';
 }
 
+const TRAFFIC_WARMUP_MS = 2500;
+
+function trafficPollInterval(scope) {
+	if (scope === 'sampling') return TRAFFIC_WARMUP_MS;
+	if (scope === 'idle') return 5000;
+	return scope === 'unavailable' ? 15000 : 10000;
+}
+
 async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation) {
 	const badgeStyle = 'display:inline-block;padding:4px 10px;border-radius:3px;font-size:12px;font-weight:bold;text-transform:uppercase;color:#fff;margin:0;';
 	if (!serviceBadge.dataset.initialized) {
@@ -132,7 +140,7 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 	const kernelExecutable = '/opt/clash/bin/clash';
 	const findKernelProcess = `for exe in /proc/[0-9]*/exe; do [ "$(readlink "$exe" 2>/dev/null)" = "${kernelExecutable}" ] && exit 0; done; exit 1`;
 	const now = Date.now();
-	const sampleDue = now - observation.checkedAt >= 15000;
+	const sampleDue = now - observation.checkedAt >= trafficPollInterval(observation.scope);
 	const [serviceRunning, kernelResult, firewall] = await Promise.all([
 		view_asclash_utils.getClashRunning(),
 		fs.exec('/bin/sh', ['-c', findKernelProcess]).catch(() => ({ code: null })),
@@ -262,19 +270,24 @@ function createKernelManagementSection() {
 
 	const observation = { checkedAt: 0, previous: null, scope: 'unknown' };
 	let badgesUpdating = false;
+	let trafficWarmupTimer;
 	async function refreshRuntimeState() {
-		if (badgesUpdating || !container.isConnected) return;
+		if (badgesUpdating || !container.isConnected || document.hidden) return;
 		badgesUpdating = true;
 		try {
 			await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation);
 		} finally {
 			badgesUpdating = false;
+			clearTimeout(trafficWarmupTimer);
+			if (observation.scope === 'sampling')
+				trafficWarmupTimer = setTimeout(refreshRuntimeState, TRAFFIC_WARMUP_MS);
 		}
 	}
-	refreshRuntimeState();
+	setTimeout(refreshRuntimeState, 0);
 	const badgePollTimer = setInterval(() => {
 		if (!container.isConnected) {
 			clearInterval(badgePollTimer);
+			clearTimeout(trafficWarmupTimer);
 			return;
 		}
 		if (!document.hidden) refreshRuntimeState();
