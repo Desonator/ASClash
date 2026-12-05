@@ -27,18 +27,14 @@ assert.equal(trafficPollInterval('idle'), 5000);
 assert.equal(trafficPollInterval('selective'), 10000);
 assert.equal(trafficPollInterval('unavailable'), 15000);
 const start = source.indexOf('async function installKernel(');
-const end = source.indexOf('\nasync function readRepository', start);
+const end = source.indexOf('\nfunction createKernelManagementSection', start);
 if (start < 0 || end < 0) throw new Error('Could not locate installKernel');
 const factory = new Function('fs', 'L', 'ui', 'E', '_', 'view_asclash_utils',
-	`${source.slice(0, source.indexOf('function isRussianUi('))}
-	${source.slice(source.indexOf('async function kernelFingerprint('), source.indexOf('async function installedStatus('))}
-	${source.slice(start, end)}\nreturn installKernel;`);
+	`const REPO_PATTERN = /.+/;
+${source.slice(start, end)}\nreturn installKernel;`);
 
-const statusStart = source.indexOf('function identifyKernel(');
-const statusEnd = source.indexOf('async function updateRuntimeBadgesLegacy(', statusStart);
-const statusFactory = new Function('fs', 'L', '_', `${source.slice(0, source.indexOf('function isRussianUi('))}
-${source.slice(statusStart, statusEnd)}
-return installedStatus;`);
+const identitySource = fs.readFileSync(path.join(path.dirname(sourcePath), 'coreidentity.js'), 'utf8');
+const statusFactory = new Function('fs', 'L', '_', 'baseclass', identitySource);
 
 async function checkKernelIdentity() {
 	const fingerprint = 'a'.repeat(32);
@@ -50,10 +46,10 @@ async function checkKernelIdentity() {
 			? { code: 0, stdout: output }
 			: { code: 0, stdout: fingerprint + '  /opt/clash/bin/clash' },
 		read: async () => JSON.stringify(metadata)
-	}, { resolveDefault: async value => value }, value => value);
+	}, { resolveDefault: async value => value }, value => value, { extend: methods => methods }).installedStatus;
 	assert.equal((await status()).kind, 'prizrak');
 	metadata.fingerprint = 'b'.repeat(32);
-	assert.equal((await status()).kind, 'mihomo');
+	assert.equal((await status()).kind, 'mihomo-compatible');
 	assert.equal((await status()).repo, null);
 	output = 'Meow Meta 0.30.0-alpha+52d9b14';
 	assert.equal((await status()).kind, 'meow');

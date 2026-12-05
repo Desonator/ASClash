@@ -1967,3 +1967,15 @@ msgstr "正在采集 LAN 流量"
 
 msgid "LAN traffic counters unavailable"
 msgstr "LAN 流量计数器不可用"
+
+msgid "Custom Mihomo build"
+msgstr "自定义 Mihomo 构建"
+
+msgid "Mihomo-compatible (origin unknown)"
+msgstr "兼容 Mihomo（来源未知）"
+
+msgid "Installed core differs from the selected update source. Configuration validation uses the installed core."
+msgstr "已安装的内核与所选更新来源不同。配置验证使用已安装的内核。"
+
+msgid "Installed core: %s"
+msgstr "已安装内核：%s"

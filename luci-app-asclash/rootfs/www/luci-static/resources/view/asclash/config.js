@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require fs';
+'require view.asclash.coreidentity as coreIdentity';
 'require ui';
 'require view.asclash.utils';
 
@@ -115,35 +116,21 @@ function parseYamlValue(yaml, key) {
 }
 
 async function getConfigValidatorInfo() {
-    let selectedRepo = 'MetaCubeX/mihomo';
-    let coreOutput = '';
-    try {
-        const settings = await L.resolveDefault(fs.read('/opt/clash/settings'), '');
-        const match = settings.match(/^MIHOMO_RELEASE_REPO=([^\r\n]+)$/m);
-        if (match && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(match[1].trim()))
-            selectedRepo = match[1].trim();
-    } catch (_e) {}
-    try {
-        const result = await fs.exec('/opt/clash/bin/clash', ['-v']);
-        coreOutput = `${result.stdout || ''}\n${result.stderr || ''}`.trim();
-    } catch (_e) {}
-
-    const isPrizrakBinary = /prizrak[- ]core/i.test(coreOutput);
-    // Some Prizrak-Core builds report the upstream "Mihomo Meta" name from
-    // -v. The saved release repository is therefore also an explicit source
-    // marker for identifying the installed custom core, as requested.
-    const isPrizrakSource = /prizrak-core/i.test(selectedRepo);
-    const isPrizrak = isPrizrakSource || isPrizrakBinary;
-    const versionMatch = coreOutput.match(/v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/i);
-    const coreName = isPrizrakSource ? 'Prizrak-Core (configured source)' : (isPrizrakBinary ? 'Prizrak-Core' : 'Mihomo');
-    const expectedPrizrak = isPrizrakSource;
+    const [installed, selectedRepo] = await Promise.all([
+        coreIdentity.installedStatus(),
+        coreIdentity.readRepository()
+    ]);
+    const expectedKind = selectedRepo.toLowerCase() === coreIdentity.OFFICIAL_REPO.toLowerCase() ? 'mihomo'
+        : selectedRepo.toLowerCase() === coreIdentity.PRIZRAK_REPO.toLowerCase() ? 'prizrak' : null;
+    const sourceMismatch = installed.repo
+        ? installed.repo.toLowerCase() !== selectedRepo.toLowerCase()
+        : expectedKind && ['prizrak', 'meow'].includes(installed.kind) && installed.kind !== expectedKind;
     return {
         selectedRepo,
-        installedName: coreName,
-        installedVersion: versionMatch ? versionMatch[0] : '',
-        isPrizrak,
-        sourceMismatch: !expectedPrizrak && isPrizrakBinary,
-        detected: !!coreOutput
+        installedName: coreIdentity.coreName(installed.kind),
+        installedVersion: installed.version,
+        sourceMismatch,
+        detected: installed.detected
     };
 }
 
@@ -285,13 +272,7 @@ return view.extend({
         ];
         if (validatorInfo.sourceMismatch) {
             validatorNoticeContent.push(E('div', { 'style': 'margin-top: 4px; color: #b07800; font-weight: 600;' },
-                isRussianUI
-                    ? (validatorInfo.isPrizrak
-                        ? 'Выбран официальный Mihomo, но сейчас установлено Prizrak-Core. Валидатор всё равно использует установленный Prizrak-Core.'
-                        : 'Выбран Prizrak-Core, но сейчас установлено не это ядро. Специальные параметры Prizrak-Core пройдут проверку только после установки Prizrak-Core.')
-                    : (validatorInfo.isPrizrak
-                        ? 'Official Mihomo is selected, but Prizrak-Core is installed. Validation still uses the installed Prizrak-Core binary.'
-                        : 'Prizrak-Core is selected, but it is not installed. Prizrak-Core-only options can validate only after installing Prizrak-Core.')
+                _('Installed core differs from the selected update source. Configuration validation uses the installed core.')
             ));
         }
         const validatorNotice = E('div', {

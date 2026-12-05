@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require fs';
+'require view.asclash.coreidentity as coreIdentity';
 'require view.asclash.utils';
 
 const FILES = {
@@ -891,7 +892,14 @@ return view.extend({
 		let polling = false;
 		let probing = false;
 		const lastCheck = E('div', { class: 'cbi-section-descr', 'aria-live': 'polite' });
-		const refresh = E('button', { class: 'btn', click: () => refreshDiagnostics() }, _('Refresh diagnostics'));
+		const installedCore = E('div', { class: 'cbi-section-descr' });
+		const refreshCore = async () => {
+			const core = await coreIdentity.installedStatus();
+			installedCore.textContent = _('Installed core: %s').format(
+				core.detected ? [coreIdentity.coreName(core.kind), core.version].filter(Boolean).join(' ') : _('Unknown'));
+		};
+		refreshCore();
+		const refresh = E('button', { class: 'btn', click: () => Promise.all([refreshDiagnostics(), refreshCore()]) }, _('Refresh diagnostics'));
 		const probeResult = E('p', { 'aria-live': 'polite' });
 		const probe = E('button', { class: 'btn', click: async () => {
 			probing = true;
@@ -971,7 +979,7 @@ return view.extend({
 			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, [
 				E('h2', { style: 'margin:0' }, _('Diagnostics')), refresh
 			]),
-			lastCheck, slots.overview, slots.modeCard, probeCard, slots.listsCard, slots.dnsCard, journal
+			lastCheck, installedCore, slots.overview, slots.modeCard, probeCard, slots.listsCard, slots.dnsCard, journal
 		]);
 		const update = data => {
 			const sections = this.renderSections(data);

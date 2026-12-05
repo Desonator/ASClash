@@ -4,10 +4,9 @@
 'require ui';
 'require view.asclash.utils';
 
-const OFFICIAL_REPO = 'MetaCubeX/mihomo';
-const PRIZRAK_REPO = 'legiz-ru/Prizrak-Core';
-const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const KERNEL_ORIGIN_PATH = '/opt/clash/bin/kernel-origin.json';
+'require view.asclash.coreidentity as coreIdentity';
+
+const { OFFICIAL_REPO, PRIZRAK_REPO, REPO_PATTERN, readRepository, installedStatus } = coreIdentity;
 
 function isRussianUi() {
 	const lang = String((L.env && L.env.lang) || document.documentElement.lang || navigator.language || '').toLowerCase();
@@ -40,45 +39,6 @@ async function saveRepository(repo) {
 function normalizeVersion(value) {
 	const match = String(value || '').trim().match(/v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/);
 	return match ? match[1] : String(value || '').trim().replace(/^v/i, '');
-}
-
-function identifyKernel(output, repo) {
-	const lines = String(output || '').trim().split(/\r?\n/);
-	if (lines.some(line => /^meow(?:-rs| meta)?\s+v?\d/i.test(line.trim()))) return 'meow';
-	if (lines.some(line => /^prizrak(?:-core)?(?:\s|$)/i.test(line.trim()))) return 'prizrak';
-	if (lines.some(line => /^mihomo(?:\s|$)/i.test(line.trim()))) {
-		if (repo?.toLowerCase() === PRIZRAK_REPO.toLowerCase()) return 'prizrak';
-		return 'mihomo';
-	}
-	return null;
-}
-
-async function kernelFingerprint(path) {
-	const result = await fs.exec('/usr/bin/md5sum', [path]);
-	const match = String(result.stdout || '').match(/^([a-f0-9]{32})\s/i);
-	return result.code === 0 && match ? match[1] : null;
-}
-
-async function installedStatus() {
-	const path = '/opt/clash/bin/clash';
-	const stat = await L.resolveDefault(fs.stat(path), null);
-	if (!stat) return { installed: false, version: null };
-	try {
-		const result = await fs.exec(path, ['-v']);
-		if (result.code !== 0) throw new Error('Version check failed');
-		const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
-		let repo = null;
-		try {
-			const metadata = JSON.parse(await fs.read(KERNEL_ORIGIN_PATH));
-			if (REPO_PATTERN.test(metadata.repo || '') && /^[a-f0-9]{32}$/i.test(metadata.fingerprint || '') &&
-			    metadata.fingerprint === await kernelFingerprint(path))
-				repo = metadata.repo;
-		} catch (_e) {}
-		const kind = identifyKernel(output, repo);
-		const match = output.match(/v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/i);
-		return { installed: true, version: match?.[0] || output.split('\n')[0].slice(0, 90) || _('Unknown'), kind, repo };
-	} catch (e) {}
-	return { installed: true, version: _('Installed (%dMB)').format(Math.round(stat.size / 1024 / 1024)) };
 }
 
 async function updateRuntimeBadgesLegacy(serviceBadge, kernelBadge) {
@@ -218,12 +178,6 @@ async function installKernel(url, sourceRepo) {
 	throw new Error(_('Kernel installation status is unavailable. Check the system log before retrying.'));
 }
 
-async function readRepository() {
-	const settings = await L.resolveDefault(fs.read('/opt/clash/settings'), '');
-	const match = settings.match(/^MIHOMO_RELEASE_REPO=(.+)$/m);
-	return match && REPO_PATTERN.test(match[1].trim()) ? match[1].trim() : OFFICIAL_REPO;
-}
-
 function createKernelManagementSection() {
 	const light = view_asclash_utils.isLightTheme();
 	const text = light ? '#1f2937' : '#d1d5db';
@@ -305,8 +259,7 @@ function createKernelManagementSection() {
 				style: `color:${installed.installed ? '#28a745' : '#dc3545'};font-weight:bold`
 			}, `${installed.installed ? '✅' : '❌'} ${_('Kernel Status')}: ${installed.installed ? _('Installed') : _('Not Installed')}`));
 			if (installed.installed) {
-				const names = { mihomo: 'Mihomo', prizrak: 'Prizrak-Core', meow: 'meow-rs' };
-				rows.push(E('div', { style: 'margin-top:5px' }, `${localized('Kernel', 'Ядро')}: ${names[installed.kind] || _('Unknown')}`));
+				rows.push(E('div', { style: 'margin-top:5px' }, `${localized('Kernel', 'Ядро')}: ${coreIdentity.coreName(installed.kind)}`));
 				rows.push(E('div', { style: 'margin-top:5px' }, `📦 ${_('Version')}: ${installed.version}`));
 			}
 			rows.push(E('div', { style: 'margin-top:5px' }, `🏗️ ${_('System Architecture')}: ${arch || _('Unknown')}`));

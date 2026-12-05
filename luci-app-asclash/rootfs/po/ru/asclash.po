@@ -1981,3 +1981,15 @@ msgstr "Собираем данные о трафике LAN"
 
 msgid "LAN traffic counters unavailable"
 msgstr "Счётчики трафика LAN недоступны"
+
+msgid "Custom Mihomo build"
+msgstr "Пользовательская сборка Mihomo"
+
+msgid "Mihomo-compatible (origin unknown)"
+msgstr "Совместимое с Mihomo (источник неизвестен)"
+
+msgid "Installed core differs from the selected update source. Configuration validation uses the installed core."
+msgstr "Установленное ядро отличается от выбранного источника обновлений. Конфигурацию проверяет установленное ядро."
+
+msgid "Installed core: %s"
+msgstr "Установленное ядро: %s"
