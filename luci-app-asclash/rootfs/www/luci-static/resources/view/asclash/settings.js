@@ -485,6 +485,7 @@ async function loadSettings() {
             forceDnsRedirect: false,
             blockEncryptedDns: false,
             directSubnets: DEFAULT_DIRECT_SUBNETS,
+            directSubnetsUrl: '',
             useTmpfsRules: true,
             showSmartWeights: true,
             detectedLan: '',
@@ -514,6 +515,7 @@ async function loadSettings() {
                 case 'FORCE_DNS_REDIRECT': settings.forceDnsRedirect = value === 'true'; break;
                 case 'BLOCK_ENCRYPTED_DNS': settings.blockEncryptedDns = value === 'true'; break;
                 case 'DIRECT_SUBNETS': settings.directSubnets = value; break;
+                case 'DIRECT_SUBNETS_URL': settings.directSubnetsUrl = value; break;
                 case 'WAN_DNS_ENABLED': settings.wanDnsEnabled = value === 'true'; break;
                 case 'DEVICE_BYPASS_DNS_PORT':
                     if (/^[1-9][0-9]{0,4}$/.test(value) && Number(value) > 53 && Number(value) <= 65535)
@@ -560,6 +562,7 @@ async function loadSettings() {
             forceDnsRedirect: false,
             blockEncryptedDns: false,
             directSubnets: DEFAULT_DIRECT_SUBNETS,
+            directSubnetsUrl: '',
             useTmpfsRules: true,
             showSmartWeights: true,
             detectedLan: '',
@@ -734,7 +737,7 @@ async function loadInterfacesByMode(mode) {
     }
 }
 
-async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets) {
+async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl) {
     try {
         let detectedLan = '';
         let detectedWan = '';
@@ -767,6 +770,7 @@ BLOCK_QUIC=${blockQuic}
 FORCE_DNS_REDIRECT=${forceDnsRedirect}
 BLOCK_ENCRYPTED_DNS=${blockEncryptedDns}
 DIRECT_SUBNETS=${directSubnets}
+DIRECT_SUBNETS_URL=${directSubnetsUrl}
 WAN_DNS_ENABLED=${wanDnsEnabled}
 USE_TMPFS_RULES=${useTmpfsRules}
 SHOW_SMART_WEIGHTS=${showSmartWeights}
@@ -1814,7 +1818,23 @@ function settingsDisclosure(title, children, titleStyle = SETTINGS_HEADING_STYLE
     ]);
 }
 
-function createDirectSubnetsSection(value) {
+function isGithubSubnetListUrl(value) {
+    if (!value) return true;
+    try {
+        const url = new URL(value);
+        if (url.protocol !== 'https:' || url.port || url.username || url.password ||
+            url.hash || url.search || /\s/.test(value))
+            return false;
+        const parts = url.pathname.split('/').slice(1);
+        if (parts.some(part => !part)) return false;
+        return (url.hostname === 'github.com' && parts[2] === 'blob' && parts.length >= 5) ||
+            (url.hostname === 'raw.githubusercontent.com' && parts.length >= 4);
+    } catch (_error) {
+        return false;
+    }
+}
+
+function createDirectSubnetsSection(value, savedUrl) {
     const input = E('textarea', {
         class: 'cbi-input-textarea', id: 'asclash-direct-subnets', rows: 5,
         'aria-describedby': 'asclash-direct-subnets-help',
@@ -1823,15 +1843,89 @@ function createDirectSubnetsSection(value) {
     const reset = E('button', {
         type: 'button', class: 'btn', click: () => { input.value = DEFAULT_DIRECT_SUBNETS.split(',').join('\n'); }
     }, _('Restore default subnets'));
-    return E('div', { style: settingsCardStyle() + 'display:grid;gap:8px;min-width:0;' }, [
+    const url = E('input', {
+        id: 'asclash-direct-subnets-url', type: 'url', class: 'cbi-input-text', value: savedUrl,
+        placeholder: 'https://github.com/owner/repo/blob/main/direct-subnets.txt',
+        style: 'flex:1 1 20rem;min-width:0;max-width:100%;'
+    });
+    const cacheStatus = E('div', { class: 'cbi-section-descr', 'aria-live': 'polite' });
+    const cacheRows = E('pre', { style: 'max-height:12rem;overflow:auto;margin:6px 0 0;' });
+    const cacheDetails = E('details', { style: 'display:none;' }, [
+        E('summary', {}, _('Cached GitHub subnets')), cacheRows
+    ]);
+    const refresh = E('button', { type: 'button', class: 'btn', click: refreshCache }, _('Update GitHub list'));
+    let currentUrl = savedUrl;
+
+    function updateButton() {
+        refresh.disabled = !currentUrl || url.value.trim() !== currentUrl;
+    }
+
+    async function showCache() {
+        if (!currentUrl) {
+            cacheStatus.textContent = '';
+            cacheDetails.style.display = 'none';
+            cacheRows.textContent = '';
+            return;
+        }
+        try {
+            const response = await fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status']);
+            const [header, ...rows] = (response.stdout || '').trim().split('\n');
+            const match = /^(\d+)\|(\d+)$/.exec(header);
+            if (response.code !== 0 || !match) throw new Error();
+            cacheDetails.style.display = rows.length ? '' : 'none';
+            cacheRows.textContent = rows.join('\n');
+            cacheStatus.textContent = Number(match[2]) > 0
+                ? _('Cached subnets: %s · Updated: %s').format(match[1], new Date(Number(match[2]) * 1000).toLocaleString())
+                : _('No cached GitHub list yet.');
+        } catch (_error) {
+            cacheStatus.textContent = _('Could not read the GitHub subnet cache.');
+            cacheDetails.style.display = 'none';
+        }
+    }
+
+    async function refreshCache() {
+        refresh.disabled = true;
+        url.disabled = true;
+        cacheStatus.textContent = _('Updating GitHub subnet list…');
+        try {
+            const response = await fs.exec('/opt/clash/bin/clash-rules', ['refresh-direct-subnets']);
+            if (response.code !== 0) throw new Error(response.stderr || '');
+            await showCache();
+        } catch (error) {
+            await showCache();
+            ui.addNotification(null, E('p', {}, [
+                _('Could not update the GitHub subnet list. The previous list remains in use.'),
+                error.message ? ' ' + error.message.trim() : ''
+            ]), 'error');
+        } finally {
+            url.disabled = false;
+            updateButton();
+        }
+    }
+    url.addEventListener('input', updateButton);
+    updateButton();
+    showCache();
+    const element = E('div', { style: settingsCardStyle() + 'display:grid;gap:8px;min-width:0;' }, [
         E('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;' }, [
             E('label', { for: input.id, style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Subnets that bypass the core')),
             reset
         ]),
         E('p', { id: 'asclash-direct-subnets-help', class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE + 'margin:0;' },
             _('Enter one IPv4 CIDR per line. These destinations bypass Mihomo before the CIDR and Fake-IP rules. Clear the list to remove all exclusions from this setting.')),
-        input
+        input,
+        E('label', { for: url.id, style: SETTINGS_LABEL_STYLE }, _('GitHub subnet list')),
+        E('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, [url, refresh]),
+        E('div', { class: 'cbi-section-descr' }, _('Save a public GitHub URL with one IPv4 CIDR per line, then update the list. The saved copy is used when GitHub is unavailable.')),
+        cacheStatus, cacheDetails
     ]);
+    return {
+        element, input, url,
+        saved(value) {
+            currentUrl = value;
+            updateButton();
+            showCache();
+        }
+    };
 }
 
 function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, enableHwid, hwidUserAgent, hwidDeviceOS, wanDnsEnabled, wanDnsPort, blockEncryptedDns) {
@@ -2181,7 +2275,7 @@ return view.extend({
             settings.wanDnsPort,
             settings.blockEncryptedDns
         );
-        const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets);
+        const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets, settings.directSubnetsUrl);
         let dhcpDevices = [];
         let dhcpReservationsAvailable = true;
         try {
@@ -2324,7 +2418,13 @@ return view.extend({
                     selected.push(cb.value);
                 });
 
-                const subnetsInput = directSubnetsSection.querySelector('textarea');
+                const subnetsInput = directSubnetsSection.input;
+                const directSubnetsUrl = directSubnetsSection.url.value.trim();
+                if (!isGithubSubnetListUrl(directSubnetsUrl)) {
+                    ui.addNotification(null, E('p', _('Enter a public GitHub file URL.')), 'error');
+                    directSubnetsSection.url.focus();
+                    return;
+                }
                 const directSubnets = subnetsInput.value.split(/[\s,]+/).filter(Boolean);
                 if (directSubnets.some(entry => {
                     const [address, bits, ...rest] = entry.split('/');
@@ -2353,10 +2453,12 @@ return view.extend({
                     managedDirectIPs,
                     dns.querySelector('#wan_dns_enabled').checked,
                     dns.querySelector('#block_encrypted_dns').checked,
-                    [...new Set(directSubnets)].join(',')
+                    [...new Set(directSubnets)].join(','),
+                    directSubnetsUrl
                 );
 
                 if (success) {
+                    directSubnetsSection.saved(directSubnetsUrl);
                     updateCurrentStatus(mode, autoDetectLan, autoDetectWan, selected, detectedLanBridge, detectedWanInterface);
                 }
             }
@@ -2591,7 +2693,7 @@ return view.extend({
                 statusSection,
                 settingsDisclosure(_('Interface Processing Mode'), [modeSelector, autoDetectOptions, interfaceSelector], SETTINGS_LABEL_STYLE)
             ]),
-            settingsDisclosure(_('DNS and device bypass'), [additionalSettings.dns, deviceDirectSection.element, directSubnetsSection]),
+            settingsDisclosure(_('DNS and device bypass'), [additionalSettings.dns, deviceDirectSection.element, directSubnetsSection.element]),
             additionalSettings.advanced,
             buttonContainer,
             view_asclash_utils.createVersionFooter()

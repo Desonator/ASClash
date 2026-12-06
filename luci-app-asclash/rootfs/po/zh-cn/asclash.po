@@ -2081,3 +2081,33 @@ msgstr "绕过子网与 Fake-IP 范围重叠"
 
 msgid "Blocks external encrypted DNS on port 853 for IPv4 LAN clients. Devices in Direct access are exempt."
 msgstr "阻止 IPv4 LAN 客户端使用端口 853 上的外部加密 DNS。直连设备不受限制。"
+
+msgid "Update GitHub list"
+msgstr "更新 GitHub 列表"
+
+msgid "Cached subnets: %s · Updated: %s"
+msgstr "已缓存子网：%s · 更新于：%s"
+
+msgid "No cached GitHub list yet."
+msgstr "尚无 GitHub 列表缓存。"
+
+msgid "Could not read the GitHub subnet cache."
+msgstr "无法读取 GitHub 子网缓存。"
+
+msgid "Updating GitHub subnet list…"
+msgstr "正在更新 GitHub 子网列表…"
+
+msgid "Could not update the GitHub subnet list. The previous list remains in use."
+msgstr "无法更新 GitHub 子网列表，继续使用之前的列表。"
+
+msgid "GitHub subnet list"
+msgstr "GitHub 子网列表"
+
+msgid "Save a public GitHub URL with one IPv4 CIDR per line, then update the list. The saved copy is used when GitHub is unavailable."
+msgstr "保存公开的 GitHub 文件链接（每行一个 IPv4 CIDR），然后更新列表。GitHub 不可用时使用本地副本。"
+
+msgid "Enter a public GitHub file URL."
+msgstr "请输入公开的 GitHub 文件链接。"
+
+msgid "Cached GitHub subnets"
+msgstr "已缓存的 GitHub 子网"

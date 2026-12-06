@@ -195,6 +195,50 @@ func TestFinalizeGroupedWithAutoExclusion(t *testing.T) {
 	}
 }
 
+func TestRemoteDirectSubnets(t *testing.T) {
+	raw, err := directSubnetURL("https://github.com/example/lists/blob/main/networks.txt")
+	if err != nil || raw != "https://raw.githubusercontent.com/example/lists/main/networks.txt" {
+		t.Fatalf("GitHub URL: %q, %v", raw, err)
+	}
+	for _, invalid := range []string{"http://github.com/example/lists/blob/main/networks.txt",
+		"https://raw.githubusercontent.com@localhost/example/lists/main/networks.txt",
+		"https://raw.githubusercontent.com/example/lists/main/../networks.txt"} {
+		if _, err := directSubnetURL(invalid); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+	rows, err := readRemoteDirectSubnets(strings.NewReader("# list\r\n192.0.2.9/24 # comment\r\n192.0.2.0/24\n"))
+	if err != nil || strings.Join(rows, ",") != "192.0.2.0/24" {
+		t.Fatalf("list: %v, %v", rows, err)
+	}
+	for _, invalid := range []string{"# empty", "<html>", "0.0.0.0/0", strings.Repeat(" ", directSubnetMaxBytes+1)} {
+		if _, err := readRemoteDirectSubnets(strings.NewReader(invalid)); err == nil {
+			t.Error("accepted an invalid remote list")
+		}
+	}
+	dir := t.TempDir()
+	settings := filepath.Join(dir, "settings")
+	cache := filepath.Join(dir, directSubnetCacheName)
+	if err := os.WriteFile(settings, []byte("DIRECT_SUBNETS=\nDIRECT_SUBNETS_URL="+raw+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cache, []byte(`{"source":"`+raw+`","updated":10,"rows":["198.18.0.0/16"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := directSubnetRows(settings, "198.18.0.0/15"); err == nil {
+		t.Fatal("accepted remote list overlapping Fake-IP")
+	}
+	if rows, err := directSubnetRows(settings, ""); err != nil || strings.Join(rows, ",") != "198.18.0.0/16" {
+		t.Fatalf("failed to reuse matching cache: %v, %v", rows, err)
+	}
+	if err := os.WriteFile(settings, []byte("DIRECT_SUBNETS=\nDIRECT_SUBNETS_URL="+raw+".new\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := directSubnetRows(settings, ""); err != nil || len(rows) != 0 {
+		t.Fatalf("reused cache for another URL: %v, %v", rows, err)
+	}
+}
+
 func TestDirectSubnetRows(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings")
 	if rows, err := directSubnetRows(path, "198.18.0.0/15"); err != nil || len(rows) != 5 {

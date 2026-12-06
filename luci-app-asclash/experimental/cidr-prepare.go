@@ -1811,16 +1811,118 @@ func subtractSortedRows(input, excluded io.Reader, output io.Writer) error {
 }
 
 const defaultDirectSubnets = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10"
+const directSubnetCacheName = "direct-subnets-cache.json"
+const directSubnetMaxBytes = 256 * 1024
+const directSubnetMaxRows = 4096
 
-func directSubnetRows(settingsPath, fakeIPRange string) ([]string, error) {
+type directSubnetCache struct {
+	Source  string   `json:"source"`
+	Updated int64    `json:"updated"`
+	Rows    []string `json:"rows"`
+}
+
+func directSubnetURL(value string) (string, error) {
+	address, err := url.Parse(value)
+	if err != nil || address.Scheme != "https" || address.User != nil ||
+		address.RawQuery != "" || address.ForceQuery || address.Fragment != "" {
+		return "", fmt.Errorf("expected a public GitHub file URL")
+	}
+	parts := strings.Split(strings.TrimPrefix(address.Path, "/"), "/")
+	if address.Host == "github.com" && len(parts) >= 5 && parts[2] == "blob" {
+		parts = append(parts[:2], parts[3:]...)
+		address.Host = "raw.githubusercontent.com"
+	}
+	if address.Host != "raw.githubusercontent.com" || len(parts) < 4 {
+		return "", fmt.Errorf("expected a public GitHub file URL")
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return "", fmt.Errorf("invalid GitHub file path")
+		}
+	}
+	address.Path, address.RawPath = "/"+strings.Join(parts, "/"), ""
+	return address.String(), nil
+}
+
+func parseDirectSubnet(entry string) (netip.Prefix, error) {
+	prefix, err := netip.ParsePrefix(strings.TrimSpace(entry))
+	if err != nil || !prefix.Addr().Is4() || prefix.Bits() == 0 {
+		return netip.Prefix{}, fmt.Errorf("invalid DIRECT subnet: %q", entry)
+	}
+	return prefix.Masked(), nil
+}
+
+func readRemoteDirectSubnets(input io.Reader) ([]string, error) {
+	data, err := io.ReadAll(io.LimitReader(input, directSubnetMaxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > directSubnetMaxBytes {
+		return nil, fmt.Errorf("GitHub subnet list exceeds 256 KiB")
+	}
+	var rows []string
+	for _, line := range strings.Split(string(data), "\n") {
+		entry, _, _ := strings.Cut(line, "#")
+		if strings.TrimSpace(entry) == "" {
+			continue
+		}
+		prefix, err := parseDirectSubnet(entry)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, prefix.String())
+		if len(rows) > directSubnetMaxRows {
+			return nil, fmt.Errorf("GitHub subnet list exceeds 4096 entries")
+		}
+	}
+	if len(rows) == 0 {
+		return nil, fmt.Errorf("GitHub subnet list is empty")
+	}
+	return sortedUnique(rows), nil
+}
+
+func writeDirectSubnetCache(source string, input io.Reader, output io.Writer) error {
+	raw, err := directSubnetURL(source)
+	if err != nil {
+		return err
+	}
+	rows, err := readRemoteDirectSubnets(input)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(output).Encode(directSubnetCache{raw, time.Now().Unix(), rows})
+}
+
+func loadDirectSubnetCache(path, source string) directSubnetCache {
+	raw, err := directSubnetURL(source)
+	if err != nil {
+		return directSubnetCache{}
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return directSubnetCache{}
+	}
+	defer file.Close()
+	var cache directSubnetCache
+	if json.NewDecoder(io.LimitReader(file, directSubnetMaxBytes)).Decode(&cache) != nil ||
+		cache.Source != raw || len(cache.Rows) > directSubnetMaxRows {
+		return directSubnetCache{}
+	}
+	return cache
+}
+
+func directSubnetRows(settingsPath, fakeIPRange string, cachePaths ...string) ([]string, error) {
 	data, err := os.ReadFile(settingsPath)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	value := defaultDirectSubnets
+	value, source := defaultDirectSubnets, ""
 	for _, line := range strings.Split(string(data), "\n") {
 		if entry, ok := strings.CutPrefix(line, "DIRECT_SUBNETS="); ok {
 			value = strings.TrimSpace(entry)
+		}
+		if entry, ok := strings.CutPrefix(line, "DIRECT_SUBNETS_URL="); ok {
+			source = strings.TrimSpace(entry)
 		}
 	}
 	var fakeIP netip.Prefix
@@ -1830,16 +1932,21 @@ func directSubnetRows(settingsPath, fakeIPRange string) ([]string, error) {
 			return nil, err
 		}
 	}
-	if value == "" {
-		return nil, nil
+	cachePath := filepath.Join(filepath.Dir(settingsPath), directSubnetCacheName)
+	if len(cachePaths) != 0 {
+		cachePath = cachePaths[0]
 	}
+	var entries []string
+	if value != "" {
+		entries = strings.Split(value, ",")
+	}
+	entries = append(entries, loadDirectSubnetCache(cachePath, source).Rows...)
 	var rows []string
-	for _, entry := range strings.Split(value, ",") {
-		prefix, err := netip.ParsePrefix(strings.TrimSpace(entry))
-		if err != nil || !prefix.Addr().Is4() || prefix.Bits() == 0 {
-			return nil, fmt.Errorf("invalid DIRECT subnet: %q", entry)
+	for _, entry := range entries {
+		prefix, err := parseDirectSubnet(entry)
+		if err != nil {
+			return nil, err
 		}
-		prefix = prefix.Masked()
 		if fakeIP.IsValid() && prefix.Overlaps(fakeIP) {
 			return nil, fmt.Errorf("DIRECT subnet %s overlaps Fake-IP range %s", prefix, fakeIP)
 		}
@@ -1849,6 +1956,28 @@ func directSubnetRows(settingsPath, fakeIPRange string) ([]string, error) {
 }
 
 func run(args []string) error {
+	if len(args) == 2 && args[0] == "direct-subnets-url" {
+		address, err := directSubnetURL(args[1])
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, address)
+		return err
+	}
+	if len(args) == 2 && args[0] == "prepare-direct-subnet-cache" {
+		return writeDirectSubnetCache(args[1], os.Stdin, os.Stdout)
+	}
+	if (len(args) == 3 || len(args) == 4 && args[3] == "show") && args[0] == "direct-subnets-cache-status" {
+		cache := loadDirectSubnetCache(args[1], args[2])
+		if _, err := fmt.Fprintf(os.Stdout, "%d|%d\n", len(cache.Rows), cache.Updated); err != nil {
+			return err
+		}
+		if len(args) == 4 && len(cache.Rows) != 0 {
+			_, err := fmt.Fprintln(os.Stdout, strings.Join(cache.Rows, "\n"))
+			return err
+		}
+		return nil
+	}
 	if len(args) == 2 && args[0] == "subtract-sorted-rows" {
 		excluded, err := os.Open(args[1])
 		if err != nil {
@@ -1967,7 +2096,7 @@ func run(args []string) error {
 		}
 		return groupedRefreshBatch(previous, next, os.Stdout)
 	}
-	if len(args) >= 1 && len(args) <= 3 && args[0] == "read-firewall-config" {
+	if len(args) >= 1 && len(args) <= 4 && args[0] == "read-firewall-config" {
 		config, err := readFirewallConfig(os.Stdin)
 		if err != nil {
 			if _, ok := err.(firewallAliasError); ok {
@@ -1979,8 +2108,8 @@ func run(args []string) error {
 			return err
 		}
 		config.deriveRules()
-		if len(args) == 3 {
-			rows, err := directSubnetRows(args[2], config.FakeIPRange)
+		if len(args) >= 3 {
+			rows, err := directSubnetRows(args[2], config.FakeIPRange, args[3:]...)
 			if err != nil {
 				return err
 			}

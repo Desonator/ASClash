@@ -3094,9 +3094,7 @@ apply_nft_output_rules() {
     # Exclude already marked packets
     nft add rule inet clash output meta mark "$MARK_CLASH_ROUTING" return
     nft add rule inet clash output meta mark and 0xff00 != 0 return
-    for network in ${direct_subnets:-}; do
-        nft add rule inet clash output ip daddr "$network" return || return 1
-    done
+    nft add rule inet clash output ip daddr @direct_subnets return || return 1
 
     # Skip exclusion rules in whitelist mode
     if [ "$fake_ip_filter_mode" != "whitelist" ]; then
@@ -3333,10 +3331,6 @@ publish_nft_rebuild_grouped_files() {
 
 build_nft_rules() {
     local server_ips="$1" fake_ip_range="$2" fake_ip_filter_mode="$3"
-    local direct_subnets="" network
-    if [ -n "${firewall_config_snapshot:-}" ]; then
-        direct_subnets=$(cat "$firewall_config_snapshot/direct-subnets") || return 1
-    fi
     teardown_nft_tun_forward_rules
     if [ -n "$NFT_PREVIOUS_TABLE_SNAPSHOT" ]; then
         nft delete table inet clash || return 1
@@ -3352,9 +3346,15 @@ build_nft_rules() {
     nft add chain inet clash output '{ type route hook output priority mangle; policy accept; }'
     nft add chain inet clash CLASH_MARK
     apply_nft_encrypted_dns_block || return 1
-    for network in $direct_subnets; do
-        nft add rule inet clash CLASH_MARK ip daddr "$network" return || return 1
-    done
+    nft add set inet clash direct_subnets '{ type ipv4_addr; flags interval; auto-merge; }' || return 1
+    if [ -n "${firewall_config_snapshot:-}" ]; then
+        local direct_elements
+        direct_elements=$(direct_subnet_elements "$firewall_config_snapshot/direct-subnets") || return 1
+        if [ -n "$direct_elements" ]; then
+            printf '%s\n' "$direct_elements" | nft -f - || return 1
+        fi
+    fi
+    nft add rule inet clash CLASH_MARK ip daddr @direct_subnets return || return 1
     FORCE_DNS_REDIRECT_ACTIVE="false"
     if [ "$FORCE_DNS_REDIRECT" = "true" ]; then
         apply_nft_force_dns_redirect || return 1
@@ -5124,7 +5124,77 @@ dns_upstream_status() {
     '
 }
 
+direct_subnet_elements() {
+    awk 'NF { printf "%s%s", n++ ? ", " : "add element inet clash direct_subnets { ", $0 }
+         END { if (n) print " }" }' "$1"
+}
+
+direct_subnet_source() {
+    sed -n 's/^DIRECT_SUBNETS_URL=//p' "$SETTINGS_FILE" | tail -n 1
+}
+
+publish_direct_subnets() {
+    local source="$1" candidate="$2" work="$3"
+    local cache="/opt/clash/direct-subnets-cache.json" helper="/opt/clash/lib/grouped-go/cidr-intersect"
+    local active=false
+    [ "$(direct_subnet_source)" = "$source" ] || return 1
+    cp "$SETTINGS_FILE" "$work/settings" && cp "$CONFIG_FILE" "$work/config" || return 1
+    "$helper" read-firewall-config "$work" "$work/settings" "$candidate" < "$work/config" || return 1
+    if nft -t list table inet clash >/dev/null 2>&1; then
+        nft -t list set inet clash direct_subnets >/dev/null 2>&1 || return 1
+        {
+            printf '%s\n' 'flush set inet clash direct_subnets'
+            direct_subnet_elements "$work/direct-subnets"
+        } > "$work/batch" || return 1
+        nft -c -f "$work/batch" || return 1
+        active=true
+    fi
+    cmp -s "$SETTINGS_FILE" "$work/settings" && cmp -s "$CONFIG_FILE" "$work/config" || return 1
+    if [ -f "$cache" ]; then
+        cp -p "$cache" "$work/previous" || return 1
+    fi
+    mv -f "$candidate" "$cache" || return 1
+    if [ "$active" = true ] && ! nft -f "$work/batch"; then
+        if [ -f "$work/previous" ]; then
+            mv -f "$work/previous" "$cache" || warn "Could not restore previous direct-subnet cache"
+        else
+            rm -f "$cache"
+        fi
+        return 1
+    fi
+}
+
+refresh_direct_subnets() (
+    local source cache="/opt/clash/direct-subnets-cache.json" status updated now raw code
+    local helper="/opt/clash/lib/grouped-go/cidr-intersect" work
+    source=$(direct_subnet_source) || exit 1
+    [ -n "$source" ] || exit 0
+    if [ "${1:-}" = periodic ]; then
+        status=$("$helper" direct-subnets-cache-status "$cache" "$source") || exit 1
+        updated=${status#*|}
+        now=$(date +%s) || exit 1
+        [ "$updated" -le "$now" ] && [ "$((now - updated))" -lt 86400 ] && exit 0
+    fi
+    work=$(mktemp -d /opt/clash/.direct-subnets.XXXXXX) || exit 1
+    trap 'rm -rf "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
+    raw=$("$helper" direct-subnets-url "$source") || exit 1
+    code=$(curl -q -fsS --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 262144 \
+        -o "$work/download" -w '%{http_code}' "$raw") || exit 1
+    [ "$code" = 200 ] || exit 1
+    "$helper" prepare-direct-subnet-cache "$source" < "$work/download" > "$work/candidate" || exit 1
+    with_operation_lock publish_direct_subnets "$source" "$work/candidate" "$work"
+)
+
 case "$1" in
+    direct-subnets-status)
+        exec /opt/clash/lib/grouped-go/cidr-intersect direct-subnets-cache-status \
+            /opt/clash/direct-subnets-cache.json "$(direct_subnet_source)" show
+        ;;
+    refresh-direct-subnets)
+        refresh_direct_subnets
+        exit $?
+        ;;
     dns-upstream-status)
         dns_upstream_status
         exit $?
@@ -5217,6 +5287,9 @@ case "$1" in
         confirm_start_dns_policy "${2:-}" "${3:-}"
         ;;
     update)
+        if ! refresh_direct_subnets periodic; then
+            warn "GitHub direct subnet refresh failed; keeping the previous list"
+        fi
         run_update_cycle "update" "ready"
         exit $?
         ;;

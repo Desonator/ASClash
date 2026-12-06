@@ -2095,3 +2095,33 @@ msgstr "Подсеть обхода ядра пересекается с диа�
 
 msgid "Blocks external encrypted DNS on port 853 for IPv4 LAN clients. Devices in Direct access are exempt."
 msgstr "Блокирует внешний шифрованный DNS на порту 853 для IPv4-клиентов LAN. Устройства из «Прямого выхода» исключены."
+
+msgid "Update GitHub list"
+msgstr "Обновить список GitHub"
+
+msgid "Cached subnets: %s · Updated: %s"
+msgstr "Подсетей в кэше: %s · Обновлено: %s"
+
+msgid "No cached GitHub list yet."
+msgstr "Локальной копии списка GitHub пока нет."
+
+msgid "Could not read the GitHub subnet cache."
+msgstr "Не удалось прочитать кэш списка подсетей."
+
+msgid "Updating GitHub subnet list…"
+msgstr "Обновляем список подсетей GitHub…"
+
+msgid "Could not update the GitHub subnet list. The previous list remains in use."
+msgstr "Не удалось обновить список GitHub. Действующий список сохранён."
+
+msgid "GitHub subnet list"
+msgstr "Список подсетей с GitHub"
+
+msgid "Save a public GitHub URL with one IPv4 CIDR per line, then update the list. The saved copy is used when GitHub is unavailable."
+msgstr "Сохраните ссылку на публичный файл GitHub с одним IPv4 CIDR в строке, затем обновите список. При недоступности GitHub используется локальная копия."
+
+msgid "Enter a public GitHub file URL."
+msgstr "Укажите ссылку на публичный файл GitHub."
+
+msgid "Cached GitHub subnets"
+msgstr "Подсети GitHub из кэша"
