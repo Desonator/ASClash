@@ -13,6 +13,9 @@ work=$1
 real_nft=$2
 . "$work/functions"
 CONFIG_FILE="$work/config"
+firewall_config_snapshot="$work/snapshot"
+mkdir "$firewall_config_snapshot"
+printf '%s\n' static.example > "$firewall_config_snapshot/proxy-servers"
 SUBSCRIPTION_CACHE_FILE="$work/subscription"
 PROXY_SERVERS_APPLIED_FILE="$work/applied"
 ASCLASH_UPDATE_DEFERRED=false
@@ -62,6 +65,12 @@ FAIL_DNS=true update_rules
 [ "$ASCLASH_UPDATE_DEFERRED" = true ]
 nft list set inet clash proxy_servers | grep -q 192.0.2.10
 nft list set inet clash proxy_servers | grep -q 192.0.2.20
+
+mv "$firewall_config_snapshot/proxy-servers" "$work/proxy-servers"
+update_rules
+[ "$ASCLASH_UPDATE_DEFERRED" = true ]
+nft list set inet clash proxy_servers | grep -q 192.0.2.10
+mv "$work/proxy-servers" "$firewall_config_snapshot/proxy-servers"
 
 ASCLASH_UPDATE_DEFERRED=false
 update_rules

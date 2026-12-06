@@ -2299,19 +2299,11 @@ extract_server_ips() {
 
     # Extract servers from main proxies section
     local config_servers
-    config_servers=$(awk '
-    /^proxies:/ { in_proxies = 1; next }
-    /^[a-zA-Z]/ && !/^ / { in_proxies = 0 }
-    in_proxies && /^[[:space:]]*(-[[:space:]]*)?server:/ {
-        sub(/^[[:space:]]*(-[[:space:]]*)?server:[[:space:]]*/, "")
-        sub(/[[:space:]]*#.*/, "")
-        sub(/[[:space:]]*$/, "")
-        quote=substr($0, 1, 1)
-        if ((quote == "\"" || quote == sprintf("%c", 39)) && substr($0, length($0)) == quote)
-            $0=substr($0, 2, length($0)-2)
-        if ($0 != "") print $0
-    }
-    ' "$CONFIG_FILE") || return 1
+    if [ -n "${firewall_config_snapshot:-}" ]; then
+        config_servers=$(cat "$firewall_config_snapshot/proxy-servers") || return 1
+    else
+        config_servers=$(prepare_grouped_ipcidr_file "$CONFIG_FILE" static_proxy_config_go read-proxy-servers) || return 1
+    fi
 
     # Check if proxy-providers exist before processing subscriptions
     local providers_exist

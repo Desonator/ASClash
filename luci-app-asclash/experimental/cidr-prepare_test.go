@@ -125,6 +125,23 @@ func TestGroupedRefreshBatch(t *testing.T) {
 	}
 }
 
+func TestReadStaticProxyServers(t *testing.T) {
+	for _, input := range []string{
+		"x-server: &server static.example\nproxies:\n- name: proxy\n  server: *server\n  ws-opts:\n    server: ignored.example\n",
+		"proxies: [{name: proxy, server: 'static.example', ws-opts: {server: ignored.example}}]\n",
+		"proxies:\n  - {name: proxy, server: \"static.example\"} # comment\n",
+		"x-proxies: &entries\n  - name: proxy\n    server: static.example\nproxies: *entries\n",
+	} {
+		cfg, err := readFirewallConfig(strings.NewReader(input))
+		if err != nil || strings.Join(cfg.proxyServers, ",") != "static.example" {
+			t.Errorf("proxy servers for %q: got %v, error %v", input, cfg.proxyServers, err)
+		}
+	}
+	if _, err := readFirewallConfig(strings.NewReader("proxies: [{server: *missing}]\n")); err == nil {
+		t.Fatal("unresolved server alias accepted")
+	}
+}
+
 func TestReadFirewallConfig(t *testing.T) {
 	input := `dns:
   enable: 'TRUE'

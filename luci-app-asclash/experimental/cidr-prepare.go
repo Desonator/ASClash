@@ -600,6 +600,7 @@ type firewallConfig struct {
 	flowConfig         bool
 	fakeIPFilter       []string
 	subscriptions      []configProvider
+	proxyServers       []string
 }
 
 func (c firewallConfig) subscriptionRows() ([]string, error) {
@@ -999,6 +1000,15 @@ func expandFirewallFlow(key, value string, indent int, sequence bool) ([]string,
 	child := prefix + "  "
 	for _, item := range items {
 		if sequence {
+			if key == "proxies" {
+				fields, err := expandFirewallFlow("proxy", item, indent+2, false)
+				if err != nil {
+					return nil, firewallFlowError{key}
+				}
+				lines = append(lines, child+"-")
+				lines = append(lines, fields[1:]...)
+				continue
+			}
 			text := configScalar(item)
 			// The normalized firewall input uses plain scalar rule tokens.
 			if text == "" || strings.ContainsAny(text, "\r\n#") || strings.ContainsAny(text[:1], "[{&*!|>") {
@@ -1038,6 +1048,7 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 	scanner.Buffer(make([]byte, 4096), 1024*1024)
 	var section, enable, enhanced, ipRange, filter string
 	var fieldIndent, childrenIndent, filterIndent int
+	proxyItemIndent, proxyFieldIndent := -1, -1
 	var providerFields map[string]bool
 	providers := &result.Providers
 	var inGroupedRules bool
@@ -1095,13 +1106,13 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 				}
 			}
 			top := indent == 0 && (key == "proxy-providers" ||
-				(!subscriptionsOnly && (key == "dns" || key == "rules" || key == "rule-providers")))
+				(!subscriptionsOnly && (key == "dns" || key == "rules" || key == "rule-providers" || key == "proxies")))
 			providerSection := section == "rule-providers" || section == "proxy-providers"
 			provider := providerSection && indent > 0 && (fieldIndent == 0 || indent == fieldIndent)
 			dnsField := section == "dns" && indent > 0 && (fieldIndent == 0 || indent == fieldIndent)
 			filterList := dnsField && key == "fake-ip-filter"
 			selection := top || provider || filterList
-			sequence := (top && key == "rules") || filterList
+			sequence := (top && (key == "rules" || key == "proxies")) || filterList
 			dnsScalar := dnsField && (key == "enable" || key == "enhanced-mode" || key == "fake-ip-range" || key == "fake-ip-filter-mode")
 			providerScalar := providerSection && indent > fieldIndent &&
 				(key == "type" || key == "behavior" || key == "path" || (section == "proxy-providers" && key == "interval"))
@@ -1209,6 +1220,60 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 			continue
 		}
 		indent := len(raw) - len(strings.TrimLeft(raw, " "))
+		if section == "proxies" {
+			item := line == "-" || strings.HasPrefix(line, "- ")
+			field := indent
+			if item && (proxyItemIndent < 0 || indent == proxyItemIndent) {
+				proxyItemIndent, proxyFieldIndent = indent, -1
+				line = strings.TrimSpace(line[1:])
+				if strings.HasPrefix(line, "{") {
+					lines, err := expandFirewallFlow("proxy", line, indent, false)
+					if err != nil {
+						return result, firewallFlowError{"proxies"}
+					}
+					pending = append(lines[1:], pending...)
+					continue
+				}
+				if line == "" {
+					continue
+				}
+				field++
+				field += len(strings.TrimLeft(raw, " ")[1:]) - len(strings.TrimLeft(strings.TrimLeft(raw, " ")[1:], " "))
+			}
+			if field > proxyItemIndent && (indent > 0 || item) {
+				if proxyItemIndent < 0 {
+					return result, firewallFlowError{"proxies"}
+				}
+				if proxyFieldIndent < 0 {
+					proxyFieldIndent = field
+				}
+				if field == proxyFieldIndent {
+					key, value, ok := strings.Cut(line, ":")
+					if !ok || configScalar(key) == "<<" {
+						return result, firewallAliasError{"proxies"}
+					}
+					if configScalar(key) == "server" {
+						value = strings.TrimSpace(value)
+						if strings.HasPrefix(value, "*") {
+							anchor := anchors[value[1:]]
+							if anchor == nil || anchor.value == "" {
+								return result, firewallAliasError{"proxies"}
+							}
+							value = anchor.value
+						}
+						if value == "" || strings.ContainsAny(value[:1], "[{&*!|>") {
+							return result, firewallFlowError{"proxies"}
+						}
+						server := configScalar(value)
+						if server == "" || strings.ContainsAny(server, space) {
+							return result, firewallFlowError{"proxies"}
+						}
+						result.proxyServers = append(result.proxyServers, server)
+					}
+				}
+				continue
+			}
+		}
 		if line == "-" || strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "-\t") {
 			legacyLine, _, _ := strings.Cut(strings.TrimSpace(source), "#")
 			legacyItem := strings.TrimSpace(legacyLine[1:])
@@ -1226,6 +1291,7 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 		key, value = configScalar(key), strings.TrimSpace(value)
 		if indent == 0 {
 			section, fieldIndent, childrenIndent, filterIndent = "", 0, 0, 0
+			proxyItemIndent, proxyFieldIndent = -1, -1
 			providers = &result.Providers
 			if key == "proxy-providers" {
 				providers = &result.subscriptions
@@ -1233,14 +1299,14 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 				continue
 			}
 			switch key {
-			case "dns", "rule-providers", "proxy-providers", "rules":
+			case "dns", "rule-providers", "proxy-providers", "rules", "proxies":
 				if !mapping {
 					continue
 				}
 				if value == "" {
 					section = key
 				} else if value != "{}" && value != "[]" &&
-					!(key == "proxy-providers" && (strings.EqualFold(value, "null") || value == "~")) {
+					!((key == "proxy-providers" || key == "proxies") && (strings.EqualFold(value, "null") || value == "~")) {
 					return result, fmt.Errorf("unsupported inline %s section", key)
 				}
 			}
@@ -1408,7 +1474,8 @@ func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 		"fake-ip": fakeIP, "providers": providers, "proxy-providers": config.ProxyProviders,
 		"auto-providers": config.AutoProviders, "plain-cidrs": config.PlainCIDRs,
 		"subscription-providers": subscriptions,
-		"grouped-inputs": config.groupedInputs, "grouped-rules": config.GroupedRules,
+		"proxy-servers":          config.proxyServers,
+		"grouped-inputs":         config.groupedInputs, "grouped-rules": config.GroupedRules,
 		"grouped-diagnostics": config.GroupedDiagnostics,
 	} {
 		// Omit oversized evidence. The parsed rules remain usable, but the
@@ -1561,6 +1628,18 @@ func probeWANDNS(port string) error {
 }
 
 func run(args []string) error {
+	if len(args) == 1 && args[0] == "read-proxy-servers" {
+		config, err := readFirewallConfig(os.Stdin)
+		if err != nil {
+			return err
+		}
+		for _, server := range config.proxyServers {
+			if _, err := fmt.Fprintln(os.Stdout, server); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if len(args) == 2 && args[0] == "wan-dns-probe" {
 		return probeWANDNS(args[1])
 	}
