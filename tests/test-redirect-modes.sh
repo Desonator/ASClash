@@ -5,7 +5,9 @@ rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-for fn in get_config_redirect_port apply_nft_tcp_redirect apply_nft_tproxy_proxy apply_nft_marking_mangle setup_routing_rules teardown_routing_rules; do
+for fn in get_config_redirect_port apply_nft_tcp_redirect apply_nft_tproxy_proxy \
+    apply_nft_marking_mangle setup_routing_rules teardown_routing_rules \
+    tun_route_fallback_unlocked policy_route_exists; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done > "$work/functions"
 . "$work/functions"
@@ -56,9 +58,11 @@ if [ -n "${DNSMASQ_BIN:-}" ]; then
     "${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"
     unshare -Urn sh -eu -c '
         work=$1
-        nft_bin=$2
+        nft_bin=$(command -v "$2")
         . "$work/functions"
         msg() { :; }
+        load_all_settings_once() { :; }
+        nft() { command "$nft_bin" "$@"; }
         PROXY_MODE=redirect_tun
         MARK_TPROXY=0x0001 MARK_TUN_UDP=0x0003
         TABLE_TPROXY=100 TABLE_TUN_UDP=101 PREF_TPROXY=1000 PREF_TUN_UDP=1001
@@ -90,10 +94,30 @@ if [ -n "${DNSMASQ_BIN:-}" ]; then
             --address=/audit.test/192.0.2.99 > "$work/dns.log" 2>&1 &
         dns=$!
         trap "kill $client $upstream $dns 2>/dev/null || :; wait 2>/dev/null || :" EXIT
-        nsenter -t "$client" -n "$work/query" udp 192.0.2.2 audit.test 192.0.2.99 198.18.0.9:5353 ||
-            { cat "$work/dns.log" >&2; exit 1; }
+        query_udp() {
+            nsenter -t "$client" -n "$work/query" udp 192.0.2.2 audit.test 192.0.2.99 198.18.0.9:5353
+        }
+        query_udp || { cat "$work/dns.log" >&2; exit 1; }
         "$nft_bin" list chain inet clash CLASH_MARK |
             grep -Eq "udp counter packets [1-9][0-9]* .*mark set 0x00000003"
+
+        # Replace the tunnel path with one reachable only from the main table.
+        ip link set clash-tun name audit-wan
+        ip route del default dev audit-wan table 101
+        ip route add 198.18.0.9/32 via 203.0.113.2 dev audit-wan
+        tun_route_fallback_unlocked
+        if query_udp 2>/dev/null; then
+            echo "Marked UDP escaped through the main table after TUN removal" >&2
+            exit 1
+        fi
+        "$nft_bin" flush chain inet clash mangle
+        query_udp
+
+        ip route del 198.18.0.9/32 via 203.0.113.2 dev audit-wan
+        ip link set audit-wan name clash-tun
+        setup_routing_rules
+        "$nft_bin" add rule inet clash mangle iifname br-lan jump CLASH_MARK
+        query_udp
     ' sh "$work" "${NFT_BIN:-nft}"
-    printf '%s\n' 'UDP request and response passed via marked TUN policy routing.'
+    printf '%s\n' 'UDP passed via TUN, stayed blocked during removal and recovered after restoration.'
 fi
