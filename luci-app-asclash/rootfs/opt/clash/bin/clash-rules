@@ -4135,6 +4135,7 @@ tun_route_setup_unlocked() {
         msg "TUN route setup skipped because the Clash core is not running"
         return 0
     }
+    validate_policy_routing_state && return 0
     case "$PROXY_MODE" in
         "tun")
             tun_route_ensure_policy_state || return 1
@@ -4247,12 +4248,13 @@ validate_policy_routing_state() {
 repair_policy_routing_state() {
     load_all_settings_once
     nft -t list table inet clash >/dev/null 2>&1 || return 1
+    validate_policy_routing_state && return 0
     case "$PROXY_MODE" in
         "tun"|"mixed"|redirect_tun)
-            tun_route_setup
+            tun_route_setup_unlocked || return 1
             ;;
         *)
-            setup_routing_rules
+            setup_routing_rules || return 1
             ;;
     esac
     validate_policy_routing_state

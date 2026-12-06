@@ -24,19 +24,38 @@ extract_function() {
 	extract_function setup_routing_rules
 	extract_function teardown_routing_rules
 	extract_function tun_route_ensure_policy_state
+	extract_function tun_route_setup_unlocked
 	extract_function tun_route_fallback_unlocked
 	extract_function policy_route_exists
+	extract_function policy_rule_exists
+	extract_function validate_policy_routing_state
+	extract_function repair_policy_routing_state
 	cat <<'EOF'
 ip() {
   printf '%s\n' "$*" >> "$IP_CALLS"
   case "$*" in
     'link show dev clash-tun') [ "${TUN_PRESENT:-false}" = true ];;
     'rule del '*|'route del '*) return 1 ;;
-    '-4 route show '*) [ "${LOCAL_UDP_ROUTE:-false}" = false ] || printf '%s\n' 'local default dev lo';;
+    '-4 rule show')
+        if [ "${POLICY_HEALTHY:-false}" = true ]; then
+            printf '%s\n' '1000: from all fwmark 0x1 lookup 100' '1001: from all fwmark 0x3 lookup 101'
+        fi ;;
+    '-4 route show table 100')
+        [ "${POLICY_HEALTHY:-false}" = false ] || printf '%s\n' 'local default dev lo' ;;
+    '-4 route show table 101')
+        if [ "${POLICY_HEALTHY:-false}" = true ]; then
+            printf '%s\n' 'default dev clash-tun'
+        elif [ "${LOCAL_UDP_ROUTE:-false}" = true ]; then
+            printf '%s\n' 'local default dev lo'
+        fi ;;
+    'route replace default dev clash-tun table 101')
+        [ "${FAIL_TUN_ROUTE:-false}" = false ] || return 1
+        POLICY_HEALTHY=true ;;
     *) return 0 ;;
   esac
 }
 nft() { [ "${FIREWALL_ACTIVE:-true}" = true ]; }
+pidof() { return 0; }
 load_all_settings_once() { :; }
 PROXY_MODE=mixed
 setup_routing_rules
@@ -84,6 +103,22 @@ TUN_PRESENT=true tun_route_fallback_unlocked
 : > "$IP_CALLS"
 FIREWALL_ACTIVE=false tun_route_fallback_unlocked
 [ ! -s "$IP_CALLS" ]
+: > "$IP_CALLS"
+PROXY_MODE=mixed
+POLICY_HEALTHY=true
+tun_route_setup_unlocked
+repair_policy_routing_state
+if grep -Eq '^(rule|route) (add|del|replace)' "$IP_CALLS"; then
+  printf '%s\n' 'Healthy policy routing was rewritten.' >&2
+  exit 1
+fi
+POLICY_HEALTHY=false
+if FAIL_TUN_ROUTE=true repair_policy_routing_state; then
+  printf '%s\n' 'Failed TUN route replacement reported success.' >&2
+  exit 1
+fi
+repair_policy_routing_state
+validate_policy_routing_state
 EOF
 } > "$TEST_DIR/test.sh"
 
