@@ -15,7 +15,7 @@ real_nft=$2
 CONFIG_FILE="$work/config"
 firewall_config_snapshot="$work/snapshot"
 mkdir "$firewall_config_snapshot"
-printf '%s\n' static.example > "$firewall_config_snapshot/proxy-servers"
+printf '%s\n' static.example static.example > "$firewall_config_snapshot/proxy-servers"
 SUBSCRIPTION_CACHE_FILE="$work/subscription"
 PROXY_SERVERS_APPLIED_FILE="$work/applied"
 ASCLASH_UPDATE_DEFERRED=false
@@ -36,6 +36,7 @@ extract_proxy_providers() { printf '%s\n' example; }
 is_valid_ip() { case "$1" in 192.0.2.*) return 0 ;; esac; return 1; }
 resolve_domain() {
     [ "$1" = static.example ] || return 1
+    printf '%s\n' "$1" >> "$work/lookups"
     [ "${FAIL_DNS:-false}" = false ] || return 1
     printf '%s\n' 192.0.2.20
 }
@@ -73,8 +74,10 @@ nft list set inet clash proxy_servers | grep -q 192.0.2.10
 mv "$work/proxy-servers" "$firewall_config_snapshot/proxy-servers"
 
 ASCLASH_UPDATE_DEFERRED=false
+: > "$work/lookups"
 update_rules
 [ "$ASCLASH_UPDATE_DEFERRED" = false ]
+[ "$(cat "$work/lookups")" = static.example ]
 nft list set inet clash proxy_servers | grep -q 192.0.2.11
 nft list set inet clash proxy_servers | grep -q 192.0.2.20
 printf '%s\n' 192.0.2.11 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"

@@ -2371,8 +2371,10 @@ $subscription_servers"
         fi
     fi
 
-    # Process each server entry
+    # Several proxy entries may point at the same endpoint. Resolve that
+    # hostname once per cycle, preserving the order of distinct entries.
     if [ -n "$all_servers" ]; then
+        all_servers=$(printf '%s\n' "$all_servers" | awk 'NF && !seen[$0]++') || return 1
         while IFS= read -r server; do
             [ -z "$server" ] && continue
             if is_valid_ip "$server"; then
