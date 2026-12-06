@@ -103,88 +103,49 @@ yaml_scalar() {
     ' "$CLASH_CONFIG" 2>/dev/null
 }
 
-api_controller=$(yaml_scalar external-controller)
-tls_controller=$(yaml_scalar external-controller-tls)
-API_PROTOCOL="http"
-[ -n "$tls_controller" ] && { api_controller="$tls_controller"; API_PROTOCOL="https"; }
-case "$api_controller" in
-    http://*) API_PROTOCOL="http"; api_controller=${api_controller#http://} ;;
-    https://*) API_PROTOCOL="https"; api_controller=${api_controller#https://} ;;
-esac
-case "$api_controller" in
-    0.0.0.0:*) api_controller="127.0.0.1:${api_controller#*:}" ;;
-    localhost:*) api_controller="127.0.0.1:${api_controller#*:}" ;;
-    \[::\]:*) api_controller="[::1]:${api_controller#*]:}" ;;
-    :*) api_controller="127.0.0.1$api_controller" ;;
-    "") api_controller="127.0.0.1:9090" ;;
-esac
-case "$API_PROTOCOL://$api_controller" in
-    http://127.0.0.1:*|https://127.0.0.1:*|http://\[::1\]:*|https://\[::1\]:*) ;;
-    *) warn "API controller is not loopback-bound; skipping automatic provider refresh"; exit 0 ;;
-esac
-API="$API_PROTOCOL://$api_controller"
-CURL_TLS_OPTION=""
-[ "$API_PROTOCOL" = "https" ] && CURL_TLS_OPTION="-k"
+prepare_provider_api() {
+    api_controller=$(yaml_scalar external-controller)
+    tls_controller=$(yaml_scalar external-controller-tls)
+    API_PROTOCOL="http"
+    [ -n "$tls_controller" ] && { api_controller="$tls_controller"; API_PROTOCOL="https"; }
+    case "$api_controller" in
+        http://*) API_PROTOCOL="http"; api_controller=${api_controller#http://} ;;
+        https://*) API_PROTOCOL="https"; api_controller=${api_controller#https://} ;;
+    esac
+    case "$api_controller" in
+        0.0.0.0:*) api_controller="127.0.0.1:${api_controller#*:}" ;;
+        localhost:*) api_controller="127.0.0.1:${api_controller#*:}" ;;
+        \[::\]:*) api_controller="[::1]:${api_controller#*]:}" ;;
+        :*) api_controller="127.0.0.1$api_controller" ;;
+        "") api_controller="127.0.0.1:9090" ;;
+    esac
+    case "$API_PROTOCOL://$api_controller" in
+        http://127.0.0.1:*|https://127.0.0.1:*|http://\[::1\]:*|https://\[::1\]:*) ;;
+        *) warn "API controller is not loopback-bound; skipping automatic provider refresh"; return 1 ;;
+    esac
+    API="$API_PROTOCOL://$api_controller"
+    CURL_TLS_OPTION=""
+    [ "$API_PROTOCOL" = "https" ] && CURL_TLS_OPTION="-k"
 
-# Parse the configured secret as a YAML scalar; it is passed only through a
-# private temporary curl config file, never in process arguments.
-secret=$(grep -m1 '^\s*secret:' "$CLASH_CONFIG" 2>/dev/null \
-    | sed 's/^\s*secret:\s*//' | tr -d '"'"'" | tr -d '[:space:]')
+    # Pass the bearer secret through a private curl config.
+    local secret escaped_secret newline carriage_return
+    secret=$(yaml_scalar secret)
+    newline=$(printf '\nX')
+    newline=${newline%X}
+    carriage_return=$(printf '\r')
+    case "$secret" in
+        *"$newline"*|*"$carriage_return"*)
+            warn "API secret contains a line break; skipping provider refresh"
+            return 1
+            ;;
+    esac
 
-# Parse the YAML scalar without stripping meaningful characters inside quotes.
-secret=$(awk '
-function trim(s) {
-    gsub(/^[ \t]+|[ \t\r]+$/, "", s)
-    return s
+    : > "$AUTH_CONFIG" || return 1
+    if [ -n "$secret" ]; then
+        escaped_secret=$(printf '%s' "$secret" | sed 's/\\/\\\\/g; s/"/\\"/g') || return 1
+        printf 'header = "Authorization: Bearer %s"\n' "$escaped_secret" > "$AUTH_CONFIG" || return 1
+    fi
 }
-function unquote(value, quote, result, i, ch, next_ch) {
-    result = ""
-    for (i = 2; i <= length(value); i++) {
-        ch = substr(value, i, 1)
-        if (quote == "\047" && ch == "\047" && substr(value, i + 1, 1) == "\047") {
-            result = result "\047"
-            i++
-        } else if (ch == quote) {
-            break
-        } else if (quote == "\042" && ch == "\\") {
-            next_ch = substr(value, ++i, 1)
-            if (next_ch == "n") result = result "\n"
-            else if (next_ch == "r") result = result "\r"
-            else if (next_ch == "t") result = result "\t"
-            else result = result next_ch
-        } else result = result ch
-    }
-    return result
-}
-/^[^ \t#][^:]*:/ {
-    key = $0
-    sub(/:.*/, "", key)
-    if (key != "secret") next
-    value = trim(substr($0, index($0, ":") + 1))
-    quote = substr(value, 1, 1)
-    if (quote == "\042" || quote == "\047") print unquote(value, quote)
-    else { sub(/[ \t]+#.*/, "", value); print trim(value) }
-    exit
-}
-' "$CLASH_CONFIG" 2>/dev/null)
-newline=$(printf '\nX')
-newline=${newline%X}
-carriage_return=$(printf '\r')
-case "$secret" in
-    *"$newline"*|*"$carriage_return"*)
-        warn "API secret contains a line break; skipping provider refresh"
-        exit 0
-        ;;
-esac
-
-# Store the Authorization header on tmpfs with restrictive permissions. curl
-# receives only the config filename, not the secret itself.
-: > "$AUTH_CONFIG" || exit 1
-if [ -n "$secret" ]; then
-	escaped_secret=$(printf '%s' "$secret" | sed 's/\\/\\\\/g; s/"/\\"/g') || exit 1
-	printf 'header = "Authorization: Bearer %s"\n' "$escaped_secret" > "$AUTH_CONFIG" || exit 1
-fi
-unset secret escaped_secret
 
 api_request() {
     local method="$1" path="$2" output="$3" timeout="$4" status rc=0
@@ -223,8 +184,12 @@ EOF
 }
 
 provider_result=0
-update_http_providers proxies || provider_result=1
-update_http_providers rules || provider_result=1
+if prepare_provider_api; then
+    update_http_providers proxies || provider_result=1
+    update_http_providers rules || provider_result=1
+else
+    provider_result=1
+fi
 
 # Reconcile the local lists even if a remote provider failed. The cache
 # layer can retain its previous snapshot when an input is unavailable.

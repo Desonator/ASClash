@@ -87,4 +87,11 @@ cmp "$work/expected" "$work/http"
 grep -Fq 'PUT /providers/proxies/Subscription failed (HTTP 502)' "$work/messages"
 grep -Fq 'PUT /providers/rules/Remote failed (curl exit 28)' "$work/messages"
 grep -Fq 'Local update deferred' "$work/messages"
+printf '%s\n' 'external-controller: 192.0.2.10:9090' > "$work/config.yaml"
+rm -f "$work/http" "$work/local"
+printf '%s\n' '#!/bin/sh' 'exit 0' > "$work/bin/sleep"
+ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+[ ! -e "$work/http" ]
+[ "$(cat "$work/local")" = wan-update ]
+grep -Fq 'skipping automatic provider refresh' "$work/messages"
 echo 'WAN provider hotplug selects HTTP providers, coalesces events and reports partial failures.'
