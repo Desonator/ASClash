@@ -131,6 +131,31 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         rm -rf "$NFT_REBUILD_PENDING"
         printf "Full nftables rebuild: %s\n" "$mode"
     done
+    # Both destinations match the grouped CIDR; only one is an explicit bypass.
+    (
+        unshare -n sleep 30 &
+        peer=$!
+        trap "kill $peer 2>/dev/null || :; wait $peer 2>/dev/null || :" EXIT
+        ip link add br-lan type veth peer name audit-peer
+        ip link set audit-peer netns "$peer"
+        ip addr add 203.0.113.1/24 dev br-lan
+        ip addr add 203.0.113.2/32 dev br-lan
+        ip link set br-lan up
+        nsenter -t "$peer" -n ip addr add 203.0.113.3/24 dev audit-peer
+        nsenter -t "$peer" -n ip link set audit-peer up
+        command nft add element inet clash direct_subnets "{ 203.0.113.1 }"
+        command nft add chain inet clash audit_marks "{ type filter hook prerouting priority -140; policy accept; }"
+        command nft add rule inet clash audit_marks ip daddr 203.0.113.1 tcp dport 443 meta mark 0 counter comment direct
+        command nft add rule inet clash audit_marks ip daddr 203.0.113.2 tcp dport 443 meta mark 1 counter comment grouped
+        for target in 203.0.113.1 203.0.113.2; do
+            nsenter -t "$peer" -n nc -w 1 "$target" 443 </dev/null || :
+        done
+        for path in direct grouped; do
+            command nft list chain inet clash audit_marks |
+                grep -Eq "counter packets [1-9][0-9]* .*comment \"$path\""
+        done
+        echo "DIRECT takes precedence over grouped AND on incoming TCP"
+    )
     ip -4 rule add pref 777 fwmark 0x3 lookup 101
     ip -4 rule add pref 1001 fwmark 0x3/0xff lookup 101
     if policy_rule_exists 0x3 101 1001; then echo "foreign policy rule accepted" >&2; exit 1; fi
