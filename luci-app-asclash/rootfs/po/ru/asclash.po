@@ -2060,6 +2060,9 @@ msgstr "Действие не завершилось. Проверьте сос�
 msgid "Flow offload reduces CPU work for established forwarded connections. Software offload uses the Linux fast path. Hardware offload can use the router’s network hardware, where supported."
 msgstr "Ускорение снижает нагрузку на процессор при пересылке установленных соединений. Программный режим использует быстрый путь Linux, аппаратный может задействовать сетевой блок роутера."
 
+msgid "An already offloaded connection can keep using the previous path after firewall rules change. Reconnect the client application to test the new rules."
+msgstr "Уже ускоренное соединение может продолжать идти прежним путём после изменения правил firewall. Чтобы проверить новые правила, переподключитесь в клиентском приложении."
+
 msgid "Check support validates the firewall and tests a flowtable without applying it. To confirm hardware acceleration, observe a forwarded connection after enabling it."
 msgstr "«Проверить поддержку» проверяет firewall и пробную таблицу ускорения без её применения. Фактическое аппаратное ускорение подтверждается на пересылаемом соединении после включения."
 

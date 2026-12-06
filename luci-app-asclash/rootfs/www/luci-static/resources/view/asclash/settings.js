@@ -1343,6 +1343,7 @@ function createFlowOffloadControls() {
             E('h4', { id: 'asclash-flow-offload-title', style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('Flow offload')),
             E('div', {}, [
                 E('p', {}, _('Flow offload reduces CPU work for established forwarded connections. Software offload uses the Linux fast path. Hardware offload can use the router’s network hardware, where supported.')),
+                E('p', {}, _('An already offloaded connection can keep using the previous path after firewall rules change. Reconnect the client application to test the new rules.')),
                 E('p', {}, _('Check support validates the firewall and tests a flowtable without applying it. To confirm hardware acceleration, observe a forwarded connection after enabling it.')),
                 E('p', {}, _('Use OpenWrt settings leaves the firewall unchanged. After testing a new mode, confirm it within 45 seconds to save it.'))
             ])),
