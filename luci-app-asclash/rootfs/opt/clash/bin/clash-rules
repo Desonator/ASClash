@@ -679,6 +679,40 @@ resolve_domain() {
     fi
 }
 
+# Function to decode base64 using available utilities
+# Tries multiple methods: standard base64, busybox, openssl
+decode_base64() {
+    local encoded="$1"
+
+    # Remove whitespace and newlines
+    encoded=$(echo "$encoded" | tr -d '\n\r \t')
+
+    # Check if string looks like valid base64
+    if ! echo "$encoded" | grep -qE '^[A-Za-z0-9+/]*={0,2}$'; then
+        msg "WARNING: String does not look like valid base64"
+        return 1
+    fi
+
+    # Try available utilities in order of efficiency
+
+    # Standard base64 (fastest)
+    if command -v base64 >/dev/null 2>&1; then
+        echo "$encoded" | base64 -d 2>/dev/null && return 0
+    fi
+
+    # BusyBox base64
+    if busybox base64 -d >/dev/null 2>&1; then
+        echo "$encoded" | busybox base64 -d 2>/dev/null && return 0
+    fi
+
+    # OpenSSL
+    if command -v openssl >/dev/null 2>&1; then
+        echo "$encoded" | openssl base64 -d -A 2>/dev/null && return 0
+    fi
+    msg "ERROR: No suitable base64 decoder (base64 / busybox / openssl) found"
+    return 1
+}
+
 # =============================================================================
 # SECTION: Config parsing — proxy-providers, subscription IPs, fake-ip
 # =============================================================================
@@ -699,11 +733,57 @@ get_providers_base_dir() {
     echo "$config_dir"
 }
 
-# Read subscription server names with the streaming Go parser.
+# Function to extract servers from a subscription file (base64 encoded, YAML or plain text with direct proxy URLs)
 extract_servers_from_subscription() {
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect
-    [ -x "$helper" ] || return 1
-    GOMAXPROCS=1 "$helper" read-subscription-servers "$1"
+    local file_path="$1"
+
+    if [ ! -f "$file_path" ]; then
+        return 1
+    fi
+
+    # Read entire file content
+    local file_content=$(cat "$file_path")
+    local first_line=$(head -1 "$file_path")
+
+    # Check if file is entirely base64
+    if [ $(echo "$file_content" | wc -l) -eq 1 ] && echo "$first_line" | grep -qE '^[A-Za-z0-9+/=]+$' && [ ${#first_line} -gt 50 ]; then
+        msg "Processing single-line base64 file: $file_path"
+        local decoded_content=$(decode_base64 "$first_line")
+        if [ $? -eq 0 ] && [ -n "$decoded_content" ]; then
+            echo "$decoded_content" | while IFS= read -r line; do
+                case "$line" in
+                    vless://*|vmess://*|ss://*|trojan://*)
+                        server=$(echo "$line" | sed -n 's/.*@\([^:?]*\)[:?].*/\1/p')
+                        [ -n "$server" ] && echo "$server"
+                        ;;
+                esac
+            done
+        fi
+    # Check if file contains direct proxy URLs
+    elif grep -q "^vless://\|^vmess://\|^ss://\|^trojan://" "$file_path"; then
+        msg "Processing file with direct proxy URLs: $file_path"
+        grep -E "^vless://|^vmess://|^ss://|^trojan://" "$file_path" | while IFS= read -r line; do
+            case "$line" in
+                vless://*|vmess://*|ss://*|trojan://*)
+                    server=$(echo "$line" | sed -n 's/.*@\([^:?]*\)[:?].*/\1/p')
+                    [ -n "$server" ] && echo "$server"
+                    ;;
+            esac
+        done
+    else
+        # Process as regular YAML file
+        msg "Processing YAML file with proxies structure: $file_path"
+        awk '
+        /^proxies:/ { in_proxies = 1; next }
+        /^[a-zA-Z]/ && !/^ / { in_proxies = 0 }
+        in_proxies && /server:/ {
+            gsub(/^[[:space:]]*server:[[:space:]]*/, "")
+            gsub(/[[:space:]]*$/, "")
+            sub(/#.*/, "")
+            if ($0 != "" && $0 != "0.0.0.0") print $0
+        }
+        ' "$file_path"
+    fi
 }
 
 # Function to extract IP addresses from all subscription files
