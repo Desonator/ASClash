@@ -9,6 +9,14 @@ rules_script=$1 CONFIG_FILE=$2 FAKEIP_WHITELIST_FILE=$3 max_groups=$4 max_cidrs=
 [ -r "$rules_script" ] && [ -r "$CONFIG_FILE" ] && [ -r "$FAKEIP_WHITELIST_FILE" ] || fail 'input is unreadable'
 case "$max_groups:$max_cidrs" in *[!0-9:]*|:*|*:) fail 'invalid limits' ;; esac
 grep -Fq 'generator=9\n' "$rules_script" || fail 'unsupported generator version'
+# The provider-parser generation is part of the runtime cache key. Read it
+# from the supplied rules script so a parser upgrade also invalidates evidence.
+parser_generation=$(sed -n "s/.*grouped_digest=\$(printf '\(provider-parser=[0-9][0-9]*\)\\\\n%b\\\\n'.*/\1/p" "$rules_script")
+case "$parser_generation" in
+    *'
+'*) fail 'ambiguous provider parser generation' ;;
+    '') grep -Fq "grouped_digest=\$(printf '%b\\n'" "$rules_script" || fail 'unsupported provider parser generation' ;;
+esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/asclash-generation.XXXXXX") || fail 'cannot create temporary directory'
 trap 'rm -rf "$work"' 0
 trap 'exit 1' HUP INT TERM
@@ -52,4 +60,7 @@ while IFS='|' read -r provider behavior kind path; do
 done <<EOF
 $referenced_providers
 EOF
-printf '%b\n' "$digest_input" | md5sum | awk '{print $1}'
+{
+    [ -z "$parser_generation" ] || printf '%s\n' "$parser_generation"
+    printf '%b\n' "$digest_input"
+} | md5sum | awk '{print $1}'
