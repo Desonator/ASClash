@@ -108,7 +108,9 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "
     jsonfilter() { cat; }
     ip() {
         case "$1" in
-            -4) printf '%s\n' 'default dev backup0 metric 20' "default dev ${TEST_WAN:-pppoe-wan} metric 10" ;;
+            -4)
+                printf '%s\n' 'default dev backup0 metric 20' "default dev ${TEST_WAN:-pppoe-wan} metric 10${TEST_PRIMARY_FLAGS:+ $TEST_PRIMARY_FLAGS}"
+                ;;
             *) printf '%s\n' '1: lo inet 127.0.0.1/8' '2: br-lan inet 192.0.2.1/24' ;;
         esac
     }
@@ -166,6 +168,11 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "
     }
     TEST_SELECTED=false TEST_WAN=backup0 start_service
     grep '^--server=' "$work/dns-args" | grep -Fxq -- --server=198.51.100.53
+    for route_flag in linkdown dead; do
+        TEST_SELECTED=false TEST_PRIMARY_FLAGS="$route_flag" start_service
+        printf '%s\n' --server=198.51.100.53 > "$work/backup-upstream"
+        grep '^--server=' "$work/dns-args" | cmp - "$work/backup-upstream"
+    done
     TEST_SELECTED=false start_service
     grep '^--server=' "$work/dns-args" | cmp - "$work/wan-upstreams"
     ubus() { printf '%s\n' 2001:db8::53 127.0.0.1 203.0.113.53; }
