@@ -5,7 +5,7 @@ rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-for fn in get_config_redirect_port apply_nft_tcp_redirect apply_nft_tproxy_proxy apply_nft_marking_mangle; do
+for fn in get_config_redirect_port apply_nft_tcp_redirect apply_nft_tproxy_proxy apply_nft_marking_mangle setup_routing_rules teardown_routing_rules; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done > "$work/functions"
 . "$work/functions"
@@ -51,3 +51,49 @@ done
 ! grep -Fq 'tproxy ip to' "$work/redirect_tun.nft"
 grep -Fq 'meta mark 0x0003 meta l4proto udp counter tproxy ip to 127.0.0.1:7894' "$work/redirect_tproxy.nft"
 printf '%s\n' 'TCP REDIRECT and both UDP paths passed nftables validation.'
+
+if [ -n "${DNSMASQ_BIN:-}" ]; then
+    "${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"
+    unshare -Urn sh -eu -c '
+        work=$1
+        nft_bin=$2
+        . "$work/functions"
+        msg() { :; }
+        PROXY_MODE=redirect_tun
+        MARK_TPROXY=0x0001 MARK_TUN_UDP=0x0003
+        TABLE_TPROXY=100 TABLE_TUN_UDP=101 PREF_TPROXY=1000 PREF_TUN_UDP=1001
+        unshare -n sleep 30 & client=$!
+        unshare -n sleep 30 & upstream=$!
+        trap "kill $client $upstream 2>/dev/null || :; wait 2>/dev/null || :" EXIT
+        ip link add br-lan type veth peer name client0
+        ip link set client0 netns "$client"
+        ip link add clash-tun type veth peer name upstream0
+        ip link set upstream0 netns "$upstream"
+        ip addr add 192.0.2.1/24 dev br-lan
+        ip addr add 203.0.113.1/24 dev clash-tun
+        ip link set br-lan up
+        ip link set clash-tun up
+        nsenter -t "$client" -n ip addr add 192.0.2.2/24 dev client0
+        nsenter -t "$client" -n ip link set client0 up
+        nsenter -t "$client" -n ip route add default via 192.0.2.1
+        nsenter -t "$upstream" -n ip addr add 203.0.113.2/24 dev upstream0
+        nsenter -t "$upstream" -n ip addr add 198.18.0.9/32 dev upstream0
+        nsenter -t "$upstream" -n ip link set upstream0 up
+        nsenter -t "$upstream" -n ip route add default via 203.0.113.1
+        sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.clash-tun.rp_filter=0
+        "$nft_bin" -f "$work/redirect_tun.nft"
+        "$nft_bin" add chain inet clash mangle "{ type filter hook prerouting priority -150; policy accept; }"
+        "$nft_bin" add rule inet clash mangle iifname br-lan jump CLASH_MARK
+        setup_routing_rules
+        nsenter -t "$upstream" -n "$DNSMASQ_BIN" --no-daemon --conf-file=/dev/null --no-resolv \
+            --no-hosts --listen-address=198.18.0.9 --bind-interfaces --port=5353 \
+            --address=/audit.test/192.0.2.99 > "$work/dns.log" 2>&1 &
+        dns=$!
+        trap "kill $client $upstream $dns 2>/dev/null || :; wait 2>/dev/null || :" EXIT
+        nsenter -t "$client" -n "$work/query" udp 192.0.2.2 audit.test 192.0.2.99 198.18.0.9:5353 ||
+            { cat "$work/dns.log" >&2; exit 1; }
+        "$nft_bin" list chain inet clash CLASH_MARK |
+            grep -Eq "udp counter packets [1-9][0-9]* .*mark set 0x00000003"
+    ' sh "$work" "${NFT_BIN:-nft}"
+    printf '%s\n' 'UDP request and response passed via marked TUN policy routing.'
+fi
