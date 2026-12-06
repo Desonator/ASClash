@@ -1594,7 +1594,7 @@ EOF
         key=$(printf '%s|%s|%s' "$network" "$ports" "$action_kind" | md5sum 2>/dev/null | awk '{print $1}')
         group_file="/tmp/clash/fakeip_port_group_${key}.cidr"
         [ -f "$group_file" ] || : > "$group_file"
-        awk -v auto="$auto_file" 'BEGIN { while ((getline x < auto) > 0) covered[x]=1; close(auto) } NF && !covered[$0] { print }' "$rule_input" >> "$group_file"
+        cat "$rule_input" >> "$group_file" || return 1
         printf '%s|%s\n' "$key" "$provider_labels" >> "$source_map"
         printf '%s|%s|%s|%s\n' "$key" "$network" "$ports" "$action_kind" >> "$metadata"
         rm -f "${rule_work}.operand."* "$rule_result"
@@ -1610,7 +1610,7 @@ EOF
 
     local finalized_dir finalized_summary finalized_set
     finalized_dir=$(mktemp -d /tmp/clash/.grouped-finalize.XXXXXX) || return 1
-    if ! profile_run grouped_finalize_go /opt/clash/lib/grouped-go/cidr-intersect finalize-grouped /tmp/clash "$finalized_dir"; then
+    if ! profile_run grouped_finalize_go /opt/clash/lib/grouped-go/cidr-intersect finalize-grouped /tmp/clash "$finalized_dir" "$auto_file"; then
         rm -rf "$finalized_dir"
         warn "Could not finalize grouped CIDR artifacts"
         return 1

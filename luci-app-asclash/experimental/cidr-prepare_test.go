@@ -150,6 +150,51 @@ func TestMigrationCandidates(t *testing.T) {
 	}
 }
 
+func TestFinalizeGroupedWithAutoExclusion(t *testing.T) {
+	root := t.TempDir()
+	key := strings.Repeat("a", 32)
+	write := func(dir, name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseline, combined := filepath.Join(root, "baseline"), filepath.Join(root, "combined")
+	for _, dir := range []string{baseline, combined} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		write(dir, "fakeip_port_groups", key+"|tcp|443|VPN\n")
+		write(dir, "fakeip_port_provider_sources", key+"|sample\n")
+		write(dir, "fakeip_port_provider_ui_map", "")
+	}
+	write(baseline, "fakeip_port_group_"+key+".cidr", "192.0.2.1/32\n")
+	write(combined, "fakeip_port_group_"+key+".cidr", "192.0.2.0/24\n192.0.2.1/32\n192.0.2.0/24\n")
+	auto := filepath.Join(root, "auto")
+	write(root, "auto", "192.0.2.0/24\n")
+	want, got := t.TempDir(), t.TempDir()
+	if err := run([]string{"finalize-grouped", baseline, want}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"finalize-grouped", combined, got, auto}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		a, err := os.ReadFile(filepath.Join(want, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(filepath.Join(got, entry.Name()))
+		if err != nil || !bytes.Equal(a, b) {
+			t.Fatalf("%s differs: %q vs %q (%v)", entry.Name(), a, b, err)
+		}
+	}
+}
+
 func TestSubscriptionServers(t *testing.T) {
 	urls := strings.Repeat("vless://example@example.test:443#fixture\n", 4)
 	for _, fixture := range []struct{ input, want string }{

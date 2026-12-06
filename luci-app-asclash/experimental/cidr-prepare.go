@@ -438,6 +438,26 @@ func intersectCIDRs(leftPath, rightPath string, output io.Writer) error {
 // normalizeGroupedSets writes content-addressed sets to a separate directory.
 // The caller publishes the output only after the whole command succeeds.
 func normalizeGroupedSets(inputDir, outputDir string) error {
+	return normalizeGroupedSetsExcluding(inputDir, outputDir, nil)
+}
+
+// excludeGroupedRows expects sorted, unique CIDRs in both inputs and compacts
+// the group in place. AUTO exclusion is exact, not subnet containment.
+func excludeGroupedRows(lines, excluded []string) []string {
+	result := lines[:0]
+	index := 0
+	for _, line := range lines {
+		for index < len(excluded) && excluded[index] < line {
+			index++
+		}
+		if strings.Trim(line, " \t") != "" && (index == len(excluded) || excluded[index] != line) {
+			result = append(result, line)
+		}
+	}
+	return result
+}
+
+func normalizeGroupedSetsExcluding(inputDir, outputDir string, excluded []string) error {
 	entries, err := os.ReadDir(outputDir)
 	if err != nil {
 		return err
@@ -478,6 +498,12 @@ func normalizeGroupedSets(inputDir, outputDir string) error {
 			return err
 		}
 		lines := sortedUnique(strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"))
+		if excluded != nil {
+			lines = excludeGroupedRows(lines, excluded)
+			if len(lines) == 0 {
+				continue
+			}
+		}
 		normalized := []byte(strings.Join(lines, "\n") + "\n")
 		setKey := fmt.Sprintf("set_%x", md5.Sum(normalized))
 		if !written[setKey] {
@@ -1867,8 +1893,16 @@ func run(args []string) error {
 	if len(args) == 3 && args[0] == "normalize-grouped-sets" {
 		return normalizeGroupedSets(args[1], args[2])
 	}
-	if len(args) == 3 && args[0] == "finalize-grouped" {
-		if err := normalizeGroupedSets(args[1], args[2]); err != nil {
+	if (len(args) == 3 || len(args) == 4) && args[0] == "finalize-grouped" {
+		var excluded []string
+		if len(args) == 4 {
+			auto, err := os.ReadFile(args[3])
+			if err != nil {
+				return err
+			}
+			excluded = sortedUnique(strings.Split(string(auto), "\n"))
+		}
+		if err := normalizeGroupedSetsExcluding(args[1], args[2], excluded); err != nil {
 			return err
 		}
 		return summarizeGroupedProviders(args[1], args[2])
