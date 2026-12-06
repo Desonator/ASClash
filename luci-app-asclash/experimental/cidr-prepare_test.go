@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/md5"
+	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -122,6 +123,54 @@ func TestGroupedRefreshBatch(t *testing.T) {
 	got.Reset()
 	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader("delete table inet clash\n"), &got); err == nil || got.Len() != 0 {
 		t.Fatalf("invalid replacement emitted %q, err=%v", got.String(), err)
+	}
+}
+
+func TestMigrationCandidates(t *testing.T) {
+	var output strings.Builder
+	manifest := "a|first\na|second\nb|third\n"
+	for _, variant := range []struct {
+		selectedOrder bool
+		want          string
+	}{
+		{true, "missing\nb|third\na|first\n"},
+		{false, manifest},
+	} {
+		output.Reset()
+		err := selectProviderRows(strings.NewReader(manifest), strings.NewReader("missing\nb\na\n"), &output, variant.selectedOrder)
+		if err != nil || output.String() != variant.want {
+			t.Fatalf("provider rows: %q, %v", output.String(), err)
+		}
+	}
+	output.Reset()
+	err := subtractSortedRows(strings.NewReader("10.0.0.0/8\n192.0.2.0/24\n192.0.2.1/32\n"),
+		strings.NewReader("10.0.0.0/8\n192.0.2.0/24\n"), &output)
+	if err != nil || output.String() != "192.0.2.1/32\n" {
+		t.Fatalf("exact CIDR subtraction: %q, %v", output.String(), err)
+	}
+}
+
+func TestSubscriptionServers(t *testing.T) {
+	urls := strings.Repeat("vless://example@example.test:443#fixture\n", 4)
+	for _, fixture := range []struct{ input, want string }{
+		{urls, strings.Repeat("example.test\n", 4)},
+		{base64.StdEncoding.EncodeToString([]byte(urls)), strings.Repeat("example.test\n", 4)},
+		{"proxies: [{name: demo, server: example.test}, {name: empty, server: 0.0.0.0}]\n", "example.test\n"},
+	} {
+		path := filepath.Join(t.TempDir(), "subscription")
+		if err := os.WriteFile(path, []byte(fixture.input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		input, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var output strings.Builder
+		err = subscriptionServers(input, &output)
+		input.Close()
+		if err != nil || output.String() != fixture.want {
+			t.Errorf("subscription output %q, error %v", output.String(), err)
+		}
 	}
 }
 
