@@ -13,14 +13,18 @@ active_mode() {
 }
 
 status() {
+    local phase
     configured=off
     if [ "$(uci -q get "$defaults.flow_offloading")" = 1 ]; then
         configured=software
         [ "$(uci -q get "$defaults.flow_offloading_hw")" != 1 ] || configured=hardware
     fi
     printf 'configured|%s\nactive|%s\n' "$configured" "$(active_mode)"
-    if [ -f "$trial/phase" ]; then
-        cat "$trial/phase"
+    if phase=$(cat "$trial/phase" 2>/dev/null); then
+        printf '%s\n' "$phase"
+    elif [ -d "$trial" ]; then
+        # The trial is still locked while its worker removes the phase file.
+        printf '%s\n' 'trial|checking'
     elif [ -f "$state/result" ]; then
         cat "$state/result"
     fi
@@ -49,6 +53,7 @@ run_trial() {
     [ "$(ubus call service list '{"name":"clash"}' | jsonfilter -e '@.clash.instances.*.running')" != true ] || running=1
     finish() {
         trap - EXIT
+        write_state "$trial/phase" checking
         if [ "$staged" = 1 ]; then
             uci -q revert "$defaults.flow_offloading" || :
             uci -q revert "$defaults.flow_offloading_hw" || :

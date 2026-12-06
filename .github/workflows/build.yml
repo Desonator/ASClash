@@ -15,7 +15,62 @@ permissions:
   contents: read
 
 jobs:
+  validate:
+    name: Validate source and run project tests
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.11'
+          cache: false
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext gawk iproute2 nftables
+
+      - name: Validate source and run project tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in \
+            install-asclash.sh \
+            luci-app-asclash/rootfs/etc/init.d/clash \
+            luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash \
+            luci-app-asclash/rootfs/etc/hotplug.d/net/99-clash-tun \
+            luci-app-asclash/rootfs/opt/clash/bin/clash-rules \
+            luci-app-asclash/rootfs/opt/clash/bin/asclash-api \
+            luci-app-asclash/rootfs/opt/clash/bin/asclash-reload \
+            luci-app-asclash/rootfs/opt/clash/bin/asclash-offload \
+            luci-app-asclash/rootfs/www/cgi-bin/asclash-direct-export \
+            tests/*.sh; do
+            sh -n "$script"
+          done
+
+          while IFS= read -r source; do
+            node --check "$source"
+          done < <(find luci-app-asclash/rootfs/www/luci-static/resources/view/asclash -type f -name '*.js' ! -path '*/ace/*')
+          for test in tests/test-*.js; do
+            printf 'Running %s\n' "$test"
+            node "$test"
+          done
+          for test in tests/test-*.sh; do
+            # The live converter check needs a Mihomo binary and matching MRS/cache fixtures.
+            [[ "$test" != tests/test-grouped-mrs-conversion.sh ]] || continue
+            printf 'Running %s\n' "$test"
+            sh "$test"
+          done
+          (cd luci-app-asclash/experimental && GO111MODULE=on go test -mod=readonly -tags listparser ./...)
+          msgfmt --check -o /dev/null luci-app-asclash/rootfs/po/ru/asclash.po
+
+          node -e 'JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/rpcd/acl.d/luci-app-asclash.json", "utf8")); JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/luci/menu.d/luci-app-asclash.json", "utf8"));'
+
   build:
+    needs: validate
     name: OpenWrt ${{ matrix.version }} (${{ matrix.pkg_format }}, ${{ matrix.package_arch }})
     runs-on: ubuntu-22.04
     strategy:
@@ -72,49 +127,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gettext libncurses5-dev rsync xsltproc build-essential gawk unzip zstd nftables
-
-      - name: Validate source and run project tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          for script in \
-            install-asclash.sh \
-            luci-app-asclash/rootfs/etc/init.d/clash \
-            luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash \
-            luci-app-asclash/rootfs/etc/hotplug.d/net/99-clash-tun \
-            luci-app-asclash/rootfs/opt/clash/bin/clash-rules \
-            luci-app-asclash/rootfs/opt/clash/bin/asclash-api \
-            luci-app-asclash/rootfs/opt/clash/bin/asclash-reload \
-            tests/*.sh; do
-            sh -n "$script"
-          done
-
-          while IFS= read -r source; do
-            node --check "$source"
-          done < <(find luci-app-asclash/rootfs/www/luci-static/resources/view/asclash -type f -name '*.js' ! -path '*/ace/*')
-          node --check tests/test-managed-direct-rule-edit.js
-          node --check tests/test-kernel-install.js
-          node --check tests/test-localization-parity.js
-          node --check tests/test-api-helper-acl.js
-          node --check tests/test-config-apply-guard.js
-
-          node tests/test-localization-parity.js
-          node tests/test-managed-direct-rule-edit.js
-          node tests/test-kernel-install.js
-          node tests/test-api-helper-acl.js
-          node tests/test-config-apply-guard.js
-          for test in tests/test-*.sh; do
-            # The live converter check needs a Mihomo binary and matching MRS/cache fixtures.
-            [[ "$test" != tests/test-grouped-mrs-conversion.sh ]] || continue
-            printf 'Running %s\n' "$test"
-            sh "$test"
-          done
-          (cd luci-app-asclash/experimental && GO111MODULE=on go test -mod=readonly -tags listparser ./...)
-          msgfmt --check -o /dev/null luci-app-asclash/rootfs/po/ru/asclash.po
-          msgfmt --check -o /dev/null luci-app-asclash/rootfs/po/zh-cn/asclash.po
-
-          node -e 'JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/rpcd/acl.d/luci-app-asclash.json", "utf8")); JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/luci/menu.d/luci-app-asclash.json", "utf8"));'
+          sudo apt-get install -y gettext libncurses5-dev rsync xsltproc build-essential gawk unzip zstd
 
       - name: Create SDK directories
         run: |

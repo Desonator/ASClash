@@ -45,11 +45,16 @@ for tool in uci fw4 mock-firewall ubus jsonfilter nft; do ln -s stub "$work/bin/
 run() { sh "$work/helper" "$@"; }
 wait_for() {
     for i in 1 2 3 4 5 6; do
-        if run status | grep -Fxq "trial|$1"; then return; fi
+        status_output=$(run status)
+        if printf '%s\n' "$status_output" | grep -Fxq "trial|$1"; then return; fi
         sleep 1
     done
     run status >&2
     return 1
+}
+assert_hardware_active() {
+    status_output=$(run status)
+    printf '%s\n' "$status_output" | grep -Fxq 'active|hardware'
 }
 run check hardware
 grep -Fq 'flags offload' "$work/probe"
@@ -58,16 +63,23 @@ run apply hardware
 wait_for ready
 run confirm
 wait_for applied
-run status | grep -Fxq 'active|hardware'
+assert_hardware_active
+# The worker has already written its result but still holds the trial directory.
+mkdir "$work/state/trial"
+status_output=$(run status)
+printf '%s\n' "$status_output" | grep -Fxq 'trial|checking'
+if printf '%s\n' "$status_output" | grep -Fxq 'trial|applied'; then exit 1; fi
+rmdir "$work/state/trial"
+wait_for applied
 run apply software
 wait_for ready
 wait_for reverted
-run status | grep -Fxq 'active|hardware'
+assert_hardware_active
 [ ! -e "$work/pending" ]
 touch "$work/fail-check"
 run apply off
 wait_for failed
-run status | grep -Fxq 'active|hardware'
+assert_hardware_active
 [ ! -e "$work/pending" ]
 printf 'unrelated=1\n' > "$work/pending"
 run apply software
