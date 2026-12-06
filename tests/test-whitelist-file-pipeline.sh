@@ -22,7 +22,7 @@ nft() {
     ' "$RULES_SCRIPT"
     printf '}\n'
 } > "$TEST_DIR/functions"
-for name in fakeip_whitelist_source_key stage_fakeip_whitelist_entries is_valid_ip is_valid_ipv4_cidr filter_auto_fakeip_entries; do
+for name in fakeip_whitelist_source_key stage_fakeip_whitelist_entries fakeip_whitelist_digest is_valid_ip is_valid_ipv4_cidr filter_auto_fakeip_entries; do
     awk -v name="$name" '
         $0 ~ ("^" name "\\(\\) \\{") { active=1 }
         active { print }
@@ -81,4 +81,13 @@ stage_fakeip_whitelist_entries
 rm -f "$FAKEIP_WHITELIST_FILE"
 stage_fakeip_whitelist_entries
 [ ! -s "$FAKEIP_WHITELIST_IPS_FILE" ]
+printf '%s\n' '198.51.100.0/24' '192.0.2.0/24' '198.51.100.0/24' > "$FAKEIP_WHITELIST_FILE"
+digest=$(LC_ALL=C sort -u "$FAKEIP_WHITELIST_FILE" | sha256sum)
+stage_fakeip_whitelist_entries
+printf '%s\n' '192.0.2.0/24' '198.51.100.0/24' | cmp - "$FAKEIP_WHITELIST_IPS_FILE"
+[ "$(fakeip_whitelist_digest)" = "${digest%% *}" ]
+printf '%s\n' '203.0.113.0/24' > "$FAKEIP_WHITELIST_FILE"
+sort() { return 1; }
+if stage_fakeip_whitelist_entries; then exit 1; fi
+[ "$(fakeip_whitelist_digest)" = "${digest%% *}" ]
 printf '%s\n' 'Whitelist file pipeline tests passed.'

@@ -3889,12 +3889,12 @@ EOF
 fakeip_whitelist_source_key() {
     local hash=sha256sum digest
     if [ ! -f "$FAKEIP_WHITELIST_FILE" ]; then
-        printf '%s\n' 'v1:missing'
+        printf '%s\n' 'v2:missing'
         return 0
     fi
     command -v "$hash" >/dev/null 2>&1 || hash=md5sum
     digest=$("$hash" < "$FAKEIP_WHITELIST_FILE") || return 1
-    printf 'v1:%s:%s\n' "$hash" "${digest%% *}"
+    printf 'v2:%s:%s\n' "$hash" "${digest%% *}"
 }
 
 stage_fakeip_whitelist_entries() {
@@ -3908,6 +3908,7 @@ stage_fakeip_whitelist_entries() {
     fi
     [ -z "${ASCLASH_PROFILE_FILE:-}" ] || printf 'cache|firewall_whitelist_stage|miss\n' >> "$ASCLASH_PROFILE_FILE"
     if ! read_fakeip_whitelist_entries > "$whitelist_tmp" ||
+       ! LC_ALL=C sort -u -o "$whitelist_tmp" "$whitelist_tmp" ||
        ! after=$(fakeip_whitelist_source_key) || [ "$after" != "$key" ] ||
        ! rm -f "$key_file" || ! mv -f "$whitelist_tmp" "$FAKEIP_WHITELIST_IPS_FILE"; then
         rm -f "$whitelist_tmp"
@@ -3922,13 +3923,15 @@ stage_fakeip_whitelist_entries() {
 }
 
 fakeip_whitelist_digest() {
+    # Staging publishes a sorted, deduplicated file.
+    local hash=sha256sum digest
     if [ ! -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
         printf 'empty\n'
-    elif command -v sha256sum >/dev/null 2>&1; then
-        LC_ALL=C sort -u "$FAKEIP_WHITELIST_IPS_FILE" | sha256sum | awk '{print $1}'
-    else
-        LC_ALL=C sort -u "$FAKEIP_WHITELIST_IPS_FILE" | md5sum | awk '{print $1}'
+        return 0
     fi
+    command -v "$hash" >/dev/null 2>&1 || hash=md5sum
+    digest=$("$hash" < "$FAKEIP_WHITELIST_IPS_FILE") || return 1
+    printf '%s\n' "${digest%% *}"
 }
 
 update_fakeip_whitelist_sets() {
@@ -4011,7 +4014,7 @@ update_fakeip_whitelist_sets() {
     # blacklist mode above and lost on reboot (full refresh — correct).
     mkdir -p /tmp/clash 2>/dev/null
     local current_digest prev_digest
-    current_digest=$(fakeip_whitelist_digest)
+    current_digest=$(fakeip_whitelist_digest) || return 1
     prev_digest=""
     [ -f "$FAKEIP_WHITELIST_DIGEST_FILE" ] && prev_digest=$(tr -d '\r\n' < "$FAKEIP_WHITELIST_DIGEST_FILE")
     if [ "${grouped_refresh_defer_whitelist:-false}" = true ] &&
