@@ -16,6 +16,7 @@ CONFIG_FILE="$work/config"
 firewall_config_snapshot="$work/snapshot"
 mkdir "$firewall_config_snapshot"
 printf '%s\n' static.example static.example > "$firewall_config_snapshot/proxy-servers"
+printf '%s\n' 'example|./example.yaml|0' > "$firewall_config_snapshot/subscription-providers"
 SUBSCRIPTION_CACHE_FILE="$work/subscription"
 PROXY_SERVERS_APPLIED_FILE="$work/applied"
 ASCLASH_UPDATE_DEFERRED=false
@@ -32,7 +33,7 @@ msg() { :; }
 warn() { :; }
 update_fakeip_whitelist_sets() { :; }
 cache_subscription_ips() { printf '%s\n' 192.0.2.11 > "$SUBSCRIPTION_CACHE_FILE"; }
-extract_proxy_providers() { printf '%s\n' example; }
+extract_proxy_providers() { printf '%s\n' 'unexpected provider parsing' >&2; exit 90; }
 is_valid_ip() { case "$1" in 192.0.2.*) return 0 ;; esac; return 1; }
 resolve_domain() {
     [ "$1" = static.example ] || return 1
@@ -83,5 +84,18 @@ nft list set inet clash proxy_servers | grep -q 192.0.2.20
 printf '%s\n' 192.0.2.11 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
 # An unchanged complete list must not submit another transaction.
 FAIL_COMMIT=true update_rules
+
+mv "$firewall_config_snapshot/subscription-providers" "$work/providers"
+ASCLASH_UPDATE_DEFERRED=false
+update_rules
+[ "$ASCLASH_UPDATE_DEFERRED" = true ]
+printf '%s\n' 192.0.2.11 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
+
+# A valid empty manifest must ignore the old subscription IP cache.
+: > "$firewall_config_snapshot/subscription-providers"
+ASCLASH_UPDATE_DEFERRED=false
+update_rules
+[ "$ASCLASH_UPDATE_DEFERRED" = false ]
+printf '%s\n' 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
 EOF
 printf '%s\n' 'Proxy server commit retry and incomplete static DNS checks passed.'

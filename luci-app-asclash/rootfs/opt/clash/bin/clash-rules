@@ -2332,9 +2332,16 @@ extract_server_ips() {
     fi
 
     # Check if proxy-providers exist before processing subscriptions
-    local providers_exist
-    providers_exist=$(extract_proxy_providers) || return 1
-    if [ -z "$providers_exist" ]; then
+    local providers_exist=false providers
+    if [ -n "${firewall_config_snapshot:-}" ]; then
+        providers="$firewall_config_snapshot/subscription-providers"
+        [ -f "$providers" ] && [ -r "$providers" ] || return 1
+        [ ! -s "$providers" ] || providers_exist=true
+    else
+        providers=$(extract_proxy_providers) || return 1
+        [ -z "$providers" ] || providers_exist=true
+    fi
+    if [ "$providers_exist" = false ]; then
         msg "No proxy-providers configured, using only config servers"
         subscription_servers=""
     else
