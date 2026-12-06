@@ -1212,7 +1212,8 @@ firewall_provider_content_rows() {
     local base="$1" rows="$2" scope="${3:-}" strict="${4:-false}" hashes
     if ! hashes=$(grouped_provider_hashes "$base" "$rows" "$scope" "$strict"); then
         [ "$strict" = false ] || return 1
-        hashes=""
+        # Keep digests for files that md5sum read before or after the error.
+        # The caller handles missing digests and rechecks sources before apply.
     fi
     if [ "$strict" = false ]; then
         attach_grouped_provider_hashes "$base" "$rows" "$hashes"

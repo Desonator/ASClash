@@ -40,4 +40,19 @@ check "$w/first file" 'first|ipcidr|file|./first file'
 grep -Fxq "|domain|domain|file|$w/domain" "$w/hashed"
 grep -Fxq '|undefined' "$w/hashed"
 [ "$(firewall_provider_content_rows "$w" "$rows" plain true)" = "$baseline" ]
+
+# One unreadable source must not discard the rest of the batch.
+partial_rows=$(printf '%s\n' 'first|ipcidr|file|./first file' "other|ipcidr|file|$w/other" 'missing|ipcidr|file|missing')
+md5sum() {
+    if [ "$#" -gt 1 ]; then
+        command md5sum "$1" "$3"
+        return 1
+    fi
+    command md5sum "$@"
+}
+firewall_provider_content_rows "$w" "$partial_rows" > "$w/hashed"
+check "$w/first file" 'first|ipcidr|file|./first file'
+check "$w/missing" 'missing|ipcidr|file|missing'
+grep -Fxq "|other|ipcidr|file|$w/other" "$w/hashed"
+if firewall_provider_content_rows "$w" "$partial_rows" '' true >/dev/null; then exit 1; fi
 echo 'Grouped batch hash mapping and file rechecks passed.'
