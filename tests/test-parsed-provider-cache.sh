@@ -15,14 +15,19 @@ extract_function() {
     done
 } | sed -e 's@/tmp/clash@'"$TEST_DIR"'/runtime@g' \
     -e 's@/opt/clash/lst/mrs_cache@'"$TEST_DIR"'/persistent@g' \
-    -e "s@/opt/clash/lib/grouped-go@$TEST_DIR@g" \
-    -e 's@/opt/clash/bin/clash@'"$TEST_DIR"'/converter@g' > "$TEST_DIR/functions"
-"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/experimental/cidr-prepare.go"
+    -e "s@/opt/clash/lib/grouped-go@$TEST_DIR@g" > "$TEST_DIR/functions"
+"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect.real" "$SCRIPT_DIR/../luci-app-asclash/experimental/cidr-prepare.go"
 . "$TEST_DIR/functions"
 ASCLASH_PROFILE_FILE=""
 mkdir -p "$TEST_DIR/a" "$TEST_DIR/b" "$TEST_DIR/runtime"
-cat > "$TEST_DIR/converter" <<'EOF'
+# Stub native MRS decoding so failures and source replacement are deterministic.
+# All text extraction still runs through the real Go helper.
+cat > "$TEST_DIR/cidr-intersect" <<'EOF'
 #!/bin/sh
+case "${1:-}:${2:-}:${3:-}" in
+    parse-list:mrs:ipcidr) ;;
+    *) exec "$TEST_DIR/cidr-intersect.real" "$@" ;;
+esac
 echo call >> "$TEST_DIR/calls"
 case "$(cat "$4")" in
     fail) echo partial > "$5"; exit 2 ;;
@@ -31,11 +36,11 @@ case "$(cat "$4")" in
     *) cat "$4" > "$5" ;;
 esac
 EOF
-chmod +x "$TEST_DIR/converter"
+chmod +x "$TEST_DIR/cidr-intersect"
 ASCLASH_OPERATION_LOCK_HELD=true
-printf '%s\n' '- IP-CIDR,10.0.0.0/24' > "$TEST_DIR/a/same.mrs"
-printf '%s\n' '- IP-CIDR,20.0.0.0/24' > "$TEST_DIR/b/same.mrs"
-parse() { extract_ipv4_cidr_from_rule_provider_file "$1" "${2:-classical}"; }
+printf '%s\n' '10.0.0.0/24' > "$TEST_DIR/a/same.mrs"
+printf '%s\n' '20.0.0.0/24' > "$TEST_DIR/b/same.mrs"
+parse() { extract_ipv4_cidr_from_rule_provider_file "$1" "${2:-ipcidr}"; }
 [ "$(parse "$TEST_DIR/a/same.mrs")" = 10.0.0.0/24 ]
 [ "$(parse "$TEST_DIR/b/same.mrs")" = 20.0.0.0/24 ]
 [ "$(parse "$TEST_DIR/a/same.mrs")" = 10.0.0.0/24 ]
@@ -52,7 +57,7 @@ cmp "$TEST_DIR/expected" "$TEST_DIR/result"
 printf '%s\n' 'payload:' ' - ip-cidr,192.0.2.1/32,No-Resolve' \
     ' - IP-CIDR,192.0.2.2/32,src' ' - IP-CIDR,192.0.2.1/32' ' - IP-CIDR,invalid' > "$TEST_DIR/classical.yaml"
 printf '%s\n' '192.0.2.1/32' '192.0.2.1/32' invalid > "$TEST_DIR/expected"
-parse "$TEST_DIR/classical.yaml" > "$TEST_DIR/result"
+parse "$TEST_DIR/classical.yaml" classical > "$TEST_DIR/result"
 cmp "$TEST_DIR/expected" "$TEST_DIR/result"
 
 mv "$TEST_DIR/cidr-intersect" "$TEST_DIR/cidr-intersect.saved"
@@ -63,25 +68,26 @@ if parse "$TEST_DIR/parse-failure.txt" ipcidr > "$TEST_DIR/result"; then exit 1;
 [ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$before" ]
 mv "$TEST_DIR/cidr-intersect.saved" "$TEST_DIR/cidr-intersect"
 # Behavior and content both invalidate, including same-length replacements.
-parse "$TEST_DIR/a/same.mrs" ipcidr > /dev/null
-printf '%s\n' '- IP-CIDR,30.0.0.0/24' > "$TEST_DIR/a/same.mrs"
+if parse "$TEST_DIR/a/same.mrs" classical > "$TEST_DIR/result"; then exit 1; fi
+[ ! -s "$TEST_DIR/result" ]
+printf '%s\n' '30.0.0.0/24' > "$TEST_DIR/a/same.mrs"
 [ "$(parse "$TEST_DIR/a/same.mrs")" = 30.0.0.0/24 ]
-[ "$(wc -l < "$TEST_DIR/calls")" -eq 4 ]
+[ "$(wc -l < "$TEST_DIR/calls")" -eq 3 ]
 printf '%s\n' empty > "$TEST_DIR/empty.mrs"
 [ -z "$(parse "$TEST_DIR/empty.mrs")" ]
 [ -z "$(parse "$TEST_DIR/empty.mrs")" ]
-[ "$(wc -l < "$TEST_DIR/calls")" -eq 5 ]
+[ "$(wc -l < "$TEST_DIR/calls")" -eq 4 ]
 printf '%s\n' fail > "$TEST_DIR/fail.mrs"
 before=$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)
 if parse "$TEST_DIR/fail.mrs" > "$TEST_DIR/result"; then exit 1; fi
 if parse "$TEST_DIR/fail.mrs" > "$TEST_DIR/result"; then exit 1; fi
 [ ! -s "$TEST_DIR/result" ]
 [ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$before" ]
-[ "$(wc -l < "$TEST_DIR/calls")" -eq 7 ]
+[ "$(wc -l < "$TEST_DIR/calls")" -eq 6 ]
 # Unlocked calls do not write or prune shared cache state.
 ASCLASH_OPERATION_LOCK_HELD=false
 parse "$TEST_DIR/a/same.mrs" > /dev/null
-[ "$(wc -l < "$TEST_DIR/calls")" -eq 7 ]
+[ "$(wc -l < "$TEST_DIR/calls")" -eq 6 ]
 [ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$before" ]
 ASCLASH_OPERATION_LOCK_HELD=true
 # Nested parses preserve the existing intersection semantics.
