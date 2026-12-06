@@ -77,46 +77,11 @@ refresh_wan_dns
 # Configuration — read from clash config file, no hardcoded values
 # ---------------------------------------------------------------------------
 
-CLASH_CONFIG="/opt/clash/config.yaml"
-
-yaml_scalar() {
-    awk -v wanted="$1" '
-    function trim(s) {
-        sub(/^[ \t]+/, "", s)
-        sub(/[ \t\r]+$/, "", s)
-        return s
-    }
-    function unquote(value, quote, result, i, ch, escaped_char) {
-        result = ""
-        for (i = 2; i <= length(value); i++) {
-            ch = substr(value, i, 1)
-            if (quote == "\047" && ch == "\047" && substr(value, i + 1, 1) == "\047") {
-                result = result "\047"; i++; continue
-            }
-            if (ch == quote) break
-            if (quote == "\042" && ch == "\\") {
-                escaped_char = substr(value, ++i, 1)
-                if (escaped_char == "n") result = result "\n"
-                else if (escaped_char == "r") result = result "\r"
-                else if (escaped_char == "t") result = result "\t"
-                else result = result escaped_char
-            } else result = result ch
-        }
-        return result
-    }
-    /^[^ \t#][^:]*:/ {
-        key = $0; sub(/:.*/, "", key)
-        if (key != wanted) next
-        value = trim(substr($0, index($0, ":") + 1))
-        quote = substr(value, 1, 1)
-        if (quote == "\042" || quote == "\047") print unquote(value, quote)
-        else { sub(/[ \t]+#.*/, "", value); print trim(value) }
-        exit
-    }
-    ' "$CLASH_CONFIG" 2>/dev/null
-}
+CONFIG_FILE="/opt/clash/config.yaml"
 
 prepare_provider_api() {
+    [ -r /opt/clash/lib/yaml-scalar.sh ] || return 1
+    . /opt/clash/lib/yaml-scalar.sh || return 1
     api_controller=$(yaml_scalar external-controller)
     tls_controller=$(yaml_scalar external-controller-tls)
     API_PROTOCOL="http"

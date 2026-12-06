@@ -11,9 +11,11 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/opt/clash/settings@$work/settings@g" \
     -e "s@/opt/clash/bin/clash-rules@$work/bin/clash-rules@g" \
     -e "s@/opt/clash/bin/asclash-bypass-dns@$work/bin/bypass-dns@g" \
+    -e "s@/opt/clash/lib/yaml-scalar.sh@$work/yaml-scalar.sh@g" \
     -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/bin/provider-helper@g" \
     -e "s@/tmp/asclash-wan-provider-update.lock@$work/lock@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
+cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scalar.sh"
 "${GO_BIN:-go}" build -o "$work/bin/provider-helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
 
 cat > "$work/bin/clash-rules" <<'EOF'

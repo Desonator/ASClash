@@ -47,6 +47,7 @@ jobs:
             luci-app-asclash/rootfs/opt/clash/bin/clash-rules \
             luci-app-asclash/rootfs/opt/clash/bin/asclash-api \
             luci-app-asclash/rootfs/opt/clash/bin/asclash-reload \
+            luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh \
             luci-app-asclash/rootfs/opt/clash/bin/asclash-offload \
             luci-app-asclash/rootfs/www/cgi-bin/asclash-direct-export \
             tests/*.sh; do

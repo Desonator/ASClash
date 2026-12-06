@@ -8,8 +8,8 @@ trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
 awk '
   /^validate_encoded_segment\(\) \{/ { active=1 }
-  active && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ /^validate_encoded_segment\(\) \{/ { exit }
   active { print }
+  active && /^}/ { exit }
 ' "$API_HELPER" > "$TEST_DIR/validate.sh"
 
 cat > "$TEST_DIR/test.sh" <<'EOF'

@@ -25,49 +25,10 @@ validate_encoded_segment() {
 	'
 }
 
-yaml_scalar() {
-	scalar=$(awk -v wanted="$1" '
-	function trim(value) {
-		sub(/^[ \t]+/, "", value)
-		sub(/[ \t\r]+$/, "", value)
-		return value
-	}
-	function decode_quoted(value, quote, result, i, ch, escaped_char) {
-		result = ""
-		for (i = 2; i <= length(value); i++) {
-			ch = substr(value, i, 1)
-			if (quote == "\047" && ch == "\047" && substr(value, i + 1, 1) == "\047") {
-				result = result "\047"
-				i++
-				continue
-			}
-			if (ch == quote) break
-			if (quote == "\"" && ch == "\\") {
-				escaped_char = substr(value, ++i, 1)
-				if (escaped_char == "n") result = result "\n"
-				else if (escaped_char == "r") result = result "\r"
-				else if (escaped_char == "t") result = result "\t"
-				else result = result escaped_char
-			} else result = result ch
-		}
-		return result
-	}
-	/^[^ \t#][^:]*:/ {
-		name = $0
-		sub(/:.*/, "", name)
-		if (name != wanted) next
-		value = substr($0, index($0, ":") + 1)
-		value = trim(value)
-		first = substr(value, 1, 1)
-		if (first == "\"" || first == "\047") {
-			print decode_quoted(value, first)
-			exit
-		}
-		sub(/[ \t]+#.*/, "", value)
-		print trim(value)
-		exit
-	}
-	' "$CONFIG_FILE" 2>/dev/null)
+. /opt/clash/lib/yaml-scalar.sh || exit 1
+
+read_api_scalar() {
+	scalar=$(yaml_scalar "$1")
 	if [ -n "$scalar" ]; then
 		printf '%s\n' "$scalar"
 		return 0
@@ -97,9 +58,9 @@ esac
 
 [ -r "$CONFIG_FILE" ] || exit 1
 
-controller=$(yaml_scalar external-controller)
-tls_controller=$(yaml_scalar external-controller-tls)
-secret=$(yaml_scalar secret)
+controller=$(read_api_scalar external-controller)
+tls_controller=$(read_api_scalar external-controller-tls)
+secret=$(read_api_scalar secret)
 
 if [ -n "$tls_controller" ]; then
 	protocol="https"
