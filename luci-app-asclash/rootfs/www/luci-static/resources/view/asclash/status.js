@@ -246,7 +246,7 @@ function compareASClashVersions(left, right) {
 function createASClashUpdateSection(runtimeBadges) {
     const currentVersion = view_asclash_utils.ASCLASH_VERSION;
     const statusFile = '/tmp/asclash-update.status';
-    const section = E('div', { 'class': 'cbi-section', 'style': 'margin:8px 0;padding:0;' });
+    const section = E('div', { 'class': 'cbi-section', 'style': 'margin:8px 0 4px;padding:0;' });
     const status = E('span', {
         'role': 'img', 'aria-live': 'polite', 'style': 'display:inline-block;font-size:16px;line-height:1;'
     });

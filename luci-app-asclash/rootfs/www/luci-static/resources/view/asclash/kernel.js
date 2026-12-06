@@ -217,7 +217,7 @@ function createKernelManagementSection(runtimeBadges) {
 	const border = light ? '#ddd' : '#444';
 	const container = E('section', {
 		'class': 'cbi-section',
-		style: `margin:0 0 12px;padding:12px;border:1px solid ${border};border-radius:6px;background:${card};`
+		style: `margin:0 0 12px;padding:6px 12px 12px;border:1px solid ${border};border-radius:6px;background:${card};`
 	});
 	const serviceBadge = E('span', { 'aria-live': 'polite' }, localized('Checking...', 'Проверка...'));
 	const kernelBadge = E('span', { 'aria-live': 'polite' }, localized('Checking...', 'Проверка...'));
