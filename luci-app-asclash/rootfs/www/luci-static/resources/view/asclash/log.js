@@ -148,6 +148,7 @@ return view.extend({
             ])
         );
 
+        view.appendChild(view_asclash_utils.createVersionFooter());
         initializeAceEditor();
 
         return view;

@@ -195,6 +195,32 @@ func TestFinalizeGroupedWithAutoExclusion(t *testing.T) {
 	}
 }
 
+func TestDirectSubnetRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings")
+	if rows, err := directSubnetRows(path, "198.18.0.0/15"); err != nil || len(rows) != 5 {
+		t.Fatalf("defaults: %v, %v", rows, err)
+	}
+	for _, test := range []struct {
+		value, want string
+		invalid     bool
+	}{
+		{"", "", false},
+		{"192.168.1.10/24,192.168.1.0/24", "192.168.1.0/24", false},
+		{"198.18.0.0/16", "", true},
+		{"198.0.0.0/7", "", true},
+		{"0.0.0.0/0", "", true},
+		{"2001:db8::/32", "", true},
+	} {
+		if err := os.WriteFile(path, []byte("DIRECT_SUBNETS="+test.value+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := directSubnetRows(path, "198.18.0.0/15")
+		if (err != nil) != test.invalid || strings.Join(rows, ",") != test.want {
+			t.Errorf("%q: rows %v, error %v", test.value, rows, err)
+		}
+	}
+}
+
 func TestSubscriptionServers(t *testing.T) {
 	urls := strings.Repeat("vless://example@example.test:443#fixture\n", 4)
 	for _, fixture := range []struct{ input, want string }{

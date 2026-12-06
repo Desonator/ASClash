@@ -243,31 +243,25 @@ function compareASClashVersions(left, right) {
     return 0;
 }
 
-function createASClashUpdateSection() {
+function createASClashUpdateSection(runtimeBadges) {
     const currentVersion = view_asclash_utils.ASCLASH_VERSION;
     const statusFile = '/tmp/asclash-update.status';
     const section = E('div', { 'class': 'cbi-section', 'style': 'margin: 15px 0;' });
     const status = E('span', {
-        'style': 'display:inline-block;padding:4px 9px;border:1px solid #6c757d;border-radius:4px;color:#adb5bd;white-space:nowrap;'
-    }, _('Checking for ASClash updates…'));
+        'role': 'img', 'aria-live': 'polite', 'style': 'display:inline-block;font-size:16px;line-height:1;'
+    });
     const checkButton = E('button', { 'class': 'btn', 'style': 'margin:0;display:none;' }, _('Check for updates'));
     const updateButton = E('button', { 'class': 'btn cbi-button-action', 'style': 'margin:0;display:none;' }, _('Update ASClash'));
     let updateAvailable = false;
     let pollTimer = null;
     let reloadScheduled = false;
 
-    const setStatus = (message, state = 'neutral') => {
-        const colors = {
-            success: ['#198754', '#198754', '#fff'],
-            warning: ['#ffc107', '#ffc107', '#212529'],
-            error: ['#dc3545', '#dc3545', '#fff'],
-            neutral: ['#6c757d', '#6c757d', '#fff']
-        }[state];
-        status.textContent = message;
-        status.style.borderColor = colors[0];
-        status.style.backgroundColor = colors[1];
-        status.style.color = colors[2];
+    const setStatus = (icon, message) => {
+        status.textContent = icon;
+        status.title = message;
+        status.setAttribute('aria-label', message);
     };
+    setStatus('🔎', _('Checking for ASClash updates…'));
 
     const showAction = (button, visible) => { button.style.display = visible ? '' : 'none'; };
 
@@ -276,26 +270,26 @@ function createASClashUpdateSection() {
         updateButton.disabled = true;
         showAction(checkButton, false);
         showAction(updateButton, false);
-        setStatus(_('Checking for ASClash updates…'));
+        setStatus('🔎', _('Checking for ASClash updates…'));
         try {
             const latest = await view_asclash_utils.checkASClashPackageUpdate();
             if (!latest) {
                 updateAvailable = false;
-                setStatus(_('No compatible ASClash package in the latest release.'), 'warning');
+                setStatus('🚫', _('No compatible ASClash package in the latest release.'));
                 showAction(checkButton, true);
                 return;
             }
             updateAvailable = compareASClashVersions(latest, currentVersion) > 0;
             if (updateAvailable) {
-                setStatus(_('ASClash update available: v%s').format(latest), 'warning');
+                setStatus('⬆️', _('ASClash update available: v%s').format(latest));
                 showAction(updateButton, true);
                 updateButton.disabled = false;
             } else {
-                setStatus(_('ASClash is up to date.'), 'success');
+                setStatus('✅', _('ASClash is up to date.'));
             }
         } catch (_error) {
             updateAvailable = false;
-            setStatus(_('Could not check for ASClash updates.'), 'error');
+            setStatus('⚠️', _('Could not check for ASClash updates.'));
             showAction(checkButton, true);
         } finally {
             checkButton.disabled = false;
@@ -313,19 +307,19 @@ function createASClashUpdateSection() {
             const phase = state[0] || 'idle';
             const version = state[1] || '';
             if (phase === 'queued' || phase === 'downloading') {
-                setStatus(_('Downloading ASClash package…'), 'warning');
+                setStatus('📥', _('Downloading ASClash package…'));
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
                 updateButton.disabled = true;
             } else if (phase === 'installing') {
-                setStatus(_('Installing ASClash update…'), 'warning');
+                setStatus('🛠️', _('Installing ASClash update…'));
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
                 updateButton.disabled = true;
             } else if (phase === 'done') {
-                setStatus(_('ASClash updated to v%s. Reloading page…').format(version), 'success');
+                setStatus('🎉', _('ASClash updated to v%s. Reloading page…').format(version));
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
@@ -336,13 +330,13 @@ function createASClashUpdateSection() {
                 }
                 if (pollTimer) clearInterval(pollTimer);
             } else if (phase === 'failed') {
-                setStatus(_('ASClash update failed. Check the system log.'), 'error');
+                setStatus('❌', _('ASClash update failed. Check the system log.'));
                 showAction(checkButton, true);
                 showAction(updateButton, false);
                 checkButton.disabled = false;
                 if (pollTimer) clearInterval(pollTimer);
             } else if (phase !== 'idle' && phase !== '') {
-                setStatus(_('Another ASClash update is already in progress.'));
+                setStatus('⏳', _('Another ASClash update is already in progress.'));
                 showAction(checkButton, false);
                 showAction(updateButton, false);
             }
@@ -355,7 +349,7 @@ function createASClashUpdateSection() {
         if (!updateAvailable) return;
         checkButton.disabled = true;
         updateButton.disabled = true;
-        setStatus(_('Starting ASClash update…'), 'warning');
+        setStatus('⏳', _('Starting ASClash update…'));
         showAction(checkButton, false);
         showAction(updateButton, false);
         try {
@@ -364,7 +358,7 @@ function createASClashUpdateSection() {
             if (!pollTimer) pollTimer = setInterval(pollUpdateStatus, 1500);
             await pollUpdateStatus();
         } catch (_error) {
-            setStatus(_('ASClash update failed. Check the system log.'), 'error');
+            setStatus('❌', _('ASClash update failed. Check the system log.'));
             checkButton.disabled = false;
             showAction(checkButton, true);
             showAction(updateButton, false);
@@ -374,8 +368,9 @@ function createASClashUpdateSection() {
     checkButton.addEventListener('click', checkForUpdate);
     updateButton.addEventListener('click', startUpdate);
     section.appendChild(E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
-        E('h3', { 'style': 'margin:0;' }, 'ASClash v' + currentVersion),
+        E('h2', { 'style': 'margin:0;' }, 'ASClash v' + currentVersion),
         status,
+        runtimeBadges,
         checkButton,
         updateButton
     ]));
@@ -798,12 +793,14 @@ return view.extend({
         }
 
         const firewallContainer = E('div', {}, buildFirewallSections());
+        const runtimeBadges = E('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' });
         const root = E('div', {}, [
             style,
-            createASClashUpdateSection(),
+            createASClashUpdateSection(runtimeBadges),
             createSmartWeightsSection(smartGroupNames, configContent, isRussian, showSmartWeights),
-            view_asclash_kernel.createKernelManagementSection(),
-            firewallContainer
+            view_asclash_kernel.createKernelManagementSection(runtimeBadges),
+            firewallContainer,
+            view_asclash_utils.createVersionFooter()
         ]);
 
         // Provider-derived summaries can be regenerated shortly after Mihomo

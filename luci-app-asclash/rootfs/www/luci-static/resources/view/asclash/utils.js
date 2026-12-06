@@ -443,7 +443,22 @@ async function checkASClashPackageUpdate() {
     return version;
 }
 
+function createVersionFooter() {
+    const separator = () => E('span', { 'aria-hidden': 'true' }, '·');
+    const author = (url, label) => E('a', { href: url, target: '_blank', rel: 'noopener' }, label);
+    return E('footer', {
+        style: 'margin-top:20px;padding:10px 0;border-top:1px solid rgba(127,127,127,.22);font-size:12px;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px;'
+    }, [
+        E('span', {}, 'ASClash v' + ASCLASH_VERSION),
+        separator(),
+        E('span', {}, ['Modified by ', author('https://github.com/Desonator/ASClash', 'Desonator')]),
+        separator(),
+        E('span', {}, ['by ', author('https://zerolab.net/', 'ZeroChaos')])
+    ]);
+}
+
 return L.Class.extend({
+    createVersionFooter: createVersionFooter,
     detectMihomoArchitecture,
     findMihomoReleaseAsset,
     checkASClashPackageUpdate,

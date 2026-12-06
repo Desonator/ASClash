@@ -1,0 +1,109 @@
+#!/bin/sh
+set -u
+umask 077
+state=/var/run/asclash-offload
+trial="$state/trial"
+defaults='firewall.@defaults[0]'
+rules=/opt/clash/bin/clash-rules
+
+active_mode() {
+    nft list table inet fw4 >/dev/null 2>&1 || { echo unknown; return; }
+    flow=$(nft list flowtable inet fw4 ft 2>/dev/null) || { echo off; return; }
+    if printf '%s\n' "$flow" | grep -q 'flags offload'; then echo hardware; else echo software; fi
+}
+
+status() {
+    configured=off
+    if [ "$(uci -q get "$defaults.flow_offloading")" = 1 ]; then
+        configured=software
+        [ "$(uci -q get "$defaults.flow_offloading_hw")" != 1 ] || configured=hardware
+    fi
+    printf 'configured|%s\nactive|%s\n' "$configured" "$(active_mode)"
+    if [ -f "$trial/phase" ]; then
+        cat "$trial/phase"
+    elif [ -f "$state/result" ]; then
+        cat "$state/result"
+    fi
+}
+
+check_mode() {
+    fw4 check >/dev/null 2>&1 || return 1
+    case "$1" in keep|off) return 0 ;; esac
+    device=$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.l3_device')
+    case "$device" in ''|*[!a-zA-Z0-9_.:-]*) return 1 ;; esac
+    flags=
+    [ "$1" != hardware ] || flags='flags offload;'
+    printf 'add table inet asclash_flow_probe_%s\nadd flowtable inet asclash_flow_probe_%s probe { hook ingress priority 0; devices = { "%s" }; %s }\n' \
+        "$$" "$$" "$device" "$flags" | nft -c -f - >/dev/null 2>&1
+}
+
+write_state() {
+    printf 'trial|%s\n' "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"
+}
+
+run_trial() {
+    trap '' HUP
+    mode="$1" sw=1 hw=0 staged=0 result=failed expected='' running=0
+    [ "$mode" != off ] || sw=0
+    [ "$mode" != hardware ] || hw=1
+    [ "$(ubus call service list '{"name":"clash"}' | jsonfilter -e '@.clash.instances.*.running')" != true ] || running=1
+    finish() {
+        trap - EXIT
+        if [ "$staged" = 1 ]; then
+            uci -q revert "$defaults.flow_offloading" || :
+            uci -q revert "$defaults.flow_offloading_hw" || :
+            /etc/init.d/firewall reload || result=restore_failed
+        fi
+        write_state "$state/result" "$result"
+        rm -f "$trial/phase" "$trial/phase.tmp" "$trial/confirm"
+        rmdir "$trial"
+    }
+    trap finish EXIT
+    trap 'exit 1' INT TERM
+    [ -z "$(uci changes firewall)" ] || { result=busy; return 1; }
+    staged=1
+    uci set "$defaults.flow_offloading=$sw" &&
+        uci set "$defaults.flow_offloading_hw=$hw" || return 1
+    expected=$(uci changes firewall) || return 1
+    fw4 check && /etc/init.d/firewall reload || return 1
+    [ "$(active_mode)" = "$mode" ] || return 1
+    if [ "$mode" != off ]; then
+        nft -t list chain inet fw4 forward | grep -Eq 'flow (add|offload) @ft' || return 1
+    fi
+    if [ "$running" = 1 ]; then
+        [ "$(ubus call service list '{"name":"clash"}' | jsonfilter -e '@.clash.instances.*.running')" = true ] &&
+            nft -t list chain inet clash mangle &&
+            "$rules" validate_policy && "$rules" validate_forward || return 1
+    fi
+    write_state "$trial/phase" ready || return 1
+    remaining=45
+    while [ "$remaining" -gt 0 ] && [ ! -f "$trial/confirm" ]; do
+        sleep 1
+        remaining=$((remaining - 1))
+    done
+    if [ ! -f "$trial/confirm" ]; then
+        result=reverted
+        return
+    fi
+    [ "$(uci changes firewall)" = "$expected" ] && uci commit firewall || return 1
+    staged=0
+    result=applied
+}
+
+case "${1:-}" in
+    status) [ "$#" = 1 ] || exit 2; status ;;
+    check|apply)
+        [ "$#" = 2 ] || exit 2
+        case "$2" in keep|off|software|hardware) ;; *) exit 2 ;; esac
+        if [ "$1" = check ]; then check_mode "$2"; exit $?; fi
+        [ "$2" != keep ] || exit 0
+        mkdir -p "$state" && mkdir "$trial" || exit 1
+        write_state "$trial/phase" checking || { rmdir "$trial"; exit 1; }
+        (run_trial "$2") </dev/null >/dev/null 2>&1 &
+        ;;
+    confirm)
+        [ "$#" = 1 ] && [ "$(cat "$trial/phase" 2>/dev/null)" = 'trial|ready' ] || exit 1
+        : > "$trial/confirm"
+        ;;
+    *) exit 2 ;;
+esac

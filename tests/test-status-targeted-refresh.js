@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const kernel = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/kernel.js'), 'utf8');
 const status = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/status.js'), 'utf8');
 
-const kernelSection = kernel.slice(kernel.indexOf('function createKernelManagementSection()'));
+const kernelSection = kernel.slice(kernel.indexOf('function createKernelManagementSection(runtimeBadges)'));
 assert(!kernelSection.includes('window.location.reload()'), 'Kernel runtime badge polling must not reload the page');
 assert(kernelSection.includes('await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation)'), 'Kernel runtime badges must refresh independently');
 

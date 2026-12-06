@@ -1389,7 +1389,7 @@ msgstr "Этот блок автоматически формируется из
 msgid "Force client DNS through the router (TCP/UDP 53)"
 msgstr "Принудительно направлять DNS клиентов через роутер (TCP/UDP порт 53)"
 
-msgid "Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. In Explicit mode with Fake-IP whitelist/rule, SRC-IP-CIDR DIRECT sources are exempt from this redirect. Devices already using router DNS via DHCP still use dnsmasq shared upstream; per-client DNS upstreams are not configured. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked."
+msgid "Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. In Explicit mode with Fake-IP whitelist/rule, SRC-IP-CIDR DIRECT sources are exempt from this redirect. Devices already using router DNS via DHCP still use dnsmasq shared upstream; per-client DNS upstreams are not configured. New port-53 flows take precedence over later firewall redirects. This redirect applies only to port 53."
 msgstr "Перенаправляет DNS-запросы клиентов с обрабатываемых ASClash интерфейсов на DNS-резолвер роутера (dnsmasq должен слушать порт 53). Запросы самого роутера, входящий трафик с WAN и исключённые интерфейсы не перехватываются. В Explicit с Fake-IP whitelist/rule источники SRC-IP-CIDR DIRECT исключаются из этого перенаправления. Устройства, уже использующие DNS роутера по DHCP, продолжают обращаться к общему upstream dnsmasq; отдельные DNS-upstream для каждого клиента не настраиваются. Новые потоки на порту 53 имеют приоритет над последующими правилами firewall. DoT/DoH не блокируются."
 
 msgid "Forced DNS"
@@ -1729,8 +1729,8 @@ msgstr "Приостановлено: отдельный DNS недоступе�
 msgid "Selected devices on the detected LAN bypass Mihomo and use a separate DNS listener. If the listener is unavailable, the regular network policy applies."
 msgstr "Выбранные устройства в обнаруженной локальной сети обходят Mihomo и используют отдельный DNS-слушатель. Если он недоступен, применяется обычная сетевая политика."
 
-msgid "Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked."
-msgstr "Перенаправляет DNS-запросы клиентов с интерфейсов, обрабатываемых ASClash, на резолвер роутера (dnsmasq должен слушать порт 53). Запросы самого роутера, входящий трафик WAN и исключённые интерфейсы не перехватываются. Выбранные устройства с DHCP-арендой в режиме обхода используют отдельный DNS-слушатель. Новые соединения на порт 53 обрабатываются раньше последующих правил перенаправления firewall. DoT и DoH не блокируются."
+msgid "Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. This redirect applies only to port 53."
+msgstr "Перенаправляет DNS-запросы клиентов с интерфейсов, обрабатываемых ASClash, на резолвер роутера (dnsmasq должен слушать порт 53). Запросы самого роутера, входящий трафик WAN и исключённые интерфейсы не перехватываются. Выбранные устройства с DHCP-арендой в режиме обхода используют отдельный DNS-слушатель. Новые соединения на порт 53 обрабатываются раньше последующих правил перенаправления firewall. Перенаправление действует только для порта 53."
 
 msgid "DNS and device bypass"
 msgstr "DNS и обход для устройств"
@@ -1783,20 +1783,20 @@ msgstr "Повреждены маркеры слушателя ASClash REDIRECT.
 msgid "Choose how TCP and UDP are sent to Mihomo. The selected mode applies to traffic that matches the ASClash interception rules."
 msgstr "Выберите, как передавать TCP и UDP в Mihomo. Режим действует для трафика, который совпал с правилами перехвата ASClash."
 
-msgid "TCP and UDP use TPROXY. Choose this to intercept both protocols without a virtual interface."
-msgstr "TCP и UDP используют TPROXY. Подходит для перехвата обоих протоколов без виртуального интерфейса."
+msgid "Use Tproxy for both protocols when you want transparent interception without a virtual interface."
+msgstr "Tproxy для обоих протоколов. Подходит, когда нужен прозрачный перехват без виртуального интерфейса."
 
-msgid "TCP uses TPROXY and UDP uses clash-tun. Choose this to keep TPROXY for TCP while routing UDP through the TUN stack."
-msgstr "TCP использует TPROXY, UDP — clash-tun. Подходит, если для TCP нужен TPROXY, а UDP должен проходить через стек TUN."
+msgid "Keep TCP on Tproxy and use the selected Tun stack for UDP. Useful when UDP works better through Tun on your setup."
+msgstr "TCP остаётся на Tproxy, UDP идёт через выбранный стек Tun. Подходит, если UDP на вашей системе стабильнее через Tun."
 
-msgid "The REDIR listener runs on the router and receives TCP redirected by ASClash from LAN devices and the router itself. UDP uses TPROXY."
-msgstr "Слушатель REDIR работает на роутере и принимает TCP-трафик, который ASClash перенаправляет от устройств LAN и самого роутера. UDP проходит через TPROXY."
+msgid "Redirect TCP to the router listener and use Tproxy for UDP. Useful when you prefer Redir for TCP and want to avoid a virtual interface."
+msgstr "TCP перенаправляется на слушатель роутера, UDP идёт через Tproxy. Подходит, если для TCP нужен Redir и можно обойтись без виртуального интерфейса."
 
-msgid "The REDIR listener runs on the router and receives TCP redirected by ASClash from LAN devices and the router itself. UDP uses clash-tun."
-msgstr "Слушатель REDIR работает на роутере и принимает TCP-трафик, который ASClash перенаправляет от устройств LAN и самого роутера. UDP проходит через clash-tun."
+msgid "Redirect TCP to the router listener and use the selected Tun stack for UDP. Useful when Redir suits TCP and UDP works better through Tun."
+msgstr "TCP перенаправляется на слушатель роутера, UDP идёт через выбранный стек Tun. Подходит, если для TCP нужен Redir, а UDP стабильнее через Tun."
 
-msgid "TCP and UDP use clash-tun. Choose this to route both protocols through the TUN stack without TPROXY."
-msgstr "TCP и UDP проходят через clash-tun. Подходит для обработки обоих протоколов стеком TUN без TPROXY."
+msgid "Use the same Tun interface and stack for both protocols when you want to handle TCP and UDP without Tproxy."
+msgstr "Оба протокола идут через один интерфейс и стек Tun. Подходит, когда TCP и UDP нужно обрабатывать через Tun без Tproxy."
 msgid "dnsmasq has another global DNS server. Some queries may bypass the core DNS and its Fake-IP policy."
 msgstr "В dnsmasq настроен ещё один глобальный DNS-сервер. Часть запросов может обойти DNS ядра и его политику Fake-IP."
 
@@ -1838,8 +1838,8 @@ msgstr "Условия SRC-PORT обрабатываются ядром."
 msgid "The AND rule contains a condition that ASClash cannot represent in nftables."
 msgstr "Правило AND содержит условие, которое ASClash не может перенести в nftables."
 
-msgid "TPROXY keeps the original destination for Mihomo. REDIR redirects TCP to a listener on the router. TUN sends the selected traffic through clash-tun and uses the configured TUN stack."
-msgstr "TPROXY сохраняет исходное назначение соединения для Mihomo. REDIR перенаправляет TCP на слушатель роутера. TUN передаёт выбранный трафик через clash-tun и использует настроенный стек TUN."
+msgid "Tproxy keeps the original destination for Mihomo. Redir redirects TCP to a listener on the router. Tun sends the selected traffic through clash-tun and uses the configured Tun stack."
+msgstr "Tproxy сохраняет исходное назначение соединения для Mihomo. Redir перенаправляет TCP на слушатель роутера. Tun передаёт выбранный трафик через clash-tun и использует настроенный стек Tun."
 
 msgid "How to read the network checks"
 msgstr "Как читать результаты сетевых проверок"
@@ -1946,8 +1946,8 @@ msgstr "Выборочный перехват трафика"
 msgid "Traffic interception inactive"
 msgstr "Передача трафика в ядро не активна"
 
-msgid "Traffic interception not verified"
-msgstr "Перехват трафика не проверен"
+msgid "Interception unchecked"
+msgstr "Перехват не проверен"
 
 msgid "Checking traffic interception…"
 msgstr "Проверка перехвата трафика…"
@@ -1955,32 +1955,32 @@ msgstr "Проверка перехвата трафика…"
 msgid "Invalid or unsupported YAML alias"
 msgstr "Ошибочный или неподдерживаемый алиас YAML"
 
-msgid "All observed LAN traffic marked for Mihomo"
-msgstr "Весь наблюдаемый трафик LAN помечен для Mihomo"
+msgid "Interception observed"
+msgstr "Замечен перехват"
 
-msgid "Observed LAN traffic split"
-msgstr "Наблюдаемый трафик LAN идёт выборочно"
+msgid "Selective interception"
+msgstr "Выборочный перехват"
 
-msgid "Observed LAN traffic bypassed Mihomo"
-msgstr "Наблюдаемый трафик LAN идёт мимо Mihomo"
+msgid "Bypass observed"
+msgstr "Замечен обход"
 
-msgid "No new LAN traffic observed"
-msgstr "Нового трафика LAN пока нет"
+msgid "Waiting for LAN traffic"
+msgstr "Ждём трафик LAN"
 
-msgid "Mihomo unavailable"
-msgstr "Mihomo недоступен"
+msgid "Core unavailable"
+msgstr "Ядро недоступно"
 
-msgid "Traffic marked, Mihomo unavailable"
-msgstr "Трафик помечен, Mihomo недоступен"
+msgid "Marked, core down"
+msgstr "Перехват без ядра"
 
-msgid "Observation covers new IPv4 TCP/UDP traffic on the detected LAN. Counters show firewall marks, not delivery to Mihomo."
-msgstr "Проверяется новый IPv4-трафик TCP и UDP на обнаруженном LAN. Счётчики показывают маркировку firewall."
+msgid "Open a new IPv4 connection from a LAN device to collect a sample. Selective interception requires observing both marked traffic and bypass. Firewall marks do not confirm delivery to Mihomo."
+msgstr "Для замера откройте новое IPv4-соединение с устройства в LAN. Выборочный перехват появится, когда будут замечены и перехват, и обход. Метки firewall не подтверждают доставку в Mihomo."
 
-msgid "Collecting LAN traffic sample"
-msgstr "Собираем данные о трафике LAN"
+msgid "Sampling traffic"
+msgstr "Замер трафика"
 
-msgid "LAN traffic counters unavailable"
-msgstr "Счётчики трафика LAN недоступны"
+msgid "Counters unavailable"
+msgstr "Нет счётчиков"
 
 msgid "Custom Mihomo build"
 msgstr "Пользовательская сборка Mihomo"
@@ -1993,3 +1993,102 @@ msgstr "Установленное ядро отличается от выбра
 
 msgid "Installed core: %s"
 msgstr "Установленное ядро: %s"
+
+msgid "nftables flowtables"
+msgstr "Таблицы ускорения nftables"
+
+msgid "Use OpenWrt settings"
+msgstr "Как в OpenWrt"
+
+msgid "Software"
+msgstr "Программное"
+
+msgid "Hardware"
+msgstr "Аппаратное"
+
+msgid "Checking and reloading the firewall…"
+msgstr "Проверяем и перезагружаем firewall…"
+
+msgid "Check connectivity and confirm within 45 seconds. The previous settings are restored if you do not confirm."
+msgstr "Проверьте связь и подтвердите настройки в течение 45 секунд. Без подтверждения вернутся прежние настройки."
+
+msgid "Flow offload settings saved."
+msgstr "Настройки ускорения сохранены."
+
+msgid "Confirmation expired. Previous settings restored."
+msgstr "Время подтверждения истекло. Прежние настройки восстановлены."
+
+msgid "Save or discard pending firewall edits before applying flow offload."
+msgstr "Сохраните или отмените ожидающие изменения firewall, прежде чем включать ускорение."
+
+msgid "Flow offload could not be applied. Previous settings retained or restored."
+msgstr "Ускорение не применилось. Прежние настройки сохранены или восстановлены."
+
+msgid "Firewall reload failed during rollback. Check the system log."
+msgstr "При откате не удалось перезагрузить firewall. Проверьте системный журнал."
+
+msgid "Check support"
+msgstr "Проверить поддержку"
+
+msgid "Test and apply"
+msgstr "Проверить и применить"
+
+msgid "Keep settings"
+msgstr "Подтвердить настройки"
+
+msgid "Flow offload"
+msgstr "Ускорение потоков"
+
+msgid "Uses OpenWrt firewall acceleration for forwarded traffic. Applying a mode changes the router-wide firewall setting."
+msgstr "Ускоряет пересылаемый трафик средствами OpenWrt. Применение меняет общую настройку firewall роутера."
+
+msgid "Configured: %s · Active in firewall: %s"
+msgstr "Настроено: %s · В firewall: %s"
+
+msgid "Could not read flow offload status."
+msgstr "Не удалось получить состояние ускорения."
+
+msgid "Firewall precheck passed. Hardware acceleration is confirmed only on a forwarded connection."
+msgstr "Предварительная проверка firewall прошла. Аппаратное ускорение подтверждается на пересылаемом соединении."
+
+msgid "Firewall precheck failed or the selected mode is unavailable."
+msgstr "Проверка firewall не прошла или выбранный режим недоступен."
+
+msgid "Could not complete the action. Check the current firewall state."
+msgstr "Действие не завершилось. Проверьте состояние firewall."
+
+msgid "Flow offload reduces CPU work for established forwarded connections. Software offload uses the Linux fast path. Hardware offload can use the router’s network hardware, where supported."
+msgstr "Ускорение снижает нагрузку на процессор при пересылке установленных соединений. Программный режим использует быстрый путь Linux, аппаратный может задействовать сетевой блок роутера."
+
+msgid "Check support validates the firewall and tests a flowtable without applying it. To confirm hardware acceleration, observe a forwarded connection after enabling it."
+msgstr "«Проверить поддержку» проверяет firewall и пробную таблицу ускорения без её применения. Фактическое аппаратное ускорение подтверждается на пересылаемом соединении после включения."
+
+msgid "Use OpenWrt settings leaves the firewall unchanged. After testing a new mode, confirm it within 45 seconds to save it."
+msgstr "«Как в OpenWrt» оставляет настройки firewall без изменений. Чтобы сохранить новый режим, подтвердите его в течение 45 секунд после пробного применения."
+
+msgid "Block DoT and DoQ (TCP/UDP 853)"
+msgstr "Блокировать DoT и DoQ (TCP/UDP 853)"
+
+msgid "Blocks external IPv4 DoT and DoQ on port 853 for clients on the detected LAN bridge, including its Wi-Fi clients. Devices selected for direct access and the router itself are exempt."
+msgstr "Блокирует внешние DoT и DoQ по IPv4 на порту 853 для устройств обнаруженного LAN-моста, включая его Wi‑Fi-клиентов. Устройства из «Прямого выхода» и сам роутер освобождены от блокировки."
+
+msgid "Use with forced DNS to route ordinary DNS to the router. Clients with a strict Private DNS provider may lose DNS access until they change their settings. This option does not block DoH or IPv6."
+msgstr "Включите принудительный DNS для перенаправления обычных запросов на роутер. Устройства со строго заданным частным DNS могут потерять доступ к DNS до изменения своих настроек. DoH и IPv6 не блокируются."
+
+msgid "Restore default subnets"
+msgstr "Восстановить подсети по умолчанию"
+
+msgid "Subnets that bypass the core"
+msgstr "Подсети мимо ядра"
+
+msgid "Enter one IPv4 CIDR per line. These destinations bypass Mihomo before the CIDR and Fake-IP rules. Clear the list to remove all exclusions from this setting."
+msgstr "Укажите по одной IPv4-подсети CIDR в строке. Эти назначения обходят Mihomo до проверки правил CIDR и Fake-IP. Пустой список отключает эти исключения."
+
+msgid "Enter valid IPv4 subnets with prefix lengths from 1 to 32."
+msgstr "Укажите корректные подсети IPv4 с длиной префикса от 1 до 32."
+
+msgid "Invalid subnet in the direct bypass list"
+msgstr "Некорректная подсеть в списке обхода ядра"
+
+msgid "A direct bypass subnet overlaps the Fake-IP range"
+msgstr "Подсеть обхода ядра пересекается с диапазоном Fake-IP"

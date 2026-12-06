@@ -13,6 +13,7 @@ import (
 	"maps"
 	"math/bits"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -1809,6 +1810,44 @@ func subtractSortedRows(input, excluded io.Reader, output io.Writer) error {
 	return writer.Flush()
 }
 
+const defaultDirectSubnets = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10"
+
+func directSubnetRows(settingsPath, fakeIPRange string) ([]string, error) {
+	data, err := os.ReadFile(settingsPath)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	value := defaultDirectSubnets
+	for _, line := range strings.Split(string(data), "\n") {
+		if entry, ok := strings.CutPrefix(line, "DIRECT_SUBNETS="); ok {
+			value = strings.TrimSpace(entry)
+		}
+	}
+	var fakeIP netip.Prefix
+	if fakeIPRange != "" {
+		fakeIP, err = netip.ParsePrefix(fakeIPRange)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if value == "" {
+		return nil, nil
+	}
+	var rows []string
+	for _, entry := range strings.Split(value, ",") {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(entry))
+		if err != nil || !prefix.Addr().Is4() || prefix.Bits() == 0 {
+			return nil, fmt.Errorf("invalid DIRECT subnet: %q", entry)
+		}
+		prefix = prefix.Masked()
+		if fakeIP.IsValid() && prefix.Overlaps(fakeIP) {
+			return nil, fmt.Errorf("DIRECT subnet %s overlaps Fake-IP range %s", prefix, fakeIP)
+		}
+		rows = append(rows, prefix.String())
+	}
+	return sortedUnique(rows), nil
+}
+
 func run(args []string) error {
 	if len(args) == 2 && args[0] == "subtract-sorted-rows" {
 		excluded, err := os.Open(args[1])
@@ -1928,7 +1967,7 @@ func run(args []string) error {
 		}
 		return groupedRefreshBatch(previous, next, os.Stdout)
 	}
-	if (len(args) == 1 || len(args) == 2) && args[0] == "read-firewall-config" {
+	if len(args) >= 1 && len(args) <= 3 && args[0] == "read-firewall-config" {
 		config, err := readFirewallConfig(os.Stdin)
 		if err != nil {
 			if _, ok := err.(firewallAliasError); ok {
@@ -1940,7 +1979,16 @@ func run(args []string) error {
 			return err
 		}
 		config.deriveRules()
-		if len(args) == 2 {
+		if len(args) == 3 {
+			rows, err := directSubnetRows(args[2], config.FakeIPRange)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(args[1], "direct-subnets"), []byte(strings.Join(rows, "\n")), 0600); err != nil {
+				return err
+			}
+		}
+		if len(args) >= 2 {
 			return writeFirewallConfigSnapshot(config, args[1])
 		}
 		return json.NewEncoder(os.Stdout).Encode(config)

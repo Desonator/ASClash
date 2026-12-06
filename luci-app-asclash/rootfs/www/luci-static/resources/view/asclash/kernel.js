@@ -83,6 +83,16 @@ function observedTrafficScope(previous, current) {
 
 const TRAFFIC_WARMUP_MS = 2500;
 
+function accumulateTrafficScope(previousScope, sampleScope) {
+	if (sampleScope === 'unknown') return 'sampling';
+	if (sampleScope === 'idle') return previousScope;
+	if (sampleScope === 'selective' ||
+	    (previousScope === 'direct' && sampleScope === 'all') ||
+	    (previousScope === 'all' && sampleScope === 'direct'))
+		return 'selective';
+	return previousScope === 'selective' ? previousScope : sampleScope;
+}
+
 function trafficPollInterval(scope) {
 	if (scope === 'sampling') return TRAFFIC_WARMUP_MS;
 	if (scope === 'idle') return 5000;
@@ -90,7 +100,7 @@ function trafficPollInterval(scope) {
 }
 
 async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation) {
-	const badgeStyle = 'display:inline-block;padding:4px 10px;border-radius:3px;font-size:12px;font-weight:bold;text-transform:uppercase;color:#fff;margin:0;';
+	const badgeStyle = 'display:inline-block;padding:3px 8px;border-radius:3px;font-size:12px;font-weight:600;color:#fff;margin:0;';
 	if (!serviceBadge.dataset.initialized) {
 		serviceBadge.textContent = localized('Checking...', 'Проверка...');
 		kernelBadge.textContent = localized('Checking...', 'Проверка...');
@@ -98,7 +108,16 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 		kernelBadge.style.cssText = badgeStyle + 'background-color:#777;';
 	}
 	const kernelExecutable = '/opt/clash/bin/clash';
-	const findKernelProcess = `for exe in /proc/[0-9]*/exe; do [ "$(readlink "$exe" 2>/dev/null)" = "${kernelExecutable}" ] && exit 0; done; exit 1`;
+	const findKernelProcess = `for exe in /proc/[0-9]*/exe; do
+		[ "$(readlink "$exe" 2>/dev/null)" = "${kernelExecutable}" ] || continue
+		proc=\${exe%/exe}
+		IFS= read -r stat < "$proc/stat" || continue
+		set -- \${stat##*) }
+		shift 19 || continue
+		[ -n "$1" ] || continue
+		printf '%s:%s\\n' "$proc" "$1"
+		exit 0
+	done; exit 1`;
 	const now = Date.now();
 	const sampleDue = now - observation.checkedAt >= trafficPollInterval(observation.scope);
 	const [serviceRunning, kernelResult, firewall] = await Promise.all([
@@ -107,6 +126,12 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 		sampleDue ? fs.exec('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'traffic_observation']).catch(() => null) : null
 	]);
 	const kernelRunning = kernelResult.code === 0;
+	const runtime = kernelRunning || kernelResult.code === 1
+		? JSON.stringify([serviceRunning, kernelRunning, kernelResult.stdout?.trim()])
+		: null;
+	if (runtime !== null && runtime !== observation.runtime) {
+		Object.assign(observation, { runtime, previous: null, scope: 'sampling', accumulated: 'idle', checkedAt: 0 });
+	}
 	const serviceText = serviceRunning ? localized('Service is running', 'Служба запущена') : localized('Service is stopped', 'Служба остановлена');
 	const kernelText = kernelRunning ? localized('Kernel process is running', 'Ядро запущено') : localized('Kernel process is stopped', 'Ядро остановлено');
 	if (serviceBadge.textContent !== serviceText) serviceBadge.textContent = serviceText;
@@ -115,9 +140,15 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 	kernelBadge.style.backgroundColor = kernelRunning ? '#5cb85c' : '#d9534f';
 	if (sampleDue) {
 		const counters = firewall?.code === 0 ? interceptionCounters(firewall.stdout || '') : null;
-		const scope = observedTrafficScope(now - observation.checkedAt <= 45000 ? observation.previous : null, counters);
-		observation.scope = !counters ? 'unavailable' : scope === 'unknown' ? 'sampling' : scope;
-		observation.previous = counters;
+		if (counters) {
+			const sample = observedTrafficScope(observation.previous, counters);
+			const scope = accumulateTrafficScope(observation.accumulated, sample);
+			observation.accumulated = scope === 'sampling' ? 'idle' : scope;
+			observation.scope = scope;
+			observation.previous = counters;
+		} else {
+			observation.scope = 'unavailable';
+		}
 		observation.checkedAt = now;
 	}
 	let scope = observation.scope;
@@ -126,15 +157,15 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 	else if (!kernelRunning)
 		scope = 'unknown';
 	const trafficStates = {
-		all: [_('All observed LAN traffic marked for Mihomo'), '#345b85'],
-		selective: [_('Observed LAN traffic split'), '#654990'],
-		direct: [_('Observed LAN traffic bypassed Mihomo'), '#626a74'],
-		idle: [_('No new LAN traffic observed'), '#626a74'],
-		none: [_('Mihomo unavailable'), '#626a74'],
-		coreUnavailable: [_('Traffic marked, Mihomo unavailable'), '#b42336'],
-		sampling: [_('Collecting LAN traffic sample'), '#626a74'],
-		unavailable: [_('LAN traffic counters unavailable'), '#626a74'],
-		unknown: [_('Traffic interception not verified'), '#626a74']
+		all: [_('Interception observed'), '#345b85'],
+		selective: [_('Selective interception'), '#654990'],
+		direct: [_('Bypass observed'), '#176b63'],
+		idle: [_('Waiting for LAN traffic'), '#626a74'],
+		none: [_('Core unavailable'), '#a33140'],
+		coreUnavailable: [_('Marked, core down'), '#b42336'],
+		sampling: [_('Sampling traffic'), '#626a74'],
+		unavailable: [_('Counters unavailable'), '#805300'],
+		unknown: [_('Interception unchecked'), '#626a74']
 	};
 	const [trafficText, trafficColor] = trafficStates[scope];
 	if (trafficBadge.textContent !== trafficText) trafficBadge.textContent = trafficText;
@@ -178,7 +209,7 @@ async function installKernel(url, sourceRepo) {
 	throw new Error(_('Kernel installation status is unavailable. Check the system log before retrying.'));
 }
 
-function createKernelManagementSection() {
+function createKernelManagementSection(runtimeBadges) {
 	const light = view_asclash_utils.isLightTheme();
 	const text = light ? '#1f2937' : '#d1d5db';
 	const muted = light ? '#4b5563' : '#9ca3af';
@@ -189,14 +220,10 @@ function createKernelManagementSection() {
 	const kernelBadge = E('span', { 'aria-live': 'polite' }, localized('Checking...', 'Проверка...'));
 	const trafficBadge = E('span', {
 		'aria-live': 'polite',
-		title: _('Observation covers new IPv4 TCP/UDP traffic on the detected LAN. Counters show firewall marks, not delivery to Mihomo.')
+		title: _('Open a new IPv4 connection from a LAN device to collect a sample. Selective interception requires observing both marked traffic and bypass. Firewall marks do not confirm delivery to Mihomo.')
 	}, _('Checking traffic interception…'));
-	container.appendChild(E('div', { style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
-		E('h2', { style: 'margin:0;' }, _('Mihomo Kernel Management')),
-		serviceBadge,
-		kernelBadge,
-		trafficBadge
-	]));
+	container.appendChild(E('h3', { style: 'margin:0;' }, _('Mihomo Kernel Management')));
+	runtimeBadges.append(serviceBadge, kernelBadge, trafficBadge);
 	container.appendChild(E('div', { 'class': 'cbi-section-descr' }, _('Download and manage the Mihomo (Clash Meta) kernel binary.')));
 	const sourceSelect = E('select', { 'class': 'cbi-input-select' }, [
 		E('option', { value: 'official' }, localized('Official Mihomo', 'Официальный Mihomo')),
@@ -254,21 +281,33 @@ function createKernelManagementSection() {
 		downloadButton.textContent = _('Checking...');
 		try {
 			const [installed, arch, release] = await Promise.all([installedStatus(), view_asclash_utils.detectMihomoArchitecture(), latestRelease(repo).catch(() => null)]);
-			const rows = [];
-			rows.push(E('div', {
-				style: `color:${installed.installed ? '#28a745' : '#dc3545'};font-weight:bold`
-			}, `${installed.installed ? '✅' : '❌'} ${_('Kernel Status')}: ${installed.installed ? _('Installed') : _('Not Installed')}`));
-			if (installed.installed) {
-				rows.push(E('div', { style: 'margin-top:5px' }, `${localized('Kernel', 'Ядро')}: ${coreIdentity.coreName(installed.kind)}`));
-				rows.push(E('div', { style: 'margin-top:5px' }, `📦 ${_('Version')}: ${installed.version}`));
-			}
-			rows.push(E('div', { style: 'margin-top:5px' }, `🏗️ ${_('System Architecture')}: ${arch || _('Unknown')}`));
+			const separator = () => E('span', { 'aria-hidden': 'true', style: 'opacity:.55' }, '·');
+			const row = items => E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:4px 0;' }, items);
+			const icons = { prizrak: '👻', meow: '🐾' };
+			const coreIcon = installed.kind === 'mihomo'
+				? E('img', {
+					src: (L.env.resource || '/luci-static/resources') + '/view/asclash/mihomo.jpeg',
+					alt: '', width: 17, height: 17, style: 'border-radius:3px;vertical-align:middle;'
+				})
+				: E('span', { 'aria-hidden': 'true' }, icons[installed.kind] || '⚙️');
+			const installState = E('strong', {}, installed.installed ? `✅ ${_('Installed')}` : `❌ ${_('Not Installed')}`);
+			const rows = [
+				row(installed.installed ? [
+					E('strong', { title: localized('Kernel', 'Ядро') }, [coreIcon, ' ', coreIdentity.coreName(installed.kind)]),
+					separator(), installState
+				] : [installState]),
+				row([
+					...(installed.installed ? [`📦 ${_('Version')}: ${installed.version}`, separator()] : []),
+					`🏗️ ${_('System Architecture')}: ${arch || _('Unknown')}`
+				])
+			];
 			if (view_asclash_utils.findMihomoReleaseAsset(release, arch)) {
-				rows.push(E('div', { style: 'margin-top:5px' }, `🚀 ${_('Latest Available')}: ${release.version}`));
 				const upToDate = installed.repo?.toLowerCase() === release.repo.toLowerCase() &&
 					normalizeVersion(installed.version) === normalizeVersion(release.version);
-				if (upToDate)
-					rows.push(E('div', { style: 'margin-top:5px;color:#28a745' }, `✨ ${_('Kernel is up to date')}`));
+				rows.push(row([
+					`🚀 ${_('Latest Available')}: ${release.version}`,
+					...(upToDate ? [separator(), `✨ ${_('Kernel is up to date')}`] : [])
+				]));
 				downloadButton.textContent = installed.installed ? (upToDate ? _('Reinstall Kernel') : _('Download Update')) : _('Download Latest Kernel');
 				downloadButton.disabled = false;
 			} else {

@@ -228,27 +228,6 @@ async function initializeAceEditor(content) {
     });
 }
 
-// =============================================================================
-// SECTION: ASClash version / release update footer helpers
-// =============================================================================
-
-const ASCLASH_REPO = 'Desonator/ASClash';
-const ASCLASH_RELEASES_URL = 'https://github.com/' + ASCLASH_REPO + '/releases';
-const UPSTREAM_AUTHOR_URL  = 'https://zerolab.net';
-const UPSTREAM_DONATE_URL  = 'https://zerolab.net/donate/';
-
-function parseSemver(s) {
-    const m = (s || '').match(/v?(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?/);
-    return m ? [+m[1], +m[2], +m[3], +(m[4] || 0)] : null;
-}
-
-function cmpSemver(a, b) {
-    const pa = parseSemver(a), pb = parseSemver(b);
-    if (!pa || !pb) return 0;
-    for (let i = 0; i < 4; i++) if (pa[i] !== pb[i]) return pa[i] - pb[i];
-    return 0;
-}
-
 return view.extend({
     load: function() {
         return L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
@@ -495,29 +474,6 @@ return view.extend({
             if (!splitContainer.contains(ev.target)) splitMenu.style.display = 'none';
         });
 
-        const dot = () => E('span', { 'style': 'margin: 0 6px; opacity: 0.35;' }, '\u00B7');
-
-        const versionFooter = E('div', {
-            'id': 'asclash-version-footer',
-            'style': 'margin-top: 20px; padding: 10px 0; border-top: 1px solid rgba(127,127,127,0.15); text-align: center; font-size: 11px; color: #999;'
-        }, [
-            E('span', {}, 'ASClash v' + view_asclash_utils.ASCLASH_VERSION),
-            dot(),
-            E('span', {}, [
-                'Modified by ',
-                E('a', { 'href': 'https://github.com/Desonator/ASClash', 'target': '_blank', 'rel': 'noopener' }, 'Desonator')
-            ]),
-            dot(),
-            E('span', {}, [
-                'by ',
-                E('a', { 'href': UPSTREAM_AUTHOR_URL, 'target': '_blank', 'rel': 'noopener' }, 'ZeroChaos')
-            ]),
-            dot(),
-            E('a', { 'href': UPSTREAM_DONATE_URL, 'target': '_blank', 'rel': 'noopener' }, _('Donate')),
-            dot(),
-            E('span', { 'id': 'asclash-update-status' }, '\u2026')
-        ]);
-
         const view = E([
             E('div', {
                 'style': 'margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;'
@@ -552,36 +508,10 @@ return view.extend({
             E('div', { 'style': 'text-align: center; margin-top: 15px; margin-bottom: 20px;' }, [
                 splitContainer
             ]),
-            versionFooter
+            view_asclash_utils.createVersionFooter()
         ]);
 
         initializeAceEditor(config);
-
-        (async function updateVersionFooter() {
-            const status = view.querySelector('#asclash-update-status');
-            if (!status) return;
-
-            const latest = await view_asclash_utils.checkASClashPackageUpdate().catch(() => undefined);
-            if (latest === null) {
-                status.textContent = _('No compatible ASClash package in the latest release.');
-                return;
-            }
-            if (!latest) {
-                status.textContent = _('Update check failed');
-                return;
-            }
-
-            if (cmpSemver(latest, view_asclash_utils.ASCLASH_VERSION) > 0) {
-                status.textContent = '';
-                status.appendChild(E('a', {
-                    'href': ASCLASH_RELEASES_URL + '/tag/v' + latest,
-                    'target': '_blank',
-                    'rel': 'noopener'
-                }, 'v' + latest + ' \u2191'));
-            } else {
-                status.textContent = '\u2713';
-            }
-        })();
 
         return view;
     },

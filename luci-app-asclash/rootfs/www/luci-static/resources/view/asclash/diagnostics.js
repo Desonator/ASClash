@@ -570,6 +570,8 @@ function configParserStatus(text) {
 		'unsupported-rules': _('Unsupported rules section format'),
 		'unsupported-provider': _('Unsupported rule-provider format'),
 		'invalid-dns-value': _('Invalid DNS configuration value'),
+		'invalid-direct-subnet': _('Invalid subnet in the direct bypass list'),
+		'direct-subnet-overlap': _('A direct bypass subnet overlaps the Fake-IP range'),
 		'helper-failed': _('Go helper could not prepare the snapshot')
 	};
 	const [tone, label] = Object.hasOwn(statuses, state) ? statuses[state] : ['unknown', _('Not checked')];
@@ -591,7 +593,7 @@ return view.extend({
 	load: async function(previous) {
 		const summaries = [FILES.whitelist, FILES.grouped, FILES.parserDiagnostics];
 		const paths = Object.values(FILES).filter(path => !summaries.includes(path));
-		const [fileValues, nft, rules, route100, route101, tunLink, serviceRunning, whitelistSet, markChain, groupedChain, dnsRedirect, api] = await Promise.all([
+		const [fileValues, nft, rules, route100, route101, tunLink, serviceRunning, whitelistSet, markChain, groupedChain, dnsRedirect, flowtables, api] = await Promise.all([
 			Promise.all(paths.map(path => path === FILES.settings ? fs.read(path) : read(path))),
 			command('/usr/sbin/nft', ['list', 'chains', 'inet']),
 			command('/sbin/ip', ['rule', 'show']),
@@ -603,6 +605,7 @@ return view.extend({
 			command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']),
 			command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_GROUPED']),
 			command('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'dns_redirect']),
+			command('/usr/sbin/nft', ['list', 'flowtables']),
 			checkMihomoApi()
 		]);
 		const files = Object.fromEntries(paths.map((path, index) => [path, fileValues[index]]));
@@ -620,7 +623,7 @@ return view.extend({
 		const wanDns = /^wan-dns\|(127\.0\.0\.1:[0-9]+)\|((?:[0-9.]+(?:,[0-9.]+)*)?)$/m.exec(directRules);
 		const previousBypass = new Map((previous?.bypass || []).map(row => [row.address, row]));
 		return { files, nft, rules, route100, route101, tunLink, serviceRunning,
-			whitelistSet, markChain, groupedChain, dnsRedirect, api, checkedAt: new Date().toLocaleString(),
+			whitelistSet, markChain, groupedChain, dnsRedirect, flowtables, api, checkedAt: new Date().toLocaleString(),
 			bypass: bypassCounters(addresses, directRules, redirectRules).map(row => ({ ...row, previous: previousBypass.get(row.address) })),
 			listener: bypass?.ok ? /^listener\|active$/m.test(directRules) : null,
 			wanDnsEnabled, wanDnsChecked: bypass?.ok === true, wanDns,
@@ -628,7 +631,7 @@ return view.extend({
 	},
 
 	renderSections: function(data) {
-		const { files, nft, rules, route100, route101, tunLink, serviceRunning, whitelistSet, markChain, groupedChain, dnsRedirect, api } = data;
+		const { files, nft, rules, route100, route101, tunLink, serviceRunning, whitelistSet, markChain, groupedChain, dnsRedirect, flowtables, api } = data;
 		const whitelist = parseWhitelistSummary(files[FILES.whitelist]);
 		const grouped = parseGroupedSummary(files[FILES.grouped]);
 		const progressFields = String(files[FILES.listProgress] || '').trim().split('|');
@@ -786,6 +789,7 @@ return view.extend({
 			]),
 			detailsPane(_('Raw network details'), () => [
 				E('h4', {}, _('nftables chains')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, nft.output || nft.error || _('No output')),
+				E('h4', {}, _('nftables flowtables')), E('pre', {}, flowtables?.output || flowtables?.error || _('No output')),
 				E('h4', {}, _('ip rule')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, rules.output || rules.error || _('No output')),
 				E('h4', {}, _('Routing table 100')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, route100.output || route100.error || _('Empty')),
 				E('h4', {}, _('Routing table 101')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, route101.output || route101.error || _('Empty')),
@@ -979,7 +983,7 @@ return view.extend({
 			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, [
 				E('h2', { style: 'margin:0' }, _('Diagnostics')), refresh
 			]),
-			lastCheck, installedCore, slots.overview, slots.modeCard, probeCard, slots.listsCard, slots.dnsCard, journal
+			lastCheck, installedCore, slots.overview, slots.modeCard, probeCard, slots.listsCard, slots.dnsCard, journal, view_asclash_utils.createVersionFooter()
 		]);
 		const update = data => {
 			const sections = this.renderSections(data);

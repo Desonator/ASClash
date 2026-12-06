@@ -20,7 +20,7 @@ readonly SUBSCRIPTION_LOCK_FILE="/tmp/clash/clash_subscription.lock"
 # resolver can never freeze startup or the cron/hotplug update path.
 readonly DOMAIN_RESOLVE_TIMEOUT=2
 # Reserved networks
-readonly RESERVED_NETWORKS="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4 255.255.255.255/32"
+readonly RESERVED_NETWORKS="0.0.0.0/8 127.0.0.0/8 192.0.2.0/24 192.88.99.0/24 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4 255.255.255.255/32"
 # Fake-ip whitelist IP-CIDR technical list (used only by the firewall, not by config.yaml)
 readonly FAKEIP_WHITELIST_FILE="/opt/clash/lst/fakeip-whitelist-ipcidr.txt"
 readonly FAKEIP_WHITELIST_SUMMARY_FILE="/opt/clash/lst/fakeip-whitelist-summary.txt"
@@ -38,6 +38,7 @@ AUTO_DETECT_LAN="true"
 AUTO_DETECT_WAN="true"
 BLOCK_QUIC="true"
 FORCE_DNS_REDIRECT="false"
+BLOCK_ENCRYPTED_DNS="false"
 FORCE_DNS_REDIRECT_ACTIVE="false"
 TUN_STACK="system"
 DETECTED_LAN=""
@@ -328,6 +329,7 @@ load_all_settings_once() {
             "AUTO_DETECT_WAN") AUTO_DETECT_WAN="$value" ;;
             "BLOCK_QUIC") BLOCK_QUIC="$value" ;;
             "FORCE_DNS_REDIRECT") FORCE_DNS_REDIRECT="$value" ;;
+            "BLOCK_ENCRYPTED_DNS") BLOCK_ENCRYPTED_DNS="$value" ;;
             "DEVICE_BYPASS_DNS_PORT") DEVICE_BYPASS_DNS_PORT="${value:-1053}" ;;
             "TUN_STACK") TUN_STACK="$value" ;;
             "DETECTED_LAN") DETECTED_LAN="$value" ;;
@@ -2725,6 +2727,24 @@ apply_nft_marking_mangle() {
     fi
 }
 
+apply_nft_encrypted_dns_block() {
+    [ "$BLOCK_ENCRYPTED_DNS" = "true" ] || return 0
+    local lan sources source proto
+    lan=$(AUTO_DETECT_LAN=true device_bypass_lan) || {
+        warn "DoT/DoQ block skipped: could not identify the LAN interface"
+        return 0
+    }
+    sources=$(extract_device_bypass_sources) || return 1
+    nft add chain inet clash encrypted_dns_block '{ type filter hook prerouting priority -151; policy accept; }' || return 1
+    for source in $sources; do
+        nft add rule inet clash encrypted_dns_block iifname "$lan" ip saddr "$source" return || return 1
+    done
+    for proto in tcp udp; do
+        nft add rule inet clash encrypted_dns_block iifname "$lan" meta nfproto ipv4 \
+            fib daddr type unicast "$proto" dport 853 counter drop || return 1
+    done
+}
+
 device_bypass_lan() {
     local lan wan
     lan=$(get_lan_interface) || return 1
@@ -3074,6 +3094,9 @@ apply_nft_output_rules() {
     # Exclude already marked packets
     nft add rule inet clash output meta mark "$MARK_CLASH_ROUTING" return
     nft add rule inet clash output meta mark and 0xff00 != 0 return
+    for network in ${direct_subnets:-}; do
+        nft add rule inet clash output ip daddr "$network" return || return 1
+    done
 
     # Skip exclusion rules in whitelist mode
     if [ "$fake_ip_filter_mode" != "whitelist" ]; then
@@ -3310,6 +3333,10 @@ publish_nft_rebuild_grouped_files() {
 
 build_nft_rules() {
     local server_ips="$1" fake_ip_range="$2" fake_ip_filter_mode="$3"
+    local direct_subnets="" network
+    if [ -n "${firewall_config_snapshot:-}" ]; then
+        direct_subnets=$(cat "$firewall_config_snapshot/direct-subnets") || return 1
+    fi
     teardown_nft_tun_forward_rules
     if [ -n "$NFT_PREVIOUS_TABLE_SNAPSHOT" ]; then
         nft delete table inet clash || return 1
@@ -3324,6 +3351,10 @@ build_nft_rules() {
     nft add chain inet clash proxy '{ type filter hook prerouting priority -100; policy accept; }'
     nft add chain inet clash output '{ type route hook output priority mangle; policy accept; }'
     nft add chain inet clash CLASH_MARK
+    apply_nft_encrypted_dns_block || return 1
+    for network in $direct_subnets; do
+        nft add rule inet clash CLASH_MARK ip daddr "$network" return || return 1
+    done
     FORCE_DNS_REDIRECT_ACTIVE="false"
     if [ "$FORCE_DNS_REDIRECT" = "true" ]; then
         apply_nft_force_dns_redirect || return 1
@@ -3384,7 +3415,7 @@ build_nft_rules() {
             nft add rule inet clash mangle jump CLASH_MARK
 
             # In exclude mode, we also need to process locally generated traffic
-            profile_run firewall_nft_output apply_nft_output_rules "$server_ips" "$excluded_interfaces" "$fake_ip_filter_mode" "$fake_ip_range"
+            profile_run firewall_nft_output apply_nft_output_rules "$server_ips" "$excluded_interfaces" "$fake_ip_filter_mode" "$fake_ip_range" || return 1
             msg "nftables output rules applied (exclude mode)"
             ;;
     esac
@@ -4628,7 +4659,7 @@ prepare_firewall_config_snapshot() {
         parser_reason=stage-unavailable
     elif ! cp "$CONFIG_FILE" "$stage/source"; then
         parser_reason=config-copy-failed
-    elif profile_run firewall_config_go "$helper" read-firewall-config "$stage" < "$stage/source" 2>"$stage/parser-error"; then
+    elif profile_run firewall_config_go "$helper" read-firewall-config "$stage" "${SETTINGS_FILE:-}" < "$stage/source" 2>"$stage/parser-error"; then
         if cmp -s "$CONFIG_FILE" "$stage/source"; then
             parser_state=go
         else
@@ -4650,6 +4681,8 @@ prepare_firewall_config_snapshot() {
                 'unsupported inline rules section'*) parser_reason=unsupported-rules ;;
                 'unsupported inline rule-provider'*|'unsupported inline proxy-provider'*) parser_reason=unsupported-provider ;;
                 'invalid dns.'*) parser_reason=invalid-dns-value ;;
+                'invalid DIRECT subnet'*) parser_reason=invalid-direct-subnet ;;
+                'DIRECT subnet '*overlaps*) parser_reason=direct-subnet-overlap ;;
                 *) parser_reason=helper-failed ;;
             esac
         fi

@@ -470,6 +470,8 @@ async function detectCurrentProxyMode() {
 // SECTION: Settings persistence — read/write /opt/clash/settings
 // =============================================================================
 
+const DEFAULT_DIRECT_SUBNETS = '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10';
+
 async function loadSettings() {
     try {
         const content = await L.resolveDefault(fs.read('/opt/clash/settings'), '');
@@ -481,6 +483,8 @@ async function loadSettings() {
             autoDetectWan: true,
             blockQuic: true,
             forceDnsRedirect: false,
+            blockEncryptedDns: false,
+            directSubnets: DEFAULT_DIRECT_SUBNETS,
             useTmpfsRules: true,
             showSmartWeights: true,
             detectedLan: '',
@@ -508,6 +512,8 @@ async function loadSettings() {
                 case 'AUTO_DETECT_WAN': settings.autoDetectWan = value === 'true'; break;
                 case 'BLOCK_QUIC': settings.blockQuic = value === 'true'; break;
                 case 'FORCE_DNS_REDIRECT': settings.forceDnsRedirect = value === 'true'; break;
+                case 'BLOCK_ENCRYPTED_DNS': settings.blockEncryptedDns = value === 'true'; break;
+                case 'DIRECT_SUBNETS': settings.directSubnets = value; break;
                 case 'WAN_DNS_ENABLED': settings.wanDnsEnabled = value === 'true'; break;
                 case 'DEVICE_BYPASS_DNS_PORT':
                     if (/^[1-9][0-9]{0,4}$/.test(value) && Number(value) > 53 && Number(value) <= 65535)
@@ -552,6 +558,8 @@ async function loadSettings() {
             autoDetectWan: true,
             blockQuic: true,
             forceDnsRedirect: false,
+            blockEncryptedDns: false,
+            directSubnets: DEFAULT_DIRECT_SUBNETS,
             useTmpfsRules: true,
             showSmartWeights: true,
             detectedLan: '',
@@ -726,7 +734,7 @@ async function loadInterfacesByMode(mode) {
     }
 }
 
-async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled) {
+async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets) {
     try {
         let detectedLan = '';
         let detectedWan = '';
@@ -757,6 +765,8 @@ AUTO_DETECT_LAN=${autoDetectLan}
 AUTO_DETECT_WAN=${autoDetectWan}
 BLOCK_QUIC=${blockQuic}
 FORCE_DNS_REDIRECT=${forceDnsRedirect}
+BLOCK_ENCRYPTED_DNS=${blockEncryptedDns}
+DIRECT_SUBNETS=${directSubnets}
 WAN_DNS_ENABLED=${wanDnsEnabled}
 USE_TMPFS_RULES=${useTmpfsRules}
 SHOW_SMART_WEIGHTS=${showSmartWeights}
@@ -1302,6 +1312,109 @@ function createModeSelector(currentMode) {
     return container;
 }
 
+function createFlowOffloadControls() {
+    const helper = '/opt/clash/bin/asclash-offload';
+    const modes = { keep: _('Use OpenWrt settings'), off: _('Disabled'), software: _('Software'), hardware: _('Hardware') };
+    const states = {
+        checking: _('Checking and reloading the firewall…'),
+        ready: _('Check connectivity and confirm within 45 seconds. The previous settings are restored if you do not confirm.'),
+        applied: _('Flow offload settings saved.'),
+        reverted: _('Confirmation expired. Previous settings restored.'),
+        busy: _('Save or discard pending firewall edits before applying flow offload.'),
+        failed: _('Flow offload could not be applied. Previous settings retained or restored.'),
+        restore_failed: _('Firewall reload failed during rollback. Check the system log.')
+    };
+    const preview = E('div', { 'aria-live': 'polite', class: 'cbi-section-descr', style: 'margin-top:10px;' });
+    const result = E('div', { 'aria-live': 'polite', class: 'cbi-section-descr' });
+    const mode = E('select', { id: 'asclash-flow-offload', class: 'cbi-input-select', 'aria-labelledby': 'asclash-flow-offload-title' },
+        Object.keys(modes).map(key => E('option', { value: key }, modes[key])));
+    let timer, busy = false, retryUntil = 0, syncSelection = true;
+    const check = E('button', { type: 'button', class: 'btn', click: () => action('check', mode.value) }, _('Check support'));
+    const apply = E('button', { type: 'button', class: 'btn', click: () => action('apply', mode.value) }, _('Test and apply'));
+    const confirm = E('button', { type: 'button', class: 'btn', style: 'display:none;', click: () => action('confirm') }, _('Keep settings'));
+    const panel = E('div', { class: 'cbi-section' }, [
+        settingsFaq('flow-offload-faq',
+            E('h3', { id: 'asclash-flow-offload-title', style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Flow offload')),
+            E('div', {}, [
+                E('p', {}, _('Flow offload reduces CPU work for established forwarded connections. Software offload uses the Linux fast path. Hardware offload can use the router’s network hardware, where supported.')),
+                E('p', {}, _('Check support validates the firewall and tests a flowtable without applying it. To confirm hardware acceleration, observe a forwarded connection after enabling it.')),
+                E('p', {}, _('Use OpenWrt settings leaves the firewall unchanged. After testing a new mode, confirm it within 45 seconds to save it.'))
+            ])),
+        E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE }, _('Uses OpenWrt firewall acceleration for forwarded traffic. Applying a mode changes the router-wide firewall setting.')),
+        E('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center' }, [mode, check, apply, confirm]),
+        preview, result
+    ]);
+
+    function setControls(trial) {
+        const pending = trial === 'ready' || trial === 'checking';
+        mode.disabled = pending;
+        check.disabled = pending || busy;
+        apply.disabled = pending || busy || mode.value === 'keep';
+        confirm.disabled = busy;
+        confirm.style.display = trial === 'ready' ? '' : 'none';
+    }
+
+    async function refresh() {
+        clearTimeout(timer);
+        try {
+            const response = await fs.exec(helper, ['status']);
+            if (response.code !== 0) throw new Error();
+            const fields = Object.fromEntries(response.stdout.trim().split('\n').map(line => line.split('|', 2)));
+            if (syncSelection && Object.hasOwn(modes, fields.configured))
+                mode.value = fields.configured;
+            preview.textContent = _('Configured: %s · Active in firewall: %s').format(
+                modes[fields.configured] || _('Unknown'), modes[fields.active] || _('Unknown'));
+            if (fields.trial) result.textContent = states[fields.trial] || '';
+            setControls(fields.trial);
+            if (fields.trial === 'checking' || fields.trial === 'ready') {
+                if (!retryUntil) retryUntil = Date.now() + 60000;
+                timer = setTimeout(() => { if (panel.isConnected) refresh(); }, 1000);
+            } else {
+                retryUntil = 0;
+            }
+        } catch (_error) {
+            preview.textContent = _('Could not read flow offload status.');
+            const retry = Date.now() < retryUntil;
+            setControls(retry ? 'checking' : null);
+            if (retry) timer = setTimeout(() => { if (panel.isConnected) refresh(); }, 1000);
+        }
+    }
+
+    async function action(command, value) {
+        if (busy) return;
+        busy = true;
+        if (command === 'apply') {
+            syncSelection = true;
+            retryUntil = Date.now() + 60000;
+        }
+        check.disabled = apply.disabled = confirm.disabled = true;
+        try {
+            const response = await fs.exec(helper, value ? [command, value] : [command]);
+            if (response.code !== 0) throw new Error();
+            if (command === 'check') {
+                result.textContent = _('Firewall precheck passed. Hardware acceleration is confirmed only on a forwarded connection.');
+                return;
+            }
+        } catch (_error) {
+            result.textContent = command === 'check' ? _('Firewall precheck failed or the selected mode is unavailable.')
+                : _('Could not complete the action. Check the current firewall state.');
+        } finally {
+            busy = false;
+            if (command === 'check') setControls();
+            else await refresh();
+        }
+    }
+
+    mode.addEventListener('change', () => {
+        syncSelection = false;
+        result.textContent = '';
+        setControls();
+    });
+    setControls();
+    refresh();
+    return panel;
+}
+
 function createProxyModeSection(currentProxyMode) {
     const container = E('section', { class: 'cbi-section', style: settingsCardStyle() });
 
@@ -1309,21 +1422,22 @@ function createProxyModeSection(currentProxyMode) {
     container.appendChild(E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE },
         _("Choose how TCP and UDP are sent to Mihomo. The selected mode applies to traffic that matches the ASClash interception rules.")));
 
+    const light = view_asclash_utils.isLightTheme();
     const modes = [
-        { id: 'tproxy', label: 'TPROXY (TCP + UDP)', description: _("TCP and UDP use TPROXY. Choose this to intercept both protocols without a virtual interface."), color: '#0066cc' },
-        { id: 'mixed', label: 'TPROXY (TCP) + TUN (UDP)', description: _("TCP uses TPROXY and UDP uses clash-tun. Choose this to keep TPROXY for TCP while routing UDP through the TUN stack."), color: '#ff9900' },
-        { id: 'redirect_tproxy', label: 'REDIR (TCP) + TPROXY (UDP)', description: _("The REDIR listener runs on the router and receives TCP redirected by ASClash from LAN devices and the router itself. UDP uses TPROXY."), color: '#0066cc' },
-        { id: 'redirect_tun', label: 'REDIR (TCP) + TUN (UDP)', description: _("The REDIR listener runs on the router and receives TCP redirected by ASClash from LAN devices and the router itself. UDP uses clash-tun."), color: '#28a745' },
-        { id: 'tun', label: 'TUN (TCP + UDP)', description: _("TCP and UDP use clash-tun. Choose this to route both protocols through the TUN stack without TPROXY."), color: '#28a745' }
+        { id: 'tproxy', label: 'Tproxy (TCP + UDP)', description: _("Use Tproxy for both protocols when you want transparent interception without a virtual interface."), color: light ? '#155ba5' : '#8cc4ff' },
+        { id: 'mixed', label: 'Tproxy (TCP) + Tun (UDP)', description: _("Keep TCP on Tproxy and use the selected Tun stack for UDP. Useful when UDP works better through Tun on your setup."), color: light ? '#8a460e' : '#ffbd83' },
+        { id: 'redirect_tproxy', label: 'Redir (TCP) + Tproxy (UDP)', description: _("Redirect TCP to the router listener and use Tproxy for UDP. Useful when you prefer Redir for TCP and want to avoid a virtual interface."), color: light ? '#5b398d' : '#cdb1ff' },
+        { id: 'redirect_tun', label: 'Redir (TCP) + Tun (UDP)', description: _("Redirect TCP to the router listener and use the selected Tun stack for UDP. Useful when Redir suits TCP and UDP works better through Tun."), color: light ? '#126c67' : '#7bddd2' },
+        { id: 'tun', label: 'Tun (TCP + UDP)', description: _("Use the same Tun interface and stack for both protocols when you want to handle TCP and UDP without Tproxy."), color: light ? '#24663a' : '#a4dfae' }
     ];
     container.prepend(settingsFaq('proxy-mode-faq',
         E('h3', { style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Proxy Mode')),
         E('div', {}, [
-            E('p', { style: 'margin:0 0 10px;' }, _('TPROXY keeps the original destination for Mihomo. REDIR redirects TCP to a listener on the router. TUN sends the selected traffic through clash-tun and uses the configured TUN stack.')),
+            E('p', { style: 'margin:0 0 10px;' }, _('Tproxy keeps the original destination for Mihomo. Redir redirects TCP to a listener on the router. Tun sends the selected traffic through clash-tun and uses the configured Tun stack.')),
             E('dl', { style: 'margin:0;display:grid;gap:8px;' },
                 modes.map(mode => E('div', {
                     style: 'padding-top:8px;border-top:1px solid ' + PANEL_BORDER + ';'
-                }, [E('dt', { style: 'display:inline;color:var(--asclash-faq-accent);font-weight:600;' }, mode.label),
+                }, [E('dt', { style: 'display:inline;color:' + mode.color + ';font-weight:600;' }, mode.label),
                     ' — ',
                     E('dd', { style: 'display:inline;margin:0;' }, mode.description)])))
         ])));
@@ -1700,7 +1814,23 @@ function settingsDisclosure(title, children, titleStyle = SETTINGS_HEADING_STYLE
     ]);
 }
 
-function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, enableHwid, hwidUserAgent, hwidDeviceOS, wanDnsEnabled, wanDnsPort) {
+function createDirectSubnetsSection(value) {
+    const input = E('textarea', {
+        class: 'cbi-input-textarea', id: 'asclash-direct-subnets', rows: 5,
+        'aria-describedby': 'asclash-direct-subnets-help', style: 'width:100%;box-sizing:border-box;'
+    }, value.split(',').join('\n'));
+    const reset = E('button', {
+        type: 'button', class: 'btn', click: () => { input.value = DEFAULT_DIRECT_SUBNETS.split(',').join('\n'); }
+    }, _('Restore default subnets'));
+    return E('div', { style: settingsCardStyle() }, [
+        E('label', { for: input.id, style: SETTINGS_HEADING_STYLE }, _('Subnets that bypass the core')),
+        E('p', { id: 'asclash-direct-subnets-help', class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE },
+            _('Enter one IPv4 CIDR per line. These destinations bypass Mihomo before the CIDR and Fake-IP rules. Clear the list to remove all exclusions from this setting.')),
+        input, reset
+    ]);
+}
+
+function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, enableHwid, hwidUserAgent, hwidDeviceOS, wanDnsEnabled, wanDnsPort, blockEncryptedDns) {
     const dns = E('div', { style: 'display:grid;gap:8px;margin:10px 0;min-width:0;' });
     const settingsContainer = E('div', { style: 'display:grid;gap:8px;margin:10px 0;' });
 
@@ -1751,9 +1881,21 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
                 forceDnsCheckbox,
                 E('span', '🔒 ' + _('Force client DNS through the router (TCP/UDP 53)'))
             ]),
-            _('Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked.'))
+            _('Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. This redirect applies only to port 53.'))
     ]);
     dns.appendChild(forceDnsRow);
+    const blockEncryptedDnsCheckbox = E('input', { type: 'checkbox', id: 'block_encrypted_dns' });
+    dns.appendChild(E('div', { style: cardStyle }, [
+        settingsFaq('encrypted-dns-faq',
+            E('label', { for: 'block_encrypted_dns', style: cardHeaderStyle }, [
+                blockEncryptedDnsCheckbox,
+                E('span', {}, _('Block DoT and DoQ (TCP/UDP 853)'))
+            ]),
+            E('div', {}, [
+                E('p', {}, _('Blocks external IPv4 DoT and DoQ on port 853 for clients on the detected LAN bridge, including its Wi-Fi clients. Devices selected for direct access and the router itself are exempt.')),
+                E('p', {}, _('Use with forced DNS to route ordinary DNS to the router. Clients with a strict Private DNS provider may lose DNS access until they change their settings. This option does not block DoH or IPv6.'))
+            ]))
+    ]));
     dns.appendChild(wanDnsRow);
     settingsContainer.appendChild(blockQuicLabel);
 
@@ -1796,6 +1938,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     setTimeout(() => {
         blockQuicCheckbox.checked = blockQuic;
         forceDnsCheckbox.checked = forceDnsRedirect;
+        blockEncryptedDnsCheckbox.checked = blockEncryptedDns;
         tmpfsCheckbox.checked = useTmpfsRules;
         smartWeightsCheckbox.checked = showSmartWeights;
     }, 0);
@@ -2030,8 +2173,10 @@ return view.extend({
             settings.hwidUserAgent,
             settings.hwidDeviceOS,
             settings.wanDnsEnabled,
-            settings.wanDnsPort
+            settings.wanDnsPort,
+            settings.blockEncryptedDns
         );
+        const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets);
         let dhcpDevices = [];
         let dhcpReservationsAvailable = true;
         try {
@@ -2174,6 +2319,17 @@ return view.extend({
                     selected.push(cb.value);
                 });
 
+                const subnetsInput = directSubnetsSection.querySelector('textarea');
+                const directSubnets = subnetsInput.value.split(/[\s,]+/).filter(Boolean);
+                if (directSubnets.some(entry => {
+                    const [address, bits, ...rest] = entry.split('/');
+                    return rest.length || !normalizeDhcpIPv4(address) || !/^(?:[1-9]|[12][0-9]|3[0-2])$/.test(bits);
+                })) {
+                    ui.addNotification(null, E('p', _('Enter valid IPv4 subnets with prefix lengths from 1 to 32.')), 'error');
+                    subnetsInput.focus();
+                    return;
+                }
+
                 const success = await saveSettings(
                     mode,
                     savedProxyMode,
@@ -2190,7 +2346,9 @@ return view.extend({
                     hwidDeviceOS,
                     settings.mihomoReleaseRepo,
                     managedDirectIPs,
-                    dns.querySelector('#wan_dns_enabled').checked
+                    dns.querySelector('#wan_dns_enabled').checked,
+                    dns.querySelector('#block_encrypted_dns').checked,
+                    [...new Set(directSubnets)].join(',')
                 );
 
                 if (success) {
@@ -2329,9 +2487,9 @@ return view.extend({
             'style': 'margin-left: 10px;'
         }, _('Restart Service'));
 
-        const buttonContainer = E('div', { 'style': 'margin: 20px 0; text-align: center;' }, [
+        const buttonContainer = E('div', { 'style': 'margin: 8px 0 20px; text-align: center;' }, [
             E('div', {
-                style: 'margin:12px 0 6px;padding:8px 12px;background:' + PANEL_STATUS_WARN +
+                style: 'margin:0 0 12px;padding:8px 12px;background:' + PANEL_STATUS_WARN +
                     ';border-left:4px solid #ffc107;border-radius:4px;font-size:12px;text-align:start;color:' +
                     (light ? '#856404' : '#fcd34d') + ';'
             }, _('Restart Clash service after saving changes')),
@@ -2414,22 +2572,24 @@ return view.extend({
         }, 100);
 
         proxyModeSection.appendChild(tunStackSection);
+        proxyModeSection.appendChild(createFlowOffloadControls());
         const view = E([
             proxyModeSection,
             E('section', { class: 'cbi-section', style: settingsCardStyle() }, [
                 settingsFaq('interfaces-faq',
                     E('h3', { style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Interfaces')),
-                    E('ul', { style: 'margin:0;padding-inline-start:20px;display:grid;gap:6px;' }, [
-                        E('li', {}, _('In Exclude mode, ASClash processes eligible interfaces except the selected ones. Enable automatic WAN detection if the uplink name can change.')),
-                        E('li', {}, _('In Explicit mode, ASClash processes only the selected interfaces. Automatic LAN detection adds the detected bridge. Select guest networks separately if they also need proxy processing.'))
+                    E('div', {}, [
+                        E('p', {}, _('In Exclude mode, ASClash processes eligible interfaces except the selected ones. Enable automatic WAN detection if the uplink name can change.')),
+                        E('p', {}, _('In Explicit mode, ASClash processes only the selected interfaces. Automatic LAN detection adds the detected bridge. Select guest networks separately if they also need proxy processing.'))
                     ])),
                 E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE }, _('Choose how to handle network interfaces for proxy processing.')),
                 statusSection,
                 settingsDisclosure(_('Interface Processing Mode'), [modeSelector, autoDetectOptions, interfaceSelector], SETTINGS_LABEL_STYLE)
             ]),
-            settingsDisclosure(_('DNS and device bypass'), [additionalSettings.dns, deviceDirectSection.element]),
+            settingsDisclosure(_('DNS and device bypass'), [additionalSettings.dns, deviceDirectSection.element, directSubnetsSection]),
             additionalSettings.advanced,
-            buttonContainer
+            buttonContainer,
+            view_asclash_utils.createVersionFooter()
         ]);
 
         return view;

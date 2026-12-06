@@ -6,9 +6,9 @@ const assert = require('node:assert/strict');
 
 const sourcePath = path.join(__dirname, '..', 'luci-app-asclash', 'rootfs', 'www', 'luci-static', 'resources', 'view', 'asclash', 'kernel.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
-const { interceptionCounters, observedTrafficScope, trafficPollInterval } = new Function(source.slice(
+const { interceptionCounters, observedTrafficScope, accumulateTrafficScope, trafficPollInterval } = new Function(source.slice(
 	source.indexOf('function interceptionCounters('), source.indexOf('async function updateRuntimeBadges(')) +
-	'\nreturn { interceptionCounters, observedTrafficScope, trafficPollInterval };')();
+	'\nreturn { interceptionCounters, observedTrafficScope, accumulateTrafficScope, trafficPollInterval };')();
 const traffic = (core, direct, chain = 7) => interceptionCounters(
 	'chain traffic_observation { # handle ' + chain + '\n' +
 	'counter packets ' + core + ' bytes 100 comment "asclash-observed-core" # handle 8\n' +
@@ -22,6 +22,12 @@ assert.equal(observedTrafficScope(baseline, traffic(4, 7)), 'idle');
 assert.equal(observedTrafficScope(baseline, traffic(1, 7)), 'unknown');
 assert.equal(observedTrafficScope(baseline, traffic(6, 8, 10)), 'unknown');
 assert.equal(observedTrafficScope(baseline, interceptionCounters('')), 'unknown');
+assert.equal(accumulateTrafficScope('idle', 'direct'), 'direct');
+assert.equal(accumulateTrafficScope('direct', 'idle'), 'direct');
+assert.equal(accumulateTrafficScope('direct', 'all'), 'selective');
+assert.equal(accumulateTrafficScope('all', 'direct'), 'selective');
+assert.equal(accumulateTrafficScope('selective', 'all'), 'selective');
+assert.equal(accumulateTrafficScope('selective', 'unknown'), 'sampling');
 assert.equal(trafficPollInterval('sampling'), 2500);
 assert.equal(trafficPollInterval('idle'), 5000);
 assert.equal(trafficPollInterval('selective'), 10000);

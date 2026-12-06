@@ -1373,7 +1373,7 @@ msgstr "此区域由 AND 规则中的 IP-CIDR 条目生成，条目可直接指�
 msgid "Force client DNS through the router (TCP/UDP 53)"
 msgstr "强制客户端 DNS 经由路由器（TCP/UDP 53 端口）"
 
-msgid "Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. In Explicit mode with Fake-IP whitelist/rule, SRC-IP-CIDR DIRECT sources are exempt from this redirect. Devices already using router DNS via DHCP still use dnsmasq shared upstream; per-client DNS upstreams are not configured. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked."
+msgid "Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. In Explicit mode with Fake-IP whitelist/rule, SRC-IP-CIDR DIRECT sources are exempt from this redirect. Devices already using router DNS via DHCP still use dnsmasq shared upstream; per-client DNS upstreams are not configured. New port-53 flows take precedence over later firewall redirects. This redirect applies only to port 53."
 msgstr "将 ASClash 处理接口上的客户端 DNS 请求重定向到路由器解析器（dnsmasq 必须监听 53 端口）。路由器自身请求、WAN 入站流量和被排除接口不会拦截。在 Explicit 模式且使用 Fake-IP whitelist/rule 时，SRC-IP-CIDR DIRECT 来源不受此重定向影响。已通过 DHCP 使用路由器 DNS 的设备仍使用 dnsmasq 共享上游；不会为每个客户端单独设置 DNS 上游。新建的 53 端口连接优先于后续 firewall 重定向规则。不阻止 DoT/DoH。"
 
 msgid "Forced DNS"
@@ -1713,7 +1713,7 @@ msgstr "已暂停：独立 DNS 不可用"
 msgid "Selected devices on the detected LAN bypass Mihomo and use a separate DNS listener. If the listener is unavailable, the regular network policy applies."
 msgstr "检测到的局域网中，选定的设备绕过 Mihomo，并使用独立的 DNS 监听器。如果该监听器不可用，则应用常规网络策略。"
 
-msgid "Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. DoT/DoH are not blocked."
+msgid "Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. This redirect applies only to port 53."
 msgstr "将 ASClash 处理的接口上的客户端 DNS 请求重定向到路由器的解析器（dnsmasq 必须监听 53 端口）。不会拦截路由器自身的请求、WAN 入站流量或已排除接口的流量。处于直连模式的选定 DHCP 设备使用独立的 DNS 监听器。新的 53 端口连接优先于后续防火墙重定向规则。DoT 和 DoH 不会被阻止。"
 
 msgid "DNS and device bypass"
@@ -1767,20 +1767,20 @@ msgstr "ASClash REDIRECT 监听器标记无效。"
 msgid "Choose how TCP and UDP are sent to Mihomo. The selected mode applies to traffic that matches the ASClash interception rules."
 msgstr "选择将 TCP 和 UDP 交给 Mihomo 的方式。该模式适用于匹配 ASClash 拦截规则的流量。"
 
-msgid "TCP and UDP use TPROXY. Choose this to intercept both protocols without a virtual interface."
-msgstr "TCP 和 UDP 均使用 TPROXY。适合在不使用虚拟接口的情况下拦截两种协议。"
+msgid "Use Tproxy for both protocols when you want transparent interception without a virtual interface."
+msgstr "两个协议均使用 Tproxy，适合无需虚拟接口的透明接管。"
 
-msgid "TCP uses TPROXY and UDP uses clash-tun. Choose this to keep TPROXY for TCP while routing UDP through the TUN stack."
-msgstr "TCP 使用 TPROXY，UDP 使用 clash-tun。适合保留 TCP 的 TPROXY 并通过 TUN 协议栈处理 UDP。"
+msgid "Keep TCP on Tproxy and use the selected Tun stack for UDP. Useful when UDP works better through Tun on your setup."
+msgstr "TCP 使用 Tproxy，UDP 使用所选 Tun 栈。适合 UDP 经 Tun 更稳定的环境。"
 
-msgid "The REDIR listener runs on the router and receives TCP redirected by ASClash from LAN devices and the router itself. UDP uses TPROXY."
-msgstr "REDIR 监听器在路由器上运行，接收 ASClash 从局域网设备和路由器本机重定向的 TCP 流量。UDP 使用 TPROXY。"
+msgid "Redirect TCP to the router listener and use Tproxy for UDP. Useful when you prefer Redir for TCP and want to avoid a virtual interface."
+msgstr "TCP 重定向到路由器监听端口，UDP 使用 Tproxy。适合 TCP 使用 Redir 且无需虚拟接口的场景。"
 
-msgid "The REDIR listener runs on the router and receives TCP redirected by ASClash from LAN devices and the router itself. UDP uses clash-tun."
-msgstr "REDIR 监听器在路由器上运行，接收 ASClash 从局域网设备和路由器本机重定向的 TCP 流量。UDP 使用 clash-tun。"
+msgid "Redirect TCP to the router listener and use the selected Tun stack for UDP. Useful when Redir suits TCP and UDP works better through Tun."
+msgstr "TCP 重定向到路由器监听端口，UDP 使用所选 Tun 栈。适合 TCP 使用 Redir 且 UDP 经 Tun 更稳定的场景。"
 
-msgid "TCP and UDP use clash-tun. Choose this to route both protocols through the TUN stack without TPROXY."
-msgstr "TCP 和 UDP 均通过 clash-tun。适合在不使用 TPROXY 的情况下通过 TUN 协议栈处理两种协议。"
+msgid "Use the same Tun interface and stack for both protocols when you want to handle TCP and UDP without Tproxy."
+msgstr "两个协议共用同一 Tun 接口和协议栈，适合无需 Tproxy 的场景。"
 
 msgid "Kernel"
 msgstr "内核"
@@ -1824,8 +1824,8 @@ msgstr "SRC-PORT 条件由内核处理。"
 msgid "The AND rule contains a condition that ASClash cannot represent in nftables."
 msgstr "此 AND 规则包含 ASClash 无法转换为 nftables 的条件。"
 
-msgid "TPROXY keeps the original destination for Mihomo. REDIR redirects TCP to a listener on the router. TUN sends the selected traffic through clash-tun and uses the configured TUN stack."
-msgstr "TPROXY 为 Mihomo 保留连接的原始目标。REDIR 将 TCP 重定向到路由器上的监听器。TUN 通过 clash-tun 转发选定流量，并使用配置的 TUN 协议栈。"
+msgid "Tproxy keeps the original destination for Mihomo. Redir redirects TCP to a listener on the router. Tun sends the selected traffic through clash-tun and uses the configured Tun stack."
+msgstr "Tproxy 为 Mihomo 保留连接的原始目标。Redir 将 TCP 重定向到路由器上的监听器。Tun 通过 clash-tun 转发选定流量，并使用配置的 Tun 协议栈。"
 
 msgid "How to read the network checks"
 msgstr "如何解读网络检查"
@@ -1932,8 +1932,8 @@ msgstr "选择性流量接管"
 msgid "Traffic interception inactive"
 msgstr "未向内核转交流量"
 
-msgid "Traffic interception not verified"
-msgstr "流量接管状态未验证"
+msgid "Interception unchecked"
+msgstr "接管未验证"
 
 msgid "Checking traffic interception…"
 msgstr "正在检查流量接管…"
@@ -1941,32 +1941,32 @@ msgstr "正在检查流量接管…"
 msgid "Invalid or unsupported YAML alias"
 msgstr "无效或不受支持的 YAML 别名"
 
-msgid "All observed LAN traffic marked for Mihomo"
-msgstr "观察到的所有 LAN 流量均标记给 Mihomo"
+msgid "Interception observed"
+msgstr "已观察到接管"
 
-msgid "Observed LAN traffic split"
-msgstr "观察到的 LAN 流量分流"
+msgid "Selective interception"
+msgstr "选择性接管"
 
-msgid "Observed LAN traffic bypassed Mihomo"
-msgstr "观察到的 LAN 流量绕过 Mihomo"
+msgid "Bypass observed"
+msgstr "已观察到绕行"
 
-msgid "No new LAN traffic observed"
-msgstr "未观察到新的 LAN 流量"
+msgid "Waiting for LAN traffic"
+msgstr "等待 LAN 流量"
 
-msgid "Mihomo unavailable"
-msgstr "Mihomo 不可用"
+msgid "Core unavailable"
+msgstr "内核不可用"
 
-msgid "Traffic marked, Mihomo unavailable"
-msgstr "流量已标记，Mihomo 不可用"
+msgid "Marked, core down"
+msgstr "已标记，内核停用"
 
-msgid "Observation covers new IPv4 TCP/UDP traffic on the detected LAN. Counters show firewall marks, not delivery to Mihomo."
-msgstr "观察检测到的 LAN 上的新 IPv4 TCP/UDP 流量。计数器显示防火墙标记，不代表流量已送达 Mihomo。"
+msgid "Open a new IPv4 connection from a LAN device to collect a sample. Selective interception requires observing both marked traffic and bypass. Firewall marks do not confirm delivery to Mihomo."
+msgstr "请从 LAN 设备发起新的 IPv4 连接以进行采样。观察到接管和绕行后才显示选择性接管。防火墙标记无法确认流量是否送达 Mihomo。"
 
-msgid "Collecting LAN traffic sample"
-msgstr "正在采集 LAN 流量"
+msgid "Sampling traffic"
+msgstr "正在采样"
 
-msgid "LAN traffic counters unavailable"
-msgstr "LAN 流量计数器不可用"
+msgid "Counters unavailable"
+msgstr "计数器不可用"
 
 msgid "Custom Mihomo build"
 msgstr "自定义 Mihomo 构建"
@@ -1979,3 +1979,102 @@ msgstr "已安装的内核与所选更新来源不同。配置验证使用已安
 
 msgid "Installed core: %s"
 msgstr "已安装内核：%s"
+
+msgid "nftables flowtables"
+msgstr "nftables 流表"
+
+msgid "Use OpenWrt settings"
+msgstr "沿用 OpenWrt 设置"
+
+msgid "Software"
+msgstr "软件加速"
+
+msgid "Hardware"
+msgstr "硬件加速"
+
+msgid "Checking and reloading the firewall…"
+msgstr "正在检查并重载防火墙…"
+
+msgid "Check connectivity and confirm within 45 seconds. The previous settings are restored if you do not confirm."
+msgstr "请检查网络连接并在 45 秒内确认，超时将恢复之前的设置。"
+
+msgid "Flow offload settings saved."
+msgstr "流量加速设置已保存。"
+
+msgid "Confirmation expired. Previous settings restored."
+msgstr "确认超时，已恢复之前的设置。"
+
+msgid "Save or discard pending firewall edits before applying flow offload."
+msgstr "应用流量加速前，请保存或放弃待处理的防火墙修改。"
+
+msgid "Flow offload could not be applied. Previous settings retained or restored."
+msgstr "无法应用流量加速，已保留或恢复之前的设置。"
+
+msgid "Firewall reload failed during rollback. Check the system log."
+msgstr "回滚时未能重载防火墙，请检查系统日志。"
+
+msgid "Check support"
+msgstr "检查支持"
+
+msgid "Test and apply"
+msgstr "测试并应用"
+
+msgid "Keep settings"
+msgstr "保留设置"
+
+msgid "Flow offload"
+msgstr "流量加速"
+
+msgid "Uses OpenWrt firewall acceleration for forwarded traffic. Applying a mode changes the router-wide firewall setting."
+msgstr "使用 OpenWrt 防火墙加速转发流量。应用模式会更改整个路由器的防火墙设置。"
+
+msgid "Configured: %s · Active in firewall: %s"
+msgstr "配置：%s · 防火墙生效模式：%s"
+
+msgid "Could not read flow offload status."
+msgstr "无法读取流量加速状态。"
+
+msgid "Firewall precheck passed. Hardware acceleration is confirmed only on a forwarded connection."
+msgstr "防火墙预检查通过。硬件加速需通过实际转发连接确认。"
+
+msgid "Firewall precheck failed or the selected mode is unavailable."
+msgstr "防火墙预检查失败或所选模式不可用。"
+
+msgid "Could not complete the action. Check the current firewall state."
+msgstr "操作未完成，请检查当前防火墙状态。"
+
+msgid "Flow offload reduces CPU work for established forwarded connections. Software offload uses the Linux fast path. Hardware offload can use the router’s network hardware, where supported."
+msgstr "流量加速可降低已建立转发连接的 CPU 开销。软件加速使用 Linux 快速路径，硬件加速在支持时可使用路由器的网络硬件。"
+
+msgid "Check support validates the firewall and tests a flowtable without applying it. To confirm hardware acceleration, observe a forwarded connection after enabling it."
+msgstr "“检查支持”会验证防火墙并试验流表，不会应用配置。启用后可通过实际转发连接确认硬件加速。"
+
+msgid "Use OpenWrt settings leaves the firewall unchanged. After testing a new mode, confirm it within 45 seconds to save it."
+msgstr "“沿用 OpenWrt 设置”不会更改防火墙。试用新模式后，请在 45 秒内确认以保存。"
+
+msgid "Block DoT and DoQ (TCP/UDP 853)"
+msgstr "阻止 DoT 和 DoQ（TCP/UDP 853）"
+
+msgid "Blocks external IPv4 DoT and DoQ on port 853 for clients on the detected LAN bridge, including its Wi-Fi clients. Devices selected for direct access and the router itself are exempt."
+msgstr "阻止检测到的 LAN 网桥及其 Wi‑Fi 客户端经 IPv4 使用外部 DoT 和 DoQ（端口 853）。直连设备和路由器自身不受限制。"
+
+msgid "Use with forced DNS to route ordinary DNS to the router. Clients with a strict Private DNS provider may lose DNS access until they change their settings. This option does not block DoH or IPv6."
+msgstr "启用强制 DNS 可将普通 DNS 请求转到路由器。严格指定私有 DNS 的设备可能在更改设置前无法解析域名。此选项不阻止 DoH 或 IPv6。"
+
+msgid "Restore default subnets"
+msgstr "恢复默认子网"
+
+msgid "Subnets that bypass the core"
+msgstr "绕过内核的子网"
+
+msgid "Enter one IPv4 CIDR per line. These destinations bypass Mihomo before the CIDR and Fake-IP rules. Clear the list to remove all exclusions from this setting."
+msgstr "每行输入一个 IPv4 CIDR。此列表优先于 CIDR 和 Fake-IP 规则，让目标绕过 Mihomo。清空列表可移除此设置中的全部例外。"
+
+msgid "Enter valid IPv4 subnets with prefix lengths from 1 to 32."
+msgstr "请输入前缀长度为 1 到 32 的有效 IPv4 子网。"
+
+msgid "Invalid subnet in the direct bypass list"
+msgstr "绕过列表中有无效子网"
+
+msgid "A direct bypass subnet overlaps the Fake-IP range"
+msgstr "绕过子网与 Fake-IP 范围重叠"
