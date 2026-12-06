@@ -719,12 +719,10 @@ decode_base64() {
 
 # Function to extract proxy-providers configuration from config.yaml
 extract_proxy_providers() {
-    if [ -n "${firewall_config_snapshot:-}" ]; then
-        cat "$firewall_config_snapshot/subscription-providers"
-        return $?
-    fi
-    [ -f "$CONFIG_FILE" ] || return 1
-    prepare_grouped_ipcidr_file "$CONFIG_FILE" subscription_config_go read-proxy-providers
+    [ -n "${firewall_config_snapshot:-}" ] || return 1
+    local providers="$firewall_config_snapshot/subscription-providers"
+    [ -f "$providers" ] && [ -r "$providers" ] || return 1
+    cat "$providers"
 }
 
 # Function to get base directory for proxy-providers paths
@@ -2323,25 +2321,14 @@ extract_server_ips() {
     local all_servers=""
     local subscription_servers=""
 
-    # Extract servers from main proxies section
-    local config_servers
-    if [ -n "${firewall_config_snapshot:-}" ]; then
-        config_servers=$(cat "$firewall_config_snapshot/proxy-servers") || return 1
-    else
-        config_servers=$(prepare_grouped_ipcidr_file "$CONFIG_FILE" static_proxy_config_go read-proxy-servers) || return 1
-    fi
+    # Read static endpoints and subscription information from the same snapshot.
+    local config_servers providers
+    [ -n "${firewall_config_snapshot:-}" ] || return 1
+    config_servers=$(cat "$firewall_config_snapshot/proxy-servers") || return 1
+    providers="$firewall_config_snapshot/subscription-providers"
+    [ -f "$providers" ] && [ -r "$providers" ] || return 1
 
-    # Check if proxy-providers exist before processing subscriptions
-    local providers_exist=false providers
-    if [ -n "${firewall_config_snapshot:-}" ]; then
-        providers="$firewall_config_snapshot/subscription-providers"
-        [ -f "$providers" ] && [ -r "$providers" ] || return 1
-        [ ! -s "$providers" ] || providers_exist=true
-    else
-        providers=$(extract_proxy_providers) || return 1
-        [ -z "$providers" ] || providers_exist=true
-    fi
-    if [ "$providers_exist" = false ]; then
+    if [ ! -s "$providers" ]; then
         msg "No proxy-providers configured, using only config servers"
         subscription_servers=""
     else

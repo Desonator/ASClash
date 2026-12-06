@@ -15,9 +15,7 @@ awk '
   active && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ /^cache_subscription_ips\(\) \{/ { exit }
   active { print }
 ' "$RULES_SCRIPT" >> "$TEST_DIR/functions"
-sed -n -e '/^extract_proxy_providers() {/,/^}/p' -e '/^prepare_grouped_ipcidr_file() {/,/^}/p' \
-    -e '/^run_grouped_renderer_stage() (/,/^)/p' "$RULES_SCRIPT" |
-    sed "s@/opt/clash/lib/grouped-go@$TEST_DIR@g" >> "$TEST_DIR/functions"
+sed -n '/^extract_proxy_providers() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/functions"
 . "$TEST_DIR/functions"
 ASCLASH_PROFILE_FILE="$TEST_DIR/profile"
 profile_now_ms() { printf '100\n'; }
@@ -38,11 +36,12 @@ proxy-providers: {
 }
 YAML
 printf 'one|first|10\ntwo|second|20\n' > "$TEST_DIR/providers-expected"
+if firewall_config_snapshot='' extract_proxy_providers; then exit 1; fi
+mkdir "$TEST_DIR/snapshot"
+firewall_config_snapshot="$TEST_DIR/snapshot"
+"$TEST_DIR/cidr-intersect" read-firewall-config "$TEST_DIR/snapshot" < "$CONFIG_FILE"
 extract_proxy_providers > "$TEST_DIR/providers-actual"
 cmp "$TEST_DIR/providers-expected" "$TEST_DIR/providers-actual"
-mkdir "$TEST_DIR/snapshot"
-"$TEST_DIR/cidr-intersect" read-firewall-config "$TEST_DIR/snapshot" < "$CONFIG_FILE"
-cmp "$TEST_DIR/providers-expected" "$TEST_DIR/snapshot/subscription-providers"
 sed -n -e '/^decode_base64() {/,/^}/p' -e '/^extract_subscription_url_servers() {/,/^}/p' \
     -e '/^extract_servers_from_subscription() {/,/^}/p' "$RULES_SCRIPT" > "$TEST_DIR/parser"
 . "$TEST_DIR/parser"
@@ -85,11 +84,12 @@ grep -q '^192.0.2.1$' "$SUBSCRIPTION_CACHE_FILE"
 grep -q '^192.0.2.50$' "$SUBSCRIPTION_CACHE_FILE"
 [ ! -e "$SUBSCRIPTION_LOCK_FILE" ]
 cp "$SUBSCRIPTION_CACHE_FILE" "$TEST_DIR/cache-before"
-printf '%s\n' 'proxy-providers: *missing' > "$CONFIG_FILE"
+rm "$firewall_config_snapshot/subscription-providers"
 if cache_subscription_ips; then exit 1; fi
 cmp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
 [ ! -e "$SUBSCRIPTION_LOCK_FILE" ]
 printf '%s\n' 'proxy-providers: {}' > "$CONFIG_FILE"
+"$TEST_DIR/cidr-intersect" read-firewall-config "$TEST_DIR/snapshot" < "$CONFIG_FILE"
 cache_subscription_ips
 [ ! -s "$SUBSCRIPTION_CACHE_FILE" ]
 printf '%s\n' 'Subscription DNS deduplication and incomplete-source checks passed.'
