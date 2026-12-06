@@ -559,8 +559,13 @@ return view.extend({
             L.resolveDefault(fs.read('/tmp/clash/fakeip_port_groups.digest'), ''),
             L.resolveDefault(fs.read('/opt/clash/settings'), '')
         ]);
+        const githubSource = (settingsContent.match(/^DIRECT_SUBNETS_URL=.*$/gm) || []).at(-1)?.slice('DIRECT_SUBNETS_URL='.length).trim();
+        const githubStatus = githubSource ? await L.resolveDefault(
+            fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status', 'summary']), null) : null;
         return {
             isWhitelistMode: detectFakeIpWhitelistMode(configContent),
+            githubSource,
+            githubCache: githubStatus?.code === 0 ? /^(\d+)\|(\d+)$/.exec(githubStatus.stdout.trim()) : null,
             whitelistSummary,
             groupedSummary,
             configContent,
@@ -788,6 +793,42 @@ return view.extend({
             combineFaqWithHeading(groupedBlock);
             whitelistSections.push(groupedBlock);
 
+        }
+        if (data?.githubSource && Number(data.githubCache?.[2]) > 0) {
+            const [, count] = data.githubCache;
+            const filename = data.githubSource.split('/').at(-1);
+            const provider = filename.replace(/\.[^.]+$/, '') || filename;
+            const countLabel = isRussian ? 'CIDR записей' : _('CIDR entries');
+            const githubBlock = E('div', { class: 'asclash-firewall-card', style: whitelistCardStyle }, [
+                E('div', { class: 'asclash-card-heading', style: 'display:flex;align-items:center;margin-bottom:8px;' }, [
+                    E('span', { style: 'display:inline-block;background:#0066cc;color:white;padding:2px 8px;border-radius:3px;font-size:11px;font-weight:bold;margin-right:10px;white-space:nowrap;' }, _('FIREWALL')),
+                    E('h3', { style: 'margin:0;color:#0066cc;' }, _('Subnets that bypass the core'))
+                ]),
+                E('details', { class: 'asclash-faq' }, [
+                    E('summary', {}, _('FAQ')),
+                    E('div', { class: 'asclash-faq-content' }, [
+                        E('p', {}, _('Imported subnets also bypass Mihomo when they overlap interception lists. A subnet that overlaps the Fake-IP range rejects the update and keeps the previous list.'))
+                    ])
+                ]),
+                E('div', { class: 'asclash-metric', style: innerPanelStyle }, [
+                    E('strong', {}, _('Total IP-CIDR entries')),
+                    E('span', {}, count)
+                ]),
+                E('div', { class: 'asclash-table-wrap', style: innerPanelStyle }, [
+                    E('table', { class: 'table asclash-data-table' }, [
+                        E('thead', {}, [E('tr', {}, [
+                            E('th', { style: 'text-align:left;' }, isRussian ? 'Провайдер' : _('Provider')),
+                            E('th', { style: 'text-align:right;' }, countLabel)
+                        ])]),
+                        E('tbody', {}, [E('tr', {}, [
+                            E('td', { title: data.githubSource, style: 'overflow-wrap:anywhere;' }, provider),
+                            E('td', { 'data-label': countLabel, style: 'text-align:right;' }, count)
+                        ])])
+                    ])
+                ])
+            ]);
+            combineFaqWithHeading(githubBlock);
+            whitelistSections.unshift(githubBlock);
         }
         return whitelistSections;
         }

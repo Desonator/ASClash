@@ -2081,8 +2081,20 @@ msgstr "Восстановить подсети по умолчанию"
 msgid "Subnets that bypass the core"
 msgstr "Подсети мимо ядра"
 
-msgid "Enter one IPv4 CIDR per line. These destinations bypass Mihomo before the CIDR and Fake-IP rules. Clear the list to remove all exclusions from this setting."
-msgstr "Укажите по одной IPv4-подсети CIDR в строке. Эти назначения обходят Mihomo до проверки правил CIDR и Fake-IP. Пустой список отключает эти исключения."
+msgid "Add IPv4 subnets in CIDR notation. These destinations bypass Mihomo before the CIDR and Fake-IP rules."
+msgstr "Добавьте подсети IPv4 в формате CIDR. Эти назначения обходят Mihomo до проверки правил CIDR и Fake-IP."
+
+msgid "IPv4 subnet in CIDR notation"
+msgstr "Подсеть IPv4 в формате CIDR"
+
+msgid "No manual subnets added."
+msgstr "Ручной список подсетей пуст."
+
+msgid "Add subnet"
+msgstr "Добавить подсеть"
+
+msgid "Remove subnet %s"
+msgstr "Удалить подсеть %s"
 
 msgid "Enter valid IPv4 subnets with prefix lengths from 1 to 32."
 msgstr "Укажите корректные подсети IPv4 с длиной префикса от 1 до 32."
@@ -2126,11 +2138,26 @@ msgstr "Укажите ссылку на публичный файл GitHub."
 msgid "Cached GitHub subnets"
 msgstr "Подсети GitHub из кэша"
 
-msgid "Supports IPv4 CIDR text, YAML payload lists and IP-CIDR MRS. For MRS, the installed core converts the file, and IPv6 prefixes are skipped."
-msgstr "Поддерживаются текстовый список IPv4 CIDR, YAML с payload и IP-CIDR MRS. MRS преобразует установленное ядро, IPv6-префиксы пропускаются."
+msgid "Supports IPv4 CIDR text, YAML payload lists and IP-CIDR MRS. ASClash reads MRS directly and skips IPv6 prefixes."
+msgstr "Поддерживаются текстовые списки IPv4 CIDR, YAML со списком payload и IP-CIDR MRS. ASClash читает MRS напрямую и пропускает префиксы IPv6."
 
 msgid "Imported subnets also bypass Mihomo when they overlap interception lists. A subnet that overlaps the Fake-IP range rejects the update and keeps the previous list."
 msgstr "Импортированные подсети идут мимо Mihomo даже при совпадении со списками перехвата. Если подсеть пересекается с диапазоном Fake-IP, обновление отклоняется и сохраняется прежний список."
 
-msgid "Save a public GitHub file URL, then update the list. ASClash uses the cached copy when GitHub is unavailable."
-msgstr "Сохраните ссылку на публичный файл GitHub, затем обновите список. При недоступности GitHub ASClash использует локальную копию."
+msgid "Save and update GitHub list"
+msgstr "Сохранить и обновить"
+
+msgid "Could not save the GitHub subnet link."
+msgstr "Не удалось сохранить ссылку GitHub."
+
+msgid "Paste a public GitHub file URL and click Save and update. ASClash uses the cached copy when GitHub is unavailable."
+msgstr "Вставьте ссылку на публичный файл GitHub и нажмите «Сохранить и обновить». При недоступности GitHub ASClash использует локальную копию."
+
+msgid "Awaiting confirmation"
+msgstr "Ожидает подтверждения"
+
+msgid "Unsaved changes"
+msgstr "Есть несохранённые изменения"
+
+msgid "Configured: %s"
+msgstr "Настроено: %s"

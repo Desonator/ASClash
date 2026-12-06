@@ -620,7 +620,7 @@ function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
         'style': 'margin:12px 0;padding:12px;border:1px solid ' + PANEL_BORDER + ';border-radius:5px;background:' + PANEL_CARD_BG + ';color:' + PANEL_TEXT + ';'
     });
     container.appendChild(settingsFaq('direct-devices-faq',
-        E('div', { style: SETTINGS_LABEL_STYLE }, _('Direct routing for reserved DHCP devices')),
+        E('div', { style: SETTINGS_LABEL_STYLE }, '📱 ' + _('Direct routing for reserved DHCP devices')),
         _('Selected devices on the detected LAN bypass Mihomo and use a separate DNS listener. If the listener is unavailable, the regular network policy applies.')));
 
     if (!dhcpAvailable) {
@@ -1322,17 +1322,19 @@ function createFlowOffloadControls() {
     const states = {
         checking: _('Checking and reloading the firewall…'),
         ready: _('Check connectivity and confirm within 45 seconds. The previous settings are restored if you do not confirm.'),
-        applied: _('Flow offload settings saved.'),
         reverted: _('Confirmation expired. Previous settings restored.'),
         busy: _('Save or discard pending firewall edits before applying flow offload.'),
         failed: _('Flow offload could not be applied. Previous settings retained or restored.'),
         restore_failed: _('Firewall reload failed during rollback. Check the system log.')
     };
-    const preview = E('div', { 'aria-live': 'polite', class: 'cbi-section-descr', style: 'margin-top:10px;' });
+    const preview = E('span', { role: 'status', style: SETTINGS_DESCRIPTION_STYLE +
+        'margin-inline-start:auto;padding:3px 8px;border:1px solid ' + PANEL_BORDER +
+        ';border-radius:4px;background:' + PANEL_STATUS_BG + ';color:' + PANEL_TEXT + ';overflow-wrap:anywhere;'
+    }, _('Not checked'));
     const result = E('div', { 'aria-live': 'polite', class: 'cbi-section-descr' });
     const mode = E('select', { id: 'asclash-flow-offload', class: 'cbi-input-select', 'aria-labelledby': 'asclash-flow-offload-title' },
         Object.keys(modes).map(key => E('option', { value: key }, modes[key])));
-    let timer, busy = false, retryUntil = 0, syncSelection = true;
+    let timer, busy = false, retryUntil = 0, syncSelection = true, status;
     const check = E('button', { type: 'button', class: 'btn', click: () => action('check', mode.value) }, _('Check support'));
     const apply = E('button', { type: 'button', class: 'btn', click: () => action('apply', mode.value) }, _('Test and apply'));
     const confirm = E('button', { type: 'button', class: 'btn', style: 'display:none;', click: () => action('confirm') }, _('Keep settings'));
@@ -1345,9 +1347,25 @@ function createFlowOffloadControls() {
                 E('p', {}, _('Use OpenWrt settings leaves the firewall unchanged. After testing a new mode, confirm it within 45 seconds to save it.'))
             ])),
         E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE }, _('Uses OpenWrt firewall acceleration for forwarded traffic. Applying a mode changes the router-wide firewall setting.')),
-        E('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center' }, [mode, check, apply, confirm]),
-        preview, result
+        E('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center' }, [mode, check, apply, confirm, preview]),
+        result
     ]);
+
+    function updateStatus() {
+        if (!status) return;
+        const { configured, active, trial } = status;
+        if (trial === 'checking')
+            preview.textContent = _('Checking…');
+        else if (trial === 'ready')
+            preview.textContent = _('Awaiting confirmation');
+        else if (mode.value !== configured)
+            preview.textContent = _('Unsaved changes');
+        else if (configured !== active)
+            preview.textContent = _('Configured: %s · Active in firewall: %s').format(
+                modes[configured] || _('Unknown'), modes[active] || _('Unknown'));
+        else
+            preview.textContent = _('Configured: %s').format(modes[configured] || _('Unknown'));
+    }
 
     function setControls(trial) {
         const pending = trial === 'ready' || trial === 'checking';
@@ -1366,9 +1384,10 @@ function createFlowOffloadControls() {
             const fields = Object.fromEntries(response.stdout.trim().split('\n').map(line => line.split('|', 2)));
             if (syncSelection && Object.hasOwn(modes, fields.configured))
                 mode.value = fields.configured;
-            preview.textContent = _('Configured: %s · Active in firewall: %s').format(
-                modes[fields.configured] || _('Unknown'), modes[fields.active] || _('Unknown'));
-            if (fields.trial) result.textContent = states[fields.trial] || '';
+            status = fields;
+            updateStatus();
+            if (fields.trial && Object.hasOwn(states, fields.trial))
+                result.textContent = states[fields.trial];
             setControls(fields.trial);
             if (fields.trial === 'checking' || fields.trial === 'ready') {
                 if (!retryUntil) retryUntil = Date.now() + 60000;
@@ -1377,6 +1396,7 @@ function createFlowOffloadControls() {
                 retryUntil = 0;
             }
         } catch (_error) {
+            status = null;
             preview.textContent = _('Could not read flow offload status.');
             const retry = Date.now() < retryUntil;
             setControls(retry ? 'checking' : null);
@@ -1387,6 +1407,7 @@ function createFlowOffloadControls() {
     async function action(command, value) {
         if (busy) return;
         busy = true;
+        result.textContent = '';
         if (command === 'apply') {
             syncSelection = true;
             retryUntil = Date.now() + 60000;
@@ -1412,6 +1433,7 @@ function createFlowOffloadControls() {
     mode.addEventListener('change', () => {
         syncSelection = false;
         result.textContent = '';
+        updateStatus();
         setControls();
     });
     setControls();
@@ -1834,17 +1856,89 @@ function isGithubSubnetListUrl(value) {
     }
 }
 
+function isValidDirectSubnet(entry) {
+    const [address, bits, ...rest] = entry.split('/');
+    return rest.length === 0 && !!normalizeDhcpIPv4(address) && /^(?:[1-9]|[12][0-9]|3[0-2])$/.test(bits);
+}
+
 function createDirectSubnetsSection(value, savedUrl) {
-    const input = E('textarea', {
-        class: 'cbi-input-textarea', id: 'asclash-direct-subnets', rows: 5,
-        'aria-describedby': 'asclash-direct-subnets-help',
-        style: 'display:block;width:100%;box-sizing:border-box;padding:8px 10px;line-height:1.45;font-family:monospace;resize:vertical;'
-    }, value.split(',').join('\n'));
+    let subnets = [...new Set(value.split(/[\s,]+/).filter(Boolean))];
+    const list = E('div', { role: 'list', style: 'flex-wrap:wrap;gap:6px;min-width:0;' });
+    const empty = E('div', { class: 'cbi-section-descr' }, _('No manual subnets added.'));
+    const message = E('div', { id: 'asclash-direct-subnets-message', class: 'cbi-section-descr', 'aria-live': 'polite' });
+    const input = E('input', {
+        type: 'text', class: 'cbi-input-text', id: 'asclash-direct-subnets',
+        'aria-label': _('IPv4 subnet in CIDR notation'),
+        'aria-describedby': 'asclash-direct-subnets-help asclash-direct-subnets-message',
+        autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false',
+        placeholder: '192.0.2.0/24',
+        style: 'flex:1 1 14rem;min-width:0;max-width:24rem;'
+    });
+    function renderSubnets() {
+        list.replaceChildren(...subnets.map(entry => E('div', {
+            role: 'listitem',
+            style: 'display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;padding:4px 7px;border:1px solid ' +
+                PANEL_BORDER_ITEM + ';border-radius:4px;background:' + PANEL_ITEM_BG + ';color:' + PANEL_TEXT + ';'
+        }, [
+            E('code', { style: 'overflow-wrap:anywhere;min-width:0;' }, entry),
+            E('button', {
+                type: 'button', class: 'btn', 'aria-label': _('Remove subnet %s').format(entry),
+                style: 'display:inline-grid;place-items:center;flex:none;box-sizing:border-box;width:20px;height:20px;' +
+                    'min-width:0;min-height:0;padding:0;margin:0;font-size:12px;line-height:1;',
+                click: () => {
+                    subnets = subnets.filter(subnet => subnet !== entry);
+                    renderSubnets();
+                    input.focus();
+                }
+            }, '×')
+        ])));
+        list.style.display = subnets.length ? 'flex' : 'none';
+        empty.hidden = subnets.length !== 0;
+    }
+
+    function clearInputError() {
+        input.removeAttribute('aria-invalid');
+        message.textContent = '';
+        message.hidden = true;
+    }
+
+    function addPending() {
+        const entries = input.value.split(/[\s,]+/).filter(Boolean);
+        if (entries.some(entry => !isValidDirectSubnet(entry))) {
+            input.setAttribute('aria-invalid', 'true');
+            message.textContent = _('Enter valid IPv4 subnets with prefix lengths from 1 to 32.');
+            message.hidden = false;
+            input.focus();
+            return false;
+        }
+        if (entries.length) {
+            subnets = [...new Set([...subnets, ...entries])];
+            input.value = '';
+            renderSubnets();
+        }
+        clearInputError();
+        return true;
+    }
+
+    const add = E('button', { type: 'button', class: 'btn', click: addPending }, _('Add subnet'));
+    input.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        addPending();
+    });
+    input.addEventListener('input', clearInputError);
     const reset = E('button', {
-        type: 'button', class: 'btn', click: () => { input.value = DEFAULT_DIRECT_SUBNETS.split(',').join('\n'); }
+        type: 'button', class: 'btn', click: () => {
+            subnets = DEFAULT_DIRECT_SUBNETS.split(',');
+            input.value = '';
+            clearInputError();
+            renderSubnets();
+        }
     }, _('Restore default subnets'));
+    clearInputError();
+    renderSubnets();
     const url = E('input', {
-        id: 'asclash-direct-subnets-url', type: 'url', class: 'cbi-input-text', value: savedUrl,
+        id: 'asclash-direct-subnets-url', type: 'url', class: 'cbi-input-text',
         placeholder: 'https://github.com/owner/repo/blob/main/direct-subnets.txt',
         style: 'flex:1 1 20rem;min-width:0;max-width:100%;'
     });
@@ -1855,14 +1949,43 @@ function createDirectSubnetsSection(value, savedUrl) {
     ]);
     const refresh = E('button', { type: 'button', class: 'btn', click: refreshCache }, _('Update GitHub list'));
     let currentUrl = savedUrl;
+    let pendingRemoval = false;
+    const sourceRow = E('div', {
+        style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:4px 7px;' +
+            'border:1px solid ' + PANEL_BORDER_ITEM + ';border-radius:4px;background:' + PANEL_ITEM_BG + ';'
+    });
+    const sourceLabel = E('code', { style: 'overflow-wrap:anywhere;min-width:0;' });
+    const remove = E('button', {
+        type: 'button', class: 'btn', 'aria-label': _('Remove'), title: _('Remove'),
+        style: 'display:inline-grid;place-items:center;flex:none;box-sizing:border-box;width:20px;height:20px;' +
+            'min-width:0;min-height:0;padding:0;margin:0;font-size:12px;line-height:1;',
+        click: () => {
+            pendingRemoval = true;
+            url.value = '';
+            updateButton();
+            showCache();
+            url.focus();
+        }
+    }, '×');
+    sourceRow.append(sourceLabel, remove);
+
+    function requestedUrl() {
+        return url.value.trim() || (pendingRemoval ? '' : currentUrl);
+    }
 
     function updateButton() {
-        refresh.disabled = !currentUrl || url.value.trim() !== currentUrl;
+        const requested = requestedUrl();
+        sourceRow.style.display = currentUrl && !pendingRemoval ? 'flex' : 'none';
+        sourceLabel.textContent = currentUrl.replace(/^https:\/\//, '');
+        remove.disabled = url.disabled;
+        refresh.disabled = url.disabled || !requested || !isGithubSubnetListUrl(requested);
+        refresh.textContent = requested && (pendingRemoval || requested !== currentUrl)
+            ? _('Save and update GitHub list') : _('Update GitHub list');
     }
 
     async function showCache() {
-        if (!currentUrl) {
-            cacheStatus.textContent = '';
+        if (!currentUrl || pendingRemoval) {
+            cacheStatus.textContent = pendingRemoval ? _('Restart Clash service after saving changes') : '';
             cacheDetails.style.display = 'none';
             cacheRows.textContent = '';
             return;
@@ -1872,6 +1995,7 @@ function createDirectSubnetsSection(value, savedUrl) {
             const [header, ...rows] = (response.stdout || '').trim().split('\n');
             const match = /^(\d+)\|(\d+)$/.exec(header);
             if (response.code !== 0 || !match) throw new Error();
+            if (pendingRemoval) return;
             cacheDetails.style.display = rows.length ? '' : 'none';
             cacheRows.textContent = rows.join('\n');
             cacheStatus.textContent = Number(match[2]) > 0
@@ -1884,17 +2008,42 @@ function createDirectSubnetsSection(value, savedUrl) {
     }
 
     async function refreshCache() {
+        const requested = requestedUrl();
+        if (!requested || !isGithubSubnetListUrl(requested)) return;
         refresh.disabled = true;
         url.disabled = true;
+        updateButton();
         cacheStatus.textContent = _('Updating GitHub subnet list…');
+        let saving = requested !== currentUrl;
         try {
+            if (saving) {
+                const path = '/opt/clash/settings';
+                const revisions = await view_asclash_utils.configRevisions();
+                const settings = revisions.settings === 'missing' ? '' : await fs.read(path);
+                const lines = settings.split(/\r?\n/);
+                const sourceLines = lines.filter(line => line.startsWith('DIRECT_SUBNETS_URL='));
+                const saved = (sourceLines.at(-1) || '').slice('DIRECT_SUBNETS_URL='.length).trim();
+                if (saved !== currentUrl)
+                    throw new Error(_('Settings or configuration changed. Reload the page and retry.'));
+                const retained = lines.filter(line => !line.startsWith('DIRECT_SUBNETS_URL=')).join('\n');
+                const separator = retained && !retained.endsWith('\n') ? '\n' : '';
+                await view_asclash_utils.writeConfigFileChecked(path,
+                    retained + separator + 'DIRECT_SUBNETS_URL=' + requested + '\n', revisions.settings);
+                currentUrl = requested;
+                pendingRemoval = false;
+                url.value = '';
+                saving = false;
+            }
             const response = await fs.exec('/opt/clash/bin/clash-rules', ['refresh-direct-subnets']);
             if (response.code !== 0) throw new Error(response.stderr || '');
+            pendingRemoval = false;
+            url.value = '';
             await showCache();
         } catch (error) {
             await showCache();
             ui.addNotification(null, E('p', {}, [
-                _('Could not update the GitHub subnet list. The previous list remains in use.'),
+                saving ? _('Could not save the GitHub subnet link.') :
+                    _('Could not update the GitHub subnet list. The previous list remains in use.'),
                 error.message ? ' ' + error.message.trim() : ''
             ]), 'error');
         } finally {
@@ -1905,28 +2054,34 @@ function createDirectSubnetsSection(value, savedUrl) {
     url.addEventListener('input', updateButton);
     updateButton();
     showCache();
-    const element = E('div', { style: settingsCardStyle() + 'display:grid;gap:8px;min-width:0;' }, [
-        E('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;' }, [
-            E('label', { for: input.id, style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Subnets that bypass the core')),
-            reset
-        ]),
-        E('p', { id: 'asclash-direct-subnets-help', class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE + 'margin:0;' },
-            _('Enter one IPv4 CIDR per line. These destinations bypass Mihomo before the CIDR and Fake-IP rules. Clear the list to remove all exclusions from this setting.')),
-        input,
+    const content = E('div', { style: 'display:grid;gap:8px;min-width:0;margin-top:10px;' }, [
+        settingsFaq('direct-subnets-faq',
+            E('div', {}, [reset]),
+            E('p', { id: 'asclash-direct-subnets-help', class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE + 'margin:0;' },
+                _('Add IPv4 subnets in CIDR notation. These destinations bypass Mihomo before the CIDR and Fake-IP rules.'))),
+        list, empty,
+        E('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, [input, add]),
+        message,
+        E('hr', { style: 'width:100%;margin:4px 0;border:0;border-top:1px solid ' + PANEL_BORDER + ';' }),
         settingsFaq('direct-subnets-source-faq',
-            E('label', { for: url.id, style: SETTINGS_LABEL_STYLE + 'margin:0;' }, _('GitHub subnet list')),
+            E('label', { for: url.id, style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('GitHub subnet list')),
             E('div', {}, [
-                E('p', {}, _('Supports IPv4 CIDR text, YAML payload lists and IP-CIDR MRS. For MRS, the installed core converts the file, and IPv6 prefixes are skipped.')),
+                E('p', {}, _('Supports IPv4 CIDR text, YAML payload lists and IP-CIDR MRS. ASClash reads MRS directly and skips IPv6 prefixes.')),
                 E('p', {}, _('Imported subnets also bypass Mihomo when they overlap interception lists. A subnet that overlaps the Fake-IP range rejects the update and keeps the previous list.'))
             ])),
         E('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, [url, refresh]),
-        E('div', { class: 'cbi-section-descr' }, _('Save a public GitHub file URL, then update the list. ASClash uses the cached copy when GitHub is unavailable.')),
-        cacheStatus, cacheDetails
+        E('div', { class: 'cbi-section-descr' }, _('Paste a public GitHub file URL and click Save and update. ASClash uses the cached copy when GitHub is unavailable.')),
+        sourceRow, cacheStatus, cacheDetails
     ]);
     return {
-        element, input, url,
+        element: settingsDisclosure(_('Subnets that bypass the core'), [content]), input, url, requestedUrl,
+        getSubnets() {
+            return addPending() ? subnets.slice() : null;
+        },
         saved(value) {
             currentUrl = value;
+            pendingRemoval = false;
+            url.value = '';
             updateButton();
             showCache();
         }
@@ -1951,7 +2106,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const wanDnsRow = E('div', { style: cardStyle }, [
         settingsFaq('wan-dns-faq',
             E('label', { for: 'wan_dns_enabled', style: cardHeaderStyle }, [
-                wanDnsCheckbox, E('span', _('DNS via WAN'))
+                wanDnsCheckbox, E('span', {}, '🌐 ' + _('DNS via WAN'))
             ]),
             _('Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml.')),
         wanDnsHelp
@@ -1992,7 +2147,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         settingsFaq('encrypted-dns-faq',
             E('label', { for: 'block_encrypted_dns', style: cardHeaderStyle }, [
                 blockEncryptedDnsCheckbox,
-                E('span', {}, _('Block DoT and DoQ (TCP/UDP 853)'))
+                E('span', {}, '🛡️ ' + _('Block DoT and DoQ (TCP/UDP 853)'))
             ]),
             E('div', {}, [
                 E('p', {}, _('Blocks external IPv4 DoT and DoQ on port 853 for clients on the detected LAN bridge, including its Wi-Fi clients. Devices selected for direct access and the router itself are exempt.')),
@@ -2424,17 +2579,15 @@ return view.extend({
                 });
 
                 const subnetsInput = directSubnetsSection.input;
-                const directSubnetsUrl = directSubnetsSection.url.value.trim();
+                const directSubnetsUrl = directSubnetsSection.requestedUrl();
                 if (!isGithubSubnetListUrl(directSubnetsUrl)) {
                     ui.addNotification(null, E('p', _('Enter a public GitHub file URL.')), 'error');
                     directSubnetsSection.url.focus();
                     return;
                 }
-                const directSubnets = subnetsInput.value.split(/[\s,]+/).filter(Boolean);
-                if (directSubnets.some(entry => {
-                    const [address, bits, ...rest] = entry.split('/');
-                    return rest.length || !normalizeDhcpIPv4(address) || !/^(?:[1-9]|[12][0-9]|3[0-2])$/.test(bits);
-                })) {
+                const directSubnets = directSubnetsSection.getSubnets();
+                if (directSubnets === null) return;
+                if (directSubnets.some(entry => !isValidDirectSubnet(entry))) {
                     ui.addNotification(null, E('p', _('Enter valid IPv4 subnets with prefix lengths from 1 to 32.')), 'error');
                     subnetsInput.focus();
                     return;
@@ -2458,7 +2611,7 @@ return view.extend({
                     managedDirectIPs,
                     dns.querySelector('#wan_dns_enabled').checked,
                     dns.querySelector('#block_encrypted_dns').checked,
-                    [...new Set(directSubnets)].join(','),
+                    directSubnets.join(','),
                     directSubnetsUrl
                 );
 
@@ -2698,7 +2851,8 @@ return view.extend({
                 statusSection,
                 settingsDisclosure(_('Interface Processing Mode'), [modeSelector, autoDetectOptions, interfaceSelector], SETTINGS_LABEL_STYLE)
             ]),
-            settingsDisclosure(_('DNS and device bypass'), [additionalSettings.dns, deviceDirectSection.element, directSubnetsSection.element]),
+            settingsDisclosure(_('DNS and device bypass'), [additionalSettings.dns, deviceDirectSection.element]),
+            directSubnetsSection.element,
             additionalSettings.advanced,
             buttonContainer,
             view_asclash_utils.createVersionFooter()

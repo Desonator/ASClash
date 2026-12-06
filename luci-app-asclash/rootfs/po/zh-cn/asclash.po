@@ -2067,8 +2067,20 @@ msgstr "恢复默认子网"
 msgid "Subnets that bypass the core"
 msgstr "绕过内核的子网"
 
-msgid "Enter one IPv4 CIDR per line. These destinations bypass Mihomo before the CIDR and Fake-IP rules. Clear the list to remove all exclusions from this setting."
-msgstr "每行输入一个 IPv4 CIDR。此列表优先于 CIDR 和 Fake-IP 规则，让目标绕过 Mihomo。清空列表可移除此设置中的全部例外。"
+msgid "Add IPv4 subnets in CIDR notation. These destinations bypass Mihomo before the CIDR and Fake-IP rules."
+msgstr "请添加 CIDR 格式的 IPv4 子网。这些目标会在检查 CIDR 和 Fake-IP 规则之前绕过 Mihomo。"
+
+msgid "IPv4 subnet in CIDR notation"
+msgstr "CIDR 格式的 IPv4 子网"
+
+msgid "No manual subnets added."
+msgstr "尚未手动添加子网。"
+
+msgid "Add subnet"
+msgstr "添加子网"
+
+msgid "Remove subnet %s"
+msgstr "移除子网 %s"
 
 msgid "Enter valid IPv4 subnets with prefix lengths from 1 to 32."
 msgstr "请输入前缀长度为 1 到 32 的有效 IPv4 子网。"
@@ -2112,11 +2124,26 @@ msgstr "请输入公开的 GitHub 文件链接。"
 msgid "Cached GitHub subnets"
 msgstr "已缓存的 GitHub 子网"
 
-msgid "Supports IPv4 CIDR text, YAML payload lists and IP-CIDR MRS. For MRS, the installed core converts the file, and IPv6 prefixes are skipped."
-msgstr "支持 IPv4 CIDR 文本、YAML payload 和 IP-CIDR MRS。MRS 由已安装的内核转换，IPv6 前缀会跳过。"
+msgid "Supports IPv4 CIDR text, YAML payload lists and IP-CIDR MRS. ASClash reads MRS directly and skips IPv6 prefixes."
+msgstr "支持 IPv4 CIDR 文本、YAML payload 列表和 IP-CIDR MRS。ASClash 直接读取 MRS 并跳过 IPv6 前缀。"
 
 msgid "Imported subnets also bypass Mihomo when they overlap interception lists. A subnet that overlaps the Fake-IP range rejects the update and keeps the previous list."
 msgstr "导入的子网即使与接管列表重叠，也会绕过 Mihomo。若子网与 Fake-IP 范围重叠，将拒绝更新并保留旧列表。"
 
-msgid "Save a public GitHub file URL, then update the list. ASClash uses the cached copy when GitHub is unavailable."
-msgstr "保存公开的 GitHub 文件链接后更新列表。GitHub 不可用时 ASClash 使用本地缓存。"
+msgid "Save and update GitHub list"
+msgstr "保存并更新"
+
+msgid "Could not save the GitHub subnet link."
+msgstr "无法保存 GitHub 子网链接。"
+
+msgid "Paste a public GitHub file URL and click Save and update. ASClash uses the cached copy when GitHub is unavailable."
+msgstr "粘贴公开的 GitHub 文件链接并点击「保存并更新」。GitHub 不可用时，ASClash 会使用本地缓存。"
+
+msgid "Awaiting confirmation"
+msgstr "等待确认"
+
+msgid "Unsaved changes"
+msgstr "有未保存的更改"
+
+msgid "Configured: %s"
+msgstr "已配置：%s"

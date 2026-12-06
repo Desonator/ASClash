@@ -5186,28 +5186,28 @@ refresh_direct_subnets() (
     local digest
     digest=$(sha256sum < "$work/download") || exit 1
     digest=${digest%% *}
-    if "$helper" reuse-direct-subnet-cache "$cache" "$source" "$digest" > "$work/candidate" 2>/dev/null; then
-        with_operation_lock publish_direct_subnets "$source" "$work/candidate" "$work"
-        exit $?
-    fi
-    local input="$work/download"
+    local cache_rc=0
+    with_operation_lock refresh_cached_direct_subnets "$source" "$digest" "$work" || cache_rc=$?
+    [ "$cache_rc" -eq 4 ] || exit "$cache_rc"
     case "$raw" in
         *.[mM][rR][sS])
-            input="$work/converted"
-            if ! (ulimit -f 2048 || exit 1
-                  printf '%s\n' 500 > /proc/self/oom_score_adj 2>/dev/null || :
-                  exec /opt/clash/bin/clash convert-ruleset ipcidr mrs "$work/download" "$input") >/dev/null 2>&1; then
-                printf '%s\n' 'MRS conversion failed; an IP-CIDR MRS and a compatible Mihomo core are required.' >&2
-                exit 1
-            fi
+            GOMAXPROCS=1 "$helper" prepare-direct-mrs-cache "$source" "$digest" \
+                < "$work/download" > "$work/candidate" || exit 1
+            ;;
+        *)
+            "$helper" prepare-direct-subnet-cache "$source" "$digest" \
+                < "$work/download" > "$work/candidate" || exit 1
             ;;
     esac
-    "$helper" prepare-direct-subnet-cache "$source" "$digest" < "$input" > "$work/candidate" || exit 1
     with_operation_lock publish_direct_subnets "$source" "$work/candidate" "$work"
 )
 
 case "$1" in
     direct-subnets-status)
+        if [ "${2:-}" = summary ]; then
+            exec /opt/clash/lib/grouped-go/cidr-intersect direct-subnets-cache-status \
+                /opt/clash/direct-subnets-cache.json "$(direct_subnet_source)"
+        fi
         exec /opt/clash/lib/grouped-go/cidr-intersect direct-subnets-cache-status \
             /opt/clash/direct-subnets-cache.json "$(direct_subnet_source)" show
         ;;
@@ -5370,7 +5370,8 @@ case "$1" in
         tun_route_fallback
         ;;
     validate_policy)
-        if validate_policy_routing_state; then
+        # TUN hotplug can temporarily remove a rule while restoring it.
+        if with_operation_lock validate_policy_routing_state; then
             msg "Policy routing state is healthy"
             exit 0
         else
