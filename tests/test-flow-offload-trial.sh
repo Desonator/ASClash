@@ -16,7 +16,10 @@ uci)
     [ "$1" != -q ] || shift
     case "$1" in
     set) printf '%s\n' "$2" >> "$MOCK/pending" ;;
-    changes) cat "$MOCK/pending" 2>/dev/null || : ;;
+    changes)
+        [ ! -e "$MOCK/fail-changes" ] || exit 1
+        cat "$MOCK/pending" 2>/dev/null || :
+        ;;
     get) grep -hF "$2=" "$MOCK/saved" "$MOCK/pending" 2>/dev/null | tail -n 1 | cut -d= -f2 ;;
     revert) rm -f "$MOCK/pending" ;;
     commit) mv "$MOCK/pending" "$MOCK/saved" ;;
@@ -85,4 +88,10 @@ printf 'unrelated=1\n' > "$work/pending"
 run apply software
 wait_for busy
 grep -Fxq 'unrelated=1' "$work/pending"
+reloads_before=$(wc -l < "$work/reloads")
+touch "$work/fail-changes"
+run apply software
+wait_for failed
+grep -Fxq 'unrelated=1' "$work/pending"
+[ "$(wc -l < "$work/reloads")" -eq "$reloads_before" ]
 echo 'Flow offload precheck, confirm, timeout rollback and failure tests passed.'

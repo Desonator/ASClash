@@ -65,7 +65,9 @@ run_trial() {
     }
     trap finish EXIT
     trap 'exit 1' INT TERM
-    [ -z "$(uci changes firewall)" ] || { result=busy; return 1; }
+    local pending
+    pending=$(uci changes firewall) || return 1
+    [ -z "$pending" ] || { result=busy; return 1; }
     staged=1
     uci set "$defaults.flow_offloading=$sw" &&
         uci set "$defaults.flow_offloading_hw=$hw" || return 1
