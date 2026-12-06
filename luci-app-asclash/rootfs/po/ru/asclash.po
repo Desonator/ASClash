@@ -2203,3 +2203,78 @@ msgstr "Автообновление"
 
 msgid "Source for the next download"
 msgstr "Источник для следующей загрузки"
+
+msgid "Validator core"
+msgstr "Проверяющее ядро"
+
+msgid "In Fake-IP whitelist and rule modes, nftables marks traffic to these IPv4 destinations for interception even when DNS returns real addresses."
+msgstr "В режимах Fake-IP whitelist и rule nftables помечает трафик к этим IPv4-адресам для перехвата, даже если DNS возвращает реальные адреса."
+
+msgid "A packet must match the destination subnet and every condition shown in the row. A row may specify a transport, destination ports, or both."
+msgstr "Пакет должен совпасть с подсетью назначения и всеми условиями в строке. В строке могут быть указаны транспорт, порты назначения или оба условия."
+
+msgid "This check verifies that the selected mode has its required nftables chains, policy rules, routes and TUN interface. It checks router state; reachability also depends on DNS, the core and the upstream proxy. Expand Raw network details to inspect a missing component."
+msgstr "Проверка сверяет цепочки nftables, правила маршрутизации, маршруты и интерфейс TUN, необходимые выбранному режиму. Она проверяет состояние роутера. Доступность сайтов также зависит от DNS, ядра и прокси. Откройте подробные сетевые данные, чтобы найти отсутствующий компонент."
+
+msgid "Forced DNS counters show matches for the TCP and UDP port 53 rules. Bypass counters show why packets skipped redirection. A counter increase confirms a firewall match; it does not confirm a DNS answer or measure encrypted DNS."
+msgstr "Счётчики принудительного DNS показывают совпадения с правилами для порта 53 TCP и UDP. Счётчики обхода показывают, почему пакеты миновали перенаправление. Рост счётчика подтверждает совпадение с правилом. Ответ DNS и зашифрованные запросы здесь не измеряются."
+
+msgid "Both actions validate the YAML with the installed core before saving. Reloading uses the Mihomo API and keeps active connections. Restart the core after changing listeners, TUN or the interception mode; active connections will reconnect."
+msgstr "Оба действия проверяют YAML установленным ядром перед сохранением. Перезагрузка конфига использует API Mihomo и сохраняет активные соединения. После изменения слушателей, TUN или режима перехвата перезапустите ядро. Активным соединениям потребуется переподключение."
+
+msgid "How to read the rule-list checks"
+msgstr "Как читать проверки списков правил"
+
+msgid "List status is based on the last generation cycle and the presence of the expected firewall objects. A retained list means ASClash is still using the last successful result. Open the provider details or the journal to see which input failed."
+msgstr "Статус списка учитывает последний цикл формирования и наличие нужных объектов firewall. Если прежний список сохранён, ASClash продолжает использовать результат последнего успешного обновления. Чтобы найти источник ошибки, откройте сведения о провайдерах или журнал."
+
+msgid "CIDR totals describe the generated data. Traffic counters and connection tests are separate checks."
+msgstr "Число CIDR относится к сформированным спискам. Счётчики пакетов и тесты соединений проверяются отдельно."
+
+msgid "Open a new TCP connection from a LAN device while the test is running."
+msgstr "Во время теста откройте новое TCP-соединение с устройства в локальной сети."
+
+msgid "Reloads YAML via the Mihomo API and then checks the generated firewall lists. Use Save & Restart core for changes to listeners, TUN, Fake-IP filter mode or the interception mode."
+msgstr "Перезагружает YAML через API Mihomo, затем проверяет сформированные списки firewall. При изменении слушателей, TUN, режима фильтра Fake-IP или режима перехвата сохраните конфиг и перезапустите ядро."
+
+msgid "Restarts Mihomo and reconciles the firewall policy. Active connections must reconnect."
+msgstr "Перезапускает Mihomo и приводит правила firewall в соответствие с конфигурацией. Активным соединениям потребуется переподключение."
+
+msgid "The listener sends queries to WAN DNS servers. Adding it alongside other resolvers allows Mihomo to use it according to that resolver list and its DNS policy. Use Test WAN DNS in Diagnostics to check that the listener answers."
+msgstr "Слушатель передаёт запросы DNS-серверам WAN. Если добавить его рядом с другими резолверами, Mihomo будет выбирать сервер согласно этому списку и своей политике DNS. Кнопка «Проверить DNS через WAN» в диагностике проверяет, отвечает ли слушатель."
+
+msgid "Service subnets"
+msgstr "Служебные подсети"
+
+msgid "Unique CIDR entries"
+msgstr "Уникальных записей CIDR"
+
+msgid "You can add up to four lists. Add links one at a time. Each source has its own cached copy, and shared subnets remain active while any selected source contains them."
+msgstr "Можно подключить до четырёх списков. Добавляйте ссылки по одной. У каждого источника своя копия в кэше. Общая подсеть остаётся активной, пока она есть хотя бы в одном выбранном списке."
+
+msgid "Add"
+msgstr "Добавить"
+
+msgid "Add a link, then use the refresh button next to that source to download it."
+msgstr "Добавьте ссылку, затем нажмите кнопку обновления рядом с источником, чтобы скачать список."
+
+msgid "This MRS file contains domains (geosite). Use an IP-CIDR or geoip list."
+msgstr "Этот MRS-файл содержит домены (geosite). Укажите список IP-CIDR или geoip."
+
+msgid "Previous page"
+msgstr "Предыдущая"
+
+msgid "Next page"
+msgstr "Следующая"
+
+msgid "Page %d of %d"
+msgstr "Страница %d из %d"
+
+msgid "Download subnet list"
+msgstr "Скачать список подсетей"
+
+msgid "Could not download the cached subnet list. Update the source and retry."
+msgstr "Не удалось скачать список из кэша. Обновите источник и повторите попытку."
+
+msgid "Normal"
+msgstr "Обычный"

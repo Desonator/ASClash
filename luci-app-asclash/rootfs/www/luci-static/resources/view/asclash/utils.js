@@ -108,6 +108,18 @@ function formatClashTestError(stdout, stderr) {
     return out;
 }
 
+const proxyModeLabels = Object.freeze({
+    tproxy: 'Tproxy (TCP + UDP)',
+    mixed: 'Tproxy (TCP) + Tun (UDP)',
+    redirect_tproxy: 'Redir (TCP) + Tproxy (UDP)',
+    redirect_tun: 'Redir (TCP) + Tun (UDP)',
+    tun: 'Tun (TCP + UDP)'
+});
+
+function proxyModeLabel(mode) {
+    return Object.hasOwn(proxyModeLabels, mode) ? proxyModeLabels[mode] : _('Unknown');
+}
+
 function formatClashLogMessage(raw) {
     if (raw == null) return '';
     const m = String(raw).trim();
@@ -123,7 +135,12 @@ function formatClashLogMessage(raw) {
         return unescapeLogString(msgOnly[1]);
     }
 
-    return m;
+    if (/^(?:DEBUG: )?(?:Firewall policy applied:|Policy routing verified:|Missing policy (?:rule|route):)/.test(m)) {
+        return m.replace(/\bmode=(tproxy|mixed|redirect_tproxy|redirect_tun|tun)(?=\s|$)/,
+            (_, mode) => 'mode=' + proxyModeLabel(mode));
+    }
+    return m.replace(/^((?:DEBUG: )?Proxy mode: )MIXED(?: \(TCP via TPROXY port \d+, UDP via clash-tun\))?$/,
+        '$1' + proxyModeLabel('mixed'));
 }
 
 const callServiceList = rpc.declare({
@@ -457,8 +474,36 @@ function createVersionFooter() {
     ]);
 }
 
+function createFaq(id, content) {
+    const light = this.isLightTheme();
+    const accent = light ? '#5b368f' : '#d8baff';
+    const border = light ? '#8b63bb' : '#a57cd4';
+    const tint = light ? 'rgba(91,54,143,.07)' : 'rgba(203,166,255,.08)';
+    const marker = E('span', { 'aria-hidden': 'true' }, '▸');
+    const panel = E('div', {
+        id,
+        style: 'font-size:13px;line-height:1.4;margin:8px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);' +
+            'border-inline-start:3px solid ' + border + ';border-radius:4px;background:' + tint +
+            ';overflow-wrap:anywhere;--asclash-faq-accent:' + accent + ';'
+    }, content);
+    panel.hidden = true;
+    const button = E('button', {
+        type: 'button', 'aria-expanded': 'false', 'aria-controls': id,
+        style: 'font-size:13px;line-height:1.4;display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid ' +
+            border + ';border-radius:4px;background:' + tint + ';color:' + accent + ';font-weight:600;white-space:nowrap;cursor:pointer;',
+        click: () => {
+            panel.hidden = !panel.hidden;
+            button.setAttribute('aria-expanded', String(!panel.hidden));
+            marker.textContent = panel.hidden ? '▸' : '▾';
+        }
+    }, [marker, E('span', {}, _('FAQ'))]);
+    return { button, panel };
+}
+
 return L.Class.extend({
     createVersionFooter: createVersionFooter,
+    createFaq,
+    proxyModeLabel,
     detectMihomoArchitecture,
     findMihomoReleaseAsset,
     checkASClashPackageUpdate,
@@ -483,12 +528,17 @@ return L.Class.extend({
     SERVICE_POLL_TIMEOUT_MS: SERVICE_POLL_TIMEOUT_MS,
 
     isLightTheme: function() {
-        if (document.documentElement.dataset.bsTheme === 'dark') return false;
-        if (document.documentElement.dataset.bsTheme === 'light') return true;
-        const bg = window.getComputedStyle(document.body).backgroundColor;
-        const m = bg.match(/\d+/g);
-        if (m && m.length >= 3)
-            return (0.299 * +m[0] + 0.587 * +m[1] + 0.114 * +m[2]) / 255 > 0.5;
-        return true;
+        const root = document.documentElement;
+        for (const element of [document.body, root]) {
+            const theme = element.dataset.bsTheme || element.dataset.theme;
+            if (theme === 'dark' || theme === 'light') return theme === 'light';
+        }
+        for (const element of [document.body, root]) {
+            const background = window.getComputedStyle(element).backgroundColor;
+            const channels = background.match(/[\d.]+/g);
+            if (channels && channels.length >= 3 && Number(channels[3] ?? 1) > 0.5)
+                return (0.299 * Number(channels[0]) + 0.587 * Number(channels[1]) + 0.114 * Number(channels[2])) > 127.5;
+        }
+        return !(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
     }
 });

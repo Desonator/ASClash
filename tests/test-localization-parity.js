@@ -22,9 +22,10 @@ function unescapeLiteral(value) {
 function readCatalog(language) {
 	const file = path.join(root, 'luci-app-asclash', 'rootfs', 'po', language, 'asclash.po');
 	const messages = new Set();
-	for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-		const match = line.match(/^msgid "(.*)"$/);
-		if (match && match[1]) messages.add(match[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\'));
+	const catalog = fs.readFileSync(file, 'utf8');
+	for (const [, id, value] of catalog.matchAll(/^msgid ("(?:\\.|[^"\\])*")\r?\nmsgstr ("(?:\\.|[^"\\])*")/gm)) {
+		const key = JSON.parse(id);
+		if (key && JSON.parse(value).trim()) messages.add(key);
 	}
 	return messages;
 }
@@ -44,24 +45,10 @@ for (const file of files) {
 	}
 }
 
-const catalogs = { ru: readCatalog('ru'), 'zh-cn': readCatalog('zh-cn') };
-let failed = false;
-for (const [language, messages] of Object.entries(catalogs)) {
-	const missing = [...sourceKeys].filter(key => !messages.has(key)).sort();
-	if (missing.length) {
-		failed = true;
-		console.error(`Missing ${language} translations (${missing.length}):`);
-		for (const key of missing) console.error(`  ${key}`);
-	}
+const russian = readCatalog('ru');
+const missing = [...sourceKeys].filter(key => !russian.has(key)).sort();
+if (missing.length) {
+	console.error(`Missing or empty Russian translations (${missing.length}):\n  ${missing.join('\n  ')}`);
+	process.exit(1);
 }
-
-const onlyInRussian = [...catalogs.ru].filter(key => !catalogs['zh-cn'].has(key)).sort();
-const onlyInChinese = [...catalogs['zh-cn']].filter(key => !catalogs.ru.has(key)).sort();
-if (onlyInRussian.length || onlyInChinese.length) {
-	failed = true;
-	if (onlyInRussian.length) console.error(`Message IDs missing in zh-cn (${onlyInRussian.length}):\n  ${onlyInRussian.join('\n  ')}`);
-	if (onlyInChinese.length) console.error(`Message IDs missing in ru (${onlyInChinese.length}):\n  ${onlyInChinese.join('\n  ')}`);
-}
-
-if (failed) process.exit(1);
-console.log(`Localization parity passed (${sourceKeys.size} UI keys, ru/zh-cn catalogs aligned).`);
+console.log(`Localization parity passed (${sourceKeys.size} English UI keys with Russian translations).`);

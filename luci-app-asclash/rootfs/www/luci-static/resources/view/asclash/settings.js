@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require fs';
+'require rpc';
 'require ui';
 'require network';
 'require uci';
@@ -408,7 +409,7 @@ function transformProxyMode(content, proxyMode, tunStack) {
             break;
         case 'mixed':
             configToInsert = [
-                '# Proxy Mode: MIXED (TCP via TPROXY port 7894, UDP via TUN)',
+                '# Proxy Mode: Tproxy (TCP) + Tun (UDP)',
                 'tproxy-port: 7894',
                 'tun:',
                 '  enable: true',
@@ -1086,22 +1087,20 @@ let updateKernelStatusFn = null;
 function createKernelDownloadSection(releaseRepo = OFFICIAL_MIHOMO_REPO, onRepoSaved = null) {
     const container = E('div', { 'class': 'cbi-section' });
     activeMihomoReleaseRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(releaseRepo) ? releaseRepo : OFFICIAL_MIHOMO_REPO;
-    const uiLang = String((L.env && L.env.lang) || document.documentElement.lang || navigator.language || '').toLowerCase();
-    const isRussianUi = uiLang.startsWith('ru');
 
     container.appendChild(E('h2', _('Mihomo Kernel Management')));
     container.appendChild(E('div', { 'class': 'cbi-section-descr', 'style': SETTINGS_DESCRIPTION_STYLE },
         _('Download and manage the Mihomo (Clash Meta) kernel binary.')));
 
     const sourceSelect = E('select', { 'class': 'cbi-input-select', 'style': 'min-width: 190px;' }, [
-        E('option', { 'value': 'official' }, isRussianUi ? 'Официальный Mihomo' : _('Official Mihomo')),
-        E('option', { 'value': 'custom' }, isRussianUi ? 'Свой релиз GitHub' : _('Custom GitHub release'))
+        E('option', { 'value': 'official' }, _('Official Mihomo')),
+        E('option', { 'value': 'custom' }, _('Custom GitHub release'))
     ]);
     const customRepoInput = E('input', {
         'type': 'text', 'class': 'cbi-input-text', 'placeholder': 'legiz-ru/Prizrak-Core',
         'style': 'min-width: 230px;'
     });
-    const saveSourceButton = E('button', { 'class': 'btn' }, isRussianUi ? 'Сохранить источник' : _('Save release source'));
+    const saveSourceButton = E('button', { 'class': 'btn' }, _('Save release source'));
     const sourceIsOfficial = activeMihomoReleaseRepo.toLowerCase() === OFFICIAL_MIHOMO_REPO.toLowerCase();
     sourceSelect.value = sourceIsOfficial ? 'official' : 'custom';
     customRepoInput.value = sourceIsOfficial ? DEFAULT_CUSTOM_MIHOMO_REPO : activeMihomoReleaseRepo;
@@ -1112,7 +1111,7 @@ function createKernelDownloadSection(releaseRepo = OFFICIAL_MIHOMO_REPO, onRepoS
     saveSourceButton.addEventListener('click', async () => {
         const repo = sourceSelect.value === 'official' ? OFFICIAL_MIHOMO_REPO : customRepoInput.value.trim();
         if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
-            ui.addNotification(null, E('p', isRussianUi ? 'Укажите GitHub-репозиторий в формате владелец/репозиторий.' : _('Enter a GitHub repository as owner/repository.')), 'error');
+            ui.addNotification(null, E('p', _('Enter a GitHub repository as owner/repository.')), 'error');
             return;
         }
         saveSourceButton.disabled = true;
@@ -1120,16 +1119,16 @@ function createKernelDownloadSection(releaseRepo = OFFICIAL_MIHOMO_REPO, onRepoS
             await persistMihomoReleaseRepo(repo);
             activeMihomoReleaseRepo = repo;
             if (onRepoSaved) onRepoSaved(repo);
-            ui.addNotification(null, E('p', isRussianUi ? `Источник релизов сохранён: ${repo}` : _('Release source saved: %s').format(repo)), 'success');
+            ui.addNotification(null, E('p', _('Release source saved: %s').format(repo)), 'success');
             if (updateKernelStatusFn) await updateKernelStatusFn();
         } catch (e) {
-            ui.addNotification(null, E('p', isRussianUi ? `Не удалось сохранить источник релизов: ${e.message}` : _('Failed to save release source: %s').format(e.message)), 'error');
+            ui.addNotification(null, E('p', _('Failed to save release source: %s').format(e.message)), 'error');
         } finally {
             saveSourceButton.disabled = false;
         }
     });
     container.appendChild(E('div', { 'class': 'cbi-value', 'style': 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0;' }, [
-        E('label', { 'class': 'cbi-value-title', 'style': 'width: auto;' }, isRussianUi ? 'Источник релизов' : _('Release source')),
+        E('label', { 'class': 'cbi-value-title', 'style': 'width: auto;' }, _('Release source')),
         sourceSelect,
         customRepoInput,
         saveSourceButton
@@ -1451,12 +1450,12 @@ function createProxyModeSection(currentProxyMode) {
 
     const light = view_asclash_utils.isLightTheme();
     const modes = [
-        { id: 'tproxy', label: 'Tproxy (TCP + UDP)', description: _("Use Tproxy for both protocols when you want transparent interception without a virtual interface."), color: light ? '#155ba5' : '#8cc4ff' },
-        { id: 'mixed', label: 'Tproxy (TCP) + Tun (UDP)', description: _("Keep TCP on Tproxy and use the selected Tun stack for UDP. Useful when UDP works better through Tun on your setup."), color: light ? '#8a460e' : '#ffbd83' },
-        { id: 'redirect_tproxy', label: 'Redir (TCP) + Tproxy (UDP)', description: _("Redirect TCP to the router listener and use Tproxy for UDP. Useful when you prefer Redir for TCP and want to avoid a virtual interface."), color: light ? '#5b398d' : '#cdb1ff' },
-        { id: 'redirect_tun', label: 'Redir (TCP) + Tun (UDP)', description: _("Redirect TCP to the router listener and use the selected Tun stack for UDP. Useful when Redir suits TCP and UDP works better through Tun."), color: light ? '#126c67' : '#7bddd2' },
-        { id: 'tun', label: 'Tun (TCP + UDP)', description: _("Use the same Tun interface and stack for both protocols when you want to handle TCP and UDP without Tproxy."), color: light ? '#24663a' : '#a4dfae' }
-    ];
+        { id: 'tproxy', description: _("Use Tproxy for both protocols when you want transparent interception without a virtual interface."), color: light ? '#155ba5' : '#8cc4ff' },
+        { id: 'mixed', description: _("Keep TCP on Tproxy and use the selected Tun stack for UDP. Useful when UDP works better through Tun on your setup."), color: light ? '#8a460e' : '#ffbd83' },
+        { id: 'redirect_tproxy', description: _("Redirect TCP to the router listener and use Tproxy for UDP. Useful when you prefer Redir for TCP and want to avoid a virtual interface."), color: light ? '#5b398d' : '#cdb1ff' },
+        { id: 'redirect_tun', description: _("Redirect TCP to the router listener and use the selected Tun stack for UDP. Useful when Redir suits TCP and UDP works better through Tun."), color: light ? '#126c67' : '#7bddd2' },
+        { id: 'tun', description: _("Use the same Tun interface and stack for both protocols when you want to handle TCP and UDP without Tproxy."), color: light ? '#24663a' : '#a4dfae' }
+    ].map(mode => ({ ...mode, label: view_asclash_utils.proxyModeLabel(mode.id) }));
     container.prepend(settingsFaq('proxy-mode-faq',
         E('h3', { style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Proxy Mode')),
         E('div', {}, [
@@ -1799,30 +1798,7 @@ function createInterfaceSelector(interfaces, selectedInterfaces, currentMode) {
 }
 
 function settingsFaq(id, heading, content) {
-    const light = view_asclash_utils.isLightTheme();
-    const accent = light ? '#5b368f' : '#d8baff';
-    const accentLine = light ? '#8b63bb' : '#a57cd4';
-    const tint = light ? 'rgba(91,54,143,.07)' : 'rgba(203,166,255,.08)';
-    const marker = E('span', { 'aria-hidden': 'true' }, '▸');
-    const panel = E('div', {
-        id,
-        style: SETTINGS_DESCRIPTION_STYLE + 'margin:8px 0;padding:10px 12px;border:1px solid ' + PANEL_BORDER +
-            ';border-inline-start:3px solid ' + accentLine + ';border-radius:4px;background:' + tint +
-            ';color:' + PANEL_TEXT + ';overflow-wrap:anywhere;--asclash-faq-accent:' + accent + ';'
-    }, content);
-    panel.hidden = true;
-    const button = E('button', {
-        type: 'button',
-        'aria-expanded': 'false',
-        'aria-controls': id,
-        style: SETTINGS_DESCRIPTION_STYLE + 'display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid ' +
-            accentLine + ';border-radius:4px;background:' + tint + ';color:' + accent + ';font-weight:600;white-space:nowrap;cursor:pointer;',
-        click: () => {
-            panel.hidden = !panel.hidden;
-            button.setAttribute('aria-expanded', String(!panel.hidden));
-            marker.textContent = panel.hidden ? '▸' : '▾';
-        }
-    }, [marker, E('span', {}, _('FAQ'))]);
+    const { button, panel } = view_asclash_utils.createFaq(id, content);
     return E('div', { style: 'min-width:0;margin-bottom:4px;' }, [
         E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [heading, button]),
         panel
@@ -1853,6 +1829,8 @@ function isGithubSubnetListUrl(value) {
             return false;
         const parts = url.pathname.split('/').slice(1);
         if (parts.some(part => !part)) return false;
+        if (url.hostname === 'cdn.jsdelivr.net')
+            return parts[0] === 'gh' && parts.length >= 4 && (parts[2].includes('@') || parts.length >= 5);
         return (url.hostname === 'github.com' && ['blob', 'raw'].includes(parts[2]) && parts.length >= 5) ||
             (url.hostname === 'raw.githubusercontent.com' && parts.length >= 4);
     } catch (_error) {
@@ -1947,108 +1925,118 @@ function createDirectSubnetsSection(value, savedUrl) {
         style: 'flex:1 1 20rem;min-width:0;max-width:100%;'
     });
     const cacheStatus = E('div', { class: 'cbi-section-descr', 'aria-live': 'polite' });
-    const cacheRows = E('pre', { style: 'max-height:12rem;overflow:auto;margin:6px 0 0;' });
-    const cacheDetails = E('details', { style: 'display:none;' }, [
-        E('summary', {}, _('Cached GitHub subnets')), cacheRows
-    ]);
-    const refresh = E('button', { type: 'button', class: 'btn', click: refreshCache }, _('Update GitHub list'));
-    let currentUrl = savedUrl;
-    let pendingRemoval = false;
-    const sourceRow = E('div', {
-        style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:4px 7px;' +
-            'border:1px solid ' + PANEL_BORDER_ITEM + ';border-radius:4px;background:' + PANEL_ITEM_BG + ';'
+    const sourceRows = E('div', { style: 'display:grid;gap:6px;min-width:0;' });
+    const downloadTarget = 'asclash-direct-subnet-download';
+    const downloadFrame = E('iframe', { name: downloadTarget, hidden: '', title: _('Download subnet list') });
+    downloadFrame.addEventListener('load', () => {
+        const response = downloadFrame.contentDocument?.body?.textContent.trim();
+        if (response) ui.addNotification(null, E('p', {}, _('Could not download the cached subnet list. Update the source and retry.')), 'error');
     });
-    const sourceLabel = E('code', { style: 'overflow-wrap:anywhere;min-width:0;' });
-    const remove = E('button', {
-        type: 'button', class: 'btn', 'aria-label': _('Remove'), title: _('Remove'),
-        style: 'display:inline-grid;place-items:center;flex:none;box-sizing:border-box;width:20px;height:20px;' +
-            'min-width:0;min-height:0;padding:0;margin:0;font-size:12px;line-height:1;',
-        click: () => {
-            pendingRemoval = true;
-            url.value = '';
-            updateButton();
-            showCache();
-            url.focus();
-        }
-    }, '×');
-    sourceRow.append(sourceLabel, remove);
+    const addSource = E('button', { type: 'button', class: 'btn', click: saveSource }, _('Add'));
+    let currentUrl = savedUrl;
+    let sources = savedUrl.split(/\s+/).filter(Boolean);
 
     function requestedUrl() {
-        return url.value.trim() || (pendingRemoval ? '' : currentUrl);
+        return sources.join(' ');
     }
 
     function updateButton() {
-        const requested = requestedUrl();
-        sourceRow.style.display = currentUrl && !pendingRemoval ? 'flex' : 'none';
-        sourceLabel.textContent = currentUrl.replace(/^https:\/\//, '');
-        remove.disabled = url.disabled;
-        refresh.disabled = url.disabled || !requested || !isGithubSubnetListUrl(requested);
-        refresh.textContent = requested && (pendingRemoval || requested !== currentUrl)
-            ? _('Save and update GitHub list') : _('Update GitHub list');
+        const pending = url.value.trim();
+        addSource.disabled = url.disabled || !pending || sources.includes(pending) ||
+            sources.length >= 4 || !isGithubSubnetListUrl(pending);
     }
 
-    async function showCache() {
-        if (!currentUrl || pendingRemoval) {
-            cacheStatus.textContent = pendingRemoval ? _('Restart Clash service after saving changes') : '';
-            cacheDetails.style.display = 'none';
-            cacheRows.textContent = '';
-            return;
-        }
-        try {
-            const response = await fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status']);
-            const [header, ...rows] = (response.stdout || '').trim().split('\n');
-            const match = /^(\d+)\|(\d+)$/.exec(header);
-            if (response.code !== 0 || !match) throw new Error();
-            if (pendingRemoval) return;
-            cacheDetails.style.display = rows.length ? '' : 'none';
-            cacheRows.textContent = rows.join('\n');
-            cacheStatus.textContent = Number(match[2]) > 0
-                ? _('Cached subnets: %s · Updated: %s').format(match[1], new Date(Number(match[2]) * 1000).toLocaleString())
-                : _('No cached GitHub list yet.');
-        } catch (_error) {
-            cacheStatus.textContent = _('Could not read the GitHub subnet cache.');
-            cacheDetails.style.display = 'none';
-        }
+    function renderSources() {
+        sourceRows.replaceChildren(...sources.map(source => {
+            return E('div', { style: 'min-width:0;padding:4px 7px;border:1px solid ' + PANEL_BORDER_ITEM + ';border-radius:4px;' }, [
+                E('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;' }, [
+                    E('code', { style: 'overflow-wrap:anywhere;min-width:0;' }, source),
+                    E('div', { style: 'display:flex;align-items:center;gap:5px;flex:none;' }, [
+                    E('button', {
+                        type: 'button', class: 'btn', 'aria-label': _('Download subnet list'), title: _('Download subnet list'),
+                        style: 'display:inline-grid;place-items:center;width:24px;height:24px;padding:0;margin:0;line-height:1;',
+                        click: () => {
+                            const form = E('form', { method: 'post', action: L.env.cgi_base + '/asclash-direct-export', target: downloadTarget, hidden: '' }, [
+                                E('input', { type: 'hidden', name: 'sessionid', value: rpc.getSessionID() }),
+                                E('input', { type: 'hidden', name: 'source', value: source })
+                            ]);
+                            document.body.appendChild(form);
+                            form.submit();
+                            form.remove();
+                        }
+                    }, '⇩'),
+                    E('button', {
+                        type: 'button', class: 'btn', 'aria-label': _('Update GitHub list'), title: _('Update GitHub list'),
+                        style: 'display:inline-grid;place-items:center;width:24px;height:24px;padding:0;margin:0;line-height:1;',
+                        click: async () => {
+                            if (url.disabled) return;
+                            url.disabled = true;
+                            updateButton();
+                            cacheStatus.textContent = _('Updating GitHub subnet list…');
+                            try {
+                                const result = await fs.exec('/opt/clash/bin/clash-rules', ['refresh-direct-subnets', 'source', source]);
+                                if (result.code !== 0) {
+                                    const detail = (result.stderr || '').trim();
+                                    throw new Error(detail.includes('domain/geosite MRS')
+                                        ? _('This MRS file contains domains (geosite). Use an IP-CIDR or geoip list.') : detail);
+                                }
+                            } catch (error) {
+                                ui.addNotification(null, E('p', {}, [
+                                    _('Could not update the GitHub subnet list. The previous list remains in use.'),
+                                    error.message ? ' ' + error.message : ''
+                                ]), 'error');
+                            } finally {
+                                cacheStatus.textContent = '';
+                                url.disabled = false;
+                                updateButton();
+                            }
+                        }
+                    }, '↻'),
+                    E('button', {
+                        type: 'button', class: 'btn', 'aria-label': _('Remove'), title: _('Remove'),
+                        style: 'display:inline-grid;place-items:center;flex:none;width:24px;height:24px;padding:0;margin:0;min-height:0;line-height:1;',
+                        click: () => {
+                            if (url.disabled) return;
+                            sources = sources.filter(item => item !== source);
+                            renderSources();
+                            updateButton();
+                            cacheStatus.textContent = _('Restart Clash service after saving changes');
+                            url.focus();
+                        }
+                    }, '×')
+                    ])
+                ])
+            ]);
+        }));
     }
 
-    async function refreshCache() {
-        const requested = requestedUrl();
-        if (!requested || !isGithubSubnetListUrl(requested)) return;
-        refresh.disabled = true;
+    async function saveSource() {
+        if (addSource.disabled) return;
+        const pending = url.value.trim();
+        const requested = [...sources, pending].join(' ');
         url.disabled = true;
         updateButton();
-        cacheStatus.textContent = _('Updating GitHub subnet list…');
-        let saving = requested !== currentUrl;
         try {
-            if (saving) {
-                const path = '/opt/clash/settings';
-                const revisions = await view_asclash_utils.configRevisions();
-                const settings = revisions.settings === 'missing' ? '' : await fs.read(path);
-                const lines = settings.split(/\r?\n/);
-                const sourceLines = lines.filter(line => line.startsWith('DIRECT_SUBNETS_URL='));
-                const saved = (sourceLines.at(-1) || '').slice('DIRECT_SUBNETS_URL='.length).trim();
-                if (saved !== currentUrl)
-                    throw new Error(_('Settings or configuration changed. Reload the page and retry.'));
-                const retained = lines.filter(line => !line.startsWith('DIRECT_SUBNETS_URL=')).join('\n');
-                const separator = retained && !retained.endsWith('\n') ? '\n' : '';
-                await view_asclash_utils.writeConfigFileChecked(path,
-                    retained + separator + 'DIRECT_SUBNETS_URL=' + requested + '\n', revisions.settings);
-                currentUrl = requested;
-                pendingRemoval = false;
-                url.value = '';
-                saving = false;
-            }
-            const response = await fs.exec('/opt/clash/bin/clash-rules', ['refresh-direct-subnets']);
-            if (response.code !== 0) throw new Error(response.stderr || '');
-            pendingRemoval = false;
+            const path = '/opt/clash/settings';
+            const revisions = await view_asclash_utils.configRevisions();
+            const settings = revisions.settings === 'missing' ? '' : await fs.read(path);
+            const lines = settings.split(/\r?\n/);
+            const sourcesKey = 'DIRECT_SUBNETS_URL=';
+            const saved = (lines.filter(line => line.startsWith(sourcesKey)).at(-1) || '').slice(sourcesKey.length).trim();
+            if (saved !== currentUrl)
+                throw new Error(_('Settings or configuration changed. Reload the page and retry.'));
+            const retained = lines.filter(line => !line.startsWith(sourcesKey)).join('\n');
+            const separator = retained && !retained.endsWith('\n') ? '\n' : '';
+            await view_asclash_utils.writeConfigFileChecked(path,
+                retained + separator + sourcesKey + requested + '\n', revisions.settings);
+            currentUrl = requested;
+            sources = requested.split(' ');
             url.value = '';
-            await showCache();
+            cacheStatus.textContent = '';
+            renderSources();
         } catch (error) {
-            await showCache();
             ui.addNotification(null, E('p', {}, [
-                saving ? _('Could not save the GitHub subnet link.') :
-                    _('Could not update the GitHub subnet list. The previous list remains in use.'),
-                error.message ? ' ' + error.message.trim() : ''
+                _('Could not save the GitHub subnet link.'), error.message ? ' ' + error.message : ''
             ]), 'error');
         } finally {
             url.disabled = false;
@@ -2056,26 +2044,41 @@ function createDirectSubnetsSection(value, savedUrl) {
         }
     }
     url.addEventListener('input', updateButton);
+    url.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        saveSource();
+    });
     updateButton();
-    showCache();
-    const content = E('div', { style: 'display:grid;gap:8px;min-width:0;margin-top:10px;' }, [
+    renderSources();
+    const subnetCardStyle = settingsCardStyle() + 'display:grid;gap:8px;margin:0;background:' + PANEL_ITEM_BG + ';';
+    const manualCard = E('section', { style: subnetCardStyle }, [
         settingsFaq('direct-subnets-faq',
-            E('div', {}, [reset]),
+            E('h4', { style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('Service subnets')),
             E('p', { id: 'asclash-direct-subnets-help', class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE + 'margin:0;' },
                 _('Add IPv4 subnets in CIDR notation. These destinations bypass Mihomo before the CIDR and Fake-IP rules.'))),
         list, empty,
         E('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, [input, add]),
         message,
-        E('hr', { style: 'width:100%;margin:4px 0;border:0;border-top:1px solid ' + PANEL_BORDER + ';' }),
+        reset
+    ]);
+    reset.style.justifySelf = 'start';
+    const githubCard = E('section', { style: subnetCardStyle }, [
         settingsFaq('direct-subnets-source-faq',
             E('label', { for: url.id, style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('GitHub subnet list')),
             E('div', {}, [
+                E('p', {}, _('You can add up to four lists. Add links one at a time. Each source has its own cached copy, and shared subnets remain active while any selected source contains them.')),
                 E('p', {}, _('Supports IPv4 CIDR text, YAML payload lists and IP-CIDR MRS. ASClash reads MRS directly and skips IPv6 prefixes.')),
                 E('p', {}, _('Imported subnets also bypass Mihomo when they overlap interception lists. A subnet that overlaps the Fake-IP range rejects the update and keeps the previous list.'))
             ])),
-        E('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, [url, refresh]),
-        E('div', { class: 'cbi-section-descr' }, _('Paste a public GitHub file URL and click Save and update. ASClash uses the cached copy when GitHub is unavailable.')),
-        sourceRow, cacheStatus, cacheDetails
+        E('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, [url, addSource]),
+        E('div', { class: 'cbi-section-descr' }, _('Add a link, then use the refresh button next to that source to download it.')),
+        sourceRows, cacheStatus, downloadFrame
+    ]);
+    const content = E('div', { style: 'display:grid;gap:8px;min-width:0;margin-top:10px;' }, [
+        manualCard,
+        E('hr', { style: 'width:100%;margin:4px 0;border:0;border-top:1px solid ' + PANEL_BORDER + ';' }),
+        githubCard
     ]);
     return {
         element: settingsDisclosure(_('Subnets that bypass the core'), [content]), input, url, requestedUrl,
@@ -2084,10 +2087,11 @@ function createDirectSubnetsSection(value, savedUrl) {
         },
         saved(value) {
             currentUrl = value;
-            pendingRemoval = false;
+            sources = value.split(/\s+/).filter(Boolean);
             url.value = '';
+            cacheStatus.textContent = '';
             updateButton();
-            showCache();
+            renderSources();
         }
     };
 }
@@ -2112,7 +2116,10 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             E('label', { for: 'wan_dns_enabled', style: cardHeaderStyle }, [
                 wanDnsCheckbox, E('span', {}, '🌐 ' + _('DNS via WAN'))
             ]),
-            _('Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml.')),
+            E('div', {}, [
+                E('p', {}, _('Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml.')),
+                E('p', {}, _('The listener sends queries to WAN DNS servers. Adding it alongside other resolvers allows Mihomo to use it according to that resolver list and its DNS policy. Use Test WAN DNS in Diagnostics to check that the listener answers.'))
+            ])),
         wanDnsHelp
     ]);
 
@@ -2584,7 +2591,8 @@ return view.extend({
 
                 const subnetsInput = directSubnetsSection.input;
                 const directSubnetsUrl = directSubnetsSection.requestedUrl();
-                if (!isGithubSubnetListUrl(directSubnetsUrl)) {
+                if (directSubnetsUrl.split(/\s+/).filter(Boolean).length > 4 ||
+                    !directSubnetsUrl.split(/\s+/).every(isGithubSubnetListUrl)) {
                     ui.addNotification(null, E('p', _('Enter a public GitHub file URL.')), 'error');
                     directSubnetsSection.url.focus();
                     return;

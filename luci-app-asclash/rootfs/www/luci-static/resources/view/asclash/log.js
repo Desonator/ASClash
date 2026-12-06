@@ -62,15 +62,20 @@ return view.extend({
             ...['clash', 'clash-rules', 'clash-hotplug'].map(name => E('option', { value: name }, name))
         ]);
         const level = E('select', { class: 'cbi-input-select', 'aria-label': _('Log level') }, [
-            E('option', { value: '' }, _('All levels')),
+            E('option', { value: 'normal' }, _('Normal')),
             E('option', { value: 'warning' }, _('Warnings and errors')),
-            E('option', { value: 'error' }, _('Errors only'))
+            E('option', { value: 'error' }, _('Errors only')),
+            E('option', { value: 'all' }, _('All levels'))
         ]);
         const errors = /^(err|error|crit|alert|emerg|fatal|panic)$/;
         let rows = [], paused = false, previous, loading = false, visibleText = '';
         function renderRows(follow) {
-            visibleText = rows.filter(row => (!source.value || source.value === row.source) &&
-                (!level.value || errors.test(row.level) || level.value === 'warning' && /^warn(?:ing)?$/.test(row.level)))
+            visibleText = rows.filter(row => {
+                if (source.value && source.value !== row.source) return false;
+                if (level.value === 'normal') return row.level !== 'debug';
+                if (level.value === 'all') return true;
+                return errors.test(row.level) || level.value === 'warning' && /^warn(?:ing)?$/.test(row.level);
+            })
                 .map(row => row.text).join('\n');
             const displayText = visibleText || _('No matching log entries.');
             if (output.textContent !== displayText) output.textContent = displayText;

@@ -217,7 +217,7 @@ async function initializeAceEditor(content) {
     await loadScript('/luci-static/resources/view/asclash/ace/ace.js');
     ace.config.set('basePath', '/luci-static/resources/view/asclash/ace/');
     editor = ace.edit("editor");
-    editor.setTheme("ace/theme/tomorrow_night_bright");
+    editor.setTheme(view_asclash_utils.isLightTheme() ? 'ace/theme/textmate' : 'ace/theme/tomorrow_night_bright');
     editor.session.setMode("ace/mode/yaml");
     editor.setValue(content);
     editor.clearSelection();
@@ -240,16 +240,15 @@ return view.extend({
         };
         const running = await getServiceStatus();
         const validatorInfo = await getConfigValidatorInfo();
-        const isRussianUI = String((L.env && L.env.lang) || document.documentElement.lang || navigator.language || '').toLowerCase().startsWith('ru');
         const validatorNoticeContent = [
             E('div', {}, [
-                E('strong', {}, isRussianUI ? 'Проверяющее ядро: ' : 'Validator core: '),
+                E('strong', {}, _('Validator core') + ': '),
                 validatorInfo.detected
                     ? `${validatorInfo.installedName}${validatorInfo.installedVersion ? ' ' + validatorInfo.installedVersion : ''}`
-                    : (isRussianUI ? 'не удалось определить' : 'could not detect')
+                    : _('Unknown')
             ]),
             E('div', { 'style': 'margin-top: 3px;' }, [
-                E('strong', {}, isRussianUI ? 'Источник для следующей загрузки: ' : 'Source for the next download: '),
+                E('strong', {}, _('Source for the next download') + ': '),
                 validatorInfo.selectedRepo
             ]),
         ];
@@ -443,15 +442,17 @@ return view.extend({
             type: 'button',
             class: 'btn',
             click: saveAndReloadConfig,
-            title: _('Reload configuration via Mihomo API — active connections are preserved. Firewall rules are NOT rebuilt; use "Save & Restart core" when changing external-controller / tproxy-port / tun / fake-ip-filter-mode / proxy mode.')
+            title: _('Reloads YAML via the Mihomo API and then checks the generated firewall lists. Use Save & Restart core for changes to listeners, TUN, Fake-IP filter mode or the interception mode.')
         }, _('Save & Reload config'));
         configApplyButtons[1] = E('button', {
             type: 'button',
             class: 'btn',
             click: saveAndRestartCore,
-            title: _('Full restart: stops and starts the Mihomo core, rebuilds firewall rules and refreshes subscription IPs. Active connections are dropped.')
+            title: _('Restarts Mihomo and reconciles the firewall policy. Active connections must reconnect.')
         }, _('Save & Restart core'));
 
+        const faq = view_asclash_utils.createFaq('asclash-config-faq',
+            E('p', { style: 'margin:0;' }, _('Both actions validate the YAML with the installed core before saving. Reloading uses the Mihomo API and keeps active connections. Restart the core after changing listeners, TUN or the interception mode; active connections will reconnect.')));
         const view = E([
             E('div', {
                 'style': 'margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;'
@@ -474,10 +475,11 @@ return view.extend({
                         'class': 'btn',
                         'click': toggleService,
                         'style': 'margin:0;'
-                    }, running ? _('Stop Service') : _('Start Service')))
+                    }, running ? _('Stop Service') : _('Start Service'))),
+                    faq.button
                 ])
             ]),
-            E('p', { 'class': 'cbi-section-descr' }, _('Your current Clash config. When applied, the changes will be saved and the service will be restarted.')),
+            faq.panel,
             E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
                 validatorNotice,
                 E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),

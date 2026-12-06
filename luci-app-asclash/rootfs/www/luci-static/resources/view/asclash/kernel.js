@@ -8,15 +8,6 @@
 
 const { OFFICIAL_REPO, PRIZRAK_REPO, REPO_PATTERN, readRepository, installedStatus } = coreIdentity;
 
-function isRussianUi() {
-	const lang = String((L.env && L.env.lang) || document.documentElement.lang || navigator.language || '').toLowerCase();
-	return lang.startsWith('ru') || _('Mihomo Kernel Management') === 'Управление ядром Mihomo';
-}
-
-function localized(english, russian) {
-	return isRussianUi() ? russian : _(english);
-}
-
 async function latestRelease(repo) {
 	if (!REPO_PATTERN.test(repo)) throw new Error(_('Invalid GitHub repository. Use owner/repository format.'));
 	const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
@@ -43,8 +34,8 @@ function normalizeVersion(value) {
 
 async function updateRuntimeBadgesLegacy(serviceBadge, kernelBadge) {
 	const badgeStyle = 'display:inline-block;padding:4px 10px;border-radius:3px;font-size:12px;font-weight:bold;text-transform:uppercase;color:#fff;margin:0;';
-	serviceBadge.textContent = localized('Checking...', 'Проверка...');
-	kernelBadge.textContent = localized('Checking...', 'Проверка...');
+	serviceBadge.textContent = _('Checking...');
+	kernelBadge.textContent = _('Checking...');
 	serviceBadge.style.cssText = badgeStyle + 'background-color:#777;';
 	kernelBadge.style.cssText = badgeStyle + 'background-color:#777;';
 	const kernelExecutable = '/opt/clash/bin/clash';
@@ -53,10 +44,10 @@ async function updateRuntimeBadgesLegacy(serviceBadge, kernelBadge) {
 		view_asclash_utils.getClashRunning(),
 		fs.exec('/bin/sh', ['-c', findKernelProcess]).catch(() => ({ code: 1 }))
 	]);
-	serviceBadge.textContent = serviceRunning ? localized('Service is running', 'Служба запущена') : localized('Service is stopped', 'Служба остановлена');
+	serviceBadge.textContent = serviceRunning ? _('Service is running') : _('Service is stopped');
 	serviceBadge.style.backgroundColor = serviceRunning ? '#5cb85c' : '#d9534f';
 	const kernelRunning = kernelResult.code === 0;
-	kernelBadge.textContent = kernelRunning ? localized('Kernel process is running', 'Ядро запущено') : localized('Kernel process is stopped', 'Ядро остановлено');
+	kernelBadge.textContent = kernelRunning ? _('Kernel process is running') : _('Kernel process is stopped');
 	kernelBadge.style.backgroundColor = kernelRunning ? '#5cb85c' : '#d9534f';
 	return { serviceRunning: !!serviceRunning, kernelRunning };
 }
@@ -102,8 +93,8 @@ function trafficPollInterval(scope) {
 async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation) {
 	const badgeStyle = 'display:inline-block;padding:3px 8px;border-radius:3px;font-size:12px;font-weight:600;color:#fff;margin:0;';
 	if (!serviceBadge.dataset.initialized) {
-		serviceBadge.textContent = localized('Checking...', 'Проверка...');
-		kernelBadge.textContent = localized('Checking...', 'Проверка...');
+		serviceBadge.textContent = _('Checking...');
+		kernelBadge.textContent = _('Checking...');
 		serviceBadge.style.cssText = badgeStyle + 'background-color:#777;';
 		kernelBadge.style.cssText = badgeStyle + 'background-color:#777;';
 	}
@@ -132,8 +123,8 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 	if (runtime !== null && runtime !== observation.runtime) {
 		Object.assign(observation, { runtime, previous: null, scope: 'sampling', accumulated: 'idle', checkedAt: 0 });
 	}
-	const serviceText = serviceRunning ? localized('Service is running', 'Служба запущена') : localized('Service is stopped', 'Служба остановлена');
-	const kernelText = kernelRunning ? localized('Kernel process is running', 'Ядро запущено') : localized('Kernel process is stopped', 'Ядро остановлено');
+	const serviceText = serviceRunning ? _('Service is running') : _('Service is stopped');
+	const kernelText = kernelRunning ? _('Kernel process is running') : _('Kernel process is stopped');
 	if (serviceBadge.textContent !== serviceText) serviceBadge.textContent = serviceText;
 	if (kernelBadge.textContent !== kernelText) kernelBadge.textContent = kernelText;
 	serviceBadge.style.backgroundColor = serviceRunning ? '#5cb85c' : '#d9534f';
@@ -219,8 +210,8 @@ function createKernelManagementSection(runtimeBadges) {
 		'class': 'cbi-section',
 		style: `margin:0 0 12px;padding:6px 12px 12px;border:1px solid ${border};border-radius:6px;background:${card};`
 	});
-	const serviceBadge = E('span', { 'aria-live': 'polite' }, localized('Checking...', 'Проверка...'));
-	const kernelBadge = E('span', { 'aria-live': 'polite' }, localized('Checking...', 'Проверка...'));
+	const serviceBadge = E('span', { 'aria-live': 'polite' }, _('Checking...'));
+	const kernelBadge = E('span', { 'aria-live': 'polite' }, _('Checking...'));
 	const trafficBadge = E('span', {
 		'aria-live': 'polite',
 		title: _('Open a new IPv4 connection from a LAN device to collect a sample. Selective interception requires observing both marked traffic and bypass. Firewall marks do not confirm delivery to Mihomo.')
@@ -229,28 +220,24 @@ function createKernelManagementSection(runtimeBadges) {
 	runtimeBadges.append(serviceBadge, kernelBadge, trafficBadge);
 	container.appendChild(E('div', { 'class': 'cbi-section-descr' }, _('Download and manage the Mihomo (Clash Meta) kernel binary.')));
 	const sourceSelect = E('select', { 'class': 'cbi-input-select' }, [
-		E('option', { value: 'official' }, localized('Official Mihomo', 'Официальный Mihomo')),
+		E('option', { value: 'official' }, _('Official Mihomo')),
 		E('option', { value: 'prizrak' }, _('Prizrak-Core')),
-		E('option', { value: 'custom' }, localized('Custom GitHub release', 'Свой релиз GitHub'))
+		E('option', { value: 'custom' }, _('Custom GitHub release'))
 	]);
 	const repoInput = E('input', { type: 'text', class: 'cbi-input-text', placeholder: 'owner/repository', style: 'flex:0 1 14rem;min-width:0;max-width:100%;' });
-	const saveButton = E('button', { class: 'btn' }, localized('Save release source', 'Сохранить источник'));
+	const saveButton = E('button', { class: 'btn' }, _('Save release source'));
 	const status = E('div', { style: `margin:8px 0 0;padding-top:8px;border-top:1px solid ${border};color:${text};` });
-	const statusContent = E('div', {}, localized('Checking kernel status...', 'Проверка состояния ядра...'));
+	const statusContent = E('div', {}, _('Checking kernel status...'));
 	const downloadButton = E('button', { class: 'btn' }, _('Download Latest Kernel'));
 	const refreshButton = E('button', { class: 'btn' }, _('Refresh Status'));
-	const restartButton = E('button', { class: 'btn' }, localized('Restart Service', 'Перезапустить службу'));
+	const restartButton = E('button', { class: 'btn' }, _('Restart Service'));
 	const actions = E('div', { style: 'margin:10px 0 0;display:flex;justify-content:center;flex-wrap:wrap;gap:8px;' }, [downloadButton, refreshButton, restartButton]);
-	const notice = E('div', { style: `margin: 12px 0 6px; padding: 8px 12px; background: ${light ? '#fff3cd' : 'rgba(255,193,7,0.12)'}; border-left: 4px solid #ffc107; border-radius: 4px; font-size: 12px; color: ${light ? '#856404' : '#fcd34d'};` }, localized(
-		'Restart Clash service after installing or updating the kernel',
-		'Перезапустите службу Clash после установки или обновления ядра'
-	));
+	const notice = E('div', { style: `margin: 12px 0 6px; padding: 8px 12px; background: ${light ? '#fff3cd' : 'rgba(255,193,7,0.12)'}; border-left: 4px solid #ffc107; border-radius: 4px; font-size: 12px; color: ${light ? '#856404' : '#fcd34d'};` }, _('Restart Clash service after installing or updating the kernel'));
 	status.appendChild(statusContent);
 	container.appendChild(E('div', { style: 'display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:12px 0;' }, [
-		E('label', { class: 'cbi-value-title', style: 'width:auto;' }, localized('Source for the next download', 'Источник для следующей загрузки')), sourceSelect, repoInput, saveButton
+		E('label', { class: 'cbi-value-title', style: 'width:auto;' }, _('Source for the next download')), sourceSelect, repoInput, saveButton
 	]));
-	container.insertBefore(status, container.lastChild);
-	container.append(notice, actions);
+	container.append(status, notice, actions);
 
 	const observation = { checkedAt: 0, previous: null, scope: 'unknown' };
 	let badgesUpdating = false;
@@ -296,8 +283,8 @@ function createKernelManagementSection(runtimeBadges) {
 			const installState = E('strong', {}, installed.installed ? `✅ ${_('Installed')}` : `❌ ${_('Not Installed')}`);
 			const rows = [
 				row(installed.installed ? [
-					E('strong', { title: localized('Kernel', 'Ядро') }, [coreIcon, ' ', coreIdentity.coreName(installed.kind)]),
-					separator(), installState
+					installState, separator(),
+					E('strong', { title: _('Kernel') }, [coreIcon, ' ', coreIdentity.coreName(installed.kind)])
 				] : [installState]),
 				row([
 					...(installed.installed ? [`📦 ${_('Version')}: ${installed.version}`, separator()] : []),
@@ -378,10 +365,7 @@ function createKernelManagementSection(runtimeBadges) {
 				view_asclash_utils.waitForListProgress(progressBefore, 90000)
 			]);
 			if (!restarted) {
-				ui.addNotification(null, E('p', localized(
-					'Service is still restarting — it may take longer on a slow connection. Reload the page in a moment to check its status.',
-					'Служба ещё перезапускается. Подождите немного и обновите страницу, чтобы проверить её состояние.'
-				)), 'warning');
+				ui.addNotification(null, E('p', _('Service is still restarting — it may take longer on a slow connection. Reload the page in a moment to check its status.')), 'warning');
 				return;
 			}
 			if (!progress) {
@@ -389,7 +373,7 @@ function createKernelManagementSection(runtimeBadges) {
 				return;
 			}
 			if (progress.phase === 'failed') return;
-			ui.addNotification(null, E('p', localized('Clash service restarted successfully.', 'Служба успешно перезапущена.')), 'info');
+			ui.addNotification(null, E('p', _('Clash service restarted successfully.')), 'info');
 			await refresh();
 		} catch (e) {
 			ui.addNotification(null, E('p', _('Failed to restart Clash service: %s').format(e.message)), 'error');

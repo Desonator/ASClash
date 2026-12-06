@@ -415,9 +415,8 @@ function providerIssueNote(state, issues) {
 }
 
 function statePill(state, label) {
-	const colors = { ok: '#198754', warning: '#b7791f', error: '#b42336', unknown: '#667085' };
 	const labels = { ok: _('OK'), warning: _('Needs attention'), error: _('Problem'), unknown: _('Not checked') };
-	return E('span', { 'class': 'asclash-diagnostics-pill', 'style': `display:inline-block;padding:3px 8px;border-radius:12px;background:${colors[state] || colors.unknown};color:#fff;font-size:12px;font-weight:600;` }, label || labels[state] || labels.unknown);
+	return E('span', { class: 'asclash-diagnostics-pill', 'data-tone': state }, label || labels[state] || labels.unknown);
 }
 
 function formatDiagnosticLogLine(line) {
@@ -446,13 +445,12 @@ function formatDiagnosticLogLine(line) {
 }
 
 function statusPill(ok, yes, no) {
-	const color = ok ? '#198754' : '#b42336';
-	return E('span', { 'style': `display:inline-block;padding:3px 8px;border-radius:12px;background:${color};color:#fff;font-size:12px;font-weight:600;` }, ok ? yes : no);
+	return statePill(ok ? 'ok' : 'error', ok ? yes : no);
 }
 
 function card(title, content, extraStyle, help) {
 	const heading = E('h3', { class: 'asclash-diagnostics-heading' }, title);
-	return E('section', { 'class': 'cbi-section', 'style': `margin:10px 0;padding:12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;text-align:left;min-height:0;box-sizing:border-box;${extraStyle || ''}` }, [
+	return E('section', { class: 'cbi-section asclash-diagnostics-card', style: extraStyle || '' }, [
 		help ? detailsPane(help.title, help.content, heading) : heading, content
 	]);
 }
@@ -738,7 +736,7 @@ return view.extend({
 		const groupedMetrics = parserReportAvailable
 			? _('Accepted: %d · Skipped: %d · nft sets: %d · CIDR entries: %d').format(accepted, skipped.reduce((sum, row) => sum + (Number(row[2]) || 0), 0), grouped.sets.size, grouped.total)
 			: _('Accepted: — · Skipped: — · nft sets: %d · CIDR entries: %d').format(grouped.sets.size, grouped.total);
-		const listsCard = E('section', { 'class': 'cbi-section', 'style': 'margin:10px 0;padding:12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;text-align:left;' }, [
+		const listsCard = E('section', { class: 'cbi-section asclash-diagnostics-card' }, [
 			E('div', { class: 'asclash-diagnostics-list-heading' }, [
 				E('h3', { 'style': 'margin:0;text-align:left;min-width:0;font-size:16px;line-height:20px;font-weight:600;' }, _('Rule-list generation and application')),
 				E('div', { class: 'asclash-diagnostics-list-status' }, [
@@ -754,6 +752,10 @@ return view.extend({
 				listSection(_('IP-CIDR list with AND conditions'), serviceRunning === true ? groupedSectionState : 'unknown',
 					serviceRunning === true ? groupedStatus : _('Not checked'), groupedMetrics, groupedNote)
 			]),
+			detailsPane(_('How to read the rule-list checks'), () => [
+				E('p', {}, _('List status is based on the last generation cycle and the presence of the expected firewall objects. A retained list means ASClash is still using the last successful result. Open the provider details or the journal to see which input failed.')),
+				E('p', {}, _('CIDR totals describe the generated data. Traffic counters and connection tests are separate checks.'))
+			]),
 			detailsPane(_('Processing performance'), () => [
 						E('p', { 'class': 'cbi-section-descr' }, _('Last rule-list cycle. Timings include nested stages and must not be added together. Clock resolution: approximately 10 ms.')),
 						E('div', {}, listDiagnostics.performance.timings.map(row => E('div', {},
@@ -766,7 +768,7 @@ return view.extend({
 					].filter(Boolean))
 		]);
 
-		const modeLabel = proxyMode === 'redirect_tun' ? 'REDIRECT + TUN' : proxyMode === 'redirect_tproxy' ? 'REDIRECT + TPROXY' : proxyMode === 'mixed' ? 'MIXED' : proxyMode === 'tun' ? 'TUN' : proxyMode === 'tproxy' ? 'TPROXY' : _('Unknown');
+		const modeLabel = view_asclash_utils.proxyModeLabel(proxyMode);
 		const modeChecks = proxyMode === 'redirect_tun' || proxyMode === 'redirect_tproxy'
 			? [[_('Firewall chains'), nftOk], [_('TCP REDIRECT'), redirectReady], [_('UDP policy rule'), tunRule],
 				...(proxyMode === 'redirect_tun' ? [[_('TUN interface'), tunInterface], [_('UDP route via clash-tun'), tunRoute101]] : [[_('Local route in table 101'), udpLocalRoute]])]
@@ -785,7 +787,7 @@ return view.extend({
 				E('div', { class: 'asclash-diagnostics-tile asclash-diagnostics-row' }, [E('span', { class: 'asclash-diagnostics-label' }, label), statusPill(ok, _('Present'), _('Missing'))]))) : null,
 			serviceRunning === true && !routingOk ? E('p', { 'class': 'alert-message warning', 'style': 'margin:10px 0 0;' }, [_('Missing or inconsistent components: %s. Compare the configured mode with the active nftables chains, ip rules, routes and TUN interface; after changing network-mode settings, restart the Clash service.').format(missingModeChecks.join(', '))]) : null,
 			detailsPane(_('How to read the network checks'), () => [
-				E('p', {}, _('This check looks for the firewall rules, policy routes or TUN interface required by the selected mode. A consistent result confirms that these components are present. It does not verify that a website is reachable. If a component is missing after startup, open the raw network details to identify it.'))
+				E('p', {}, _('This check verifies that the selected mode has its required nftables chains, policy rules, routes and TUN interface. It checks router state; reachability also depends on DNS, the core and the upstream proxy. Expand Raw network details to inspect a missing component.'))
 			]),
 			detailsPane(_('Raw network details'), () => [
 				E('h4', {}, _('nftables chains')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, nft.output || nft.error || _('No output')),
@@ -827,7 +829,7 @@ return view.extend({
 		const dnsHelp = {
 			title: _('How to read DNS diagnostics'),
 			content: () => [
-				E('p', {}, _('Forced DNS counts traffic affected by the TCP/UDP port 53 firewall rules. Bypass counters show why traffic skipped those rules. These counters do not measure DNS response time or DoH and DoT.')),
+				E('p', {}, _('Forced DNS counters show matches for the TCP and UDP port 53 rules. Bypass counters show why packets skipped redirection. A counter increase confirms a firewall match; it does not confirm a DNS answer or measure encrypted DNS.')),
 				E('p', {}, _('The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use Test WAN DNS to check whether the listener can resolve a name.'))
 			]
 		};
@@ -924,7 +926,8 @@ return view.extend({
 			}
 		} }, _('Test TPROXY reception'));
 		const probeCard = card(_('TPROXY reception test'), E('div', {}, [
-			E('p', { class: 'cbi-section-descr' }, _('This check helps verify that Mihomo accepts client TCP traffic redirected through TPROXY, including on kernels or firmware with possible transparent-proxy compatibility issues. It observes current connections only; it does not generate traffic or change firewall rules, and it does not test UDP/QUIC.')),
+			E('p', { class: 'cbi-section-descr' }, _('Open a new TCP connection from a LAN device while the test is running.')),
+			detailsPane(_('FAQ'), () => [E('p', {}, _('This check helps verify that Mihomo accepts client TCP traffic redirected through TPROXY, including on kernels or firmware with possible transparent-proxy compatibility issues. It observes current connections only; it does not generate traffic or change firewall rules, and it does not test UDP/QUIC.'))]),
 			probe, probeResult
 		]));
 		const journal = card(_('Recent parser and firewall messages'), detailsPane(
@@ -935,9 +938,15 @@ return view.extend({
 					result.code == null ? _('Diagnostics refresh failed') : _('No parser or firewall warnings found in the current system log buffer.'))];
 			}));
 		const slots = Object.fromEntries(['overview', 'modeCard', 'listsCard', 'dnsCard'].map(key => [key, E('div')]));
+		const light = view_asclash_utils.isLightTheme();
 		const root = E('div', { class: 'asclash-diagnostics' }, [
 			E('style', {}, `
-				.asclash-diagnostics { max-width:1100px; margin:auto; }
+				.asclash-diagnostics { min-width:0; }
+				.asclash-diagnostics-card {
+					box-sizing:border-box; min-width:0; margin:10px 0; padding:10px 12px;
+					border:1px solid rgba(127,127,127,.35); border-radius:6px; text-align:left;
+					background:${light ? 'rgba(127,127,127,.04)' : 'rgba(127,127,127,.065)'};
+				}
 				.asclash-diagnostics-overview, .asclash-diagnostics-list-grid, .asclash-diagnostics-bypass, .asclash-diagnostics-grid {
 					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr)); gap:8px;
 				}
@@ -949,7 +958,14 @@ return view.extend({
 					display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 8px; min-width:0;
 				}
 				.asclash-diagnostics-label { flex:1 1 8rem; min-width:0; overflow-wrap:break-word; }
-				.asclash-diagnostics-pill { box-sizing:border-box; max-width:100%; white-space:normal; overflow-wrap:break-word; }
+				.asclash-diagnostics-pill {
+					box-sizing:border-box; display:inline-block; max-width:100%; padding:3px 8px;
+					border-radius:4px; background:#475467; color:#fff; font-size:12px;
+					font-weight:600; white-space:normal; overflow-wrap:anywhere;
+				}
+				.asclash-diagnostics-pill[data-tone=ok] { background:#146c43; }
+				.asclash-diagnostics-pill[data-tone=warning] { background:#87520f; }
+				.asclash-diagnostics-pill[data-tone=error] { background:#a61e32; }
 				.asclash-diagnostics-list-heading, .asclash-diagnostics-list-status {
 					display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-width:0;
 				}
@@ -970,7 +986,7 @@ return view.extend({
 				.asclash-diagnostics-help .asclash-diagnostics-heading { margin:0; }
 				.asclash-diagnostics-help-label {
 					margin-inline-start:auto; max-width:100%; padding:4px 8px; border:1px solid rgba(127,127,127,.35);
-					border-radius:4px; background:rgba(127,127,127,.08);
+					border-radius:4px; background:rgba(127,127,127,.08); color:${light ? '#5b368f' : '#d8baff'};
 				}
 				.asclash-diagnostics-help-label::before { content:'▸'; margin-inline-end:5px; }
 				.asclash-diagnostics-help[open] .asclash-diagnostics-help-label::before { content:'▾'; }
@@ -978,9 +994,9 @@ return view.extend({
 				.asclash-diagnostics-help p { margin:0; }
 				.asclash-diagnostics-help p + p { margin-top:6px; }
 				.asclash-diagnostics pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow:auto; }
-				.asclash-diagnostics [data-state=error] { color:#b42336; }
-				.asclash-diagnostics [data-state=ok] { color:#198754; }
-				.asclash-diagnostics [data-state=warning] { color:#b7791f; }
+				.asclash-diagnostics [data-state=error] { color:${light ? '#a61e32' : '#ff9ba9'}; }
+				.asclash-diagnostics [data-state=ok] { color:${light ? '#146c43' : '#89dbad'}; }
+				.asclash-diagnostics [data-state=warning] { color:${light ? '#794808' : '#f4c57c'}; }
 			`),
 			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, [
 				E('h2', { style: 'margin:0' }, _('Diagnostics')),

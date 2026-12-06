@@ -3,6 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 const source = fs.readFileSync(path.join(__dirname, '../luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/diagnostics.js'), 'utf8');
+const utils = fs.readFileSync(path.join(__dirname, '../luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/utils.js'), 'utf8');
+const proxyModeLabel = new Function('_', utils.slice(utils.indexOf('const proxyModeLabels'), utils.indexOf('function formatClashLogMessage')) + '\nreturn proxyModeLabel;')(key => key);
 const start = source.indexOf('function parseListDiagnostics(');
 const end = source.indexOf('\nfunction providerIssueNote(', start);
 const parse = new Function(source.slice(start, end) + '\nreturn parseListDiagnostics;')();
@@ -50,7 +52,7 @@ const mockFs = {
 };
 const diagnostics = new Function('view', 'fs', 'L', 'view_asclash_utils', '_', 'E', source)(
 	{ extend: view => view }, mockFs, { resolveDefault: (result, fallback) => result.catch(() => fallback) },
-	{ getClashRunning: async () => true },
+	{ getClashRunning: async () => true, proxyModeLabel },
 	message => Object.assign(new String(message), { format: (...args) => message.replace(/%[ds]/g, () => args.shift()) }),
 	(tag, attrs, children) => ({
 		tag, attrs, children,
@@ -102,7 +104,7 @@ async function checkPolling() {
 	const stoppedBadges = overviewBadges(stopped);
 	assert.deepStrictEqual(stoppedBadges.map(badge => String(badge.children)),
 		['Stopped', 'Not checked', 'Not checked', 'Service stopped', 'Not checked']);
-	assert(stoppedBadges.every(badge => !badge.attrs.style.includes('#198754')));
+	assert(stoppedBadges.every(badge => badge.attrs['data-tone'] !== 'ok'));
 	assert.deepStrictEqual(overviewBadges({ ...stopped, serviceRunning: null })
 		.map(badge => String(badge.children)), Array(5).fill('Not checked'));
 	const runningBadges = overviewBadges({ ...stopped, serviceRunning: true });

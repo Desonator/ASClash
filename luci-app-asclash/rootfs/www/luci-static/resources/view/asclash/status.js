@@ -390,7 +390,7 @@ function createASClashUpdateSection(runtimeBadges) {
     return section;
 }
 
-function createSmartWeightsSection(smartGroupNames, configContent, isRussian, showSmartWeights = true) {
+function createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights = true) {
     const isLight = view_asclash_utils.isLightTheme();
     const sectionStyle = isLight
         ? 'padding:10px 15px;border:1px solid #cbd5e1;border-radius:5px;background:#f5f7fa;margin:15px 0;'
@@ -429,9 +429,7 @@ function createSmartWeightsSection(smartGroupNames, configContent, isRussian, sh
         body.appendChild(E('div', {
             'class': 'cbi-section-descr',
             'style': 'padding: 10px 12px; border: 1px dashed rgba(127,127,127,0.45); border-radius: 4px; text-align: center;'
-        }, isRussian
-            ? 'Smart-группа отключена в конфигурации: в proxy-groups не найдено type: smart.'
-            : _('Smart group is disabled in the configuration: no proxy group with type: smart was found.')));
+        }, _('Smart group is disabled in the configuration: no proxy group with type: smart was found.')));
         return section;
     }
 
@@ -560,12 +558,17 @@ return view.extend({
             L.resolveDefault(fs.read('/opt/clash/settings'), '')
         ]);
         const githubSource = (settingsContent.match(/^DIRECT_SUBNETS_URL=.*$/gm) || []).at(-1)?.slice('DIRECT_SUBNETS_URL='.length).trim();
+        const githubSources = githubSource ? githubSource.split(/\s+/) : [];
         const githubStatus = githubSource ? await L.resolveDefault(
-            fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status', 'summary']), null) : null;
+            fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status', 'sources']), null) : null;
+        const [total = '', ...sourceStats] = githubStatus?.code === 0 ? githubStatus.stdout.trim().split('\n') : [];
         return {
             isWhitelistMode: detectFakeIpWhitelistMode(configContent),
-            githubSource,
-            githubCache: githubStatus?.code === 0 ? /^(\d+)\|(\d+)$/.exec(githubStatus.stdout.trim()) : null,
+            githubTotal: /^\d+\|\d+$/.test(total) ? total.split('|')[0] : '0',
+            githubRows: githubSources.flatMap((source, index) => {
+                const stat = /^(\d+)\|(\d+)$/.exec(sourceStats[index] || '');
+                return stat && Number(stat[2]) > 0 ? [{ source, count: stat[1] }] : [];
+            }),
             whitelistSummary,
             groupedSummary,
             configContent,
@@ -583,8 +586,6 @@ return view.extend({
             isWhitelistMode: false, whitelistSummary: '', groupedSummary: '', configContent: '', whitelistFile: '', smartGroupNames: null, showSmartWeights: true,
             whitelistSourceDigest: '', groupedSourceDigest: ''
         };
-        const currentLang = String((L.env && L.env.lang) || document.documentElement.lang || navigator.language || '').toLowerCase();
-        const isRussian = currentLang.startsWith('ru');
 
         const _light = view_asclash_utils.isLightTheme();
         const whitelistCardStyle = _light
@@ -661,8 +662,8 @@ return view.extend({
             const whitelistStats = getWhitelistSummaryData(whitelistSummary, whitelistFile);
             const whitelistRows = whitelistStats.providers.map(row => {
                 return E('tr', {}, [
-                    E('td', { 'data-label': isRussian ? 'Провайдер' : _('Provider') }, row.provider),
-                    E('td', { 'data-label': isRussian ? 'CIDR записей' : _('CIDR entries'), 'style': 'text-align: right;' }, row.count)
+                    E('td', { 'data-label': _('Provider') }, row.provider),
+                    E('td', { 'data-label': _('CIDR entries'), 'style': 'text-align: right;' }, row.count)
                 ]);
             });
 
@@ -675,32 +676,32 @@ return view.extend({
                         'style': 'display: inline-block; background: #0066cc; color: white; padding: 2px 8px; border-radius: 3px; font-size: 11px; font-weight: bold; margin-right: 10px; white-space: nowrap;'
                     }, _('FIREWALL')),
                     E('h3', { 'style': 'margin: 0; color: #0066cc;' },
-                        isRussian ? 'Список IP-CIDR без условий' : _('IP-CIDR list without conditions'))
+                        _('IP-CIDR list without conditions'))
                 ]),
                 E('details', { 'class': 'asclash-faq' }, [
                     E('summary', {}, _('FAQ')),
                     E('div', { 'class': 'asclash-faq-content' }, [
                         E('p', {}, _('The table reports CIDR entries by provider. Its counts describe the list contents; packet counters and network checks are available in Diagnostics.')),
                         E('p', { 'class': 'cbi-section-descr', 'style': 'margin-bottom: 10px;' },
-                            isRussian ? 'Этот список используется файрволом (nftables/iptables) для маркировки трафика к указанным подсетям при fake-ip-filter-mode "whitelist" или "rule". Сохранение применяется без перезапуска Mihomo.' : _('This list is used by the firewall (nftables/iptables) to mark traffic to the listed subnets when fake-ip-filter-mode is set to "whitelist" or "rule". Saving applies changes immediately without restarting Mihomo.')
+                            _('In Fake-IP whitelist and rule modes, nftables marks traffic to these IPv4 destinations for interception even when DNS returns real addresses.')
                         ),
                         E('p', { 'class': 'cbi-section-descr', 'style': 'margin-bottom: 10px;' },
-                            isRussian ? 'Блок формируется автоматически из IP-CIDR записей provider-ов, на которые ссылаются правила не DIRECT. Он обновляется при старте службы и каждом clash-rules update (раз в 30 минут) только при изменениях в конфигурации или данных provider-ов.' : _('This block is generated automatically from IP-CIDR entries in providers referenced by non-DIRECT rules. It is refreshed on service start and every clash-rules update (every 30 minutes) only when the configuration or provider data changes.')
+                            _('This block is generated automatically from IP-CIDR entries in providers referenced by non-DIRECT rules. It is refreshed on service start and every clash-rules update (every 30 minutes) only when the configuration or provider data changes.')
                         )
                     ])
                 ]),
                 E('div', { 'class': 'asclash-metric', 'style': innerPanelStyle }, [
-                    E('strong', {}, isRussian ? 'Всего IP-CIDR записей' : _('Total IP-CIDR entries')),
+                    E('strong', {}, _('Total IP-CIDR entries')),
                     E('span', {}, String(whitelistStats.total))
                 ]),
                 ...(whitelistStats.fallback ? [E('p', { 'class': 'cbi-section-descr asclash-card-warning', 'style': 'color: #d9822b;' },
-                    isRussian ? 'Статистика summary-файла устарела; общее число восстановлено по AUTO-блоку списка.' : _('Summary statistics were stale; total was recovered from the generated AUTO block.'))] : []),
+                    _('Summary statistics were stale; total was recovered from the generated AUTO block.'))] : []),
                 E('div', { 'class': 'asclash-table-wrap', 'style': innerPanelStyle }, [E('table', { 'class': 'table asclash-data-table' }, [
                     E('colgroup', {}, [E('col', { 'style': 'width: 70%;' }), E('col', { 'style': 'width: 30%;' })]),
-                    E('thead', {}, [E('tr', {}, [E('th', { 'style': 'text-align: left;' }, isRussian ? 'Провайдер' : _('Provider')), E('th', { 'style': 'text-align: right;' }, isRussian ? 'CIDR записей' : _('CIDR entries'))])]),
+                    E('thead', {}, [E('tr', {}, [E('th', { 'style': 'text-align: left;' }, _('Provider')), E('th', { 'style': 'text-align: right;' }, _('CIDR entries'))])]),
                     E('tbody', {}, whitelistRows.length ? whitelistRows : [E('tr', {}, [E('td', { 'colspan': 2 }, whitelistStats.total > 0
-                        ? (isRussian ? 'Есть записи IP-CIDR, но нет статистики по provider-ам.' : _('IP-CIDR entries exist, but provider statistics are unavailable.'))
-                        : (isRussian ? 'Нет данных.' : _('No data available.')))])])
+                        ? (_('IP-CIDR entries exist, but provider statistics are unavailable.'))
+                        : (_('No data available.')))])])
                 ])])
             ]);
 
@@ -744,14 +745,14 @@ return view.extend({
                 conditions.forEach((condition, index) => {
                     const cells = [];
                     if (index === 0)
-                        cells.push(E('td', { 'rowspan': String(conditions.length), 'data-label': isRussian ? 'Провайдер' : _('Provider'), 'style': 'text-align:left;vertical-align:middle;word-break:break-word;' }, provider));
+                        cells.push(E('td', { 'rowspan': String(conditions.length), 'data-label': _('Provider'), 'style': 'text-align:left;vertical-align:middle;word-break:break-word;' }, provider));
                     if (!seenNetworks.has(condition.network)) {
-                        cells.push(E('td', { 'rowspan': String(networkCounts.get(condition.network)), 'data-label': isRussian ? 'Сеть' : _('Network'), 'style': 'text-align:left;vertical-align:middle;font-weight:600;text-transform:uppercase;' }, condition.network));
+                        cells.push(E('td', { 'rowspan': String(networkCounts.get(condition.network)), 'data-label': _('Network'), 'style': 'text-align:left;vertical-align:middle;font-weight:600;text-transform:uppercase;' }, condition.network));
                         seenNetworks.add(condition.network);
                     }
-                    cells.push(E('td', { 'data-label': isRussian ? 'Порты назначения' : _('Destination ports'), 'style': 'text-align:left;word-break:break-word;' }, condition.ports || _('All ports')));
+                    cells.push(E('td', { 'data-label': _('Destination ports'), 'style': 'text-align:left;word-break:break-word;' }, condition.ports || _('All ports')));
                     if (index === 0)
-                        cells.push(E('td', { 'rowspan': String(conditions.length), 'data-label': isRussian ? 'CIDR записей' : _('CIDR entries'), 'style': 'text-align:right;vertical-align:middle;' }, String(count)));
+                        cells.push(E('td', { 'rowspan': String(conditions.length), 'data-label': _('CIDR entries'), 'style': 'text-align:right;vertical-align:middle;' }, String(count)));
                     groupedRows.push(E('tr', {}, cells));
                 });
             });
@@ -769,23 +770,23 @@ return view.extend({
             const groupedBlock = E('div', { 'class': 'asclash-firewall-card', 'style': whitelistCardStyle }, [
                 E('div', { 'class': 'asclash-card-heading', 'style': 'display: flex; align-items: center; margin-bottom: 8px;' }, [
                     E('span', { 'style': 'display: inline-block; background: #0066cc; color: white; padding: 2px 8px; border-radius: 3px; font-size: 11px; font-weight: bold; margin-right: 10px;' }, _('FIREWALL')),
-                    E('h3', { 'style': 'margin: 0; color: #0066cc;' }, isRussian ? 'Список IP-CIDR с AND-условиями' : _('IP-CIDR list with AND conditions'))
+                    E('h3', { 'style': 'margin: 0; color: #0066cc;' }, _('IP-CIDR list with AND conditions'))
                 ]),
                 E('details', { 'class': 'asclash-faq' }, [
                     E('summary', {}, _('FAQ')),
                     E('div', { 'class': 'asclash-faq-content' }, [
                         E('p', {}, _('Grouped rules match a destination CIDR and at least one additional condition. With NETWORK only, all destination ports of the selected protocol match. With DST-PORT only, the specified ports match both TCP and UDP. When both are specified, both must match.')),
-                        E('p', { 'class': 'cbi-section-descr' }, isRussian ? 'Этот список используется файрволом (nftables) для маркировки трафика к подсетям с условиями при fake-ip-filter-mode "whitelist" или "rule". Сохранение применяется без перезапуска Mihomo.' : _('This list is used by nftables to mark traffic to subnets matching the conditions when fake-ip-filter-mode is set to "whitelist" or "rule". Saving applies changes immediately without restarting Mihomo.')),
-                        E('p', { 'class': 'cbi-section-descr' }, isRussian ? 'Блок формируется автоматически из IP-CIDR, указанных в AND-правилах напрямую или через provider-ы, на которые ссылаются правила не DIRECT. Записи загружаются в отдельные IPv4-наборы nftables; диапазоны портов и транспорт сохраняются, без разворачивания в пары IP/порт. Блок обновляется при старте службы и каждом clash-rules update (раз в 30 минут) только при изменениях в конфигурации, rules или данных provider-ов.' : _('This block is generated from IP-CIDR entries in AND rules, specified directly or through providers referenced by non-DIRECT rules. Entries are loaded into separate nftables IPv4 sets; port ranges and transport are preserved instead of expanding into IP/port pairs. It is refreshed on service start and every clash-rules update (every 30 minutes) only when the configuration, rules or provider data changes.'))
+                        E('p', { 'class': 'cbi-section-descr' }, _('A packet must match the destination subnet and every condition shown in the row. A row may specify a transport, destination ports, or both.')),
+                        E('p', { 'class': 'cbi-section-descr' }, _('This block is generated from IP-CIDR entries in AND rules, specified directly or through providers referenced by non-DIRECT rules. Entries are loaded into separate nftables IPv4 sets; port ranges and transport are preserved instead of expanding into IP/port pairs. It is refreshed on service start and every clash-rules update (every 30 minutes) only when the configuration, rules or provider data changes.'))
                     ])
                 ]),
                 E('div', { 'class': 'asclash-metric', 'style': innerPanelStyle }, [
-                    E('strong', {}, isRussian ? 'Всего IP-CIDR записей' : _('Total IP-CIDR entries')),
+                    E('strong', {}, _('Total IP-CIDR entries')),
                     E('span', {}, String(groupedTotal))
                 ]),
                 E('div', { 'class': 'asclash-table-wrap', 'style': innerPanelStyle }, [E('table', { 'class': 'table asclash-data-table asclash-grouped-table' }, [
                     E('colgroup', {}, [E('col', { 'style': 'width: 24%;' }), E('col', { 'style': 'width: 12%;' }), E('col', { 'style': 'width: 44%;' }), E('col', { 'style': 'width: 20%;' })]),
-                    E('thead', {}, [E('tr', {}, [E('th', { 'style': 'text-align: left;' }, isRussian ? 'Провайдер' : _('Provider')), E('th', { 'style': 'text-align: left;' }, isRussian ? 'Сеть' : _('Network')), E('th', { 'style': 'text-align: left;' }, isRussian ? 'Порты назначения' : _('Destination ports')), E('th', { 'style': 'text-align: right;' }, isRussian ? 'CIDR записей' : _('CIDR entries'))])]),
+                    E('thead', {}, [E('tr', {}, [E('th', { 'style': 'text-align: left;' }, _('Provider')), E('th', { 'style': 'text-align: left;' }, _('Network')), E('th', { 'style': 'text-align: left;' }, _('Destination ports')), E('th', { 'style': 'text-align: right;' }, _('CIDR entries'))])]),
                     E('tbody', {}, groupedRows.length ? groupedRows : [E('tr', {}, [E('td', { 'colspan': 4 }, _('No grouped rules found.'))])])
                 ])]),
                 E('div', { 'class': 'asclash-grouped-mobile' }, groupedMobileRows)
@@ -794,11 +795,8 @@ return view.extend({
             whitelistSections.push(groupedBlock);
 
         }
-        if (data?.githubSource && Number(data.githubCache?.[2]) > 0) {
-            const [, count] = data.githubCache;
-            const filename = data.githubSource.split('/').at(-1);
-            const provider = filename.replace(/\.[^.]+$/, '') || filename;
-            const countLabel = isRussian ? 'CIDR записей' : _('CIDR entries');
+        if (data?.githubRows?.length) {
+            const countLabel = _('CIDR entries');
             const githubBlock = E('div', { class: 'asclash-firewall-card', style: whitelistCardStyle }, [
                 E('div', { class: 'asclash-card-heading', style: 'display:flex;align-items:center;margin-bottom:8px;' }, [
                     E('span', { style: 'display:inline-block;background:#0066cc;color:white;padding:2px 8px;border-radius:3px;font-size:11px;font-weight:bold;margin-right:10px;white-space:nowrap;' }, _('FIREWALL')),
@@ -811,19 +809,22 @@ return view.extend({
                     ])
                 ]),
                 E('div', { class: 'asclash-metric', style: innerPanelStyle }, [
-                    E('strong', {}, _('Total IP-CIDR entries')),
-                    E('span', {}, count)
+                    E('strong', {}, _('Unique CIDR entries')),
+                    E('span', {}, data.githubTotal)
                 ]),
                 E('div', { class: 'asclash-table-wrap', style: innerPanelStyle }, [
                     E('table', { class: 'table asclash-data-table' }, [
                         E('thead', {}, [E('tr', {}, [
-                            E('th', { style: 'text-align:left;' }, isRussian ? 'Провайдер' : _('Provider')),
+                            E('th', { style: 'text-align:left;' }, _('Provider')),
                             E('th', { style: 'text-align:right;' }, countLabel)
                         ])]),
-                        E('tbody', {}, [E('tr', {}, [
-                            E('td', { title: data.githubSource, style: 'overflow-wrap:anywhere;' }, provider),
-                            E('td', { 'data-label': countLabel, style: 'text-align:right;' }, count)
-                        ])])
+                        E('tbody', {}, data.githubRows.map(({ source, count }) => {
+                            const filename = source.split('/').at(-1);
+                            return E('tr', {}, [
+                                E('td', { title: source, style: 'overflow-wrap:anywhere;' }, filename.replace(/\.[^.]+$/, '') || filename),
+                                E('td', { 'data-label': countLabel, style: 'text-align:right;' }, count)
+                            ]);
+                        }))
                     ])
                 ])
             ]);
@@ -839,7 +840,7 @@ return view.extend({
             style,
             createASClashUpdateSection(runtimeBadges),
             view_asclash_kernel.createKernelManagementSection(runtimeBadges),
-            createSmartWeightsSection(smartGroupNames, configContent, isRussian, showSmartWeights),
+            createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights),
             firewallContainer,
             view_asclash_utils.createVersionFooter()
         ]);
