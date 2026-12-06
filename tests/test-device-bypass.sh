@@ -78,7 +78,7 @@ sed -n -e '/^start_device_bypass_dns() {/,/^}/p' -e '/^stop_device_bypass_dns() 
 )
 dns_init="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns"
 hotplug="$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash"
-sed -n '1,/^\[ "\$ACTION" = "ifup" \] || exit 0$/p' "$hotplug" |
+sed '/^# WAN ifup can arrive/,$d' "$hotplug" |
     sed -e "s@/opt/clash/settings@$work/hotplug-settings@" \
         -e 's@/opt/clash/bin/asclash-bypass-dns@bypass_dns@' \
         -e 's@/opt/clash/bin/clash-rules device-bypass-selected@selected@' > "$work/hotplug"
@@ -95,7 +95,7 @@ sed -n '1,/^\[ "\$ACTION" = "ifup" \] || exit 0$/p' "$hotplug" |
     (ACTION=ifup INTERFACE=wan CORE_RUNNING=false; . "$work/hotplug")
     printf '%s\n' WAN_DNS_ENABLED=false > "$work/hotplug-settings"
     (ACTION=ifupdate INTERFACE=wan; . "$work/hotplug")
-    (ACTION=ifup INTERFACE=wan DIRECT_SELECTED=true; . "$work/hotplug")
+    (ACTION=ifupdate INTERFACE=wan DIRECT_SELECTED=true; . "$work/hotplug")
     printf '%s\n' start start start start > "$work/hotplug-expected"
     cmp "$work/hotplug-expected" "$work/hotplug-calls"
 )

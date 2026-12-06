@@ -18,20 +18,32 @@ has_uplink_route() {
     [ -n "${DEVICE:-}" ] || return 1
     ip -4 route show default | awk -v device="$DEVICE" '
         $1 == "default" {
-            for (i=2; i<NF; i++) if ($i == "dev" && $(i+1) == device) found=1
+            matches=0; inactive=0
+            for (i=2; i<=NF; i++) {
+                if ($i == "dev" && i < NF && $(i+1) == device) matches=1
+                if ($i == "linkdown" || $i == "dead") inactive=1
+            }
+            if (matches && !inactive) found=1
         }
         END { exit !found }
     '
 }
 
+refresh_wan_dns() {
+    if grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings ||
+       /opt/clash/bin/clash-rules device-bypass-selected; then
+        /opt/clash/bin/asclash-bypass-dns start ||
+            logger -p daemon.warn -t clash-hotplug "Could not refresh the WAN DNS listener"
+    fi
+}
+
 # A down event can switch the default route to an already-up interface.
-if { [ "$ACTION" = "ifdown" ] || [ "$INTERFACE" = "wan" ] || has_uplink_route; } &&
-   { grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings ||
-     /opt/clash/bin/clash-rules device-bypass-selected; }; then
-    /opt/clash/bin/asclash-bypass-dns start ||
-        logger -p daemon.warn -t clash-hotplug "Could not refresh the WAN DNS listener"
+if [ "$ACTION" != "ifup" ]; then
+    if [ "$ACTION" = "ifdown" ] || [ "$INTERFACE" = "wan" ] || has_uplink_route; then
+        refresh_wan_dns
+    fi
+    exit 0
 fi
-[ "$ACTION" = "ifup" ] || exit 0
 
 # WAN ifup can arrive just before the route. An alternate uplink qualifies
 # only when it already owns a default route.
@@ -59,6 +71,7 @@ msg "WAN up (iface=$INTERFACE dev=$DEVICE), scheduling provider update"
 sleep 10
 has_uplink_route || exit 0
 pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1 || exit 0
+refresh_wan_dns
 
 # ---------------------------------------------------------------------------
 # Configuration — read from clash config file, no hardcoded values

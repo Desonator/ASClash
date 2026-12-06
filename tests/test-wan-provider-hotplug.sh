@@ -10,6 +10,7 @@ printf 'external-controller: 127.0.0.1:9090\nsecret: fixture-secret\n' > "$work/
 sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/opt/clash/settings@$work/settings@g" \
     -e "s@/opt/clash/bin/clash-rules@$work/bin/clash-rules@g" \
+    -e "s@/opt/clash/bin/asclash-bypass-dns@$work/bin/bypass-dns@g" \
     -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/bin/provider-helper@g" \
     -e "s@/tmp/asclash-wan-provider-update.lock@$work/lock@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
@@ -50,7 +51,13 @@ esac
 EOF
 cat > "$work/bin/ip" <<'EOF'
 #!/bin/sh
+[ ! -e "$TEST_ROOT/route-missing" ] || exit 0
 printf '%s\n' 'default dev pppoe-wan scope link'
+EOF
+cat > "$work/bin/bypass-dns" <<'EOF'
+#!/bin/sh
+[ "$1" = start ] && [ ! -e "$TEST_ROOT/route-missing" ] || exit 1
+printf '%s\n' "$1" >> "$TEST_ROOT/dns-calls"
 EOF
 cat > "$work/bin/sleep" <<'EOF'
 #!/bin/sh
@@ -68,6 +75,8 @@ export PATH
 
 ACTION=ifup INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
 [ ! -e "$work/http" ]
+printf '%s\n' WAN_DNS_ENABLED=true > "$work/settings"
+touch "$work/route-missing"
 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" &
 first=$!
 i=0
@@ -77,8 +86,11 @@ while [ ! -f "$work/in-delay" ] && [ "$i" -lt 5 ]; do
 done
 [ -f "$work/in-delay" ]
 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+[ ! -e "$work/dns-calls" ]
+rm -f "$work/route-missing"
 rm -f "$work/in-delay"
 wait "$first"
+[ "$(cat "$work/dns-calls")" = start ]
 [ ! -e "$work/lock" ]
 printf '%s\n' 'GET /providers/proxies' 'PUT /providers/proxies/Subscription' \
     'GET /providers/rules' 'PUT /providers/rules/Remote' > "$work/expected"
