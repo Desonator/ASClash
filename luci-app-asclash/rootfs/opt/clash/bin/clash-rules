@@ -733,6 +733,18 @@ get_providers_base_dir() {
     echo "$config_dir"
 }
 
+extract_subscription_url_servers() {
+    sed -nE '
+        /^(vless|vmess|ss|trojan):\/\// {
+            s/.*@([^:?]*)[:?].*/\1/
+            t host
+            b
+            :host
+            /./p
+        }
+    ' "$@"
+}
+
 # Function to extract servers from a subscription file (base64 encoded, YAML or plain text with direct proxy URLs)
 extract_servers_from_subscription() {
     local file_path="$1"
@@ -741,35 +753,21 @@ extract_servers_from_subscription() {
         return 1
     fi
 
-    # Read entire file content
-    local file_content=$(cat "$file_path")
-    local first_line=$(head -1 "$file_path")
+    local first_line
+    first_line=$(head -n 1 "$file_path") || return 1
 
     # Check if file is entirely base64
-    if [ $(echo "$file_content" | wc -l) -eq 1 ] && echo "$first_line" | grep -qE '^[A-Za-z0-9+/=]+$' && [ ${#first_line} -gt 50 ]; then
+    if [ "${#first_line}" -gt 50 ] &&
+       printf '%s\n' "$first_line" | grep -qE '^[A-Za-z0-9+/=]+$' &&
+       awk 'NR > 1 && length($0) { exit 1 }' "$file_path"; then
         msg "Processing single-line base64 file: $file_path"
-        local decoded_content=$(decode_base64 "$first_line")
-        if [ $? -eq 0 ] && [ -n "$decoded_content" ]; then
-            echo "$decoded_content" | while IFS= read -r line; do
-                case "$line" in
-                    vless://*|vmess://*|ss://*|trojan://*)
-                        server=$(echo "$line" | sed -n 's/.*@\([^:?]*\)[:?].*/\1/p')
-                        [ -n "$server" ] && echo "$server"
-                        ;;
-                esac
-            done
-        fi
+        local decoded_content
+        decoded_content=$(decode_base64 "$first_line") || return 1
+        printf '%s\n' "$decoded_content" | extract_subscription_url_servers
     # Check if file contains direct proxy URLs
-    elif grep -q "^vless://\|^vmess://\|^ss://\|^trojan://" "$file_path"; then
+    elif grep -qE '^(vless|vmess|ss|trojan)://' "$file_path"; then
         msg "Processing file with direct proxy URLs: $file_path"
-        grep -E "^vless://|^vmess://|^ss://|^trojan://" "$file_path" | while IFS= read -r line; do
-            case "$line" in
-                vless://*|vmess://*|ss://*|trojan://*)
-                    server=$(echo "$line" | sed -n 's/.*@\([^:?]*\)[:?].*/\1/p')
-                    [ -n "$server" ] && echo "$server"
-                    ;;
-            esac
-        done
+        extract_subscription_url_servers "$file_path"
     else
         # Process as regular YAML file
         msg "Processing YAML file with proxies structure: $file_path"

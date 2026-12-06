@@ -43,6 +43,21 @@ cmp "$TEST_DIR/providers-expected" "$TEST_DIR/providers-actual"
 mkdir "$TEST_DIR/snapshot"
 "$TEST_DIR/cidr-intersect" read-firewall-config "$TEST_DIR/snapshot" < "$CONFIG_FILE"
 cmp "$TEST_DIR/providers-expected" "$TEST_DIR/snapshot/subscription-providers"
+sed -n -e '/^decode_base64() {/,/^}/p' -e '/^extract_subscription_url_servers() {/,/^}/p' \
+    -e '/^extract_servers_from_subscription() {/,/^}/p' "$RULES_SCRIPT" > "$TEST_DIR/parser"
+. "$TEST_DIR/parser"
+printf '%s\n' 'vless://token@one.example:443' 'vmess://token@two.example?param' \
+    'ss://token@three.example:443' 'trojan://token@four.example:443' \
+    'vless://token@:443' 'unsupported://token@ignored.example:443' > "$TEST_DIR/urls"
+printf '%s\n' one.example two.example three.example four.example > "$TEST_DIR/urls-expected"
+extract_servers_from_subscription "$TEST_DIR/urls" > "$TEST_DIR/urls-actual"
+cmp "$TEST_DIR/urls-expected" "$TEST_DIR/urls-actual"
+{ base64 "$TEST_DIR/urls" | tr -d '\n'; printf '\n\n'; } > "$TEST_DIR/urls-encoded"
+extract_servers_from_subscription "$TEST_DIR/urls-encoded" > "$TEST_DIR/urls-actual"
+cmp "$TEST_DIR/urls-expected" "$TEST_DIR/urls-actual"
+printf '%051d=invalid\n' 0 > "$TEST_DIR/urls-invalid"
+if extract_servers_from_subscription "$TEST_DIR/urls-invalid" > "$TEST_DIR/urls-actual"; then exit 1; fi
+[ ! -s "$TEST_DIR/urls-actual" ]
 extract_servers_from_subscription() { cat "$1"; }
 is_valid_ip() { case "$1" in 192.0.2.*) return 0;; *) return 1;; esac; }
 resolve_domain() { printf '%s\n' "$1" >> "$TEST_DIR/lookups"; [ "$1" != fail.example ] || return 1; printf '192.0.2.50\n'; }
