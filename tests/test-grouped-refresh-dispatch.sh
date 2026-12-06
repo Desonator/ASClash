@@ -101,5 +101,16 @@ fi
     run_update_cycle update ready
     [ "$(cat "$work/rebuilds")" = update ]
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
+
+    GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
+    hash() { return 1; }
+    if run_update_cycle wan ready; then
+        echo 'Changed grouped policy was reported as applied without nftables' >&2
+        exit 1
+    fi
+    [ "$ASCLASH_LIST_CYCLE_PHASE" = failed ]
+    [ "$ASCLASH_GROUPED_STATE" = error ]
+    [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
+    [ "$(cat "$work/rebuilds")" = update ]
 )
 echo 'Grouped refresh dispatch, rollback and confirmation tests passed.'

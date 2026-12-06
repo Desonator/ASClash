@@ -5088,7 +5088,9 @@ run_update_cycle() {
                     *) update_rc=1; ASCLASH_FAKEIP_STATE="error"; ASCLASH_GROUPED_STATE="error" ;;
                 esac
             else
-                msg "Grouped fakeip sources changed; nftables is unavailable, skipping grouped-rule rebuild"
+                warn "Grouped fakeip sources changed; nftables is unavailable, skipping grouped-rule rebuild"
+                update_rc=1
+                [ -z "$grouped_refresh_whitelist_digest" ] || ASCLASH_FAKEIP_STATE="error"
                 ASCLASH_GROUPED_STATE="error"
             fi
         else
