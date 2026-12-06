@@ -1812,13 +1812,14 @@ func subtractSortedRows(input, excluded io.Reader, output io.Writer) error {
 
 const defaultDirectSubnets = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10"
 const directSubnetCacheName = "direct-subnets-cache.json"
-const directSubnetMaxBytes = 256 * 1024
-const directSubnetMaxRows = 4096
+const directSubnetMaxBytes = 1024 * 1024
+const directSubnetMaxRows = 32768
 
 type directSubnetCache struct {
 	Source  string   `json:"source"`
 	Updated int64    `json:"updated"`
 	Rows    []string `json:"rows"`
+	Digest  string   `json:"digest,omitempty"`
 }
 
 func directSubnetURL(value string) (string, error) {
@@ -1828,7 +1829,7 @@ func directSubnetURL(value string) (string, error) {
 		return "", fmt.Errorf("expected a public GitHub file URL")
 	}
 	parts := strings.Split(strings.TrimPrefix(address.Path, "/"), "/")
-	if address.Host == "github.com" && len(parts) >= 5 && parts[2] == "blob" {
+	if address.Host == "github.com" && len(parts) >= 5 && (parts[2] == "blob" || parts[2] == "raw") {
 		parts = append(parts[:2], parts[3:]...)
 		address.Host = "raw.githubusercontent.com"
 	}
@@ -1853,26 +1854,69 @@ func parseDirectSubnet(entry string) (netip.Prefix, error) {
 }
 
 func readRemoteDirectSubnets(input io.Reader) ([]string, error) {
+	return readRemoteDirectSubnetFormat(input, false)
+}
+
+func readRemoteDirectSubnetFormat(input io.Reader, convertedMRS bool) ([]string, error) {
 	data, err := io.ReadAll(io.LimitReader(input, directSubnetMaxBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > directSubnetMaxBytes {
-		return nil, fmt.Errorf("GitHub subnet list exceeds 256 KiB")
+		return nil, fmt.Errorf("expanded GitHub subnet list exceeds 1 MiB")
 	}
 	var rows []string
-	for _, line := range strings.Split(string(data), "\n") {
-		entry, _, _ := strings.Cut(line, "#")
-		if strings.TrimSpace(entry) == "" {
-			continue
+	readEntry := func(entry string) error {
+		entry = configScalar(entry)
+		if convertedMRS {
+			if prefix, err := netip.ParsePrefix(entry); err == nil && prefix.Addr().Is6() {
+				return nil
+			}
 		}
 		prefix, err := parseDirectSubnet(entry)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		rows = append(rows, prefix.String())
 		if len(rows) > directSubnetMaxRows {
-			return nil, fmt.Errorf("GitHub subnet list exceeds 4096 entries")
+			return fmt.Errorf("GitHub subnet list exceeds 32768 IPv4 entries")
+		}
+		return nil
+	}
+	started, payload := false, false
+	for _, line := range strings.Split(strings.TrimPrefix(string(data), "\uFEFF"), "\n") {
+		entry := strings.TrimSpace(stripConfigComment(line))
+		if entry == "" || !started && entry == "---" {
+			continue
+		}
+		if !started && !convertedMRS {
+			if body, ok := strings.CutPrefix(entry, "payload:"); ok {
+				started, payload = true, true
+				if body = strings.TrimSpace(body); body != "" {
+					items, ok := flowItems(body, '[', ']')
+					if !ok {
+						return nil, fmt.Errorf("invalid YAML IPv4 payload")
+					}
+					for _, item := range items {
+						if err := readEntry(item); err != nil {
+							return nil, err
+						}
+					}
+					payload = false
+				}
+				continue
+			}
+		}
+		started = true
+		if payload {
+			item, ok := strings.CutPrefix(entry, "- ")
+			if !ok {
+				return nil, fmt.Errorf("expected a YAML IPv4 payload entry")
+			}
+			entry = item
+		}
+		if err := readEntry(entry); err != nil {
+			return nil, err
 		}
 	}
 	if len(rows) == 0 {
@@ -1881,16 +1925,18 @@ func readRemoteDirectSubnets(input io.Reader) ([]string, error) {
 	return sortedUnique(rows), nil
 }
 
-func writeDirectSubnetCache(source string, input io.Reader, output io.Writer) error {
+func writeDirectSubnetCache(source, digest string, input io.Reader, output io.Writer) error {
 	raw, err := directSubnetURL(source)
 	if err != nil {
 		return err
 	}
-	rows, err := readRemoteDirectSubnets(input)
+	rows, err := readRemoteDirectSubnetFormat(input, strings.HasSuffix(strings.ToLower(raw), ".mrs"))
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(output).Encode(directSubnetCache{raw, time.Now().Unix(), rows})
+	return json.NewEncoder(output).Encode(directSubnetCache{
+		Source: raw, Updated: time.Now().Unix(), Rows: rows, Digest: digest,
+	})
 }
 
 func loadDirectSubnetCache(path, source string) directSubnetCache {
@@ -1964,8 +2010,20 @@ func run(args []string) error {
 		_, err = fmt.Fprintln(os.Stdout, address)
 		return err
 	}
-	if len(args) == 2 && args[0] == "prepare-direct-subnet-cache" {
-		return writeDirectSubnetCache(args[1], os.Stdin, os.Stdout)
+	if (len(args) == 2 || len(args) == 3) && args[0] == "prepare-direct-subnet-cache" {
+		digest := ""
+		if len(args) == 3 {
+			digest = args[2]
+		}
+		return writeDirectSubnetCache(args[1], digest, os.Stdin, os.Stdout)
+	}
+	if len(args) == 4 && args[0] == "reuse-direct-subnet-cache" {
+		cache := loadDirectSubnetCache(args[1], args[2])
+		if len(cache.Rows) == 0 || args[3] == "" || cache.Digest != args[3] {
+			return fmt.Errorf("GitHub subnet content changed")
+		}
+		cache.Updated = time.Now().Unix()
+		return json.NewEncoder(os.Stdout).Encode(cache)
 	}
 	if (len(args) == 3 || len(args) == 4 && args[3] == "show") && args[0] == "direct-subnets-cache-status" {
 		cache := loadDirectSubnetCache(args[1], args[2])

@@ -5125,7 +5125,8 @@ dns_upstream_status() {
 }
 
 direct_subnet_elements() {
-    awk 'NF { printf "%s%s", n++ ? ", " : "add element inet clash direct_subnets { ", $0 }
+    awk 'NF { printf "%s%s", n++ ? ", " : "add element inet clash direct_subnets { ", $0
+             if (n == 256) { print " }"; n=0 } }
          END { if (n) print " }" }' "$1"
 }
 
@@ -5182,7 +5183,26 @@ refresh_direct_subnets() (
     code=$(curl -q -fsS --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 262144 \
         -o "$work/download" -w '%{http_code}' "$raw") || exit 1
     [ "$code" = 200 ] || exit 1
-    "$helper" prepare-direct-subnet-cache "$source" < "$work/download" > "$work/candidate" || exit 1
+    local digest
+    digest=$(sha256sum < "$work/download") || exit 1
+    digest=${digest%% *}
+    if "$helper" reuse-direct-subnet-cache "$cache" "$source" "$digest" > "$work/candidate" 2>/dev/null; then
+        with_operation_lock publish_direct_subnets "$source" "$work/candidate" "$work"
+        exit $?
+    fi
+    local input="$work/download"
+    case "$raw" in
+        *.[mM][rR][sS])
+            input="$work/converted"
+            if ! (ulimit -f 2048 || exit 1
+                  printf '%s\n' 500 > /proc/self/oom_score_adj 2>/dev/null || :
+                  exec /opt/clash/bin/clash convert-ruleset ipcidr mrs "$work/download" "$input") >/dev/null 2>&1; then
+                printf '%s\n' 'MRS conversion failed; an IP-CIDR MRS and a compatible Mihomo core are required.' >&2
+                exit 1
+            fi
+            ;;
+    esac
+    "$helper" prepare-direct-subnet-cache "$source" "$digest" < "$input" > "$work/candidate" || exit 1
     with_operation_lock publish_direct_subnets "$source" "$work/candidate" "$work"
 )
 

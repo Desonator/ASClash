@@ -1827,7 +1827,7 @@ function isGithubSubnetListUrl(value) {
             return false;
         const parts = url.pathname.split('/').slice(1);
         if (parts.some(part => !part)) return false;
-        return (url.hostname === 'github.com' && parts[2] === 'blob' && parts.length >= 5) ||
+        return (url.hostname === 'github.com' && ['blob', 'raw'].includes(parts[2]) && parts.length >= 5) ||
             (url.hostname === 'raw.githubusercontent.com' && parts.length >= 4);
     } catch (_error) {
         return false;
@@ -1913,9 +1913,14 @@ function createDirectSubnetsSection(value, savedUrl) {
         E('p', { id: 'asclash-direct-subnets-help', class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE + 'margin:0;' },
             _('Enter one IPv4 CIDR per line. These destinations bypass Mihomo before the CIDR and Fake-IP rules. Clear the list to remove all exclusions from this setting.')),
         input,
-        E('label', { for: url.id, style: SETTINGS_LABEL_STYLE }, _('GitHub subnet list')),
+        settingsFaq('direct-subnets-source-faq',
+            E('label', { for: url.id, style: SETTINGS_LABEL_STYLE + 'margin:0;' }, _('GitHub subnet list')),
+            E('div', {}, [
+                E('p', {}, _('Supports IPv4 CIDR text, YAML payload lists and IP-CIDR MRS. For MRS, the installed core converts the file, and IPv6 prefixes are skipped.')),
+                E('p', {}, _('Imported subnets also bypass Mihomo when they overlap interception lists. A subnet that overlaps the Fake-IP range rejects the update and keeps the previous list.'))
+            ])),
         E('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, [url, refresh]),
-        E('div', { class: 'cbi-section-descr' }, _('Save a public GitHub URL with one IPv4 CIDR per line, then update the list. The saved copy is used when GitHub is unavailable.')),
+        E('div', { class: 'cbi-section-descr' }, _('Save a public GitHub file URL, then update the list. ASClash uses the cached copy when GitHub is unavailable.')),
         cacheStatus, cacheDetails
     ]);
     return {

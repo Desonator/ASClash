@@ -2125,3 +2125,12 @@ msgstr "Укажите ссылку на публичный файл GitHub."
 
 msgid "Cached GitHub subnets"
 msgstr "Подсети GitHub из кэша"
+
+msgid "Supports IPv4 CIDR text, YAML payload lists and IP-CIDR MRS. For MRS, the installed core converts the file, and IPv6 prefixes are skipped."
+msgstr "Поддерживаются текстовый список IPv4 CIDR, YAML с payload и IP-CIDR MRS. MRS преобразует установленное ядро, IPv6-префиксы пропускаются."
+
+msgid "Imported subnets also bypass Mihomo when they overlap interception lists. A subnet that overlaps the Fake-IP range rejects the update and keeps the previous list."
+msgstr "Импортированные подсети идут мимо Mihomo даже при совпадении со списками перехвата. Если подсеть пересекается с диапазоном Fake-IP, обновление отклоняется и сохраняется прежний список."
+
+msgid "Save a public GitHub file URL, then update the list. ASClash uses the cached copy when GitHub is unavailable."
+msgstr "Сохраните ссылку на публичный файл GitHub, затем обновите список. При недоступности GitHub ASClash использует локальную копию."

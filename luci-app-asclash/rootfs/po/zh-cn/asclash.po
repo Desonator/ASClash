@@ -2111,3 +2111,12 @@ msgstr "请输入公开的 GitHub 文件链接。"
 
 msgid "Cached GitHub subnets"
 msgstr "已缓存的 GitHub 子网"
+
+msgid "Supports IPv4 CIDR text, YAML payload lists and IP-CIDR MRS. For MRS, the installed core converts the file, and IPv6 prefixes are skipped."
+msgstr "支持 IPv4 CIDR 文本、YAML payload 和 IP-CIDR MRS。MRS 由已安装的内核转换，IPv6 前缀会跳过。"
+
+msgid "Imported subnets also bypass Mihomo when they overlap interception lists. A subnet that overlaps the Fake-IP range rejects the update and keeps the previous list."
+msgstr "导入的子网即使与接管列表重叠，也会绕过 Mihomo。若子网与 Fake-IP 范围重叠，将拒绝更新并保留旧列表。"
+
+msgid "Save a public GitHub file URL, then update the list. ASClash uses the cached copy when GitHub is unavailable."
+msgstr "保存公开的 GitHub 文件链接后更新列表。GitHub 不可用时 ASClash 使用本地缓存。"

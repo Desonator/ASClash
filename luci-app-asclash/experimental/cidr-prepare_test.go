@@ -200,6 +200,9 @@ func TestRemoteDirectSubnets(t *testing.T) {
 	if err != nil || raw != "https://raw.githubusercontent.com/example/lists/main/networks.txt" {
 		t.Fatalf("GitHub URL: %q, %v", raw, err)
 	}
+	if alternate, err := directSubnetURL("https://github.com/example/lists/raw/main/networks.txt"); err != nil || alternate != raw {
+		t.Fatalf("GitHub raw URL: %q, %v", alternate, err)
+	}
 	for _, invalid := range []string{"http://github.com/example/lists/blob/main/networks.txt",
 		"https://raw.githubusercontent.com@localhost/example/lists/main/networks.txt",
 		"https://raw.githubusercontent.com/example/lists/main/../networks.txt"} {
@@ -207,11 +210,19 @@ func TestRemoteDirectSubnets(t *testing.T) {
 			t.Errorf("accepted %q", invalid)
 		}
 	}
-	rows, err := readRemoteDirectSubnets(strings.NewReader("# list\r\n192.0.2.9/24 # comment\r\n192.0.2.0/24\n"))
-	if err != nil || strings.Join(rows, ",") != "192.0.2.0/24" {
-		t.Fatalf("list: %v, %v", rows, err)
+	for _, input := range []string{"# list\r\n192.0.2.9/24 # comment\r\n192.0.2.0/24\n",
+		"---\npayload:\n  - '192.0.2.9/24' # comment\n  - 192.0.2.0/24\n",
+		"payload: [192.0.2.9/24, '192.0.2.0/24']\n"} {
+		rows, err := readRemoteDirectSubnets(strings.NewReader(input))
+		if err != nil || strings.Join(rows, ",") != "192.0.2.0/24" {
+			t.Fatalf("list: %v, %v", rows, err)
+		}
 	}
-	for _, invalid := range []string{"# empty", "<html>", "0.0.0.0/0", strings.Repeat(" ", directSubnetMaxBytes+1)} {
+	rows, err := readRemoteDirectSubnetFormat(strings.NewReader("192.0.2.0/24\n2001:db8::/32\n"), true)
+	if err != nil || strings.Join(rows, ",") != "192.0.2.0/24" {
+		t.Fatalf("converted MRS list: %v, %v", rows, err)
+	}
+	for _, invalid := range []string{"# empty", "<html>", "payload: [example.org]", "0.0.0.0/0", strings.Repeat(" ", directSubnetMaxBytes+1)} {
 		if _, err := readRemoteDirectSubnets(strings.NewReader(invalid)); err == nil {
 			t.Error("accepted an invalid remote list")
 		}
