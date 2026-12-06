@@ -2078,3 +2078,6 @@ msgstr "绕过列表中有无效子网"
 
 msgid "A direct bypass subnet overlaps the Fake-IP range"
 msgstr "绕过子网与 Fake-IP 范围重叠"
+
+msgid "Blocks external encrypted DNS on port 853 for IPv4 LAN clients. Devices in Direct access are exempt."
+msgstr "阻止 IPv4 LAN 客户端使用端口 853 上的外部加密 DNS。直连设备不受限制。"

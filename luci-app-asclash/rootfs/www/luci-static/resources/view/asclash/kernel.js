@@ -215,7 +215,10 @@ function createKernelManagementSection(runtimeBadges) {
 	const muted = light ? '#4b5563' : '#9ca3af';
 	const card = light ? '#f9f9f9' : 'rgba(255,255,255,0.04)';
 	const border = light ? '#ddd' : '#444';
-	const container = E('section', { 'class': 'cbi-section' });
+	const container = E('section', {
+		'class': 'cbi-section',
+		style: `margin:0 0 12px;padding:12px;border:1px solid ${border};border-radius:6px;background:${card};`
+	});
 	const serviceBadge = E('span', { 'aria-live': 'polite' }, localized('Checking...', 'Проверка...'));
 	const kernelBadge = E('span', { 'aria-live': 'polite' }, localized('Checking...', 'Проверка...'));
 	const trafficBadge = E('span', {
@@ -232,12 +235,12 @@ function createKernelManagementSection(runtimeBadges) {
 	]);
 	const repoInput = E('input', { type: 'text', class: 'cbi-input-text', placeholder: 'owner/repository', style: 'min-width: 220px;' });
 	const saveButton = E('button', { class: 'btn' }, localized('Save release source', 'Сохранить источник'));
-	const status = E('div', { style: `margin: 15px 0; padding: 12px; border: 1px solid ${border}; border-radius: 4px; background: ${card}; color: ${text};` });
+	const status = E('div', { style: `margin:8px 0 0;padding-top:8px;border-top:1px solid ${border};color:${text};` });
 	const statusContent = E('div', {}, localized('Checking kernel status...', 'Проверка состояния ядра...'));
 	const downloadButton = E('button', { class: 'btn' }, _('Download Latest Kernel'));
-	const refreshButton = E('button', { class: 'btn', style: 'margin-left: 10px;' }, _('Refresh Status'));
-	const restartButton = E('button', { class: 'btn', style: 'margin-left: 10px;' }, localized('Restart Service', 'Перезапустить службу'));
-	const actions = E('div', { style: 'margin: 12px 0 20px; text-align: center;' }, [downloadButton, refreshButton, restartButton]);
+	const refreshButton = E('button', { class: 'btn' }, _('Refresh Status'));
+	const restartButton = E('button', { class: 'btn' }, localized('Restart Service', 'Перезапустить службу'));
+	const actions = E('div', { style: 'margin:10px 0 0;display:flex;justify-content:center;flex-wrap:wrap;gap:8px;' }, [downloadButton, refreshButton, restartButton]);
 	const notice = E('div', { style: `margin: 12px 0 6px; padding: 8px 12px; background: ${light ? '#fff3cd' : 'rgba(255,193,7,0.12)'}; border-left: 4px solid #ffc107; border-radius: 4px; font-size: 12px; color: ${light ? '#856404' : '#fcd34d'};` }, localized(
 		'Restart Clash service after installing or updating the kernel',
 		'Перезапустите службу Clash после установки или обновления ядра'

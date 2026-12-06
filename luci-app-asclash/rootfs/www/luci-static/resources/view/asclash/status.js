@@ -246,7 +246,7 @@ function compareASClashVersions(left, right) {
 function createASClashUpdateSection(runtimeBadges) {
     const currentVersion = view_asclash_utils.ASCLASH_VERSION;
     const statusFile = '/tmp/asclash-update.status';
-    const section = E('div', { 'class': 'cbi-section', 'style': 'margin: 15px 0;' });
+    const section = E('div', { 'class': 'cbi-section', 'style': 'margin:8px 0;padding:0;' });
     const status = E('span', {
         'role': 'img', 'aria-live': 'polite', 'style': 'display:inline-block;font-size:16px;line-height:1;'
     });
@@ -797,8 +797,8 @@ return view.extend({
         const root = E('div', {}, [
             style,
             createASClashUpdateSection(runtimeBadges),
-            createSmartWeightsSection(smartGroupNames, configContent, isRussian, showSmartWeights),
             view_asclash_kernel.createKernelManagementSection(runtimeBadges),
+            createSmartWeightsSection(smartGroupNames, configContent, isRussian, showSmartWeights),
             firewallContainer,
             view_asclash_utils.createVersionFooter()
         ]);

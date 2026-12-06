@@ -1817,16 +1817,20 @@ function settingsDisclosure(title, children, titleStyle = SETTINGS_HEADING_STYLE
 function createDirectSubnetsSection(value) {
     const input = E('textarea', {
         class: 'cbi-input-textarea', id: 'asclash-direct-subnets', rows: 5,
-        'aria-describedby': 'asclash-direct-subnets-help', style: 'width:100%;box-sizing:border-box;'
+        'aria-describedby': 'asclash-direct-subnets-help',
+        style: 'display:block;width:100%;box-sizing:border-box;padding:8px 10px;line-height:1.45;font-family:monospace;resize:vertical;'
     }, value.split(',').join('\n'));
     const reset = E('button', {
         type: 'button', class: 'btn', click: () => { input.value = DEFAULT_DIRECT_SUBNETS.split(',').join('\n'); }
     }, _('Restore default subnets'));
-    return E('div', { style: settingsCardStyle() }, [
-        E('label', { for: input.id, style: SETTINGS_HEADING_STYLE }, _('Subnets that bypass the core')),
-        E('p', { id: 'asclash-direct-subnets-help', class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE },
+    return E('div', { style: settingsCardStyle() + 'display:grid;gap:8px;min-width:0;' }, [
+        E('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;' }, [
+            E('label', { for: input.id, style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Subnets that bypass the core')),
+            reset
+        ]),
+        E('p', { id: 'asclash-direct-subnets-help', class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE + 'margin:0;' },
             _('Enter one IPv4 CIDR per line. These destinations bypass Mihomo before the CIDR and Fake-IP rules. Clear the list to remove all exclusions from this setting.')),
-        input, reset
+        input
     ]);
 }
 
@@ -1894,7 +1898,8 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             E('div', {}, [
                 E('p', {}, _('Blocks external IPv4 DoT and DoQ on port 853 for clients on the detected LAN bridge, including its Wi-Fi clients. Devices selected for direct access and the router itself are exempt.')),
                 E('p', {}, _('Use with forced DNS to route ordinary DNS to the router. Clients with a strict Private DNS provider may lose DNS access until they change their settings. This option does not block DoH or IPv6.'))
-            ]))
+            ])),
+        E('div', { style: cardDescStyle }, _('Blocks external encrypted DNS on port 853 for IPv4 LAN clients. Devices in Direct access are exempt.'))
     ]));
     dns.appendChild(wanDnsRow);
     settingsContainer.appendChild(blockQuicLabel);

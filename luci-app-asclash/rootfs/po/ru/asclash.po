@@ -2092,3 +2092,6 @@ msgstr "Некорректная подсеть в списке обхода я�
 
 msgid "A direct bypass subnet overlaps the Fake-IP range"
 msgstr "Подсеть обхода ядра пересекается с диапазоном Fake-IP"
+
+msgid "Blocks external encrypted DNS on port 853 for IPv4 LAN clients. Devices in Direct access are exempt."
+msgstr "Блокирует внешний шифрованный DNS на порту 853 для IPv4-клиентов LAN. Устройства из «Прямого выхода» исключены."
