@@ -234,6 +234,10 @@ return view.extend({
     },
     render: async function(config) {
         let editorBaseConfig = config;
+        const editStatus = E('span', { role: 'status', class: 'cbi-section-descr' });
+        const updateEditStatus = () => {
+            editStatus.textContent = editor.getValue().trim() !== editorBaseConfig.trim() ? _('Unsaved changes') : '';
+        };
         const running = await getServiceStatus();
         const validatorInfo = await getConfigValidatorInfo();
         const isRussianUI = String((L.env && L.env.lang) || document.documentElement.lang || navigator.language || '').toLowerCase().startsWith('ru');
@@ -301,6 +305,7 @@ return view.extend({
                 phase = 'committing configuration';
                 await view_asclash_utils.commitStagedConfig(stagedConfig.stagedPath, stagedConfig.previousRevision);
                 editorBaseConfig = stagedConfig.value;
+                updateEditStatus();
                 ui.addNotification(null, E('p', _('Configuration saved successfully.')), 'info');
                 phase = 'dispatching service reload';
                 await view_asclash_utils.execDetached('/etc/init.d/clash reload');
@@ -351,6 +356,7 @@ return view.extend({
                 phase = 'committing configuration';
                 const newRevision = await view_asclash_utils.commitStagedConfig(staged.stagedPath, staged.previousRevision);
                 editorBaseConfig = staged.value;
+                updateEditStatus();
 
                 // The helper reads the secret from config.yaml into a mode-600
                 // tmpfs curl config and refuses non-loopback controller addresses.
@@ -383,6 +389,7 @@ return view.extend({
                     try {
                         await view_asclash_utils.writeConfigFileChecked('/opt/clash/config.yaml', staged.previousConfig, newRevision);
                         editorBaseConfig = staged.previousConfig;
+                        updateEditStatus();
                         rollbackMessage = _('The previous configuration was restored on disk.');
                     } catch (rollbackError) {
                         rollbackMessage = _('The previous configuration could not be restored: %s').format(rollbackError.message || String(rollbackError));
@@ -432,47 +439,18 @@ return view.extend({
             }
         };
 
-        const _light = view_asclash_utils.isLightTheme();
-        const splitMenu = E('div', {
-            'class': 'asclash-split-menu',
-            'style': _light
-                ? 'position: absolute; top: 100%; right: 0; display: none; min-width: 220px; margin-top: 3px; background: #fff; color: #333; border: 1px solid rgba(0,0,0,0.2); border-radius: 3px; box-shadow: 0 3px 8px rgba(0,0,0,0.2); z-index: 1000;'
-                : 'position: absolute; top: 100%; right: 0; display: none; min-width: 220px; margin-top: 3px; background: #2b2b2b; color: #e0e0e0; border: 1px solid rgba(255,255,255,0.15); border-radius: 3px; box-shadow: 0 3px 8px rgba(0,0,0,0.5); z-index: 1000;'
-        }, [
-            (configApplyButtons[1] = E('button', {
-                'class': 'btn',
-                'click': function() { splitMenu.style.display = 'none'; saveAndRestartCore(); },
-                'style': 'display: block; width: 100%; text-align: left; margin: 0; border: 0; border-radius: 0; background: transparent; padding: 8px 14px;' + (_light ? '' : ' color: #e0e0e0;'),
-                'title': _('Full restart: stops and starts the Mihomo core, rebuilds firewall rules and refreshes subscription IPs. Active connections are dropped.')
-            }, _('Save & Restart core')))
-        ]);
-
-        const splitContainer = E('div', {
-            'class': 'asclash-split-btn',
-            'style': 'display: inline-flex; align-items: stretch; position: relative;'
-        }, [
-            (configApplyButtons[0] = E('button', {
-                'class': 'btn',
-                'click': saveAndReloadConfig,
-                'style': 'margin: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: 0;',
-                'title': _('Reload configuration via Mihomo API — active connections are preserved. Firewall rules are NOT rebuilt; use "Save & Restart core" when changing external-controller / tproxy-port / tun / fake-ip-filter-mode / proxy mode.')
-            }, _('Save & Reload config'))),
-            E('button', {
-                'class': 'btn',
-                'style': 'margin: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; padding-left: 10px; padding-right: 10px;',
-                'aria-haspopup': 'true',
-                'aria-label': _('More actions'),
-                'click': function(ev) {
-                    ev.stopPropagation();
-                    splitMenu.style.display = (splitMenu.style.display === 'block') ? 'none' : 'block';
-                }
-            }, '\u25BE'),
-            splitMenu
-        ]);
-
-        document.addEventListener('click', function(ev) {
-            if (!splitContainer.contains(ev.target)) splitMenu.style.display = 'none';
-        });
+        configApplyButtons[0] = E('button', {
+            type: 'button',
+            class: 'btn',
+            click: saveAndReloadConfig,
+            title: _('Reload configuration via Mihomo API — active connections are preserved. Firewall rules are NOT rebuilt; use "Save & Restart core" when changing external-controller / tproxy-port / tun / fake-ip-filter-mode / proxy mode.')
+        }, _('Save & Reload config'));
+        configApplyButtons[1] = E('button', {
+            type: 'button',
+            class: 'btn',
+            click: saveAndRestartCore,
+            title: _('Full restart: stops and starts the Mihomo core, rebuilds firewall rules and refreshes subscription IPs. Active connections are dropped.')
+        }, _('Save & Restart core'));
 
         const view = E([
             E('div', {
@@ -500,18 +478,18 @@ return view.extend({
                 ])
             ]),
             E('p', { 'class': 'cbi-section-descr' }, _('Your current Clash config. When applied, the changes will be saved and the service will be restarted.')),
-            validatorNotice,
-            E('div', {
-                'id': 'editor',
-                'style': 'width: 100%; height: 640px; margin-bottom: 15px;'
-            }),
-            E('div', { 'style': 'text-align: center; margin-top: 15px; margin-bottom: 20px;' }, [
-                splitContainer
+            E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
+                validatorNotice,
+                E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
+                E('div', { style: 'display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:10px;' }, [
+                    ...configApplyButtons
+                ]),
+                E('div', { style: 'margin-top:4px;text-align:center;' }, [editStatus])
             ]),
             view_asclash_utils.createVersionFooter()
         ]);
 
-        initializeAceEditor(config);
+        initializeAceEditor(config).then(() => editor.session.on('change', updateEditStatus));
 
         return view;
     },

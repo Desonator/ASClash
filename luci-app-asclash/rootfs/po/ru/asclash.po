@@ -2161,3 +2161,45 @@ msgstr "Есть несохранённые изменения"
 
 msgid "Configured: %s"
 msgstr "Настроено: %s"
+
+msgid "Log source"
+msgstr "Источник сообщений"
+
+msgid "All sources"
+msgstr "Все источники"
+
+msgid "Log level"
+msgstr "Уровень сообщений"
+
+msgid "All levels"
+msgstr "Все уровни"
+
+msgid "Warnings and errors"
+msgstr "Предупреждения и ошибки"
+
+msgid "Errors only"
+msgstr "Только ошибки"
+
+msgid "No matching log entries."
+msgstr "Нет записей по выбранным фильтрам."
+
+msgid "Resume log"
+msgstr "Возобновить журнал"
+
+msgid "Pause log"
+msgstr "Приостановить журнал"
+
+msgid "Log copied."
+msgstr "Журнал скопирован."
+
+msgid "Could not copy the log."
+msgstr "Не удалось скопировать журнал."
+
+msgid "Copy visible log"
+msgstr "Скопировать видимые записи"
+
+msgid "Automatic refresh"
+msgstr "Автообновление"
+
+msgid "Source for the next download"
+msgstr "Источник для следующей загрузки"

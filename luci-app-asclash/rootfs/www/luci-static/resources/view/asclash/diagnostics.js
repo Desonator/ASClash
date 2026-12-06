@@ -904,6 +904,8 @@ return view.extend({
 		};
 		refreshCore();
 		const refresh = E('button', { class: 'btn', click: () => Promise.all([refreshDiagnostics(), refreshCore()]) }, _('Refresh diagnostics'));
+		const autoRefresh = E('input', { type: 'checkbox' });
+		autoRefresh.checked = true;
 		const probeResult = E('p', { 'aria-live': 'polite' });
 		const probe = E('button', { class: 'btn', click: async () => {
 			probing = true;
@@ -981,9 +983,13 @@ return view.extend({
 				.asclash-diagnostics [data-state=warning] { color:#b7791f; }
 			`),
 			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, [
-				E('h2', { style: 'margin:0' }, _('Diagnostics')), refresh
+				E('h2', { style: 'margin:0' }, _('Diagnostics')),
+				E('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;' }, [
+					E('label', { style: 'display:inline-flex;align-items:center;gap:6px;' }, [autoRefresh, _('Automatic refresh')]),
+					refresh
+				])
 			]),
-			lastCheck, installedCore, slots.overview, slots.modeCard, probeCard, slots.listsCard, slots.dnsCard, journal, view_asclash_utils.createVersionFooter()
+			lastCheck, installedCore, slots.overview, slots.modeCard, slots.dnsCard, slots.listsCard, probeCard, journal, view_asclash_utils.createVersionFooter()
 		]);
 		const update = data => {
 			const sections = this.renderSections(data);
@@ -1010,7 +1016,10 @@ return view.extend({
 			}
 		};
 		update(initial);
-		const timer = setInterval(refreshDiagnostics, 15000);
+		const timer = setInterval(() => {
+			if (!root.isConnected) clearInterval(timer);
+			else if (autoRefresh.checked) refreshDiagnostics();
+		}, 15000);
 		return root;
 	},
 

@@ -2147,3 +2147,45 @@ msgstr "有未保存的更改"
 
 msgid "Configured: %s"
 msgstr "已配置：%s"
+
+msgid "Log source"
+msgstr "日志来源"
+
+msgid "All sources"
+msgstr "所有来源"
+
+msgid "Log level"
+msgstr "日志级别"
+
+msgid "All levels"
+msgstr "所有级别"
+
+msgid "Warnings and errors"
+msgstr "警告和错误"
+
+msgid "Errors only"
+msgstr "仅错误"
+
+msgid "No matching log entries."
+msgstr "没有匹配的日志条目。"
+
+msgid "Resume log"
+msgstr "继续日志"
+
+msgid "Pause log"
+msgstr "暂停日志"
+
+msgid "Log copied."
+msgstr "日志已复制。"
+
+msgid "Could not copy the log."
+msgstr "无法复制日志。"
+
+msgid "Copy visible log"
+msgstr "复制可见日志"
+
+msgid "Automatic refresh"
+msgstr "自动刷新"
+
+msgid "Source for the next download"
+msgstr "下次下载来源"

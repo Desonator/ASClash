@@ -233,7 +233,7 @@ function createKernelManagementSection(runtimeBadges) {
 		E('option', { value: 'prizrak' }, _('Prizrak-Core')),
 		E('option', { value: 'custom' }, localized('Custom GitHub release', 'Свой релиз GitHub'))
 	]);
-	const repoInput = E('input', { type: 'text', class: 'cbi-input-text', placeholder: 'owner/repository', style: 'min-width: 220px;' });
+	const repoInput = E('input', { type: 'text', class: 'cbi-input-text', placeholder: 'owner/repository', style: 'flex:0 1 14rem;min-width:0;max-width:100%;' });
 	const saveButton = E('button', { class: 'btn' }, localized('Save release source', 'Сохранить источник'));
 	const status = E('div', { style: `margin:8px 0 0;padding-top:8px;border-top:1px solid ${border};color:${text};` });
 	const statusContent = E('div', {}, localized('Checking kernel status...', 'Проверка состояния ядра...'));
@@ -245,12 +245,12 @@ function createKernelManagementSection(runtimeBadges) {
 		'Restart Clash service after installing or updating the kernel',
 		'Перезапустите службу Clash после установки или обновления ядра'
 	));
-	status.append(statusContent, notice);
+	status.appendChild(statusContent);
 	container.appendChild(E('div', { style: 'display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:12px 0;' }, [
-		E('label', { class: 'cbi-value-title', style: 'width:auto;' }, localized('Release source', 'Источник релизов')), sourceSelect, repoInput, saveButton
+		E('label', { class: 'cbi-value-title', style: 'width:auto;' }, localized('Source for the next download', 'Источник для следующей загрузки')), sourceSelect, repoInput, saveButton
 	]));
-	container.appendChild(status);
-	container.appendChild(actions);
+	container.insertBefore(status, container.lastChild);
+	container.append(notice, actions);
 
 	const observation = { checkedAt: 0, previous: null, scope: 'unknown' };
 	let badgesUpdating = false;

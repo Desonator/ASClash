@@ -30,9 +30,12 @@ if (!utils.includes("let phase = 'writing temporary config';") ||
 async function checkReload(reply, expectedDisk) {
     let disk = 'old';
     const revisions = [];
+    const reloadStart = config.indexOf('const saveAndReloadConfig =');
+    const reloadEnd = config.indexOf('\n        };', reloadStart) + '\n        };'.length;
     const reload = new Function('fs', 'view_asclash_utils', 'validateAndStageConfig', 'getServiceStatus', 'ui', 'E', '_',
         `let configApplyInProgress = false; const configApplyButtons = []; let editorBaseConfig = 'old';
-        ${config.slice(config.indexOf('const saveAndReloadConfig ='), config.indexOf('const _light', config.indexOf('const saveAndReloadConfig =')))}
+        const updateEditStatus = () => {};
+        ${config.slice(reloadStart, reloadEnd)}
         return saveAndReloadConfig;`)(
         { exec: reply },
         {

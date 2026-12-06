@@ -1220,6 +1220,7 @@ function createKernelDownloadSection(releaseRepo = OFFICIAL_MIHOMO_REPO, onRepoS
 
 let PANEL_TEXT = '#1f2937';
 const SETTINGS_HEADING_STYLE = 'font-size:1.1rem;line-height:1.35;font-weight:600;';
+const SETTINGS_SUBHEADING_STYLE = 'font-size:0.95rem;line-height:1.35;font-weight:600;';
 const SETTINGS_DESCRIPTION_STYLE = 'font-size:13px;line-height:1.4;';
 const SETTINGS_LABEL_STYLE = SETTINGS_DESCRIPTION_STYLE + 'font-weight:400;';
 let PANEL_MUTED_TEXT = '#4b5563';
@@ -1338,9 +1339,9 @@ function createFlowOffloadControls() {
     const check = E('button', { type: 'button', class: 'btn', click: () => action('check', mode.value) }, _('Check support'));
     const apply = E('button', { type: 'button', class: 'btn', click: () => action('apply', mode.value) }, _('Test and apply'));
     const confirm = E('button', { type: 'button', class: 'btn', style: 'display:none;', click: () => action('confirm') }, _('Keep settings'));
-    const panel = E('div', { class: 'cbi-section' }, [
+    const panel = E('div', { class: 'cbi-section asclash-settings-subsection' }, [
         settingsFaq('flow-offload-faq',
-            E('h3', { id: 'asclash-flow-offload-title', style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Flow offload')),
+            E('h4', { id: 'asclash-flow-offload-title', style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('Flow offload')),
             E('div', {}, [
                 E('p', {}, _('Flow offload reduces CPU work for established forwarded connections. Software offload uses the Linux fast path. Hardware offload can use the router’s network hardware, where supported.')),
                 E('p', {}, _('Check support validates the firewall and tests a flowtable without applying it. To confirm hardware acceleration, observe a forwarded connection after enabling it.')),
@@ -1504,10 +1505,10 @@ function createProxyModeSection(currentProxyMode) {
 function createTunStackSection(currentTunStack) {
     const container = E('div', {
         'id': 'tun-stack-container',
-        'class': 'cbi-section'
+        'class': 'cbi-section asclash-settings-subsection'
     });
 
-    container.appendChild(E('h3', { style: SETTINGS_HEADING_STYLE }, _('TUN Stack')));
+    container.appendChild(E('h4', { style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('TUN Stack')));
     container.appendChild(E('div', { 'class': 'cbi-section-descr', 'style': SETTINGS_DESCRIPTION_STYLE },
         _('Choose Mihomo TUN stack. `system` uses the kernel; `gvisor` uses a userspace stack; `mixed` combines them; `mips` uses Mihomo’s own stack.')
     ));
@@ -1834,8 +1835,11 @@ function settingsCardStyle() {
 }
 
 function settingsDisclosure(title, children, titleStyle = SETTINGS_HEADING_STYLE) {
-    return E('details', { style: settingsCardStyle() }, [
-        E('summary', { style: titleStyle + 'cursor:pointer;' }, title),
+    return E('details', { class: 'asclash-settings-disclosure', style: settingsCardStyle() }, [
+        E('summary', { style: titleStyle }, [
+            E('span', {}, title),
+            E('span', { class: 'asclash-settings-chevron', 'aria-hidden': 'true' })
+        ]),
         ...children
     ]);
 }
@@ -2064,7 +2068,7 @@ function createDirectSubnetsSection(value, savedUrl) {
         message,
         E('hr', { style: 'width:100%;margin:4px 0;border:0;border-top:1px solid ' + PANEL_BORDER + ';' }),
         settingsFaq('direct-subnets-source-faq',
-            E('label', { for: url.id, style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('GitHub subnet list')),
+            E('label', { for: url.id, style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('GitHub subnet list')),
             E('div', {}, [
                 E('p', {}, _('Supports IPv4 CIDR text, YAML payload lists and IP-CIDR MRS. ASClash reads MRS directly and skips IPv6 prefixes.')),
                 E('p', {}, _('Imported subnets also bypass Mihomo when they overlap interception lists. A subnet that overlaps the Fake-IP range rejects the update and keeps the previous list.'))
@@ -2839,6 +2843,24 @@ return view.extend({
         proxyModeSection.appendChild(tunStackSection);
         proxyModeSection.appendChild(createFlowOffloadControls());
         const view = E([
+            E('style', {}, `
+                .asclash-settings-subsection {
+                    border-top:1px solid ${PANEL_BORDER}; margin:12px 0 0; padding-top:10px;
+                }
+                .asclash-settings-disclosure > summary {
+                    display:flex; align-items:center; justify-content:space-between; gap:12px;
+                    list-style:none; cursor:pointer;
+                }
+                .asclash-settings-disclosure > summary::-webkit-details-marker { display:none; }
+                .asclash-settings-chevron {
+                    width:7px; height:7px; flex:none; margin-inline:4px;
+                    border:solid currentColor; border-width:0 1.5px 1.5px 0;
+                    transform:rotate(-45deg);
+                }
+                .asclash-settings-disclosure[open] > summary > .asclash-settings-chevron {
+                    transform:rotate(45deg);
+                }
+            `),
             proxyModeSection,
             E('section', { class: 'cbi-section', style: settingsCardStyle() }, [
                 settingsFaq('interfaces-faq',

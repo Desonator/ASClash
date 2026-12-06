@@ -4,38 +4,10 @@
 'require fs';
 'require view.asclash.utils';
 
-let editor = null;
-let lastLogLength = 0;
 let loggerPath = null;
-const MAX_INITIAL_LINES = 100;
+const MAX_LOG_LINES = 400;
 
 const SYSLOG_CLASH = /\w+\.(\w+)\s+(clash(?:-rules|-hotplug)?)(?:\[\d+\])?:\s*(.*)$/;
-
-function loadScript(src) {
-    return new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = src;
-        script.onload = resolve;
-        script.onerror = reject;
-        document.head.appendChild(script);
-    });
-}
-
-async function initializeAceEditor() {
-    await loadScript('/luci-static/resources/view/asclash/ace/ace.js');
-    ace.config.set('basePath', '/luci-static/resources/view/asclash/ace/');
-    editor = ace.edit("logfile");
-    editor.setTheme("ace/theme/tomorrow_night_bright");
-    editor.session.setMode("ace/mode/text");
-    editor.setOptions({
-        fontSize: "11px",
-        showPrintMargin: false,
-        readOnly: true,
-        wrap: true
-    });
-
-    startPolling();
-}
 
 function extractLogTime(line) {
     const bracket = line.match(/\[(\d{4}-\d{2}-\d{2}\s+([\d:]+))\]/);
@@ -63,66 +35,8 @@ function processLogLine(line) {
     const m = line.trim().match(SYSLOG_CLASH);
     if (!m) return null;
 
-    return formatLogEntry(extractLogTime(line), m[1], m[2], m[3]);
-}
-
-function startPolling() {
-    poll.add(() => {
-        if (!loggerPath) return;
-
-        return fs.exec_direct(loggerPath, ['-e', 'clash'])
-            .then(res => {
-                if (res) {
-                    const all_lines = res.trim().split('\n');
-                    const total_lines_count = all_lines.length;
-
-                    if (total_lines_count < lastLogLength) {
-                        editor.setValue('', -1);
-                        lastLogLength = 0;
-                    }
-
-                    let lines_to_process;
-
-                    if (lastLogLength === 0 && total_lines_count > MAX_INITIAL_LINES) {
-                        const skippedCount = total_lines_count - MAX_INITIAL_LINES;
-                        editor.session.insert({ row: 0, column: 0 }, _('--- Log truncated, skipped %d older lines ---').format(skippedCount) + '\n');
-                        lines_to_process = all_lines.slice(-MAX_INITIAL_LINES);
-                    }
-                    else if (total_lines_count > lastLogLength) {
-                        lines_to_process = all_lines.slice(lastLogLength);
-                    }
-
-                    if (lines_to_process && lines_to_process.length > 0) {
-                        const processedNewLines = lines_to_process
-                            .map(processLogLine)
-                            .filter(Boolean)
-                            .join('\n');
-
-                        if (processedNewLines) {
-                            editor.session.insert({
-                                row: editor.session.getLength(),
-                                column: 0
-                            }, (editor.session.getLength() > 1 ? '\n' : '') + processedNewLines);
-
-                            editor.scrollToLine(editor.session.getLength(), false, true, function() {});
-                        }
-                    }
-
-                    lastLogLength = total_lines_count;
-
-                } else if (lastLogLength > 0) {
-                    editor.setValue('', -1);
-                    lastLogLength = 0;
-                }
-            })
-            .catch(err => {
-                console.error(_('Error executing logread:'), err);
-                if (lastLogLength === 0) {
-                     editor.setValue(_('Error reading logs: %s').format(err.message), -1);
-                     lastLogLength = 1;
-                }
-            });
-    });
+    const level = m[3].match(/\blevel=(warning|warn|error|fatal|panic|info|debug)\b/i)?.[1] || m[1];
+    return { level: level.toLowerCase(), source: m[2], text: formatLogEntry(extractLogTime(line), level, m[2], m[3]) };
 }
 
 return view.extend({
@@ -137,21 +51,91 @@ return view.extend({
     },
 
     render: function () {
-        const view = E(
-            'div',
-            { class: 'cbi-map' },
-            E('div', { class: 'cbi-section' }, [
-                E('div', {
-                    id: 'logfile',
-                    style: 'width: 100% !important; height: 640px;'
-                })
-            ])
-        );
+        const output = E('pre', {
+            tabindex: '0',
+            style: 'box-sizing:border-box;width:100%;height:clamp(280px,64vh,900px);overflow:auto;' +
+                'white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:5px;'
+        });
+        const feedback = E('span', { role: 'status', class: 'cbi-section-descr' });
+        const source = E('select', { class: 'cbi-input-select', 'aria-label': _('Log source') }, [
+            E('option', { value: '' }, _('All sources')),
+            ...['clash', 'clash-rules', 'clash-hotplug'].map(name => E('option', { value: name }, name))
+        ]);
+        const level = E('select', { class: 'cbi-input-select', 'aria-label': _('Log level') }, [
+            E('option', { value: '' }, _('All levels')),
+            E('option', { value: 'warning' }, _('Warnings and errors')),
+            E('option', { value: 'error' }, _('Errors only'))
+        ]);
+        const errors = /^(err|error|crit|alert|emerg|fatal|panic)$/;
+        let rows = [], paused = false, previous, loading = false, visibleText = '';
+        function renderRows(follow) {
+            visibleText = rows.filter(row => (!source.value || source.value === row.source) &&
+                (!level.value || errors.test(row.level) || level.value === 'warning' && /^warn(?:ing)?$/.test(row.level)))
+                .map(row => row.text).join('\n');
+            const displayText = visibleText || _('No matching log entries.');
+            if (output.textContent !== displayText) output.textContent = displayText;
+            if (follow && !paused) output.scrollTop = output.scrollHeight;
+            copy.disabled = !visibleText;
+        }
+        const pause = E('button', { type: 'button', class: 'btn', 'aria-pressed': 'false', click: () => {
+            paused = !paused;
+            pause.textContent = paused ? _('Resume log') : _('Pause log');
+            pause.setAttribute('aria-pressed', String(paused));
+            if (!paused) refresh();
+        } }, _('Pause log'));
+        const copy = E('button', { type: 'button', class: 'btn', disabled: true, click: async () => {
+            try {
+                if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(visibleText);
+                else {
+                    const selection = window.getSelection();
+                    const range = document.createRange();
+                    range.selectNodeContents(output);
+                    selection.removeAllRanges();
+                    selection.addRange(range);
+                    if (!document.execCommand('copy')) throw new Error();
+                    selection.removeAllRanges();
+                }
+                feedback.textContent = _('Log copied.');
+            } catch (_error) {
+                feedback.textContent = _('Could not copy the log.');
+            }
+        } }, _('Copy visible log'));
+        source.addEventListener('change', () => renderRows(true));
+        level.addEventListener('change', () => renderRows(true));
 
-        view.appendChild(view_asclash_utils.createVersionFooter());
-        initializeAceEditor();
-
-        return view;
+        const root = E('div', { class: 'cbi-map' }, [
+            E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
+                E('h2', { style: 'margin:0 0 8px;' }, _('Log')),
+                E('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;' }, [source, level, pause, copy, feedback]),
+                output
+            ]),
+            view_asclash_utils.createVersionFooter()
+        ]);
+        async function refresh() {
+            if (document.hidden || paused || loading) return;
+            if (!loggerPath) {
+                feedback.textContent = _('Error reading logs: %s').format('logread');
+                return;
+            }
+            loading = true;
+            try {
+                const result = await fs.exec_direct(loggerPath, ['-e', 'clash']);
+                if (paused || !root.isConnected) return;
+                const latest = (result || '').trim().split('\n').slice(-MAX_LOG_LINES).join('\n');
+                if (latest === previous) return;
+                previous = latest;
+                rows = latest.split('\n').map(processLogLine).filter(row => row?.text);
+                feedback.textContent = '';
+                renderRows(true);
+            } catch (error) {
+                feedback.textContent = _('Error reading logs: %s').format(error.message);
+            } finally {
+                loading = false;
+            }
+        }
+        renderRows(false);
+        poll.add(refresh);
+        return root;
     },
 
     handleSaveApply: null,
