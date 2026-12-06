@@ -110,7 +110,7 @@ jobs:
             printf 'Running %s\n' "$test"
             sh "$test"
           done
-          (cd luci-app-asclash/experimental && GO111MODULE=off go test ./...)
+          (cd luci-app-asclash/experimental && GO111MODULE=on go test -mod=readonly -tags listparser ./...)
           msgfmt --check -o /dev/null luci-app-asclash/rootfs/po/ru/asclash.po
           msgfmt --check -o /dev/null luci-app-asclash/rootfs/po/zh-cn/asclash.po
 

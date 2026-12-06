@@ -21,6 +21,7 @@ cat > "$work/helper" <<'EOF'
 EOF
 chmod +x "$work/helper"
 direct_subnet_source() { sed -n 's/^DIRECT_SUBNETS_URL=//p' "$SETTINGS_FILE"; }
+msg() { :; }
 warn() { printf '%s\n' "$*" >&2; }
 nft() {
     case "$1" in

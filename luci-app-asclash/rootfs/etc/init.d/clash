@@ -25,7 +25,11 @@ fi
 # Function to log messages
 msg() {
 	local priority=info
-	case "$*" in ERROR:*) priority=err ;; WARNING:*) priority=warning ;; esac
+	case "$*" in
+		DEBUG:*) [ "${ASCLASH_LOG_LEVEL:-}" = debug ] || return 0; priority=debug ;;
+		ERROR:*) priority=err ;;
+		WARNING:*) priority=warning ;;
+	esac
 	logger -p "daemon.$priority" -st "clash[$$]" "$*"
 }
 
@@ -318,7 +322,7 @@ restore_dns() {
 	# Without our ownership backup we cannot distinguish settings we changed
 	# from pre-existing dnsmasq configuration. Preserve user values in that case.
 	if [ ! -f "$DNS_BACKUP_FILE" ]; then
-		msg "No DNS backup found; leaving dnsmasq settings unchanged"
+		msg "DEBUG: No DNS backup found; leaving dnsmasq settings unchanged"
 		return 0
 	fi
 
@@ -401,7 +405,7 @@ restore_dns() {
 apply_firewall_rules() {
 	if [ -x "$CLASH_RULES" ]; then
 		if "$CLASH_RULES" start; then
-			msg "Firewall rules applied"
+			msg "DEBUG: Firewall rules applied"
 			return 0
 		else
 			msg "ERROR: Failed to apply firewall rules"
@@ -417,7 +421,7 @@ apply_firewall_rules() {
 remove_firewall_rules() {
 	if [ -f "$CLASH_RULES" ]; then
 		if "$CLASH_RULES" stop; then
-			msg "Firewall rules removed"
+			msg "DEBUG: Firewall rules removed"
 		else
 			msg "WARNING: Failed to remove firewall rules"
 			return 1
@@ -429,7 +433,7 @@ remove_firewall_rules() {
 restart_dnsmasq() {
 	local output
 	if output=$(/etc/init.d/dnsmasq restart 2>&1); then
-		msg "dnsmasq restarted successfully"
+		msg "DEBUG: dnsmasq restarted successfully"
 		return 0
 	else
 		msg "ERROR: Failed to restart dnsmasq${output:+: $output}"
@@ -510,13 +514,16 @@ validate_clash_config() {
 	local output result=0
 	output=$("$CLASH_BIN" -d "$CLASH_DIR" -t 2>&1) || result=$?
 	if [ "$result" -ne 0 ]; then
+		msg "ERROR: Mihomo configuration validation failed (exit $result); see the configuration check output"
 		printf '%s\n' "$output" >&2
 		return "$result"
 	fi
+	msg "Mihomo configuration validated"
 	[ -n "$output" ] || return 0
-	printf '%s\n' "$output" | awk '
+	printf '%s\n' "$output" | awk -v debug="${ASCLASH_LOG_LEVEL:-}" '
 		/^WARN\[[^]]+\][[:space:]]+.+ provider is Classical, only matching it contain domain rule[[:space:]]*$/ { next }
 		/^time="[^"]+" level=warning msg="[^"]+ provider is Classical, only matching it contain domain rule"[[:space:]]*$/ { next }
+		debug != "debug" && (/^time="[^"]+" level=info[[:space:]]/ || /^configuration file .* test is successful$/) { next }
 		{ print }
 	'
 }
@@ -725,7 +732,8 @@ wait_for_clash_runtime() {
 				"$CLASH_RULES" repair_forward_rules || return 1
 			;;
 	esac
-	CLASH_RULES_QUIET=1 "$CLASH_RULES" validate_policy
+	CLASH_RULES_QUIET=1 "$CLASH_RULES" validate_policy || return 1
+	msg "Policy routing verified: mode=${proxy_mode:-default}"
 }
 
 service_started() {

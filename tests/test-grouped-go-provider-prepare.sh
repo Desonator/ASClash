@@ -32,26 +32,32 @@ cmp "$w/baseline" "$w/go/runtime/fakeip_port_groups.nft"
 [ "$(wc -l < "$w/go/nft-apply-paths")" -eq 1 ]
 echo 'Grouped Go provider integration and failure tests passed.'
 
-# Exercise the real conversion/cache lifecycle with a private converter stub.
+# Exercise the real native conversion and persistent cache lifecycle.
 mkdir "$w/mrs-cache"
-converter="$w/converter"
-cat > "$converter" <<'EOF'
+(
+    cd "$root/luci-app-asclash/experimental"
+    GO111MODULE=on "${GO_BIN:-go}" build -mod=readonly -tags listparser -o "$helper.real" .
+)
+cat > "$helper" <<'EOF'
 #!/bin/sh
-printf '%s\n' call >> "${4}.calls"
-[ "$(cat "$4")" != fail ] || exit 9
-printf '%s\n' '192.0.2.0/24' > "$5"
+if [ "${1:-}" = prepare-grouped-mrs ]; then
+    printf '%s\n' call >> "$2.calls"
+elif [ "${FAIL_PREPARE:-0}" = 1 ]; then
+    echo partial
+    exit 3
+fi
+exec "$0.real" "$@"
 EOF
-chmod +x "$converter"
+chmod +x "$helper"
 {
     sed -n '/^extract_ipv4_cidr_from_rule_provider_file() {/,/^}/p' "$rules"
     sed -n -e '/^prepare_grouped_text_ipcidr() {/,/^}/p' -e '/^prepare_grouped_ipcidr_file() {/,/^}/p' "$rules"
-} | sed "s@/opt/clash/lst/mrs_cache@$w/mrs-cache@g; s@/opt/clash/lib/grouped-go@$w/go/go@g; s@/opt/clash/bin/clash@$converter@g; s@/tmp/clash@$w@g" > "$w/provider-functions"
+} | sed "s@/opt/clash/lst/mrs_cache@$w/mrs-cache@g; s@/opt/clash/lib/grouped-go@$w/go/go@g; s@/tmp/clash@$w@g" > "$w/provider-functions"
 . "$w/provider-functions"
 profile_run() { shift; "$@"; }
 run_grouped_renderer_stage() { "$@"; }
 ASCLASH_OPERATION_LOCK_HELD=true
-mv "$helper.real" "$helper"
-printf '%s\n' mock-mrs > "$w/provider.mrs"
+printf '%s' 'KLUv/SA+BQEAeE1SUwEBAAAAAP//wAAC/wYAMwkYijAgwVJghYABFAE=' | base64 -d > "$w/provider.mrs"
 prepare_grouped_text_ipcidr "$w/provider.mrs" ipcidr > "$w/cold"
 prepare_grouped_text_ipcidr "$w/provider.mrs" ipcidr > "$w/warm"
 cmp "$w/cold" "$w/warm"
@@ -60,14 +66,8 @@ grep -qx '192.0.2.0/24' "$w/warm"
 printf '%s\n' fail > "$w/failing.mrs"
 if prepare_grouped_text_ipcidr "$w/failing.mrs" ipcidr > "$w/out"; then exit 1; fi
 [ ! -s "$w/out" ]
-mv "$helper" "$helper.real"
-cat > "$helper" <<'EOF'
-#!/bin/sh
-echo partial
-exit 3
-EOF
-chmod +x "$helper"
-printf '%s\n' new-mrs > "$w/helper-failure.mrs"
-if prepare_grouped_text_ipcidr "$w/helper-failure.mrs" ipcidr > "$w/out"; then exit 1; fi
-[ -s "$w/helper-failure.mrs.calls" ]
+FAIL_PREPARE=1
+export FAIL_PREPARE
+if prepare_grouped_text_ipcidr "$w/provider.mrs" ipcidr > "$w/out"; then exit 1; fi
+[ "$(wc -l < "$w/provider.mrs.calls")" -eq 1 ]
 echo 'Grouped Go MRS conversion, cache reuse and failure checks passed.'

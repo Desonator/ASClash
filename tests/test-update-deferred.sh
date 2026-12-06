@@ -49,7 +49,7 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     printf '%s\n' previous > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
     printf '%s\n' previous-plain > "$FAKEIP_WHITELIST_DIGEST_FILE"
     hash() { :; }
-    nft() { case "$*" in 'list table inet clash'|'list set inet clash proxy_servers') return 0 ;; esac; return 1; }
+    nft() { case "$*" in '-t list table inet clash'|'-t list set inet clash proxy_servers') return 0 ;; esac; return 1; }
     msg() { :; }
     warn() { :; }
     set_list_progress() { :; }

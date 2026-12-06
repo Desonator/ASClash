@@ -92,7 +92,7 @@ generate_grouped_port_sources() { verify_projection; }
 fakeip_whitelist_digest() { sha256sum < "$FAKEIP_WHITELIST_IPS_FILE" | cut -d' ' -f1; }
 nft() {
     case "$1" in
-        list) [ "$*" = 'list set inet clash fakeip_whitelist' ] ;;
+        -t) [ "$*" = '-t list set inet clash fakeip_whitelist' ] ;;
         -f) cp "$2" "$work/plain-applied" ;;
         *) return 1 ;;
     esac

@@ -2,6 +2,9 @@
     "luci-app-asclash": {
         "description": "Grant access to Clash procedures",
         "read": {
+            "asclash": {
+                "direct-subnets": [ "download" ]
+            },
             "file": {
                 "/etc/openwrt_release": [ "read" ],
                 "/opt/clash/config.yaml": [ "read" ],

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -272,6 +273,68 @@ func TestDirectSubnetRows(t *testing.T) {
 		rows, err := directSubnetRows(path, "198.18.0.0/15")
 		if (err != nil) != test.invalid || strings.Join(rows, ",") != test.want {
 			t.Errorf("%q: rows %v, error %v", test.value, rows, err)
+		}
+	}
+}
+
+func TestMultipleDirectSubnetSources(t *testing.T) {
+	work := t.TempDir()
+	settings := filepath.Join(work, "settings")
+	cache := filepath.Join(work, directSubnetCacheName)
+	first := "https://raw.githubusercontent.com/example/project/main/ru.mrs"
+	second := "https://cdn.jsdelivr.net/gh/hydraponique/roscomvpn-geoip/release/mihomo/direct.mrs"
+	canonical, err := directSubnetURL(second)
+	if err != nil || canonical != "https://raw.githubusercontent.com/hydraponique/roscomvpn-geoip/release/mihomo/direct.mrs" {
+		t.Fatalf("jsDelivr URL: %q, %v", canonical, err)
+	}
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(cache, fmt.Sprintf(`{"sources":[{"source":%q,"updated":1,"rows":["192.0.2.0/24","203.0.113.0/24"]},{"source":%q,"updated":2,"rows":["192.0.2.0/24","198.51.100.0/24"]}]}`, first, canonical))
+	for _, item := range []struct{ sources, want string }{
+		{first + " " + second, "192.0.2.0/24,198.51.100.0/24,203.0.113.0/24"},
+		{second, "192.0.2.0/24,198.51.100.0/24"},
+		{"", ""},
+	} {
+		write(settings, "DIRECT_SUBNETS=\nDIRECT_SUBNETS_URL="+item.sources+"\n")
+		rows, err := directSubnetRows(settings, "198.18.0.0/15")
+		if err != nil || strings.Join(rows, ",") != item.want {
+			t.Errorf("sources %q: got %v, %v; want %s", item.sources, rows, err, item.want)
+		}
+	}
+}
+
+func TestDirectSubnetDownload(t *testing.T) {
+	dir := t.TempDir()
+	settings := filepath.Join(dir, "settings")
+	source := "https://raw.githubusercontent.com/example/project/main/ru.mrs"
+	if err := os.WriteFile(settings, []byte("DIRECT_SUBNETS_URL="+source+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cache := `{"source":"` + source + `","rows":["192.0.2.0/24","198.51.100.0/24"]}`
+	if err := os.WriteFile(filepath.Join(dir, directSubnetCacheName), []byte(cache), 0600); err != nil {
+		t.Fatal(err)
+	}
+	validSession := strings.Repeat("a", 32)
+	for _, item := range []struct{ method, session, source, want string }{
+		{"POST", validSession, source, "192.0.2.0/24\n198.51.100.0/24\n"},
+		{"GET", validSession, source, "405 Method Not Allowed\n"},
+		{"POST", strings.Repeat("b", 32), source, "403 Forbidden\n"},
+		{"POST", validSession, "https://raw.githubusercontent.com/example/project/main/other.mrs", "404 Not Found\n"},
+	} {
+		form := url.Values{"sessionid": {item.session}, "source": {item.source}}
+		var response bytes.Buffer
+		err := serveDirectSubnetDownload(strings.NewReader(form.Encode()), &response, item.method, settings,
+			func(session string) bool { return session == validSession })
+		header, body, ok := strings.Cut(response.String(), "\r\n\r\n")
+		if err != nil || !ok || body != item.want {
+			t.Errorf("%s: %q, %v", item.method, response.String(), err)
+		}
+		if item.want[0] == '1' && !strings.Contains(header, `filename="ru-cidr.txt"`) {
+			t.Errorf("missing filename: %s", header)
 		}
 	}
 }

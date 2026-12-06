@@ -53,23 +53,23 @@ stop_service
 
 ubus() {
     [ "$*" = 'call service list {"name":"clash"}' ] || return 1
-    printf '%s\n' "${registration:-}"
+    printf '%s\n' "${mock_registration:-}"
 }
 (
     action=stop
-    registration=$(printf '{\n\t\n}')
+    mock_registration=$(printf '{\n\t\n}')
     stop_service
     exit 42
 )
 (
     action=stop
-    registration='{"clash":{"instances":{}}}'
+    mock_registration='{"clash":{"instances":{}}}'
     stop_service
     record registered
 )
 (
     action=restart
-    registration='{}'
+    mock_registration='{}'
     stop_service
     record restarting
 )

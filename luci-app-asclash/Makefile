@@ -48,8 +48,8 @@ endef
 define Build/Compile/GoIntersect
 	@test -n "$(ASCLASH_GOARCH)" || { echo "Unsupported ASClash architecture: $(ARCH_PACKAGES)" >&2; exit 1; }
 	mkdir -p $(PKG_BUILD_DIR)
-	GOOS=linux GOARCH=$(ASCLASH_GOARCH) GOARM64=v8.0 GOAMD64=v1 GOARM=7 GOMIPS=softfloat CGO_ENABLED=0 GOTOOLCHAIN=local \
-		"$(ASCLASH_GO)" build -trimpath -ldflags="-s -w" -o "$(PKG_BUILD_DIR)/cidr-intersect" ./experimental/cidr-prepare.go
+	cd experimental && GO111MODULE=on GOOS=linux GOARCH=$(ASCLASH_GOARCH) GOARM64=v8.0 GOAMD64=v1 GOARM=7 GOMIPS=softfloat CGO_ENABLED=0 GOTOOLCHAIN=local \
+		"$(ASCLASH_GO)" build -mod=readonly -tags listparser -trimpath -ldflags="-s -w" -o "$(PKG_BUILD_DIR)/cidr-intersect" .
 endef
 
 define Build/Compile
@@ -62,12 +62,6 @@ define Build/Compile
 		$(STAGING_DIR_HOSTPKG)/bin/po2lmo \
 			"./rootfs/po/ru/asclash.po" \
 			"$(PKG_BUILD_DIR)/po/ru/asclash.lmo"; \
-	fi
-	@mkdir -p $(PKG_BUILD_DIR)/po/zh-cn
-	@if [ -f "./rootfs/po/zh-cn/asclash.po" ]; then \
-		$(STAGING_DIR_HOSTPKG)/bin/po2lmo \
-			"./rootfs/po/zh-cn/asclash.po" \
-			"$(PKG_BUILD_DIR)/po/zh-cn/asclash.lmo"; \
 	fi
 endef
 
@@ -115,6 +109,8 @@ define Package/$(PKG_NAME)/install
 
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/view/asclash
 	$(CP) ./rootfs/www/luci-static/resources/view/asclash/* $(1)/www/luci-static/resources/view/asclash/
+	$(INSTALL_DIR) $(1)/www/cgi-bin
+	$(INSTALL_BIN) ./rootfs/www/cgi-bin/asclash-direct-export $(1)/www/cgi-bin/
 
 	$(INSTALL_DIR) $(1)/opt/clash/lst
 
@@ -127,11 +123,6 @@ endif
 		$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n; \
 		$(INSTALL_DATA) "$(PKG_BUILD_DIR)/po/ru/asclash.lmo" \
 			"$(1)/usr/lib/lua/luci/i18n/asclash.ru.lmo"; \
-	fi
-	@if [ -f "$(PKG_BUILD_DIR)/po/zh-cn/asclash.lmo" ]; then \
-		$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n; \
-		$(INSTALL_DATA) "$(PKG_BUILD_DIR)/po/zh-cn/asclash.lmo" \
-			"$(1)/usr/lib/lua/luci/i18n/asclash.zh-cn.lmo"; \
 	fi
 endef
 

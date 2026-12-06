@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/clash/lib/grouped-go/cidr-intersect direct-subnet-export-cgi
