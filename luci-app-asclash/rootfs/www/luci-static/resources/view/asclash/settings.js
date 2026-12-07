@@ -700,6 +700,11 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
             return false;
         }
         await view_asclash_utils.saveSettingsPair(settingsContent, configStage.path, revisions);
+        if (typeof sourceURLEnabled === 'boolean') {
+            const persisted = await fs.read('/opt/clash/settings');
+            if (!persisted.split(/\r?\n/).includes('CONFIG_SOURCE_URL_ENABLED=' + sourceURLEnabled))
+                throw new Error(_('Could not confirm the saved URL download setting.'));
+        }
 
         ui.addNotification(null, E('p', _('Settings saved. Please restart the Clash service for changes to take effect.')), 'info');
         return true;
@@ -1804,18 +1809,20 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const sourceToggle = E('input', { type: 'checkbox', id: 'config_source_url_enabled' });
     sourceToggle.checked = sourceState?.urlEnabled === true || sourceState?.mode === 'remote';
     sourceToggle.disabled = !sourceState || sourceState.mode === 'remote';
+    const light = view_asclash_utils.isLightTheme();
     settingsContainer.appendChild(E('div', { style: cardStyle }, [
-        settingsFaq('config-source-url-faq',
-            E('label', { for: sourceToggle.id, style: cardHeaderStyle }, [
-                sourceToggle, E('span', {}, _('Download configuration from a URL'))
-            ]),
-            E('div', {}, [
-                E('p', {}, _('Use a trusted HTTPS subscription only if you intend to use its rules and proxy servers on this router. A downloaded configuration can change DNS, traffic routing and listeners. Review the YAML before activating it.')),
-                E('p', {}, _('Scheduled updates can replace the active URL configuration. Use an interval of 0 to review each download manually. To disable downloads, first make the local configuration active.'))
-            ])),
-        E('div', { style: cardDescStyle }, sourceState?.mode === 'remote'
-            ? _('Activate the local configuration before disabling URL downloads.')
-            : _('Adds a URL source to the configuration tab. Enable it only if you need to use a remote subscription.'))
+        E('label', { for: sourceToggle.id, style: cardHeaderStyle }, [
+            sourceToggle, E('span', {}, '🌐 ' + _('Download configuration from a URL'))
+        ]),
+        E('div', { style: cardDescStyle },
+            _('Adds a URL source to the configuration tab. Enable it only if you need to use a remote subscription.')),
+        E('div', { style: 'margin-top:5px;padding:8px 10px;border:1px solid rgba(22,132,214,.34);border-inline-start:3px solid #1684d6;border-radius:4px;' +
+            (light ? 'background:rgba(22,132,214,.07);' : 'background:rgba(22,132,214,.12);') + SETTINGS_DESCRIPTION_STYLE }, [
+            E('p', { style: 'margin:0 0 6px;' }, _('Use a trusted HTTPS subscription only if you intend to use its rules and proxy servers on this router. A downloaded configuration can change DNS, traffic routing and listeners. Review the YAML before activating it.')),
+            E('p', { style: 'margin:0;' }, _('Scheduled updates can replace the active URL configuration. Use an interval of 0 to review each download manually. To disable downloads, first make the local configuration active.'))
+        ]),
+        ...(sourceState?.mode === 'remote' ? [E('div', { style: cardDescStyle },
+            _('Activate the local configuration before disabling URL downloads.'))] : [])
     ]));
     const advanced = settingsDisclosure(_('Additional Settings'), [settingsContainer]);
     return { dns, advanced };
@@ -2015,90 +2022,100 @@ return view.extend({
         const saveButton = E('button', {
             'class': 'btn',
             'click': async function() {
-                const mode = modeSelector.querySelector('input[name="interface_mode"]:checked').value;
-                const proxyModeSelect = document.getElementById('proxy-mode-select');
-                const savedProxyMode = proxyModeSelect ? proxyModeSelect.value : 'tproxy';
-                const tunStackSelect = document.getElementById('tun-stack-select');
-                const savedTunStack = tunStackSelect ? tunStackSelect.value : 'system';
-                const autoDetectLan = autoDetectOptions.querySelector('#auto_detect_lan').checked;
-                const autoDetectWan = autoDetectOptions.querySelector('#auto_detect_wan').checked;
-                const { dns, advanced } = additionalSettings;
-                const blockQuic = advanced.querySelector('#block_quic').checked;
-                const forceDnsRedirect = dns.querySelector('#force_dns_redirect').checked;
-                const useTmpfsRules = advanced.querySelector('#use_tmpfs_rules')?.checked ?? true;
-                const showSmartWeights = advanced.querySelector('#show_smart_weights')?.checked ?? false;
-                const selectedDirectDevices = deviceDirectSection.getSelectedDevices();
-                let managedDirectIPs = null;
-                if (Array.isArray(selectedDirectDevices)) {
-                    try {
-                        const currentReservations = await getPermanentDhcpDevices();
-                        const currentByIP = new Map(currentReservations.map(device => [device.ip, device]));
-                        const reservationChanged = selectedDirectDevices.some(device => {
-                            const current = currentByIP.get(device.ip);
-                            if (!current) return true;
-                            const originalMacs = device.macs.slice().sort().join(',');
-                            const currentMacs = current.macs.slice().sort().join(',');
-                            return originalMacs !== currentMacs;
-                        });
-                        if (reservationChanged) {
-                            ui.addNotification(null, E('p', _('DHCP reservations changed while this page was open. Reload the page and select the device again.')), 'error');
+                if (saveButton.disabled || restartButton.disabled) return;
+                saveButton.disabled = true;
+                restartButton.disabled = true;
+                saveButton.textContent = _('Saving settings…');
+                try {
+                    const mode = modeSelector.querySelector('input[name="interface_mode"]:checked').value;
+                    const proxyModeSelect = document.getElementById('proxy-mode-select');
+                    const savedProxyMode = proxyModeSelect ? proxyModeSelect.value : 'tproxy';
+                    const tunStackSelect = document.getElementById('tun-stack-select');
+                    const savedTunStack = tunStackSelect ? tunStackSelect.value : 'system';
+                    const autoDetectLan = autoDetectOptions.querySelector('#auto_detect_lan').checked;
+                    const autoDetectWan = autoDetectOptions.querySelector('#auto_detect_wan').checked;
+                    const { dns, advanced } = additionalSettings;
+                    const blockQuic = advanced.querySelector('#block_quic').checked;
+                    const forceDnsRedirect = dns.querySelector('#force_dns_redirect').checked;
+                    const useTmpfsRules = advanced.querySelector('#use_tmpfs_rules')?.checked ?? true;
+                    const showSmartWeights = advanced.querySelector('#show_smart_weights')?.checked ?? false;
+                    const selectedDirectDevices = deviceDirectSection.getSelectedDevices();
+                    let managedDirectIPs = null;
+                    if (Array.isArray(selectedDirectDevices)) {
+                        try {
+                            const currentReservations = await getPermanentDhcpDevices();
+                            const currentByIP = new Map(currentReservations.map(device => [device.ip, device]));
+                            const reservationChanged = selectedDirectDevices.some(device => {
+                                const current = currentByIP.get(device.ip);
+                                if (!current) return true;
+                                const originalMacs = device.macs.slice().sort().join(',');
+                                const currentMacs = current.macs.slice().sort().join(',');
+                                return originalMacs !== currentMacs;
+                            });
+                            if (reservationChanged) {
+                                ui.addNotification(null, E('p', _('DHCP reservations changed while this page was open. Reload the page and select the device again.')), 'error');
+                                return;
+                            }
+                            managedDirectIPs = selectedDirectDevices.map(device => device.ip);
+                        } catch (e) {
+                            ui.addNotification(null, E('p', _('Could not re-check DHCP reservations; settings were not saved.')), 'error');
                             return;
                         }
-                        managedDirectIPs = selectedDirectDevices.map(device => device.ip);
-                    } catch (e) {
-                        ui.addNotification(null, E('p', _('Could not re-check DHCP reservations; settings were not saved.')), 'error');
+                    }
+
+                    const selected = [];
+                    const checkboxes = interfaceSelector.querySelectorAll('input[type="checkbox"]:checked');
+                    checkboxes.forEach(function(cb) {
+                        selected.push(cb.value);
+                    });
+
+                    const subnetsInput = directSubnetsSection.input;
+                    const directSubnetsUrl = directSubnetsSection.requestedUrl();
+                    if (directSubnetsUrl.split(/\s+/).filter(Boolean).length > 4 ||
+                        !directSubnetsUrl.split(/\s+/).every(isGithubSubnetListUrl)) {
+                        ui.addNotification(null, E('p', _('Enter a public GitHub file URL.')), 'error');
+                        directSubnetsSection.url.focus();
                         return;
                     }
-                }
+                    const directSubnets = directSubnetsSection.getSubnets();
+                    if (directSubnets === null) return;
+                    if (directSubnets.some(entry => !isValidDirectSubnet(entry))) {
+                        ui.addNotification(null, E('p', _('Enter valid IPv4 subnets with prefix lengths from 1 to 32.')), 'error');
+                        subnetsInput.focus();
+                        return;
+                    }
 
-                const selected = [];
-                const checkboxes = interfaceSelector.querySelectorAll('input[type="checkbox"]:checked');
-                checkboxes.forEach(function(cb) {
-                    selected.push(cb.value);
-                });
+                    const success = await saveSettings(
+                        mode,
+                        savedProxyMode,
+                        savedTunStack,
+                        autoDetectLan,
+                        autoDetectWan,
+                        blockQuic,
+                        forceDnsRedirect,
+                        useTmpfsRules,
+                        showSmartWeights,
+                        selected,
+                        settings.enableHwid,
+                        settings.hwidUserAgent,
+                        settings.hwidDeviceOS,
+                        settings.mihomoReleaseRepo,
+                        managedDirectIPs,
+                        dns.querySelector('#wan_dns_enabled').checked,
+                        dns.querySelector('#block_encrypted_dns').checked,
+                        directSubnets.join(','),
+                        directSubnetsUrl,
+                        sourceState ? advanced.querySelector('#config_source_url_enabled').checked : undefined
+                    );
 
-                const subnetsInput = directSubnetsSection.input;
-                const directSubnetsUrl = directSubnetsSection.requestedUrl();
-                if (directSubnetsUrl.split(/\s+/).filter(Boolean).length > 4 ||
-                    !directSubnetsUrl.split(/\s+/).every(isGithubSubnetListUrl)) {
-                    ui.addNotification(null, E('p', _('Enter a public GitHub file URL.')), 'error');
-                    directSubnetsSection.url.focus();
-                    return;
-                }
-                const directSubnets = directSubnetsSection.getSubnets();
-                if (directSubnets === null) return;
-                if (directSubnets.some(entry => !isValidDirectSubnet(entry))) {
-                    ui.addNotification(null, E('p', _('Enter valid IPv4 subnets with prefix lengths from 1 to 32.')), 'error');
-                    subnetsInput.focus();
-                    return;
-                }
-
-                const success = await saveSettings(
-                    mode,
-                    savedProxyMode,
-                    savedTunStack,
-                    autoDetectLan,
-                    autoDetectWan,
-                    blockQuic,
-                    forceDnsRedirect,
-                    useTmpfsRules,
-                    showSmartWeights,
-                    selected,
-                    settings.enableHwid,
-                    settings.hwidUserAgent,
-                    settings.hwidDeviceOS,
-                    settings.mihomoReleaseRepo,
-                    managedDirectIPs,
-                    dns.querySelector('#wan_dns_enabled').checked,
-                    dns.querySelector('#block_encrypted_dns').checked,
-                    directSubnets.join(','),
-                    directSubnetsUrl,
-                    sourceState ? advanced.querySelector('#config_source_url_enabled').checked : undefined
-                );
-
-                if (success) {
-                    directSubnetsSection.saved(directSubnetsUrl);
-                    updateCurrentStatus(mode, autoDetectLan, autoDetectWan, selected, detectedLanBridge, detectedWanInterface);
+                    if (success) {
+                        directSubnetsSection.saved(directSubnetsUrl);
+                        updateCurrentStatus(mode, autoDetectLan, autoDetectWan, selected, detectedLanBridge, detectedWanInterface);
+                    }
+                } finally {
+                    saveButton.disabled = false;
+                    restartButton.disabled = false;
+                    saveButton.textContent = _('Save Settings');
                 }
             }
         }, _('Save Settings'));

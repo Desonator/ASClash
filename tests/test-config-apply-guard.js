@@ -51,14 +51,14 @@ async function checkReload(reply, expectedDisk) {
     assert.deepEqual(revisions, expectedDisk === 'old' ? ['old-revision', 'new-revision'] : ['old-revision']);
 }
 
-async function checkSavePairLostReply() {
+async function checkSavePairReply(reply) {
     let token;
     let cleaned = false;
     const save = new Function('fs', 'L', 'writeFile', 'removeFile', '_',
         utils.slice(utils.indexOf('const CONFIG_SAVE_HELPER'), utils.indexOf('async function stageValidatedConfig')) +
         '\nreturn saveSettingsPair;')(
         {
-            exec: async (_path, args) => { token = args[1]; throw new Error('RPC disconnected after dispatch'); },
+            exec: async (_path, args) => { token = args[1]; return reply(); },
             read: async () => token + '|done'
         },
         { resolveDefault: (promise, fallback) => promise.catch(() => fallback) },
@@ -92,7 +92,8 @@ async function checkSettingsReadFailure() {
     await checkReload(async () => ({ code: 0, stdout: '\n500' }), 'new');
     await checkReload(async () => ({ code: 0, stdout: '\n400' }), 'old');
     await checkReload(async () => ({ code: 12, stdout: '' }), 'new');
-    await checkSavePairLostReply();
+    await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
+    await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
     await checkSettingsReadFailure();
     console.log('Config staging, reload rejection and lost RPC response checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

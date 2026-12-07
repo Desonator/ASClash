@@ -2506,3 +2506,9 @@ msgstr "Отредактируйте локальный YAML и сохранит
 
 msgid "Save and reload to apply rule changes without restarting Clash. For changes to listeners, TUN or interception, save and restart the core."
 msgstr "Сохраните и загрузите конфигурацию без перезапуска, чтобы применить изменения правил. После изменения слушателей, TUN или перехвата сохраните конфигурацию и перезапустите ядро."
+
+msgid "Saving settings…"
+msgstr "Сохранение настроек…"
+
+msgid "Could not confirm the saved URL download setting."
+msgstr "Не удалось подтвердить, что настройка скачивания по URL сохранилась."

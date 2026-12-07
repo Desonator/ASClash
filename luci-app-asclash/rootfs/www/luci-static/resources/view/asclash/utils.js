@@ -253,7 +253,8 @@ async function saveSettingsPair(content, configPath, revisions) {
     } catch (_e) {
         // The router may already own the staged files.
     }
-    if (response && response.code !== 0) {
+    const acknowledged = String(response?.stdout || '').trim() === 'started';
+    if (!acknowledged && response?.code != null && response.code !== 0) {
         await removeFile(settingsPath);
         await removeFile(configPath);
         throw new Error((response.stderr || '').trim() || _('Could not start saving settings.'));
