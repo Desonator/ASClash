@@ -102,14 +102,22 @@ if [ "${1:-}" = source ]; then
             case "$token" in ''|*[!0-9a-zA-Z-]*) exit 2 ;; esac
             [ "${#token}" -le 64 ] || exit 2
             case "$action" in
-                check|remote) [ "$#" -eq 5 ] && valid_stage "$5" "$SETTINGS_FILE" || exit 2 ;;
+                check|remote)
+                    [ "$#" -eq 5 ] && valid_stage "$5" "$SETTINGS_FILE" || {
+                        printf '%s\n' 'The staged source settings are missing or invalid' >&2
+                        exit 2
+                    }
+                    ;;
                 manual) [ "$#" -eq 4 ] || exit 2 ;;
                 *) exit 2 ;;
             esac
             exec 8>>/var/run/asclash-config-source.flock || exit 1
             flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 75; }
             STATUS_FILE=/tmp/asclash-config-source.status
-            write_status queued || exit 1
+            write_status queued || {
+                printf '%s\n' 'Could not write configuration source job status' >&2
+                exit 1
+            }
             (
                 trap '' HUP
                 if [ "$action" = manual ]; then
@@ -119,7 +127,7 @@ if [ "${1:-}" = source ]; then
                     rm -f "$5"
                 fi
                 result=$(printf '%s' "$result" | tr '\r\n|' '   ' | cut -c1-240)
-                write_status "${result:-failed}"
+                write_status "${result:-Source configuration worker failed without a diagnostic}"
             ) </dev/null >/dev/null 2>&1 &
             printf '%s\n' started
             ;;

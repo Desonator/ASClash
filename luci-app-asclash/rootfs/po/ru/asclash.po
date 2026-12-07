@@ -2374,3 +2374,6 @@ msgstr "Проверка источника скачивает и проверя
 
 msgid "Another source configuration operation is running. Please wait and try again."
 msgstr "Уже выполняется операция с источником конфигурации. Дождитесь её завершения и повторите попытку."
+
+msgid "Could not start the configuration source worker (exit %s)."
+msgstr "Не удалось запустить обработчик источника конфигурации (код %s)."

@@ -252,7 +252,7 @@ function createConfigSourcePanel(state, canSwitch) {
             if (result && result.code === 75)
                 throw new Error(_('Another source configuration operation is running. Please wait and try again.'));
             if (result && result.code !== 0)
-                throw new Error(String(result.stderr || '').trim() || _('Configuration source operation failed'));
+                throw new Error(String(result.stderr || result.stdout || '').trim() || _('Could not start the configuration source worker (exit %s).').format(result.code));
             stage = null;
             let done = false;
             for (let attempt = 0; attempt < 90; attempt++) {
