@@ -107,15 +107,15 @@ if [ "${1:-}" = source ]; then
                 *) exit 2 ;;
             esac
             exec 8>>/var/run/asclash-config-source.flock || exit 1
-            flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 1; }
+            flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 75; }
             STATUS_FILE=/tmp/asclash-config-source.status
             write_status queued || exit 1
             (
                 trap '' HUP
                 if [ "$action" = manual ]; then
-                    result=$("$helper" config-source "$action" 2>&1) && result=done
+                    result=$("$helper" config-source "$action" 8>&- 2>&1) && result=done
                 else
-                    result=$("$helper" config-source "$action" < "$5" 2>&1) && result=done
+                    result=$("$helper" config-source "$action" < "$5" 8>&- 2>&1) && result=done
                     rm -f "$5"
                 fi
                 result=$(printf '%s' "$result" | tr '\r\n|' '   ' | cut -c1-240)

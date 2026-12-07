@@ -241,10 +241,16 @@ function createConfigSourcePanel(state, canSwitch) {
             }
             let result;
             try {
-                result = await fs.exec(helper, args);
+                for (let attempt = 0; attempt < 3; attempt++) {
+                    result = await fs.exec(helper, args);
+                    if (result.code !== 75) break;
+                    if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 300));
+                }
             } catch (_error) {
                 // A dropped LuCI connection does not tell us whether the worker started.
             }
+            if (result && result.code === 75)
+                throw new Error(_('Another source configuration operation is running. Please wait and try again.'));
             if (result && result.code !== 0)
                 throw new Error(String(result.stderr || '').trim() || _('Configuration source operation failed'));
             stage = null;

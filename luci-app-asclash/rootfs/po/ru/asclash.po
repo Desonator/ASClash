@@ -2371,3 +2371,6 @@ msgstr "Некорректный адрес контроллера панели 
 
 msgid "Check source validates the downloaded configuration without applying it. Apply source configuration switches to the remote source. An interval of 0 disables scheduled updates."
 msgstr "Проверка источника скачивает и проверяет конфигурацию без её применения. Применение переводит ASClash на удалённый источник. Интервал 0 отключает обновления по расписанию."
+
+msgid "Another source configuration operation is running. Please wait and try again."
+msgstr "Уже выполняется операция с источником конфигурации. Дождитесь её завершения и повторите попытку."
