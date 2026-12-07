@@ -1700,7 +1700,10 @@ function updateDiagnosticsMenu(visible) {
 function bindInstantPreference(control, action, errorText, afterSave) {
     const feedback = E('div', { role: 'status' });
     let saved = control.checked;
+    let feedbackTimer;
     control.addEventListener('change', async () => {
+        clearTimeout(feedbackTimer);
+        feedback.removeAttribute('style');
         const requested = control.checked;
         control.disabled = true;
         feedback.textContent = _('Saving settings…');
@@ -1713,10 +1716,18 @@ function bindInstantPreference(control, action, errorText, afterSave) {
                 throw new Error(message);
             }
             saved = requested;
-            feedback.textContent = '';
-            if (afterSave) afterSave(requested, feedback);
+            const light = view_asclash_utils.isLightTheme();
+            feedback.style.cssText = 'margin-top:8px;padding:8px 12px;border-inline-start:4px solid #198754;' +
+                'border-radius:4px;background:rgba(25,135,84,.14);color:' + (light ? '#145232' : '#9ee5bb') + ';';
+            feedback.textContent = _('Settings saved.');
+            afterSave?.(requested, feedback);
+            feedbackTimer = setTimeout(() => {
+                feedback.textContent = '';
+                feedback.removeAttribute('style');
+            }, 3000);
         } catch (error) {
             control.checked = saved;
+            feedback.removeAttribute('style');
             feedback.textContent = error.message || errorText;
         } finally {
             control.disabled = false;
@@ -1849,7 +1860,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     sourceToggle.disabled = !sourceState || sourceState.mode === 'remote';
     const sourceFeedback = bindInstantPreference(sourceToggle, 'source-url-enabled',
         _('Could not save the URL download setting.'), (enabled, feedback) => {
-            if (enabled) feedback.appendChild(E('a', { href: L.url('admin', 'services', 'asclash', 'config') }, _('Open Configuration')));
+            if (enabled) feedback.append(' ', E('a', { href: L.url('admin', 'services', 'asclash', 'config') }, _('Open Configuration')));
         });
     const light = view_asclash_utils.isLightTheme();
     settingsContainer.appendChild(E('div', { style: cardStyle }, [
@@ -1870,21 +1881,8 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     ]));
     const profileToggle = E('input', { type: 'checkbox', id: 'show_subscription_profile' });
     profileToggle.checked = profileVisible;
-    let profileFeedbackTimer;
     const profileFeedback = bindInstantPreference(profileToggle, 'subscription-profile',
-        _('Could not save subscription device profile visibility.'), (_visible, feedback) => {
-            feedback.style.cssText = 'margin-top:8px;padding:8px 12px;border-inline-start:4px solid #198754;' +
-                'border-radius:4px;background:rgba(25,135,84,.14);color:' + (light ? '#145232' : '#9ee5bb') + ';';
-            feedback.textContent = _('Settings saved.');
-            profileFeedbackTimer = setTimeout(() => {
-                feedback.textContent = '';
-                feedback.removeAttribute('style');
-            }, 3000);
-        });
-    profileToggle.addEventListener('change', () => {
-        clearTimeout(profileFeedbackTimer);
-        profileFeedback.removeAttribute('style');
-    });
+        _('Could not save subscription device profile visibility.'));
     settingsContainer.appendChild(E('div', { style: cardStyle }, [
         E('label', { for: profileToggle.id, style: cardHeaderStyle }, [
             profileToggle, E('span', {}, '🔑 ' + _('Show the subscription device profile'))
@@ -1899,14 +1897,15 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const diagnosticsFeedback = bindInstantPreference(diagnosticsToggle, 'diagnostics-tab',
         _('Could not change the Diagnostics tab visibility.'), (visible, feedback) => {
             updateDiagnosticsMenu(visible);
-            if (visible) feedback.appendChild(E('a', { href: L.url('admin', 'services', 'asclash', 'diagnostics') }, _('Open Diagnostics')));
+            if (visible) feedback.append(' ', E('a', { href: L.url('admin', 'services', 'asclash', 'diagnostics') }, _('Open Diagnostics')));
         });
     settingsContainer.appendChild(E('div', { style: cardStyle }, [
         E('label', { for: diagnosticsToggle.id, style: cardHeaderStyle }, [
             diagnosticsToggle, E('span', {}, '🩺 ' + _('Show the Diagnostics tab'))
         ]),
         E('div', { style: cardDescStyle },
-            _('Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash.'))
+            _('Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash.')),
+        diagnosticsFeedback
     ]));
     const advanced = settingsDisclosure(_('Additional Settings'), [settingsContainer]);
     return { dns, advanced };
