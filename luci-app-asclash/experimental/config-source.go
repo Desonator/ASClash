@@ -206,7 +206,13 @@ var sourceUnicodeEscape = regexp.MustCompile(`\\+U[0-9A-Fa-f]{8}`)
 
 // yaml.v3 escapes supplementary Unicode characters, including emoji and flags.
 // Keep their literal UTF-8 form only when re-encoding gives exactly the same YAML.
-func marshalSourceYAML(node *yaml.Node) ([]byte, error) {
+func marshalSourceYAML(node *yaml.Node) (result []byte, resultErr error) {
+	clearSourceModeComments(node, "", true)
+	defer func() {
+		if resultErr == nil {
+			result = finishSourceModeBlocks(result)
+		}
+	}()
 	encoded, err := yaml.Marshal(node)
 	if err != nil || !bytes.Contains(encoded, []byte(`\U`)) {
 		return encoded, err
@@ -233,6 +239,109 @@ func marshalSourceYAML(node *yaml.Node) ([]byte, error) {
 	return encoded, nil
 }
 
+const (
+	sourceModeBegin  = "ASCLASH:PROXY-MODE-BEGIN"
+	sourceModeEnd    = "ASCLASH:PROXY-MODE-END"
+	sourceRedirBegin = "ASCLASH:TCP-REDIRECT-BEGIN"
+	sourceRedirEnd   = "ASCLASH:TCP-REDIRECT-END"
+)
+
+func sourceModeDescription(current []byte) string {
+	inMode := false
+	for _, line := range strings.Split(string(current), "\n") {
+		comment := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "#"))
+		switch comment {
+		case sourceModeBegin:
+			inMode = true
+		case sourceModeEnd:
+			inMode = false
+		default:
+			if inMode && strings.HasPrefix(comment, "Proxy Mode: ") {
+				return comment
+			}
+		}
+	}
+	return ""
+}
+
+func clearSourceModeComments(node *yaml.Node, description string, endsOnly bool) {
+	for _, comment := range []*string{&node.HeadComment, &node.LineComment, &node.FootComment} {
+		if *comment == "" {
+			continue
+		}
+		lines := strings.Split(*comment, "\n")
+		kept := lines[:0]
+		for _, line := range lines {
+			key := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "#"))
+			switch key {
+			case sourceModeEnd, sourceRedirEnd:
+				continue
+			case sourceModeBegin, sourceRedirBegin:
+				if !endsOnly {
+					continue
+				}
+			}
+			if description != "" && key == description {
+				continue
+			}
+			kept = append(kept, line)
+		}
+		*comment = strings.Join(kept, "\n")
+	}
+	for _, child := range node.Content {
+		clearSourceModeComments(child, description, endsOnly)
+	}
+}
+
+// Emit closing markers after serialization. yaml.v3 can move the foot comment
+// of the final listener onto the next mapping value when encoding a flow value.
+func finishSourceModeBlocks(data []byte) []byte {
+	if !bytes.Contains(data, []byte(sourceModeBegin)) && !bytes.Contains(data, []byte(sourceRedirBegin)) {
+		return data
+	}
+	lines := strings.Split(string(data), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		proxyMode := line == "# "+sourceModeBegin
+		if !proxyMode && line != "# "+sourceRedirBegin {
+			continue
+		}
+		indent := len(lines[i]) - len(strings.TrimLeft(lines[i], " "))
+		end := i + 1
+		seen := false
+		for j := i + 1; j < len(lines); j++ {
+			trimmed := strings.TrimSpace(lines[j])
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			width := len(lines[j]) - len(strings.TrimLeft(lines[j], " "))
+			if seen && width <= indent && (!proxyMode || (!strings.HasPrefix(trimmed, "tproxy-port:") && !strings.HasPrefix(trimmed, "tun:"))) {
+				break
+			}
+			seen = true
+			end = j + 1
+		}
+		if !seen {
+			continue
+		}
+		marker := sourceRedirEnd
+		if proxyMode {
+			marker = sourceModeEnd
+		}
+		lines = append(lines, "")
+		copy(lines[end+1:], lines[end:])
+		lines[end] = strings.Repeat(" ", indent) + "# " + marker
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
+func appendSourceComment(comment *string, line string) {
+	if *comment != "" {
+		*comment += "\n"
+	}
+	*comment += "# " + line
+}
+
 func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile) ([]byte, error) {
 	source, err := sourceYAMLMapping(downloaded)
 	if err != nil {
@@ -243,9 +352,20 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 		return nil, errors.New("could not read active proxy settings")
 	}
 	// The active configuration reflects the router's locally selected transport.
-	// Preserve the source's other settings, providers and application-specific fields.
-	for _, key := range []string{"tproxy-port", "tun", "routing-mark"} {
-		sourceReplaceField(source, key, sourceYAMLField(active, key))
+	description := sourceModeDescription(current)
+	clearSourceModeComments(source, sourceModeDescription(downloaded), false)
+	clearSourceModeComments(active, description, false)
+	sourceReplaceField(source, "routing-mark", sourceYAMLField(active, "routing-mark"))
+	var first *yaml.Node
+	for _, key := range []string{"tproxy-port", "tun"} {
+		sourceReplaceField(source, key, nil)
+		if value := sourceYAMLField(active, key); value != nil {
+			field := &yaml.Node{Kind: yaml.ScalarNode, Value: key}
+			source.Content = append(source.Content, field, value)
+			if first == nil {
+				first = field
+			}
+		}
 	}
 	// dnsmasq needs a local IPv4 listener when the source enables Mihomo DNS.
 	if dns := sourceYAMLField(source, "dns"); dns != nil && dns.Kind == yaml.MappingNode {
@@ -262,6 +382,7 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 		}
 	}
 	var entries []*yaml.Node
+	redirect := false
 	for _, item := range []struct {
 		node    *yaml.Node
 		managed bool
@@ -280,9 +401,31 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 			name := sourceYAMLField(entry, "name")
 			managed := name != nil && name.Value == "asclash-redir"
 			if managed == item.managed {
+				if managed {
+					redirect = true
+					appendSourceComment(&entry.HeadComment, sourceRedirBegin)
+				}
 				entries = append(entries, entry)
 			}
 		}
+	}
+	if first != nil {
+		if description == "" {
+			switch {
+			case sourceYAMLField(active, "tun") != nil && sourceYAMLField(active, "tproxy-port") != nil:
+				description = "Proxy Mode: Tproxy (TCP) + Tun (UDP)"
+			case sourceYAMLField(active, "tun") != nil && redirect:
+				description = "Proxy Mode: TCP REDIRECT + UDP TUN"
+			case sourceYAMLField(active, "tun") != nil:
+				description = "Proxy Mode: TUN"
+			case redirect:
+				description = "Proxy Mode: TCP REDIRECT + UDP TPROXY"
+			default:
+				description = "Proxy Mode: TPROXY"
+			}
+		}
+		appendSourceComment(&first.HeadComment, sourceModeBegin)
+		appendSourceComment(&first.HeadComment, description)
 	}
 	if len(entries) != 0 {
 		sourceReplaceField(source, "listeners", &yaml.Node{Kind: yaml.SequenceNode, Content: entries})

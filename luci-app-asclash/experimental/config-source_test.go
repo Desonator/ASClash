@@ -264,3 +264,27 @@ func TestDecodeSourceDraftPreservesEditedYAML(t *testing.T) {
 		t.Fatalf("edited draft changed: %+v (%v)", draft, err)
 	}
 }
+
+func TestSourceManagedModeComments(t *testing.T) {
+	active := []byte("# ASCLASH:PROXY-MODE-BEGIN\n# Proxy Mode: TCP REDIRECT + UDP TUN\ntun: {enable: true, device: clash-tun}\n# ASCLASH:PROXY-MODE-END\nlisteners:\n  # ASCLASH:TCP-REDIRECT-BEGIN\n  - name: asclash-redir\n    type: redir\n    port: 17893\n  # ASCLASH:TCP-REDIRECT-END\n")
+	candidate := []byte("mode: rule\nlisteners: [{name: custom, type: mixed}]\n")
+	for i := 0; i < 2; i++ {
+		var err error
+		previous := candidate
+		candidate, err = mergeSourceSettings(candidate, active, configSourceProfile{})
+		if err != nil {
+			t.Fatalf("iteration %d: %v; input:\n%s", i, err, previous)
+		}
+		for _, text := range []string{sourceModeBegin, sourceModeEnd, sourceRedirBegin, sourceRedirEnd, "Proxy Mode: TCP REDIRECT + UDP TUN", "name: custom"} {
+			if bytes.Count(candidate, []byte(text)) != 1 {
+				t.Fatalf("expected one %q in prepared YAML:\n%s", text, candidate)
+			}
+		}
+		for _, block := range [][3]string{{sourceModeBegin, "tun:", sourceModeEnd}, {sourceRedirBegin, "name: asclash-redir", sourceRedirEnd}} {
+			start, field, end := bytes.Index(candidate, []byte(block[0])), bytes.Index(candidate, []byte(block[1])), bytes.Index(candidate, []byte(block[2]))
+			if start >= field || field >= end {
+				t.Fatalf("incorrect managed block order:\n%s", candidate)
+			}
+		}
+	}
+}
