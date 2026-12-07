@@ -154,6 +154,9 @@ func sourceYAMLMapping(data []byte) (*yaml.Node, error) {
 }
 
 func sourceYAMLField(node *yaml.Node, key string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
 	for i := 0; i < len(node.Content); i += 2 {
 		if node.Content[i].Value == key {
 			return node.Content[i+1]

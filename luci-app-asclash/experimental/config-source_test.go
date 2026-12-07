@@ -173,6 +173,10 @@ func TestSourceMergeAndFirewallProjection(t *testing.T) {
 }
 
 func TestSourceEnabledDNSKeepsLocalListener(t *testing.T) {
+	fallback, err := mergeSourceSettings([]byte("dns: {enable: true}\n"), []byte("mode: rule\n"), configSourceProfile{})
+	if err != nil || !bytes.Contains(fallback, []byte("127.0.0.1:7874")) {
+		t.Fatalf("default listener: %s (%v)", fallback, err)
+	}
 	current := []byte("dns: {enable: true, listen: '0.0.0.0:7974'}\n")
 	for _, input := range []struct{ dns, address string }{
 		{"{enable: true}", "0.0.0.0:7974"},
