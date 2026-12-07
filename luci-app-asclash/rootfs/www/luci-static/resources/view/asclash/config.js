@@ -202,7 +202,7 @@ async function initializeAceEditor(content, readOnly) {
     });
 }
 
-function createConfigSourcePanel(state, pickMode, readManual, canApply, manualSaved) {
+function createConfigSourcePanel(state, pickMode, readManual, readRemote, canApply, manualSaved, remoteSaved) {
     const profile = state.draft || state.profile || {};
     const helper = '/opt/clash/bin/asclash-config-save';
     const feedback = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
@@ -250,6 +250,13 @@ function createConfigSourcePanel(state, pickMode, readManual, canApply, manualSa
             } else {
                 const values = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value.trim()]));
                 values.hours = Number(values.hours || 0);
+                if (action !== 'check') {
+                    const yaml = readRemote(values.url);
+                    if (yaml !== null) {
+                        if (!yaml.trim()) throw new Error(_('The current configuration is empty.'));
+                        values.yaml = yaml;
+                    }
+                }
                 if (!Number.isInteger(values.hours)) throw new Error(_('Invalid update interval'));
                 stage = '/opt/clash/settings.tmp-source-' + token;
                 await view_asclash_utils.writeFile(stage, JSON.stringify(values));
@@ -290,6 +297,7 @@ function createConfigSourcePanel(state, pickMode, readManual, canApply, manualSa
                 return;
             }
             if (action === 'manual-save') manualSaved(manualContent);
+            if (action === 'remote-save') await remoteSaved();
             feedback.textContent = action === 'check' ? _('Source configuration passed validation.')
                 : _('Configuration saved. The running service has not changed.');
         } catch (e) {
@@ -348,15 +356,18 @@ return view.extend({
                 return JSON.parse(result.stdout);
             }),
             L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'manual-draft']).then(result =>
-                result.code === 0 ? result.stdout : null), null)
+                result.code === 0 ? result.stdout : null), null),
+            L.resolveDefault(fs.read('/opt/clash/.config-source-url-draft.json').then(JSON.parse), null)
         ]);
     },
-    render: async function([config, sourceState, manual]) {
+    render: async function([config, sourceState, manual, remoteDraft]) {
         editor = null;
         const remoteActive = sourceState.mode === 'remote';
         let editorBaseConfig = config;
         let editorMode = sourceState.mode;
         let manualBuffer = manual ?? (remoteActive ? null : config);
+        let remoteBuffer = remoteDraft?.yaml ?? '';
+        if (remoteDraft) sourceState.draft = remoteDraft;
         const editStatus = E('span', { role: 'status', class: 'cbi-section-descr' });
         const updateEditStatus = () => {
             editStatus.textContent = editor.getValue().trim() !== editorBaseConfig.trim() ? _('Unsaved changes') : '';
@@ -588,23 +599,28 @@ return view.extend({
         ]);
         const remoteNotice = E('p', { class: 'cbi-section-descr', hidden: !remoteActive },
             _('Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML.'));
+        const draftNotice = E('p', { class: 'cbi-section-descr' },
+            _('URL configuration preview. You can edit the YAML before applying it. A scheduled update downloads a fresh copy.'));
         manualActions.hidden = remoteActive || (manual !== null && manual !== config);
-        remoteNotice.hidden = !remoteActive;
+        remoteNotice.hidden = !remoteActive || !!remoteDraft;
+        draftNotice.hidden = !remoteActive || !remoteDraft;
         const editorSection = E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
-            validatorNotice, remoteNotice,
+            validatorNotice, remoteNotice, draftNotice,
             E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
             manualActions
         ]);
         function pickMode(mode) {
             if (editorMode === 'manual' && editor && manualBuffer !== null) manualBuffer = editor.getValue();
+            if (editorMode === 'remote' && editor && remoteDraft) remoteBuffer = editor.getValue();
             editorMode = mode;
             const remote = mode === 'remote';
-            editorSection.hidden = remote ? !remoteActive : manualBuffer === null;
-            remoteNotice.hidden = !remote;
+            editorSection.hidden = remote ? !remoteActive && !remoteDraft : manualBuffer === null;
+            remoteNotice.hidden = !remote || !!remoteDraft;
+            draftNotice.hidden = !remote || !remoteDraft;
             manualActions.hidden = remote || remoteActive || (manual !== null && manual !== config);
             if (editor) {
-                editor.setReadOnly(remote);
-                editor.setValue(remote ? config : (manualBuffer ?? ''), -1);
+                editor.setReadOnly(remote && !remoteDraft);
+                editor.setValue(remote ? (remoteDraft ? remoteBuffer : config) : (manualBuffer ?? ''), -1);
                 if (!editorSection.hidden) editor.resize();
             }
         }
@@ -635,7 +651,8 @@ return view.extend({
                 ])
             ]),
             faq.panel,
-            createConfigSourcePanel(sourceState, pickMode, () => editor.getValue(), action => {
+            createConfigSourcePanel(sourceState, pickMode, () => editor.getValue(),
+                url => remoteDraft?.url === url ? (editor ? editor.getValue() : remoteBuffer) : null, action => {
                 if (configApplyInProgress) return false;
                 if (action === 'manual' || action === 'manual-save') return editor && manualBuffer !== null;
                 if (action === 'remote' && !remoteActive && manualBuffer !== null &&
@@ -644,16 +661,29 @@ return view.extend({
                     return false;
                 }
                 return true;
-            }, content => { initialManual = content; }),
+            }, content => { initialManual = content; }, async () => {
+                const draft = JSON.parse(await fs.read('/opt/clash/.config-source-url-draft.json'));
+                if (!draft.yaml) throw new Error(_('Could not load configuration preview'));
+                remoteDraft = draft;
+                remoteBuffer = draft.yaml;
+                editorSection.hidden = false;
+                draftNotice.hidden = false;
+                remoteNotice.hidden = true;
+                if (editor) {
+                    editor.setReadOnly(false);
+                    editor.setValue(remoteBuffer, -1);
+                    editor.resize();
+                }
+            }),
             editorSection,
             view_asclash_utils.createVersionFooter()
         ]);
 
         const initializeMode = editorMode;
-        initializeAceEditor(initializeMode === 'remote' ? config : (manualBuffer ?? ''), initializeMode === 'remote').then(() => {
-            if (editorMode !== initializeMode) {
-                editor.setReadOnly(editorMode === 'remote');
-                editor.setValue(editorMode === 'remote' ? config : (manualBuffer ?? ''), -1);
+        initializeAceEditor(initializeMode === 'remote' ? (remoteDraft ? remoteBuffer : config) : (manualBuffer ?? ''), initializeMode === 'remote' && !remoteDraft).then(() => {
+            if (editorMode !== initializeMode || (editorMode === 'remote' && remoteDraft)) {
+                editor.setReadOnly(editorMode === 'remote' && !remoteDraft);
+                editor.setValue(editorMode === 'remote' ? (remoteDraft ? remoteBuffer : config) : (manualBuffer ?? ''), -1);
             }
             editor.session.on('change', () => { if (editorMode === 'manual') updateEditStatus(); });
         });

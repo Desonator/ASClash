@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -249,5 +250,17 @@ func TestSourcePreservesUnicodeNames(t *testing.T) {
 	}
 	if !bytes.Contains(prepared, []byte(name)) || !bytes.Contains(prepared, []byte(group)) {
 		t.Fatalf("Unicode names were escaped in the displayed YAML:\n%s", prepared)
+	}
+}
+
+func TestDecodeSourceDraftPreservesEditedYAML(t *testing.T) {
+	const edited = "mode: rule\n# changed by user\nrules: ['MATCH,DIRECT']\n"
+	var input bytes.Buffer
+	if err := json.NewEncoder(&input).Encode(sourceDraft{URL: "https://example.test/config", Hours: 12, YAML: edited}); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := decodeSourceDraft(&input)
+	if err != nil || draft.YAML != edited || draft.Hours != 12 {
+		t.Fatalf("edited draft changed: %+v (%v)", draft, err)
 	}
 }

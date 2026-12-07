@@ -2404,3 +2404,9 @@ msgstr "Выбор конфигурации"
 
 msgid "Additional apply options"
 msgstr "Дополнительные варианты применения"
+
+msgid "URL configuration preview. You can edit the YAML before applying it. A scheduled update downloads a fresh copy."
+msgstr "Предпросмотр конфигурации из URL. YAML можно отредактировать перед применением. При обновлении по расписанию загружается свежая копия."
+
+msgid "Could not load configuration preview"
+msgstr "Не удалось загрузить предпросмотр конфигурации"

@@ -49,6 +49,23 @@ type configSourceState struct {
 	Updated int64                `json:"updated"`
 }
 
+type sourceDraft struct {
+	URL   string `json:"url"`
+	Hours int    `json:"hours"`
+	YAML  string `json:"yaml"`
+}
+
+const sourceDraftFile = ".config-source-url-draft.json"
+
+func decodeSourceDraft(reader io.Reader) (sourceDraft, error) {
+	var draft sourceDraft
+	decoder := json.NewDecoder(io.LimitReader(reader, 6*configSourceLimit+8192))
+	if decoder.Decode(&draft) != nil || decoder.Decode(new(any)) != io.EOF || len(draft.YAML) > configSourceLimit {
+		return sourceDraft{}, errors.New("invalid or oversized URL configuration draft")
+	}
+	return draft, nil
+}
+
 var sourceHWID = regexp.MustCompile(`^[a-zA-Z0-9=-]{10,64}$`)
 
 func (p configSourceProfile) validate() error {
@@ -604,20 +621,23 @@ func runConfigSource(args []string) error {
 		return nil
 	}
 
-	var profile configSourceProfile
+	profile := state.Profile
+	var editedYAML string
 	if args[0] == "remote" || args[0] == "remote-save" || args[0] == "check" {
-		input := json.NewDecoder(io.LimitReader(os.Stdin, 8192))
-		if input.Decode(&profile) != nil || input.Decode(new(any)) != io.EOF {
-			return errors.New("invalid configuration source profile")
+		draft, err := decodeSourceDraft(os.Stdin)
+		if err != nil {
+			return err
 		}
-	} else {
-		profile = state.Profile
+		profile.URL, profile.Hours = draft.URL, draft.Hours
+		if args[0] != "check" {
+			editedYAML = draft.YAML
+		}
 	}
 	global.URL, global.Hours = profile.URL, profile.Hours
-	return applySourceConfig(args[0], statePath, state, global)
+	return applySourceConfig(args[0], statePath, state, global, editedYAML)
 }
 
-func applySourceConfig(action, statePath string, state configSourceState, profile configSourceProfile) error {
+func applySourceConfig(action, statePath string, state configSourceState, profile configSourceProfile, editedYAML string) error {
 	worker := filepath.Join(configSourceDir, "bin/asclash-config-save")
 	manualPath := filepath.Join(configSourceDir, ".config-source-manual.yaml")
 	activePath := filepath.Join(configSourceDir, "config.yaml")
@@ -651,13 +671,19 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			return errors.New("could not determine installed core")
 		}
 		requestProfile := resolveSubscriptionProfile(profile)
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.Proxy = nil
-		client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		body, fetchErr := fetchSourceYAML(requestProfile, core, client)
-		transport.CloseIdleConnections()
-		if fetchErr != nil {
-			return fetchErr
+		body := []byte(editedYAML)
+		if len(body) == 0 {
+			transport := http.DefaultTransport.(*http.Transport).Clone()
+			transport.Proxy = nil
+			client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			var fetchErr error
+			body, fetchErr = fetchSourceYAML(requestProfile, core, client)
+			transport.CloseIdleConnections()
+			if fetchErr != nil {
+				return fetchErr
+			}
+		} else if err := requestProfile.validate(); err != nil {
+			return err
 		}
 		candidate, err = mergeSourceSettings(body, current, requestProfile.withCore(core))
 		if err == nil {
@@ -683,8 +709,9 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 	case "check":
 		return nil
 	case "remote-save":
-		state.Draft = &configSourceProfile{URL: profile.URL, Hours: profile.Hours}
-		return writeSourceState(statePath, state)
+		return writeListFile(filepath.Join(configSourceDir, sourceDraftFile), func(file *os.File) error {
+			return json.NewEncoder(file).Encode(sourceDraft{URL: profile.URL, Hours: profile.Hours, YAML: string(candidate)})
+		})
 	case "manual-save":
 		return writeSourceBytes(filepath.Join(configSourceDir, ".config-source-manual-draft.yaml"), candidate)
 	}
@@ -708,6 +735,11 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		err = writeSourceState(statePath, next)
 	} else {
 		err = commitSourceTransaction(configSourceDir, worker, statePath, stage.Name(), rev, current, candidate, next, runSourceCommand)
+	}
+	if err == nil && action == "remote" {
+		if removeErr := os.Remove(filepath.Join(configSourceDir, sourceDraftFile)); removeErr != nil && !os.IsNotExist(removeErr) {
+			return errors.New("URL configuration is active; could not clear its saved draft")
+		}
 	}
 	if err == nil && action == "manual" {
 		if removeErr := os.Remove(filepath.Join(configSourceDir, ".config-source-manual-draft.yaml")); removeErr != nil && !os.IsNotExist(removeErr) {
