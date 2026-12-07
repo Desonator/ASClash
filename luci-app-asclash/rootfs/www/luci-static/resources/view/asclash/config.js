@@ -310,7 +310,9 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
     }, [
         marker,
         E('span', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px;min-width:0;' }, [
-            E('strong', {}, _('Subscription device profile')), summary
+            E('strong', {}, '🔑 ' + _('Subscription device profile')),
+            E('span', { 'aria-hidden': 'true', style: 'flex:0 0 2px;height:1.05em;border-radius:2px;background:currentColor;opacity:.38;' }),
+            summary
         ])
     ]);
     return E('section', { id: 'asclash-subscription-profile', style: cardStyle }, [
@@ -789,8 +791,6 @@ return view.extend({
             title: _('Restarts Mihomo and reconciles the firewall policy. Active connections must reconnect.')
         }, _('Save & Restart core'));
 
-        const faq = view_asclash_utils.createFaq('asclash-config-faq',
-            E('p', { style: 'margin:0;' }, _('Both actions validate the YAML with the installed core before saving. Reloading uses the Mihomo API and keeps active connections. Restart the core after changing listeners, TUN or the interception mode; active connections will reconnect.')));
         const additionalLocalButtons = !remoteActive && (manual === null || manual === config) ? configApplyButtons : [];
         const remoteNotice = E('p', { class: 'cbi-section-descr', hidden: !remoteActive },
             _('Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML.'));
@@ -871,11 +871,9 @@ return view.extend({
                         'class': 'btn',
                         'click': toggleService,
                         'style': 'margin:0;'
-                    }, running ? _('Stop Service') : _('Start Service'))),
-                    faq.button
+                    }, running ? _('Stop Service') : _('Start Service')))
                 ])
             ]),
-            faq.panel,
             sourcePanel.source,
             sourcePanel.actions,
             editorSection,
