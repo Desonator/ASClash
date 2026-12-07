@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/md5"
-	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -436,30 +435,6 @@ func TestDirectSubnetDownload(t *testing.T) {
 		}
 		if item.want[0] == '1' && !strings.Contains(header, `filename="ru-cidr.txt"`) {
 			t.Errorf("missing filename: %s", header)
-		}
-	}
-}
-
-func TestSubscriptionServers(t *testing.T) {
-	urls := strings.Repeat("vless://example@example.test:443#fixture\n", 4)
-	for _, fixture := range []struct{ input, want string }{
-		{urls, strings.Repeat("example.test\n", 4)},
-		{base64.StdEncoding.EncodeToString([]byte(urls)), strings.Repeat("example.test\n", 4)},
-		{"proxies: [{name: demo, server: example.test}, {name: empty, server: 0.0.0.0}]\n", "example.test\n"},
-	} {
-		path := filepath.Join(t.TempDir(), "subscription")
-		if err := os.WriteFile(path, []byte(fixture.input), 0600); err != nil {
-			t.Fatal(err)
-		}
-		input, err := os.Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var output strings.Builder
-		err = subscriptionServers(input, &output)
-		input.Close()
-		if err != nil || output.String() != fixture.want {
-			t.Errorf("subscription output %q, error %v", output.String(), err)
 		}
 	}
 }

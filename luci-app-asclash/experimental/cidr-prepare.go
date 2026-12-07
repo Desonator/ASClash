@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/md5"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -212,7 +211,7 @@ func ipv4RangeAddress(value uint64) netip.Addr {
 	return netip.AddrFrom4([4]byte{byte(value >> 24), byte(value >> 16), byte(value >> 8), byte(value)})
 }
 
-func renderSetElements(w *bufio.Writer, input io.Reader, name string, validate bool) error {
+func renderSetElements(w *bufio.Writer, input io.Reader, name string) error {
 	scanner := bufio.NewScanner(input)
 	rows := make([]string, 0, 500)
 	writeRows := func() {
@@ -224,7 +223,7 @@ func renderSetElements(w *bufio.Writer, input io.Reader, name string, validate b
 		if strings.Trim(line, " \t") == "" {
 			continue
 		}
-		if validate && !firewallCIDR.MatchString(line) {
+		if !firewallCIDR.MatchString(line) {
 			return fmt.Errorf("invalid IPv4 entry in %s", name)
 		}
 		rows = append(rows, line)
@@ -1650,7 +1649,7 @@ func fakeIPRefreshBatch(previous, next, whitelist io.Reader, output io.Writer) e
 	w := bufio.NewWriter(output)
 	if whitelist != nil {
 		fmt.Fprintln(w, "flush set inet clash fakeip_whitelist")
-		if err := renderSetElements(w, whitelist, "fakeip_whitelist", true); err != nil {
+		if err := renderSetElements(w, whitelist, "fakeip_whitelist"); err != nil {
 			return err
 		}
 	}
@@ -1727,83 +1726,6 @@ func probeWANDNS(port string) error {
 }
 
 // subscriptionEncoding checks the outer format without buffering a base64 line.
-func subscriptionEncoding(input *os.File) (bool, error) {
-	reader := bufio.NewReader(input)
-	length := 0
-	for {
-		ch, err := reader.ReadByte()
-		if err == io.EOF {
-			return length > 50, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if ch == '\n' {
-			_, err := reader.Peek(1)
-			if err != nil && err != io.EOF {
-				return false, err
-			}
-			return err == io.EOF && length > 50, nil
-		}
-		if !strings.ContainsRune("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=", rune(ch)) {
-			return false, nil
-		}
-		length++
-	}
-}
-
-var subscriptionURL = regexp.MustCompile(`^(vless|vmess|ss|trojan)://`)
-var subscriptionHost = regexp.MustCompile(`.*@([^:?]+)[:?]`)
-
-func subscriptionServers(input *os.File, output io.Writer) error {
-	encoded, err := subscriptionEncoding(input)
-	if err != nil {
-		return err
-	}
-	if _, err := input.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	var source io.Reader = input
-	if encoded {
-		source = base64.NewDecoder(base64.StdEncoding, input)
-	}
-	writer := bufio.NewWriter(output)
-	scanner := bufio.NewScanner(source)
-	scanner.Buffer(make([]byte, 4096), 1024*1024)
-	foundURL := false
-	for scanner.Scan() {
-		line := scanner.Text()
-		if subscriptionURL.MatchString(line) {
-			foundURL = true
-			if match := subscriptionHost.FindStringSubmatch(line); match != nil {
-				if _, err := fmt.Fprintln(writer, match[1]); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return err
-	}
-	if !encoded && !foundURL {
-		if _, err := input.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-		config, err := readFirewallConfig(input)
-		if err != nil {
-			return err
-		}
-		for _, server := range config.proxyServers {
-			if server != "0.0.0.0" {
-				if _, err := fmt.Fprintln(writer, server); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return writer.Flush()
-}
-
 // selectProviderRows preserves the manifest's first match in selected order.
 func selectProviderRows(manifest, selected io.Reader, output io.Writer, selectedOrder bool) error {
 	names := bufio.NewScanner(selected)
@@ -2507,14 +2429,6 @@ func run(args []string) error {
 		defer manifest.Close()
 		return selectProviderRows(manifest, os.Stdin, os.Stdout, args[2] == "selected")
 	}
-	if len(args) == 2 && args[0] == "read-subscription-servers" {
-		input, err := os.Open(args[1])
-		if err != nil {
-			return err
-		}
-		defer input.Close()
-		return subscriptionServers(input, os.Stdout)
-	}
 	if len(args) == 1 && args[0] == "read-proxy-servers" {
 		config, err := readFirewallConfig(os.Stdin)
 		if err != nil {
@@ -2640,7 +2554,7 @@ func run(args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(config)
 	}
-	return fmt.Errorf("usage: cidr-prepare [extract-ipcidr | extract-classical | prepare-classical | prepare-classical-and | filter-cidr | filter-cidr-unique | intersect-cidr LEFT RIGHT | render-grouped DIRECTORY TCP_MARK UDP_MARK | normalize-grouped-sets INPUT_DIR OUTPUT_DIR | finalize-grouped INPUT_DIR OUTPUT_DIR | grouped-refresh-batch PREVIOUS NEXT [WHITELIST] | read-proxy-providers | read-proxy-servers | read-subscription-servers FILE | select-provider-rows MANIFEST ORDER | subtract-sorted-rows EXCLUDED | read-firewall-config [OUTPUT_DIR]]")
+	return fmt.Errorf("usage: cidr-prepare [extract-ipcidr | extract-classical | prepare-classical | prepare-classical-and | filter-cidr | filter-cidr-unique | intersect-cidr LEFT RIGHT | render-grouped DIRECTORY TCP_MARK UDP_MARK | normalize-grouped-sets INPUT_DIR OUTPUT_DIR | finalize-grouped INPUT_DIR OUTPUT_DIR | grouped-refresh-batch PREVIOUS NEXT [WHITELIST] | read-proxy-providers | read-proxy-servers | select-provider-rows MANIFEST ORDER | subtract-sorted-rows EXCLUDED | read-firewall-config [OUTPUT_DIR]]")
 }
 
 func sortedUnique(rows []string) []string {
