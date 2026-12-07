@@ -32,26 +32,6 @@ function normalizeVersion(value) {
 	return match ? match[1] : String(value || '').trim().replace(/^v/i, '');
 }
 
-async function updateRuntimeBadgesLegacy(serviceBadge, kernelBadge) {
-	const badgeStyle = 'display:inline-block;padding:4px 10px;border-radius:3px;font-size:12px;font-weight:bold;text-transform:uppercase;color:#fff;margin:0;';
-	serviceBadge.textContent = _('Checking...');
-	kernelBadge.textContent = _('Checking...');
-	serviceBadge.style.cssText = badgeStyle + 'background-color:#777;';
-	kernelBadge.style.cssText = badgeStyle + 'background-color:#777;';
-	const kernelExecutable = '/opt/clash/bin/clash';
-	const findKernelProcess = `for exe in /proc/[0-9]*/exe; do [ "$(readlink "$exe" 2>/dev/null)" = "${kernelExecutable}" ] && exit 0; done; exit 1`;
-	const [serviceRunning, kernelResult] = await Promise.all([
-		view_asclash_utils.getClashRunning(),
-		fs.exec('/bin/sh', ['-c', findKernelProcess]).catch(() => ({ code: 1 }))
-	]);
-	serviceBadge.textContent = serviceRunning ? _('Service is running') : _('Service is stopped');
-	serviceBadge.style.backgroundColor = serviceRunning ? '#5cb85c' : '#d9534f';
-	const kernelRunning = kernelResult.code === 0;
-	kernelBadge.textContent = kernelRunning ? _('Kernel process is running') : _('Kernel process is stopped');
-	kernelBadge.style.backgroundColor = kernelRunning ? '#5cb85c' : '#d9534f';
-	return { serviceRunning: !!serviceRunning, kernelRunning };
-}
-
 function interceptionCounters(text) {
 	const chain = /\bchain traffic_observation\s*\{\s*# handle (\d+)/.exec(text)?.[1];
 	const counters = {};
