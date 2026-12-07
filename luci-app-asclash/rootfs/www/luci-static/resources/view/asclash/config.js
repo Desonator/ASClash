@@ -316,15 +316,20 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
 
 function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, canApply, manualSaved, remoteSaved, copyRemote, additionalLocalButtons) {
     const profile = state.draft || state.profile || {};
+    const light = view_asclash_utils.isLightTheme();
     const helper = '/opt/clash/bin/asclash-config-save';
-    const downloadStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
+    const downloadStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;font-weight:600;' });
     const activationStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
     const editorStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
-    const downloadedAt = E('span', { class: 'cbi-section-descr' });
+    const downloadedAt = E('div', { style: 'font-size:.9em;' });
+    function updateDownloadNotice() {
+        downloadNotice.hidden = !downloadStatus.textContent && !downloadedAt.textContent;
+    }
     function updateDownloadedAt() {
         const timestamp = state.draft?.downloaded;
         downloadedAt.textContent = timestamp
             ? _('Preview downloaded: %s').format(new Date(timestamp * 1000).toLocaleString()) : '';
+        updateDownloadNotice();
     }
     const fields = {};
     const rows = [
@@ -360,6 +365,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         updateControls();
         feedback.textContent = action === 'remote-download' ? _('Downloading and checking the URL configuration…')
             : _('Checking...');
+        if (action === 'remote-download') updateDownloadNotice();
         let stage, manualContent;
         try {
             const token = Date.now() + '-' + Math.random().toString(36).slice(2);
@@ -477,10 +483,15 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         pickMode(mode);
         updateControls();
     }
+    const downloadNotice = E('div', {
+        style: 'grid-column:1/-1;padding:8px 10px;border-radius:4px;line-height:1.45;' +
+            (light ? 'background:#f8e9e9;color:#663c43;border:1px solid #dcb4b8;border-inline-start:3px solid #a96872;'
+                : 'background:#3a292c;color:#f6dce0;border:1px solid #725057;border-inline-start:3px solid #c4838e;')
+    }, [downloadStatus, downloadedAt]);
     const remoteFields = E('div', { style: 'grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:8px 12px;align-items:end;margin-top:8px;' }, [
         ...rows,
         E('div', {}, [download]),
-        E('div', { style: 'grid-column:1/-1;' }, [downloadStatus, downloadedAt])
+        downloadNotice
     ]);
     const remoteActions = E('div', { style: 'text-align:center;' }, [
         E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [copy, activateRemote]),
@@ -494,7 +505,6 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     updateVisibility();
     updateControls();
     updateDownloadedAt();
-    const light = view_asclash_utils.isLightTheme();
     const faq = view_asclash_utils.createFaq('asclash-source-faq',
         E('p', { style: 'margin:0;' }, urlEnabled ? _('Download opens a fresh, validated URL configuration. Use the local editor for changes. Make active applies the selected configuration and restarts Clash if it is running. An interval of 0 disables scheduled URL updates.')
             : _('Save and reload to apply rule changes without restarting Clash. For changes to listeners, TUN or interception, save and restart the core.')));
@@ -502,7 +512,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const activeMode = remoteActive ? _('Source configuration is active') : _('Manual configuration is active');
     const badgeColors = remoteActive
         ? (light ? 'background:#f4dfea;color:#61344b;' : 'background:#59354a;color:#ffe0ef;')
-        : (light ? 'background:#e8e7d2;color:#474421;' : 'background:#494827;color:#f4efbe;');
+        : (light ? 'background:#e9edf8;color:#354469;border:1px solid #a5b1d1;'
+            : 'background:#2c354e;color:#e3eaff;border:1px solid #627298;');
     const cardStyle = 'box-sizing:border-box;min-width:0;margin:10px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;background:' +
         (light ? '#f9f9f9' : 'rgba(255,255,255,.05)') + ';';
 
