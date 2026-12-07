@@ -4653,6 +4653,7 @@ finalize_grouped_list_diagnostics() {
 
 # The snapshot is local to the operation. A failed parse must stop the
 # operation before it applies a partial firewall configuration.
+# Use a single worker and earlier garbage collection for large DIRECT lists.
 prepare_firewall_config_snapshot() {
     local helper="${1:-/opt/clash/lib/grouped-go/cidr-intersect}" stage="" parse_rc=0
     local report_mode="${2:-report}"
@@ -4672,8 +4673,8 @@ prepare_firewall_config_snapshot() {
         parser_reason=stage-unavailable
     elif ! cp "$CONFIG_FILE" "$stage/source"; then
         parser_reason=config-copy-failed
-    elif profile_run firewall_config_go "$helper" read-firewall-config "$stage" "${SETTINGS_FILE:-}" "" \
-        /tmp/clash/direct-subnets.prepared < "$stage/source" 2>"$stage/parser-error"; then
+    elif GOMAXPROCS=1 GOGC=25 profile_run firewall_config_go "$helper" read-firewall-config \
+        "$stage" "${SETTINGS_FILE:-}" "" /tmp/clash/direct-subnets.prepared < "$stage/source" 2>"$stage/parser-error"; then
         if cmp -s "$CONFIG_FILE" "$stage/source"; then
             parser_state=go
         else
@@ -5162,7 +5163,7 @@ publish_direct_subnets() {
     [ "$(direct_subnet_source)" = "$source" ] || return 1
     if [ "$prepared" != ready ]; then
         cp "$SETTINGS_FILE" "$work/settings" && cp "$CONFIG_FILE" "$work/config" || return 1
-        "$helper" read-firewall-config "$work" "$work/settings" "$candidate" < "$work/config" || return 1
+        GOMAXPROCS=1 GOGC=25 "$helper" read-firewall-config "$work" "$work/settings" "$candidate" < "$work/config" || return 1
     fi
     if nft -t list table inet clash >/dev/null 2>&1; then
         nft -t list set inet clash direct_subnets >/dev/null 2>&1 || return 1
