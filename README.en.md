@@ -127,7 +127,7 @@ For destination-based bypass, edit the built-in service subnets and add multiple
 - **Subnets that bypass the core** are excluded before interception lists are evaluated. The default service subnets include RFC 1918, `169.254.0.0/16` and `100.64.0.0/10`. You can edit or reset them. You can also add multiple public GitHub sources in IPv4 CIDR text/YAML or IP-CIDR MRS format. Domain MRS files are unsuitable. A failed refresh keeps the last successful copy. If a subnet overlaps an interception list, bypass takes precedence.
 - **Direct access for devices** uses permanent DHCP reservations selected in LuCI. Selected IPv4 devices on the detected LAN bypass Mihomo and use a separate DNS path. A `DIRECT` rule in YAML takes effect inside Mihomo if the connection reaches the core.
 
-Public GitHub file links include `blob`, `raw` and supported GitHub links through jsDelivr. Each source has its own cached copy. Status shows the imported source lists, while the built-in service subnets are edited in Settings.
+Public GitHub file links include `blob`, `raw` and supported GitHub links through jsDelivr. ASClash reads IP-CIDR MRS with its built-in Go decoder. Each source has its own cached copy. Status shows the imported source lists, while the built-in service subnets are edited in Settings.
 
 </details>
 
@@ -165,6 +165,46 @@ The YAML editor validates the configuration with the installed core. You can sav
 
 </details>
 
+### Local configuration and URL downloads
+
+ASClash can run YAML you edit locally or a complete Mihomo configuration from an HTTPS subscription. Switching to a URL keeps the local configuration available. The Configuration source badge shows which profile is active, and the editor title shows which YAML is open.
+
+<details>
+<summary>Download, validate and activate a remote configuration</summary>
+
+1. Turn on **Download configuration from a URL** under **Settings → Additional Settings**.
+2. Open **Configuration → Configuration source**, choose **Configuration from URL**, and enter a trusted HTTPS URL and an interval in hours. Use `0` for manual updates or `1–168` for periodic refreshes of an active URL profile.
+3. Select **Download from URL**. ASClash prepares and validates the YAML and opens a read-only preview. Downloading leaves the active configuration in place.
+4. Select **Make configuration active** to apply the downloaded YAML. Applying it restarts Clash if the service is running. If application fails, ASClash attempts to restore the previous configuration.
+5. To edit the download, select **Copy to local editor**. To return to the manual profile, select **Local configuration** and make it active. Return to the local profile before disabling URL downloads.
+
+ASClash inserts its managed proxy-mode and Tun stack settings during YAML preparation. Validation checks the installed core and ASClash firewall requirements. The HTTPS source must return a complete YAML configuration supported by your core. Scheduled updates can replace the active URL profile. Set the interval to `0` if you want to review each download manually.
+
+</details>
+
+### Subscription device profile
+
+Under **Configuration → Configuration source → Subscription device profile**, you can set the User-Agent, HWID, device model and OS details. The profile is shared by URL downloads and HTTP proxy providers. Sending additional headers is controlled separately for the two uses.
+
+<details>
+<summary>Headers sent to Remnawave</summary>
+
+| Field | HTTP header |
+| --- | --- |
+| User-Agent | `User-Agent` |
+| Custom HWID | `x-hwid` |
+| Device OS | `x-device-os` |
+| OS version | `x-ver-os` |
+| Device model | `x-device-model` |
+
+URL requests always send `User-Agent`. Enable **Send HWID with source requests** to include the remaining fields. The HTTP provider switch adds the profile headers to providers without their own headers. Blank fields use automatic values. For Mihomo and Prizrak-Core, the default User-Agent starts with `mihomo/`.
+
+For a custom **AX6S** template in Remnawave, set the device model to `AX6S`, enable HWID for URL downloads, and place a rule matching the `mihomo/` prefix and `x-device-model` above the generic Mihomo rule. Advanced profile parameters override `{core}` and `{version}` substitutions in the URL or User-Agent. These fields have no separate HTTP headers.
+
+[Remnawave device limits and HWID](https://docs.rw/features/hwid-device-limit/) · [Remnawave response rules](https://docs.rw/learn-en/routing-rules/)
+
+</details>
+
 ### Diagnostics and reliable rule refresh
 
 LuCI shows whether the service is running, whether the API responds, and whether the live firewall, routes and interfaces match the selected mode. The interception badge reflects observed LAN traffic. Diagnostics also reports DNS, bypass and the most recent rule-list cycle. The log provides details about failures and the last startup.
@@ -173,6 +213,8 @@ If a provider is temporarily unavailable, ASClash can retain the last complete s
 
 <details>
 <summary>How to read diagnostics and logs</summary>
+
+Overall status lists the issues currently detected. Waiting for provider files appears as **Check in progress**, and a disabled Forced DNS option appears as **Disabled**. Expand the relevant sections for routing, DNS and rule-list details.
 
 Rule-list status refers to the latest preparation and application cycle. Service status, LAN traffic observations and list results update independently. When the traffic check has yet to observe new connections, the service status alone cannot establish whether interception is working.
 
@@ -214,7 +256,7 @@ You have 45 seconds to confirm a trial. Check a fresh connection after changing 
 
 ### Advanced settings
 
-Advanced settings can block QUIC on UDP/443, keep provider files in `tmpfs`, add HWID headers to proxy-provider requests, and show Smart group weights. Keeping files in RAM reduces storage writes and uses additional memory. Smart group support depends on the core.
+In Settings, proxy mode, Tun stack and flow offload share a card. Interfaces, DNS and device bypass, subnets that bypass the core, and additional settings follow below. After **Save Settings**, LuCI shows a result. It prompts you to restart Clash when service settings or its YAML changed.
 
 <details>
 <summary>When to use advanced settings</summary>
@@ -223,8 +265,12 @@ Advanced settings can block QUIC on UDP/443, keep provider files in `tmpfs`, add
 | --- | --- |
 | QUIC blocking | Restricts UDP/443 within the scope managed by ASClash. Check client access for apps that require QUIC after enabling it. |
 | Provider files in RAM | Keeps rule sets and proxy providers in `tmpfs`. RAM contents need to be restored after a reboot. |
-| Subscription HWID | Adds HWID headers to proxy-provider requests for compatible subscription services. |
-| Smart group weights | Adds information to Status when the installed core exposes the necessary data. |
+| Smart group weights | Shows weights on Status when the installed core supports Smart groups. |
+| Download configuration from a URL | Adds the remote source selector to Configuration. |
+| Show the subscription device profile | Controls card visibility. Saved profile values and header delivery remain in effect. |
+| Show the Diagnostics tab | Controls whether Diagnostics is visible in the LuCI menu. |
+
+These four switches save immediately and show a brief confirmation. They take effect without Save Settings or a Clash restart.
 
 </details>
 
@@ -244,7 +290,7 @@ Advanced settings can block QUIC on UDP/443, keep provider files in `tmpfs`, add
 | Tab | What it does |
 | --- | --- |
 | **Status** | Manage the core and updates, check observed interception, and inspect applied CIDR lists and Smart group weights when the core exposes that API. |
-| **Configuration** | Edit YAML, open the dashboard, save and reload the configuration, or restart the core. |
+| **Configuration** | Edit local YAML, download and activate a URL configuration, manage the subscription device profile, and open the dashboard. |
 | **Settings** | Select interfaces and a proxy mode, configure DNS and device/subnet bypass, and check flow offload. |
 | **Diagnostics** | Inspect core, DNS, firewall and routing status, check rule lists, and review processing times. |
 | **Log** | Read service and core messages and copy the visible log. |
@@ -258,7 +304,9 @@ Use this section to find configuration files, understand when the firewall is re
 
 | Path | Purpose |
 | --- | --- |
-| `/opt/clash/config.yaml` | Configuration used by the installed Mihomo core. |
+| `/opt/clash/config.yaml` | Active configuration read by the installed core. |
+| `/opt/clash/.config-source*.json` and `/opt/clash/.config-source-manual*.yaml` | URL source state, downloaded preview, saved local profile and its draft. |
+| `/opt/clash/.subscription-profile.json` | Custom profile fields and header delivery preferences. |
 | `/opt/clash/settings` | ASClash settings, including interface selection, bypass and list sources. |
 | `/opt/clash/lst/` | Local lists and rule files. |
 | `/opt/clash/direct-subnets-cache.json` | Local copies of external subnet lists. |
