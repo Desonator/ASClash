@@ -8,6 +8,7 @@ mkdir -p "$work/bin"
 mkdir -p "$work/lib/grouped-go"
 sed -e "s@/opt/clash@$work@g" \
     -e "s@/tmp/asclash-config-save.status@$work/status@g" \
+    -e "s@/var/run/asclash-config-source.flock@$work/source.flock@g" \
     -e "s@/var/run/asclash-rules.flock@$work/operation.flock@g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-config-save" > "$work/worker"
 REAL_MV=$(command -v mv)
@@ -70,7 +71,7 @@ snapshot() {
 
 run_job() {
     local token="$1" expected="$2" i=0
-    printf 'new mode\n' > "$work/settings.tmp-$token"
+    printf '%s\n' "${3:-new mode}" > "$work/settings.tmp-$token"
     printf 'new config\n' > "$work/config.yaml.tmp-$token"
     sh "$work/worker" save-pair "$token" "$work/settings.tmp-$token" "$work/config.yaml.tmp-$token" \
         "$settings_revision" "$config_revision" > /dev/null
@@ -120,5 +121,19 @@ snapshot
 status=0
 flock "$work/operation.flock" sh "$work/reload" "$config_revision" || status=$?
 [ "$status" -eq 11 ]
+
+cat > "$work/bin/jsonfilter" <<'EOF'
+#!/bin/sh
+sed -n 's/^{"mode":"\([^"]*\)"}$/\1/p' "$2"
+EOF
+chmod +x "$work/bin/jsonfilter"
+printf '{"mode":"remote"}\n' > "$work/.config-source.json"
+snapshot
+run_job active-source source-active 'CONFIG_SOURCE_URL_ENABLED=false'
+grep -Fxq 'old mode' "$work/settings"
+grep -Fxq 'another config' "$work/config.yaml"
+printf '{"mode":"manual"}\n' > "$work/.config-source.json"
+run_job disable-source done 'CONFIG_SOURCE_URL_ENABLED=false'
+grep -Fxq 'CONFIG_SOURCE_URL_ENABLED=false' "$work/settings"
 
 printf '%s\n' 'Settings pair rollback, first save and stale revision guards passed.'

@@ -690,6 +690,18 @@ func prepareSubscriptionYAML(data []byte, profile configSourceProfile) ([]byte, 
 	return marshalSourceYAML(node)
 }
 
+// Existing active URL configurations keep working until switched back to local.
+func sourceURLEnabled(settings, mode string) bool {
+	enabled := mode == "remote"
+	for _, line := range strings.Split(settings, "\n") {
+		key, value, found := strings.Cut(strings.TrimSpace(line), "=")
+		if found && key == "CONFIG_SOURCE_URL_ENABLED" {
+			enabled = value == "true"
+		}
+	}
+	return enabled
+}
+
 func runConfigSource(args []string) error {
 	if len(args) != 1 {
 		return errors.New("invalid configuration source action")
@@ -702,6 +714,21 @@ func runConfigSource(args []string) error {
 		}
 	} else if !os.IsNotExist(err) {
 		return errors.New("could not read configuration source state")
+	}
+	settings, settingsErr := os.ReadFile(filepath.Join(configSourceDir, "settings"))
+	if settingsErr != nil && !os.IsNotExist(settingsErr) {
+		return errors.New("could not read configuration source settings")
+	}
+	urlEnabled := sourceURLEnabled(string(settings), state.Mode)
+	switch args[0] {
+	case "tick":
+		if !urlEnabled {
+			return nil
+		}
+	case "check", "remote-download", "remote":
+		if !urlEnabled {
+			return errors.New("configuration URL downloads are disabled")
+		}
 	}
 	global, err := sourceProfile(state.Profile)
 	if err != nil {
@@ -742,7 +769,10 @@ func runConfigSource(args []string) error {
 		_, err = os.Stdout.Write(prepared)
 		return err
 	case "status":
-		return json.NewEncoder(os.Stdout).Encode(state)
+		return json.NewEncoder(os.Stdout).Encode(struct {
+			configSourceState
+			URLEnabled bool `json:"urlEnabled"`
+		}{state, urlEnabled})
 	case "manual-draft":
 		paths := []string{".config-source-manual-draft.yaml", "config.yaml"}
 		if state.Mode == "remote" {

@@ -202,13 +202,13 @@ async function initializeAceEditor(content, readOnly) {
     });
 }
 
-function createSubscriptionProfileCard(cardStyle) {
+function createSubscriptionProfileCard(cardStyle, urlEnabled) {
     const descriptionStyle = 'font-size:.9em;line-height:1.45;overflow-wrap:anywhere;';
     const helper = '/opt/clash/bin/asclash-config-save';
     const fields = {};
     let loaded = false;
     let busy = false;
-    const summary = E('span', { style: 'font-size:.85em;font-weight:400;overflow-wrap:anywhere;' });
+    const summary = E('span', { class: 'cbi-section-descr', style: 'margin:0;font-size:.88em;font-weight:400;overflow-wrap:anywhere;' });
     let detected = {};
     const feedback = E('div', { role: 'status', style: descriptionStyle });
     const grid = E('div', {
@@ -236,7 +236,7 @@ function createSubscriptionProfileCard(cardStyle) {
         summary.textContent = [
             profile.userAgent || detected.userAgent || _('Automatic'),
             profile.model || detected.model || _('Automatic'),
-            profile.sendHWID ? _('Source HWID on') : _('Source HWID off')
+            ...(urlEnabled ? [profile.sendHWID ? _('Source HWID on') : _('Source HWID off')] : [])
         ].join(' · ');
         for (const [key, element] of Object.entries(fields)) {
             if (element.type === 'checkbox') element.checked = Boolean(profile[key]);
@@ -301,7 +301,7 @@ function createSubscriptionProfileCard(cardStyle) {
     const body = E('div', { id: 'asclash-subscription-fields', style: 'margin-top:8px;' }, [
         grid,
         E('div', { style: 'display:grid;gap:6px;margin:10px 0;' + descriptionStyle }, [
-            E('label', {}, [send, ' ', _('Send HWID with source requests')]),
+            ...(urlEnabled ? [E('label', {}, [send, ' ', _('Send HWID with source requests')])] : []),
             E('label', {}, [providers, ' ', _('Add HWID to HTTP providers without custom headers')])
         ]),
         E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;' }, buttons),
@@ -319,7 +319,7 @@ function createSubscriptionProfileCard(cardStyle) {
     }, [
         marker,
         E('span', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px;min-width:0;' }, [
-            E('strong', {}, '🔑 ' + _('Subscription device profile')), summary
+            E('strong', {}, _('Subscription device profile')), summary
         ])
     ]);
     return E('section', { id: 'asclash-subscription-profile', style: cardStyle }, [
@@ -358,7 +358,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             E('label', { for: field.id }, title), field
         ]);
     });
-    let mode = state.mode;
+    const urlEnabled = state.urlEnabled === true || state.mode === 'remote';
+    let mode = urlEnabled ? state.mode : 'manual';
     const modeButtons = [
         ['manual', _('Local configuration')],
         ['remote', _('Configuration from URL')]
@@ -443,6 +444,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                     'source request failed': _('Could not connect to the subscription server.'),
                     'source rejected by core or firewall validation': _('The YAML did not pass core or firewall validation.'),
                     'invalid HTTPS source': _('Enter a valid HTTPS subscription URL.'),
+                    'configuration URL downloads are disabled': _('URL configuration downloads are disabled.'),
                     'download the URL configuration before activating it': _('Download the configuration from this URL before activating it.')
                 }[detail] || detail;
         } finally {
@@ -477,14 +479,14 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     }
     function updateVisibility() {
         const remote = mode === 'remote';
-        remoteFields.style.display = remote ? 'grid' : 'none';
+        remoteFields.style.display = urlEnabled && remote ? 'grid' : 'none';
         modeButtons.forEach((button, index) => {
             const selected = index === (remote ? 1 : 0);
             button.setAttribute('aria-pressed', String(selected));
             button.style.fontWeight = selected ? '700' : '';
             button.style.borderBottom = selected ? '2px solid currentColor' : '';
         });
-        remoteActions.style.display = remote ? '' : 'none';
+        remoteActions.style.display = urlEnabled && remote ? '' : 'none';
         localActions.style.display = remote ? 'none' : '';
     }
     function showMode() {
@@ -502,7 +504,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         activationStatus
     ]);
     const localActions = E('div', { style: 'text-align:center;' }, [
-        E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [save, activateLocal, ...additionalLocalButtons]),
+        E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [...(urlEnabled ? [save, activateLocal] : []), ...additionalLocalButtons]),
         editorStatus
     ]);
     fields.url.addEventListener('input', updateControls);
@@ -511,45 +513,62 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     updateDownloadedAt();
     const light = view_asclash_utils.isLightTheme();
     const faq = view_asclash_utils.createFaq('asclash-source-faq',
-        E('p', { style: 'margin:0;' }, _('Download opens a fresh, validated URL configuration. Use the local editor for changes. Make active applies the selected configuration and restarts Clash if it is running. An interval of 0 disables scheduled URL updates.')));
-    const activeMode = state.mode === 'remote' ? _('Source configuration is active') : _('Manual configuration is active');
+        E('p', { style: 'margin:0;' }, urlEnabled ? _('Download opens a fresh, validated URL configuration. Use the local editor for changes. Make active applies the selected configuration and restarts Clash if it is running. An interval of 0 disables scheduled URL updates.')
+            : _('Edit the local YAML and save it to reload the running configuration without restarting Clash.')));
+    const remoteActive = state.mode === 'remote';
+    const activeMode = remoteActive ? _('Source configuration is active') : _('Manual configuration is active');
+    const badgeColors = remoteActive
+        ? (light ? 'background:#f4dfea;color:#61344b;' : 'background:#59354a;color:#ffe0ef;')
+        : (light ? 'background:#e8e7d2;color:#474421;' : 'background:#494827;color:#f4efbe;');
     const cardStyle = 'box-sizing:border-box;min-width:0;margin:10px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;background:' +
         (light ? '#f9f9f9' : 'rgba(255,255,255,.05)') + ';';
 
     const source = E('section', { class: 'cbi-section', style: cardStyle }, [
-        E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [
+        E('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;' }, [
             E('h3', { style: 'margin:0;font-size:1.1rem;line-height:1.35;font-weight:600;' }, _('Configuration source')),
-            faq.button
+            E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-inline-start:auto;' }, [
+                E('strong', { style: 'padding:3px 8px;border-radius:4px;' + badgeColors }, activeMode),
+                faq.button
+            ])
         ]),
         faq.panel,
-        E('div', { style: 'margin:8px 0;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;' }, [
-            E('strong', { style: 'display:inline-block;padding:3px 8px;border:1px solid rgba(127,127,127,.4);border-radius:4px;' }, activeMode),
-            ...(state.mode === 'remote' && state.updated ? [E('span', {}, _('URL configuration applied: %s').format(new Date(state.updated * 1000).toLocaleString()))] : [])
-        ]),
-        E('div', { role: 'group', 'aria-label': _('Configuration to edit'), style: 'display:flex;flex-wrap:wrap;gap:8px;' }, modeButtons),
+        ...(remoteActive && state.updated ? [E('p', { class: 'cbi-section-descr', style: 'margin:6px 0;' },
+            _('URL configuration applied: %s').format(new Date(state.updated * 1000).toLocaleString()))] : []),
+        ...(urlEnabled ? [E('div', { role: 'group', 'aria-label': _('Configuration to edit'),
+            style: 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;' }, modeButtons)] : []),
         remoteFields,
-        createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;')
+        createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;', urlEnabled)
     ]);
     const actions = E('div', { style: 'margin:10px 0;' }, [remoteActions, localActions]);
     return { source, actions };
 }
 
 return view.extend({
-    load: function() {
-        return Promise.all([
+    load: async function() {
+        const [config, sourceState] = await Promise.all([
             L.resolveDefault(fs.read('/opt/clash/config.yaml'), ''),
             fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(result => {
                 if (result.code !== 0) throw new Error('Could not load configuration source state');
                 return JSON.parse(result.stdout);
-            }),
+            })
+        ]);
+        if (!sourceState.urlEnabled && sourceState.mode !== 'remote')
+            return [config, sourceState, null, null];
+        const [manual, remoteDraft] = await Promise.all([
             L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'manual-draft']).then(result =>
                 result.code === 0 ? result.stdout : null), null),
             L.resolveDefault(fs.read('/opt/clash/.config-source-url-draft.json').then(JSON.parse), null)
         ]);
+        return [config, sourceState, manual, remoteDraft];
     },
     render: async function([config, sourceState, manual, remoteDraft]) {
         editor = null;
         const remoteActive = sourceState.mode === 'remote';
+        const urlEnabled = sourceState.urlEnabled === true || remoteActive;
+        if (!urlEnabled) {
+            manual = null;
+            remoteDraft = null;
+        }
         let editorBaseConfig = config;
         let editorMode = sourceState.mode;
         let manualBuffer = manual ?? (remoteActive ? null : config);
@@ -780,7 +799,8 @@ return view.extend({
 
         const faq = view_asclash_utils.createFaq('asclash-config-faq',
             E('p', { style: 'margin:0;' }, _('Both actions validate the YAML with the installed core before saving. Reloading uses the Mihomo API and keeps active connections. Restart the core after changing listeners, TUN or the interception mode; active connections will reconnect.')));
-        const additionalLocalButtons = !remoteActive && (manual === null || manual === config) ? configApplyButtons : [];
+        const additionalLocalButtons = !urlEnabled ? [configApplyButtons[0]]
+            : (!remoteActive && (manual === null || manual === config) ? configApplyButtons : []);
         const remoteNotice = E('p', { class: 'cbi-section-descr', hidden: !remoteActive },
             _('Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML.'));
         const draftNotice = E('p', { class: 'cbi-section-descr' },

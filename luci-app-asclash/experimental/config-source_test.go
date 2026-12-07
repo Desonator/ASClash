@@ -288,3 +288,19 @@ func TestSourceManagedModeComments(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceURLEnabledDefaultAndUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		settings, mode string
+		want           bool
+	}{
+		{"", "manual", false},
+		{"", "remote", true},
+		{"CONFIG_SOURCE_URL_ENABLED=true\n", "manual", true},
+		{"CONFIG_SOURCE_URL_ENABLED=false\n", "remote", false},
+	} {
+		if got := sourceURLEnabled(tc.settings, tc.mode); got != tc.want {
+			t.Errorf("settings %q, mode %q: enabled = %v, want %v", tc.settings, tc.mode, got, tc.want)
+		}
+	}
+}

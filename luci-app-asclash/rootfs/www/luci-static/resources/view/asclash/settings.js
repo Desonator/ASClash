@@ -618,7 +618,7 @@ async function loadInterfacesByMode(mode) {
     }
 }
 
-async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl) {
+async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, sourceURLEnabled) {
     try {
         let detectedLan = '';
         let detectedWan = '';
@@ -667,6 +667,12 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
 
         const revisions = await view_asclash_utils.configRevisions();
         const previousSettings = revisions.settings === 'missing' ? '' : await fs.read('/opt/clash/settings');
+        if (typeof sourceURLEnabled === 'boolean') {
+            settingsContent += 'CONFIG_SOURCE_URL_ENABLED=' + sourceURLEnabled + '\n';
+        } else {
+            const sourceSetting = previousSettings.split(/\r?\n/).find(line => line.startsWith('CONFIG_SOURCE_URL_ENABLED='));
+            if (sourceSetting) settingsContent += sourceSetting + '\n';
+        }
         const preservedBypassKeys = previousSettings.split(/\r?\n/).filter(line =>
             /^DEVICE_BYPASS_DNS_(PORT|UPSTREAM)=/.test(line) ||
             (!Array.isArray(managedDirectIPs) && /^DEVICE_BYPASS_IPS=/.test(line)));
@@ -1678,7 +1684,7 @@ function createDirectSubnetsSection(value, savedUrl) {
     };
 }
 
-function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns) {
+function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState) {
     const dns = E('div', { style: 'display:grid;gap:8px;margin:10px 0;min-width:0;' });
     const settingsContainer = E('div', { style: 'display:grid;gap:8px;margin:10px 0;' });
 
@@ -1795,6 +1801,22 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         smartWeightsCheckbox.checked = showSmartWeights;
     }, 0);
 
+    const sourceToggle = E('input', { type: 'checkbox', id: 'config_source_url_enabled' });
+    sourceToggle.checked = sourceState?.urlEnabled === true || sourceState?.mode === 'remote';
+    sourceToggle.disabled = !sourceState || sourceState.mode === 'remote';
+    settingsContainer.appendChild(E('div', { style: cardStyle }, [
+        settingsFaq('config-source-url-faq',
+            E('label', { for: sourceToggle.id, style: cardHeaderStyle }, [
+                sourceToggle, E('span', {}, _('Download configuration from a URL'))
+            ]),
+            E('div', {}, [
+                E('p', {}, _('Use a trusted HTTPS subscription only if you intend to use its rules and proxy servers on this router. A downloaded configuration can change DNS, traffic routing and listeners. Review the YAML before activating it.')),
+                E('p', {}, _('Scheduled updates can replace the active URL configuration. Use an interval of 0 to review each download manually. To disable downloads, first make the local configuration active.'))
+            ])),
+        E('div', { style: cardDescStyle }, sourceState?.mode === 'remote'
+            ? _('Activate the local configuration before disabling URL downloads.')
+            : _('Adds a URL source to the configuration tab. Enable it only if you need to use a remote subscription.'))
+    ]));
     const advanced = settingsDisclosure(_('Additional Settings'), [settingsContainer]);
     return { dns, advanced };
 }
@@ -1875,12 +1897,14 @@ return view.extend({
     load: function() {
         return Promise.all([
             getNetworkInterfaces(),
-            loadSettings()
+            loadSettings(),
+            L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(reply =>
+                reply.stdout ? JSON.parse(reply.stdout) : null), null)
         ]);
     },
 
     render: async function(data) {
-        const [interfaces, settings] = data;
+        const [interfaces, settings, sourceState] = data;
 
         const light = view_asclash_utils.isLightTheme();
         if (!light) {
@@ -1938,7 +1962,8 @@ return view.extend({
             settings.showSmartWeights,
             settings.wanDnsEnabled,
             settings.wanDnsPort,
-            settings.blockEncryptedDns
+            settings.blockEncryptedDns,
+            sourceState
         );
         const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets, settings.directSubnetsUrl);
         let dhcpDevices = [];
@@ -2067,7 +2092,8 @@ return view.extend({
                     dns.querySelector('#wan_dns_enabled').checked,
                     dns.querySelector('#block_encrypted_dns').checked,
                     directSubnets.join(','),
-                    directSubnetsUrl
+                    directSubnetsUrl,
+                    sourceState ? advanced.querySelector('#config_source_url_enabled').checked : undefined
                 );
 
                 if (success) {

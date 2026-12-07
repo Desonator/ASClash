@@ -264,6 +264,8 @@ async function saveSettingsPair(content, configPath, revisions) {
         if (job === token) {
             if (state === 'done') return;
             if (state === 'conflict') throw new Error(_('Settings or configuration changed. Reload the page and retry.'));
+            if (state === 'source-busy') throw new Error(_('Another source configuration operation is running. Please wait and try again.'));
+            if (state === 'source-active') throw new Error(_('Activate the local configuration before disabling URL downloads.'));
             if (state === 'rollback-failed') throw new Error(_('Could not restore the previous configuration. Check the system log.'));
             if (state === 'failed') throw new Error(_('Could not save settings. The previous configuration was retained.'));
         }

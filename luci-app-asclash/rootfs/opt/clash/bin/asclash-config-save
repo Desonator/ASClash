@@ -71,6 +71,20 @@ save_pair() (
     }
     trap finish EXIT
     trap 'exit 1' HUP INT TERM
+    if grep -qx 'CONFIG_SOURCE_URL_ENABLED=false' "$settings_stage"; then
+        exec 8>>/var/run/asclash-config-source.flock || exit 1
+        if ! flock -n 8; then
+            result=source-busy
+            exit 1
+        fi
+        if [ -e "$CLASH_DIR/.config-source.json" ]; then
+            source_mode=$(jsonfilter -i "$CLASH_DIR/.config-source.json" -e '@.mode') || exit 1
+            if [ "$source_mode" = remote ]; then
+                result=source-active
+                exit 1
+            fi
+        fi
+    fi
     current_settings=$(revision "$SETTINGS_FILE") && current_config=$(revision "$CONFIG_FILE") || exit 1
     if [ "$current_settings" != "$expected_settings" ] ||
        [ "$current_config" != "$expected_config" ] || [ "$current_config" = missing ]; then
