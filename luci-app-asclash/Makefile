@@ -170,10 +170,16 @@ fi
 	CRON_LINE="*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1"
 
 	[ -f "$$CRON_FILE" ] || touch "$$CRON_FILE"
+	CRON_CHANGED=0
 	if ! grep -Fq "/opt/clash/bin/clash-rules update" "$$CRON_FILE" 2>/dev/null; then
 		echo "$$CRON_LINE" >> "$$CRON_FILE"
-		/etc/init.d/cron restart >/dev/null 2>&1 || true
+		CRON_CHANGED=1
 	fi
+	if ! grep -Fq "/opt/clash/bin/asclash-config-save source tick" "$$CRON_FILE"; then
+		echo '*/15 * * * * /opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1' >> "$$CRON_FILE"
+		CRON_CHANGED=1
+	fi
+	[ "$$CRON_CHANGED" -eq 0 ] || /etc/init.d/cron restart >/dev/null 2>&1 || true
 }
 exit 0
 endef
@@ -189,6 +195,7 @@ define Package/$(PKG_NAME)/postrm
 	CRON_FILE="/etc/crontabs/root"
 	if [ -f "$$CRON_FILE" ]; then
 		sed -i '\|/opt/clash/bin/clash-rules update|d' "$$CRON_FILE" 2>/dev/null || true
+		sed -i '\|/opt/clash/bin/asclash-config-save source tick|d' "$$CRON_FILE" 2>/dev/null || true
 		/etc/init.d/cron restart >/dev/null 2>&1 || true
 	fi
 

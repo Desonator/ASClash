@@ -5,6 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export work
 mkdir -p "$work/bin"
+mkdir -p "$work/lib/grouped-go"
 sed -e "s@/opt/clash@$work@g" \
     -e "s@/tmp/asclash-config-save.status@$work/status@g" \
     -e "s@/var/run/asclash-rules.flock@$work/operation.flock@g" \
@@ -20,6 +21,45 @@ exec "$REAL_MV" "$@"
 EOF
 chmod +x "$work/bin/mv"
 export PATH="$work/bin:$PATH"
+
+cat > "$work/bin/clash" <<'EOF'
+#!/bin/sh
+[ "$#" -eq 5 ] && [ "$1" = -d ] && [ "$2" = "$work" ] &&
+    [ "$3" = -f ] && [ "$5" = -t ] || exit 2
+printf '%s\n' core >> "$work/validation"
+grep -Fq 'reject-core' "$4" && exit 7
+exit 0
+EOF
+cat > "$work/lib/grouped-go/cidr-intersect" <<'EOF'
+#!/bin/sh
+[ "$#" -eq 5 ] && [ "$1" = read-firewall-config ] &&
+    [ -d "$2" ] && [ "$3" = "$work/settings" ] || exit 2
+printf '%s\n' "$2" > "$work/snapshot"
+printf '%s\n' firewall >> "$work/validation"
+grep -Fq 'reject-firewall' && exit 9
+exit 0
+EOF
+chmod +x "$work/bin/clash" "$work/lib/grouped-go/cidr-intersect"
+
+candidate="$work/config.yaml.tmp-validate"
+printf '%s\n' valid > "$candidate"
+sh "$work/worker" validate-config "$candidate" core
+[ "$(cat "$work/validation")" = core ]
+sh "$work/worker" validate-config "$candidate" full
+[ "$(tail -n 1 "$work/validation")" = firewall ]
+[ ! -e "$(cat "$work/snapshot")" ]
+[ ! -e "$work/config.yaml" ]
+
+printf '%s\n' reject-core > "$candidate"
+status=0
+sh "$work/worker" validate-config "$candidate" full || status=$?
+[ "$status" -eq 7 ]
+[ "$(tail -n 1 "$work/validation")" = core ]
+printf '%s\n' reject-firewall > "$candidate"
+if sh "$work/worker" validate-config "$candidate" full; then exit 1; fi
+[ ! -e "$(cat "$work/snapshot")" ]
+ln -s "$candidate" "$work/config.yaml.tmp-symlink"
+if sh "$work/worker" validate-config "$work/config.yaml.tmp-symlink" core; then exit 1; fi
 
 snapshot() {
     local snapshot

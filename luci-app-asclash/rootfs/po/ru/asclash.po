@@ -2281,3 +2281,69 @@ msgstr "Не удалось скачать список из кэша. Обно�
 
 msgid "Normal"
 msgstr "Обычный"
+
+msgid "Configuration source URL"
+msgstr "URL источника конфигурации"
+
+msgid "Update interval in hours (0 for manual)"
+msgstr "Интервал обновления в часах (0 — вручную)"
+
+msgid "Core override"
+msgstr "Ядро для запроса"
+
+msgid "Core version override"
+msgstr "Версия ядра для запроса"
+
+msgid "Custom HWID"
+msgstr "Пользовательский HWID"
+
+msgid "OS version"
+msgstr "Версия ОС"
+
+msgid "Device model"
+msgstr "Модель устройства"
+
+msgid "Invalid update interval"
+msgstr "Недопустимый интервал обновления"
+
+msgid "Configuration source operation failed"
+msgstr "Операция с источником конфигурации завершилась ошибкой"
+
+msgid "Source configuration passed validation."
+msgstr "Конфигурация источника прошла проверку."
+
+msgid "Check source"
+msgstr "Проверить источник"
+
+msgid "Apply source configuration"
+msgstr "Применить конфигурацию источника"
+
+msgid "Switch to manual configuration"
+msgstr "Перейти к ручной конфигурации"
+
+msgid "Configuration source"
+msgstr "Источник конфигурации"
+
+msgid "Source configuration is active"
+msgstr "Активна конфигурация из источника"
+
+msgid "Manual configuration is active"
+msgstr "Активна ручная конфигурация"
+
+msgid "Send HWID with source requests"
+msgstr "Отправлять HWID при загрузке из источника"
+
+msgid "Save manual changes before switching configuration source."
+msgstr "Сохраните ручные изменения перед переключением источника конфигурации."
+
+msgid "Automatic"
+msgstr "Автоматически"
+
+msgid "Configuration source result is unknown. Reload the page to check."
+msgstr "Результат операции с источником неизвестен. Обновите страницу для проверки."
+
+msgid "Last successful source update: %s"
+msgstr "Последнее успешное обновление из источника: %s"
+
+msgid "Add HWID to HTTP providers without custom headers"
+msgstr "Добавлять HWID в HTTP-провайдеры без собственных заголовков"

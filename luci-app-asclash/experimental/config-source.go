@@ -1,0 +1,451 @@
+//go:build listparser
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+const configSourceDir = "/opt/clash"
+const configSourceLimit = 2 << 20
+
+type configSourceProfile struct {
+	URL          string `json:"url"`
+	Hours        int    `json:"hours"`
+	HWID         string `json:"hwid"`
+	UserAgent    string `json:"userAgent"`
+	DeviceOS     string `json:"deviceOS"`
+	OSVersion    string `json:"osVersion"`
+	Model        string `json:"model"`
+	Core         string `json:"core"`
+	Version      string `json:"version"`
+	SendHWID     bool   `json:"sendHWID"`
+	ProviderHWID bool   `json:"providerHWID"`
+}
+
+type configSourceState struct {
+	Mode    string              `json:"mode"`
+	Profile configSourceProfile `json:"profile"`
+	Updated int64               `json:"updated"`
+}
+
+var sourceHWID = regexp.MustCompile(`^[a-zA-Z0-9=-]{10,64}$`)
+
+func (p configSourceProfile) validate() error {
+	u, err := url.Parse(strings.NewReplacer("{core}", "core", "{version}", "version").Replace(p.URL))
+	if err != nil || !strings.HasPrefix(p.URL, "https://") || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
+		strings.Contains(u.Host, "{") || len(p.URL) > 4096 {
+		return errors.New("invalid HTTPS source")
+	}
+	if p.Hours < 0 || p.Hours > 168 {
+		return errors.New("invalid update interval")
+	}
+	if p.HWID != "" && !sourceHWID.MatchString(p.HWID) {
+		return errors.New("invalid HWID format")
+	}
+	for _, value := range []string{p.UserAgent, p.DeviceOS, p.OSVersion, p.Model, p.Core, p.Version} {
+		if len(value) > 256 || strings.ContainsAny(value, "\r\n\x00") {
+			return errors.New("invalid device profile value")
+		}
+	}
+	return nil
+}
+
+func (p configSourceProfile) withCore(core installedCoreStatus) configSourceProfile {
+	if p.Core == "" {
+		p.Core = core.Kind
+		if p.Core == "prizrak" {
+			p.Core = "prizrak-core"
+		}
+	}
+	if p.Version == "" {
+		p.Version = core.Version
+	}
+	if p.Core == "" {
+		p.Core = "unknown"
+	}
+	if p.Version == "" {
+		p.Version = "unknown"
+	}
+	if p.UserAgent == "" {
+		p.UserAgent = "ASClash/{version} ({core})"
+	}
+	p.UserAgent = strings.NewReplacer("{core}", p.Core, "{version}", p.Version).Replace(p.UserAgent)
+	return p
+}
+
+func fetchSourceYAML(p configSourceProfile, core installedCoreStatus, client *http.Client) ([]byte, error) {
+	if err := p.validate(); err != nil {
+		return nil, err
+	}
+	p = p.withCore(core)
+	address := strings.NewReplacer("{core}", url.QueryEscape(p.Core), "{version}", url.QueryEscape(p.Version)).Replace(p.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, errors.New("invalid source request")
+	}
+	req.Header.Set("User-Agent", p.UserAgent)
+	req.Header.Set("Accept", "application/x-yaml, application/yaml, text/plain")
+	if p.SendHWID {
+		if !sourceHWID.MatchString(p.HWID) {
+			return nil, errors.New("HWID is unavailable or invalid")
+		}
+		for key, value := range map[string]string{"x-hwid": p.HWID, "x-device-os": p.DeviceOS, "x-ver-os": p.OSVersion, "x-device-model": p.Model} {
+			if value != "" {
+				req.Header.Set(key, value)
+			}
+		}
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		return nil, errors.New("source request failed")
+	}
+	defer response.Body.Close()
+	for _, key := range []string{"x-hwid-max-devices-reached", "x-hwid-limit", "x-hwid-not-supported"} {
+		if strings.EqualFold(response.Header.Get(key), "true") {
+			return nil, fmt.Errorf("Remnawave refused the request (%s)", key)
+		}
+	}
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("source HTTP %d", response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, configSourceLimit+1))
+	if err != nil || len(body) == 0 || len(body) > configSourceLimit {
+		return nil, errors.New("invalid source response size")
+	}
+	return body, nil
+}
+
+func sourceYAMLMapping(data []byte) (*yaml.Node, error) {
+	var document yaml.Node
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	if decoder.Decode(&document) != nil || len(document.Content) != 1 ||
+		document.Content[0].Kind != yaml.MappingNode || decoder.Decode(new(yaml.Node)) != io.EOF {
+		return nil, errors.New("source must return one YAML mapping")
+	}
+	return document.Content[0], nil
+}
+
+func sourceYAMLField(node *yaml.Node, key string) *yaml.Node {
+	for i := 0; i < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func sourceReplaceField(node *yaml.Node, key string, value *yaml.Node) {
+	for i := 0; i < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			if value == nil {
+				node.Content = append(node.Content[:i], node.Content[i+2:]...)
+			} else {
+				node.Content[i+1] = value
+			}
+			return
+		}
+	}
+	if value != nil {
+		node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, value)
+	}
+}
+
+func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile) ([]byte, error) {
+	source, err := sourceYAMLMapping(downloaded)
+	if err != nil {
+		return nil, err
+	}
+	active, err := sourceYAMLMapping(current)
+	if err != nil {
+		return nil, errors.New("could not read active proxy settings")
+	}
+	// The active configuration reflects the router's locally selected transport.
+	// Preserve the source's other settings, providers and application-specific fields.
+	for _, key := range []string{"tproxy-port", "tun", "routing-mark"} {
+		sourceReplaceField(source, key, sourceYAMLField(active, key))
+	}
+	var entries []*yaml.Node
+	for _, item := range []struct {
+		node    *yaml.Node
+		managed bool
+	}{{source, false}, {active, true}} {
+		list := sourceYAMLField(item.node, "listeners")
+		if list == nil {
+			continue
+		}
+		if list.Kind != yaml.SequenceNode {
+			return nil, errors.New("listeners must be a YAML sequence for source mode")
+		}
+		for _, entry := range list.Content {
+			if entry.Kind != yaml.MappingNode {
+				return nil, errors.New("listener aliases are unsupported in source mode")
+			}
+			name := sourceYAMLField(entry, "name")
+			managed := name != nil && name.Value == "asclash-redir"
+			if managed == item.managed {
+				entries = append(entries, entry)
+			}
+		}
+	}
+	if len(entries) != 0 {
+		sourceReplaceField(source, "listeners", &yaml.Node{Kind: yaml.SequenceNode, Content: entries})
+	} else {
+		sourceReplaceField(source, "listeners", nil)
+	}
+	if profile.ProviderHWID {
+		if err := addSourceProviderHeaders(source, profile); err != nil {
+			return nil, err
+		}
+	}
+	output, err := yaml.Marshal(source)
+	if err != nil || len(output) > configSourceLimit {
+		return nil, errors.New("could not prepare source YAML")
+	}
+	return output, nil
+}
+
+func addSourceProviderHeaders(source *yaml.Node, profile configSourceProfile) error {
+	if !sourceHWID.MatchString(profile.HWID) {
+		return errors.New("HWID is unavailable or invalid")
+	}
+	providers := sourceYAMLField(source, "proxy-providers")
+	if providers == nil {
+		return nil
+	}
+	if providers.Kind != yaml.MappingNode {
+		return errors.New("cannot add HWID headers to this proxy-provider section")
+	}
+	for i := 1; i < len(providers.Content); i += 2 {
+		provider := providers.Content[i]
+		if provider.Kind != yaml.MappingNode || sourceYAMLField(provider, "header") != nil {
+			continue
+		}
+		if kind := sourceYAMLField(provider, "type"); kind == nil || kind.Value != "http" {
+			continue
+		}
+		if sourceYAMLField(provider, "<<") != nil {
+			continue
+		}
+		headers := &yaml.Node{Kind: yaml.MappingNode}
+		for _, field := range []struct{ key, value string }{
+			{"User-Agent", profile.UserAgent}, {"x-hwid", profile.HWID}, {"x-device-os", profile.DeviceOS},
+			{"x-ver-os", profile.OSVersion}, {"x-device-model", profile.Model},
+		} {
+			if field.value != "" {
+				headers.Content = append(headers.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: field.key},
+					&yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: field.value}}})
+			}
+		}
+		sourceReplaceField(provider, "header", headers)
+	}
+	return nil
+}
+
+func runConfigSource(args []string) error {
+	if len(args) != 1 {
+		return errors.New("invalid configuration source action")
+	}
+	statePath := filepath.Join(configSourceDir, ".config-source.json")
+	state := configSourceState{Mode: "manual"}
+	if raw, err := os.ReadFile(statePath); err == nil {
+		if json.Unmarshal(raw, &state) != nil || (state.Mode != "manual" && state.Mode != "remote") {
+			return errors.New("invalid configuration source state")
+		}
+	} else if !os.IsNotExist(err) {
+		return errors.New("could not read configuration source state")
+	}
+	switch args[0] {
+	case "status":
+		return json.NewEncoder(os.Stdout).Encode(state)
+	case "check", "remote", "manual", "tick":
+	default:
+		return errors.New("invalid configuration source action")
+	}
+	if args[0] == "tick" && (state.Mode != "remote" || state.Profile.Hours == 0 ||
+		time.Now().Unix()-state.Updated < int64(state.Profile.Hours)*3600) {
+		return nil
+	}
+	if args[0] == "manual" && state.Mode == "manual" {
+		return nil
+	}
+
+	var profile configSourceProfile
+	if args[0] == "remote" || args[0] == "check" {
+		input := json.NewDecoder(io.LimitReader(os.Stdin, 8192))
+		if input.Decode(&profile) != nil || input.Decode(new(any)) != io.EOF {
+			return errors.New("invalid configuration source profile")
+		}
+	} else {
+		profile = state.Profile
+	}
+	return applySourceConfig(args[0], statePath, state, profile)
+}
+
+func applySourceConfig(action, statePath string, state configSourceState, profile configSourceProfile) error {
+	worker := filepath.Join(configSourceDir, "bin/asclash-config-save")
+	manualPath := filepath.Join(configSourceDir, ".config-source-manual.yaml")
+	activePath := filepath.Join(configSourceDir, "config.yaml")
+	current, err := os.ReadFile(activePath)
+	if err != nil {
+		return errors.New("could not read active configuration")
+	}
+	rev := fmt.Sprintf("%x", sha256.Sum256(current))
+	var candidate []byte
+	if action == "manual" {
+		candidate, err = os.ReadFile(manualPath)
+		if err != nil {
+			return errors.New("could not read saved manual configuration")
+		}
+		manual := candidate
+		candidate, err = mergeSourceSettings(manual, current, configSourceProfile{})
+		if err == nil {
+			if original, parseErr := sourceYAMLMapping(manual); parseErr == nil {
+				if normalized, marshalErr := yaml.Marshal(original); marshalErr == nil && bytes.Equal(normalized, candidate) {
+					candidate = manual
+				}
+			}
+		}
+	} else {
+		core, coreErr := readInstalledCore(filepath.Join(configSourceDir, "bin/clash"), filepath.Join(configSourceDir, "bin/kernel-origin.json"))
+		if coreErr != nil || !core.Detected {
+			return errors.New("could not determine installed core")
+		}
+		requestProfile := profile
+		if requestProfile.DeviceOS == "" {
+			requestProfile.DeviceOS = "OpenWrt"
+		}
+		if requestProfile.OSVersion == "" {
+			if release, err := os.ReadFile("/etc/openwrt_release"); err == nil {
+				for _, line := range strings.Split(string(release), "\n") {
+					if value, ok := strings.CutPrefix(line, "DISTRIB_RELEASE="); ok {
+						requestProfile.OSVersion = strings.Trim(value, "'\"")
+						break
+					}
+				}
+			}
+		}
+		if requestProfile.Model == "" {
+			if model, err := os.ReadFile("/tmp/sysinfo/model"); err == nil {
+				requestProfile.Model = strings.TrimSpace(string(model))
+			}
+		}
+		if (requestProfile.SendHWID || requestProfile.ProviderHWID) && requestProfile.HWID == "" {
+			mac, err := os.ReadFile("/sys/class/net/eth0/address")
+			if err == nil {
+				requestProfile.HWID = automaticSourceHWID(string(mac))
+			}
+		}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = nil
+		client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		body, fetchErr := fetchSourceYAML(requestProfile, core, client)
+		transport.CloseIdleConnections()
+		if fetchErr != nil {
+			return fetchErr
+		}
+		candidate, err = mergeSourceSettings(body, current, requestProfile.withCore(core))
+	}
+	if err != nil {
+		return err
+	}
+	stage, err := os.CreateTemp(configSourceDir, "config.yaml.tmp-source-")
+	if err != nil {
+		return errors.New("could not stage source configuration")
+	}
+	defer os.Remove(stage.Name())
+	_, writeErr := stage.Write(candidate)
+	if closeErr := stage.Close(); writeErr != nil || closeErr != nil {
+		return errors.New("could not write source configuration")
+	}
+	if runSourceCommand(worker, "validate-config", stage.Name(), "full") != nil {
+		return errors.New("source rejected by core or firewall validation")
+	}
+	if action == "check" {
+		return nil
+	}
+	if state.Mode == "manual" && action != "manual" {
+		if err := writeSourceBytes(manualPath, current); err != nil {
+			return errors.New("could not preserve manual configuration")
+		}
+	}
+	next := state
+	if action == "manual" {
+		next.Mode = "manual"
+	} else {
+		next.Mode, next.Updated = "remote", time.Now().Unix()
+		if action == "remote" {
+			// Keep automatic HWID automatic across refreshes.
+			next.Profile = profile
+		}
+	}
+	if bytes.Equal(current, candidate) {
+		return writeSourceState(statePath, next)
+	}
+	if err := runSourceCommand(worker, "commit-config", stage.Name(), rev); err != nil {
+		return errors.New("configuration changed before applying source")
+	}
+	nextRev := fmt.Sprintf("%x", sha256.Sum256(candidate))
+	running := runSourceCommand("/etc/init.d/clash", "running") == nil
+	if (!running || (runSourceCommand("/etc/init.d/clash", "restart") == nil && runSourceCommand("/etc/init.d/clash", "running") == nil)) &&
+		writeSourceState(statePath, next) == nil {
+		return nil
+	}
+	restore, err := os.CreateTemp(configSourceDir, "config.yaml.tmp-restore-")
+	if err != nil {
+		return errors.New("source apply failed; could not stage rollback")
+	}
+	defer os.Remove(restore.Name())
+	_, writeErr = restore.Write(current)
+	if closeErr := restore.Close(); writeErr != nil || closeErr != nil ||
+		runSourceCommand(worker, "commit-config", restore.Name(), nextRev) != nil {
+		return errors.New("source apply failed; configuration rollback could not be completed")
+	}
+	if running && (runSourceCommand("/etc/init.d/clash", "restart") != nil || runSourceCommand("/etc/init.d/clash", "running") != nil) {
+		return errors.New("previous YAML restored; Clash could not restart")
+	}
+	return errors.New("source apply failed; previous configuration restored")
+}
+
+func runSourceCommand(name string, args ...string) error {
+	return exec.Command(name, args...).Run()
+}
+
+func writeSourceBytes(path string, data []byte) error {
+	return writeListFile(path, func(file *os.File) error {
+		_, err := file.Write(data)
+		return err
+	})
+}
+
+func writeSourceState(path string, state configSourceState) error {
+	return writeListFile(path, func(file *os.File) error { return json.NewEncoder(file).Encode(state) })
+}
+
+func automaticSourceHWID(mac string) string {
+	value := strings.ReplaceAll(strings.TrimSpace(mac), ":", "")
+	if _, err := strconv.ParseUint(value, 16, 64); len(value) != 12 || err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", md5.Sum([]byte(value)))[:14]
+}

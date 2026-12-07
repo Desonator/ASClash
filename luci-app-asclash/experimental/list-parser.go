@@ -34,6 +34,9 @@ func init() {
 }
 
 func runListParser(args []string) error {
+	if len(args) > 0 && args[0] == "config-source" {
+		return runConfigSource(args[1:])
+	}
 	if len(args) == 6 && args[0] == "prepare-direct-cache-hit" {
 		return prepareDirectCacheHit(args[1], args[2], args[3], args[4], args[5], os.Stdin, os.Stdout)
 	}

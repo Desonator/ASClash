@@ -272,13 +272,13 @@ async function saveSettingsPair(content, configPath, revisions) {
     throw new Error(_('The result of saving settings is unknown. Reload the page to check before retrying.'));
 }
 
-async function stageValidatedConfig(content) {
+async function stageValidatedConfig(content, scope = 'core') {
     const tempPath = '/opt/clash/config.yaml.tmp-' + Date.now() + '-' + Math.random().toString(36).slice(2);
     let phase = 'writing temporary config';
     try {
         await writeFile(tempPath, content);
         phase = 'running core config test';
-        const result = await fs.exec('/opt/clash/bin/clash', ['-d', '/opt/clash', '-f', tempPath, '-t']);
+        const result = await fs.exec(CONFIG_SAVE_HELPER, ['validate-config', tempPath, scope]);
         if (result.code !== 0) {
             const detail = formatClashTestError(result.stdout, result.stderr);
             await removeFile(tempPath);
@@ -292,7 +292,7 @@ async function stageValidatedConfig(content) {
 }
 
 async function commitStagedConfig(tempPath, revision) {
-    return commitConfigFile('commit-config', tempPath, revision);
+    return commitConfigFile('commit-manual-config', tempPath, revision);
 }
 
 async function discardStagedConfig(tempPath) {

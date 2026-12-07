@@ -228,11 +228,118 @@ async function initializeAceEditor(content) {
     });
 }
 
+function createConfigSourcePanel(state, validatorInfo, canSwitch) {
+    const profile = state.profile || {};
+    const helper = '/opt/clash/bin/asclash-config-save';
+    const feedback = E('p', { role: 'status' });
+    const fields = {};
+    const rows = [
+        ['url', _('Configuration source URL'), 'password', 'https://…'],
+        ['hours', _('Update interval in hours (0 for manual)'), 'number', '0'],
+        ['core', _('Core override'), 'text', validatorInfo.installedName || _('Unknown')],
+        ['version', _('Core version override'), 'text', validatorInfo.installedVersion || _('Unknown')],
+        ['hwid', _('Custom HWID'), 'password', _('Automatic')],
+        ['userAgent', _('User-Agent'), 'text', 'ASClash/{version} ({core})'],
+        ['deviceOS', _('Device OS'), 'text', 'OpenWrt'],
+        ['osVersion', _('OS version'), 'text', _('Automatic')],
+        ['model', _('Device model'), 'text', _('Automatic')]
+    ].map(([key, title, type, placeholder]) => {
+        const field = fields[key] = E('input', {
+            type, id: 'asclash-source-' + key, value: profile[key] ?? '',
+            placeholder, autocomplete: 'off', class: 'cbi-input-text',
+            ...(key === 'hours' ? { min: 0, max: 168, step: 1 } : {})
+        });
+        return E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center;' }, [
+            E('label', { for: field.id, style: 'min-width:225px;' }, title), field
+        ]);
+    });
+    const hwid = E('input', { type: 'checkbox' });
+    hwid.checked = !!profile.sendHWID;
+    const providerHwid = E('input', { type: 'checkbox' });
+    providerHwid.checked = !!profile.providerHWID;
+    let busy = false;
+    const buttons = [];
+    const run = action => async () => {
+        if (busy || (action !== 'check' && !canSwitch())) return;
+        busy = true;
+        buttons.forEach(button => { button.disabled = true; });
+        feedback.textContent = _('Checking...');
+        let stage;
+        try {
+            const token = Date.now() + '-' + Math.random().toString(36).slice(2);
+            const args = ['source', 'start', token, action];
+            if (action !== 'manual') {
+                const values = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value.trim()]));
+                values.hours = Number(values.hours || 0);
+                if (!Number.isInteger(values.hours)) throw new Error(_('Invalid update interval'));
+                values.sendHWID = hwid.checked;
+                values.providerHWID = providerHwid.checked;
+                stage = '/opt/clash/settings.tmp-source-' + token;
+                await view_asclash_utils.writeFile(stage, JSON.stringify(values));
+                args.push(stage);
+            }
+            let result;
+            try {
+                result = await fs.exec(helper, args);
+            } catch (_error) {
+                // A dropped LuCI connection does not tell us whether the worker started.
+            }
+            if (result && result.code !== 0)
+                throw new Error(String(result.stderr || '').trim() || _('Configuration source operation failed'));
+            stage = null;
+            let done = false;
+            for (let attempt = 0; attempt < 90; attempt++) {
+                const status = await L.resolveDefault(fs.read('/tmp/asclash-config-source.status'), '');
+                const [job, outcome] = status.trim().split('|');
+                if (job === token && outcome !== 'queued') {
+                    if (outcome !== 'done') throw new Error(outcome || _('Configuration source operation failed'));
+                    done = true;
+                    break;
+                }
+                await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+            if (!done) throw new Error(_('Configuration source result is unknown. Reload the page to check.'));
+            if (action !== 'check') {
+                window.location.reload();
+                return;
+            }
+            feedback.textContent = _('Source configuration passed validation.');
+        } catch (e) {
+            feedback.textContent = e.message || String(e);
+        } finally {
+            if (stage) await view_asclash_utils.discardStagedConfig(stage);
+            busy = false;
+            buttons.forEach(button => { button.disabled = false; });
+        }
+    };
+    buttons.push(E('button', { type: 'button', class: 'btn', click: run('check') }, _('Check source')));
+    buttons.push(E('button', { type: 'button', class: 'btn', click: run('remote') }, _('Apply source configuration')));
+    if (state.mode === 'remote')
+        buttons.push(E('button', { type: 'button', class: 'btn', click: run('manual') }, _('Switch to manual configuration')));
+    return E('details', { class: 'cbi-section', open: state.mode === 'remote' ? '' : null }, [
+        E('summary', {}, _('Configuration source')),
+        E('p', {}, state.mode === 'remote' ? _('Source configuration is active') : _('Manual configuration is active')),
+        ...(state.updated ? [E('p', {}, _('Last successful source update: %s').format(new Date(state.updated * 1000).toLocaleString()))] : []),
+        ...rows,
+        E('label', {}, [hwid, ' ', _('Send HWID with source requests')]),
+        E('div', {}, [E('label', {}, [providerHwid, ' ', _('Add HWID to HTTP providers without custom headers')])]),
+        E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;' }, buttons),
+        feedback
+    ]);
+}
+
 return view.extend({
     load: function() {
-        return L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
+        return Promise.all([
+            L.resolveDefault(fs.read('/opt/clash/config.yaml'), ''),
+            fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(result => {
+                if (result.code !== 0) throw new Error('Could not load configuration source state');
+                return JSON.parse(result.stdout);
+            })
+        ]);
     },
-    render: async function(config) {
+    render: async function([config, sourceState]) {
+        const remoteActive = sourceState.mode === 'remote';
         let editorBaseConfig = config;
         const editStatus = E('span', { role: 'status', class: 'cbi-section-descr' });
         const updateEditStatus = () => {
@@ -262,7 +369,8 @@ return view.extend({
             'style': 'margin: 8px 0 14px; padding: 9px 12px; border-left: 3px solid ' + (validatorInfo.sourceMismatch ? '#e0a800' : '#1684d6') + '; background: rgba(127,127,127,0.08);'
         }, validatorNoticeContent);
 
-        const validateAndStageConfig = async function() {
+        const validateAndStageConfig = async function(scope) {
+            if (remoteActive) return null;
             const value = editor.getValue().trim() + '\n';
             let previousConfig, previousRevision;
             try {
@@ -274,7 +382,7 @@ return view.extend({
                 throw new Error(_('Unable to save contents: %s').format('reading current config: ' + (e.message || String(e))));
             }
 
-            const staged = await view_asclash_utils.stageValidatedConfig(value);
+            const staged = await view_asclash_utils.stageValidatedConfig(value, scope);
             if (!staged.ok) {
                 ui.addNotification(null, E('div', {}, [
                     E('p', _('Configuration test failed — service not reloaded. Please fix the errors below:')),
@@ -295,7 +403,7 @@ return view.extend({
             let phase = 'staging and validating configuration';
             let stagedConfig = null;
             try {
-                stagedConfig = await validateAndStageConfig();
+                stagedConfig = await validateAndStageConfig('full');
                 if (stagedConfig === null) return;
 
                 phase = 'reading firewall-list progress';
@@ -480,7 +588,13 @@ return view.extend({
                 ])
             ]),
             faq.panel,
-            E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
+            createConfigSourcePanel(sourceState, validatorInfo, () => {
+                if (configApplyInProgress) return false;
+                if (remoteActive || editor.getValue().trim() === editorBaseConfig.trim()) return true;
+                ui.addNotification(null, E('p', _('Save manual changes before switching configuration source.')), 'warning');
+                return false;
+            }),
+            E('section', { class: 'cbi-section', hidden: remoteActive ? '' : null, style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
                 validatorNotice,
                 E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
                 E('div', { style: 'display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:10px;' }, [
@@ -491,7 +605,8 @@ return view.extend({
             view_asclash_utils.createVersionFooter()
         ]);
 
-        initializeAceEditor(config).then(() => editor.session.on('change', updateEditStatus));
+        if (!remoteActive)
+            initializeAceEditor(config).then(() => editor.session.on('change', updateEditStatus));
 
         return view;
     },

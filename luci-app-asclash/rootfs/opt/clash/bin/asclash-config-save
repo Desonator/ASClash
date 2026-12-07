@@ -26,6 +26,24 @@ valid_stage() {
     [ -f "$1" ] && [ ! -L "$1" ]
 }
 
+validate_config() (
+    local candidate="$1" scope="$2" snapshot
+    valid_stage "$candidate" "$CONFIG_FILE" || exit 2
+    case "$scope" in core|full) ;; *) exit 2 ;; esac
+
+    "$CLASH_DIR/bin/clash" -d "$CLASH_DIR" -f "$candidate" -t || exit $?
+    [ "$scope" = full ] || exit 0
+
+    snapshot=$(mktemp -d /tmp/asclash-config-check.XXXXXX) || exit 1
+    trap 'rm -rf "$snapshot"' EXIT
+    trap 'exit 1' HUP INT TERM
+    if ! GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" read-firewall-config \
+        "$snapshot" "$SETTINGS_FILE" "" /tmp/clash/direct-subnets.prepared < "$candidate"; then
+        printf '%s\n' 'ASClash firewall could not prepare this configuration.' >&2
+        exit 1
+    fi
+)
+
 write_status() {
     local tmp
     tmp=$(mktemp "$STATUS_FILE.XXXXXX") || return 1
@@ -68,6 +86,67 @@ save_pair() (
     result=done
 )
 
+# Validation writes only to the private snapshot and may take long enough to
+# overlap with a list update. The commit still checks the expected revision.
+if [ "${1:-}" = validate-config ]; then
+    [ "$#" -eq 3 ] || exit 2
+    validate_config "$2" "$3"
+    exit $?
+fi
+
+if [ "${1:-}" = source ]; then
+    helper="$CLASH_DIR/lib/grouped-go/cidr-intersect"
+    case "${2:-}" in
+        start)
+            token="${3:-}" action="${4:-}"
+            case "$token" in ''|*[!0-9a-zA-Z-]*) exit 2 ;; esac
+            [ "${#token}" -le 64 ] || exit 2
+            case "$action" in
+                check|remote) [ "$#" -eq 5 ] && valid_stage "$5" "$SETTINGS_FILE" || exit 2 ;;
+                manual) [ "$#" -eq 4 ] || exit 2 ;;
+                *) exit 2 ;;
+            esac
+            exec 8>>/var/run/asclash-config-source.flock || exit 1
+            flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 1; }
+            STATUS_FILE=/tmp/asclash-config-source.status
+            write_status queued || exit 1
+            (
+                trap '' HUP
+                if [ "$action" = manual ]; then
+                    result=$("$helper" config-source "$action" 2>&1) && result=done
+                else
+                    result=$("$helper" config-source "$action" < "$5" 2>&1) && result=done
+                    rm -f "$5"
+                fi
+                result=$(printf '%s' "$result" | tr '\r\n|' '   ' | cut -c1-240)
+                write_status "${result:-failed}"
+            ) </dev/null >/dev/null 2>&1 &
+            printf '%s\n' started
+            ;;
+        status)
+            [ "$#" -eq 2 ] || exit 2
+            exec "$helper" config-source status
+            ;;
+        check|remote|manual|tick)
+            exec 8>>/var/run/asclash-config-source.flock || exit 1
+            flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 1; }
+            case "$2" in
+                check|remote)
+                    [ "$#" -eq 3 ] && valid_stage "$3" "$SETTINGS_FILE" || exit 2
+                    trap 'rm -f "$3"' EXIT
+                    "$helper" config-source "$2" < "$3"
+                    exit $?
+                    ;;
+                manual|tick)
+                    [ "$#" -eq 2 ] || exit 2
+                    exec "$helper" config-source "$2"
+                    ;;
+            esac
+            ;;
+        *) exit 2 ;;
+    esac
+fi
+
 exec 7>>"$LOCK_FILE" || exit 1
 flock -n 7 || { printf '%s\n' 'Another ASClash operation is running' >&2; exit 1; }
 
@@ -77,9 +156,16 @@ case "${1:-}" in
         current_settings=$(revision "$SETTINGS_FILE") && current_config=$(revision "$CONFIG_FILE") || exit 1
         printf '%s|%s\n' "$current_settings" "$current_config"
         ;;
-    commit-config|commit-settings)
+    commit-config|commit-manual-config|commit-settings)
         [ "$#" -eq 3 ] || exit 2
-        if [ "$1" = commit-config ]; then target=$CONFIG_FILE; else target=$SETTINGS_FILE; fi
+        if [ "$1" = commit-settings ]; then target=$SETTINGS_FILE; else target=$CONFIG_FILE; fi
+        if [ "$1" = commit-manual-config ] && [ -e "$CLASH_DIR/.config-source.json" ]; then
+            mode=$(jsonfilter -i "$CLASH_DIR/.config-source.json" -e '@.mode') || exit 1
+            if [ "$mode" != manual ]; then
+                printf '%s\n' 'Remote configuration is active' >&2
+                exit 3
+            fi
+        fi
         valid_stage "$2" "$target" || exit 2
         current=$(revision "$target") || exit 1
         if [ "$current" != "$3" ]; then
