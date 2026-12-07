@@ -317,6 +317,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const profile = state.draft || state.profile || {};
     const helper = '/opt/clash/bin/asclash-config-save';
     const downloadStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
+    const activationStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
     const editorStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
     const downloadedAt = E('span', { class: 'cbi-section-descr' });
     function updateDownloadedAt() {
@@ -351,7 +352,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     let busy = false;
     const run = action => async () => {
         if (busy || !canApply(action)) return;
-        const feedback = action === 'remote-download' ? downloadStatus : editorStatus;
+        const feedback = action === 'remote-download' ? downloadStatus
+            : (action === 'remote' ? activationStatus : editorStatus);
         busy = true;
         updateControls();
         feedback.textContent = action === 'remote-download' ? _('Downloading and checking the URL configuration…')
@@ -433,7 +435,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     };
     const download = E('button', { type: 'button', class: 'btn', click: run('remote-download') }, _('Download from URL'));
     const save = E('button', { type: 'button', class: 'btn', click: run('manual-save') }, _('Save local draft'));
-    const activate = E('button', { type: 'button', class: 'btn', click: () => run(mode === 'manual' ? 'manual' : 'remote')() }, _('Make configuration active'));
+    const activateLocal = E('button', { type: 'button', class: 'btn', click: run('manual') }, _('Make configuration active'));
+    const activateRemote = E('button', { type: 'button', class: 'btn', click: run('remote') }, _('Make configuration active'));
     const copy = E('button', { type: 'button', class: 'btn', click: () => {
         if (busy || !copyRemote(fields.url.value.trim())) return;
         mode = 'manual';
@@ -449,7 +452,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         Object.values(fields).forEach(field => { field.disabled = busy; });
         download.disabled = busy || !url;
         save.disabled = busy || !ready;
-        activate.disabled = busy || !ready;
+        activateLocal.disabled = busy;
+        activateRemote.disabled = busy || !ready;
         copy.disabled = busy || (!ready && !(state.mode === 'remote' && state.profile?.url === url));
     }
     function updateVisibility() {
@@ -461,8 +465,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             button.style.fontWeight = selected ? '700' : '';
             button.style.borderBottom = selected ? '2px solid currentColor' : '';
         });
-        copy.style.display = remote ? '' : 'none';
-        save.style.display = remote ? 'none' : '';
+        remoteActions.style.display = remote ? '' : 'none';
+        actions.style.display = remote ? 'none' : '';
     }
     function showMode() {
         updateVisibility();
@@ -473,6 +477,14 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         ...rows,
         E('div', {}, [download]),
         E('div', { style: 'grid-column:1/-1;' }, [downloadStatus, downloadedAt])
+    ]);
+    const remoteActions = E('div', { style: 'margin-top:10px;' }, [
+        E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, [copy, activateRemote]),
+        activationStatus
+    ]);
+    const actions = E('div', { style: 'margin-top:10px;' }, [
+        E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, [save, activateLocal]),
+        editorStatus
     ]);
     fields.url.addEventListener('input', updateControls);
     updateVisibility();
@@ -497,11 +509,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         ]),
         E('div', { role: 'group', 'aria-label': _('Configuration to edit'), style: 'display:flex;flex-wrap:wrap;gap:8px;' }, modeButtons),
         remoteFields,
-        createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;')
-    ]);
-    const actions = E('div', { style: 'margin-top:10px;' }, [
-        E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, [save, copy, activate]),
-        editorStatus
+        createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;'),
+        remoteActions
     ]);
     return { element, actions };
 }
