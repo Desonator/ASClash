@@ -2471,9 +2471,6 @@ msgstr "HWID для URL включён"
 msgid "Source HWID off"
 msgstr "HWID для URL выключен"
 
-msgid "Preview downloaded: %s"
-msgstr "Предпросмотр скачан %s"
-
 msgid "URL configuration applied: %s"
 msgstr "Конфигурация из URL применена %s"
 

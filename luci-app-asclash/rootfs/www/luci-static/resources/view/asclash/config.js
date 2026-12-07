@@ -335,19 +335,24 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const profile = state.draft || state.profile || {};
     const light = view_asclash_utils.isLightTheme();
     const helper = '/opt/clash/bin/asclash-config-save';
-    const downloadStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;font-weight:600;' });
+    const downloadStatus = E('div', {
+        role: 'status', hidden: '',
+        style: 'grid-column:1/-1;padding:8px 10px;border-inline-start:4px solid;border-radius:4px;line-height:1.45;overflow-wrap:anywhere;'
+    });
+    const downloadStyles = {
+        pending: ['rgba(127,127,127,.13)', 'inherit', '#888'],
+        success: ['rgba(25,135,84,.16)', light ? '#145232' : '#9ee5bb', '#198754'],
+        error: ['rgba(255,193,7,.13)', light ? '#856404' : '#fcd34d', '#ffc107']
+    };
+    function showDownloadStatus(tone) {
+        const [background, color, accent] = downloadStyles[tone];
+        downloadStatus.style.background = background;
+        downloadStatus.style.color = color;
+        downloadStatus.style.borderInlineStartColor = accent;
+        downloadStatus.hidden = false;
+    }
     const activationStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
     const editorStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
-    const downloadedAt = E('div', { style: 'font-size:.9em;' });
-    function updateDownloadNotice() {
-        downloadNotice.hidden = !downloadStatus.textContent && !downloadedAt.textContent;
-    }
-    function updateDownloadedAt() {
-        const timestamp = state.draft?.downloaded;
-        downloadedAt.textContent = timestamp
-            ? _('Preview downloaded: %s').format(new Date(timestamp * 1000).toLocaleString()) : '';
-        updateDownloadNotice();
-    }
     const fields = {};
     const rows = [
         ['url', _('Configuration source URL'), 'password', 'https://…'],
@@ -383,7 +388,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         feedback.textContent = action === 'remote-download' ? _('Downloading and checking the URL configuration…')
             : (action === 'manual-save' ? _('Checking and saving the local draft…')
                 : _('Checking and applying the selected configuration…'));
-        if (action === 'remote-download') updateDownloadNotice();
+        if (action === 'remote-download') showDownloadStatus('pending');
         let stage, manualContent;
         try {
             const token = Date.now() + '-' + Math.random().toString(36).slice(2);
@@ -437,12 +442,10 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                 return;
             }
             if (action === 'manual-save') manualSaved(manualContent);
-            if (action === 'remote-download') {
-                await remoteSaved();
-                updateDownloadedAt();
-            }
+            if (action === 'remote-download') await remoteSaved();
             feedback.textContent = action === 'remote-download' ? _('Configuration downloaded and validated. The preview is ready to review.')
                 : _('Configuration saved. The running service has not changed.');
+            if (action === 'remote-download') showDownloadStatus('success');
         } catch (e) {
             const detail = e.message || String(e);
             const http = /^source HTTP (\d+)$/.exec(detail);
@@ -456,6 +459,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                     'configuration URL downloads are disabled': _('URL configuration downloads are disabled.'),
                     'download the URL configuration before activating it': _('Download the configuration from this URL before activating it.')
                 }[detail] || detail;
+            if (action === 'remote-download') showDownloadStatus('error');
         } finally {
             if (stage) await view_asclash_utils.discardStagedConfig(stage);
             busy = false;
@@ -507,15 +511,10 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         pickMode(mode);
         updateControls();
     }
-    const downloadNotice = E('div', {
-        style: 'grid-column:1/-1;padding:8px 10px;border-radius:4px;line-height:1.45;' +
-            (light ? 'background:#f8e9e9;color:#663c43;border:1px solid #dcb4b8;border-inline-start:3px solid #a96872;'
-                : 'background:#3a292c;color:#f6dce0;border:1px solid #725057;border-inline-start:3px solid #c4838e;')
-    }, [downloadStatus, downloadedAt]);
     const remoteFields = E('div', { style: 'grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:8px 12px;align-items:end;margin-top:8px;' }, [
         ...rows,
         E('div', {}, [download]),
-        downloadNotice
+        downloadStatus
     ]);
     const remoteActions = E('div', { style: 'text-align:center;' }, [
         E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [copy, activateRemote]),
@@ -528,7 +527,6 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     fields.url.addEventListener('input', updateControls);
     updateVisibility();
     updateControls();
-    updateDownloadedAt();
     const faq = view_asclash_utils.createFaq('asclash-source-faq', E('div', {}, urlEnabled ? [
         E('p', { style: 'margin:0 0 7px;' }, _("The active source is shown in the header. Selecting Local or From URL changes the editor view. Only Make active switches the running configuration.")),
         E('p', { style: 'margin:0 0 7px;' }, _("Download from URL fetches and validates a fresh YAML without applying it. The preview is read-only. Copy it to the local editor if you want to make changes.")),
@@ -832,7 +830,7 @@ return view.extend({
         ] : _('Save a draft to keep your changes for later, or make the local configuration active to apply it.'));
         remoteNotice.hidden = !remoteActive;
         localNotice.hidden = remoteActive;
-        const editorTitle = E('h3', { style: 'margin:0 0 8px;font-size:1.05em;' });
+        const editorTitle = E('h3', { style: 'margin:0 0 8px;font-size:1.05em;text-align:center;' });
         function updateEditorTitle() {
             if (editorMode === 'remote') {
                 editorTitle.textContent = _('URL configuration preview');
