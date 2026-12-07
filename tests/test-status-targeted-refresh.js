@@ -12,6 +12,8 @@ const compareVersions = vm.runInNewContext(
     '\ncompareASClashVersions'
 );
 assert.equal(compareVersions('4.8.6.4', '4.8.6.4~rc1'), 1);
+assert.equal(compareVersions('4.8.6.4', '4.8.6.4_rc1'), 1);
+assert.equal(compareVersions('4.8.6.4_rc1', '4.8.6.4~rc1'), 0);
 assert.equal(compareVersions('4.8.6.3', '4.8.6.4~rc1'), -1);
 assert.equal(compareVersions('4.8.6.4-rc-2', '4.8.6.4~rc1'), 1);
 assert.equal(compareVersions('4.8.6.4', 'v4.8.6.4'), 0);

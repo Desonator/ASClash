@@ -228,7 +228,7 @@ function getWhitelistSummaryData(summary, whitelistFile) {
 
 function compareASClashVersions(left, right) {
     const parse = value => {
-        const match = String(value || '').match(/^v?(\d+(?:\.\d+){1,3})(?:[~-]rc-?(\d+))?$/i);
+        const match = String(value || '').match(/^v?(\d+(?:\.\d+){1,3})(?:[~_-]rc-?(\d+))?$/i);
         return match ? { parts: match[1].split('.').map(Number), rc: match[2] === undefined ? Infinity : Number(match[2]) } : null;
     };
     const a = parse(left);
