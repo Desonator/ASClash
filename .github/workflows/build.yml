@@ -201,6 +201,15 @@ jobs:
           package="${built_packages[0]}"
           filename="${package##*/}"
           if [[ ${{ matrix.pkg_format }} == apk ]]; then
+            metadata=$(mktemp)
+            "$SDK_HOME/staging_dir/host/bin/apk" adbdump "$package" > "$metadata"
+            grep -Fxq '  arch: ${{ matrix.package_arch }}' "$metadata"
+            grep -Fxq "    - '!luci-app-ssclash'" "$metadata"
+            apk_version=$(sed -n 's/^  version: //p' "$metadata")
+            if [[ -z "$apk_version" || "$filename" != "$PACKAGE_NAME-$apk_version.apk" ]]; then
+              echo "APK filename does not match the package metadata: $filename" >&2
+              exit 1
+            fi
             filename="${filename%.apk}_${{ matrix.package_arch }}.apk"
           elif [[ "$filename" != *_${{ matrix.package_arch }}.ipk ]]; then
             echo "Unexpected IPK architecture: $filename" >&2
