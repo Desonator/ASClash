@@ -7,6 +7,7 @@ export work
 mkdir -p "$work/bin"
 mkdir -p "$work/lib/grouped-go"
 sed -e "s@/opt/clash@$work@g" \
+    -e "s@/tmp/luci-indexcache@$work/luci-indexcache@g" \
     -e "s@/tmp/asclash-config-save.status@$work/status@g" \
     -e "s@/var/run/asclash-config-source.flock@$work/source.flock@g" \
     -e "s@/var/run/asclash-rules.flock@$work/operation.flock@g" \
@@ -135,5 +136,16 @@ grep -Fxq 'another config' "$work/config.yaml"
 printf '{"mode":"manual"}\n' > "$work/.config-source.json"
 run_job disable-source done 'CONFIG_SOURCE_URL_ENABLED=false'
 grep -Fxq 'CONFIG_SOURCE_URL_ENABLED=false' "$work/settings"
+
+[ "$(sh "$work/worker" diagnostics-tab)" = true ]
+touch "$work/luci-indexcache.12345678.json"
+[ "$(sh "$work/worker" diagnostics-tab false)" = false ]
+[ -f "$work/.luci-diagnostics-disabled" ]
+[ ! -e "$work/luci-indexcache.12345678.json" ]
+[ "$(sh "$work/worker" diagnostics-tab)" = false ]
+if sh "$work/worker" diagnostics-tab invalid; then exit 1; fi
+[ "$(sh "$work/worker" diagnostics-tab true)" = true ]
+[ ! -e "$work/.luci-diagnostics-disabled" ]
+[ "$(sh "$work/worker" diagnostics-tab)" = true ]
 
 printf '%s\n' 'Settings pair rollback, first save and stale revision guards passed.'

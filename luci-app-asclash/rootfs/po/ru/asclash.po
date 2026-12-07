@@ -2527,3 +2527,12 @@ msgstr "Дополнительные параметры"
 
 msgid "Overrides the values of {core} and {version} in the User-Agent or subscription URL. Blank fields use the installed core."
 msgstr "Подменяет значения {core} и {version} в User-Agent или URL подписки. Пустые поля берут данные установленного ядра."
+
+msgid "Show the Diagnostics tab"
+msgstr "Показывать вкладку «Диагностика»"
+
+msgid "Controls the Diagnostics tab in LuCI. You can show it again here without restarting Clash."
+msgstr "Управляет видимостью вкладки «Диагностика» в LuCI. Её можно снова включить здесь без перезапуска Clash."
+
+msgid "Could not change the Diagnostics tab visibility."
+msgstr "Не удалось изменить видимость вкладки «Диагностика»."

@@ -285,7 +285,7 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
             E('label', {}, [providers, ' ', _('Add HWID to HTTP providers without custom headers')])
         ]),
         advanced,
-        E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 8px;' }, buttons),
+        E('div', { style: 'display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin:10px 0 8px;' }, buttons),
         feedback
     ]);
     body.hidden = true;

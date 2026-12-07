@@ -500,9 +500,12 @@ function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
         'class': 'cbi-section',
         'style': 'margin:12px 0;padding:12px;border:1px solid ' + PANEL_BORDER + ';border-radius:5px;background:' + PANEL_CARD_BG + ';color:' + PANEL_TEXT + ';'
     });
-    container.appendChild(settingsFaq('direct-devices-faq',
-        E('div', { style: SETTINGS_LABEL_STYLE }, '📱 ' + _('Direct routing for reserved DHCP devices')),
-        _('Selected devices on the detected LAN bypass Mihomo and use a separate DNS listener. If the listener is unavailable, the regular network policy applies.')));
+    const light = view_asclash_utils.isLightTheme();
+    container.appendChild(E('div', { style: SETTINGS_LABEL_STYLE }, '📱 ' + _('Direct routing for reserved DHCP devices')));
+    container.appendChild(E('div', {
+        style: 'margin:8px 0;padding:8px 10px;border:1px solid rgba(22,132,214,.34);border-inline-start:3px solid #1684d6;border-radius:4px;' +
+            (light ? 'background:rgba(22,132,214,.07);' : 'background:rgba(22,132,214,.12);') + SETTINGS_DESCRIPTION_STYLE
+    }, _('Selected devices on the detected LAN bypass Mihomo and use a separate DNS listener. If the listener is unavailable, the regular network policy applies.')));
 
     if (!dhcpAvailable) {
         container.appendChild(E('p', { 'style': 'color:#b42336;margin:0;' },
@@ -1689,7 +1692,7 @@ function createDirectSubnetsSection(value, savedUrl) {
     };
 }
 
-function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState) {
+function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState, diagnosticsVisible) {
     const dns = E('div', { style: 'display:grid;gap:8px;margin:10px 0;min-width:0;' });
     const settingsContainer = E('div', { style: 'display:grid;gap:8px;margin:10px 0;' });
 
@@ -1824,6 +1827,16 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         ...(sourceState?.mode === 'remote' ? [E('div', { style: cardDescStyle },
             _('Activate the local configuration before disabling URL downloads.'))] : [])
     ]));
+    const diagnosticsToggle = E('input', { type: 'checkbox', id: 'show_diagnostics_tab' });
+    diagnosticsToggle.checked = diagnosticsVisible !== false;
+    diagnosticsToggle.disabled = diagnosticsVisible === null;
+    settingsContainer.appendChild(E('div', { style: cardStyle }, [
+        E('label', { for: diagnosticsToggle.id, style: cardHeaderStyle }, [
+            diagnosticsToggle, E('span', {}, '🩺 ' + _('Show the Diagnostics tab'))
+        ]),
+        E('div', { style: cardDescStyle },
+            _('Controls the Diagnostics tab in LuCI. You can show it again here without restarting Clash.'))
+    ]));
     const advanced = settingsDisclosure(_('Additional Settings'), [settingsContainer]);
     return { dns, advanced };
 }
@@ -1906,12 +1919,16 @@ return view.extend({
             getNetworkInterfaces(),
             loadSettings(),
             L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(reply =>
-                reply.stdout ? JSON.parse(reply.stdout) : null), null)
+                reply.stdout ? JSON.parse(reply.stdout) : null), null),
+            L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['diagnostics-tab']).then(reply => {
+                const state = String(reply.stdout || '').trim();
+                return state === 'true' ? true : state === 'false' ? false : null;
+            }), null)
         ]);
     },
 
     render: async function(data) {
-        const [interfaces, settings, sourceState] = data;
+        const [interfaces, settings, sourceState, diagnosticsVisible] = data;
 
         const light = view_asclash_utils.isLightTheme();
         if (!light) {
@@ -1970,7 +1987,8 @@ return view.extend({
             settings.wanDnsEnabled,
             settings.wanDnsPort,
             settings.blockEncryptedDns,
-            sourceState
+            sourceState,
+            diagnosticsVisible
         );
         const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets, settings.directSubnetsUrl);
         let dhcpDevices = [];
@@ -2109,6 +2127,19 @@ return view.extend({
                     );
 
                     if (success) {
+                        const showDiagnostics = additionalSettings.advanced.querySelector('#show_diagnostics_tab').checked;
+                        if (diagnosticsVisible !== null && showDiagnostics !== diagnosticsVisible) {
+                            try {
+                                const reply = await fs.exec('/opt/clash/bin/asclash-config-save', ['diagnostics-tab', String(showDiagnostics)]);
+                                if (String(reply.stdout || '').trim() !== String(showDiagnostics))
+                                    throw new Error();
+                            } catch (_error) {
+                                ui.addNotification(null, E('p', _('Could not change the Diagnostics tab visibility.')), 'error');
+                                return;
+                            }
+                            window.location.reload();
+                            return;
+                        }
                         directSubnetsSection.saved(directSubnetsUrl);
                         updateCurrentStatus(mode, autoDetectLan, autoDetectWan, selected, detectedLanBridge, detectedWanInterface);
                     }

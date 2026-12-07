@@ -29,6 +29,9 @@
 	"admin/services/asclash/diagnostics": {
 		"title": "Diagnostics",
 		"order": 30,
+		"depends": {
+			"fs": { "/opt/clash/.luci-diagnostics-disabled": "absent" }
+		},
 		"action": {
 			"type": "view",
 			"path": "asclash/diagnostics"
