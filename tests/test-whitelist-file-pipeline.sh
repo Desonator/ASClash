@@ -83,11 +83,20 @@ stage_fakeip_whitelist_entries
 [ ! -s "$FAKEIP_WHITELIST_IPS_FILE" ]
 printf '%s\n' '198.51.100.0/24' '192.0.2.0/24' '198.51.100.0/24' > "$FAKEIP_WHITELIST_FILE"
 digest=$(LC_ALL=C sort -u "$FAKEIP_WHITELIST_FILE" | sha256sum)
-stage_fakeip_whitelist_entries
+sort() {
+    if [ "$1" = -u ] && [ "${2:-}" = -o ]; then
+        command sort -u "$4"
+    else
+        command sort "$@"
+    fi
+}
+stage_fakeip_whitelist_entries > "$TEST_DIR/stdout"
+[ ! -s "$TEST_DIR/stdout" ]
 printf '%s\n' '192.0.2.0/24' '198.51.100.0/24' | cmp - "$FAKEIP_WHITELIST_IPS_FILE"
 [ "$(fakeip_whitelist_digest)" = "${digest%% *}" ]
 printf '%s\n' '203.0.113.0/24' > "$FAKEIP_WHITELIST_FILE"
 sort() { return 1; }
 if stage_fakeip_whitelist_entries; then exit 1; fi
+[ ! -e "${FAKEIP_WHITELIST_IPS_FILE}.tmp.$$.raw" ]
 [ "$(fakeip_whitelist_digest)" = "${digest%% *}" ]
 printf '%s\n' 'Whitelist file pipeline tests passed.'

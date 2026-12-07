@@ -187,7 +187,8 @@ if FAIL_LISTENERS=true service_started; then exit 1; fi
 grep -Fxq cleanup "$work/calls"
 if grep -Fxq dns "$work/calls"; then exit 1; fi
 
-printf '%s\n' 'PROXY_MODE=mixed' > "$SETTINGS_FILE"
+tr() { command tr -d e; }
+printf 'PROXY_MODE= mixed\t\r\n' > "$SETTINGS_FILE"
 : > "$work/calls"
 if FAIL_FORWARD=true service_started; then exit 1; fi
 printf '%s\n' core-listeners-ready tun_route_setup repair_forward_rules cleanup > "$work/expected"

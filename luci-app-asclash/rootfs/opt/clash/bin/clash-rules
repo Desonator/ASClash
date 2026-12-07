@@ -3889,12 +3889,12 @@ EOF
 fakeip_whitelist_source_key() {
     local hash=sha256sum digest
     if [ ! -f "$FAKEIP_WHITELIST_FILE" ]; then
-        printf '%s\n' 'v2:missing'
+        printf '%s\n' 'v3:missing'
         return 0
     fi
     command -v "$hash" >/dev/null 2>&1 || hash=md5sum
     digest=$("$hash" < "$FAKEIP_WHITELIST_FILE") || return 1
-    printf 'v2:%s:%s\n' "$hash" "${digest%% *}"
+    printf 'v3:%s:%s\n' "$hash" "${digest%% *}"
 }
 
 stage_fakeip_whitelist_entries() {
@@ -3907,13 +3907,14 @@ stage_fakeip_whitelist_entries() {
         return 0
     fi
     [ -z "${ASCLASH_PROFILE_FILE:-}" ] || printf 'cache|firewall_whitelist_stage|miss\n' >> "$ASCLASH_PROFILE_FILE"
-    if ! read_fakeip_whitelist_entries > "$whitelist_tmp" ||
-       ! LC_ALL=C sort -u -o "$whitelist_tmp" "$whitelist_tmp" ||
+    if ! read_fakeip_whitelist_entries > "${whitelist_tmp}.raw" ||
+       ! LC_ALL=C sort -u "${whitelist_tmp}.raw" > "$whitelist_tmp" ||
        ! after=$(fakeip_whitelist_source_key) || [ "$after" != "$key" ] ||
        ! rm -f "$key_file" || ! mv -f "$whitelist_tmp" "$FAKEIP_WHITELIST_IPS_FILE"; then
-        rm -f "$whitelist_tmp"
+        rm -f "$whitelist_tmp" "${whitelist_tmp}.raw"
         return 1
     fi
+    rm -f "${whitelist_tmp}.raw"
     # Publish the key only after the snapshot. A failed key write forces revalidation.
     if ! printf '%s\n' "$key" > "${whitelist_tmp}.key" ||
        ! mv -f "${whitelist_tmp}.key" "$key_file"; then

@@ -719,7 +719,7 @@ wait_for_clash_runtime() {
 		msg "ERROR: Clash data listeners did not become ready"
 		return 1
 	fi
-	[ -f "$SETTINGS_FILE" ] && proxy_mode=$(grep '^PROXY_MODE=' "$SETTINGS_FILE" | cut -d= -f2 | tr -d '[:space:]')
+	[ -f "$SETTINGS_FILE" ] && proxy_mode=$(sed -n '/^PROXY_MODE=/ { s/^PROXY_MODE=//; s/[[:space:]]//g; p; }' "$SETTINGS_FILE")
 	case "$proxy_mode" in
 		mixed|tun|redirect_tun)
 			attempt=0
