@@ -202,6 +202,109 @@ async function initializeAceEditor(content, readOnly) {
     });
 }
 
+function createSubscriptionProfileCard(cardStyle) {
+    const descriptionStyle = 'font-size:.9em;line-height:1.45;overflow-wrap:anywhere;';
+    const helper = '/opt/clash/bin/asclash-config-save';
+    const fields = {};
+    let loaded = false;
+    let busy = false;
+    const feedback = E('div', { role: 'status', style: descriptionStyle });
+    const grid = E('div', {
+        style: 'min-width:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px 14px;'
+    }, [
+        ['userAgent', _('User-Agent')],
+        ['hwid', _('Custom HWID')],
+        ['deviceOS', _('Device OS')],
+        ['osVersion', _('OS version')],
+        ['model', _('Device model')],
+        ['core', _('Core override')],
+        ['version', _('Core version override')]
+    ].map(([key, title]) => {
+        const input = fields[key] = E('input', { id: 'subscription-profile-' + key,
+            type: key === 'hwid' ? 'password' : 'text', class: 'cbi-input-text',
+            autocomplete: 'off', disabled: '', style: 'width:100%;box-sizing:border-box;' });
+        return E('div', { style: 'min-width:0;' }, [
+            E('label', { for: input.id, style: 'display:block;margin-bottom:4px;' }, title), input
+        ]);
+    }));
+    const send = fields.sendHWID = E('input', { type: 'checkbox', disabled: '' });
+    const providers = fields.providerHWID = E('input', { type: 'checkbox', disabled: '' });
+    const buttons = [];
+    function fill(profile) {
+        for (const [key, element] of Object.entries(fields)) {
+            if (element.type === 'checkbox') element.checked = Boolean(profile[key]);
+            else element.value = profile[key] || '';
+        }
+    }
+    function syncDisabled() {
+        [...Object.values(fields), ...buttons].forEach(element => { element.disabled = busy || !loaded; });
+    }
+    async function save(reset) {
+        if (busy || !loaded) return;
+        busy = true;
+        syncDisabled();
+        const stage = '/opt/clash/settings.tmp-subscription-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+        try {
+            const values = reset ? {} : Object.fromEntries(Object.entries(fields).map(([key, element]) =>
+                [key, element.type === 'checkbox' ? element.checked : element.value.trim()]));
+            await view_asclash_utils.writeFile(stage, JSON.stringify(values));
+            let saveError;
+            try {
+                const reply = await fs.exec(helper, ['source', 'profile-save', stage]);
+                if (reply.code != null && reply.code !== 0)
+                    saveError = String(reply.stderr || '').trim();
+            } catch (e) {
+                saveError = e.message;
+            }
+            const result = await fs.exec(helper, ['source', 'profile']);
+            const saved = JSON.parse(result.stdout).profile;
+            const matches = Object.entries(fields).every(([key, element]) =>
+                element.type === 'checkbox'
+                    ? Boolean(saved[key]) === Boolean(values[key])
+                    : (saved[key] || '') === (values[key] || ''));
+            if (!matches)
+                throw new Error(saveError || _('Configuration source operation failed'));
+            fill(saved);
+            feedback.textContent = _('Profile saved. It will be used the next time configuration is applied or downloaded.');
+        } catch (e) {
+            feedback.textContent = e.message || String(e);
+        } finally {
+            await view_asclash_utils.discardStagedConfig(stage);
+            busy = false;
+            syncDisabled();
+        }
+    }
+    buttons.push(E('button', { type: 'button', class: 'btn', disabled: '', click: () => save(false) }, _('Save device profile')));
+    buttons.push(E('button', { type: 'button', class: 'btn', disabled: '', click: () => save(true) }, _('Restore profile defaults')));
+    fs.exec(helper, ['source', 'profile']).then(reply => {
+        if (reply.code !== 0) throw new Error(_('Could not load subscription profile'));
+        const { profile, automatic } = JSON.parse(reply.stdout);
+        fill(profile);
+        for (const [key, element] of Object.entries(fields)) {
+            if (element.type !== 'checkbox') element.placeholder = key === 'hwid' ? _('Automatic') : (automatic[key] || _('Automatic'));
+        }
+        loaded = true;
+        syncDisabled();
+    }).catch(e => { feedback.textContent = e.message || String(e); });
+
+    const faq = view_asclash_utils.createFaq('asclash-subscription-faq',
+        E('p', { style: 'margin:0;' }, _('The profile is shared by manual and remote configurations. Blank fields use detected values. Existing provider headers take precedence. For Mihomo and Prizrak-Core, the automatic User-Agent starts with mihomo so the default Remnawave rule can select Mihomo YAML.')));
+    return E('section', { id: 'asclash-subscription-profile', style: cardStyle }, [
+        E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;margin-bottom:8px;' }, [
+            E('h4', { style: 'margin:0;font-size:1rem;font-weight:600;' }, '🔑 ' + _('Subscription device profile')),
+            faq.button
+        ]),
+        faq.panel,
+        grid,
+        E('div', { style: 'display:grid;gap:6px;margin:10px 0;' + descriptionStyle }, [
+            E('label', {}, [send, ' ', _('Send HWID with source requests')]),
+            E('label', {}, [providers, ' ', _('Add HWID to HTTP providers without custom headers')])
+        ]),
+        E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;' }, buttons),
+        feedback
+    ]);
+}
+
 function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, canApply, manualSaved, remoteSaved, copyRemote) {
     const profile = state.draft || state.profile || {};
     const helper = '/opt/clash/bin/asclash-config-save';
@@ -226,10 +329,9 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         E('option', { value: 'remote' }, _('Configuration from URL'))
     ]);
     mode.value = state.mode;
-    const remoteFields = E('div', {}, [
-        E('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:8px 12px;' }, rows),
-        E('a', { style: 'display:inline-block;margin-top:8px;', href: L.url('admin', 'services', 'asclash', 'settings') + '#asclash-subscription-profile' }, _('Subscription device profile'))
-    ]);
+    const remoteFields = E('div', {
+        style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:8px 12px;'
+    }, rows);
     let busy = false;
     const buttons = [];
     const run = action => async () => {
@@ -333,7 +435,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     }
     function updateVisibility() {
         const remote = mode.value === 'remote';
-        remoteFields.style.display = remote ? '' : 'none';
+        remoteFields.style.display = remote ? 'grid' : 'none';
         download.style.display = remote ? '' : 'none';
         copy.style.display = remote ? '' : 'none';
         save.style.display = remote ? 'none' : '';
@@ -368,7 +470,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         mode,
         E('div', { style: 'margin-top:8px;' }, [remoteFields]),
         E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;' }, buttons),
-        feedback
+        feedback,
+        createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;')
     ]);
 }
 
