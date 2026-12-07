@@ -4,12 +4,99 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestSourceProviderURLReplacementIsolatesCache(t *testing.T) {
+	config := func(url string) []byte {
+		return []byte(fmt.Sprintf(`dns: {enable: true, enhanced-mode: fake-ip, fake-ip-filter-mode: whitelist}
+rule-providers:
+  sample:
+    type: http
+    behavior: ipcidr
+    path: ./ruleset/sample.yaml
+    url: %s
+rules:
+  - "RULE-SET,sample,Proxy"
+  - "MATCH,DIRECT"
+`, url))
+	}
+	a := config("https://example.test/a")
+	b := config("https://example.test/b")
+	isolated, err := isolateSourceProviderPaths(b, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := readFirewallConfig(bytes.NewReader(isolated))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.Providers) != 1 || !strings.Contains(projection.Providers[0].Path, "./ruleset/sample.asclash-source-") {
+		t.Fatalf("isolated provider missing from firewall input:\n%s", isolated)
+	}
+	again, err := isolateSourceProviderPaths(b, isolated)
+	if err != nil || !bytes.Equal(again, isolated) {
+		t.Fatalf("repeat refresh changed the provider path: %v\n%s", err, again)
+	}
+	revert, err := isolateSourceProviderPaths(a, isolated)
+	if err != nil || !strings.Contains(string(revert), "./ruleset/sample.asclash-source-") || bytes.Equal(revert, isolated) {
+		t.Fatalf("second source change reused an old path: %v\n%s", err, revert)
+	}
+}
+
+func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
+	for _, failure := range []string{"restart", "runtime"} {
+		t.Run(failure, func(t *testing.T) {
+			dir := t.TempDir()
+			old, next := []byte("previous YAML"), []byte("replacement YAML")
+			config := filepath.Join(dir, "config.yaml")
+			stage := filepath.Join(dir, "config.yaml.tmp-source")
+			state := filepath.Join(dir, "state.json")
+			for name, data := range map[string][]byte{config: old, stage: next, state: []byte(`{"mode":"manual"}`)} {
+				if err := os.WriteFile(name, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restarts := 0
+			run := func(name string, args ...string) error {
+				if name == "worker" {
+					current, err := os.ReadFile(config)
+					if err != nil || args[2] != fmt.Sprintf("%x", sha256.Sum256(current)) {
+						return errors.New("revision conflict")
+					}
+					return os.Rename(args[1], config)
+				}
+				if args[0] == "restart" {
+					restarts++
+					if failure == "restart" && restarts == 1 {
+						return errors.New("restart failed")
+					}
+				} else if failure == "runtime" && restarts == 1 {
+					return errors.New("core not running")
+				}
+				return nil
+			}
+			err := commitSourceTransaction(dir, "worker", state, stage, fmt.Sprintf("%x", sha256.Sum256(old)),
+				old, next, configSourceState{Mode: "remote"}, run)
+			if err == nil || !strings.Contains(err.Error(), "previous configuration restored") || restarts != 2 {
+				t.Fatalf("rollback result: restarts=%d, %v", restarts, err)
+			}
+			got, _ := os.ReadFile(config)
+			mode, _ := os.ReadFile(state)
+			if !bytes.Equal(got, old) || string(mode) != `{"mode":"manual"}` {
+				t.Fatalf("rollback left config %q and state %q", got, mode)
+			}
+		})
+	}
+}
 
 func TestSourceRequestProfile(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -225,6 +226,110 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 	return output, nil
 }
 
+// Isolate HTTP providers whose configured destination is already used by a
+// different provider. Mihomo and the firewall parser then read the same path.
+func isolateSourceProviderPaths(candidate, current []byte) ([]byte, error) {
+	source, err := sourceYAMLMapping(candidate)
+	if err != nil {
+		return nil, err
+	}
+	active, err := sourceYAMLMapping(current)
+	if err != nil {
+		return nil, err
+	}
+	type provider struct {
+		location *yaml.Node
+		identity string
+		http     bool
+	}
+	providers := func(config *yaml.Node) []provider {
+		var result []provider
+		for _, section := range []string{"rule-providers", "proxy-providers"} {
+			list := sourceYAMLField(config, section)
+			if list == nil || list.Kind != yaml.MappingNode {
+				continue
+			}
+			for i := 1; i < len(list.Content); i += 2 {
+				entry := list.Content[i]
+				if entry.Kind != yaml.MappingNode {
+					continue
+				}
+				location := sourceYAMLField(entry, "path")
+				if location == nil || location.Kind != yaml.ScalarNode || location.Value == "" {
+					continue
+				}
+				kind := sourceYAMLField(entry, "type")
+				http := kind != nil && kind.Value == "http"
+				if !http {
+					result = append(result, provider{location: location})
+					continue
+				}
+				hash := sha256.New()
+				fmt.Fprintln(hash, section)
+				for _, field := range []string{"url", "behavior", "format", "header", "proxy"} {
+					if value := sourceYAMLField(entry, field); value != nil {
+						fmt.Fprintln(hash, field)
+						if err := yaml.NewEncoder(hash).Encode(value); err != nil {
+							// The full validation step will report malformed values.
+							fmt.Fprintln(hash, value.Value)
+						}
+					}
+				}
+				result = append(result, provider{location, fmt.Sprintf("%x", hash.Sum(nil)[:12]), true})
+			}
+		}
+		return result
+	}
+	normalizedPath := func(value string) string {
+		if path.IsAbs(value) {
+			return path.Clean(value)
+		}
+		return path.Join(configSourceDir, value)
+	}
+	known := make(map[string]string)
+	for _, entry := range providers(active) {
+		known[normalizedPath(entry.location.Value)] = entry.identity
+	}
+	incoming := providers(source)
+	for _, entry := range incoming {
+		if !entry.http {
+			known[normalizedPath(entry.location.Value)] = ""
+		}
+	}
+	changed := false
+	for _, entry := range incoming {
+		if !entry.http {
+			continue
+		}
+		location := entry.location.Value
+		ext := path.Ext(location)
+		prefix := strings.TrimSuffix(location, ext)
+		scoped := prefix + ".asclash-source-" + entry.identity + ext
+		key := normalizedPath(location)
+		old, occupied := known[key]
+		// Keep the path scoped after the first collision. The original filename
+		// may still contain the manual configuration's cached provider.
+		scopedPrefix := normalizedPath(prefix) + ".asclash-source-"
+		hadScopedPath := false
+		for existing := range known {
+			if strings.HasPrefix(existing, scopedPrefix) && strings.HasSuffix(existing, ext) {
+				hadScopedPath = true
+				break
+			}
+		}
+		if (occupied && old != entry.identity) || hadScopedPath {
+			entry.location.Value = scoped
+			key = normalizedPath(scoped)
+			changed = true
+		}
+		known[key] = entry.identity
+	}
+	if !changed {
+		return candidate, nil
+	}
+	return yaml.Marshal(source)
+}
+
 func addSourceProviderHeaders(source *yaml.Node, profile configSourceProfile) error {
 	if !sourceHWID.MatchString(profile.HWID) {
 		return errors.New("HWID is unavailable or invalid")
@@ -365,6 +470,9 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			return fetchErr
 		}
 		candidate, err = mergeSourceSettings(body, current, requestProfile.withCore(core))
+		if err == nil {
+			candidate, err = isolateSourceProviderPaths(candidate, current)
+		}
 	}
 	if err != nil {
 		return err
@@ -402,26 +510,32 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 	if bytes.Equal(current, candidate) {
 		return writeSourceState(statePath, next)
 	}
-	if err := runSourceCommand(worker, "commit-config", stage.Name(), rev); err != nil {
+	return commitSourceTransaction(configSourceDir, worker, statePath, stage.Name(), rev, current, candidate, next, runSourceCommand)
+}
+
+func commitSourceTransaction(dir, worker, statePath, stage, revision string, current, candidate []byte, next configSourceState,
+	runCommand func(string, ...string) error) error {
+	const service = "/etc/init.d/clash"
+	running := runCommand(service, "running") == nil
+	if err := runCommand(worker, "commit-config", stage, revision); err != nil {
 		return errors.New("configuration changed before applying source")
 	}
 	nextRev := fmt.Sprintf("%x", sha256.Sum256(candidate))
-	running := runSourceCommand("/etc/init.d/clash", "running") == nil
-	if (!running || (runSourceCommand("/etc/init.d/clash", "restart") == nil && runSourceCommand("/etc/init.d/clash", "running") == nil)) &&
+	if (!running || (runCommand(service, "restart") == nil && runCommand(service, "running") == nil)) &&
 		writeSourceState(statePath, next) == nil {
 		return nil
 	}
-	restore, err := os.CreateTemp(configSourceDir, "config.yaml.tmp-restore-")
+	restore, err := os.CreateTemp(dir, "config.yaml.tmp-restore-")
 	if err != nil {
 		return errors.New("source apply failed; could not stage rollback")
 	}
 	defer os.Remove(restore.Name())
-	_, writeErr = restore.Write(current)
+	_, writeErr := restore.Write(current)
 	if closeErr := restore.Close(); writeErr != nil || closeErr != nil ||
-		runSourceCommand(worker, "commit-config", restore.Name(), nextRev) != nil {
+		runCommand(worker, "commit-config", restore.Name(), nextRev) != nil {
 		return errors.New("source apply failed; configuration rollback could not be completed")
 	}
-	if running && (runSourceCommand("/etc/init.d/clash", "restart") != nil || runSourceCommand("/etc/init.d/clash", "running") != nil) {
+	if running && (runCommand(service, "restart") != nil || runCommand(service, "running") != nil) {
 		return errors.New("previous YAML restored; Clash could not restart")
 	}
 	return errors.New("source apply failed; previous configuration restored")
