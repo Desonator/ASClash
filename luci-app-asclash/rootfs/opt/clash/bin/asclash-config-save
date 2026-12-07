@@ -102,7 +102,7 @@ if [ "${1:-}" = source ]; then
             case "$token" in ''|*[!0-9a-zA-Z-]*) exit 2 ;; esac
             [ "${#token}" -le 64 ] || exit 2
             case "$action" in
-                check|remote|remote-download|remote-save|manual|manual-save)
+                check|remote|remote-download|manual|manual-save)
                     [ "$#" -eq 5 ] && valid_stage "$5" "$SETTINGS_FILE" || {
                         printf '%s\n' 'The staged source settings are missing or invalid' >&2
                         exit 2

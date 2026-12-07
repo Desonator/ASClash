@@ -2443,3 +2443,24 @@ msgstr "Сделать активным"
 
 msgid "Download opens a fresh, validated URL configuration in the preview. Save keeps editor changes for later. Make active applies the editor contents and restarts Clash if it is running. An interval of 0 disables scheduled URL updates."
 msgstr "«Скачать из URL» загружает свежий YAML, проверяет его и открывает предпросмотр. «Сохранить» записывает правки, а «Сделать активным» применяет содержимое редактора и перезапускает Clash, если служба запущена. Интервал 0 отключает обновления по расписанию."
+
+msgid "Configuration downloaded and validated. The preview is ready to review."
+msgstr "Конфигурация скачана и проверена. Открыт предпросмотр."
+
+msgid "Download the configuration from this URL before activating it."
+msgstr "Скачайте конфигурацию из этого URL перед активацией."
+
+msgid "YAML copied to the local editor. Save or activate it after editing."
+msgstr "YAML скопирован в локальный редактор. После правок его можно сохранить или сделать активным."
+
+msgid "Copy to local editor"
+msgstr "Скопировать в локальный редактор"
+
+msgid "Download opens a fresh, validated URL configuration. Use the local editor for changes. Make active applies the selected configuration and restarts Clash if it is running. An interval of 0 disables scheduled URL updates."
+msgstr "«Скачать из URL» загружает и проверяет свежий YAML. Для правок используйте локальный редактор. «Сделать активным» применяет выбранную конфигурацию и перезапускает Clash, если служба запущена. Интервал 0 отключает обновления по расписанию."
+
+msgid "URL configuration preview (read-only). Copy it to the local editor to make changes."
+msgstr "Предпросмотр конфигурации из URL (только чтение). Чтобы внести правки, скопируйте YAML в локальный редактор."
+
+msgid "Replace the contents of the local editor with the URL configuration?"
+msgstr "Заменить содержимое локального редактора конфигурацией из URL?"

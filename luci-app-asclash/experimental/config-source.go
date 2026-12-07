@@ -758,7 +758,7 @@ func runConfigSource(args []string) error {
 			}
 		}
 		return errors.New("could not read local YAML")
-	case "check", "remote-download", "remote-save", "remote", "manual-save", "manual", "tick":
+	case "check", "remote-download", "remote", "manual-save", "manual", "tick":
 	default:
 		return errors.New("invalid configuration source action")
 	}
@@ -768,22 +768,31 @@ func runConfigSource(args []string) error {
 	}
 
 	profile := state.Profile
-	var editedYAML string
-	if args[0] == "remote" || args[0] == "remote-save" || args[0] == "remote-download" || args[0] == "check" {
+	var downloadedYAML string
+	if args[0] == "remote" || args[0] == "remote-download" || args[0] == "check" {
 		draft, err := decodeSourceDraft(os.Stdin)
 		if err != nil {
 			return err
 		}
 		profile.URL, profile.Hours = draft.URL, draft.Hours
-		if args[0] == "remote" || args[0] == "remote-save" {
-			editedYAML = draft.YAML
+		if args[0] == "remote" {
+			file, err := os.Open(filepath.Join(configSourceDir, sourceDraftFile))
+			if err != nil {
+				return errors.New("download the URL configuration before activating it")
+			}
+			saved, err := decodeSourceDraft(file)
+			file.Close()
+			if err != nil || saved.URL != draft.URL || strings.TrimSpace(saved.YAML) == "" {
+				return errors.New("download the URL configuration before activating it")
+			}
+			downloadedYAML = saved.YAML
 		}
 	}
 	global.URL, global.Hours = profile.URL, profile.Hours
-	return applySourceConfig(args[0], statePath, state, global, editedYAML)
+	return applySourceConfig(args[0], statePath, state, global, downloadedYAML)
 }
 
-func applySourceConfig(action, statePath string, state configSourceState, profile configSourceProfile, editedYAML string) error {
+func applySourceConfig(action, statePath string, state configSourceState, profile configSourceProfile, downloadedYAML string) error {
 	worker := filepath.Join(configSourceDir, "bin/asclash-config-save")
 	manualPath := filepath.Join(configSourceDir, ".config-source-manual.yaml")
 	activePath := filepath.Join(configSourceDir, "config.yaml")
@@ -817,7 +826,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			return errors.New("could not determine installed core")
 		}
 		requestProfile := resolveSubscriptionProfile(profile)
-		body := []byte(editedYAML)
+		body := []byte(downloadedYAML)
 		if len(body) == 0 {
 			transport := http.DefaultTransport.(*http.Transport).Clone()
 			transport.Proxy = nil
@@ -854,7 +863,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 	switch action {
 	case "check":
 		return nil
-	case "remote-download", "remote-save":
+	case "remote-download":
 		return writeListFile(filepath.Join(configSourceDir, sourceDraftFile), func(file *os.File) error {
 			return json.NewEncoder(file).Encode(sourceDraft{URL: profile.URL, Hours: profile.Hours, YAML: string(candidate)})
 		})
