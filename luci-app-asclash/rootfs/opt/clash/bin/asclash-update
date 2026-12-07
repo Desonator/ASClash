@@ -60,6 +60,14 @@ release_package_url() {
     '
 }
 
+apk_accepts_arch() {
+	if [ -s /etc/apk/arch ]; then
+		awk -v arch="$1" '$1 == arch { found=1 } END { exit !found }' /etc/apk/arch
+	else
+		[ "$(apk --print-arch 2>/dev/null)" = "$1" ]
+	fi
+}
+
 fetch_latest_release() {
 	local format json version url arch
 	format=$(get_package_format) || return 1
@@ -69,7 +77,7 @@ fetch_latest_release() {
 	arch=$(sed -n "s/^DISTRIB_ARCH=[^a-z0-9]*\([a-z0-9_-]*\).*/\1/p" /etc/openwrt_release 2>/dev/null | head -n 1)
 	case "$arch" in ''|*[!a-z0-9_-]*|all|noarch) return 3 ;; esac
 	case "$format" in
-		apk) [ "$(apk --print-arch 2>/dev/null)" = "$arch" ] || return 3 ;;
+		apk) apk_accepts_arch "$arch" || return 3 ;;
 		ipk) opkg print-architecture 2>/dev/null | awk -v arch="$arch" '$1=="arch" && $2==arch { found=1 } END { exit !found }' || return 3 ;;
 	esac
 	url=$(release_package_url "$json" "$format" "$arch" "$version")

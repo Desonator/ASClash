@@ -89,6 +89,19 @@ for arch in aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4 mipsel_24kc x86_64; do
     done
 done
 
+printf '%s\n' aarch64_cortex-a53 > "$TEST_DIR/apk-arch"
+apk() { [ "$*" = '--print-arch' ] && printf '%s\n' aarch64; }
+for caller in "$HELPER" "$SCRIPT_DIR/../install-asclash.sh"; do
+    awk '/^apk_accepts_arch\(\) \{/ { active=1 } active { print } active && /^\}$/ { exit }' "$caller" |
+        sed "s@/etc/apk/arch@$TEST_DIR/apk-arch@g" > "$TEST_DIR/arch-check"
+    . "$TEST_DIR/arch-check"
+    apk_accepts_arch aarch64_cortex-a53
+    if apk_accepts_arch aarch64; then exit 1; fi
+done
+rm "$TEST_DIR/apk-arch"
+apk_accepts_arch aarch64
+if apk_accepts_arch aarch64_cortex-a53; then exit 1; fi
+
 extract_function package_install_confirmed > "$TEST_DIR/confirm"
 . "$TEST_DIR/confirm"
 opkg() { printf 'Package: luci-app-asclash\nVersion: %s\nStatus: %s\n' "$test_version" "$test_status"; }
