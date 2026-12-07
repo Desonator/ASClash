@@ -381,7 +381,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         busy = true;
         updateControls();
         feedback.textContent = action === 'remote-download' ? _('Downloading and checking the URL configuration…')
-            : _('Checking...');
+            : (action === 'manual-save' ? _('Checking and saving the local draft…')
+                : _('Checking and applying the selected configuration…'));
         if (action === 'remote-download') updateDownloadNotice();
         let stage, manualContent;
         try {
@@ -431,6 +432,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             }
             if (!done) throw new Error(_('Configuration source result is unknown. Reload the page to check.'));
             if (action === 'manual' || action === 'remote') {
+                feedback.textContent = _('Configuration applied. Refreshing status…');
                 window.location.reload();
                 return;
             }
@@ -446,6 +448,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             const http = /^source HTTP (\d+)$/.exec(detail);
             feedback.textContent = http ? _('The subscription server returned HTTP %s.').format(http[1])
                 : {
+                    'source apply failed; previous configuration restored': _('Application failed. The previous configuration was restored.'),
                     'source request timed out': _('The subscription server did not respond in time.'),
                     'source request failed': _('Could not connect to the subscription server.'),
                     'source rejected by core or firewall validation': _('The YAML did not pass core or firewall validation.'),
@@ -477,6 +480,10 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         const ready = !remote || hasRemoteDraft(url);
         modeButtons.forEach(button => { button.disabled = busy; });
         Object.values(fields).forEach(field => { field.disabled = busy; });
+        download.classList.toggle('cbi-button-action', remote && !ready);
+        activateRemote.classList.toggle('cbi-button-action', remote && ready);
+        activateLocal.classList.toggle('cbi-button-action', additionalLocalButtons.length === 0);
+        additionalLocalButtons[0]?.classList.add('cbi-button-action');
         download.disabled = busy || !url;
         save.disabled = busy || !ready;
         activateLocal.disabled = busy;
@@ -608,6 +615,7 @@ return view.extend({
         const updateEditStatus = saved => {
             if (saved !== undefined) initialManual = saved;
             editStatus.textContent = editor.getValue().trim() !== initialManual.trim() ? _('Unsaved changes') : '';
+            updateEditorTitle();
         };
         const [running, installed] = await Promise.all([getServiceStatus(), coreIdentity.installedStatus()]);
         const kernelLabel = installed.installed
@@ -824,8 +832,22 @@ return view.extend({
         ] : _('Save a draft to keep your changes for later, or make the local configuration active to apply it.'));
         remoteNotice.hidden = !remoteActive;
         localNotice.hidden = remoteActive;
+        const editorTitle = E('h3', { style: 'margin:0 0 8px;font-size:1.05em;' });
+        function updateEditorTitle() {
+            if (editorMode === 'remote') {
+                editorTitle.textContent = _('URL configuration preview');
+                if (remoteDraft?.downloaded) {
+                    const date = new Date(remoteDraft.downloaded * 1000).toLocaleString();
+                    editorTitle.textContent += ' · ' + date;
+                }
+            } else {
+                const modified = (editor?.getValue() ?? manualBuffer ?? '').trim() !== initialManual.trim();
+                editorTitle.textContent = modified || remoteActive || (manual !== null && manual !== config)
+                    ? _('Local draft') : _('Local configuration');
+            }
+        }
         const editorSection = E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
-            localNotice, remoteNotice,
+            editorTitle, localNotice, remoteNotice,
             E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
             E('div', { style: 'margin-top:4px;' }, [editStatus])
         ]);
@@ -842,13 +864,15 @@ return view.extend({
                 editor.setValue(remote ? (remoteDraft?.yaml ?? config) : (manualBuffer ?? ''), -1);
                 if (!editorSection.hidden) editor.resize();
             }
+            updateEditorTitle();
         }
+        updateEditorTitle();
         const sourcePanel = createConfigSourcePanel(sourceState, pickMode, () => editor.getValue(),
                 url => !!remoteDraft?.yaml && remoteDraft.url === url, action => {
                 if (configApplyInProgress) return false;
                 if (action === 'manual' || action === 'manual-save') return editor && manualBuffer !== null;
-                if (action === 'remote' && !remoteActive && manualBuffer !== null &&
-                    manualBuffer.trim() !== initialManual.trim() && manualBuffer.trim() !== config.trim()) {
+                if (action === 'remote' && manualBuffer !== null &&
+                    manualBuffer.trim() !== initialManual.trim()) {
                     ui.addNotification(null, E('p', _('Save manual changes before switching configuration source.')), 'warning');
                     return false;
                 }
@@ -866,6 +890,7 @@ return view.extend({
                     editor.setValue(draft.yaml, -1);
                     editor.resize();
                 }
+                updateEditorTitle();
             }, url => {
                 const yaml = remoteDraft?.url === url ? remoteDraft.yaml :
                     (remoteActive && sourceState.profile?.url === url ? config : '');

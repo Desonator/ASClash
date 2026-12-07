@@ -2590,3 +2590,21 @@ msgstr "Документация Remnawave по HWID"
 
 msgid "Remnawave response rules"
 msgstr "Правила ответов Remnawave"
+
+msgid "Checking and saving the local draft…"
+msgstr "Проверка и сохранение локального черновика…"
+
+msgid "Checking and applying the selected configuration…"
+msgstr "Проверка и применение выбранной конфигурации…"
+
+msgid "Configuration applied. Refreshing status…"
+msgstr "Конфигурация применена. Обновление статуса…"
+
+msgid "Application failed. The previous configuration was restored."
+msgstr "Не удалось применить конфигурацию. Восстановлена предыдущая конфигурация."
+
+msgid "URL configuration preview"
+msgstr "Предпросмотр конфигурации из URL"
+
+msgid "Local draft"
+msgstr "Локальный черновик"
