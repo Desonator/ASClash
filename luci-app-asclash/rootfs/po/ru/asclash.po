@@ -2380,3 +2380,27 @@ msgstr "Не удалось запустить обработчик источн
 
 msgid "Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML."
 msgstr "Активна конфигурация из URL (только чтение). Чтобы изменить локальный YAML, переключитесь на ручную конфигурацию."
+
+msgid "Local configuration"
+msgstr "Локальная конфигурация"
+
+msgid "Configuration from URL"
+msgstr "Конфигурация из URL"
+
+msgid "Configuration saved. The running service has not changed."
+msgstr "Конфигурация сохранена. Работающая служба не изменилась."
+
+msgid "Save configuration"
+msgstr "Сохранить"
+
+msgid "Save and apply configuration"
+msgstr "Сохранить и применить"
+
+msgid "Select the configuration to work with. Save keeps your changes for later, and Save and apply activates the selected configuration. An interval of 0 disables scheduled URL updates."
+msgstr "Выберите конфигурацию. «Сохранить» оставляет изменения для последующего применения, а «Сохранить и применить» включает выбранную конфигурацию. Интервал 0 отключает обновления по расписанию."
+
+msgid "Configuration to edit"
+msgstr "Выбор конфигурации"
+
+msgid "Additional apply options"
+msgstr "Дополнительные варианты применения"

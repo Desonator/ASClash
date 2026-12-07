@@ -102,13 +102,12 @@ if [ "${1:-}" = source ]; then
             case "$token" in ''|*[!0-9a-zA-Z-]*) exit 2 ;; esac
             [ "${#token}" -le 64 ] || exit 2
             case "$action" in
-                check|remote)
+                check|remote|remote-save|manual|manual-save)
                     [ "$#" -eq 5 ] && valid_stage "$5" "$SETTINGS_FILE" || {
                         printf '%s\n' 'The staged source settings are missing or invalid' >&2
                         exit 2
                     }
                     ;;
-                manual) [ "$#" -eq 4 ] || exit 2 ;;
                 *) exit 2 ;;
             esac
             exec 8>>/var/run/asclash-config-source.flock || exit 1
@@ -120,22 +119,18 @@ if [ "${1:-}" = source ]; then
             }
             (
                 trap '' HUP
-                if [ "$action" = manual ]; then
-                    result=$("$helper" config-source "$action" 8>&- 2>&1) && result=done
-                else
-                    result=$("$helper" config-source "$action" < "$5" 8>&- 2>&1) && result=done
-                    rm -f "$5"
-                fi
+                result=$("$helper" config-source "$action" < "$5" 8>&- 2>&1) && result=done
+                rm -f "$5"
                 result=$(printf '%s' "$result" | tr '\r\n|' '   ' | cut -c1-240)
                 write_status "${result:-Source configuration worker failed without a diagnostic}"
             ) </dev/null >/dev/null 2>&1 &
             printf '%s\n' started
             ;;
-        profile|status)
+        profile|status|manual-draft)
             [ "$#" -eq 2 ] || exit 2
             exec "$helper" config-source "$2"
             ;;
-        check|remote|manual|tick|profile-save|profile-prepare)
+        check|remote|tick|profile-save|profile-prepare)
             exec 8>>/var/run/asclash-config-source.flock || exit 1
             flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 1; }
             case "$2" in
@@ -152,7 +147,7 @@ if [ "${1:-}" = source ]; then
                     "$helper" config-source "$2" < "$3"
                     exit $?
                     ;;
-                manual|tick)
+                tick)
                     [ "$#" -eq 2 ] || exit 2
                     exec "$helper" config-source "$2"
                     ;;

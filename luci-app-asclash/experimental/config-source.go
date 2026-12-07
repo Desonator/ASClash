@@ -43,9 +43,10 @@ type configSourceProfile struct {
 }
 
 type configSourceState struct {
-	Mode    string              `json:"mode"`
-	Profile configSourceProfile `json:"profile"`
-	Updated int64               `json:"updated"`
+	Draft   *configSourceProfile `json:"draft,omitempty"`
+	Mode    string               `json:"mode"`
+	Profile configSourceProfile  `json:"profile"`
+	Updated int64                `json:"updated"`
 }
 
 var sourceHWID = regexp.MustCompile(`^[a-zA-Z0-9=-]{10,64}$`)
@@ -578,7 +579,23 @@ func runConfigSource(args []string) error {
 		return err
 	case "status":
 		return json.NewEncoder(os.Stdout).Encode(state)
-	case "check", "remote", "manual", "tick":
+	case "manual-draft":
+		paths := []string{".config-source-manual-draft.yaml", "config.yaml"}
+		if state.Mode == "remote" {
+			paths[1] = ".config-source-manual.yaml"
+		}
+		for _, name := range paths {
+			data, err := os.ReadFile(filepath.Join(configSourceDir, name))
+			if err == nil {
+				_, err = os.Stdout.Write(data)
+				return err
+			}
+			if !os.IsNotExist(err) {
+				return errors.New("could not read local YAML")
+			}
+		}
+		return errors.New("could not read local YAML")
+	case "check", "remote-save", "remote", "manual-save", "manual", "tick":
 	default:
 		return errors.New("invalid configuration source action")
 	}
@@ -586,12 +603,9 @@ func runConfigSource(args []string) error {
 		time.Now().Unix()-state.Updated < int64(state.Profile.Hours)*3600) {
 		return nil
 	}
-	if args[0] == "manual" && state.Mode == "manual" {
-		return nil
-	}
 
 	var profile configSourceProfile
-	if args[0] == "remote" || args[0] == "check" {
+	if args[0] == "remote" || args[0] == "remote-save" || args[0] == "check" {
 		input := json.NewDecoder(io.LimitReader(os.Stdin, 8192))
 		if input.Decode(&profile) != nil || input.Decode(new(any)) != io.EOF {
 			return errors.New("invalid configuration source profile")
@@ -613,10 +627,10 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 	}
 	rev := fmt.Sprintf("%x", sha256.Sum256(current))
 	var candidate []byte
-	if action == "manual" {
-		candidate, err = os.ReadFile(manualPath)
-		if err != nil {
-			return errors.New("could not read saved manual configuration")
+	if action == "manual" || action == "manual-save" {
+		candidate, err = io.ReadAll(io.LimitReader(os.Stdin, maxListBytes+1))
+		if err != nil || len(candidate) == 0 || len(candidate) > maxListBytes {
+			return errors.New("invalid local configuration size")
 		}
 		manual := candidate
 		candidate, err = mergeSourceSettings(manual, current, configSourceProfile{})
@@ -665,8 +679,14 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 	if runSourceCommand(worker, "validate-config", stage.Name(), "full") != nil {
 		return errors.New("source rejected by core or firewall validation")
 	}
-	if action == "check" {
+	switch action {
+	case "check":
 		return nil
+	case "remote-save":
+		state.Draft = &configSourceProfile{URL: profile.URL, Hours: profile.Hours}
+		return writeSourceState(statePath, state)
+	case "manual-save":
+		return writeSourceBytes(filepath.Join(configSourceDir, ".config-source-manual-draft.yaml"), candidate)
 	}
 	if state.Mode == "manual" && action != "manual" {
 		if err := writeSourceBytes(manualPath, current); err != nil {
@@ -681,12 +701,20 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		if action == "remote" {
 			// Keep automatic HWID automatic across refreshes.
 			next.Profile = profile
+			next.Draft = nil
 		}
 	}
 	if bytes.Equal(current, candidate) {
-		return writeSourceState(statePath, next)
+		err = writeSourceState(statePath, next)
+	} else {
+		err = commitSourceTransaction(configSourceDir, worker, statePath, stage.Name(), rev, current, candidate, next, runSourceCommand)
 	}
-	return commitSourceTransaction(configSourceDir, worker, statePath, stage.Name(), rev, current, candidate, next, runSourceCommand)
+	if err == nil && action == "manual" {
+		if removeErr := os.Remove(filepath.Join(configSourceDir, ".config-source-manual-draft.yaml")); removeErr != nil && !os.IsNotExist(removeErr) {
+			return errors.New("local configuration is active; could not clear its saved draft")
+		}
+	}
+	return err
 }
 
 func commitSourceTransaction(dir, worker, statePath, stage, revision string, current, candidate []byte, next configSourceState,

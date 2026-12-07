@@ -202,8 +202,8 @@ async function initializeAceEditor(content, readOnly) {
     });
 }
 
-function createConfigSourcePanel(state, canSwitch) {
-    const profile = state.profile || {};
+function createConfigSourcePanel(state, pickMode, readManual, canApply, manualSaved) {
+    const profile = state.draft || state.profile || {};
     const helper = '/opt/clash/bin/asclash-config-save';
     const feedback = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
     const fields = {};
@@ -221,18 +221,33 @@ function createConfigSourcePanel(state, canSwitch) {
             E('label', { for: field.id }, title), field
         ]);
     });
+    const mode = E('select', { id: 'asclash-configuration-mode', class: 'cbi-input-select' }, [
+        E('option', { value: 'manual' }, _('Local configuration')),
+        E('option', { value: 'remote' }, _('Configuration from URL'))
+    ]);
+    mode.value = state.mode;
+    const remoteFields = E('div', {}, [
+        E('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:8px 12px;' }, rows),
+        E('a', { style: 'display:inline-block;margin-top:8px;', href: L.url('admin', 'services', 'asclash', 'settings') + '#asclash-subscription-profile' }, _('Subscription device profile'))
+    ]);
     let busy = false;
     const buttons = [];
     const run = action => async () => {
-        if (busy || (action !== 'check' && !canSwitch())) return;
+        if (busy || !canApply(action)) return;
         busy = true;
+        mode.disabled = true;
         buttons.forEach(button => { button.disabled = true; });
         feedback.textContent = _('Checking...');
-        let stage;
+        let stage, manualContent;
         try {
             const token = Date.now() + '-' + Math.random().toString(36).slice(2);
             const args = ['source', 'start', token, action];
-            if (action !== 'manual') {
+            if (action === 'manual' || action === 'manual-save') {
+                stage = '/opt/clash/settings.tmp-source-' + token;
+                manualContent = readManual();
+                await view_asclash_utils.writeFile(stage, manualContent);
+                args.push(stage);
+            } else {
                 const values = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value.trim()]));
                 values.hours = Number(values.hours || 0);
                 if (!Number.isInteger(values.hours)) throw new Error(_('Invalid update interval'));
@@ -270,26 +285,38 @@ function createConfigSourcePanel(state, canSwitch) {
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }
             if (!done) throw new Error(_('Configuration source result is unknown. Reload the page to check.'));
-            if (action !== 'check') {
+            if (action === 'manual' || action === 'remote') {
                 window.location.reload();
                 return;
             }
-            feedback.textContent = _('Source configuration passed validation.');
+            if (action === 'manual-save') manualSaved(manualContent);
+            feedback.textContent = action === 'check' ? _('Source configuration passed validation.')
+                : _('Configuration saved. The running service has not changed.');
         } catch (e) {
             feedback.textContent = e.message || String(e);
         } finally {
             if (stage) await view_asclash_utils.discardStagedConfig(stage);
             busy = false;
+            mode.disabled = false;
             buttons.forEach(button => { button.disabled = false; });
         }
     };
-    buttons.push(E('button', { type: 'button', class: 'btn', click: run('check') }, _('Check source')));
-    buttons.push(E('button', { type: 'button', class: 'btn', click: run('remote') }, _('Apply source configuration')));
-    if (state.mode === 'remote')
-        buttons.push(E('button', { type: 'button', class: 'btn', click: run('manual') }, _('Switch to manual configuration')));
+    const check = E('button', { type: 'button', class: 'btn', click: run('check') }, _('Check source'));
+    buttons.push(check,
+        E('button', { type: 'button', class: 'btn', click: () => run(mode.value === 'manual' ? 'manual-save' : 'remote-save')() }, _('Save configuration')),
+        E('button', { type: 'button', class: 'btn', click: () => run(mode.value === 'manual' ? 'manual' : 'remote')() }, _('Save and apply configuration')));
+    function showMode() {
+        const remote = mode.value === 'remote';
+        remoteFields.hidden = !remote;
+        check.hidden = !remote;
+        pickMode(mode.value);
+    }
+    mode.addEventListener('change', showMode);
+    remoteFields.hidden = mode.value !== 'remote';
+    check.hidden = remoteFields.hidden;
     const light = view_asclash_utils.isLightTheme();
     const faq = view_asclash_utils.createFaq('asclash-source-faq',
-        E('p', { style: 'margin:0;' }, _('Check source validates the downloaded configuration without applying it. Apply source configuration switches to the remote source. An interval of 0 disables scheduled updates.')));
+        E('p', { style: 'margin:0;' }, _('Select the configuration to work with. Save keeps your changes for later, and Save and apply activates the selected configuration. An interval of 0 disables scheduled URL updates.')));
     const activeMode = state.mode === 'remote' ? _('Source configuration is active') : _('Manual configuration is active');
     const cardStyle = 'box-sizing:border-box;min-width:0;margin:10px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;background:' +
         (light ? '#f9f9f9' : 'rgba(255,255,255,.05)') + ';';
@@ -304,11 +331,10 @@ function createConfigSourcePanel(state, canSwitch) {
             E('strong', {}, activeMode),
             ...(state.updated ? [E('span', {}, _('Last successful source update: %s').format(new Date(state.updated * 1000).toLocaleString()))] : [])
         ]),
-        E('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:8px 12px;' }, rows),
-        E('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-top:10px;' }, [
-            E('a', { href: L.url('admin', 'services', 'asclash', 'settings') + '#asclash-subscription-profile' }, _('Subscription device profile')),
-            E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, buttons)
-        ]),
+        E('label', { for: mode.id, style: 'display:block;margin-bottom:4px;' }, _('Configuration to edit')),
+        mode,
+        E('div', { style: 'margin-top:8px;' }, [remoteFields]),
+        E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;' }, buttons),
         feedback
     ]);
 }
@@ -320,12 +346,17 @@ return view.extend({
             fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(result => {
                 if (result.code !== 0) throw new Error('Could not load configuration source state');
                 return JSON.parse(result.stdout);
-            })
+            }),
+            L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'manual-draft']).then(result =>
+                result.code === 0 ? result.stdout : null), null)
         ]);
     },
-    render: async function([config, sourceState]) {
+    render: async function([config, sourceState, manual]) {
+        editor = null;
         const remoteActive = sourceState.mode === 'remote';
         let editorBaseConfig = config;
+        let editorMode = sourceState.mode;
+        let manualBuffer = manual ?? (remoteActive ? null : config);
         const editStatus = E('span', { role: 'status', class: 'cbi-section-descr' });
         const updateEditStatus = () => {
             editStatus.textContent = editor.getValue().trim() !== editorBaseConfig.trim() ? _('Unsaved changes') : '';
@@ -355,7 +386,7 @@ return view.extend({
         }, validatorNoticeContent);
 
         const validateAndStageConfig = async function(scope) {
-            if (remoteActive) return null;
+            if (remoteActive || editorMode !== 'manual') return null;
             const value = editor.getValue().trim() + '\n';
             let previousConfig, previousRevision;
             try {
@@ -549,6 +580,34 @@ return view.extend({
 
         const faq = view_asclash_utils.createFaq('asclash-config-faq',
             E('p', { style: 'margin:0;' }, _('Both actions validate the YAML with the installed core before saving. Reloading uses the Mihomo API and keeps active connections. Restart the core after changing listeners, TUN or the interception mode; active connections will reconnect.')));
+        let initialManual = manualBuffer ?? '';
+        const manualActions = E('details', { style: 'margin-top:10px;', hidden: remoteActive }, [
+            E('summary', {}, _('Additional apply options')),
+            E('div', { style: 'display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:8px;' }, configApplyButtons),
+            E('div', { style: 'margin-top:4px;text-align:center;' }, [editStatus])
+        ]);
+        const remoteNotice = E('p', { class: 'cbi-section-descr', hidden: !remoteActive },
+            _('Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML.'));
+        manualActions.hidden = remoteActive || (manual !== null && manual !== config);
+        remoteNotice.hidden = !remoteActive;
+        const editorSection = E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
+            validatorNotice, remoteNotice,
+            E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
+            manualActions
+        ]);
+        function pickMode(mode) {
+            if (editorMode === 'manual' && editor && manualBuffer !== null) manualBuffer = editor.getValue();
+            editorMode = mode;
+            const remote = mode === 'remote';
+            editorSection.hidden = remote ? !remoteActive : manualBuffer === null;
+            remoteNotice.hidden = !remote;
+            manualActions.hidden = remote || remoteActive || (manual !== null && manual !== config);
+            if (editor) {
+                editor.setReadOnly(remote);
+                editor.setValue(remote ? config : (manualBuffer ?? ''), -1);
+                if (!editorSection.hidden) editor.resize();
+            }
+        }
         const view = E([
             E('div', {
                 'style': 'margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;'
@@ -576,27 +635,27 @@ return view.extend({
                 ])
             ]),
             faq.panel,
-            createConfigSourcePanel(sourceState, () => {
+            createConfigSourcePanel(sourceState, pickMode, () => editor.getValue(), action => {
                 if (configApplyInProgress) return false;
-                if (remoteActive || (editor && editor.getValue().trim() === editorBaseConfig.trim())) return true;
-                ui.addNotification(null, E('p', _('Save manual changes before switching configuration source.')), 'warning');
-                return false;
-            }),
-            E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
-                validatorNotice,
-                ...(remoteActive ? [E('p', { class: 'cbi-section-descr', style: 'margin:0 0 8px;' },
-                    _('Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML.'))] : []),
-                E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
-                ...(remoteActive ? [] : [
-                    E('div', { style: 'display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:10px;' }, configApplyButtons),
-                    E('div', { style: 'margin-top:4px;text-align:center;' }, [editStatus])
-                ])
-            ]),
+                if (action === 'manual' || action === 'manual-save') return editor && manualBuffer !== null;
+                if (action === 'remote' && !remoteActive && manualBuffer !== null &&
+                    manualBuffer.trim() !== initialManual.trim() && manualBuffer.trim() !== config.trim()) {
+                    ui.addNotification(null, E('p', _('Save manual changes before switching configuration source.')), 'warning');
+                    return false;
+                }
+                return true;
+            }, content => { initialManual = content; }),
+            editorSection,
             view_asclash_utils.createVersionFooter()
         ]);
 
-        initializeAceEditor(config, remoteActive).then(() => {
-            if (!remoteActive) editor.session.on('change', updateEditStatus);
+        const initializeMode = editorMode;
+        initializeAceEditor(initializeMode === 'remote' ? config : (manualBuffer ?? ''), initializeMode === 'remote').then(() => {
+            if (editorMode !== initializeMode) {
+                editor.setReadOnly(editorMode === 'remote');
+                editor.setValue(editorMode === 'remote' ? config : (manualBuffer ?? ''), -1);
+            }
+            editor.session.on('change', () => { if (editorMode === 'manual') updateEditStatus(); });
         });
 
         return view;
