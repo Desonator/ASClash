@@ -17,6 +17,48 @@ import (
 	"time"
 )
 
+func TestCoreIdentity(t *testing.T) {
+	for _, test := range []struct{ banner, repo, kind, version string }{
+		{"Mihomo Meta v1.19.34-r4 linux arm64", "legiz-ru/Prizrak-Core", "prizrak", "v1.19.34-r4"},
+		{"Mihomo Meta v1.19.34", "MetaCubeX/mihomo", "mihomo", "v1.19.34"},
+		{"Mihomo Meta v1.19.34", "owner/fork", "custom", "v1.19.34"},
+		{"Mihomo Meta v1.19.34-r4", "", "mihomo-compatible", "v1.19.34-r4"},
+		{"Prizrak-Core v1.19.34-r4", "", "prizrak", "v1.19.34-r4"},
+		{"Meow Meta 0.30.0-alpha+52d9b14", "", "meow", "0.30.0-alpha+52d9b14"},
+		{"Other Kernel v1.2.3", "", "", "v1.2.3"},
+	} {
+		if kind := classifyCore(test.banner, test.repo); kind != test.kind {
+			t.Errorf("%q with %q: kind = %q, want %q", test.banner, test.repo, kind, test.kind)
+		}
+		if version := coreVersionPattern.FindString(test.banner); version != test.version {
+			t.Errorf("%q: version = %q, want %q", test.banner, version, test.version)
+		}
+	}
+
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "clash")
+	metadata := filepath.Join(dir, "kernel-origin.json")
+	if status, err := readInstalledCore(binary, metadata); err != nil || status.Installed {
+		t.Fatalf("missing binary: %+v, %v", status, err)
+	}
+	data := []byte("installed core")
+	if err := os.WriteFile(binary, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ fingerprint, want string }{
+		{fmt.Sprintf("%x", md5.Sum(data)), "legiz-ru/Prizrak-Core"},
+		{strings.Repeat("0", 32), ""},
+	} {
+		raw := fmt.Sprintf(`{"repo":"legiz-ru/Prizrak-Core","fingerprint":%q}`, test.fingerprint)
+		if err := os.WriteFile(metadata, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if repo := verifiedCoreRepository(binary, metadata); repo != test.want {
+			t.Errorf("fingerprint %q: repo = %q, want %q", test.fingerprint, repo, test.want)
+		}
+	}
+}
+
 func TestRenderSetMergesOnlyContiguousIPv4Addresses(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "group.cidr")
 	input := "255.255.255.255/32\n192.0.2.2/31\n192.0.2.1/32\n192.0.2.2/32\n192.0.2.5/32\n0.0.0.0/32\n"

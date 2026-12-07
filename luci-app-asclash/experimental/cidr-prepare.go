@@ -2304,7 +2304,102 @@ func serveDirectSubnetDownload(input io.Reader, reply io.Writer, method, setting
 	return output.Flush()
 }
 
+var (
+	coreVersionPattern = regexp.MustCompile(`(?i)v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z.-]+)?(?:\+[0-9a-z.-]+)?`)
+	coreRepoPattern    = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	meowBanner         = regexp.MustCompile(`(?im)^[ \t]*meow(?:-rs| meta)?[ \t]+v?[0-9]`)
+	prizrakBanner      = regexp.MustCompile(`(?im)^[ \t]*prizrak(?:-core)?(?:[ \t]|$)`)
+	mihomoBanner       = regexp.MustCompile(`(?im)^[ \t]*mihomo(?:[ \t]|$)`)
+)
+
+type installedCoreStatus struct {
+	Installed bool   `json:"installed"`
+	Detected  bool   `json:"detected"`
+	Version   string `json:"version"`
+	Kind      string `json:"kind"`
+	Repo      string `json:"repo"`
+	Size      int64  `json:"size"`
+}
+
+func classifyCore(banner, repo string) string {
+	switch {
+	case meowBanner.MatchString(banner):
+		return "meow"
+	case prizrakBanner.MatchString(banner):
+		return "prizrak"
+	case mihomoBanner.MatchString(banner):
+		switch {
+		case strings.EqualFold(repo, "legiz-ru/Prizrak-Core"):
+			return "prizrak"
+		case strings.EqualFold(repo, "MetaCubeX/mihomo"):
+			return "mihomo"
+		case repo != "":
+			return "custom"
+		default:
+			return "mihomo-compatible"
+		}
+	default:
+		return ""
+	}
+}
+
+func verifiedCoreRepository(binaryPath, metadataPath string) string {
+	raw, err := os.ReadFile(metadataPath)
+	if err != nil {
+		return ""
+	}
+	var origin struct{ Repo, Fingerprint string }
+	if json.Unmarshal(raw, &origin) != nil || !coreRepoPattern.MatchString(origin.Repo) || len(origin.Fingerprint) != 32 {
+		return ""
+	}
+	binary, err := os.Open(binaryPath)
+	if err != nil {
+		return ""
+	}
+	defer binary.Close()
+	hash := md5.New()
+	if _, err := io.Copy(hash, binary); err != nil || fmt.Sprintf("%x", hash.Sum(nil)) != origin.Fingerprint {
+		return ""
+	}
+	return origin.Repo
+}
+
+func readInstalledCore(binaryPath, metadataPath string) (installedCoreStatus, error) {
+	stat, err := os.Stat(binaryPath)
+	if os.IsNotExist(err) {
+		return installedCoreStatus{}, nil
+	}
+	if err != nil {
+		return installedCoreStatus{}, err
+	}
+	status := installedCoreStatus{Installed: true, Size: stat.Size()}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, binaryPath, "-v")
+	command.WaitDelay = time.Second
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return status, nil
+	}
+	status.Repo = verifiedCoreRepository(binaryPath, metadataPath)
+	if current, err := os.Stat(binaryPath); err != nil || !os.SameFile(stat, current) {
+		return installedCoreStatus{}, fmt.Errorf("core changed during detection")
+	}
+	banner := string(output)
+	status.Detected = true
+	status.Version = coreVersionPattern.FindString(banner)
+	status.Kind = classifyCore(banner, status.Repo)
+	return status, nil
+}
+
 func run(args []string) error {
+	if len(args) == 1 && args[0] == "core-identity" {
+		status, err := readInstalledCore("/opt/clash/bin/clash", "/opt/clash/bin/kernel-origin.json")
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(status)
+	}
 	if len(args) == 1 && args[0] == "direct-subnet-export-cgi" {
 		return exportDirectSubnetCGI()
 	}

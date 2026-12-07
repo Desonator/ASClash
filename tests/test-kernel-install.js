@@ -43,27 +43,19 @@ const identitySource = fs.readFileSync(path.join(path.dirname(sourcePath), 'core
 const statusFactory = new Function('fs', 'L', '_', 'baseclass', identitySource);
 
 async function checkKernelIdentity() {
-	const fingerprint = 'a'.repeat(32);
-	let output = 'Mihomo Meta v1.19.34-r4 linux arm64 with go1.26.11';
-	let metadata = { repo: 'legiz-ru/Prizrak-Core', fingerprint };
+	let reply = { installed: true, detected: true, kind: 'prizrak', version: 'v1.19.34-r4', repo: 'legiz-ru/Prizrak-Core' };
 	const status = statusFactory({
-		stat: async () => ({ size: 1024 }),
-		exec: async (_path, args) => args[0] === '-v'
-			? { code: 0, stdout: output }
-			: { code: 0, stdout: fingerprint + '  /opt/clash/bin/clash' },
-		read: async () => JSON.stringify(metadata)
-	}, { resolveDefault: async value => value }, value => value, { extend: methods => methods }).installedStatus;
-	assert.equal((await status()).kind, 'prizrak');
-	metadata.fingerprint = 'b'.repeat(32);
-	assert.equal((await status()).kind, 'mihomo-compatible');
-	assert.equal((await status()).repo, null);
-	output = 'Meow Meta 0.30.0-alpha+52d9b14';
-	assert.equal((await status()).kind, 'meow');
-	assert.equal((await status()).version, '0.30.0-alpha+52d9b14');
-	output = 'Prizrak-Core v1.19.34-r4';
-	assert.equal((await status()).kind, 'prizrak');
-	output = 'Other Kernel v1.2.3';
-	assert.equal((await status()).kind, null);
+		exec: async (command, args) => {
+			assert.equal(command, '/opt/clash/bin/asclash-api');
+			assert.deepEqual(args, ['core-identity']);
+			return { code: 0, stdout: JSON.stringify(reply) };
+		}
+	}, {}, value => value, { extend: methods => methods }).installedStatus;
+	assert.deepEqual(await status(), reply);
+	reply = { installed: true, detected: true, kind: '', version: 'v1.2.3', repo: '' };
+	assert.deepEqual(await status(), { installed: true, detected: true, kind: null, version: 'v1.2.3', repo: null });
+	reply = { installed: false };
+	assert.deepEqual(await status(), { installed: false, version: null });
 }
 
 async function runInstall(state, loseStartResponse) {

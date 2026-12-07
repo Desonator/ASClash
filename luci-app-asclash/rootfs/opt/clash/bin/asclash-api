@@ -6,6 +6,11 @@
 
 CONFIG_FILE="/opt/clash/config.yaml"
 
+if [ "${1:-}" = core-identity ]; then
+	[ "$#" -eq 1 ] || exit 2
+	exec /opt/clash/lib/grouped-go/cidr-intersect core-identity
+fi
+
 validate_encoded_segment() {
 	[ -n "$1" ] || return 1
 	printf '%s' "$1" | awk '
