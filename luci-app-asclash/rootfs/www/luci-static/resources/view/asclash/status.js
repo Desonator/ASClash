@@ -228,19 +228,19 @@ function getWhitelistSummaryData(summary, whitelistFile) {
 
 function compareASClashVersions(left, right) {
     const parse = value => {
-        const match = String(value || '').match(/^v?(\d+(?:\.\d+){1,3})$/i);
-        return match ? match[1].split('.').map(part => Number(part)) : null;
+        const match = String(value || '').match(/^v?(\d+(?:\.\d+){1,3})(?:[~-]rc-?(\d+))?$/i);
+        return match ? { parts: match[1].split('.').map(Number), rc: match[2] === undefined ? Infinity : Number(match[2]) } : null;
     };
     const a = parse(left);
     const b = parse(right);
     if (!a || !b) return 0;
-    const count = Math.max(a.length, b.length);
+    const count = Math.max(a.parts.length, b.parts.length);
     for (let i = 0; i < count; i++) {
-        const av = a[i] || 0;
-        const bv = b[i] || 0;
+        const av = a.parts[i] || 0;
+        const bv = b.parts[i] || 0;
         if (av !== bv) return av > bv ? 1 : -1;
     }
-    return 0;
+    return a.rc === b.rc ? 0 : a.rc > b.rc ? 1 : -1;
 }
 
 function createASClashUpdateSection(runtimeBadges) {
