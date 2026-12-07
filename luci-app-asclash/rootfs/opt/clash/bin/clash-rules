@@ -5250,19 +5250,42 @@ refresh_multiple_direct_subnets() (
     publish_direct_subnets "$source" "$work/candidate" "$work"
 )
 
+direct_subnets_refresh_timestamp() {
+    local source="$1" cache="$2" helper="$3"
+    local memo=/tmp/clash/direct-subnets.updated digest="" key="" saved updated status after tmp
+    if [ -f "$cache" ]; then
+        digest=$(sha256sum < "$cache") || return 1
+        key=$(printf 'v1\n%s\n%s\n' "$source" "${digest%% *}" | sha256sum) || return 1
+        key=${key%% *}
+        if [ -r "$memo" ] && IFS='|' read -r saved updated < "$memo" && [ "$saved" = "$key" ]; then
+            case "$updated" in ''|*[!0-9]*) ;; *) printf '%s\n' "$updated"; return 0 ;; esac
+        fi
+    fi
+    case "$source" in
+        *' '*)
+            status=$("$helper" direct-subnet-sources-status "$cache" "$source") || return 1
+            updated=$(printf '%s\n' "$status" | sed -n '1s/^[^|]*|//p')
+            ;;
+        *)
+            status=$("$helper" direct-subnets-cache-status "$cache" "$source") || return 1
+            updated=${status#*|}
+            ;;
+    esac
+    case "$updated" in ''|*[!0-9]*) return 1 ;; esac
+    if [ -n "$key" ] && after=$(sha256sum < "$cache") && [ "$after" = "$digest" ] &&
+       tmp=$(mktemp "${memo}.XXXXXX"); then
+        printf '%s|%s\n' "$key" "$updated" > "$tmp" && mv -f "$tmp" "$memo" || rm -f "$tmp"
+    fi
+    printf '%s\n' "$updated"
+}
+
 refresh_direct_subnets() (
-    local source cache="/opt/clash/direct-subnets-cache.json" status updated now raw code
+    local source cache="/opt/clash/direct-subnets-cache.json" updated now raw code
     local helper="/opt/clash/lib/grouped-go/cidr-intersect" work
     source=$(direct_subnet_source) || exit 1
     [ -n "$source" ] || exit 0
     if [ "${1:-}" = periodic ]; then
-        case "$source" in
-            *' '*)
-                updated=$("$helper" direct-subnet-sources-status "$cache" "$source" | sed -n '1s/^[^|]*|//p') || exit 1 ;;
-            *)
-                status=$("$helper" direct-subnets-cache-status "$cache" "$source") || exit 1
-                updated=${status#*|} ;;
-        esac
+        updated=$(direct_subnets_refresh_timestamp "$source" "$cache" "$helper") || exit 1
         now=$(date +%s) || exit 1
         [ "${updated:-0}" -le "$now" ] && [ "$((now - ${updated:-0}))" -lt 86400 ] && exit 0
     fi

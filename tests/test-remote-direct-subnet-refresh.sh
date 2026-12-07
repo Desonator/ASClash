@@ -5,8 +5,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mock_root=$work
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-sed -n -e '/^direct_subnet_elements() {/,/^}/p' -e '/^publish_direct_subnets() {/,/^}/p' "$rules" |
+sed -n -e '/^direct_subnet_elements() {/,/^}/p' -e '/^publish_direct_subnets() {/,/^}/p' \
+    -e '/^direct_subnets_refresh_timestamp() {/,/^}/p' "$rules" |
     sed -e "s@/opt/clash/direct-subnets-cache.json@$work/cache@" \
+        -e "s@/tmp/clash/direct-subnets.updated@$work/updated@" \
         -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@" > "$work/functions"
 . "$work/functions"
 SETTINGS_FILE="$work/input-settings"
@@ -47,4 +49,25 @@ publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"
 grep -Fxq new "$work/cache"
 grep -Fxq 'flush set inet clash direct_subnets' "$work/applied"
 grep -Fxq 'add element inet clash direct_subnets { 192.0.2.0/24 }' "$work/applied"
+
+export mock_root
+cat > "$work/status" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$1" >> "$mock_root/status-calls"
+case "$1" in
+    direct-subnets-cache-status) printf '10|%s\n' "$(cat "$2")" ;;
+    direct-subnet-sources-status) printf '10|%s\nexample|10|200\n' "$(cat "$2")" ;;
+    *) exit 1 ;;
+esac
+EOF
+chmod +x "$work/status"
+printf '100\n' > "$work/cache"
+[ "$(direct_subnets_refresh_timestamp "$source" "$work/cache" "$work/status")" = 100 ]
+[ "$(direct_subnets_refresh_timestamp "$source" "$work/cache" "$work/status")" = 100 ]
+[ "$(wc -l < "$work/status-calls")" -eq 1 ]
+printf '200\n' > "$work/cache"
+[ "$(direct_subnets_refresh_timestamp "$source" "$work/cache" "$work/status")" = 200 ]
+[ "$(direct_subnets_refresh_timestamp "$source $source.changed" "$work/cache" "$work/status")" = 200 ]
+[ "$(wc -l < "$work/status-calls")" -eq 3 ]
+grep -Fxq direct-subnet-sources-status "$work/status-calls"
 echo 'GitHub subnet update, stale source and rollback checks passed.'
