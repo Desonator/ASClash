@@ -11,7 +11,7 @@ const WRITE_INLINE_MAX = 32768;
 const MAX_CLASH_TEST_ERROR_LEN = 8000;
 const LIST_PROGRESS_PATH = '/tmp/clash/asclash-list-progress';
 // The package build replaces this value with PKG_VERSION.
-const ASCLASH_VERSION = '4.8.6.2';
+const ASCLASH_VERSION = '4.8.6.3';
 
 function unescapeLogString(s) {
     return String(s)
