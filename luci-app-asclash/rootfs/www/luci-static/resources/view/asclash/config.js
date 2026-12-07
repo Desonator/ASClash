@@ -115,25 +115,6 @@ function parseYamlValue(yaml, key) {
     return m ? m[2].trim() : null;
 }
 
-async function getConfigValidatorInfo() {
-    const [installed, selectedRepo] = await Promise.all([
-        coreIdentity.installedStatus(),
-        coreIdentity.readRepository()
-    ]);
-    const expectedKind = selectedRepo.toLowerCase() === coreIdentity.OFFICIAL_REPO.toLowerCase() ? 'mihomo'
-        : selectedRepo.toLowerCase() === coreIdentity.PRIZRAK_REPO.toLowerCase() ? 'prizrak' : null;
-    const sourceMismatch = installed.repo
-        ? installed.repo.toLowerCase() !== selectedRepo.toLowerCase()
-        : expectedKind && ['prizrak', 'meow'].includes(installed.kind) && installed.kind !== expectedKind;
-    return {
-        selectedRepo,
-        installedName: coreIdentity.coreName(installed.kind),
-        installedVersion: installed.version,
-        sourceMismatch,
-        detected: installed.detected
-    };
-}
-
 function dashboardUrl(config, routerHost) {
     const tls = parseYamlValue(config, 'external-controller-tls');
     const address = tls || parseYamlValue(config, 'external-controller');
@@ -574,29 +555,10 @@ return view.extend({
             if (saved !== undefined) initialManual = saved;
             editStatus.textContent = editor.getValue().trim() !== initialManual.trim() ? _('Unsaved changes') : '';
         };
-        const running = await getServiceStatus();
-        const validatorInfo = await getConfigValidatorInfo();
-        const validatorNoticeContent = [
-            E('div', {}, [
-                E('strong', {}, _('Validator core') + ': '),
-                validatorInfo.detected
-                    ? `${validatorInfo.installedName}${validatorInfo.installedVersion ? ' ' + validatorInfo.installedVersion : ''}`
-                    : _('Unknown')
-            ]),
-            E('div', { 'style': 'margin-top: 3px;' }, [
-                E('strong', {}, _('Source for the next download') + ': '),
-                validatorInfo.selectedRepo
-            ]),
-        ];
-        if (validatorInfo.sourceMismatch) {
-            validatorNoticeContent.push(E('div', { 'style': 'margin-top: 4px; color: #b07800; font-weight: 600;' },
-                _('Installed core differs from the selected update source. Configuration validation uses the installed core.')
-            ));
-        }
-        const validatorNotice = E('div', {
-            'class': 'cbi-section-descr',
-            'style': 'margin: 8px 0 14px; padding: 9px 12px; border-left: 3px solid ' + (validatorInfo.sourceMismatch ? '#e0a800' : '#1684d6') + '; background: rgba(127,127,127,0.08);'
-        }, validatorNoticeContent);
+        const [running, installed] = await Promise.all([getServiceStatus(), coreIdentity.installedStatus()]);
+        const kernelLabel = installed.installed
+            ? [coreIdentity.coreName(installed.kind), installed.version].filter(Boolean).join(' ')
+            : _('Not Installed');
 
         const validateAndStageConfig = async function(scope) {
             if (remoteActive || editorMode !== 'manual') return null;
@@ -792,14 +754,24 @@ return view.extend({
         }, _('Save & Restart core'));
 
         const additionalLocalButtons = !remoteActive && (manual === null || manual === config) ? configApplyButtons : [];
-        const remoteNotice = E('p', { class: 'cbi-section-descr', hidden: !remoteActive },
-            _('Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML.'));
-        const draftNotice = E('p', { class: 'cbi-section-descr' },
+        const noticeStyle = 'margin:0 0 10px;padding:8px 10px;border-inline-start:3px solid #1684d6;' +
+            'border-radius:4px;background:rgba(127,127,127,.08);line-height:1.45;';
+        const remoteNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle },
             _('URL configuration preview (read-only). Copy it to the local editor to make changes.'));
-        remoteNotice.hidden = !remoteActive || !!remoteDraft;
-        draftNotice.hidden = !remoteActive || !remoteDraft;
+        const localNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle }, additionalLocalButtons.length ? [
+            E('div', {}, [
+                E('strong', {}, _('Save and reload without restarting')), ' — ',
+                _('Use for changes to rules and groups while keeping active connections.')
+            ]),
+            E('div', { style: 'margin-top:4px;' }, [
+                E('strong', {}, _('Save & Restart core')), ' — ',
+                _('Use after changing listeners, TUN or interception. Active connections must reconnect.')
+            ])
+        ] : _('Save a draft to keep your changes for later, or make the local configuration active to apply it.'));
+        remoteNotice.hidden = !remoteActive;
+        localNotice.hidden = remoteActive;
         const editorSection = E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
-            validatorNotice, remoteNotice, draftNotice,
+            localNotice, remoteNotice,
             E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
             E('div', { style: 'margin-top:4px;' }, [editStatus])
         ]);
@@ -809,8 +781,8 @@ return view.extend({
             const remote = mode === 'remote';
             editStatus.hidden = remote;
             editorSection.hidden = remote ? !remoteActive && !remoteDraft : manualBuffer === null;
-            remoteNotice.hidden = !remote || !!remoteDraft;
-            draftNotice.hidden = !remote || !remoteDraft;
+            remoteNotice.hidden = !remote;
+            localNotice.hidden = remote;
             if (editor) {
                 editor.setReadOnly(remote);
                 editor.setValue(remote ? (remoteDraft?.yaml ?? config) : (manualBuffer ?? ''), -1);
@@ -833,8 +805,8 @@ return view.extend({
                 remoteDraft = draft;
                 sourceState.draft = draft;
                 editorSection.hidden = false;
-                draftNotice.hidden = false;
-                remoteNotice.hidden = true;
+                remoteNotice.hidden = false;
+                localNotice.hidden = true;
                 if (editor) {
                     editor.setReadOnly(true);
                     editor.setValue(draft.yaml, -1);
@@ -853,7 +825,11 @@ return view.extend({
             E('div', {
                 'style': 'margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;'
             }, [
-                E('h2', { 'style': 'margin:0;' }, _('Clash Configuration')),
+                E('div', { style: 'display:flex;align-items:center;gap:10px;' }, [
+                    E('h2', { style: 'margin:0;' }, _('Clash Configuration')),
+                    E('span', { 'aria-hidden': 'true', style: 'width:2px;height:1.1em;background:currentColor;opacity:.38;border-radius:2px;' }),
+                    E('span', { role: 'img', 'aria-label': kernelLabel, title: kernelLabel }, [coreIdentity.coreIcon(installed.kind)])
+                ]),
                 E('div', {
                     'style': 'margin-left:auto;display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;column-gap:8px;row-gap:6px;'
                 }, [

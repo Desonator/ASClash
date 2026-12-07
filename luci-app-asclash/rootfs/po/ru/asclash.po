@@ -2512,3 +2512,12 @@ msgstr "Сохранение настроек…"
 
 msgid "Could not confirm the saved URL download setting."
 msgstr "Не удалось подтвердить, что настройка скачивания по URL сохранилась."
+
+msgid "Use for changes to rules and groups while keeping active connections."
+msgstr "Для изменения правил и групп с сохранением активных соединений."
+
+msgid "Use after changing listeners, TUN or interception. Active connections must reconnect."
+msgstr "После изменения слушателей, TUN или перехвата. Активным соединениям потребуется переподключение."
+
+msgid "Save a draft to keep your changes for later, or make the local configuration active to apply it."
+msgstr "Сохраните черновик, чтобы вернуться к правкам позже, или сделайте локальную конфигурацию активной, чтобы применить её."

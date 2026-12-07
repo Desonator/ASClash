@@ -253,13 +253,7 @@ function createKernelManagementSection(runtimeBadges) {
 			const [installed, arch, release] = await Promise.all([installedStatus(), view_asclash_utils.detectMihomoArchitecture(), latestRelease(repo).catch(() => null)]);
 			const separator = () => E('span', { 'aria-hidden': 'true', style: 'opacity:.55' }, '·');
 			const row = items => E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:4px 0;' }, items);
-			const icons = { prizrak: '👻', meow: '🐾' };
-			const coreIcon = installed.kind === 'mihomo'
-				? E('img', {
-					src: (L.env.resource || '/luci-static/resources') + '/view/asclash/mihomo.jpeg',
-					alt: '', width: 17, height: 17, style: 'border-radius:3px;vertical-align:middle;'
-				})
-				: E('span', { 'aria-hidden': 'true' }, icons[installed.kind] || '⚙️');
+			const coreIcon = coreIdentity.coreIcon(installed.kind);
 			const installState = E('strong', {}, installed.installed ? `✅ ${_('Installed')}` : `❌ ${_('Not Installed')}`);
 			const rows = [
 				row(installed.installed ? [

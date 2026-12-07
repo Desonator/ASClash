@@ -43,7 +43,18 @@ function coreName(kind) {
 	return names[kind] || _('Unknown');
 }
 
+function coreIcon(kind) {
+	if (kind === 'mihomo') {
+		return E('img', {
+			src: (L.env.resource || '/luci-static/resources') + '/view/asclash/mihomo.jpeg',
+			alt: '', width: 17, height: 17, style: 'border-radius:3px;vertical-align:middle;'
+		});
+	}
+	const icons = { prizrak: '👻', meow: '🐾' };
+	return E('span', { 'aria-hidden': 'true' }, icons[kind] || '⚙️');
+}
+
 return baseclass.extend({
 	OFFICIAL_REPO, PRIZRAK_REPO, REPO_PATTERN,
-	installedStatus, readRepository, coreName
+	installedStatus, readRepository, coreName, coreIcon
 });
