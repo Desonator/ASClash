@@ -202,13 +202,19 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
         ['osVersion', _('OS version'), 'x-ver-os'],
         ['model', _('Device model'), 'x-device-model']
     ]);
-    const advanced = E('details', { style: 'margin-top:10px;' }, [
-        E('summary', { style: 'cursor:pointer;' }, _('Advanced profile parameters')),
-        E('p', { class: 'cbi-section-descr', style: 'margin:6px 0;' },
-            _('Overrides the values of {core} and {version} in the User-Agent or subscription URL. Blank fields use the installed core.')),
-        profileFields([
-            ['core', _('Core override')],
-            ['version', _('Core version override')]
+    const advanced = E('details', {
+        style: 'margin-top:12px;border:1px solid var(--border-color-medium,rgba(127,127,127,.35));border-radius:4px;'
+    }, [
+        E('summary', {
+            style: 'cursor:pointer;padding:8px 10px;font-weight:600;background:rgba(127,127,127,.08);'
+        }, _('Advanced profile parameters')),
+        E('div', { style: 'padding:8px 10px 10px;border-top:1px solid var(--border-color-medium,rgba(127,127,127,.35));' }, [
+            E('p', { class: 'cbi-section-descr', style: 'margin:0 0 8px;' },
+                _('Overrides the values of {core} and {version} in the User-Agent or subscription URL. Blank fields use the installed core.')),
+            profileFields([
+                ['core', _('Core override')],
+                ['version', _('Core version override')]
+            ])
         ])
     ]);
     const send = fields.sendHWID = E('input', { type: 'checkbox', disabled: '' });
