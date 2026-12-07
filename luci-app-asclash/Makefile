@@ -32,7 +32,7 @@ define Package/$(PKG_NAME)
 	CATEGORY:=LuCI
 	SUBMENU:=3. Applications
 	TITLE:=$(LUCI_TITLE)
-	DEPENDS:=$(LUCI_DEPENDS)
+	DEPENDS:=$(LUCI_DEPENDS) $(if $(CONFIG_USE_APK),!luci-app-ssclash)
 	PKGARCH:=$(LUCI_PKGARCH)
 	CONFLICTS:=luci-app-ssclash
 endef
@@ -131,8 +131,11 @@ endef
 
 define Package/$(PKG_NAME)/preinst
 #!/bin/sh
-mkdir -p /opt/clash 2>/dev/null || true
-[ -f /opt/clash/config.yaml ] && cp -p /opt/clash/config.yaml /opt/clash/.config.yaml.upgrade.bak
+CLASH_DIR="$${IPKG_INSTROOT:-}/opt/clash"
+mkdir -p "$$CLASH_DIR" || exit 1
+if [ -f "$$CLASH_DIR/config.yaml" ]; then
+	cp -p "$$CLASH_DIR/config.yaml" "$$CLASH_DIR/.config.yaml.upgrade.bak" || exit 1
+fi
 exit 0
 endef
 
@@ -147,8 +150,11 @@ if [ -f "$$INIT_SCRIPT" ]; then
 	chown 0:0 "$$INIT_SCRIPT" || exit 1
 	chmod 0755 "$$INIT_SCRIPT" || exit 1
 fi
-if [ -f /opt/clash/.config.yaml.upgrade.bak ]; then
-	mv /opt/clash/.config.yaml.upgrade.bak /opt/clash/config.yaml
+CLASH_DIR="$${IPKG_INSTROOT:-}/opt/clash"
+if [ -f "$$CLASH_DIR/.config.yaml.upgrade.bak" ]; then
+	mv "$$CLASH_DIR/.config.yaml.upgrade.bak" "$$CLASH_DIR/config.yaml" || exit 1
+	FIRST_INSTALL=0
+elif [ "$${PKG_UPGRADE:-}" = "1" ]; then
 	FIRST_INSTALL=0
 else
 	FIRST_INSTALL=1

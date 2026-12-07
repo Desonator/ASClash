@@ -1,3 +1,5 @@
-+opt/clash/config.yaml
-+opt/clash/lst
-+opt/clash/lst/*
+# APK 3 applies protection during upgrades by directory.
++opt/clash/
+-opt/clash/bin/
+-opt/clash/lib/
+-opt/clash/ui/

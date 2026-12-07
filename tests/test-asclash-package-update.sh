@@ -93,8 +93,8 @@ extract_function package_install_confirmed > "$TEST_DIR/confirm"
 . "$TEST_DIR/confirm"
 opkg() { printf 'Package: luci-app-asclash\nVersion: %s\nStatus: %s\n' "$test_version" "$test_status"; }
 apk() {
-    [ "$*" = 'list --installed luci-app-asclash' ] || return 1
-    printf 'luci-app-asclash-%s aarch64_cortex-a53 {luci-app-asclash} (GPL-2.0) [installed]\n' "$test_version"
+    [ "$*" = 'list --installed --manifest luci-app-asclash' ] || return 1
+    printf 'luci-app-asclash %s\n' "$test_version"
 }
 test_version=4.8.6.0-r1
 test_status='install ok installed'
@@ -110,5 +110,8 @@ test_version=4.8.6.0-r2
 if package_install_confirmed ipk "$ipk" || package_install_confirmed apk "$apk_url"; then exit 1; fi
 test_version=4.8.5.0-r1
 if package_install_confirmed ipk "$ipk" || package_install_confirmed apk "$apk_url"; then exit 1; fi
+test_version=4.8.6.4_rc1-r1
+package_install_confirmed apk 'https://example.test/luci-app-asclash-4.8.6.4_rc1-r1_aarch64_cortex-a53.apk'
+if package_install_confirmed apk 'https://example.test/luci-app-asclash-4.8.6.4-r1_aarch64_cortex-a53.apk'; then exit 1; fi
 
 printf '%s\n' 'ASClash package release selection and installed version confirmation tests passed.'
