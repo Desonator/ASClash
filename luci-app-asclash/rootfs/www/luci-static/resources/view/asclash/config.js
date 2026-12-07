@@ -185,20 +185,22 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
     const feedback = E('div', { role: 'status', style: descriptionStyle });
     const profileFields = rows => E('div', {
         style: 'min-width:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px 14px;'
-    }, rows.map(([key, title]) => {
+    }, rows.map(([key, title, header]) => {
         const input = fields[key] = E('input', { id: 'subscription-profile-' + key,
             type: key === 'hwid' ? 'password' : 'text', class: 'cbi-input-text',
             autocomplete: 'off', disabled: '', style: 'width:100%;box-sizing:border-box;' });
         return E('div', { style: 'min-width:0;' }, [
-            E('label', { for: input.id, style: 'display:block;margin-bottom:4px;' }, title), input
+            E('label', { for: input.id, style: 'display:block;margin-bottom:4px;' }, header ? [
+                title + ' ', E('span', { class: 'cbi-section-descr', style: 'margin:0;font-size:.9em;white-space:nowrap;' }, '(' + header + ')')
+            ] : title), input
         ]);
     }));
     const grid = profileFields([
         ['userAgent', _('User-Agent')],
-        ['hwid', _('Custom HWID')],
-        ['deviceOS', _('Device OS')],
-        ['osVersion', _('OS version')],
-        ['model', _('Device model')]
+        ['hwid', _('Custom HWID'), 'x-hwid'],
+        ['deviceOS', _('Device OS'), 'x-device-os'],
+        ['osVersion', _('OS version'), 'x-ver-os'],
+        ['model', _('Device model'), 'x-device-model']
     ]);
     const advanced = E('details', { style: 'margin-top:10px;' }, [
         E('summary', { style: 'cursor:pointer;' }, _('Advanced profile parameters')),
