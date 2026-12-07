@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWANDNSProbeRetriesTruncatedReplyOverTCP(t *testing.T) {
@@ -304,6 +305,54 @@ func TestMultipleDirectSubnetSources(t *testing.T) {
 		if err != nil || strings.Join(rows, ",") != item.want {
 			t.Errorf("sources %q: got %v, %v; want %s", item.sources, rows, err, item.want)
 		}
+	}
+}
+
+func TestPreparedDirectSubnetSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	settings := filepath.Join(dir, "settings")
+	remote := filepath.Join(dir, directSubnetCacheName)
+	prepared := filepath.Join(dir, "prepared")
+	output := filepath.Join(dir, "output")
+	source := "https://raw.githubusercontent.com/example/project/main/direct.txt"
+	write := func(path, contents string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := func(fakeIPRange, want string) {
+		t.Helper()
+		if err := writePreparedDirectSubnetSnapshot(output, settings, fakeIPRange, remote, prepared); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(output)
+		if err != nil || string(got) != want {
+			t.Fatalf("snapshot = %q, %v; want %q", got, err, want)
+		}
+	}
+	write(settings, "DIRECT_SUBNETS=192.0.2.0/24\nDIRECT_SUBNETS_URL="+source+"\n")
+	write(remote, fmt.Sprintf(`{"source":%q,"rows":["203.0.113.0/24"]}`, source))
+	snapshot("198.18.0.0/15", "192.0.2.0/24\n203.0.113.0/24")
+	stamp := time.Unix(1000, 0)
+	if err := os.Chtimes(prepared, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	snapshot("198.18.0.0/15", "192.0.2.0/24\n203.0.113.0/24")
+	info, err := os.Stat(prepared)
+	if err != nil || !info.ModTime().Equal(stamp) {
+		t.Fatalf("cache was rewritten on a hit: %v, %v", info, err)
+	}
+	if err := os.Truncate(prepared, 110); err != nil {
+		t.Fatal(err)
+	}
+	snapshot("198.18.0.0/15", "192.0.2.0/24\n203.0.113.0/24")
+	write(remote, fmt.Sprintf(`{"source":%q,"rows":["203.0.114.0/24"]}`, source))
+	snapshot("198.18.0.0/15", "192.0.2.0/24\n203.0.114.0/24")
+	write(settings, "DIRECT_SUBNETS=\nDIRECT_SUBNETS_URL="+source+"\n")
+	snapshot("198.18.0.0/15", "203.0.114.0/24")
+	if err := writePreparedDirectSubnetSnapshot(output, settings, "203.0.114.0/24", remote, prepared); err == nil {
+		t.Fatal("cache reused despite overlap with changed Fake-IP range")
 	}
 }
 

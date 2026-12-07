@@ -4672,7 +4672,8 @@ prepare_firewall_config_snapshot() {
         parser_reason=stage-unavailable
     elif ! cp "$CONFIG_FILE" "$stage/source"; then
         parser_reason=config-copy-failed
-    elif profile_run firewall_config_go "$helper" read-firewall-config "$stage" "${SETTINGS_FILE:-}" < "$stage/source" 2>"$stage/parser-error"; then
+    elif profile_run firewall_config_go "$helper" read-firewall-config "$stage" "${SETTINGS_FILE:-}" "" \
+        /tmp/clash/direct-subnets.prepared < "$stage/source" 2>"$stage/parser-error"; then
         if cmp -s "$CONFIG_FILE" "$stage/source"; then
             parser_state=go
         else

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/md5"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -2085,6 +2086,93 @@ func directSubnetRows(settingsPath, fakeIPRange string, cachePaths ...string) ([
 	return mergeDirectSubnetRows(value, fakeIPRange, remote)
 }
 
+func preparedDirectSubnetKey(settings, remoteCache, fakeIPRange string) (string, error) {
+	key := sha256.New()
+	fmt.Fprintf(key, "direct-subnet-snapshot-v1\n%s\n", fakeIPRange)
+	for _, path := range []string{settings, remoteCache} {
+		file, err := os.Open(path)
+		if os.IsNotExist(err) {
+			key.Write([]byte{0})
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		digest := sha256.New()
+		_, err = io.Copy(digest, file)
+		file.Close()
+		if err != nil {
+			return "", err
+		}
+		key.Write([]byte{1})
+		key.Write(digest.Sum(nil))
+	}
+	return fmt.Sprintf("%x\n", key.Sum(nil)), nil
+}
+
+func reusePreparedDirectSubnets(path, output, key string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	header := make([]byte, len(key))
+	if _, err := io.ReadFull(file, header); err != nil || string(header) != key {
+		return false
+	}
+	var expected [sha256.Size]byte
+	if _, err := io.ReadFull(file, expected[:]); err != nil {
+		return false
+	}
+	dst, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return false
+	}
+	digest := sha256.New()
+	_, err = io.Copy(io.MultiWriter(dst, digest), file)
+	closeErr := dst.Close()
+	return err == nil && closeErr == nil && slices.Equal(expected[:], digest.Sum(nil))
+}
+
+func writePreparedDirectSubnetSnapshot(output, settings, fakeIPRange, remoteCache, prepared string) error {
+	if remoteCache == "" {
+		remoteCache = filepath.Join(filepath.Dir(settings), directSubnetCacheName)
+	}
+	key, keyErr := preparedDirectSubnetKey(settings, remoteCache, fakeIPRange)
+	if keyErr == nil && reusePreparedDirectSubnets(prepared, output, key) {
+		return nil
+	}
+	rows, err := directSubnetRows(settings, fakeIPRange, remoteCache)
+	if err != nil {
+		return err
+	}
+	data := []byte(strings.Join(rows, "\n"))
+	if err := os.WriteFile(output, data, 0600); err != nil {
+		return err
+	}
+	if keyErr != nil {
+		return nil
+	}
+	after, err := preparedDirectSubnetKey(settings, remoteCache, fakeIPRange)
+	if err != nil || after != key {
+		return nil
+	}
+	staged, err := os.CreateTemp(filepath.Dir(prepared), ".direct-subnets-prepared.*")
+	if err != nil {
+		return nil
+	}
+	defer os.Remove(staged.Name())
+	_, headerErr := staged.WriteString(key)
+	digest := sha256.Sum256(data)
+	_, digestErr := staged.Write(digest[:])
+	_, dataErr := staged.Write(data)
+	closeErr := staged.Close()
+	if headerErr == nil && digestErr == nil && dataErr == nil && closeErr == nil {
+		_ = os.Rename(staged.Name(), prepared)
+	}
+	return nil
+}
+
 func exportDirectSubnetCGI() error {
 	authorize := func(session string) bool {
 		request := fmt.Sprintf(`{"ubus_rpc_session":%q,"scope":"asclash","object":"direct-subnets","function":"download"}`, session)
@@ -2370,7 +2458,7 @@ func run(args []string) error {
 		}
 		return groupedRefreshBatch(previous, next, os.Stdout)
 	}
-	if len(args) >= 1 && len(args) <= 4 && args[0] == "read-firewall-config" {
+	if len(args) >= 1 && len(args) <= 5 && args[0] == "read-firewall-config" {
 		config, err := readFirewallConfig(os.Stdin)
 		if err != nil {
 			if _, ok := err.(firewallAliasError); ok {
@@ -2382,7 +2470,12 @@ func run(args []string) error {
 			return err
 		}
 		config.deriveRules()
-		if len(args) >= 3 {
+		if len(args) == 5 {
+			output := filepath.Join(args[1], "direct-subnets")
+			if err := writePreparedDirectSubnetSnapshot(output, args[2], config.FakeIPRange, args[3], args[4]); err != nil {
+				return err
+			}
+		} else if len(args) >= 3 {
 			rows, err := directSubnetRows(args[2], config.FakeIPRange, args[3:]...)
 			if err != nil {
 				return err
