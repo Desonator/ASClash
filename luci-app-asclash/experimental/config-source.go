@@ -181,6 +181,37 @@ func sourceReplaceField(node *yaml.Node, key string, value *yaml.Node) {
 	}
 }
 
+var sourceUnicodeEscape = regexp.MustCompile(`\\+U[0-9A-Fa-f]{8}`)
+
+// yaml.v3 escapes supplementary Unicode characters, including emoji and flags.
+// Keep their literal UTF-8 form only when re-encoding gives exactly the same YAML.
+func marshalSourceYAML(node *yaml.Node) ([]byte, error) {
+	encoded, err := yaml.Marshal(node)
+	if err != nil || !bytes.Contains(encoded, []byte(`\U`)) {
+		return encoded, err
+	}
+	literal := sourceUnicodeEscape.ReplaceAllFunc(encoded, func(value []byte) []byte {
+		slashes := len(value) - 9
+		if slashes%2 == 0 {
+			return value
+		}
+		code, err := strconv.ParseUint(string(value[slashes+1:]), 16, 32)
+		if err != nil || code < 0x10000 || code > 0x10ffff {
+			return value
+		}
+		return append(append([]byte(nil), value[:slashes-1]...), string(rune(code))...)
+	})
+	if !bytes.Equal(literal, encoded) {
+		var document yaml.Node
+		if yaml.Unmarshal(literal, &document) == nil {
+			if canonical, err := yaml.Marshal(&document); err == nil && bytes.Equal(canonical, encoded) {
+				return literal, nil
+			}
+		}
+	}
+	return encoded, nil
+}
+
 func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile) ([]byte, error) {
 	source, err := sourceYAMLMapping(downloaded)
 	if err != nil {
@@ -242,7 +273,7 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 			return nil, err
 		}
 	}
-	output, err := yaml.Marshal(source)
+	output, err := marshalSourceYAML(source)
 	if err != nil || len(output) > configSourceLimit {
 		return nil, errors.New("could not prepare source YAML")
 	}
@@ -350,7 +381,7 @@ func isolateSourceProviderPaths(candidate, current []byte) ([]byte, error) {
 	if !changed {
 		return candidate, nil
 	}
-	return yaml.Marshal(source)
+	return marshalSourceYAML(source)
 }
 
 func addSourceProviderHeaders(source *yaml.Node, profile configSourceProfile) error {
@@ -491,7 +522,7 @@ func prepareSubscriptionYAML(data []byte, profile configSourceProfile) ([]byte, 
 			return nil, err
 		}
 	}
-	return yaml.Marshal(node)
+	return marshalSourceYAML(node)
 }
 
 func runConfigSource(args []string) error {

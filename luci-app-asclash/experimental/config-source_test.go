@@ -223,3 +223,31 @@ func TestSubscriptionProfileReplacesAndRemovesManagedHeaders(t *testing.T) {
 		t.Fatalf("reset: %s %v", reset, err)
 	}
 }
+
+func TestSourcePreservesUnicodeNames(t *testing.T) {
+	const name = "\U0001F1E9\U0001F1EA Frankfurt \U0001F680"
+	const group = "\U0001F30D VPN"
+	downloaded := []byte(fmt.Sprintf("proxies: [{name: %q, type: direct}]\nproxy-groups: [{name: %q, type: select, proxies: [%q]}]\nrules: ['MATCH,%s']\n", name, group, name, group))
+	merged, err := mergeSourceSettings(downloaded, []byte("mode: rule\n"), configSourceProfile{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := isolateSourceProviderPaths(merged, []byte("mode: rule\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := sourceYAMLMapping(prepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxies, groups := sourceYAMLField(root, "proxies"), sourceYAMLField(root, "proxy-groups")
+	if sourceYAMLField(proxies.Content[0], "name").Value != name ||
+		sourceYAMLField(groups.Content[0], "name").Value != group ||
+		sourceYAMLField(groups.Content[0], "proxies").Content[0].Value != name ||
+		sourceYAMLField(root, "rules").Content[0].Value != "MATCH,"+group {
+		t.Fatalf("Unicode name or reference changed:\n%s", prepared)
+	}
+	if !bytes.Contains(prepared, []byte(name)) || !bytes.Contains(prepared, []byte(group)) {
+		t.Fatalf("Unicode names were escaped in the displayed YAML:\n%s", prepared)
+	}
+}
