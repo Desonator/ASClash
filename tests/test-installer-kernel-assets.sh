@@ -61,6 +61,7 @@ fi
 printf '%s\n' 'Installer kernel asset selection test passed.'
 
 {
+    extract_function apk_accepts_arch | sed "s@/etc/apk/arch@$TEST_DIR/apk-arch@g"
     extract_function detect_arch
     extract_function find_mihomo_asset
     extract_function install_deps

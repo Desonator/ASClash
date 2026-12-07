@@ -93,6 +93,14 @@ detect_openwrt() {
 # ================================================================
 #  2. Определение архитектуры → имя файла ядра mihomo
 # ================================================================
+apk_accepts_arch() {
+    if [ -s /etc/apk/arch ]; then
+        awk -v arch="$1" '$1 == arch { found=1 } END { exit !found }' /etc/apk/arch
+    else
+        [ "$(apk --print-arch 2>/dev/null)" = "$1" ]
+    fi
+}
+
 detect_arch() {
     ARCH_PKG="${DISTRIB_ARCH:-}"
     case "$ARCH_PKG" in
@@ -104,7 +112,7 @@ detect_arch() {
     esac
     case "$PKG_MGR" in
         apk)
-            [ "$(apk --print-arch 2>/dev/null)" = "$ARCH_PKG" ] ||
+            apk_accepts_arch "$ARCH_PKG" ||
                 die "Архитектура apk не совпадает с $ARCH_PKG"
             ;;
         opkg)
