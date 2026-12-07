@@ -152,26 +152,17 @@ function dashboardUrl(config, routerHost) {
     return url.href;
 }
 
-async function openDashboard() {
-    // Reserve the tab while the click still has browser user activation.
-    const tab = window.open('about:blank', '_blank');
-    if (!tab) {
-        ui.addNotification(null, E('p', _('Popup was blocked. Please allow popups for this site.')), 'warning');
-        return;
-    }
-    tab.opener = null;
-
+function openDashboard(config) {
     try {
-        if (!(await getServiceStatus())) {
-            tab.close();
-            ui.addNotification(null, E('p', _('Service is not running.')), 'error');
+        // Navigate during the click, without waiting on RPC after opening a blank tab.
+        const tab = window.open(dashboardUrl(config, window.location.hostname), '_blank');
+        if (!tab) {
+            ui.addNotification(null, E('p', _('Popup was blocked. Please allow popups for this site.')), 'warning');
             return;
         }
-
-        const config = await fs.read('/opt/clash/config.yaml');
-        tab.location.replace(dashboardUrl(config, window.location.hostname));
+        tab.opener = null;
+        tab.focus();
     } catch (error) {
-        tab.close();
         ui.addNotification(null, E('p', _('Failed to open dashboard: %s').format(error.message)), 'error');
     }
 }
@@ -868,7 +859,7 @@ return view.extend({
                 }, [
                     E('button', {
                         'class': 'btn',
-                        'click': openDashboard,
+                        'click': () => openDashboard(editorBaseConfig),
                         'style': 'margin:0 8px 0 0;'
                     }, _('Open Dashboard')),
                     (restartButton = E('button', {
