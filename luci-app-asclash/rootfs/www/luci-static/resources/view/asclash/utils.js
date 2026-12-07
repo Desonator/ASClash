@@ -277,6 +277,8 @@ async function stageValidatedConfig(content, scope = 'core') {
     let phase = 'writing temporary config';
     try {
         await writeFile(tempPath, content);
+        const prepared = await fs.exec(CONFIG_SAVE_HELPER, ['source', 'profile-prepare', tempPath]);
+        if (prepared.code !== 0) throw new Error(String(prepared.stderr || '').trim() || _('Configuration source operation failed'));
         phase = 'running core config test';
         const result = await fs.exec(CONFIG_SAVE_HELPER, ['validate-config', tempPath, scope]);
         if (result.code !== 0) {

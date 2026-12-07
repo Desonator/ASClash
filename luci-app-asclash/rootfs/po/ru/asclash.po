@@ -2347,3 +2347,21 @@ msgstr "Последнее успешное обновление из источ
 
 msgid "Add HWID to HTTP providers without custom headers"
 msgstr "Добавлять HWID в HTTP-провайдеры без собственных заголовков"
+
+msgid "Subscription device profile"
+msgstr "Профиль устройства для подписок"
+
+msgid "Save device profile"
+msgstr "Сохранить профиль"
+
+msgid "Restore profile defaults"
+msgstr "Восстановить профиль по умолчанию"
+
+msgid "Could not load subscription profile"
+msgstr "Не удалось загрузить профиль подписок"
+
+msgid "Profile saved. It will be used the next time configuration is applied or downloaded."
+msgstr "Профиль сохранён. Он будет использован при следующем применении или загрузке конфигурации."
+
+msgid "The profile is shared by manual and remote configurations. Blank fields use detected values. Existing provider headers take precedence."
+msgstr "Один профиль используется для ручной конфигурации и конфигурации из источника. Для пустых полей используются автоматически определённые значения. Собственные заголовки провайдера имеют приоритет."

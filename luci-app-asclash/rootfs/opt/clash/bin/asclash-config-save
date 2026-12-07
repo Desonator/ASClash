@@ -123,15 +123,22 @@ if [ "${1:-}" = source ]; then
             ) </dev/null >/dev/null 2>&1 &
             printf '%s\n' started
             ;;
-        status)
+        profile|status)
             [ "$#" -eq 2 ] || exit 2
-            exec "$helper" config-source status
+            exec "$helper" config-source "$2"
             ;;
-        check|remote|manual|tick)
+        check|remote|manual|tick|profile-save|profile-prepare)
             exec 8>>/var/run/asclash-config-source.flock || exit 1
             flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 1; }
             case "$2" in
-                check|remote)
+                profile-prepare)
+                    [ "$#" -eq 3 ] && valid_stage "$3" "$CONFIG_FILE" || exit 2
+                    prepared=$(mktemp "$CONFIG_FILE.tmp-profile-XXXXXX") || exit 1
+                    trap 'rm -f "$prepared"' EXIT
+                    "$helper" config-source profile-prepare < "$3" > "$prepared" && mv -f "$prepared" "$3"
+                    exit $?
+                    ;;
+                check|remote|profile-save)
                     [ "$#" -eq 3 ] && valid_stage "$3" "$SETTINGS_FILE" || exit 2
                     trap 'rm -f "$3"' EXIT
                     "$helper" config-source "$2" < "$3"

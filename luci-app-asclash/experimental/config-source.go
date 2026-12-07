@@ -362,9 +362,113 @@ func addSourceProviderHeaders(source *yaml.Node, profile configSourceProfile) er
 					&yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: field.value}}})
 			}
 		}
-		sourceReplaceField(provider, "header", headers)
+		provider.Content = append(provider.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "header", LineComment: managedSubscriptionHeader}, headers)
 	}
 	return nil
+}
+
+func resolveSubscriptionProfile(requestProfile configSourceProfile) configSourceProfile {
+	if requestProfile.DeviceOS == "" {
+		requestProfile.DeviceOS = "OpenWrt"
+	}
+	if requestProfile.OSVersion == "" {
+		if release, err := os.ReadFile("/etc/openwrt_release"); err == nil {
+			for _, line := range strings.Split(string(release), "\n") {
+				if value, ok := strings.CutPrefix(line, "DISTRIB_RELEASE="); ok {
+					requestProfile.OSVersion = strings.Trim(value, "'\"")
+					break
+				}
+			}
+		}
+	}
+	if requestProfile.Model == "" {
+		if model, err := os.ReadFile("/tmp/sysinfo/model"); err == nil {
+			requestProfile.Model = strings.TrimSpace(string(model))
+		}
+	}
+	if (requestProfile.SendHWID || requestProfile.ProviderHWID) && requestProfile.HWID == "" {
+		mac, err := os.ReadFile("/sys/class/net/eth0/address")
+		if err == nil {
+			requestProfile.HWID = automaticSourceHWID(string(mac))
+		}
+	}
+	return requestProfile
+}
+
+const profilePath = "/opt/clash/.subscription-profile.json"
+const managedSubscriptionHeader = "ASCLASH: subscription profile"
+
+func sourceProfile(saved configSourceProfile) (configSourceProfile, error) {
+	if raw, err := os.ReadFile(profilePath); err == nil {
+		var profile configSourceProfile
+		if json.Unmarshal(raw, &profile) != nil {
+			return profile, errors.New("invalid subscription profile")
+		}
+		return profile, nil
+	} else if !os.IsNotExist(err) {
+		return saved, err
+	}
+	if saved.ProviderHWID || saved.SendHWID || saved.HWID != "" || saved.UserAgent != "" ||
+		saved.DeviceOS != "" || saved.OSVersion != "" || saved.Model != "" || saved.Core != "" || saved.Version != "" {
+		return saved, nil
+	}
+	if settings, err := os.ReadFile(filepath.Join(configSourceDir, "settings")); err == nil {
+		for _, line := range strings.Split(string(settings), "\n") {
+			key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+			switch key {
+			case "ENABLE_HWID":
+				saved.ProviderHWID = value == "true"
+			case "HWID_USER_AGENT":
+				saved.UserAgent = value
+			case "HWID_DEVICE_OS":
+				saved.DeviceOS = value
+			}
+		}
+	}
+	if !saved.ProviderHWID {
+		saved.UserAgent, saved.DeviceOS = "", ""
+	}
+	return saved, nil
+}
+
+func decodeSourceProfile(input io.Reader) (configSourceProfile, error) {
+	var profile configSourceProfile
+	decoder := json.NewDecoder(io.LimitReader(input, 8192))
+	if decoder.Decode(&profile) != nil || decoder.Decode(new(any)) != io.EOF {
+		return profile, errors.New("invalid subscription profile")
+	}
+	return profile, nil
+}
+
+func prepareSubscriptionYAML(data []byte, profile configSourceProfile) ([]byte, error) {
+	if !profile.ProviderHWID && !bytes.Contains(data, []byte(managedSubscriptionHeader)) {
+		return data, nil
+	}
+	node, err := sourceYAMLMapping(data)
+	if err != nil {
+		return nil, err
+	}
+	if providers := sourceYAMLField(node, "proxy-providers"); providers != nil && providers.Kind == yaml.MappingNode {
+		for i := 1; i < len(providers.Content); i += 2 {
+			provider := providers.Content[i]
+			if provider.Kind != yaml.MappingNode {
+				continue
+			}
+			for j := 0; j+1 < len(provider.Content); j += 2 {
+				key := provider.Content[j]
+				if key.Value == "header" && strings.TrimPrefix(key.LineComment, "# ") == managedSubscriptionHeader {
+					sourceReplaceField(provider, "header", nil)
+					break
+				}
+			}
+		}
+	}
+	if profile.ProviderHWID {
+		if err := addSourceProviderHeaders(node, profile); err != nil {
+			return nil, err
+		}
+	}
+	return yaml.Marshal(node)
 }
 
 func runConfigSource(args []string) error {
@@ -380,7 +484,44 @@ func runConfigSource(args []string) error {
 	} else if !os.IsNotExist(err) {
 		return errors.New("could not read configuration source state")
 	}
+	global, err := sourceProfile(state.Profile)
+	if err != nil {
+		return err
+	}
 	switch args[0] {
+	case "profile":
+		global.URL, global.Hours = "", 0
+		core, _ := readInstalledCore(filepath.Join(configSourceDir, "bin/clash"), filepath.Join(configSourceDir, "bin/kernel-origin.json"))
+		return json.NewEncoder(os.Stdout).Encode(struct {
+			Profile   configSourceProfile `json:"profile"`
+			Automatic configSourceProfile `json:"automatic"`
+		}{global, resolveSubscriptionProfile(configSourceProfile{SendHWID: true}).withCore(core)})
+	case "profile-save":
+		profile, err := decodeSourceProfile(os.Stdin)
+		if err != nil {
+			return err
+		}
+		profile.URL, profile.Hours = "https://example.invalid/", 0
+		if err := profile.validate(); err != nil {
+			return err
+		}
+		profile.URL = ""
+		return writeListFile(profilePath, func(file *os.File) error { return json.NewEncoder(file).Encode(profile) })
+	case "profile-prepare":
+		data, err := io.ReadAll(io.LimitReader(os.Stdin, maxListBytes+1))
+		if err != nil || len(data) > maxListBytes {
+			return errors.New("invalid configuration size")
+		}
+		if global.ProviderHWID {
+			core, _ := readInstalledCore(filepath.Join(configSourceDir, "bin/clash"), filepath.Join(configSourceDir, "bin/kernel-origin.json"))
+			global = resolveSubscriptionProfile(global).withCore(core)
+		}
+		prepared, err := prepareSubscriptionYAML(data, global)
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(prepared)
+		return err
 	case "status":
 		return json.NewEncoder(os.Stdout).Encode(state)
 	case "check", "remote", "manual", "tick":
@@ -404,7 +545,8 @@ func runConfigSource(args []string) error {
 	} else {
 		profile = state.Profile
 	}
-	return applySourceConfig(args[0], statePath, state, profile)
+	global.URL, global.Hours = profile.URL, profile.Hours
+	return applySourceConfig(args[0], statePath, state, global)
 }
 
 func applySourceConfig(action, statePath string, state configSourceState, profile configSourceProfile) error {
@@ -425,6 +567,10 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		manual := candidate
 		candidate, err = mergeSourceSettings(manual, current, configSourceProfile{})
 		if err == nil {
+			core, _ := readInstalledCore(filepath.Join(configSourceDir, "bin/clash"), filepath.Join(configSourceDir, "bin/kernel-origin.json"))
+			candidate, err = prepareSubscriptionYAML(candidate, resolveSubscriptionProfile(profile).withCore(core))
+		}
+		if err == nil {
 			if original, parseErr := sourceYAMLMapping(manual); parseErr == nil {
 				if normalized, marshalErr := yaml.Marshal(original); marshalErr == nil && bytes.Equal(normalized, candidate) {
 					candidate = manual
@@ -436,31 +582,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		if coreErr != nil || !core.Detected {
 			return errors.New("could not determine installed core")
 		}
-		requestProfile := profile
-		if requestProfile.DeviceOS == "" {
-			requestProfile.DeviceOS = "OpenWrt"
-		}
-		if requestProfile.OSVersion == "" {
-			if release, err := os.ReadFile("/etc/openwrt_release"); err == nil {
-				for _, line := range strings.Split(string(release), "\n") {
-					if value, ok := strings.CutPrefix(line, "DISTRIB_RELEASE="); ok {
-						requestProfile.OSVersion = strings.Trim(value, "'\"")
-						break
-					}
-				}
-			}
-		}
-		if requestProfile.Model == "" {
-			if model, err := os.ReadFile("/tmp/sysinfo/model"); err == nil {
-				requestProfile.Model = strings.TrimSpace(string(model))
-			}
-		}
-		if (requestProfile.SendHWID || requestProfile.ProviderHWID) && requestProfile.HWID == "" {
-			mac, err := os.ReadFile("/sys/class/net/eth0/address")
-			if err == nil {
-				requestProfile.HWID = automaticSourceHWID(string(mac))
-			}
-		}
+		requestProfile := resolveSubscriptionProfile(profile)
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = nil
 		client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

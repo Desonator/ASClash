@@ -160,3 +160,21 @@ func TestSourceProviderHWIDLeavesExplicitHeaders(t *testing.T) {
 		t.Fatalf("unexpected provider headers:\n%s", result)
 	}
 }
+
+func TestSubscriptionProfileReplacesAndRemovesManagedHeaders(t *testing.T) {
+	original := []byte("proxy-providers:\n  automatic:\n    type: http\n  owned:\n    type: http\n    header: {User-Agent: [my-client]}\n")
+	profile := configSourceProfile{ProviderHWID: true, HWID: "existing-device"}
+	initial, err := prepareSubscriptionYAML(original, profile)
+	if err != nil || !bytes.Contains(initial, []byte(profile.HWID)) {
+		t.Fatalf("first apply: %s %v", initial, err)
+	}
+	profile.HWID = "replaced-device"
+	changed, err := prepareSubscriptionYAML(initial, profile)
+	if err != nil || bytes.Contains(changed, []byte("existing-device")) || !bytes.Contains(changed, []byte("replaced-device")) {
+		t.Fatalf("replacement: %s %v", changed, err)
+	}
+	reset, err := prepareSubscriptionYAML(changed, configSourceProfile{})
+	if err != nil || bytes.Contains(reset, []byte("replaced-device")) || !bytes.Contains(reset, []byte("my-client")) {
+		t.Fatalf("reset: %s %v", reset, err)
+	}
+}

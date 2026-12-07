@@ -228,21 +228,14 @@ async function initializeAceEditor(content) {
     });
 }
 
-function createConfigSourcePanel(state, validatorInfo, canSwitch) {
+function createConfigSourcePanel(state, canSwitch) {
     const profile = state.profile || {};
     const helper = '/opt/clash/bin/asclash-config-save';
     const feedback = E('p', { role: 'status' });
     const fields = {};
     const rows = [
         ['url', _('Configuration source URL'), 'password', 'https://…'],
-        ['hours', _('Update interval in hours (0 for manual)'), 'number', '0'],
-        ['core', _('Core override'), 'text', validatorInfo.installedName || _('Unknown')],
-        ['version', _('Core version override'), 'text', validatorInfo.installedVersion || _('Unknown')],
-        ['hwid', _('Custom HWID'), 'password', _('Automatic')],
-        ['userAgent', _('User-Agent'), 'text', 'ASClash/{version} ({core})'],
-        ['deviceOS', _('Device OS'), 'text', 'OpenWrt'],
-        ['osVersion', _('OS version'), 'text', _('Automatic')],
-        ['model', _('Device model'), 'text', _('Automatic')]
+        ['hours', _('Update interval in hours (0 for manual)'), 'number', '0']
     ].map(([key, title, type, placeholder]) => {
         const field = fields[key] = E('input', {
             type, id: 'asclash-source-' + key, value: profile[key] ?? '',
@@ -253,10 +246,6 @@ function createConfigSourcePanel(state, validatorInfo, canSwitch) {
             E('label', { for: field.id, style: 'min-width:225px;' }, title), field
         ]);
     });
-    const hwid = E('input', { type: 'checkbox' });
-    hwid.checked = !!profile.sendHWID;
-    const providerHwid = E('input', { type: 'checkbox' });
-    providerHwid.checked = !!profile.providerHWID;
     let busy = false;
     const buttons = [];
     const run = action => async () => {
@@ -272,8 +261,6 @@ function createConfigSourcePanel(state, validatorInfo, canSwitch) {
                 const values = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value.trim()]));
                 values.hours = Number(values.hours || 0);
                 if (!Number.isInteger(values.hours)) throw new Error(_('Invalid update interval'));
-                values.sendHWID = hwid.checked;
-                values.providerHWID = providerHwid.checked;
                 stage = '/opt/clash/settings.tmp-source-' + token;
                 await view_asclash_utils.writeFile(stage, JSON.stringify(values));
                 args.push(stage);
@@ -321,8 +308,7 @@ function createConfigSourcePanel(state, validatorInfo, canSwitch) {
         E('p', {}, state.mode === 'remote' ? _('Source configuration is active') : _('Manual configuration is active')),
         ...(state.updated ? [E('p', {}, _('Last successful source update: %s').format(new Date(state.updated * 1000).toLocaleString()))] : []),
         ...rows,
-        E('label', {}, [hwid, ' ', _('Send HWID with source requests')]),
-        E('div', {}, [E('label', {}, [providerHwid, ' ', _('Add HWID to HTTP providers without custom headers')])]),
+        E('p', {}, [E('a', { href: L.url('admin', 'services', 'asclash', 'settings') + '#asclash-subscription-profile' }, _('Subscription device profile'))]),
         E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;' }, buttons),
         feedback
     ]);
@@ -393,7 +379,8 @@ return view.extend({
                 return null;
             }
 
-            return { value, previousConfig, previousRevision, stagedPath: staged.path };
+            const preparedValue = await fs.read(staged.path);
+            return { value: preparedValue, previousConfig, previousRevision, stagedPath: staged.path, prepared: preparedValue !== value };
         };
 
         const saveAndRestartCore = async function() {
@@ -411,6 +398,7 @@ return view.extend({
 
                 phase = 'committing configuration';
                 await view_asclash_utils.commitStagedConfig(stagedConfig.stagedPath, stagedConfig.previousRevision);
+                if (stagedConfig.prepared) editor.setValue(stagedConfig.value, -1);
                 editorBaseConfig = stagedConfig.value;
                 updateEditStatus();
                 ui.addNotification(null, E('p', _('Configuration saved successfully.')), 'info');
@@ -462,6 +450,7 @@ return view.extend({
                 if (staged === null) return;
                 phase = 'committing configuration';
                 const newRevision = await view_asclash_utils.commitStagedConfig(staged.stagedPath, staged.previousRevision);
+                if (staged.prepared) editor.setValue(staged.value, -1);
                 editorBaseConfig = staged.value;
                 updateEditStatus();
 
@@ -588,7 +577,7 @@ return view.extend({
                 ])
             ]),
             faq.panel,
-            createConfigSourcePanel(sourceState, validatorInfo, () => {
+            createConfigSourcePanel(sourceState, () => {
                 if (configApplyInProgress) return false;
                 if (remoteActive || editor.getValue().trim() === editorBaseConfig.trim()) return true;
                 ui.addNotification(null, E('p', _('Save manual changes before switching configuration source.')), 'warning');

@@ -160,126 +160,6 @@ function createInterfaceEntry(name) {
 }
 
 // =============================================================================
-// SECTION: HWID (device fingerprint) collection and YAML injection
-// NOTE: This feature is opt-in (disabled by default). When enabled it sends
-//       a hashed MAC address, OpenWrt version, and device model as custom HTTP
-//       headers to every proxy-provider request. See createAdditionalSettings()
-//       for the UI toggle and its description.
-// =============================================================================
-
-async function getHwidValues() {
-    try {
-        let hwid = 'unknown';
-        try {
-            const macResult = await fs.exec('/bin/sh', ['-c',
-                "cat /sys/class/net/eth0/address 2>/dev/null | tr -d ':' | md5sum | cut -c1-14"
-            ]);
-            if (macResult.code === 0 && macResult.stdout) {
-                hwid = macResult.stdout.trim();
-            }
-        } catch (e) {}
-
-        let verOs = 'unknown';
-        try {
-            const verResult = await fs.exec('/bin/sh', ['-c',
-                ". /etc/openwrt_release && echo $DISTRIB_RELEASE"
-            ]);
-            if (verResult.code === 0 && verResult.stdout) {
-                verOs = verResult.stdout.trim();
-            }
-        } catch (e) {}
-
-        let deviceModel = 'Router';
-        try {
-            const modelResult = await fs.exec('/bin/sh', ['-c',
-                "cat /tmp/sysinfo/model 2>/dev/null"
-            ]);
-            if (modelResult.code === 0 && modelResult.stdout) {
-                deviceModel = modelResult.stdout.trim();
-            }
-        } catch (e) {}
-
-        return { hwid, verOs, deviceModel };
-    } catch (e) {
-        return {
-            hwid: 'unknown',
-            verOs: 'unknown',
-            deviceModel: 'Router'
-        };
-    }
-}
-
-function addHwidToYaml(yamlContent, userAgent, deviceOS, hwid, verOs, deviceModel) {
-    const lines = yamlContent.split('\n');
-    const result = [];
-    let inProxyProviders = false;
-    let inProvider = false;
-    let currentProvider = [];
-    let hasHeader = false;
-
-    function flushProvider() {
-        result.push(...currentProvider);
-        if (!hasHeader) {
-            while (result.length > 0 && result[result.length - 1].trim() === '') {
-                result.pop();
-            }
-            result.push('    header:');
-            result.push(`      User-Agent: [${userAgent}]`);
-            result.push(`      x-hwid: [${hwid}]`);
-            result.push(`      x-device-os: [${deviceOS}]`);
-            result.push(`      x-ver-os: [${verOs}]`);
-            result.push(`      x-device-model: [${deviceModel}]`);
-            result.push('');
-        }
-    }
-
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-
-        if (line.match(/^proxy-providers:\s*$/)) {
-            inProxyProviders = true;
-            result.push(line);
-            continue;
-        }
-
-        if (inProxyProviders) {
-            if (line.match(/^[a-zA-Z]/)) {
-                if (inProvider) flushProvider();
-                inProxyProviders = false;
-                inProvider = false;
-                result.push(line);
-                continue;
-            }
-
-            const providerMatch = line.match(/^  ([a-zA-Z0-9_-]+):\s*$/);
-            if (providerMatch) {
-                if (inProvider) flushProvider();
-                currentProvider = [line];
-                inProvider = true;
-                hasHeader = false;
-                continue;
-            }
-
-            if (inProvider && line.match(/^    header:\s*$/)) {
-                hasHeader = true;
-            }
-
-            if (inProvider) {
-                currentProvider.push(line);
-            } else {
-                result.push(line);
-            }
-        } else {
-            result.push(line);
-        }
-    }
-
-    if (inProvider) flushProvider();
-
-    return result.join('\n');
-}
-
-// =============================================================================
 // SECTION: config.yaml transformations
 // These functions perform text-based mutations of the YAML config.  They rely
 // on heuristic line scanning (not a full YAML parser) and are sensitive to
@@ -798,18 +678,6 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
         const configContent = await fs.read('/opt/clash/config.yaml');
         if (!configContent.trim()) throw new Error(_('The current configuration is empty.'));
         let updatedConfig = transformProxyMode(configContent, proxyMode, tunStack);
-
-        if (enableHwid) {
-            const hwidValues = await getHwidValues();
-            updatedConfig = addHwidToYaml(
-                updatedConfig,
-                hwidUserAgent,
-                hwidDeviceOS,
-                hwidValues.hwid,
-                hwidValues.verOs,
-                hwidValues.deviceModel
-            );
-        }
 
         if (Array.isArray(managedDirectIPs)) {
             updatedConfig = removeLegacyDeviceDirectRules(updatedConfig);
@@ -1810,7 +1678,7 @@ function createDirectSubnetsSection(value, savedUrl) {
     };
 }
 
-function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, enableHwid, hwidUserAgent, hwidDeviceOS, wanDnsEnabled, wanDnsPort, blockEncryptedDns) {
+function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns) {
     const dns = E('div', { style: 'display:grid;gap:8px;margin:10px 0;min-width:0;' });
     const settingsContainer = E('div', { style: 'display:grid;gap:8px;margin:10px 0;' });
 
@@ -1927,87 +1795,94 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         smartWeightsCheckbox.checked = showSmartWeights;
     }, 0);
 
-    const hwidCheckbox = E('input', {
-        'type': 'checkbox',
-        'id': 'enable_hwid'
-    });
-
-    const hwidLabel = E('label', {
-        'for': 'enable_hwid',
-        'style': cardStyle
-    }, [
-        E('span', { 'style': cardHeaderStyle }, [
-            hwidCheckbox,
-            E('span', '🔑 ' + _('Add HWID headers to subscriptions'))
-        ]),
-        E('span', { 'style': cardDescStyle },
-            _('Automatically adds HWID headers to proxy-providers for device tracking (Remnawave compatibility).'))
-    ]);
-
-    settingsContainer.appendChild(hwidLabel);
-
-    const hwidAdvancedContainer = E('div', {
-        'id': 'hwid_advanced',
-        'style': 'display: none; padding: 10px 12px; border: 1px solid ' + PANEL_BORDER + '; border-radius: 4px; background: ' + PANEL_ITEM_BG + '; color: ' + PANEL_TEXT + '; margin-top: 10px;'
-    });
-
-    const hwidFieldsGrid = E('div', {
-        'style': 'display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 14px;'
-    }, [
-        E('div', {}, [
-            E('label', {
-                'for': 'hwid_user_agent',
-                'style': 'display: block; font-weight: 600; font-size: 12px; margin-bottom: 3px;'
-            }, _('User-Agent')),
-            E('input', {
-                'type': 'text',
-                'id': 'hwid_user_agent',
-                'class': 'cbi-input-text',
-                'value': hwidUserAgent || 'ASClash',
-                'placeholder': 'ASClash',
-                'style': PANEL_INPUT_STYLE
-            })
-        ]),
-        E('div', {}, [
-            E('label', {
-                'for': 'hwid_device_os',
-                'style': 'display: block; font-weight: 600; font-size: 12px; margin-bottom: 3px;'
-            }, _('Device OS')),
-            E('input', {
-                'type': 'text',
-                'id': 'hwid_device_os',
-                'class': 'cbi-input-text',
-                'value': hwidDeviceOS || 'OpenWrt',
-                'placeholder': 'OpenWrt',
-                'style': PANEL_INPUT_STYLE
-            })
-        ])
-    ]);
-
-    const hwidHint = E('div', {
-        'style': cardDescStyle + 'margin-top:8px;'
-    }, _('Values sent in HTTP headers of proxy-provider requests (User-Agent / x-device-os).'));
-
-    hwidAdvancedContainer.appendChild(hwidFieldsGrid);
-    hwidAdvancedContainer.appendChild(hwidHint);
-
-    setTimeout(() => {
-        hwidCheckbox.checked = enableHwid;
-        if (enableHwid) {
-            hwidAdvancedContainer.style.display = 'block';
-        }
-    }, 0);
-
-    hwidCheckbox.addEventListener('change', function() {
-        if (this.checked) {
-            hwidAdvancedContainer.style.display = 'block';
-        } else {
-            hwidAdvancedContainer.style.display = 'none';
-        }
-    });
-
-    const advanced = settingsDisclosure(_('Additional Settings'), [settingsContainer, hwidAdvancedContainer]);
+    const profileCard = createSubscriptionProfileCard();
+    const advanced = settingsDisclosure(_('Additional Settings'), [settingsContainer, profileCard]);
+    if (window.location.hash === '#asclash-subscription-profile') advanced.open = true;
     return { dns, advanced };
+}
+
+function createSubscriptionProfileCard() {
+    const helper = '/opt/clash/bin/asclash-config-save';
+    const fields = {};
+    let loaded = false;
+    let busy = false;
+    const feedback = E('div', { role: 'status', style: SETTINGS_DESCRIPTION_STYLE });
+    const grid = E('div', {
+        style: 'min-width:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px 14px;'
+    }, [
+        ['userAgent', _('User-Agent')],
+        ['hwid', _('Custom HWID')],
+        ['deviceOS', _('Device OS')],
+        ['osVersion', _('OS version')],
+        ['model', _('Device model')],
+        ['core', _('Core override')],
+        ['version', _('Core version override')]
+    ].map(([key, title]) => {
+        const input = fields[key] = E('input', { id: 'subscription-profile-' + key,
+            type: key === 'hwid' ? 'password' : 'text', class: 'cbi-input-text',
+            autocomplete: 'off', disabled: '', style: 'width:100%;box-sizing:border-box;' + PANEL_INPUT_STYLE });
+        return E('div', { style: 'min-width:0;' }, [
+            E('label', { for: input.id, style: 'display:block;margin-bottom:4px;' + SETTINGS_LABEL_STYLE }, title), input
+        ]);
+    }));
+    const send = fields.sendHWID = E('input', { type: 'checkbox', disabled: '' });
+    const providers = fields.providerHWID = E('input', { type: 'checkbox', disabled: '' });
+    const buttons = [];
+    function fill(profile) {
+        for (const [key, element] of Object.entries(fields)) {
+            if (element.type === 'checkbox') element.checked = Boolean(profile[key]);
+            else element.value = profile[key] || '';
+        }
+    }
+    function syncDisabled() {
+        [...Object.values(fields), ...buttons].forEach(element => { element.disabled = busy || !loaded; });
+    }
+    async function save(reset) {
+        if (busy || !loaded) return;
+        busy = true;
+        syncDisabled();
+        const stage = '/opt/clash/settings.tmp-subscription-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+        try {
+            const values = reset ? {} : Object.fromEntries(Object.entries(fields).map(([key, element]) =>
+                [key, element.type === 'checkbox' ? element.checked : element.value.trim()]));
+            await view_asclash_utils.writeFile(stage, JSON.stringify(values));
+            const reply = await fs.exec(helper, ['source', 'profile-save', stage]);
+            if (reply.code !== 0) throw new Error(String(reply.stderr || '').trim() || _('Configuration source operation failed'));
+            fill(values);
+            feedback.textContent = _('Profile saved. It will be used the next time configuration is applied or downloaded.');
+        } catch (e) {
+            feedback.textContent = e.message || String(e);
+        } finally {
+            await view_asclash_utils.discardStagedConfig(stage);
+            busy = false;
+            syncDisabled();
+        }
+    }
+    buttons.push(E('button', { type: 'button', class: 'btn', disabled: '', click: () => save(false) }, _('Save device profile')));
+    buttons.push(E('button', { type: 'button', class: 'btn', disabled: '', click: () => save(true) }, _('Restore profile defaults')));
+    fs.exec(helper, ['source', 'profile']).then(reply => {
+        if (reply.code !== 0) throw new Error(_('Could not load subscription profile'));
+        const { profile, automatic } = JSON.parse(reply.stdout);
+        fill(profile);
+        for (const [key, element] of Object.entries(fields)) {
+            if (element.type !== 'checkbox') element.placeholder = key === 'hwid' ? _('Automatic') : (automatic[key] || _('Automatic'));
+        }
+        loaded = true;
+        syncDisabled();
+    }).catch(e => { feedback.textContent = e.message || String(e); });
+
+    return E('section', { id: 'asclash-subscription-profile', style: settingsCardStyle() }, [
+        settingsFaq('asclash-subscription-faq',
+            E('h4', { style: 'margin:0;' + SETTINGS_SUBHEADING_STYLE }, '🔑 ' + _('Subscription device profile')),
+            E('p', { style: 'margin:0;' }, _('The profile is shared by manual and remote configurations. Blank fields use detected values. Existing provider headers take precedence.'))),
+        grid,
+        E('div', { style: 'display:grid;gap:6px;margin:10px 0;' + SETTINGS_DESCRIPTION_STYLE }, [
+            E('label', {}, [send, ' ', _('Send HWID with source requests')]),
+            E('label', {}, [providers, ' ', _('Add HWID to HTTP providers without custom headers')])
+        ]),
+        E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;' }, buttons),
+        feedback
+    ]);
 }
 
 async function updateInterfaceCheckboxes(newMode) {
@@ -2147,9 +2022,6 @@ return view.extend({
             settings.forceDnsRedirect,
             settings.useTmpfsRules,
             settings.showSmartWeights,
-            settings.enableHwid,
-            settings.hwidUserAgent,
-            settings.hwidDeviceOS,
             settings.wanDnsEnabled,
             settings.wanDnsPort,
             settings.blockEncryptedDns
@@ -2216,9 +2088,6 @@ return view.extend({
                 const forceDnsRedirect = dns.querySelector('#force_dns_redirect').checked;
                 const useTmpfsRules = advanced.querySelector('#use_tmpfs_rules')?.checked ?? true;
                 const showSmartWeights = advanced.querySelector('#show_smart_weights')?.checked ?? true;
-                const enableHwid = advanced.querySelector('#enable_hwid')?.checked || false;
-                const hwidUserAgent = advanced.querySelector('#hwid_user_agent')?.value || 'ASClash';
-                const hwidDeviceOS = advanced.querySelector('#hwid_device_os')?.value || 'OpenWrt';
                 const selectedDirectDevices = deviceDirectSection.getSelectedDevices();
                 let managedDirectIPs = null;
                 if (Array.isArray(selectedDirectDevices)) {
@@ -2276,9 +2145,9 @@ return view.extend({
                     useTmpfsRules,
                     showSmartWeights,
                     selected,
-                    enableHwid,
-                    hwidUserAgent,
-                    hwidDeviceOS,
+                    settings.enableHwid,
+                    settings.hwidUserAgent,
+                    settings.hwidDeviceOS,
                     settings.mihomoReleaseRepo,
                     managedDirectIPs,
                     dns.querySelector('#wan_dns_enabled').checked,
