@@ -310,7 +310,7 @@ function createSubscriptionProfileCard(cardStyle) {
     body.hidden = true;
     const toggle = E('button', {
         type: 'button', 'aria-controls': body.id, 'aria-expanded': 'false',
-        style: 'display:flex;align-items:baseline;gap:6px;min-width:0;padding:2px 0;border:0;background:transparent;color:inherit;text-align:start;white-space:normal;cursor:pointer;',
+        style: 'display:flex;align-items:center;gap:6px;min-width:0;padding:2px 0;line-height:1.35;border:0;background:transparent;color:inherit;text-align:start;white-space:normal;cursor:pointer;',
         click: () => {
             body.hidden = !body.hidden;
             toggle.setAttribute('aria-expanded', String(!body.hidden));
@@ -318,7 +318,7 @@ function createSubscriptionProfileCard(cardStyle) {
         }
     }, [
         marker,
-        E('span', { style: 'display:flex;flex-wrap:wrap;gap:3px 8px;min-width:0;' }, [
+        E('span', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px;min-width:0;' }, [
             E('strong', {}, '🔑 ' + _('Subscription device profile')), summary
         ])
     ]);
@@ -331,7 +331,7 @@ function createSubscriptionProfileCard(cardStyle) {
     ]);
 }
 
-function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, canApply, manualSaved, remoteSaved, copyRemote) {
+function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, canApply, manualSaved, remoteSaved, copyRemote, additionalLocalButtons) {
     const profile = state.draft || state.profile || {};
     const helper = '/opt/clash/bin/asclash-config-save';
     const downloadStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
@@ -463,6 +463,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     } }, _('Copy to local editor'));
 
     function updateControls() {
+        additionalLocalButtons.forEach(button => { button.disabled = busy; });
         const remote = mode === 'remote';
         const url = fields.url.value.trim();
         const ready = !remote || hasRemoteDraft(url);
@@ -501,7 +502,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         activationStatus
     ]);
     const localActions = E('div', { style: 'margin-top:10px;' }, [
-        E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, [save, activateLocal]),
+        E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, [save, activateLocal, ...additionalLocalButtons]),
         editorStatus
     ]);
     fields.url.addEventListener('input', updateControls);
@@ -779,22 +780,17 @@ return view.extend({
 
         const faq = view_asclash_utils.createFaq('asclash-config-faq',
             E('p', { style: 'margin:0;' }, _('Both actions validate the YAML with the installed core before saving. Reloading uses the Mihomo API and keeps active connections. Restart the core after changing listeners, TUN or the interception mode; active connections will reconnect.')));
-        const manualActions = E('details', { style: 'margin-top:10px;', hidden: remoteActive }, [
-            E('summary', {}, _('Additional apply options')),
-            E('div', { style: 'display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:8px;' }, configApplyButtons),
-        ]);
+        const additionalLocalButtons = !remoteActive && (manual === null || manual === config) ? configApplyButtons : [];
         const remoteNotice = E('p', { class: 'cbi-section-descr', hidden: !remoteActive },
             _('Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML.'));
         const draftNotice = E('p', { class: 'cbi-section-descr' },
             _('URL configuration preview (read-only). Copy it to the local editor to make changes.'));
-        manualActions.hidden = remoteActive || (manual !== null && manual !== config);
         remoteNotice.hidden = !remoteActive || !!remoteDraft;
         draftNotice.hidden = !remoteActive || !remoteDraft;
         const editorSection = E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
             validatorNotice, remoteNotice, draftNotice,
             E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
-            E('div', { style: 'margin-top:4px;' }, [editStatus]),
-            manualActions
+            E('div', { style: 'margin-top:4px;' }, [editStatus])
         ]);
         function pickMode(mode) {
             if (editorMode === 'manual' && editor && manualBuffer !== null) manualBuffer = editor.getValue();
@@ -804,7 +800,6 @@ return view.extend({
             editorSection.hidden = remote ? !remoteActive && !remoteDraft : manualBuffer === null;
             remoteNotice.hidden = !remote || !!remoteDraft;
             draftNotice.hidden = !remote || !remoteDraft;
-            manualActions.hidden = remote || remoteActive || (manual !== null && manual !== config);
             if (editor) {
                 editor.setReadOnly(remote);
                 editor.setValue(remote ? (remoteDraft?.yaml ?? config) : (manualBuffer ?? ''), -1);
@@ -842,7 +837,7 @@ return view.extend({
                     !window.confirm(_('Replace the contents of the local editor with the URL configuration?'))) return false;
                 manualBuffer = yaml;
                 return true;
-            });
+            }, additionalLocalButtons);
         const view = E([
             E('div', {
                 'style': 'margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;'

@@ -400,7 +400,7 @@ function createASClashUpdateSection(runtimeBadges) {
     return section;
 }
 
-function createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights = true) {
+function createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights = false) {
     const isLight = view_asclash_utils.isLightTheme();
     const sectionStyle = isLight
         ? 'padding:10px 15px;border:1px solid #cbd5e1;border-radius:5px;background:#f5f7fa;margin:15px 0;'
@@ -585,15 +585,15 @@ return view.extend({
             whitelistFile,
             whitelistSourceDigest,
             groupedSourceDigest,
-            showSmartWeights: !/^SHOW_SMART_WEIGHTS=false\s*$/mi.test(settingsContent),
+            showSmartWeights: /^SHOW_SMART_WEIGHTS=true[ \t\r]*$/m.test(settingsContent),
             smartGroupNames: configContent ? extractSmartGroupNames(configContent) : null
         };
     },
 
     render: function(data) {
-        let { isWhitelistMode, whitelistSummary, groupedSummary, configContent, whitelistFile, smartGroupNames, showSmartWeights = true,
+        let { isWhitelistMode, whitelistSummary, groupedSummary, configContent, whitelistFile, smartGroupNames, showSmartWeights = false,
             whitelistSourceDigest = '', groupedSourceDigest = '' } = data || {
-            isWhitelistMode: false, whitelistSummary: '', groupedSummary: '', configContent: '', whitelistFile: '', smartGroupNames: null, showSmartWeights: true,
+            isWhitelistMode: false, whitelistSummary: '', groupedSummary: '', configContent: '', whitelistFile: '', smartGroupNames: null, showSmartWeights: false,
             whitelistSourceDigest: '', groupedSourceDigest: ''
         };
 

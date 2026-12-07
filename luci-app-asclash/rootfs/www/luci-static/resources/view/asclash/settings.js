@@ -368,7 +368,7 @@ async function loadSettings() {
             directSubnets: DEFAULT_DIRECT_SUBNETS,
             directSubnetsUrl: '',
             useTmpfsRules: true,
-            showSmartWeights: true,
+            showSmartWeights: false,
             detectedLan: '',
             detectedWan: '',
             includedInterfaces: [],
@@ -403,7 +403,7 @@ async function loadSettings() {
                         settings.wanDnsPort = value;
                     break;
                 case 'USE_TMPFS_RULES': settings.useTmpfsRules = value === 'true'; break;
-                case 'SHOW_SMART_WEIGHTS': settings.showSmartWeights = value !== 'false'; break;
+                case 'SHOW_SMART_WEIGHTS': settings.showSmartWeights = value === 'true'; break;
                 case 'DETECTED_LAN': settings.detectedLan = value; break;
                 case 'DETECTED_WAN': settings.detectedWan = value; break;
                 case 'INCLUDED_INTERFACES':
@@ -445,7 +445,7 @@ async function loadSettings() {
             directSubnets: DEFAULT_DIRECT_SUBNETS,
             directSubnetsUrl: '',
             useTmpfsRules: true,
-            showSmartWeights: true,
+            showSmartWeights: false,
             detectedLan: '',
             detectedWan: '',
             includedInterfaces: [],
@@ -2001,7 +2001,7 @@ return view.extend({
                 const blockQuic = advanced.querySelector('#block_quic').checked;
                 const forceDnsRedirect = dns.querySelector('#force_dns_redirect').checked;
                 const useTmpfsRules = advanced.querySelector('#use_tmpfs_rules')?.checked ?? true;
-                const showSmartWeights = advanced.querySelector('#show_smart_weights')?.checked ?? true;
+                const showSmartWeights = advanced.querySelector('#show_smart_weights')?.checked ?? false;
                 const selectedDirectDevices = deviceDirectSection.getSelectedDevices();
                 let managedDirectIPs = null;
                 if (Array.isArray(selectedDirectDevices)) {
