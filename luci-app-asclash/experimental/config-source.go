@@ -649,24 +649,35 @@ func commitSourceTransaction(dir, worker, statePath, stage, revision string, cur
 		return errors.New("configuration changed before applying source")
 	}
 	nextRev := fmt.Sprintf("%x", sha256.Sum256(candidate))
-	if (!running || (runCommand(service, "restart") == nil && runCommand(service, "running") == nil)) &&
-		writeSourceState(statePath, next) == nil {
+	failure := "could not save configuration source state"
+	if running {
+		switch {
+		case runCommand(service, "restart") != nil:
+			failure = "Clash restart failed"
+		case runCommand(service, "running") != nil:
+			failure = "Clash was not running after restart"
+		default:
+			if writeSourceState(statePath, next) == nil {
+				return nil
+			}
+		}
+	} else if writeSourceState(statePath, next) == nil {
 		return nil
 	}
 	restore, err := os.CreateTemp(dir, "config.yaml.tmp-restore-")
 	if err != nil {
-		return errors.New("source apply failed; could not stage rollback")
+		return fmt.Errorf("source apply failed (%s); could not stage rollback", failure)
 	}
 	defer os.Remove(restore.Name())
 	_, writeErr := restore.Write(current)
 	if closeErr := restore.Close(); writeErr != nil || closeErr != nil ||
 		runCommand(worker, "commit-config", restore.Name(), nextRev) != nil {
-		return errors.New("source apply failed; configuration rollback could not be completed")
+		return fmt.Errorf("source apply failed (%s); configuration rollback could not be completed", failure)
 	}
 	if running && (runCommand(service, "restart") != nil || runCommand(service, "running") != nil) {
-		return errors.New("previous YAML restored; Clash could not restart")
+		return fmt.Errorf("source apply failed (%s); previous YAML restored, but Clash could not restart", failure)
 	}
-	return errors.New("source apply failed; previous configuration restored")
+	return fmt.Errorf("source apply failed (%s); previous configuration restored", failure)
 }
 
 func runSourceCommand(name string, args ...string) error {

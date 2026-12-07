@@ -53,7 +53,7 @@ rules:
 }
 
 func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
-	for _, failure := range []string{"restart", "runtime"} {
+	for _, failure := range []string{"restart", "runtime", "state"} {
 		t.Run(failure, func(t *testing.T) {
 			dir := t.TempDir()
 			old, next := []byte("previous YAML"), []byte("replacement YAML")
@@ -64,6 +64,10 @@ func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
 				if err := os.WriteFile(name, data, 0600); err != nil {
 					t.Fatal(err)
 				}
+			}
+			statePath := state
+			if failure == "state" {
+				statePath = filepath.Join(dir, "missing", "state.json")
 			}
 			restarts := 0
 			run := func(name string, args ...string) error {
@@ -84,9 +88,15 @@ func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
 				}
 				return nil
 			}
-			err := commitSourceTransaction(dir, "worker", state, stage, fmt.Sprintf("%x", sha256.Sum256(old)),
+			err := commitSourceTransaction(dir, "worker", statePath, stage, fmt.Sprintf("%x", sha256.Sum256(old)),
 				old, next, configSourceState{Mode: "remote"}, run)
-			if err == nil || !strings.Contains(err.Error(), "previous configuration restored") || restarts != 2 {
+			want := map[string]string{
+				"restart": "Clash restart failed",
+				"runtime": "Clash was not running after restart",
+				"state":   "could not save configuration source state",
+			}[failure]
+			if err == nil || !strings.Contains(err.Error(), want) ||
+				!strings.Contains(err.Error(), "previous configuration restored") || restarts != 2 {
 				t.Fatalf("rollback result: restarts=%d, %v", restarts, err)
 			}
 			got, _ := os.ReadFile(config)
