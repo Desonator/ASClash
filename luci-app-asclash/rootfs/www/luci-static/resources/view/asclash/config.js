@@ -252,7 +252,10 @@ function createConfigSourcePanel(state, canSwitch) {
             }
             if (result && result.code === 75)
                 throw new Error(_('Another source configuration operation is running. Please wait and try again.'));
-            if (result && result.code !== 0)
+            // rpcd can return the launch acknowledgement alongside a nonzero exit.
+            // Once acknowledged, only this job's status file determines its outcome.
+            const acknowledged = String(result?.stdout || '').trim() === 'started';
+            if (!acknowledged && result?.code != null && result.code !== 0)
                 throw new Error(String(result.stderr || result.stdout || '').trim() || _('Could not start the configuration source worker (exit %s).').format(result.code));
             stage = null;
             let done = false;
