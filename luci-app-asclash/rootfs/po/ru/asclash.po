@@ -2521,3 +2521,9 @@ msgstr "После изменения слушателей, TUN или пере�
 
 msgid "Save a draft to keep your changes for later, or make the local configuration active to apply it."
 msgstr "Сохраните черновик, чтобы вернуться к правкам позже, или сделайте локальную конфигурацию активной, чтобы применить её."
+
+msgid "Advanced profile parameters"
+msgstr "Дополнительные параметры"
+
+msgid "Overrides the values of {core} and {version} in the User-Agent or subscription URL. Blank fields use the installed core."
+msgstr "Подменяет значения {core} и {version} в User-Agent или URL подписки. Пустые поля берут данные установленного ядра."

@@ -183,17 +183,9 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
     const summary = E('span', { class: 'cbi-section-descr', style: 'margin:0;font-size:.88em;font-weight:400;overflow-wrap:anywhere;' });
     let detected = {};
     const feedback = E('div', { role: 'status', style: descriptionStyle });
-    const grid = E('div', {
+    const profileFields = rows => E('div', {
         style: 'min-width:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px 14px;'
-    }, [
-        ['userAgent', _('User-Agent')],
-        ['hwid', _('Custom HWID')],
-        ['deviceOS', _('Device OS')],
-        ['osVersion', _('OS version')],
-        ['model', _('Device model')],
-        ['core', _('Core override')],
-        ['version', _('Core version override')]
-    ].map(([key, title]) => {
+    }, rows.map(([key, title]) => {
         const input = fields[key] = E('input', { id: 'subscription-profile-' + key,
             type: key === 'hwid' ? 'password' : 'text', class: 'cbi-input-text',
             autocomplete: 'off', disabled: '', style: 'width:100%;box-sizing:border-box;' });
@@ -201,6 +193,22 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
             E('label', { for: input.id, style: 'display:block;margin-bottom:4px;' }, title), input
         ]);
     }));
+    const grid = profileFields([
+        ['userAgent', _('User-Agent')],
+        ['hwid', _('Custom HWID')],
+        ['deviceOS', _('Device OS')],
+        ['osVersion', _('OS version')],
+        ['model', _('Device model')]
+    ]);
+    const advanced = E('details', { style: 'margin-top:10px;' }, [
+        E('summary', { style: 'cursor:pointer;' }, _('Advanced profile parameters')),
+        E('p', { class: 'cbi-section-descr', style: 'margin:6px 0;' },
+            _('Overrides the values of {core} and {version} in the User-Agent or subscription URL. Blank fields use the installed core.')),
+        profileFields([
+            ['core', _('Core override')],
+            ['version', _('Core version override')]
+        ])
+    ]);
     const send = fields.sendHWID = E('input', { type: 'checkbox', disabled: '' });
     const providers = fields.providerHWID = E('input', { type: 'checkbox', disabled: '' });
     const buttons = [];
@@ -276,7 +284,8 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
             ...(urlEnabled ? [E('label', {}, [send, ' ', _('Send HWID with source requests')])] : []),
             E('label', {}, [providers, ' ', _('Add HWID to HTTP providers without custom headers')])
         ]),
-        E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;' }, buttons),
+        advanced,
+        E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 8px;' }, buttons),
         feedback
     ]);
     body.hidden = true;
