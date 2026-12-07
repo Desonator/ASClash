@@ -134,71 +134,44 @@ async function getConfigValidatorInfo() {
     };
 }
 
-function normalizeHostPortFromAddr(addr, fallbackHost, fallbackPort) {
-    if (!addr) return { host: fallbackHost, port: fallbackPort };
-    const cleaned = addr.replace(/["']/g, '').trim();
-    const hostPort = cleaned.replace(/^\[|\]$/g, '');
-    const lastColon = hostPort.lastIndexOf(':');
-    let host = fallbackHost, port = fallbackPort;
-    if (lastColon !== -1) {
-        host = hostPort.slice(0, lastColon);
-        port = hostPort.slice(lastColon + 1);
-    }
-    if (host === '0.0.0.0' || host === '::' || host === '') {
-        host = fallbackHost;
-    }
-    return { host, port };
-}
-
-function computeUiPath(externalUiName, externalUi) {
-    if (externalUiName) {
-        const name = externalUiName.replace(/(^\/+|\/+$)/g, '');
-        return `/${name}/`;
-    }
-    if (externalUi && !/[\/\\\.]/.test(externalUi)) {
-        const name = externalUi.trim();
-        return `/${name}/`;
-    }
-    return '/ui/';
+function dashboardUrl(config, routerHost) {
+    const tls = parseYamlValue(config, 'external-controller-tls');
+    const address = tls || parseYamlValue(config, 'external-controller');
+    const scheme = tls ? 'https:' : 'http:';
+    const match = /^(\[[^\]]+\]|[^:]*):(\d+)$/.exec(address || '');
+    if (address && !match) throw new Error(_('Invalid dashboard controller address'));
+    const bindHost = match ? match[1] : '';
+    const host = ['', '0.0.0.0', '[::]'].includes(bindHost) ? routerHost : bindHost;
+    const port = match ? match[2] : '9090';
+    const url = new URL(scheme + '//' + host + ':' + port + '/ui/');
+    const params = new URLSearchParams({ hostname: url.hostname, port });
+    const secret = parseYamlValue(config, 'secret');
+    if (secret) params.set('secret', secret);
+    // Zashboard reads bootstrap parameters from the fragment.
+    url.hash = '?' + params.toString();
+    return url.href;
 }
 
 async function openDashboard() {
+    // Reserve the tab while the click still has browser user activation.
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) {
+        ui.addNotification(null, E('p', _('Popup was blocked. Please allow popups for this site.')), 'warning');
+        return;
+    }
+    tab.opener = null;
+
     try {
         if (!(await getServiceStatus())) {
+            tab.close();
             ui.addNotification(null, E('p', _('Service is not running.')), 'error');
             return;
         }
 
         const config = await fs.read('/opt/clash/config.yaml');
-        const ec = parseYamlValue(config, 'external-controller');
-        const ecTls = parseYamlValue(config, 'external-controller-tls');
-        const secret = parseYamlValue(config, 'secret');
-        const externalUi = parseYamlValue(config, 'external-ui');
-        const externalUiName = parseYamlValue(config, 'external-ui-name');
-
-        const baseHost = window.location.hostname;
-        const basePort = '9090';
-        const useTls = !!ecTls;
-
-        const { host, port } = normalizeHostPortFromAddr(useTls ? ecTls : ec, baseHost, basePort);
-        const scheme = useTls ? 'https:' : 'http:';
-        const uiPath = computeUiPath(externalUiName, externalUi);
-
-        const qp = new URLSearchParams();
-        if (secret) qp.set('secret', secret);
-        qp.set('hostname', host);
-        qp.set('port', port);
-        // Keep the Mihomo secret in the URL fragment: fragments are not sent
-        // in HTTP requests or Referer headers. The bundled Zashboard accepts
-        // bootstrap parameters from either the query string or hash query.
-        const url = `${scheme}//${host}:${port}${uiPath}#?${qp.toString()}`;
-
-        const newWindow = window.open(url, '_blank');
-        if (!newWindow) {
-            ui.addNotification(null, E('p', _('Popup was blocked. Please allow popups for this site.')), 'warning');
-        }
+        tab.location.replace(dashboardUrl(config, window.location.hostname));
     } catch (error) {
-        console.error(_('Error opening dashboard:'), error);
+        tab.close();
         ui.addNotification(null, E('p', _('Failed to open dashboard: %s').format(error.message)), 'error');
     }
 }
@@ -231,7 +204,7 @@ async function initializeAceEditor(content) {
 function createConfigSourcePanel(state, canSwitch) {
     const profile = state.profile || {};
     const helper = '/opt/clash/bin/asclash-config-save';
-    const feedback = E('p', { role: 'status' });
+    const feedback = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
     const fields = {};
     const rows = [
         ['url', _('Configuration source URL'), 'password', 'https://…'],
@@ -240,10 +213,11 @@ function createConfigSourcePanel(state, canSwitch) {
         const field = fields[key] = E('input', {
             type, id: 'asclash-source-' + key, value: profile[key] ?? '',
             placeholder, autocomplete: 'off', class: 'cbi-input-text',
+            style: 'box-sizing:border-box;width:100%;min-width:0;',
             ...(key === 'hours' ? { min: 0, max: 168, step: 1 } : {})
         });
-        return E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center;' }, [
-            E('label', { for: field.id, style: 'min-width:225px;' }, title), field
+        return E('div', { style: 'display:grid;gap:4px;min-width:0;align-content:start;' }, [
+            E('label', { for: field.id }, title), field
         ]);
     });
     let busy = false;
@@ -303,13 +277,28 @@ function createConfigSourcePanel(state, canSwitch) {
     buttons.push(E('button', { type: 'button', class: 'btn', click: run('remote') }, _('Apply source configuration')));
     if (state.mode === 'remote')
         buttons.push(E('button', { type: 'button', class: 'btn', click: run('manual') }, _('Switch to manual configuration')));
-    return E('details', { class: 'cbi-section', open: state.mode === 'remote' ? '' : null }, [
-        E('summary', {}, _('Configuration source')),
-        E('p', {}, state.mode === 'remote' ? _('Source configuration is active') : _('Manual configuration is active')),
-        ...(state.updated ? [E('p', {}, _('Last successful source update: %s').format(new Date(state.updated * 1000).toLocaleString()))] : []),
-        ...rows,
-        E('p', {}, [E('a', { href: L.url('admin', 'services', 'asclash', 'settings') + '#asclash-subscription-profile' }, _('Subscription device profile'))]),
-        E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;' }, buttons),
+    const light = view_asclash_utils.isLightTheme();
+    const faq = view_asclash_utils.createFaq('asclash-source-faq',
+        E('p', { style: 'margin:0;' }, _('Check source validates the downloaded configuration without applying it. Apply source configuration switches to the remote source. An interval of 0 disables scheduled updates.')));
+    const activeMode = state.mode === 'remote' ? _('Source configuration is active') : _('Manual configuration is active');
+    const cardStyle = 'box-sizing:border-box;min-width:0;margin:10px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;background:' +
+        (light ? '#f9f9f9' : 'rgba(255,255,255,.05)') + ';';
+
+    return E('section', { class: 'cbi-section', style: cardStyle }, [
+        E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [
+            E('h3', { style: 'margin:0;font-size:1.1rem;line-height:1.35;font-weight:600;' }, _('Configuration source')),
+            faq.button
+        ]),
+        faq.panel,
+        E('div', { style: 'margin:8px 0;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;' }, [
+            E('strong', {}, activeMode),
+            ...(state.updated ? [E('span', {}, _('Last successful source update: %s').format(new Date(state.updated * 1000).toLocaleString()))] : [])
+        ]),
+        E('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:8px 12px;' }, rows),
+        E('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-top:10px;' }, [
+            E('a', { href: L.url('admin', 'services', 'asclash', 'settings') + '#asclash-subscription-profile' }, _('Subscription device profile')),
+            E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, buttons)
+        ]),
         feedback
     ]);
 }

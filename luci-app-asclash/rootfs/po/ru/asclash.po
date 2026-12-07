@@ -2365,3 +2365,9 @@ msgstr "Профиль сохранён. Он будет использован 
 
 msgid "The profile is shared by manual and remote configurations. Blank fields use detected values. Existing provider headers take precedence."
 msgstr "Один профиль используется для ручной конфигурации и конфигурации из источника. Для пустых полей используются автоматически определённые значения. Собственные заголовки провайдера имеют приоритет."
+
+msgid "Invalid dashboard controller address"
+msgstr "Некорректный адрес контроллера панели управления"
+
+msgid "Check source validates the downloaded configuration without applying it. Apply source configuration switches to the remote source. An interval of 0 disables scheduled updates."
+msgstr "Проверка источника скачивает и проверяет конфигурацию без её применения. Применение переводит ASClash на удалённый источник. Интервал 0 отключает обновления по расписанию."
