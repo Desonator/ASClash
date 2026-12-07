@@ -497,12 +497,12 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         E('div', {}, [download]),
         E('div', { style: 'grid-column:1/-1;' }, [downloadStatus, downloadedAt])
     ]);
-    const remoteActions = E('div', { style: 'margin-top:10px;' }, [
-        E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, [copy, activateRemote]),
+    const remoteActions = E('div', { style: 'text-align:center;' }, [
+        E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [copy, activateRemote]),
         activationStatus
     ]);
-    const localActions = E('div', { style: 'margin-top:10px;' }, [
-        E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, [save, activateLocal, ...additionalLocalButtons]),
+    const localActions = E('div', { style: 'text-align:center;' }, [
+        E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [save, activateLocal, ...additionalLocalButtons]),
         editorStatus
     ]);
     fields.url.addEventListener('input', updateControls);
@@ -516,7 +516,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const cardStyle = 'box-sizing:border-box;min-width:0;margin:10px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;background:' +
         (light ? '#f9f9f9' : 'rgba(255,255,255,.05)') + ';';
 
-    return E('section', { class: 'cbi-section', style: cardStyle }, [
+    const source = E('section', { class: 'cbi-section', style: cardStyle }, [
         E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [
             E('h3', { style: 'margin:0;font-size:1.1rem;line-height:1.35;font-weight:600;' }, _('Configuration source')),
             faq.button
@@ -528,10 +528,10 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         ]),
         E('div', { role: 'group', 'aria-label': _('Configuration to edit'), style: 'display:flex;flex-wrap:wrap;gap:8px;' }, modeButtons),
         remoteFields,
-        createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;'),
-        remoteActions,
-        localActions
+        createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;')
     ]);
+    const actions = E('div', { style: 'margin:10px 0;' }, [remoteActions, localActions]);
+    return { source, actions };
 }
 
 return view.extend({
@@ -865,7 +865,8 @@ return view.extend({
                 ])
             ]),
             faq.panel,
-            sourcePanel,
+            sourcePanel.source,
+            sourcePanel.actions,
             editorSection,
             view_asclash_utils.createVersionFooter()
         ]);
