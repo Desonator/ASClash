@@ -2377,3 +2377,6 @@ msgstr "Уже выполняется операция с источником �
 
 msgid "Could not start the configuration source worker (exit %s)."
 msgstr "Не удалось запустить обработчик источника конфигурации (код %s)."
+
+msgid "Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML."
+msgstr "Активна конфигурация из URL (только чтение). Чтобы изменить локальный YAML, переключитесь на ручную конфигурацию."

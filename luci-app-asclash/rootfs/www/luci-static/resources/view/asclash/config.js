@@ -186,13 +186,14 @@ function loadScript(src) {
     });
 }
 
-async function initializeAceEditor(content) {
+async function initializeAceEditor(content, readOnly) {
     await loadScript('/luci-static/resources/view/asclash/ace/ace.js');
     ace.config.set('basePath', '/luci-static/resources/view/asclash/ace/');
     editor = ace.edit("editor");
     editor.setTheme(view_asclash_utils.isLightTheme() ? 'ace/theme/textmate' : 'ace/theme/tomorrow_night_bright');
     editor.session.setMode("ace/mode/yaml");
     editor.setValue(content);
+    editor.setReadOnly(readOnly);
     editor.clearSelection();
     editor.setOptions({
         fontSize: "12px",
@@ -574,23 +575,26 @@ return view.extend({
             faq.panel,
             createConfigSourcePanel(sourceState, () => {
                 if (configApplyInProgress) return false;
-                if (remoteActive || editor.getValue().trim() === editorBaseConfig.trim()) return true;
+                if (remoteActive || (editor && editor.getValue().trim() === editorBaseConfig.trim())) return true;
                 ui.addNotification(null, E('p', _('Save manual changes before switching configuration source.')), 'warning');
                 return false;
             }),
-            E('section', { class: 'cbi-section', hidden: remoteActive ? '' : null, style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
+            E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
                 validatorNotice,
+                ...(remoteActive ? [E('p', { class: 'cbi-section-descr', style: 'margin:0 0 8px;' },
+                    _('Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML.'))] : []),
                 E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
-                E('div', { style: 'display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:10px;' }, [
-                    ...configApplyButtons
-                ]),
-                E('div', { style: 'margin-top:4px;text-align:center;' }, [editStatus])
+                ...(remoteActive ? [] : [
+                    E('div', { style: 'display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:10px;' }, configApplyButtons),
+                    E('div', { style: 'margin-top:4px;text-align:center;' }, [editStatus])
+                ])
             ]),
             view_asclash_utils.createVersionFooter()
         ]);
 
-        if (!remoteActive)
-            initializeAceEditor(config).then(() => editor.session.on('change', updateEditStatus));
+        initializeAceEditor(config, remoteActive).then(() => {
+            if (!remoteActive) editor.session.on('change', updateEditStatus);
+        });
 
         return view;
     },
