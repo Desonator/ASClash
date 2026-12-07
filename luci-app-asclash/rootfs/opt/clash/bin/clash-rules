@@ -3369,11 +3369,7 @@ build_nft_rules() {
     apply_nft_encrypted_dns_block || return 1
     nft add set inet clash direct_subnets '{ type ipv4_addr; flags interval; auto-merge; }' || return 1
     if [ -n "${firewall_config_snapshot:-}" ]; then
-        local direct_elements
-        direct_elements=$(direct_subnet_elements "$firewall_config_snapshot/direct-subnets") || return 1
-        if [ -n "$direct_elements" ]; then
-            printf '%s\n' "$direct_elements" | nft -f - || return 1
-        fi
+        direct_subnet_elements "$firewall_config_snapshot/direct-subnets" >> "$nft_rebuild_batch" || return 1
     fi
     nft add rule inet clash CLASH_MARK ip daddr @direct_subnets return || return 1
     FORCE_DNS_REDIRECT_ACTIVE="false"

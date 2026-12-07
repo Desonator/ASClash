@@ -143,7 +143,11 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         ip link set br-lan up
         nsenter -t "$peer" -n ip addr add 203.0.113.3/24 dev audit-peer
         nsenter -t "$peer" -n ip link set audit-peer up
-        command nft add element inet clash direct_subnets "{ 203.0.113.1 }"
+        mkdir "$w/direct-snapshot"
+        printf "203.0.113.1/32\n" > "$w/direct-snapshot/direct-subnets"
+        firewall_config_snapshot="$w/direct-snapshot" apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+        publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+        rm -rf "$NFT_REBUILD_PENDING"
         command nft add chain inet clash audit_marks "{ type filter hook prerouting priority -140; policy accept; }"
         command nft add rule inet clash audit_marks ip daddr 203.0.113.1 tcp dport 443 meta mark 0 counter comment direct
         command nft add rule inet clash audit_marks ip daddr 203.0.113.2 tcp dport 443 meta mark 1 counter comment grouped
@@ -156,6 +160,19 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         done
         echo "DIRECT takes precedence over grouped AND on incoming TCP"
     )
+    command nft -s list table inet clash > "$w/direct-before"
+    if (
+        direct_subnet_elements() {
+            printf "%s\n" "add element inet clash direct_subnets { 203.0.113.99 }"
+            return 1
+        }
+        firewall_config_snapshot="$w/direct-snapshot" apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    ); then
+        echo "Partial DIRECT batch was accepted" >&2
+        exit 1
+    fi
+    command nft -s list table inet clash > "$w/direct-after"
+    cmp "$w/direct-before" "$w/direct-after"
     ip -4 rule add pref 777 fwmark 0x3 lookup 101
     ip -4 rule add pref 1001 fwmark 0x3/0xff lookup 101
     if policy_rule_exists 0x3 101 1001; then echo "foreign policy rule accepted" >&2; exit 1; fi
