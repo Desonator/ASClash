@@ -466,7 +466,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             button.style.borderBottom = selected ? '2px solid currentColor' : '';
         });
         remoteActions.style.display = remote ? '' : 'none';
-        actions.style.display = remote ? 'none' : '';
+        localActions.style.display = remote ? 'none' : '';
     }
     function showMode() {
         updateVisibility();
@@ -482,7 +482,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, [copy, activateRemote]),
         activationStatus
     ]);
-    const actions = E('div', { style: 'margin-top:10px;' }, [
+    const localActions = E('div', { style: 'margin-top:10px;' }, [
         E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, [save, activateLocal]),
         editorStatus
     ]);
@@ -497,7 +497,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const cardStyle = 'box-sizing:border-box;min-width:0;margin:10px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;background:' +
         (light ? '#f9f9f9' : 'rgba(255,255,255,.05)') + ';';
 
-    const element = E('section', { class: 'cbi-section', style: cardStyle }, [
+    return E('section', { class: 'cbi-section', style: cardStyle }, [
         E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [
             E('h3', { style: 'margin:0;font-size:1.1rem;line-height:1.35;font-weight:600;' }, _('Configuration source')),
             faq.button
@@ -510,9 +510,9 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         E('div', { role: 'group', 'aria-label': _('Configuration to edit'), style: 'display:flex;flex-wrap:wrap;gap:8px;' }, modeButtons),
         remoteFields,
         createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;'),
-        remoteActions
+        remoteActions,
+        localActions
     ]);
-    return { element, actions };
 }
 
 return view.extend({
@@ -825,7 +825,6 @@ return view.extend({
                 manualBuffer = yaml;
                 return true;
             });
-        editorSection.insertBefore(sourcePanel.actions, manualActions);
         const view = E([
             E('div', {
                 'style': 'margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;'
@@ -853,7 +852,7 @@ return view.extend({
                 ])
             ]),
             faq.panel,
-            sourcePanel.element,
+            sourcePanel,
             editorSection,
             view_asclash_utils.createVersionFooter()
         ]);
