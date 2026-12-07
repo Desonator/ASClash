@@ -297,12 +297,8 @@ function createSubscriptionProfileCard(cardStyle) {
 
     const faq = view_asclash_utils.createFaq('asclash-subscription-faq',
         E('p', { style: 'margin:0;' }, _('The profile is shared by manual and remote configurations. Blank fields use detected values. Existing provider headers take precedence. For Mihomo and Prizrak-Core, the automatic User-Agent starts with mihomo so the default Remnawave rule can select Mihomo YAML.')));
-    return E('details', { id: 'asclash-subscription-profile', style: cardStyle }, [
-        E('summary', { style: 'cursor:pointer;font-weight:600;overflow-wrap:anywhere;' }, [
-            '🔑 ' + _('Subscription device profile') + ' ', summary
-        ]),
-        E('div', { style: 'display:flex;justify-content:flex-end;margin:8px 0;' }, [faq.button]),
-        faq.panel,
+    const marker = E('span', { 'aria-hidden': 'true' }, '▸');
+    const body = E('div', { id: 'asclash-subscription-fields', style: 'margin-top:8px;' }, [
         grid,
         E('div', { style: 'display:grid;gap:6px;margin:10px 0;' + descriptionStyle }, [
             E('label', {}, [send, ' ', _('Send HWID with source requests')]),
@@ -310,6 +306,28 @@ function createSubscriptionProfileCard(cardStyle) {
         ]),
         E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;' }, buttons),
         feedback
+    ]);
+    body.hidden = true;
+    const toggle = E('button', {
+        type: 'button', 'aria-controls': body.id, 'aria-expanded': 'false',
+        style: 'display:flex;align-items:baseline;gap:6px;min-width:0;padding:2px 0;border:0;background:transparent;color:inherit;text-align:start;white-space:normal;cursor:pointer;',
+        click: () => {
+            body.hidden = !body.hidden;
+            toggle.setAttribute('aria-expanded', String(!body.hidden));
+            marker.textContent = body.hidden ? '▸' : '▾';
+        }
+    }, [
+        marker,
+        E('span', { style: 'display:flex;flex-wrap:wrap;gap:3px 8px;min-width:0;' }, [
+            E('strong', {}, '🔑 ' + _('Subscription device profile')), summary
+        ])
+    ]);
+    return E('section', { id: 'asclash-subscription-profile', style: cardStyle }, [
+        E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [
+            toggle, faq.button
+        ]),
+        faq.panel,
+        body
     ]);
 }
 
