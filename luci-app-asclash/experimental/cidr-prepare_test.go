@@ -356,6 +356,36 @@ func TestPreparedDirectSubnetSnapshot(t *testing.T) {
 	}
 }
 
+func TestDirectSubnetRefreshTimestamp(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "cache")
+	first := "https://raw.githubusercontent.com/example/project/main/first.txt"
+	second := "https://raw.githubusercontent.com/example/project/main/second.txt"
+	single := fmt.Sprintf(`{"source":%q,"updated":200,"rows":["192.0.2.0/24","escaped\"q, value",null]}`, first)
+	multi := fmt.Sprintf(`{"sources":[%s,{"source":%q,"updated":100,"rows":[]}]}`, single, second)
+	oversize := fmt.Sprintf(`{"source":%q,"updated":200,"rows":[%s""]}`, first, strings.Repeat(`"","`, directSubnetMaxMRSRows))
+	for _, tc := range []struct {
+		payload string
+		sources string
+		want    int64
+	}{
+		{single, first, 200},
+		{multi, first + " " + second, 100},
+		{multi, second, 100},
+		{single, first + " " + second, 0},
+		{oversize, first, 0},
+		{fmt.Sprintf(`{"source":%q,"updated":200,"rows":[42]}`, first), first, 0},
+		{`{"sources":[`, first, 0},
+	} {
+		if err := os.WriteFile(cache, []byte(tc.payload), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := directSubnetRefreshTimestamp(cache, tc.sources)
+		if err != nil || got != tc.want {
+			t.Fatalf("timestamp = %d, %v; want %d", got, err, tc.want)
+		}
+	}
+}
+
 func TestDirectSubnetDownload(t *testing.T) {
 	dir := t.TempDir()
 	settings := filepath.Join(dir, "settings")

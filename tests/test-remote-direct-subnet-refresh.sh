@@ -55,8 +55,7 @@ cat > "$work/status" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$1" >> "$mock_root/status-calls"
 case "$1" in
-    direct-subnets-cache-status) printf '10|%s\n' "$(cat "$2")" ;;
-    direct-subnet-sources-status) printf '10|%s\nexample|10|200\n' "$(cat "$2")" ;;
+    direct-subnet-refresh-timestamp) cat "$2" ;;
     *) exit 1 ;;
 esac
 EOF
@@ -69,5 +68,5 @@ printf '200\n' > "$work/cache"
 [ "$(direct_subnets_refresh_timestamp "$source" "$work/cache" "$work/status")" = 200 ]
 [ "$(direct_subnets_refresh_timestamp "$source $source.changed" "$work/cache" "$work/status")" = 200 ]
 [ "$(wc -l < "$work/status-calls")" -eq 3 ]
-grep -Fxq direct-subnet-sources-status "$work/status-calls"
+grep -Fxq direct-subnet-refresh-timestamp "$work/status-calls"
 echo 'GitHub subnet update, stale source and rollback checks passed.'

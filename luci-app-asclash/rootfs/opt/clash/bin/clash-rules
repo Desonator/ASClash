@@ -5252,7 +5252,7 @@ refresh_multiple_direct_subnets() (
 
 direct_subnets_refresh_timestamp() {
     local source="$1" cache="$2" helper="$3"
-    local memo=/tmp/clash/direct-subnets.updated digest="" key="" saved updated status after tmp
+    local memo=/tmp/clash/direct-subnets.updated digest="" key="" saved updated after tmp
     if [ -f "$cache" ]; then
         digest=$(sha256sum < "$cache") || return 1
         key=$(printf 'v1\n%s\n%s\n' "$source" "${digest%% *}" | sha256sum) || return 1
@@ -5261,16 +5261,7 @@ direct_subnets_refresh_timestamp() {
             case "$updated" in ''|*[!0-9]*) ;; *) printf '%s\n' "$updated"; return 0 ;; esac
         fi
     fi
-    case "$source" in
-        *' '*)
-            status=$("$helper" direct-subnet-sources-status "$cache" "$source") || return 1
-            updated=$(printf '%s\n' "$status" | sed -n '1s/^[^|]*|//p')
-            ;;
-        *)
-            status=$("$helper" direct-subnets-cache-status "$cache" "$source") || return 1
-            updated=${status#*|}
-            ;;
-    esac
+    updated=$("$helper" direct-subnet-refresh-timestamp "$cache" "$source") || return 1
     case "$updated" in ''|*[!0-9]*) return 1 ;; esac
     if [ -n "$key" ] && after=$(sha256sum < "$cache") && [ "$after" = "$digest" ] &&
        tmp=$(mktemp "${memo}.XXXXXX"); then

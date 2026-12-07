@@ -2003,6 +2003,91 @@ func loadDirectSubnetCache(path, source string) directSubnetCache {
 	return directSubnetCache{}
 }
 
+type directSubnetRowCount int
+
+// JSON validates the value before calling UnmarshalJSON. Count string and null
+// entries without decoding their contents or allocating a slice of CIDRs.
+func (count *directSubnetRowCount) UnmarshalJSON(value []byte) error {
+	*count = 0
+	if string(value) == "null" {
+		return nil
+	}
+	if value[0] != '[' {
+		return fmt.Errorf("DIRECT cache rows must be an array")
+	}
+	inString := false
+	for i := 1; i < len(value)-1; i++ {
+		ch := value[i]
+		if inString {
+			switch ch {
+			case '\\':
+				i++
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inString = true
+			*count++
+		case 'n':
+			// The only valid JSON value beginning with n is null.
+			i += len("null") - 1
+			*count++
+		case ',', ' ', '\t', '\r', '\n':
+		default:
+			return fmt.Errorf("DIRECT cache rows must contain strings")
+		}
+	}
+	return nil
+}
+
+type directSubnetFreshness struct {
+	Source  string                  `json:"source"`
+	Updated int64                   `json:"updated"`
+	Rows    directSubnetRowCount    `json:"rows"`
+	Sources []directSubnetFreshness `json:"sources"`
+}
+
+func directSubnetRefreshTimestamp(path, source string) (int64, error) {
+	selected := strings.Fields(source)
+	if len(selected) > directSubnetMaxSources {
+		return 0, fmt.Errorf("too many GitHub subnet sources")
+	}
+	var cache directSubnetFreshness
+	var entries []directSubnetFreshness
+	if file, err := os.Open(path); err == nil {
+		defer file.Close()
+		if json.NewDecoder(io.LimitReader(file, directSubnetMaxSources*directSubnetMaxCacheBytes)).Decode(&cache) == nil &&
+			len(cache.Sources) <= directSubnetMaxSources {
+			if cache.Source != "" {
+				entries = []directSubnetFreshness{cache}
+			} else {
+				entries = cache.Sources
+			}
+		}
+	}
+	var oldest int64
+	for i, link := range selected {
+		raw, err := directSubnetURL(link)
+		if err != nil {
+			return 0, err
+		}
+		var updated int64
+		for _, entry := range entries {
+			if entry.Source == raw && entry.Rows <= directSubnetMaxMRSRows {
+				updated = entry.Updated
+				break
+			}
+		}
+		if i == 0 || updated < oldest {
+			oldest = updated
+		}
+	}
+	return oldest, nil
+}
+
 func readDirectSubnetSettings(settingsPath string) (value, source string, err error) {
 	data, err := os.ReadFile(settingsPath)
 	if err != nil && !os.IsNotExist(err) {
@@ -2242,6 +2327,14 @@ func serveDirectSubnetDownload(input io.Reader, reply io.Writer, method, setting
 func run(args []string) error {
 	if len(args) == 1 && args[0] == "direct-subnet-export-cgi" {
 		return exportDirectSubnetCGI()
+	}
+	if len(args) == 3 && args[0] == "direct-subnet-refresh-timestamp" {
+		updated, err := directSubnetRefreshTimestamp(args[1], args[2])
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, updated)
+		return err
 	}
 	if len(args) == 3 && args[0] == "direct-subnet-sources-status" {
 		selected := strings.Fields(args[2])
