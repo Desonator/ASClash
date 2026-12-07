@@ -50,9 +50,10 @@ type configSourceState struct {
 }
 
 type sourceDraft struct {
-	URL   string `json:"url"`
-	Hours int    `json:"hours"`
-	YAML  string `json:"yaml"`
+	URL        string `json:"url"`
+	Hours      int    `json:"hours"`
+	YAML       string `json:"yaml"`
+	Downloaded int64  `json:"downloaded,omitempty"`
 }
 
 const sourceDraftFile = ".config-source-url-draft.json"
@@ -865,7 +866,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		return nil
 	case "remote-download":
 		return writeListFile(filepath.Join(configSourceDir, sourceDraftFile), func(file *os.File) error {
-			return json.NewEncoder(file).Encode(sourceDraft{URL: profile.URL, Hours: profile.Hours, YAML: string(candidate)})
+			return json.NewEncoder(file).Encode(sourceDraft{URL: profile.URL, Hours: profile.Hours, YAML: string(candidate), Downloaded: time.Now().Unix()})
 		})
 	case "manual-save":
 		return writeSourceBytes(filepath.Join(configSourceDir, ".config-source-manual-draft.yaml"), candidate)

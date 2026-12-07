@@ -2464,3 +2464,21 @@ msgstr "Предпросмотр конфигурации из URL (только
 
 msgid "Replace the contents of the local editor with the URL configuration?"
 msgstr "Заменить содержимое локального редактора конфигурацией из URL?"
+
+msgid "Source HWID on"
+msgstr "HWID для URL включён"
+
+msgid "Source HWID off"
+msgstr "HWID для URL выключен"
+
+msgid "Preview downloaded: %s"
+msgstr "Предпросмотр скачан %s"
+
+msgid "URL configuration applied: %s"
+msgstr "Конфигурация из URL применена %s"
+
+msgid "Save local draft"
+msgstr "Сохранить черновик"
+
+msgid "Save and reload without restarting"
+msgstr "Сохранить и загрузить без перезапуска"
