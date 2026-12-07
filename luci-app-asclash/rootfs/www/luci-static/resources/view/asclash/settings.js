@@ -621,7 +621,7 @@ async function loadInterfacesByMode(mode) {
     }
 }
 
-async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, sourceURLEnabled) {
+async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl) {
     try {
         const [lan, wan] = await Promise.all([
             autoDetectLan ? detectLanBridge() : null,
@@ -665,14 +665,8 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
 
         const revisions = await view_asclash_utils.configRevisions();
         const previousSettings = revisions.settings === 'missing' ? '' : await fs.read('/opt/clash/settings');
-        if (typeof sourceURLEnabled === 'boolean') {
-            settingsContent += 'CONFIG_SOURCE_URL_ENABLED=' + sourceURLEnabled + '\n';
-        } else {
-            const sourceSetting = previousSettings.split(/\r?\n/).find(line => line.startsWith('CONFIG_SOURCE_URL_ENABLED='));
-            if (sourceSetting) settingsContent += sourceSetting + '\n';
-        }
         const preservedBypassKeys = previousSettings.split(/\r?\n/).filter(line =>
-            /^(?:SHOW_SMART_WEIGHTS|DEVICE_BYPASS_DNS_(?:PORT|UPSTREAM))=/.test(line) ||
+            /^(?:CONFIG_SOURCE_URL_ENABLED|SHOW_SMART_WEIGHTS|DEVICE_BYPASS_DNS_(?:PORT|UPSTREAM))=/.test(line) ||
             (!Array.isArray(managedDirectIPs) && /^DEVICE_BYPASS_IPS=/.test(line)));
         if (Array.isArray(managedDirectIPs)) {
             const addresses = [...new Set(managedDirectIPs.map(normalizeDhcpIPv4).filter(Boolean))];
@@ -707,12 +701,6 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
             configPath = configStage.path;
         }
         await view_asclash_utils.saveSettingsPair(settingsContent, configPath, revisions);
-        if (typeof sourceURLEnabled === 'boolean') {
-            const persisted = await fs.read('/opt/clash/settings');
-            if (!persisted.split(/\r?\n/).includes('CONFIG_SOURCE_URL_ENABLED=' + sourceURLEnabled))
-                throw new Error(_('Could not confirm the saved URL download setting.'));
-        }
-
         ui.addNotification(null, E('p', _('Settings saved. Please restart the Clash service for changes to take effect.')), 'info');
         return true;
     } catch (e) {
@@ -1714,13 +1702,18 @@ function bindInstantPreference(control, action, errorText, afterSave) {
         feedback.textContent = _('Saving settings…');
         try {
             const reply = await fs.exec('/opt/clash/bin/asclash-config-save', [action, String(requested)]);
-            if (String(reply.stdout || '').trim() !== String(requested)) throw new Error();
+            if (String(reply.stdout || '').trim() !== String(requested)) {
+                const code = String(reply.stderr || '').trim();
+                const message = code === 'source-busy' ? _('Another source configuration operation is running. Please wait and try again.')
+                    : code === 'source-active' ? _('Activate the local configuration before disabling URL downloads.') : errorText;
+                throw new Error(message);
+            }
             saved = requested;
             feedback.textContent = '';
             if (afterSave) afterSave(requested, feedback);
-        } catch (_error) {
+        } catch (error) {
             control.checked = saved;
-            feedback.textContent = errorText;
+            feedback.textContent = error.message || errorText;
         } finally {
             control.disabled = false;
         }
@@ -1850,6 +1843,10 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const sourceToggle = E('input', { type: 'checkbox', id: 'config_source_url_enabled' });
     sourceToggle.checked = sourceState?.urlEnabled === true || sourceState?.mode === 'remote';
     sourceToggle.disabled = !sourceState || sourceState.mode === 'remote';
+    const sourceFeedback = bindInstantPreference(sourceToggle, 'source-url-enabled',
+        _('Could not save the URL download setting.'), (enabled, feedback) => {
+            if (enabled) feedback.appendChild(E('a', { href: L.url('admin', 'services', 'asclash', 'config') }, _('Open Configuration')));
+        });
     const light = view_asclash_utils.isLightTheme();
     settingsContainer.appendChild(E('div', { style: cardStyle }, [
         E('label', { for: sourceToggle.id, style: cardHeaderStyle }, [
@@ -1862,8 +1859,10 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             E('p', { style: 'margin:0 0 6px;' }, _('Use a trusted HTTPS subscription only if you intend to use its rules and proxy servers on this router. A downloaded configuration can change DNS, traffic routing and listeners. Review the YAML before activating it.')),
             E('p', { style: 'margin:0;' }, _('Scheduled updates can replace the active URL configuration. Use an interval of 0 to review each download manually. To disable downloads, first make the local configuration active.'))
         ]),
-        ...(sourceState?.mode === 'remote' ? [E('div', { style: cardDescStyle },
-            _('Activate the local configuration before disabling URL downloads.'))] : [])
+        E('div', { style: cardDescStyle }, sourceState?.mode === 'remote'
+            ? _('Activate the local configuration before disabling URL downloads.')
+            : _('Applies immediately. No service restart is needed.')),
+        sourceFeedback
     ]));
     const diagnosticsToggle = E('input', { type: 'checkbox', id: 'show_diagnostics_tab' });
     diagnosticsToggle.checked = diagnosticsVisible !== false;
@@ -2164,8 +2163,7 @@ return view.extend({
                         dns.querySelector('#wan_dns_enabled').checked,
                         dns.querySelector('#block_encrypted_dns').checked,
                         directSubnets.join(','),
-                        directSubnetsUrl,
-                        sourceState ? advanced.querySelector('#config_source_url_enabled').checked : undefined
+                        directSubnetsUrl
                     );
 
                     if (success) {

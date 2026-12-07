@@ -304,3 +304,19 @@ func TestSourceURLEnabledDefaultAndUpgrade(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceURLPreferenceOverridesOldSetting(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings"), []byte("CONFIG_SOURCE_URL_ENABLED=true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if enabled, err := readSourceURLPreference(dir, "manual"); err != nil || !enabled {
+		t.Fatalf("legacy setting = %v, %v", enabled, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".config-source-url-enabled"), []byte("false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if enabled, err := readSourceURLPreference(dir, "manual"); err != nil || enabled {
+		t.Fatalf("dedicated preference = %v, %v", enabled, err)
+	}
+}

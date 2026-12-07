@@ -2551,3 +2551,9 @@ msgstr "Открыть диагностику"
 
 msgid "Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash."
 msgstr "Показывает проверки ядра, firewall, DNS и обхода для устройств. Применяется сразу. Меню обновится при следующем открытии страницы, без перезапуска Clash."
+
+msgid "Could not save the URL download setting."
+msgstr "Не удалось сохранить настройку скачивания по URL."
+
+msgid "Open Configuration"
+msgstr "Открыть конфигурацию"

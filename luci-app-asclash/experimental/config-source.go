@@ -702,6 +702,28 @@ func sourceURLEnabled(settings, mode string) bool {
 	return enabled
 }
 
+func readSourceURLPreference(dir, mode string) (bool, error) {
+	data, err := os.ReadFile(filepath.Join(dir, ".config-source-url-enabled"))
+	if err == nil {
+		switch strings.TrimSpace(string(data)) {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		default:
+			return false, errors.New("invalid URL download setting")
+		}
+	}
+	if !os.IsNotExist(err) {
+		return false, errors.New("could not read URL download setting")
+	}
+	settings, err := os.ReadFile(filepath.Join(dir, "settings"))
+	if err != nil && !os.IsNotExist(err) {
+		return false, errors.New("could not read configuration source settings")
+	}
+	return sourceURLEnabled(string(settings), mode), nil
+}
+
 func runConfigSource(args []string) error {
 	if len(args) != 1 {
 		return errors.New("invalid configuration source action")
@@ -715,11 +737,10 @@ func runConfigSource(args []string) error {
 	} else if !os.IsNotExist(err) {
 		return errors.New("could not read configuration source state")
 	}
-	settings, settingsErr := os.ReadFile(filepath.Join(configSourceDir, "settings"))
-	if settingsErr != nil && !os.IsNotExist(settingsErr) {
-		return errors.New("could not read configuration source settings")
+	urlEnabled, err := readSourceURLPreference(configSourceDir, state.Mode)
+	if err != nil {
+		return err
 	}
-	urlEnabled := sourceURLEnabled(string(settings), state.Mode)
 	switch args[0] {
 	case "tick":
 		if !urlEnabled {

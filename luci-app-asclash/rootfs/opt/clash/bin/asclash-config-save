@@ -72,7 +72,7 @@ save_pair() (
     }
     trap finish EXIT
     trap 'exit 1' HUP INT TERM
-    if grep -qx 'CONFIG_SOURCE_URL_ENABLED=false' "$settings_stage"; then
+    if [ ! -f "$CLASH_DIR/.config-source-url-enabled" ] && grep -qx 'CONFIG_SOURCE_URL_ENABLED=false' "$settings_stage"; then
         exec 8>>/var/run/asclash-config-source.flock || exit 1
         if ! flock -n 8; then
             result=source-busy
@@ -181,6 +181,23 @@ exec 7>>"$LOCK_FILE" || exit 1
 flock -n 7 || { printf '%s\n' 'Another ASClash operation is running' >&2; exit 1; }
 
 case "${1:-}" in
+    source-url-enabled)
+        [ "$#" -eq 2 ] || exit 2
+        case "$2" in true|false) ;; *) exit 2 ;; esac
+        exec 8>>/var/run/asclash-config-source.flock || exit 1
+        flock -n 8 || { printf '%s\n' source-busy >&2; exit 75; }
+        if [ "$2" = false ] && [ -e "$CLASH_DIR/.config-source.json" ]; then
+            source_mode=$(jsonfilter -i "$CLASH_DIR/.config-source.json" -e '@.mode') || exit 1
+            if [ "$source_mode" = remote ]; then
+                printf '%s\n' source-active >&2
+                exit 1
+            fi
+        fi
+        tmp=$(mktemp "$CLASH_DIR/.config-source-url-enabled.XXXXXX") || exit 1
+        trap 'rm -f "$tmp"' EXIT
+        printf '%s\n' "$2" > "$tmp" && mv -f "$tmp" "$CLASH_DIR/.config-source-url-enabled" || exit 1
+        printf '%s\n' "$2"
+        ;;
     smart-weights)
         marker="$CLASH_DIR/.luci-smart-weights"
         [ "$#" -eq 2 ] || exit 2

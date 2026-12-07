@@ -168,4 +168,17 @@ grep -Fxq 'settings only' "$work/settings"
 [ "$(sha256sum < "$work/config.yaml" | cut -d ' ' -f 1)" = "$config_revision" ]
 [ ! -e "$work/settings.tmp-settings-only" ]
 
+snapshot
+[ "$(sh "$work/worker" source-url-enabled true)" = true ]
+printf '{"mode":"remote"}\n' > "$work/.config-source.json"
+if sh "$work/worker" source-url-enabled false 2>"$work/error"; then exit 1; fi
+grep -Fxq source-active "$work/error"
+grep -Fxq true "$work/.config-source-url-enabled"
+printf '{"mode":"manual"}\n' > "$work/.config-source.json"
+if flock "$work/source.flock" sh "$work/worker" source-url-enabled false 2>"$work/error"; then exit 1; fi
+grep -Fxq source-busy "$work/error"
+[ "$(sh "$work/worker" source-url-enabled false)" = false ]
+grep -Fxq false "$work/.config-source-url-enabled"
+[ "$(sh "$work/worker" snapshot)" = "$settings_revision|$config_revision" ]
+
 printf '%s\n' 'Settings pair rollback, first save and stale revision guards passed.'
