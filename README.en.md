@@ -4,6 +4,8 @@
 
 ASClash is a LuCI application for managing Mihomo and selectively intercepting IPv4 traffic. It configures the router's firewall, routing and DNS. Your `config.yaml` determines what happens to connections that reach Mihomo. Devices and subnets explicitly assigned to ASClash bypass can reach the network directly, without passing through the core.
 
+[Features](#what-the-asclash-fork-adds) · [Quick start](#quick-start) · [Common tasks](#common-tasks) · [LuCI guide](#luci-guide) · [Technical reference](#technical-reference) · [Maintenance](#updates-backups-and-removal)
+
 ## What the ASClash fork adds
 
 ASClash is based on the [SSClash LuCI application by ZeroChaos](https://github.com/zerolabnet/SSClash). It develops selective interception, direct access, DNS controls and diagnostics. The features below describe this fork.
@@ -42,7 +44,7 @@ If a provider is temporarily unavailable, ASClash can retain the last complete s
 
 Proxy settings let you keep OpenWrt's current offload policy or choose software or hardware acceleration. A support check helps screen out incompatible settings. Apply the setting on a trial basis, verify connectivity, and confirm it in LuCI. If you do not confirm the trial, the previous configuration is restored.
 
-## Installation
+## Quick start
 
 Packages are built for **OpenWrt 24.10.8 (`.ipk`)** and **25.12.6 (`.apk`)**. You need firewall4/nftables, access to the package feeds for your firmware, and enough storage for the app, core and rule lists.
 
@@ -53,7 +55,9 @@ Packages are built for **OpenWrt 24.10.8 (`.ipk`)** and **25.12.6 (`.apk`)**. Yo
 | `mipsel_24kc` | Little-endian MIPS, soft-float |
 | `x86_64` | AMD64, compatible build |
 
-**Automatic installation over SSH**:
+### 1. Install the app and core
+
+Connect to OpenWrt over SSH and run:
 
 ```sh
 wget -O /tmp/install-asclash.sh https://raw.githubusercontent.com/Desonator/ASClash/main/install-asclash.sh &&
@@ -62,7 +66,14 @@ sh /tmp/install-asclash.sh
 
 The script checks the firmware architecture against the package manager and selects an exact asset from the latest stable ASClash release. Choose official Mihomo or Prizrak-Core. The script checks that the downloaded core runs before installing the package. For unattended source selection, run `ASCLASH_KERNEL_SOURCE=official sh /tmp/install-asclash.sh` or replace `official` with `prizrak`. The installer can also reuse a saved source.
 
-After installation, open **LuCI → Services → ASClash → Configuration**, enter your YAML, then save and restart the core. You can also update the app and core separately on the Status tab. Plan for a brief interruption if the installer has to stop Clash to replace a running core.
+Plan for a brief interruption if the installer has to stop Clash to replace a running core. If the router cannot download the script over HTTPS, download it on your computer and copy it to `/tmp`.
+
+### 2. Configure and start ASClash
+
+1. Open **LuCI → Services → ASClash**. Check the installed core on the Status tab. If you installed the app manually, download the core there.
+2. Paste your Mihomo YAML on the Configuration tab. Check that it defines the proxies, groups and rules you want to use.
+3. In Settings, select your LAN interface and how TCP and UDP should be intercepted. Save the settings.
+4. Save the configuration and restart the core from the editor. Check the service and network mode in Diagnostics, then try the sites or apps you use from a LAN client.
 
 <details>
 <summary>Manual installation and compatibility checks</summary>
@@ -79,7 +90,18 @@ Package dependencies include LuCI, firewall4, `kmod-nft-tproxy`, `kmod-tun`, `co
 
 </details>
 
-## Using LuCI
+## Common tasks
+
+| Goal | Where to configure it and what to check |
+| --- | --- |
+| Proxy home network traffic | Select LAN and a proxy mode in Settings. After startup, check network mode in Diagnostics and observed traffic in Status. |
+| Give a phone or TV direct access | Create a permanent DHCP reservation in OpenWrt. Add the device under **DNS and device bypass**, save and apply the settings, then verify its DNS and connectivity. |
+| Exclude destination networks from interception | Under **Subnets that bypass the core**, add IPv4 CIDRs or a GitHub list. After refresh, Status shows the downloaded list's CIDR count. |
+| Send one service from a shared network to Mihomo | Add a supported AND rule with a CIDR and a protocol or port condition to your YAML. After the refresh, check the source and conditions in the grouped AND table. |
+| Manage client DNS | Enable redirection to the router and, if needed, DoT/DoQ blocking in DNS settings. Test WAN DNS in Diagnostics when its listener is enabled. |
+| Reduce CPU load for direct flows | Trial a flow offload setting, open a new connection from LAN, and confirm the change once connectivity works as expected. |
+
+## LuCI guide
 
 | Tab | What it does |
 | --- | --- |
@@ -87,7 +109,7 @@ Package dependencies include LuCI, firewall4, `kmod-nft-tproxy`, `kmod-tun`, `co
 | **Configuration** | Edit YAML, open the dashboard, save and reload the configuration, or restart the core. |
 | **Settings** | Select interfaces and a proxy mode, configure DNS and device/subnet bypass, and check flow offload. |
 | **Diagnostics** | Inspect core, DNS, firewall and routing status, check rule lists, and review processing times. |
-| **Log** | Read service and core messages. |
+| **Log** | Read service and core messages and copy the visible log. |
 
 ### Proxy modes
 
@@ -163,6 +185,24 @@ Advanced settings can block QUIC on UDP/443, keep provider files in `tmpfs`, add
 
 </details>
 
+## Technical reference
+
+<details>
+<summary>Configuration and runtime files</summary>
+
+| Path | Purpose |
+| --- | --- |
+| `/opt/clash/config.yaml` | Configuration used by the installed Mihomo core. |
+| `/opt/clash/settings` | ASClash settings, including interface selection, bypass and list sources. |
+| `/opt/clash/lst/` | Local lists and rule files. |
+| `/opt/clash/direct-subnets-cache.json` | Local copies of external subnet lists. |
+| `/opt/clash/bin/clash` | Installed core executable. |
+| `/tmp/clash/` | Generated sets, batches and reports for the running service. |
+
+LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published packages are built by the [GitHub Actions matrix](.github/workflows/build.yml). The repository includes Go tests and Shell checks in [`tests/`](tests/) for local changes.
+
+</details>
+
 <details>
 <summary>What happens during rule refresh and restart</summary>
 
@@ -195,7 +235,18 @@ Remove secrets, subscription URLs and tokens before posting logs. For DNS issues
 
 ## Updates, backups and removal
 
+**App updates:** check for an update on the Status tab and install it there, or download the matching IPK/APK from Releases. **Core updates:** on the same tab, select a source and download the matching core. The auto-installer can update both components in one run.
+
 Before upgrading, back up `/opt/clash/config.yaml`, `/opt/clash/settings` and custom lists in `/opt/clash/lst/`. The source selected in LuCI applies to the next core download. YAML validation uses the installed core. A custom fork needs a compatible binary and the APIs used by the features you enable.
+
+<details>
+<summary>Moving to a different OpenWrt firmware</summary>
+
+Check `sysupgrade -l`: the standard backup can include `config.yaml` while leaving out `settings`, custom lists and the core. Back those up separately. Stop ASClash before creating the final settings backup so it can restore dnsmasq's original settings. Have a package matching the new firmware's format and architecture ready. Runtime files in `/tmp/clash` are recreated on startup. Leave the internal `.dns_backup` out of a manual restore.
+
+If the new firmware includes a DNS proxy, check which service manages dnsmasq's upstreams. Use one owner for the initial startup. Check normal DNS, DIRECT bypass and new TCP/UDP connections before testing flow offload separately.
+
+</details>
 
 To uninstall, use `opkg remove luci-app-asclash` or `apk del luci-app-asclash`. The `/opt/clash` directory may retain user data after removal. Back it up before manual cleanup. If you enable Mihomo's external controller, set a `secret` and restrict access to trusted networks.
 
