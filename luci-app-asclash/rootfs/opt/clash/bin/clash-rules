@@ -3310,10 +3310,10 @@ apply_nft_rules_impl() {
             done
         ); then
             NFT_FAILURE_TRACKER="$nft_failure_file"
-            # fw4 hook removal and replacement must commit with inet clash.
+            # Commit fw4 hook changes with inet clash; nft validates the
+            # complete transaction and leaves the active tables on failure.
             if build_nft_rules "$server_ips" "$fake_ip_range" "$fake_ip_filter_mode" &&
                [ ! -e "$nft_failure_file" ] &&
-               profile_run firewall_nft_check command nft -c -f "$nft_rebuild_batch" &&
                profile_run firewall_nft_commit command nft -f "$nft_rebuild_batch"; then
                 NFT_FAILURE_TRACKER=""
                 NFT_REBUILD_PENDING="$nft_rebuild_dir"
