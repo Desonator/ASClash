@@ -1846,9 +1846,23 @@ function createSubscriptionProfileCard() {
             const values = reset ? {} : Object.fromEntries(Object.entries(fields).map(([key, element]) =>
                 [key, element.type === 'checkbox' ? element.checked : element.value.trim()]));
             await view_asclash_utils.writeFile(stage, JSON.stringify(values));
-            const reply = await fs.exec(helper, ['source', 'profile-save', stage]);
-            if (reply.code !== 0) throw new Error(String(reply.stderr || '').trim() || _('Configuration source operation failed'));
-            fill(values);
+            let saveError;
+            try {
+                const reply = await fs.exec(helper, ['source', 'profile-save', stage]);
+                if (reply.code != null && reply.code !== 0)
+                    saveError = String(reply.stderr || '').trim();
+            } catch (e) {
+                saveError = e.message;
+            }
+            const result = await fs.exec(helper, ['source', 'profile']);
+            const saved = JSON.parse(result.stdout).profile;
+            const matches = Object.entries(fields).every(([key, element]) =>
+                element.type === 'checkbox'
+                    ? Boolean(saved[key]) === Boolean(values[key])
+                    : (saved[key] || '') === (values[key] || ''));
+            if (!matches)
+                throw new Error(saveError || _('Configuration source operation failed'));
+            fill(saved);
             feedback.textContent = _('Profile saved. It will be used the next time configuration is applied or downloaded.');
         } catch (e) {
             feedback.textContent = e.message || String(e);

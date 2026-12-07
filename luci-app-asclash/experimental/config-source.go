@@ -192,6 +192,20 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 	for _, key := range []string{"tproxy-port", "tun", "routing-mark"} {
 		sourceReplaceField(source, key, sourceYAMLField(active, key))
 	}
+	// dnsmasq needs a local IPv4 listener when the source enables Mihomo DNS.
+	if dns := sourceYAMLField(source, "dns"); dns != nil && dns.Kind == yaml.MappingNode {
+		enable := sourceYAMLField(dns, "enable")
+		if enable != nil && strings.EqualFold(enable.Value, "true") {
+			dns.Style &^= yaml.FlowStyle
+			if listen := sourceYAMLField(dns, "listen"); listen == nil || strings.TrimSpace(listen.Value) == "" {
+				listen = sourceYAMLField(sourceYAMLField(active, "dns"), "listen")
+				if listen == nil || listen.Kind != yaml.ScalarNode || strings.TrimSpace(listen.Value) == "" {
+					listen = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "127.0.0.1:7874"}
+				}
+				sourceReplaceField(dns, "listen", listen)
+			}
+		}
+	}
 	var entries []*yaml.Node
 	for _, item := range []struct {
 		node    *yaml.Node

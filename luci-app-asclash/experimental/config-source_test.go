@@ -172,6 +172,20 @@ func TestSourceMergeAndFirewallProjection(t *testing.T) {
 	}
 }
 
+func TestSourceEnabledDNSKeepsLocalListener(t *testing.T) {
+	current := []byte("dns: {enable: true, listen: '0.0.0.0:7974'}\n")
+	for _, input := range []struct{ dns, address string }{
+		{"{enable: true}", "0.0.0.0:7974"},
+		{"{enable: true, listen: ''}", "0.0.0.0:7974"},
+		{"{enable: true, listen: '127.0.0.1:5353'}", "127.0.0.1:5353"},
+	} {
+		result, err := mergeSourceSettings([]byte("dns: "+input.dns+"\n"), current, configSourceProfile{})
+		if err != nil || !bytes.Contains(result, []byte("dns:\n")) || !bytes.Contains(result, []byte(input.address)) {
+			t.Errorf("%s: %s (%v)", input.dns, result, err)
+		}
+	}
+}
+
 func TestSourceProviderHWIDLeavesExplicitHeaders(t *testing.T) {
 	source := []byte(`proxy-providers:
   remote: {type: http, url: "https://example.test/a"}
