@@ -234,10 +234,15 @@ function createConfigSourcePanel(state, pickMode, readManual, readRemote, canApp
     const buttons = [];
     const run = action => async () => {
         if (busy || !canApply(action)) return;
+        if (action === 'remote-download') {
+            const edited = readRemote(fields.url.value.trim());
+            if (edited !== null && edited !== state.draft?.yaml &&
+                !window.confirm(_('Replace the URL preview with a fresh download?'))) return;
+        }
         busy = true;
-        mode.disabled = true;
-        buttons.forEach(button => { button.disabled = true; });
-        feedback.textContent = _('Checking...');
+        updateControls();
+        feedback.textContent = action === 'remote-download' ? _('Downloading and checking the URL configuration…')
+            : _('Checking...');
         let stage, manualContent;
         try {
             const token = Date.now() + '-' + Math.random().toString(36).slice(2);
@@ -250,12 +255,10 @@ function createConfigSourcePanel(state, pickMode, readManual, readRemote, canApp
             } else {
                 const values = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value.trim()]));
                 values.hours = Number(values.hours || 0);
-                if (action !== 'check') {
+                if (action === 'remote-save' || action === 'remote') {
                     const yaml = readRemote(values.url);
-                    if (yaml !== null) {
-                        if (!yaml.trim()) throw new Error(_('The current configuration is empty.'));
-                        values.yaml = yaml;
-                    }
+                    if (yaml === null || !yaml.trim()) throw new Error(_('The current configuration is empty.'));
+                    values.yaml = yaml;
                 }
                 if (!Number.isInteger(values.hours)) throw new Error(_('Invalid update interval'));
                 stage = '/opt/clash/settings.tmp-source-' + token;
@@ -297,34 +300,54 @@ function createConfigSourcePanel(state, pickMode, readManual, readRemote, canApp
                 return;
             }
             if (action === 'manual-save') manualSaved(manualContent);
-            if (action === 'remote-save') await remoteSaved();
-            feedback.textContent = action === 'check' ? _('Source configuration passed validation.')
+            if (action === 'remote-download' || action === 'remote-save') await remoteSaved();
+            feedback.textContent = action === 'remote-download' ? _('Configuration downloaded and validated. The preview is ready to edit.')
                 : _('Configuration saved. The running service has not changed.');
         } catch (e) {
-            feedback.textContent = e.message || String(e);
+            const detail = e.message || String(e);
+            const http = /^source HTTP (\d+)$/.exec(detail);
+            feedback.textContent = http ? _('The subscription server returned HTTP %s.').format(http[1])
+                : {
+                    'source request timed out': _('The subscription server did not respond in time.'),
+                    'source request failed': _('Could not connect to the subscription server.'),
+                    'source rejected by core or firewall validation': _('The YAML did not pass core or firewall validation.'),
+                    'invalid HTTPS source': _('Enter a valid HTTPS subscription URL.')
+                }[detail] || detail;
         } finally {
             if (stage) await view_asclash_utils.discardStagedConfig(stage);
             busy = false;
-            mode.disabled = false;
-            buttons.forEach(button => { button.disabled = false; });
+            updateControls();
         }
     };
-    const check = E('button', { type: 'button', class: 'btn', click: run('check') }, _('Check source'));
-    buttons.push(check,
-        E('button', { type: 'button', class: 'btn', click: () => run(mode.value === 'manual' ? 'manual-save' : 'remote-save')() }, _('Save configuration')),
-        E('button', { type: 'button', class: 'btn', click: () => run(mode.value === 'manual' ? 'manual' : 'remote')() }, _('Save and apply configuration')));
+    const download = E('button', { type: 'button', class: 'btn', click: run('remote-download') }, _('Download from URL'));
+    const save = E('button', { type: 'button', class: 'btn', click: () => run(mode.value === 'manual' ? 'manual-save' : 'remote-save')() }, _('Save configuration'));
+    const activate = E('button', { type: 'button', class: 'btn', click: () => run(mode.value === 'manual' ? 'manual' : 'remote')() }, _('Make configuration active'));
+    buttons.push(download, save, activate);
+    function updateControls() {
+        const remote = mode.value === 'remote';
+        const url = fields.url.value.trim();
+        const ready = !remote || readRemote(url) !== null;
+        mode.disabled = busy;
+        Object.values(fields).forEach(field => { field.disabled = busy; });
+        download.disabled = busy || !url;
+        save.disabled = busy || !ready;
+        activate.disabled = busy || !ready;
+    }
     function showMode() {
         const remote = mode.value === 'remote';
         remoteFields.hidden = !remote;
-        check.hidden = !remote;
+        download.hidden = !remote;
         pickMode(mode.value);
+        updateControls();
     }
     mode.addEventListener('change', showMode);
     remoteFields.hidden = mode.value !== 'remote';
-    check.hidden = remoteFields.hidden;
+    download.hidden = remoteFields.hidden;
+    fields.url.addEventListener('input', updateControls);
+    updateControls();
     const light = view_asclash_utils.isLightTheme();
     const faq = view_asclash_utils.createFaq('asclash-source-faq',
-        E('p', { style: 'margin:0;' }, _('Select the configuration to work with. Save keeps your changes for later, and Save and apply activates the selected configuration. An interval of 0 disables scheduled URL updates.')));
+        E('p', { style: 'margin:0;' }, _('Download opens a fresh, validated URL configuration in the preview. Save keeps editor changes for later. Make active applies the editor contents and restarts Clash if it is running. An interval of 0 disables scheduled URL updates.')));
     const activeMode = state.mode === 'remote' ? _('Source configuration is active') : _('Manual configuration is active');
     const cardStyle = 'box-sizing:border-box;min-width:0;margin:10px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;background:' +
         (light ? '#f9f9f9' : 'rgba(255,255,255,.05)') + ';';
@@ -652,7 +675,7 @@ return view.extend({
             ]),
             faq.panel,
             createConfigSourcePanel(sourceState, pickMode, () => editor.getValue(),
-                url => remoteDraft?.url === url ? (editor ? editor.getValue() : remoteBuffer) : null, action => {
+                url => remoteDraft?.url === url ? (editorMode === 'remote' && editor ? editor.getValue() : remoteBuffer) : null, action => {
                 if (configApplyInProgress) return false;
                 if (action === 'manual' || action === 'manual-save') return editor && manualBuffer !== null;
                 if (action === 'remote' && !remoteActive && manualBuffer !== null &&
@@ -665,6 +688,7 @@ return view.extend({
                 const draft = JSON.parse(await fs.read('/opt/clash/.config-source-url-draft.json'));
                 if (!draft.yaml) throw new Error(_('Could not load configuration preview'));
                 remoteDraft = draft;
+                sourceState.draft = draft;
                 remoteBuffer = draft.yaml;
                 editorSection.hidden = false;
                 draftNotice.hidden = false;

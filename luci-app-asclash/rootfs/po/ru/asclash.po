@@ -2410,3 +2410,36 @@ msgstr "Предпросмотр конфигурации из URL. YAML мож�
 
 msgid "Could not load configuration preview"
 msgstr "Не удалось загрузить предпросмотр конфигурации"
+
+msgid "Replace the URL preview with a fresh download?"
+msgstr "Заменить текущий предпросмотр новой копией из URL?"
+
+msgid "Downloading and checking the URL configuration…"
+msgstr "Скачивание и проверка конфигурации из URL…"
+
+msgid "Configuration downloaded and validated. The preview is ready to edit."
+msgstr "Конфигурация скачана и проверена. Теперь её можно отредактировать в предпросмотре."
+
+msgid "The subscription server returned HTTP %s."
+msgstr "Сервер подписки вернул HTTP %s."
+
+msgid "The subscription server did not respond in time."
+msgstr "Сервер подписки не ответил вовремя."
+
+msgid "Could not connect to the subscription server."
+msgstr "Не удалось подключиться к серверу подписки."
+
+msgid "The YAML did not pass core or firewall validation."
+msgstr "YAML не прошёл проверку ядра или firewall."
+
+msgid "Enter a valid HTTPS subscription URL."
+msgstr "Введите корректный HTTPS-адрес подписки."
+
+msgid "Download from URL"
+msgstr "Скачать из URL"
+
+msgid "Make configuration active"
+msgstr "Сделать активным"
+
+msgid "Download opens a fresh, validated URL configuration in the preview. Save keeps editor changes for later. Make active applies the editor contents and restarts Clash if it is running. An interval of 0 disables scheduled URL updates."
+msgstr "«Скачать из URL» загружает свежий YAML, проверяет его и открывает предпросмотр. «Сохранить» записывает правки, а «Сделать активным» применяет содержимое редактора и перезапускает Clash, если служба запущена. Интервал 0 отключает обновления по расписанию."
