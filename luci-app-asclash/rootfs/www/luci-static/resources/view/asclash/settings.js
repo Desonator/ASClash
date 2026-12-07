@@ -1870,10 +1870,21 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     ]));
     const profileToggle = E('input', { type: 'checkbox', id: 'show_subscription_profile' });
     profileToggle.checked = profileVisible;
+    let profileFeedbackTimer;
     const profileFeedback = bindInstantPreference(profileToggle, 'subscription-profile',
         _('Could not save subscription device profile visibility.'), (_visible, feedback) => {
+            feedback.style.cssText = 'margin-top:8px;padding:8px 12px;border-inline-start:4px solid #198754;' +
+                'border-radius:4px;background:rgba(25,135,84,.14);color:' + (light ? '#145232' : '#9ee5bb') + ';';
             feedback.textContent = _('Settings saved.');
+            profileFeedbackTimer = setTimeout(() => {
+                feedback.textContent = '';
+                feedback.removeAttribute('style');
+            }, 3000);
         });
+    profileToggle.addEventListener('change', () => {
+        clearTimeout(profileFeedbackTimer);
+        profileFeedback.removeAttribute('style');
+    });
     settingsContainer.appendChild(E('div', { style: cardStyle }, [
         E('label', { for: profileToggle.id, style: cardHeaderStyle }, [
             profileToggle, E('span', {}, '🔑 ' + _('Show the subscription device profile'))
