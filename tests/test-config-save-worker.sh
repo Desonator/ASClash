@@ -148,4 +148,12 @@ if sh "$work/worker" diagnostics-tab invalid; then exit 1; fi
 [ ! -e "$work/.luci-diagnostics-disabled" ]
 [ "$(sh "$work/worker" diagnostics-tab)" = true ]
 
+snapshot
+[ "$(sh "$work/worker" smart-weights true)" = true ]
+grep -Fxq true "$work/.luci-smart-weights"
+[ "$(sh "$work/worker" smart-weights false)" = false ]
+grep -Fxq false "$work/.luci-smart-weights"
+if sh "$work/worker" smart-weights invalid; then exit 1; fi
+[ "$(sh "$work/worker" snapshot)" = "$settings_revision|$config_revision" ]
+
 printf '%s\n' 'Settings pair rollback, first save and stale revision guards passed.'

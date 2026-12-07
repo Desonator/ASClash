@@ -2536,3 +2536,18 @@ msgstr "Показывает вкладку «Диагностика» с про
 
 msgid "Could not change the Diagnostics tab visibility."
 msgstr "Не удалось изменить видимость вкладки «Диагностика»."
+
+msgid "No settings or configuration changes to save."
+msgstr "Настройки и конфигурация не изменились."
+
+msgid "Applies immediately. No service restart is needed."
+msgstr "Применяется сразу, без перезапуска службы."
+
+msgid "Could not save Smart group weights visibility."
+msgstr "Не удалось сохранить видимость весов Smart-групп."
+
+msgid "Open Diagnostics"
+msgstr "Открыть диагностику"
+
+msgid "Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash."
+msgstr "Показывает проверки ядра, firewall, DNS и обхода для устройств. Применяется сразу. Меню обновится при следующем открытии страницы, без перезапуска Clash."

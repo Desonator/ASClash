@@ -558,14 +558,15 @@ function detectFakeIpWhitelistMode(configContent) {
 
 return view.extend({
     load: async function() {
-        const [whitelistSummary, groupedSummary, configContent, whitelistFile, whitelistSourceDigest, groupedSourceDigest, settingsContent] = await Promise.all([
+        const [whitelistSummary, groupedSummary, configContent, whitelistFile, whitelistSourceDigest, groupedSourceDigest, settingsContent, smartWeightsPreference] = await Promise.all([
             L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
             L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
             L.resolveDefault(fs.read('/opt/clash/config.yaml'), ''),
             L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), ''),
             L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), ''),
             L.resolveDefault(fs.read('/tmp/clash/fakeip_port_groups.digest'), ''),
-            L.resolveDefault(fs.read('/opt/clash/settings'), '')
+            L.resolveDefault(fs.read('/opt/clash/settings'), ''),
+            L.resolveDefault(fs.read('/opt/clash/.luci-smart-weights'), '')
         ]);
         const githubSource = (settingsContent.match(/^DIRECT_SUBNETS_URL=.*$/gm) || []).at(-1)?.slice('DIRECT_SUBNETS_URL='.length).trim();
         const githubSources = githubSource ? githubSource.split(/\s+/) : [];
@@ -585,7 +586,9 @@ return view.extend({
             whitelistFile,
             whitelistSourceDigest,
             groupedSourceDigest,
-            showSmartWeights: /^SHOW_SMART_WEIGHTS=true[ \t\r]*$/m.test(settingsContent),
+            showSmartWeights: smartWeightsPreference.trim()
+                ? smartWeightsPreference.trim() === 'true'
+                : /^SHOW_SMART_WEIGHTS=true[ \t\r]*$/m.test(settingsContent),
             smartGroupNames: configContent ? extractSmartGroupNames(configContent) : null
         };
     },

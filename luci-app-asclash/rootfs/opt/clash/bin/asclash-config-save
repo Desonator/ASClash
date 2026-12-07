@@ -175,6 +175,15 @@ exec 7>>"$LOCK_FILE" || exit 1
 flock -n 7 || { printf '%s\n' 'Another ASClash operation is running' >&2; exit 1; }
 
 case "${1:-}" in
+    smart-weights)
+        marker="$CLASH_DIR/.luci-smart-weights"
+        [ "$#" -eq 2 ] || exit 2
+        case "$2" in true|false) ;; *) exit 2 ;; esac
+        tmp=$(mktemp "$CLASH_DIR/.luci-smart-weights.XXXXXX") || exit 1
+        trap 'rm -f "$tmp"' EXIT
+        printf '%s\n' "$2" > "$tmp" && mv -f "$tmp" "$marker" || exit 1
+        printf '%s\n' "$2"
+        ;;
     diagnostics-tab)
         marker="$CLASH_DIR/.luci-diagnostics-disabled"
         case "$#:${2:-}" in

@@ -621,7 +621,7 @@ async function loadInterfacesByMode(mode) {
     }
 }
 
-async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, sourceURLEnabled) {
+async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, sourceURLEnabled) {
     try {
         let detectedLan = '';
         let detectedWan = '';
@@ -657,7 +657,6 @@ DIRECT_SUBNETS=${directSubnets}
 DIRECT_SUBNETS_URL=${directSubnetsUrl}
 WAN_DNS_ENABLED=${wanDnsEnabled}
 USE_TMPFS_RULES=${useTmpfsRules}
-SHOW_SMART_WEIGHTS=${showSmartWeights}
 DETECTED_LAN=${detectedLan}
 DETECTED_WAN=${detectedWan}
 INCLUDED_INTERFACES=${includedInterfaces.join(',')}
@@ -677,7 +676,7 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
             if (sourceSetting) settingsContent += sourceSetting + '\n';
         }
         const preservedBypassKeys = previousSettings.split(/\r?\n/).filter(line =>
-            /^DEVICE_BYPASS_DNS_(PORT|UPSTREAM)=/.test(line) ||
+            /^(?:SHOW_SMART_WEIGHTS|DEVICE_BYPASS_DNS_(?:PORT|UPSTREAM))=/.test(line) ||
             (!Array.isArray(managedDirectIPs) && /^DEVICE_BYPASS_IPS=/.test(line)));
         if (Array.isArray(managedDirectIPs)) {
             const addresses = [...new Set(managedDirectIPs.map(normalizeDhcpIPv4).filter(Boolean))];
@@ -690,6 +689,11 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
 
         if (Array.isArray(managedDirectIPs)) {
             updatedConfig = removeLegacyDeviceDirectRules(updatedConfig);
+        }
+
+        if (settingsContent === previousSettings && updatedConfig === configContent) {
+            ui.addNotification(null, E('p', _('No settings or configuration changes to save.')), 'info');
+            return true;
         }
 
         const configStage = await view_asclash_utils.stageValidatedConfig(updatedConfig);
@@ -1692,14 +1696,36 @@ function createDirectSubnetsSection(value, savedUrl) {
     };
 }
 
-async function refreshDiagnosticsMenu(visible, changed) {
-    if (!changed) {
-        const menu = await L.resolveDefault(ui.menu.load(), null);
-        const asclash = menu?.children?.admin?.children?.services?.children?.asclash;
-        if (!asclash || Boolean(asclash.children?.diagnostics?.satisfied) === visible) return;
-    }
+function updateDiagnosticsMenu(visible) {
     ui.menu.flushCache();
-    window.location.reload();
+    const path = new URL(L.url('admin', 'services', 'asclash', 'diagnostics'), window.location.href).pathname;
+    for (const link of document.querySelectorAll('a[href]')) {
+        if (new URL(link.href, window.location.href).pathname === path)
+            (link.closest('li') || link).hidden = !visible;
+    }
+}
+
+function bindInstantPreference(control, action, errorText, afterSave) {
+    const feedback = E('div', { role: 'status' });
+    let saved = control.checked;
+    control.addEventListener('change', async () => {
+        const requested = control.checked;
+        control.disabled = true;
+        feedback.textContent = _('Saving settings…');
+        try {
+            const reply = await fs.exec('/opt/clash/bin/asclash-config-save', [action, String(requested)]);
+            if (String(reply.stdout || '').trim() !== String(requested)) throw new Error();
+            saved = requested;
+            feedback.textContent = '';
+            if (afterSave) afterSave(requested, feedback);
+        } catch (_error) {
+            control.checked = saved;
+            feedback.textContent = errorText;
+        } finally {
+            control.disabled = false;
+        }
+    });
+    return feedback;
 }
 
 function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState, diagnosticsVisible) {
@@ -1809,6 +1835,9 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         E('span', { 'style': cardDescStyle },
             _('The core must support proxy groups with type: smart. If unsupported, this widget will be hidden on the Status page.'))
     ]);
+    smartWeightsCheckbox.checked = showSmartWeights;
+    smartWeightsLabel.appendChild(E('div', { style: cardDescStyle }, _('Applies immediately. No service restart is needed.')));
+    smartWeightsLabel.appendChild(bindInstantPreference(smartWeightsCheckbox, 'smart-weights', _('Could not save Smart group weights visibility.')));
     settingsContainer.appendChild(smartWeightsLabel);
 
     setTimeout(() => {
@@ -1816,7 +1845,6 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         forceDnsCheckbox.checked = forceDnsRedirect;
         blockEncryptedDnsCheckbox.checked = blockEncryptedDns;
         tmpfsCheckbox.checked = useTmpfsRules;
-        smartWeightsCheckbox.checked = showSmartWeights;
     }, 0);
 
     const sourceToggle = E('input', { type: 'checkbox', id: 'config_source_url_enabled' });
@@ -1840,12 +1868,17 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const diagnosticsToggle = E('input', { type: 'checkbox', id: 'show_diagnostics_tab' });
     diagnosticsToggle.checked = diagnosticsVisible !== false;
     diagnosticsToggle.disabled = diagnosticsVisible === null;
+    const diagnosticsFeedback = bindInstantPreference(diagnosticsToggle, 'diagnostics-tab',
+        _('Could not change the Diagnostics tab visibility.'), (visible, feedback) => {
+            updateDiagnosticsMenu(visible);
+            if (visible) feedback.appendChild(E('a', { href: L.url('admin', 'services', 'asclash', 'diagnostics') }, _('Open Diagnostics')));
+        });
     settingsContainer.appendChild(E('div', { style: cardStyle }, [
         E('label', { for: diagnosticsToggle.id, style: cardHeaderStyle }, [
             diagnosticsToggle, E('span', {}, '🩺 ' + _('Show the Diagnostics tab'))
         ]),
         E('div', { style: cardDescStyle },
-            _('Shows the Diagnostics tab with checks for the core, firewall, DNS and device bypass. Turn it off to hide the tab. Saving updates the LuCI menu without restarting Clash; routing and system logs are unaffected.'))
+            _('Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash.'))
     ]));
     const advanced = settingsDisclosure(_('Additional Settings'), [settingsContainer]);
     return { dns, advanced };
@@ -1933,12 +1966,13 @@ return view.extend({
             L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['diagnostics-tab']).then(reply => {
                 const state = String(reply.stdout || '').trim();
                 return state === 'true' ? true : state === 'false' ? false : null;
-            }), null)
+            }), null),
+            L.resolveDefault(fs.read('/opt/clash/.luci-smart-weights'), '')
         ]);
     },
 
     render: async function(data) {
-        const [interfaces, settings, sourceState, diagnosticsVisible] = data;
+        const [interfaces, settings, sourceState, diagnosticsVisible, smartWeightsPreference = ''] = data;
 
         const light = view_asclash_utils.isLightTheme();
         if (!light) {
@@ -1993,7 +2027,7 @@ return view.extend({
             settings.blockQuic,
             settings.forceDnsRedirect,
             settings.useTmpfsRules,
-            settings.showSmartWeights,
+            smartWeightsPreference.trim() ? smartWeightsPreference.trim() === 'true' : settings.showSmartWeights,
             settings.wanDnsEnabled,
             settings.wanDnsPort,
             settings.blockEncryptedDns,
@@ -2066,7 +2100,6 @@ return view.extend({
                     const blockQuic = advanced.querySelector('#block_quic').checked;
                     const forceDnsRedirect = dns.querySelector('#force_dns_redirect').checked;
                     const useTmpfsRules = advanced.querySelector('#use_tmpfs_rules')?.checked ?? true;
-                    const showSmartWeights = advanced.querySelector('#show_smart_weights')?.checked ?? false;
                     const selectedDirectDevices = deviceDirectSection.getSelectedDevices();
                     let managedDirectIPs = null;
                     if (Array.isArray(selectedDirectDevices)) {
@@ -2122,7 +2155,6 @@ return view.extend({
                         blockQuic,
                         forceDnsRedirect,
                         useTmpfsRules,
-                        showSmartWeights,
                         selected,
                         settings.enableHwid,
                         settings.hwidUserAgent,
@@ -2137,21 +2169,6 @@ return view.extend({
                     );
 
                     if (success) {
-                        const showDiagnostics = additionalSettings.advanced.querySelector('#show_diagnostics_tab').checked;
-                        if (diagnosticsVisible !== null) {
-                            const changed = showDiagnostics !== diagnosticsVisible;
-                            try {
-                                if (changed) {
-                                    const reply = await fs.exec('/opt/clash/bin/asclash-config-save', ['diagnostics-tab', String(showDiagnostics)]);
-                                    if (String(reply.stdout || '').trim() !== String(showDiagnostics))
-                                        throw new Error();
-                                }
-                                await refreshDiagnosticsMenu(showDiagnostics, changed);
-                            } catch (_error) {
-                                ui.addNotification(null, E('p', _('Could not change the Diagnostics tab visibility.')), 'error');
-                                return;
-                            }
-                        }
                         directSubnetsSection.saved(directSubnetsUrl);
                         updateCurrentStatus(mode, autoDetectLan, autoDetectWan, selected, detectedLanBridge, detectedWanInterface);
                     }
