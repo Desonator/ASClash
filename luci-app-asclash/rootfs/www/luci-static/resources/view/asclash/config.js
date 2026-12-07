@@ -275,8 +275,17 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
         syncDisabled();
     }).catch(e => { feedback.textContent = e.message || String(e); });
 
-    const faq = view_asclash_utils.createFaq('asclash-subscription-faq',
-        E('p', { style: 'margin:0;' }, _('The profile is shared by manual and remote configurations. Blank fields use detected values. Existing provider headers take precedence. For Mihomo and Prizrak-Core, the automatic User-Agent starts with mihomo so the default Remnawave rule can select Mihomo YAML.')));
+    const faq = view_asclash_utils.createFaq('asclash-subscription-faq', E('div', {}, [
+        E('p', { style: 'margin:0 0 7px;' }, _("The device profile is shared by the URL downloader and eligible HTTP proxy providers in both configuration modes.")),
+        E('p', { style: 'margin:0 0 7px;' }, _("For URL downloads, User-Agent is always sent. Enable Send HWID with source requests to also send x-hwid, x-device-os, x-ver-os and x-device-model. The provider toggle adds these headers to HTTP proxy providers without their own headers when the configuration is prepared.")),
+        E('p', { style: 'margin:0 0 7px;' }, _("Blank fields use automatic values. In Advanced parameters, core and version substitute {core} and {version} in the User-Agent or URL. Remnawave does not receive separate core or version headers.")),
+        E('p', { style: 'margin:0 0 7px;' }, _("Remnawave example: use mihomo/{version} as User-Agent, AX6S as the device model, and enable HWID for URL downloads. Put a rule matching the mihomo/ prefix and x-device-model = AX6S above the generic Mihomo rule, and select the AX6S template.")),
+        E('p', { style: 'margin:0 0 7px;' }, _("If this same router is already registered through a proxy provider, you can keep its existing HWID when migrating it to the URL source. Remnawave v3 accepts 10–64 characters using Latin letters, digits, = and -. If the limit is reached, ask the subscription administrator to release the old registration or add a device slot.")),
+        E('div', { style: 'display:flex;flex-wrap:wrap;gap:4px 12px;' }, [
+            E('a', { href: 'https://docs.rw/features/hwid-device-limit/', target: '_blank', rel: 'noopener noreferrer' }, _('Remnawave HWID documentation')),
+            E('a', { href: 'https://docs.rw/learn-en/routing-rules/', target: '_blank', rel: 'noopener noreferrer' }, _('Remnawave response rules'))
+        ])
+    ]));
     const marker = E('span', { 'aria-hidden': 'true' }, '▸');
     const body = E('div', { id: 'asclash-subscription-fields', style: 'margin-top:8px;' }, [
         grid,
@@ -505,9 +514,14 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     updateVisibility();
     updateControls();
     updateDownloadedAt();
-    const faq = view_asclash_utils.createFaq('asclash-source-faq',
-        E('p', { style: 'margin:0;' }, urlEnabled ? _('Download opens a fresh, validated URL configuration. Use the local editor for changes. Make active applies the selected configuration and restarts Clash if it is running. An interval of 0 disables scheduled URL updates.')
-            : _('Save and reload to apply rule changes without restarting Clash. For changes to listeners, TUN or interception, save and restart the core.')));
+    const faq = view_asclash_utils.createFaq('asclash-source-faq', E('div', {}, urlEnabled ? [
+        E('p', { style: 'margin:0 0 7px;' }, _("The active source is shown in the header. Selecting Local or From URL changes the editor view. Only Make active switches the running configuration.")),
+        E('p', { style: 'margin:0 0 7px;' }, _("Download from URL fetches and validates a fresh YAML without applying it. The preview is read-only. Copy it to the local editor if you want to make changes.")),
+        E('p', { style: 'margin:0 0 7px;' }, _("Save draft keeps local changes for later. Make active validates and applies the selected configuration and restarts Clash if it is running. If application fails, ASClash restores the previous YAML.")),
+        E('p', { style: 'margin:0 0 7px;' }, _("An update interval of 0 disables scheduled downloads. Scheduled updates fetch a new YAML only while the URL source is active.")),
+    ] : [
+        E('p', { style: 'margin:0;' }, _('Save and reload to apply rule changes without restarting Clash. For changes to listeners, TUN or interception, save and restart the core.'))
+    ]));
     const remoteActive = state.mode === 'remote';
     const activeMode = remoteActive ? _('Source configuration is active') : _('Manual configuration is active');
     const badgeColors = remoteActive
@@ -517,22 +531,34 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const cardStyle = 'box-sizing:border-box;min-width:0;margin:10px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;background:' +
         (light ? '#f9f9f9' : 'rgba(255,255,255,.05)') + ';';
 
-    const source = E('section', { class: 'cbi-section', style: cardStyle }, [
-        E('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;' }, [
-            E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;min-width:0;gap:6px 10px;' }, [
-                E('h3', { style: 'margin:0;font-size:1.1rem;line-height:1.35;font-weight:600;' }, _('Configuration source')),
-                E('span', { 'aria-hidden': 'true', style: 'width:2px;height:1.15em;border-radius:2px;background:currentColor;opacity:.38;' }),
-                E('strong', { style: 'padding:3px 8px;border-radius:4px;' + badgeColors }, activeMode)
-            ]),
-            faq.button
-        ]),
-        faq.panel,
+    const body = E('div', { id: 'asclash-source-fields' }, [
         ...(remoteActive && state.updated ? [E('p', { class: 'cbi-section-descr', style: 'margin:6px 0;' },
             _('URL configuration applied: %s').format(new Date(state.updated * 1000).toLocaleString()))] : []),
         ...(urlEnabled ? [E('div', { role: 'group', 'aria-label': _('Configuration to edit'),
             style: 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;' }, modeButtons)] : []),
         remoteFields,
         createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;', urlEnabled)
+    ]);
+    body.hidden = !urlEnabled;
+    const sourceMarker = E('span', { 'aria-hidden': 'true' }, urlEnabled ? '▾' : '▸');
+    const toggle = E('button', {
+        type: 'button', 'aria-controls': body.id, 'aria-expanded': String(urlEnabled),
+        style: 'display:flex;flex-wrap:wrap;align-items:center;min-width:0;gap:6px 10px;padding:2px 0;border:0;background:transparent;color:inherit;text-align:start;white-space:normal;cursor:pointer;',
+        click: () => {
+            body.hidden = !body.hidden;
+            toggle.setAttribute('aria-expanded', String(!body.hidden));
+            sourceMarker.textContent = body.hidden ? '▸' : '▾';
+        }
+    }, [
+        sourceMarker,
+        E('strong', { style: 'font-size:1.1rem;line-height:1.35;font-weight:600;' }, _('Configuration source')),
+        E('span', { 'aria-hidden': 'true', style: 'width:2px;height:1.15em;border-radius:2px;background:currentColor;opacity:.38;' }),
+        E('strong', { style: 'padding:3px 8px;border-radius:4px;' + badgeColors }, activeMode)
+    ]);
+    const source = E('section', { class: 'cbi-section', style: cardStyle }, [
+        E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [toggle, faq.button]),
+        faq.panel,
+        body
     ]);
     const actions = E('div', { style: 'margin:10px 0;' }, [remoteActions, localActions]);
     return { source, actions };

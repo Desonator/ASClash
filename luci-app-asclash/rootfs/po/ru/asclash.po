@@ -2557,3 +2557,36 @@ msgstr "Не удалось сохранить настройку скачива
 
 msgid "Open Configuration"
 msgstr "Открыть конфигурацию"
+
+msgid "The device profile is shared by the URL downloader and eligible HTTP proxy providers in both configuration modes."
+msgstr "Профиль общий для загрузки конфигурации из URL и подходящих HTTP-провайдеров в обоих режимах."
+
+msgid "For URL downloads, User-Agent is always sent. Enable Send HWID with source requests to also send x-hwid, x-device-os, x-ver-os and x-device-model. The provider toggle adds these headers to HTTP proxy providers without their own headers when the configuration is prepared."
+msgstr "При загрузке из URL User-Agent отправляется всегда. Включите «Отправлять HWID при загрузке из источника», чтобы также передавались x-hwid, x-device-os, x-ver-os и x-device-model. Переключатель HTTP-провайдеров добавляет эти заголовки при подготовке YAML к провайдерам без собственных заголовков."
+
+msgid "Blank fields use automatic values. In Advanced parameters, core and version substitute {core} and {version} in the User-Agent or URL. Remnawave does not receive separate core or version headers."
+msgstr "Пустые поля используют автоматические значения. В дополнительных параметрах ядро и версия подставляются вместо {core} и {version} в User-Agent или URL. Отдельных заголовков ядра и версии Remnawave не получает."
+
+msgid "Remnawave example: use mihomo/{version} as User-Agent, AX6S as the device model, and enable HWID for URL downloads. Put a rule matching the mihomo/ prefix and x-device-model = AX6S above the generic Mihomo rule, and select the AX6S template."
+msgstr "Пример Remnawave: укажите User-Agent mihomo/{version}, модель AX6S и включите HWID для загрузки из URL. Разместите правило с префиксом mihomo/ и условием x-device-model = AX6S выше общего правила Mihomo и выберите шаблон AX6S."
+
+msgid "If this same router is already registered through a proxy provider, you can keep its existing HWID when migrating it to the URL source. Remnawave v3 accepts 10–64 characters using Latin letters, digits, = and -. If the limit is reached, ask the subscription administrator to release the old registration or add a device slot."
+msgstr "Если этот же роутер уже зарегистрирован через прокси-провайдера, при переносе на источник из URL можно сохранить его прежний HWID. Remnawave v3 принимает от 10 до 64 латинских букв, цифр и символов = и -. Если лимит исчерпан, попросите администратора подписки удалить старую регистрацию или добавить место для устройства."
+
+msgid "The active source is shown in the header. Selecting Local or From URL changes the editor view. Only Make active switches the running configuration."
+msgstr "В заголовке указан активный источник. Переключение «Локальная» или «Из URL» меняет вид редактора. Работающая конфигурация меняется по кнопке «Сделать активным»."
+
+msgid "Download from URL fetches and validates a fresh YAML without applying it. The preview is read-only. Copy it to the local editor if you want to make changes."
+msgstr "«Скачать из URL» загружает и проверяет свежий YAML без применения. Предпросмотр доступен только для чтения. Для правок скопируйте YAML в локальный редактор."
+
+msgid "Save draft keeps local changes for later. Make active validates and applies the selected configuration and restarts Clash if it is running. If application fails, ASClash restores the previous YAML."
+msgstr "«Сохранить черновик» оставляет локальные правки на потом. «Сделать активным» проверяет и применяет выбранную конфигурацию и перезапускает Clash, если служба запущена. При сбое ASClash восстанавливает прежний YAML."
+
+msgid "An update interval of 0 disables scheduled downloads. Scheduled updates fetch a new YAML only while the URL source is active."
+msgstr "Интервал 0 отключает скачивание по расписанию. Плановые обновления загружают новый YAML, пока активен источник из URL."
+
+msgid "Remnawave HWID documentation"
+msgstr "Документация Remnawave по HWID"
+
+msgid "Remnawave response rules"
+msgstr "Правила ответов Remnawave"
