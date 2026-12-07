@@ -8,6 +8,7 @@ import (
 	"crypto/md5"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -174,13 +175,41 @@ func filterProvider(input io.Reader, output io.Writer, unique bool) error {
 }
 
 func renderSet(w *bufio.Writer, path, name string) error {
-	f, err := os.Open(path)
+	ranges, err := readRanges(path)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	fmt.Fprintf(w, "add set inet clash %s { type ipv4_addr; flags interval; auto-merge; }\n", name)
-	return renderSetElements(w, f, name, false)
+	// Keep the longest possible command below the refresh scanner's 1 MiB limit.
+	const batchSize = 28000
+	var storage [31]byte
+	for i, interval := range ranges {
+		if i%batchSize == 0 {
+			fmt.Fprintf(w, "add element inet clash %s { ", name)
+		} else {
+			w.WriteString(", ")
+		}
+		w.Write(appendNFTIPv4Interval(storage[:0], interval))
+		if (i+1)%batchSize == 0 || i+1 == len(ranges) {
+			if _, err := w.WriteString(" }\n"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func appendNFTIPv4Interval(dst []byte, interval ipv4Range) []byte {
+	dst = ipv4RangeAddress(interval.first).AppendTo(dst)
+	if interval.first != interval.last {
+		dst = append(dst, '-')
+		dst = ipv4RangeAddress(interval.last).AppendTo(dst)
+	}
+	return dst
+}
+
+func ipv4RangeAddress(value uint64) netip.Addr {
+	return netip.AddrFrom4([4]byte{byte(value >> 24), byte(value >> 16), byte(value >> 8), byte(value)})
 }
 
 func renderSetElements(w *bufio.Writer, input io.Reader, name string, validate bool) error {
@@ -388,6 +417,11 @@ func readRanges(path string) ([]ipv4Range, error) {
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		line := scanner.Text()
+		if interval, ok := parseCanonicalIPv4Range(line); ok {
+			ranges = append(ranges, interval)
+			continue
+		}
+		// Retain support for the zero-padded entries accepted by existing inputs.
 		if !ipv4.MatchString(line) {
 			return nil, fmt.Errorf("%s: invalid IPv4 row", path)
 		}
@@ -407,6 +441,30 @@ func readRanges(path string) ([]ipv4Range, error) {
 		}
 	}
 	return merged, nil
+}
+
+func parseCanonicalIPv4Range(line string) (ipv4Range, bool) {
+	address, prefix := netip.Addr{}, 32
+	if strings.Contains(line, "/") {
+		parsed, err := netip.ParsePrefix(line)
+		if err != nil {
+			return ipv4Range{}, false
+		}
+		address, prefix = parsed.Addr(), parsed.Bits()
+	} else {
+		parsed, err := netip.ParseAddr(line)
+		if err != nil {
+			return ipv4Range{}, false
+		}
+		address = parsed
+	}
+	if !address.Is4() {
+		return ipv4Range{}, false
+	}
+	octets := address.As4()
+	size := uint64(1) << (32 - prefix)
+	first := uint64(binary.BigEndian.Uint32(octets[:])) &^ (size - 1)
+	return ipv4Range{first, first + size - 1}, true
 }
 
 func intersectCIDRs(leftPath, rightPath string, output io.Writer) error {

@@ -87,5 +87,18 @@ printf "%s\n" grouped_nft_apply > "$TEST_DIR/expected-stages"
 cut -d "|" -f 2 "$ASCLASH_PROFILE_FILE" | diff - "$TEST_DIR/expected-stages"
 set_key=$(awk -F'|' 'NR == 1 { print $1; exit }' "$TEST_DIR/runtime/fakeip_port_groups")
 set_short=$(printf '%s' "${set_key#set_}" | cut -c1-12)
-grep -Fqx "add element inet clash fp_${set_short} { 10.0.0.0/24 }" "$TEST_DIR/runtime/fakeip_port_groups.nft"
+grep -Fqx "add element inet clash fp_${set_short} { 10.0.0.0-10.0.0.255 }" "$TEST_DIR/runtime/fakeip_port_groups.nft"
 printf '%s\n' 'Grouped cache tracks unconditional AUTO coverage correctly.'
+
+# A valid checksum must not allow reuse of a batch from the old renderer.
+batch="$TEST_DIR/runtime/fakeip_port_groups.nft"
+sed 's/10\.0\.0\.0-10\.0\.0\.255/10.0.0.0\/24/' "$batch" > "$batch.old"
+mv "$batch.old" "$batch"
+md5sum "$batch" | awk '{print $1}' > "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE"
+printf '%s|%s|%s|%s' "$(cat "$GROUPED_FAKEIP_DIGEST_FILE")" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" |
+    md5sum | awk '{print $1}' > "$GROUPED_FAKEIP_BATCH_DIGEST_FILE"
+: > "$ASCLASH_PROFILE_FILE"
+apply_grouped_port_nft_rules_impl
+grep -Eq '^timing\|grouped_nft_render_go\|[0-9]+\|0$' "$ASCLASH_PROFILE_FILE"
+grep -Fqx "add element inet clash fp_${set_short} { 10.0.0.0-10.0.0.255 }" "$batch"
+printf '%s\n' 'Grouped cache regenerates batches from the old renderer.'

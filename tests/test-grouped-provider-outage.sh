@@ -67,7 +67,7 @@ assert_partial too-old
 
 printf '%s\n' '203.0.113.128/25' > "$work/providers/udp.txt"
 run warm
-grep -Fq '203.0.113.128/25' "$work/warm/nft-apply-called"
+grep -Fq '203.0.113.128-203.0.113.255' "$work/warm/nft-apply-called"
 mv "$work/offline" "$work/providers/udp.txt"
 run warm
 cmp "$work/original-batch" "$work/warm/nft-apply-called"

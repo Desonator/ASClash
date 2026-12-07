@@ -30,7 +30,7 @@ cmp "$work/intact/nft-apply-called" "$work/damaged/nft-apply-called"
 TEST_REPLACE_GROUPED_PROVIDER=top.txt run replaced 0
 grep '^cache|grouped_list|' "$work/replaced/profile" > "$work/actual"
 cmp "$work/expected" "$work/actual"
-grep -Fq '192.0.2.0/26' "$work/replaced/nft-apply-called"
+grep -Fq '192.0.2.0-192.0.2.63' "$work/replaced/nft-apply-called"
 echo 'Grouped rebuild reuse tests passed.'
 
 # A failed application must be retried even when the generation digest is unchanged.
@@ -50,6 +50,7 @@ set_list_progress() { :; }
 update_rules() { :; }
 hash() { :; }
 msg() { :; }
+warn() { :; }
 grouped_source_artifact_digest() { echo artifacts; }
 finalize_grouped_list_diagnostics() { :; }
 write_list_diagnostics() { :; }

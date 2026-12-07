@@ -1321,7 +1321,7 @@ EOF
        cmp -s "${GROUPED_FAKEIP_DIGEST_FILE}.complete" "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied" &&
        [ -s /tmp/clash/fakeip_port_groups ] && [ -s /tmp/clash/fakeip_port_groups.nft ]; then
         local cached_batch_digest actual_batch expected_batch
-        cached_batch_digest=$(printf '%s|%s|%s|%s' "$saved_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" | md5sum)
+        cached_batch_digest=$(printf 'ranges-v2|%s|%s|%s|%s' "$saved_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" | md5sum)
         actual_batch=$(md5sum /tmp/clash/fakeip_port_groups.nft) || actual_batch=""
         expected_batch=$(cat "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE" 2>/dev/null) || expected_batch=""
         if [ -n "$expected_batch" ] && [ "${actual_batch%% *}" = "$expected_batch" ] &&
@@ -1827,7 +1827,7 @@ apply_grouped_port_nft_rules_impl() {
         warn "Grouped source digest is missing; refusing to apply an unverified batch"
         return 1
     }
-    batch_digest=$(printf '%s|%s|%s|%s' "$source_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" | md5sum 2>/dev/null | awk '{print $1}')
+    batch_digest=$(printf 'ranges-v2|%s|%s|%s|%s' "$source_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" | md5sum 2>/dev/null | awk '{print $1}')
     saved_batch_digest=""
     [ -f "$batch_digest_file" ] && saved_batch_digest=$(cat "$batch_digest_file" 2>/dev/null)
     batch_checksum=""
@@ -4982,7 +4982,7 @@ try_grouped_refresh_transaction() (
     "$helper" "$@" > "$stage/transaction" || fallback transaction-build-failed
     checksum=$(md5sum "$stage/next") || fallback staging-failed
     printf '%s\n' "${checksum%% *}" > "$stage/checksum" &&
-        printf '%s|%s|%s|%s' "$source_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" > "$stage/key" || fallback staging-failed
+        printf 'ranges-v2|%s|%s|%s|%s' "$source_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" > "$stage/key" || fallback staging-failed
     checksum=$(md5sum "$stage/key") || fallback staging-failed
     printf '%s\n' "${checksum%% *}" > "$stage/digest" &&
         printf '%s\n' "$source_digest" > "$stage/applied" &&

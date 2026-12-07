@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/md5"
 	"encoding/base64"
@@ -16,6 +17,27 @@ import (
 	"testing"
 	"time"
 )
+
+func TestRenderSetMergesOnlyContiguousIPv4Addresses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "group.cidr")
+	input := "255.255.255.255/32\n192.0.2.2/31\n192.0.2.1/32\n192.0.2.2/32\n192.0.2.5/32\n0.0.0.0/32\n"
+	if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	writer := bufio.NewWriter(&output)
+	if err := renderSet(writer, path, "fp_test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	want := "add set inet clash fp_test { type ipv4_addr; flags interval; auto-merge; }\n" +
+		"add element inet clash fp_test { 0.0.0.0, 192.0.2.1-192.0.2.3, 192.0.2.5, 255.255.255.255 }\n"
+	if got := output.String(); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
 
 func TestWANDNSProbeRetriesTruncatedReplyOverTCP(t *testing.T) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")

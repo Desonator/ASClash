@@ -134,8 +134,8 @@ if [ -n "$snapshot" ]; then
     awk 'NF { n++ } END { print n+0 }' "$work/go/result/runtime/fakeip_port_missing_sources.txt"
     exit 0
 fi
-grep -Fq '198.51.100.0/24' "$work/go/result/nft-apply-called"
-if grep -Fq '192.0.2.0/24' "$work/go/result/nft-apply-called"; then
+grep -Fq '198.51.100.0-198.51.100.255' "$work/go/result/nft-apply-called"
+if grep -Fq '192.0.2.0-192.0.2.255' "$work/go/result/nft-apply-called"; then
     echo 'AUTO coverage was not subtracted' >&2
     exit 1
 fi
