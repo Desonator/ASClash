@@ -682,8 +682,7 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
         }
 
         if (settingsContent === previousSettings && updatedConfig === configContent) {
-            ui.addNotification(null, E('p', _('No settings or configuration changes to save.')), 'info');
-            return true;
+            return { changed: false, needsRestart: false };
         }
 
         let configPath = null;
@@ -701,8 +700,13 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
             configPath = configStage.path;
         }
         await view_asclash_utils.saveSettingsPair(settingsContent, configPath, revisions);
-        ui.addNotification(null, E('p', _('Settings saved. Please restart the Clash service for changes to take effect.')), 'info');
-        return true;
+        const runtimeKeys = /^(?:INTERFACE_MODE|PROXY_MODE|TUN_STACK|AUTO_DETECT_LAN|AUTO_DETECT_WAN|BLOCK_QUIC|FORCE_DNS_REDIRECT|BLOCK_ENCRYPTED_DNS|DIRECT_SUBNETS(?:_URL)?|WAN_DNS_ENABLED|USE_TMPFS_RULES|DETECTED_LAN|DETECTED_WAN|INCLUDED_INTERFACES|EXCLUDED_INTERFACES|ENABLE_HWID|HWID_USER_AGENT|HWID_DEVICE_OS|DEVICE_BYPASS_IPS)=/;
+        const runtimeValues = content => content.split(/\r?\n/).map(line => line.trim())
+            .filter(line => runtimeKeys.test(line)).sort().join('\n');
+        return {
+            changed: true,
+            needsRestart: updatedConfig !== configContent || runtimeValues(previousSettings) !== runtimeValues(settingsContent)
+        };
     } catch (e) {
         ui.addNotification(null, E('p', _('Failed to save settings: %s').format(e.message)), 'error');
         return false;
@@ -2080,6 +2084,18 @@ return view.extend({
             });
         });
 
+        let restartPending = false;
+        const saveFeedback = E('div', {
+            role: 'status', hidden: '',
+            style: 'margin:0 0 12px;padding:8px 12px;border-inline-start:4px solid;border-radius:4px;text-align:start;'
+        });
+        function showSaveFeedback(message) {
+            saveFeedback.style.background = restartPending ? PANEL_STATUS_WARN : 'rgba(25,135,84,.14)';
+            saveFeedback.style.color = restartPending ? (light ? '#856404' : '#fcd34d') : (light ? '#145232' : '#9ee5bb');
+            saveFeedback.style.borderInlineStartColor = restartPending ? '#ffc107' : '#198754';
+            saveFeedback.textContent = restartPending ? _('Settings saved. Restart the Clash service to apply changes.') : message;
+            saveFeedback.hidden = false;
+        }
         const saveButton = E('button', {
             'class': 'btn',
             'click': async function() {
@@ -2167,6 +2183,8 @@ return view.extend({
                     );
 
                     if (success) {
+                        restartPending ||= success.needsRestart;
+                        showSaveFeedback(success.changed ? _('Settings saved.') : _('No settings or configuration changes to save.'));
                         directSubnetsSection.saved(directSubnetsUrl);
                         updateCurrentStatus(mode, autoDetectLan, autoDetectWan, selected, detectedLanBridge, detectedWanInterface);
                     }
@@ -2222,6 +2240,10 @@ return view.extend({
                         return;
                     }
                     if (progress.phase === 'failed') return;
+                    if (restartPending) {
+                        restartPending = false;
+                        showSaveFeedback(_('Clash service restarted successfully.'));
+                    }
 
                     ui.addNotification(null, E('p', _('Clash service restarted successfully.')), 'info');
                     const currentMode = modeSelector.querySelector('input[name="interface_mode"]:checked').value;
@@ -2309,11 +2331,7 @@ return view.extend({
         }, _('Restart Service'));
 
         const buttonContainer = E('div', { 'style': 'margin: 8px 0 20px; text-align: center;' }, [
-            E('div', {
-                style: 'margin:0 0 12px;padding:8px 12px;background:' + PANEL_STATUS_WARN +
-                    ';border-left:4px solid #ffc107;border-radius:4px;font-size:12px;text-align:start;color:' +
-                    (light ? '#856404' : '#fcd34d') + ';'
-            }, _('Restart Clash service after saving changes')),
+            saveFeedback,
             saveButton, clearButton, restartButton
         ]);
 

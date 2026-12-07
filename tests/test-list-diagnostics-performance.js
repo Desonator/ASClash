@@ -110,7 +110,8 @@ async function checkPolling() {
 	const runningBadges = overviewBadges({ ...stopped, serviceRunning: true });
 	assert.strictEqual(String(runningBadges[1].children), 'Problem');
 	assert.strictEqual(String(runningBadges[3].children), 'Active');
-	assert.strictEqual(String(runningBadges[4].children), 'Needs attention');
+	assert.strictEqual(String(runningBadges[4].children), 'Check in progress');
+	assert.strictEqual(runningBadges[4].attrs['data-tone'], 'pending');
 	const bypassBadge = data => {
 		const { dnsCard: card } = diagnostics.renderSections(data);
 		const row = card.children[1].children.find(node => String(node?.children?.[0]) === 'DIRECT device bypass');

@@ -415,7 +415,7 @@ function providerIssueNote(state, issues) {
 }
 
 function statePill(state, label) {
-	const labels = { ok: _('OK'), warning: _('Needs attention'), error: _('Problem'), unknown: _('Not checked') };
+	const labels = { ok: _('OK'), warning: _('Needs attention'), error: _('Problem'), unknown: _('Not checked'), pending: _('Check in progress'), disabled: _('Disabled') };
 	return E('span', { class: 'asclash-diagnostics-pill', 'data-tone': state }, label || labels[state] || labels.unknown);
 }
 
@@ -652,7 +652,7 @@ return view.extend({
 			: serviceRunning == null ? _('Not checked')
 			: forceDnsRulesActive ? _('Active') : _('Rules missing');
 		const forceDnsTone = forceDnsEnabled && serviceRunning === true
-			? (forceDnsRulesActive ? 'ok' : 'warning') : 'unknown';
+			? (forceDnsRulesActive ? 'ok' : 'warning') : forceDnsEnabled ? 'unknown' : 'disabled';
 		const forceDnsStatusPill = statePill(forceDnsTone, forceDnsState);
 		forceDnsStatusPill.id = 'asclash-force-dns-status';
 		const forceDnsCounterText = E('div', { id: 'asclash-force-dns-counters', class: 'asclash-diagnostics-dns-counters' },
@@ -694,7 +694,8 @@ return view.extend({
 		const listsState = listCycle === 'failed' || (listCycle === 'waiting' && progressPhase === 'failed') ? 'error'
 			: serviceRunning !== true ? 'unknown'
 			: listHasError ? 'error'
-			: ['waiting', 'checking', 'timeout', 'deferred'].includes(listCycle) ? 'warning'
+			: ['waiting', 'checking'].includes(listCycle) ? 'pending'
+			: ['timeout', 'deferred'].includes(listCycle) ? 'warning'
 			: listCycle === 'complete' && !listHasWarning ? 'ok' : listHasWarning ? 'warning' : 'unknown';
 		const listsStatus = listCycle === 'failed' || (listCycle === 'waiting' && progressPhase === 'failed') ? _('List update failed')
 			: serviceRunning === false ? _('Service stopped')
@@ -874,10 +875,19 @@ return view.extend({
 					formatBypassPackets(row.tcp, row.previous?.tcp)))
 			]))) : null
 		].filter(Boolean)), undefined, dnsHelp);
-		const issue = serviceRunning === false ? _('Service stopped')
-			: serviceRunning == null ? _('Not checked')
-			: serviceRunning === true && !routingOk ? modeLabel + ': ' + missingModeChecks.join(', ')
-			: api.state !== 'ok' ? api.detail : listsState !== 'ok' ? listsStatus : '';
+		const attention = [];
+		if (serviceRunning === false) attention.push(['warning', _('Clash service'), _('Service stopped')]);
+		if (serviceRunning === true) {
+			if (api.state !== 'ok') attention.push([api.state, _('Mihomo API'), api.detail || _('Not checked')]);
+			if (!routingOk) attention.push(['error', _('Network mode'), _('Mismatch')]);
+			if (listsState !== 'ok') attention.push([listsState, _('Rule-list generation and application'), listsStatus]);
+			if (forceDnsTone === 'warning') attention.push(['warning', _('Forced DNS'), forceDnsState]);
+			if (data.competingDnsUpstream) attention.push(['warning', _('DNS and device bypass'), _('Another global DNS upstream is configured')]);
+			if (data.wanDnsEnabled && data.wanDnsChecked && !data.wanDns)
+				attention.push(['warning', _('DNS via WAN'), _('Missing')]);
+			if (bypassConfigured && data.listener !== null && !bypassHealthy)
+				attention.push(['warning', _('DIRECT device bypass'), _('Not confirmed active')]);
+		}
 		const overviewItems = [
 			[_('Clash service'), serviceRunning == null ? statePill('unknown') : statusPill(serviceRunning, _('Running'), _('Stopped'))],
 			[_('Mihomo API'), statePill(serviceRunning === true ? api.state : 'unknown')],
@@ -888,7 +898,10 @@ return view.extend({
 		const overview = card(_('Overall status'), E('div', {}, [
 			E('div', { class: 'asclash-diagnostics-overview' }, overviewItems.map(([label, badge]) =>
 				E('div', {}, [E('span', { class: 'asclash-diagnostics-label' }, label), badge]))),
-			issue ? E('p', { class: 'alert-message warning' }, issue) : null
+			attention.length ? E('ul', { style: 'margin:10px 0 0;padding-inline-start:1.3em;' },
+				attention.map(([tone, label, detail]) => E('li', { style: 'margin:4px 0;overflow-wrap:anywhere;' }, [
+					statePill(tone), ' ', E('strong', {}, label), ' · ', detail
+				]))) : null
 		].filter(Boolean)));
 		return { overview, modeCard, listsCard, dnsCard, proxyMode };
 	},
@@ -965,6 +978,7 @@ return view.extend({
 				}
 				.asclash-diagnostics-pill[data-tone=ok] { background:#146c43; }
 				.asclash-diagnostics-pill[data-tone=warning] { background:#87520f; }
+				.asclash-diagnostics-pill[data-tone=pending] { background:#28558c; }
 				.asclash-diagnostics-pill[data-tone=error] { background:#a61e32; }
 				.asclash-diagnostics-list-heading, .asclash-diagnostics-list-status {
 					display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-width:0;

@@ -2605,3 +2605,15 @@ msgstr "Предпросмотр конфигурации из URL"
 
 msgid "Local draft"
 msgstr "Локальный черновик"
+
+msgid "Another global DNS upstream is configured"
+msgstr "Настроен ещё один глобальный DNS-сервер"
+
+msgid "Check in progress"
+msgstr "Проверка идёт"
+
+msgid "Settings saved."
+msgstr "Настройки сохранены."
+
+msgid "Settings saved. Restart the Clash service to apply changes."
+msgstr "Настройки сохранены. Перезапустите службу Clash, чтобы применить изменения."
