@@ -2531,8 +2531,8 @@ msgstr "Подменяет значения {core} и {version} в User-Agent и
 msgid "Show the Diagnostics tab"
 msgstr "Показывать вкладку «Диагностика»"
 
-msgid "Controls the Diagnostics tab in LuCI. You can show it again here without restarting Clash."
-msgstr "Управляет видимостью вкладки «Диагностика» в LuCI. Её можно снова включить здесь без перезапуска Clash."
+msgid "Shows the Diagnostics tab with checks for the core, firewall, DNS and device bypass. Turn it off to hide the tab. Saving updates the LuCI menu without restarting Clash; routing and system logs are unaffected."
+msgstr "Показывает вкладку «Диагностика» с проверками ядра, firewall, DNS и обхода для устройств. Снимите галочку, чтобы скрыть вкладку. После сохранения меню LuCI обновится без перезапуска Clash. Маршрутизация и системный журнал продолжат работать."
 
 msgid "Could not change the Diagnostics tab visibility."
 msgstr "Не удалось изменить видимость вкладки «Диагностика»."

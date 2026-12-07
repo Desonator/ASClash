@@ -1692,6 +1692,16 @@ function createDirectSubnetsSection(value, savedUrl) {
     };
 }
 
+async function refreshDiagnosticsMenu(visible, changed) {
+    if (!changed) {
+        const menu = await L.resolveDefault(ui.menu.load(), null);
+        const asclash = menu?.children?.admin?.children?.services?.children?.asclash;
+        if (!asclash || Boolean(asclash.children?.diagnostics?.satisfied) === visible) return;
+    }
+    ui.menu.flushCache();
+    window.location.reload();
+}
+
 function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState, diagnosticsVisible) {
     const dns = E('div', { style: 'display:grid;gap:8px;margin:10px 0;min-width:0;' });
     const settingsContainer = E('div', { style: 'display:grid;gap:8px;margin:10px 0;' });
@@ -1835,7 +1845,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             diagnosticsToggle, E('span', {}, '🩺 ' + _('Show the Diagnostics tab'))
         ]),
         E('div', { style: cardDescStyle },
-            _('Controls the Diagnostics tab in LuCI. You can show it again here without restarting Clash.'))
+            _('Shows the Diagnostics tab with checks for the core, firewall, DNS and device bypass. Turn it off to hide the tab. Saving updates the LuCI menu without restarting Clash; routing and system logs are unaffected.'))
     ]));
     const advanced = settingsDisclosure(_('Additional Settings'), [settingsContainer]);
     return { dns, advanced };
@@ -2128,17 +2138,19 @@ return view.extend({
 
                     if (success) {
                         const showDiagnostics = additionalSettings.advanced.querySelector('#show_diagnostics_tab').checked;
-                        if (diagnosticsVisible !== null && showDiagnostics !== diagnosticsVisible) {
+                        if (diagnosticsVisible !== null) {
+                            const changed = showDiagnostics !== diagnosticsVisible;
                             try {
-                                const reply = await fs.exec('/opt/clash/bin/asclash-config-save', ['diagnostics-tab', String(showDiagnostics)]);
-                                if (String(reply.stdout || '').trim() !== String(showDiagnostics))
-                                    throw new Error();
+                                if (changed) {
+                                    const reply = await fs.exec('/opt/clash/bin/asclash-config-save', ['diagnostics-tab', String(showDiagnostics)]);
+                                    if (String(reply.stdout || '').trim() !== String(showDiagnostics))
+                                        throw new Error();
+                                }
+                                await refreshDiagnosticsMenu(showDiagnostics, changed);
                             } catch (_error) {
                                 ui.addNotification(null, E('p', _('Could not change the Diagnostics tab visibility.')), 'error');
                                 return;
                             }
-                            window.location.reload();
-                            return;
                         }
                         directSubnetsSection.saved(directSubnetsUrl);
                         updateCurrentStatus(mode, autoDetectLan, autoDetectWan, selected, detectedLanBridge, detectedWanInterface);
