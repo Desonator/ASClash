@@ -604,9 +604,9 @@ function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
     };
 }
 
-async function loadInterfacesByMode(mode) {
+async function loadInterfacesByMode(mode, currentSettings) {
     try {
-        const settings = await loadSettings();
+        const settings = currentSettings ?? await loadSettings();
         const manualList = mode === 'explicit' ? settings.includedInterfaces : settings.excludedInterfaces;
         const detectedInterface = mode === 'explicit' ? settings.detectedLan : settings.detectedWan;
 
@@ -2020,21 +2020,19 @@ return view.extend({
             PANEL_STATUS_TEXT_GREEN = '#75b798';
         }
 
-        const selectedInterfaces = await loadInterfacesByMode(settings.mode);
-
-        let detectedLanBridge = null;
-        let detectedWanInterface = null;
-
-        try {
-            detectedLanBridge = await detectLanBridge();
-            detectedWanInterface = await detectWanInterface();
-        } catch (e) {
-            console.error(_('Failed to detect interfaces:'), e);
-        }
-
+        const [selectedInterfaces, lan, wan, currentProxyMode, dhcpDevices] = await Promise.all([
+            loadInterfacesByMode(settings.mode, settings),
+            L.resolveDefault(detectLanBridge(), null),
+            L.resolveDefault(detectWanInterface(), null),
+            settings.proxyMode || detectCurrentProxyMode(),
+            getPermanentDhcpDevices().catch(error => {
+                console.warn('Failed to read static DHCP reservations:', error.message || error);
+                return null;
+            })
+        ]);
+        let detectedLanBridge = lan;
+        let detectedWanInterface = wan;
         const modeSelector = createModeSelector(settings.mode);
-
-        const currentProxyMode = settings.proxyMode || await detectCurrentProxyMode();
         const proxyModeSection = createProxyModeSection(currentProxyMode);
         const tunStackSection = createTunStackSection(settings.tunStack || 'system');
         tunStackSection.style.display = ['tun', 'mixed', 'redirect_tun'].includes(currentProxyMode) ? 'block' : 'none';
@@ -2064,18 +2062,10 @@ return view.extend({
             profilePreference.trim() !== 'false'
         );
         const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets, settings.directSubnetsUrl);
-        let dhcpDevices = [];
-        let dhcpReservationsAvailable = true;
-        try {
-            dhcpDevices = await getPermanentDhcpDevices();
-        } catch (e) {
-            dhcpReservationsAvailable = false;
-            console.warn('Failed to read static DHCP reservations:', e.message || e);
-        }
         const deviceDirectSection = createDeviceDirectSection(
-            dhcpDevices,
+            dhcpDevices ?? [],
             settings.deviceBypassIPs || [],
-            dhcpReservationsAvailable
+            dhcpDevices !== null
         );
         const modeRadios = modeSelector.querySelectorAll('input[name="interface_mode"]');
         modeRadios.forEach(radio => {
