@@ -2503,3 +2503,6 @@ msgstr "Скачивание конфигурации по URL отключен�
 
 msgid "Edit the local YAML and save it to reload the running configuration without restarting Clash."
 msgstr "Отредактируйте локальный YAML и сохраните его, чтобы загрузить изменения без перезапуска Clash."
+
+msgid "Save and reload to apply rule changes without restarting Clash. For changes to listeners, TUN or interception, save and restart the core."
+msgstr "Сохраните и загрузите конфигурацию без перезапуска, чтобы применить изменения правил. После изменения слушателей, TUN или перехвата сохраните конфигурацию и перезапустите ядро."

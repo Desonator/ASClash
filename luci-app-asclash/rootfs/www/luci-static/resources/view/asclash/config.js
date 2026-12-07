@@ -514,7 +514,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const light = view_asclash_utils.isLightTheme();
     const faq = view_asclash_utils.createFaq('asclash-source-faq',
         E('p', { style: 'margin:0;' }, urlEnabled ? _('Download opens a fresh, validated URL configuration. Use the local editor for changes. Make active applies the selected configuration and restarts Clash if it is running. An interval of 0 disables scheduled URL updates.')
-            : _('Edit the local YAML and save it to reload the running configuration without restarting Clash.')));
+            : _('Save and reload to apply rule changes without restarting Clash. For changes to listeners, TUN or interception, save and restart the core.')));
     const remoteActive = state.mode === 'remote';
     const activeMode = remoteActive ? _('Source configuration is active') : _('Manual configuration is active');
     const badgeColors = remoteActive
@@ -525,11 +525,12 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
 
     const source = E('section', { class: 'cbi-section', style: cardStyle }, [
         E('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;' }, [
-            E('h3', { style: 'margin:0;font-size:1.1rem;line-height:1.35;font-weight:600;' }, _('Configuration source')),
-            E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-inline-start:auto;' }, [
-                E('strong', { style: 'padding:3px 8px;border-radius:4px;' + badgeColors }, activeMode),
-                faq.button
-            ])
+            E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;min-width:0;gap:6px 10px;' }, [
+                E('h3', { style: 'margin:0;font-size:1.1rem;line-height:1.35;font-weight:600;' }, _('Configuration source')),
+                E('span', { 'aria-hidden': 'true', style: 'width:2px;height:1.15em;border-radius:2px;background:currentColor;opacity:.38;' }),
+                E('strong', { style: 'padding:3px 8px;border-radius:4px;' + badgeColors }, activeMode)
+            ]),
+            faq.button
         ]),
         faq.panel,
         ...(remoteActive && state.updated ? [E('p', { class: 'cbi-section-descr', style: 'margin:6px 0;' },
@@ -799,8 +800,7 @@ return view.extend({
 
         const faq = view_asclash_utils.createFaq('asclash-config-faq',
             E('p', { style: 'margin:0;' }, _('Both actions validate the YAML with the installed core before saving. Reloading uses the Mihomo API and keeps active connections. Restart the core after changing listeners, TUN or the interception mode; active connections will reconnect.')));
-        const additionalLocalButtons = !urlEnabled ? [configApplyButtons[0]]
-            : (!remoteActive && (manual === null || manual === config) ? configApplyButtons : []);
+        const additionalLocalButtons = !remoteActive && (manual === null || manual === config) ? configApplyButtons : [];
         const remoteNotice = E('p', { class: 'cbi-section-descr', hidden: !remoteActive },
             _('Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML.'));
         const draftNotice = E('p', { class: 'cbi-section-descr' },
