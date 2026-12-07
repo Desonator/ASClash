@@ -623,16 +623,12 @@ async function loadInterfacesByMode(mode) {
 
 async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, sourceURLEnabled) {
     try {
-        let detectedLan = '';
-        let detectedWan = '';
-
-        if (autoDetectLan) {
-            detectedLan = await detectLanBridge() || '';
-        }
-
-        if (autoDetectWan) {
-            detectedWan = await detectWanInterface() || '';
-        }
+        const [lan, wan] = await Promise.all([
+            autoDetectLan ? detectLanBridge() : null,
+            autoDetectWan ? detectWanInterface() : null
+        ]);
+        const detectedLan = lan || '';
+        const detectedWan = wan || '';
 
         let cleanInterfaces = interfaces.slice();
 
@@ -696,17 +692,21 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
             return true;
         }
 
-        const configStage = await view_asclash_utils.stageValidatedConfig(updatedConfig);
-        if (!configStage.ok) {
-            ui.addNotification(null, E('div', {}, [
-                E('p', _('Updated Clash configuration failed validation; settings were not saved.')),
-                E('pre', {
-                    'style': 'margin:6px 0 0;padding:0 0 0 10px;font-size:11px;line-height:1.45;font-family:monospace;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto;background:none;border:0;border-left:2px solid rgba(0,0,0,0.18);'
-                }, configStage.detail || _('unknown error'))
-            ]), 'error');
-            return false;
+        let configPath = null;
+        if (updatedConfig !== configContent) {
+            const configStage = await view_asclash_utils.stageValidatedConfig(updatedConfig);
+            if (!configStage.ok) {
+                ui.addNotification(null, E('div', {}, [
+                    E('p', _('Updated Clash configuration failed validation; settings were not saved.')),
+                    E('pre', {
+                        'style': 'margin:6px 0 0;padding:0 0 0 10px;font-size:11px;line-height:1.45;font-family:monospace;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto;background:none;border:0;border-left:2px solid rgba(0,0,0,0.18);'
+                    }, configStage.detail || _('unknown error'))
+                ]), 'error');
+                return false;
+            }
+            configPath = configStage.path;
         }
-        await view_asclash_utils.saveSettingsPair(settingsContent, configStage.path, revisions);
+        await view_asclash_utils.saveSettingsPair(settingsContent, configPath, revisions);
         if (typeof sourceURLEnabled === 'boolean') {
             const persisted = await fs.read('/opt/clash/settings');
             if (!persisted.split(/\r?\n/).includes('CONFIG_SOURCE_URL_ENABLED=' + sourceURLEnabled))

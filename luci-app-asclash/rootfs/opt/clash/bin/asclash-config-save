@@ -66,7 +66,8 @@ save_pair() (
             fi
         fi
         [ -z "$backup" ] || [ "$result" = rollback-failed ] || rm -f "$backup"
-        rm -f "$settings_stage" "$config_stage"
+        rm -f "$settings_stage"
+        [ "$config_stage" = '-' ] || rm -f "$config_stage"
         write_status "$result" || :
     }
     trap finish EXIT
@@ -90,6 +91,11 @@ save_pair() (
        [ "$current_config" != "$expected_config" ] || [ "$current_config" = missing ]; then
         result=conflict
         exit 1
+    fi
+    if [ "$config_stage" = '-' ]; then
+        mv -f "$settings_stage" "$SETTINGS_FILE" || exit 1
+        result=done
+        exit 0
     fi
     backup=$(mktemp "$CLASH_DIR/.config-save.XXXXXX") || exit 1
     rm -f "$backup" && { ln "$CONFIG_FILE" "$backup" 2>/dev/null || cp -p "$CONFIG_FILE" "$backup"; } || exit 1
@@ -229,7 +235,7 @@ case "${1:-}" in
         token="$2" settings_stage="$3" config_stage="$4" expected_settings="$5" expected_config="$6"
         case "$token" in ''|*[!a-zA-Z0-9-]*) exit 2 ;; esac
         [ "${#token}" -le 64 ] && valid_stage "$settings_stage" "$SETTINGS_FILE" &&
-            valid_stage "$config_stage" "$CONFIG_FILE" || exit 2
+            { [ "$config_stage" = '-' ] || valid_stage "$config_stage" "$CONFIG_FILE"; } || exit 2
         write_status queued || exit 1
         save_pair </dev/null >/dev/null 2>&1 &
         printf '%s\n' started

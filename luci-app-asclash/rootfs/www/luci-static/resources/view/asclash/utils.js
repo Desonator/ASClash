@@ -243,12 +243,12 @@ async function saveSettingsPair(content, configPath, revisions) {
         await writeFile(settingsPath, content);
     } catch (e) {
         await removeFile(settingsPath);
-        await removeFile(configPath);
+        if (configPath) await removeFile(configPath);
         throw e;
     }
     let response;
     try {
-        response = await fs.exec(CONFIG_SAVE_HELPER, ['save-pair', token, settingsPath, configPath,
+        response = await fs.exec(CONFIG_SAVE_HELPER, ['save-pair', token, settingsPath, configPath || '-',
             revisions.settings, revisions.config]);
     } catch (_e) {
         // The router may already own the staged files.
@@ -256,7 +256,7 @@ async function saveSettingsPair(content, configPath, revisions) {
     const acknowledged = String(response?.stdout || '').trim() === 'started';
     if (!acknowledged && response?.code != null && response.code !== 0) {
         await removeFile(settingsPath);
-        await removeFile(configPath);
+        if (configPath) await removeFile(configPath);
         throw new Error((response.stderr || '').trim() || _('Could not start saving settings.'));
     }
     for (let attempt = 0; attempt < 20; attempt++) {

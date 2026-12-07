@@ -156,4 +156,16 @@ grep -Fxq false "$work/.luci-smart-weights"
 if sh "$work/worker" smart-weights invalid; then exit 1; fi
 [ "$(sh "$work/worker" snapshot)" = "$settings_revision|$config_revision" ]
 
+printf 'settings only\n' > "$work/settings.tmp-settings-only"
+sh "$work/worker" save-pair settings-only "$work/settings.tmp-settings-only" - "$settings_revision" "$config_revision" > /dev/null
+i=0
+while ! grep -Fxq 'settings-only|done' "$work/status"; do
+    i=$((i + 1))
+    [ "$i" -le 10 ] || exit 1
+    sleep 1
+done
+grep -Fxq 'settings only' "$work/settings"
+[ "$(sha256sum < "$work/config.yaml" | cut -d ' ' -f 1)" = "$config_revision" ]
+[ ! -e "$work/settings.tmp-settings-only" ]
+
 printf '%s\n' 'Settings pair rollback, first save and stale revision guards passed.'
