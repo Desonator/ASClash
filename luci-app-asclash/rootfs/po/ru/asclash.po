@@ -2380,3 +2380,6 @@ msgstr "Не удалось запустить обработчик источн
 
 msgid "Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML."
 msgstr "Активна конфигурация из URL (только чтение). Чтобы изменить локальный YAML, переключитесь на ручную конфигурацию."
+
+msgid "Saving settings…"
+msgstr "Сохранение настроек…"
