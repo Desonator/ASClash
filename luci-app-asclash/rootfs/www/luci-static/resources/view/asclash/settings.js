@@ -1725,7 +1725,7 @@ function bindInstantPreference(control, action, errorText, afterSave) {
     return feedback;
 }
 
-function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState, diagnosticsVisible) {
+function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState, diagnosticsVisible, profileVisible) {
     const dns = E('div', { style: 'display:grid;gap:8px;margin:10px 0;min-width:0;' });
     const settingsContainer = E('div', { style: 'display:grid;gap:8px;margin:10px 0;' });
 
@@ -1868,6 +1868,20 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             : _('Applies immediately. No service restart is needed.')),
         sourceFeedback
     ]));
+    const profileToggle = E('input', { type: 'checkbox', id: 'show_subscription_profile' });
+    profileToggle.checked = profileVisible;
+    const profileFeedback = bindInstantPreference(profileToggle, 'subscription-profile',
+        _('Could not save subscription device profile visibility.'), (_visible, feedback) => {
+            feedback.textContent = _('Settings saved.');
+        });
+    settingsContainer.appendChild(E('div', { style: cardStyle }, [
+        E('label', { for: profileToggle.id, style: cardHeaderStyle }, [
+            profileToggle, E('span', {}, '🔑 ' + _('Show the subscription device profile'))
+        ]),
+        E('div', { style: cardDescStyle },
+            _('Shows the device profile in Configuration. Hiding it keeps your saved profile and subscription headers. Applies immediately without restarting Clash.')),
+        profileFeedback
+    ]));
     const diagnosticsToggle = E('input', { type: 'checkbox', id: 'show_diagnostics_tab' });
     diagnosticsToggle.checked = diagnosticsVisible !== false;
     diagnosticsToggle.disabled = diagnosticsVisible === null;
@@ -1970,12 +1984,13 @@ return view.extend({
                 const state = String(reply.stdout || '').trim();
                 return state === 'true' ? true : state === 'false' ? false : null;
             }), null),
-            L.resolveDefault(fs.read('/opt/clash/.luci-smart-weights'), '')
+            L.resolveDefault(fs.read('/opt/clash/.luci-smart-weights'), ''),
+            L.resolveDefault(fs.read('/opt/clash/.luci-subscription-profile'), '')
         ]);
     },
 
     render: async function(data) {
-        const [interfaces, settings, sourceState, diagnosticsVisible, smartWeightsPreference = ''] = data;
+        const [interfaces, settings, sourceState, diagnosticsVisible, smartWeightsPreference = '', profilePreference = ''] = data;
 
         const light = view_asclash_utils.isLightTheme();
         if (!light) {
@@ -2035,7 +2050,8 @@ return view.extend({
             settings.wanDnsPort,
             settings.blockEncryptedDns,
             sourceState,
-            diagnosticsVisible
+            diagnosticsVisible,
+            profilePreference.trim() !== 'false'
         );
         const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets, settings.directSubnetsUrl);
         let dhcpDevices = [];

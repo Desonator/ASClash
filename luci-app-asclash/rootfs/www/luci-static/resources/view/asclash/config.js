@@ -550,7 +550,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         ...(urlEnabled ? [E('div', { role: 'group', 'aria-label': _('Configuration to edit'),
             style: 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;' }, modeButtons)] : []),
         remoteFields,
-        createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;', urlEnabled)
+        ...(state.profileVisible !== false ? [createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;', urlEnabled)] : [])
     ]);
     body.hidden = !urlEnabled;
     const sourceMarker = E('span', { 'aria-hidden': 'true' }, urlEnabled ? '▾' : '▸');
@@ -568,8 +568,10 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         E('span', { 'aria-hidden': 'true', style: 'width:2px;height:1.15em;border-radius:2px;background:currentColor;opacity:.38;' }),
         E('strong', { style: 'padding:3px 8px;border-radius:4px;' + badgeColors }, activeMode)
     ]);
+    const heading = urlEnabled || state.profileVisible !== false ? toggle
+        : E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;' }, Array.from(toggle.children).slice(1));
     const source = E('section', { class: 'cbi-section', style: cardStyle }, [
-        E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [toggle, faq.button]),
+        E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [heading, faq.button]),
         faq.panel,
         body
     ]);
@@ -579,13 +581,15 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
 
 return view.extend({
     load: async function() {
-        const [config, sourceState] = await Promise.all([
+        const [config, sourceState, profilePreference] = await Promise.all([
             L.resolveDefault(fs.read('/opt/clash/config.yaml'), ''),
             fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(result => {
                 if (result.code !== 0) throw new Error('Could not load configuration source state');
                 return JSON.parse(result.stdout);
-            })
+            }),
+            L.resolveDefault(fs.read('/opt/clash/.luci-subscription-profile'), '')
         ]);
+        sourceState.profileVisible = profilePreference.trim() !== 'false';
         if (!sourceState.urlEnabled && sourceState.mode !== 'remote')
             return [config, sourceState, null, null];
         const [manual, remoteDraft] = await Promise.all([

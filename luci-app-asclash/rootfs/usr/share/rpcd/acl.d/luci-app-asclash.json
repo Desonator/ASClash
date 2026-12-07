@@ -31,6 +31,7 @@
                 "/tmp/asclash-config-source.status": [ "read" ],
                 "/opt/clash/.config-source-url-draft.json": [ "read" ],
                 "/opt/clash/.luci-smart-weights": [ "read" ],
+                "/opt/clash/.luci-subscription-profile": [ "read" ],
                 "/tmp/clash/asclash-list-diagnostics.txt": [ "read" ],
                 "/tmp/clash/asclash-config-parser.txt": [ "read" ],
                 "/tmp/clash/fakeip_port_missing_sources.txt": [ "read" ],

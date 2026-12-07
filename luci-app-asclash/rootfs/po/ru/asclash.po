@@ -2617,3 +2617,12 @@ msgstr "Настройки сохранены."
 
 msgid "Settings saved. Restart the Clash service to apply changes."
 msgstr "Настройки сохранены. Перезапустите службу Clash, чтобы применить изменения."
+
+msgid "Could not save subscription device profile visibility."
+msgstr "Не удалось сохранить видимость профиля устройства для подписок."
+
+msgid "Show the subscription device profile"
+msgstr "Показывать профиль устройства для подписок"
+
+msgid "Shows the device profile in Configuration. Hiding it keeps your saved profile and subscription headers. Applies immediately without restarting Clash."
+msgstr "Показывает профиль устройства во вкладке «Конфигурация». При скрытии сохранённый профиль и заголовки подписок сохраняются. Применяется сразу, без перезапуска Clash."

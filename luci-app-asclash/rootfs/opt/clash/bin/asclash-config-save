@@ -198,11 +198,11 @@ case "${1:-}" in
         printf '%s\n' "$2" > "$tmp" && mv -f "$tmp" "$CLASH_DIR/.config-source-url-enabled" || exit 1
         printf '%s\n' "$2"
         ;;
-    smart-weights)
-        marker="$CLASH_DIR/.luci-smart-weights"
+    smart-weights|subscription-profile)
+        marker="$CLASH_DIR/.luci-$1"
         [ "$#" -eq 2 ] || exit 2
         case "$2" in true|false) ;; *) exit 2 ;; esac
-        tmp=$(mktemp "$CLASH_DIR/.luci-smart-weights.XXXXXX") || exit 1
+        tmp=$(mktemp "$marker.XXXXXX") || exit 1
         trap 'rm -f "$tmp"' EXIT
         printf '%s\n' "$2" > "$tmp" && mv -f "$tmp" "$marker" || exit 1
         printf '%s\n' "$2"
