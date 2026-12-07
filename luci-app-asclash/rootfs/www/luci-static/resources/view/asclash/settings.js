@@ -1874,7 +1874,7 @@ function createSubscriptionProfileCard() {
     return E('section', { id: 'asclash-subscription-profile', style: settingsCardStyle() }, [
         settingsFaq('asclash-subscription-faq',
             E('h4', { style: 'margin:0;' + SETTINGS_SUBHEADING_STYLE }, '🔑 ' + _('Subscription device profile')),
-            E('p', { style: 'margin:0;' }, _('The profile is shared by manual and remote configurations. Blank fields use detected values. Existing provider headers take precedence.'))),
+            E('p', { style: 'margin:0;' }, _('The profile is shared by manual and remote configurations. Blank fields use detected values. Existing provider headers take precedence. For Mihomo and Prizrak-Core, the automatic User-Agent starts with mihomo so the default Remnawave rule can select Mihomo YAML.'))),
         grid,
         E('div', { style: 'display:grid;gap:6px;margin:10px 0;' + SETTINGS_DESCRIPTION_STYLE }, [
             E('label', {}, [send, ' ', _('Send HWID with source requests')]),

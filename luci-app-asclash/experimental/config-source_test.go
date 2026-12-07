@@ -98,6 +98,23 @@ func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
 	}
 }
 
+func TestRemnawaveDefaultUserAgent(t *testing.T) {
+	for _, kind := range []string{"mihomo", "prizrak", "meow"} {
+		core := installedCoreStatus{Kind: kind, Version: "v1.2.3"}
+		want := "mihomo/v1.2.3"
+		if kind == "meow" {
+			want = "ASClash/v1.2.3 (meow)"
+		}
+		if got := (configSourceProfile{}).withCore(core).UserAgent; got != want {
+			t.Errorf("%s User-Agent = %q, want %q", kind, got, want)
+		}
+		custom := configSourceProfile{Core: "custom", Version: "v9", UserAgent: "Client/{core}/{version}"}
+		if got := custom.withCore(core).UserAgent; got != "Client/custom/v9" {
+			t.Errorf("%s custom User-Agent = %q", kind, got)
+		}
+	}
+}
+
 func TestSourceRequestProfile(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("core") != "prizrak-core" || r.URL.Query().Get("version") != "v1.2.3+build" ||

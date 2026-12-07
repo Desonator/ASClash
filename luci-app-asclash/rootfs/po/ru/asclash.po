@@ -2363,8 +2363,8 @@ msgstr "Не удалось загрузить профиль подписок"
 msgid "Profile saved. It will be used the next time configuration is applied or downloaded."
 msgstr "Профиль сохранён. Он будет использован при следующем применении или загрузке конфигурации."
 
-msgid "The profile is shared by manual and remote configurations. Blank fields use detected values. Existing provider headers take precedence."
-msgstr "Один профиль используется для ручной конфигурации и конфигурации из источника. Для пустых полей используются автоматически определённые значения. Собственные заголовки провайдера имеют приоритет."
+msgid "The profile is shared by manual and remote configurations. Blank fields use detected values. Existing provider headers take precedence. For Mihomo and Prizrak-Core, the automatic User-Agent starts with mihomo so the default Remnawave rule can select Mihomo YAML."
+msgstr "Профиль общий для ручной и удалённой конфигурации. Пустые поля используют автоматически определённые значения. Заголовки, заданные у провайдера, имеют приоритет. Для Mihomo и Prizrak-Core автоматический User-Agent начинается с mihomo, чтобы штатное правило Remnawave могло выбрать Mihomo YAML."
 
 msgid "Invalid dashboard controller address"
 msgstr "Некорректный адрес контроллера панели управления"

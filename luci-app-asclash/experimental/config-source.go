@@ -87,7 +87,13 @@ func (p configSourceProfile) withCore(core installedCoreStatus) configSourceProf
 		p.Version = "unknown"
 	}
 	if p.UserAgent == "" {
-		p.UserAgent = "ASClash/{version} ({core})"
+		switch strings.ToLower(p.Core) {
+		case "mihomo", "prizrak", "prizrak-core":
+			// Remnawave's default response rules match the leading client name.
+			p.UserAgent = "mihomo/{version}"
+		default:
+			p.UserAgent = "ASClash/{version} ({core})"
+		}
 	}
 	p.UserAgent = strings.NewReplacer("{core}", p.Core, "{version}", p.Version).Replace(p.UserAgent)
 	return p
