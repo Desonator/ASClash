@@ -421,6 +421,18 @@ install_mihomo() {
     log "Ядро установлено: $MIHOMO_BINARY_VERSION"
 }
 
+stop_clash_for_kernel_install() {
+    [ -x /etc/init.d/clash ] && pidof clash >/dev/null 2>&1 || return 0
+    warn "Сервис clash запущен — останавливаю перед заменой ядра Mihomo..."
+    /etc/init.d/clash stop || die "Не удалось остановить службу clash; ядро не заменено"
+    local attempt=0
+    while pidof clash >/dev/null 2>&1; do
+        [ "$attempt" -lt 10 ] || die "Процесс clash не завершился; ядро не заменено"
+        sleep 1
+        attempt=$((attempt + 1))
+    done
+}
+
 # ================================================================
 #  MAIN
 # ================================================================
@@ -459,12 +471,7 @@ if [ "$CLASH_WAS_ENABLED" = "1" ] && [ -x /etc/init.d/clash ]; then
 fi
 sep
 
-# После post-upgrade хука clash мог автоматически стартовать и перехватить трафик
-if [ -x /etc/init.d/clash ] && pidof clash >/dev/null 2>&1; then
-    warn "Сервис clash запущен — останавливаю перед заменой ядра Mihomo..."
-    /etc/init.d/clash stop
-fi
-
+stop_clash_for_kernel_install
 install_mihomo
 sep
 
@@ -473,7 +480,6 @@ echo ""
 info "Следующие шаги:"
 echo "  1. Открой LuCI → Services → ASClash"
 echo "  2. Вставь свою конфигурацию Clash/Mihomo в редактор"
-printf "  3. Нажми %sSave & Apply%s\n" "$B" "$N"
-printf "  4. Перезапусти сервис: %s/etc/init.d/clash restart%s\n" "$B" "$N"
+echo "  3. Сохрани конфигурацию и перезапусти ядро из LuCI"
 echo ""
 sep
