@@ -255,6 +255,7 @@ function createASClashUpdateSection(runtimeBadges) {
     let updateAvailable = false;
     let pollTimer = null;
     let reloadScheduled = false;
+    let updateObserved = false;
 
     const setStatus = (icon, message) => {
         status.textContent = icon;
@@ -307,24 +308,32 @@ function createASClashUpdateSection(runtimeBadges) {
             const phase = state[0] || 'idle';
             const version = state[1] || '';
             if (phase === 'queued' || phase === 'downloading') {
+                updateObserved = true;
                 setStatus('📥', _('Downloading ASClash package…'));
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
                 updateButton.disabled = true;
             } else if (phase === 'installing') {
+                updateObserved = true;
                 setStatus('🛠️', _('Installing ASClash update…'));
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
                 updateButton.disabled = true;
             } else if (phase === 'done') {
-                setStatus('🎉', _('ASClash updated to v%s. Reloading page…').format(version));
+                // A completed worker leaves its status behind across page loads.
+                if (!updateObserved) return phase;
+                const needsReload = compareASClashVersions(version, currentVersion) > 0;
+                if (needsReload)
+                    setStatus('🎉', _('ASClash updated to v%s. Reloading page…').format(version));
+                else
+                    setStatus('✅', _('ASClash is up to date.'));
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
                 updateButton.disabled = true;
-                if (!reloadScheduled && compareASClashVersions(version, currentVersion) > 0) {
+                if (!reloadScheduled && needsReload) {
                     reloadScheduled = true;
                     setTimeout(() => window.location.reload(), 1800);
                 }
@@ -340,6 +349,7 @@ function createASClashUpdateSection(runtimeBadges) {
                 showAction(checkButton, false);
                 showAction(updateButton, false);
             }
+            return phase;
         } catch (_error) {
             // rpcd reloads during package installation; keep polling until it returns.
         }
@@ -355,6 +365,7 @@ function createASClashUpdateSection(runtimeBadges) {
         try {
             const result = await fs.exec('/opt/clash/bin/asclash-update', ['start']);
             if (result.code !== 0) throw new Error(result.stderr || _('ASClash update failed. Check the system log.'));
+            updateObserved = true;
             if (!pollTimer) pollTimer = setInterval(pollUpdateStatus, 1500);
             await pollUpdateStatus();
         } catch (_error) {
@@ -376,9 +387,8 @@ function createASClashUpdateSection(runtimeBadges) {
     ]));
 
     setTimeout(async () => {
-        await pollUpdateStatus();
-        const currentState = await L.resolveDefault(fs.read(statusFile), '');
-        if (/^(queued|downloading|installing)\|/.test(String(currentState).trim())) {
+        const phase = await pollUpdateStatus();
+        if (['queued', 'downloading', 'installing'].includes(phase)) {
             checkButton.disabled = true;
             updateButton.disabled = true;
             if (!pollTimer) pollTimer = setInterval(pollUpdateStatus, 1500);

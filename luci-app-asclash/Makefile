@@ -111,6 +111,7 @@ define Package/$(PKG_NAME)/install
 
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/view/asclash
 	$(CP) ./rootfs/www/luci-static/resources/view/asclash/* $(1)/www/luci-static/resources/view/asclash/
+	$(SED) "s/^const ASCLASH_VERSION = .*;/const ASCLASH_VERSION = '$(PKG_VERSION)';/" $(1)/www/luci-static/resources/view/asclash/utils.js
 	$(INSTALL_DIR) $(1)/www/cgi-bin
 	$(INSTALL_BIN) ./rootfs/www/cgi-bin/asclash-direct-export $(1)/www/cgi-bin/
 

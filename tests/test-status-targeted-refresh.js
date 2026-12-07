@@ -47,4 +47,52 @@ other:
   fake-ip-filter-mode: whitelist`));
 assert(!mode(''));
 
-console.log('Status page targeted refresh tests passed.');
+async function simulatePackageUpdate(initialPhase) {
+    let phase = initialPhase;
+    let redraws = 0;
+    const timers = [];
+    let poll;
+    const renderUpdateSection = vm.runInNewContext(`
+        ${status.slice(status.indexOf('function createASClashUpdateSection('), status.indexOf('function createSmartWeightsSection('))}
+        createASClashUpdateSection
+    `, {
+        document: { hidden: false },
+        window: { location: { reload() { redraws++; } } },
+        fs: { async read() { return phase; } },
+        view_asclash_utils: {
+            ASCLASH_VERSION: '4.8.6.1',
+            async checkASClashPackageUpdate() { return '4.8.6.2'; }
+        },
+        compareASClashVersions: (a, b) => a.localeCompare(b),
+        _: (label) => ({ format: () => label }),
+        E: () => ({ isConnected: true, style: {}, addEventListener() {}, appendChild() {}, setAttribute() {} }),
+        setTimeout: (callback) => timers.push(callback),
+        setInterval: (callback) => { poll = callback; return 1; },
+        clearInterval() {}
+    });
+    renderUpdateSection({});
+    await timers.shift()();
+    return {
+        async complete() {
+            phase = 'done|4.8.6.2';
+            await poll();
+            await poll();
+        },
+        flushReloads() {
+            timers.splice(0).forEach((callback) => callback());
+            return redraws;
+        }
+    };
+}
+
+(async () => {
+    const stale = await simulatePackageUpdate('done|4.8.6.2');
+    assert.strictEqual(stale.flushReloads(), 0, 'An old completion must not reload a newly opened view');
+    const active = await simulatePackageUpdate('installing|4.8.6.2');
+    await active.complete();
+    assert.strictEqual(active.flushReloads(), 1, 'Observing an active update permits exactly one reload');
+    console.log('Status page targeted refresh and package update reload tests passed.');
+})().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+});
