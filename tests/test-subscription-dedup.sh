@@ -57,7 +57,10 @@ cmp "$TEST_DIR/urls-expected" "$TEST_DIR/urls-actual"
 printf '%051d=invalid\n' 0 > "$TEST_DIR/urls-invalid"
 if extract_servers_from_subscription "$TEST_DIR/urls-invalid" > "$TEST_DIR/urls-actual"; then exit 1; fi
 [ ! -s "$TEST_DIR/urls-actual" ]
-extract_servers_from_subscription() { cat "$1"; }
+extract_servers_from_subscription() {
+    cat "$1" || return 1
+    [ "${FAIL_PROVIDER:-}" != "$1" ]
+}
 is_valid_ip() { case "$1" in 192.0.2.*) return 0;; *) return 1;; esac; }
 resolve_domain() { printf '%s\n' "$1" >> "$TEST_DIR/lookups"; printf '192.0.2.50\n'; [ "$1" != fail.example ]; }
 printf 'same.example\n192.0.2.1\nsame.example\n' > "$TEST_DIR/first"
@@ -71,9 +74,18 @@ printf 'fail.example\n' >> "$TEST_DIR/second"
 if extract_subscription_ips > "$TEST_DIR/result"; then exit 1; fi
 [ "$(grep -c '^192.0.2.50$' "$TEST_DIR/result")" -eq 2 ]
 grep -q '^subscription|dns|3|1$' "$TEST_DIR/profile"
-rm "$TEST_DIR/second"
-if extract_subscription_ips > "$TEST_DIR/result"; then exit 1; fi
-grep -q '^subscription|provider_errors|1|0$' "$TEST_DIR/profile"
+for failure in unreadable missing; do
+    : > "$TEST_DIR/lookups"
+    : > "$TEST_DIR/profile"
+    case "$failure" in
+        unreadable) FAIL_PROVIDER="$TEST_DIR/second" ;;
+        missing) FAIL_PROVIDER=""; rm "$TEST_DIR/second" ;;
+    esac
+    if extract_subscription_ips > "$TEST_DIR/result"; then exit 1; fi
+    [ ! -s "$TEST_DIR/result" ]
+    [ ! -s "$TEST_DIR/lookups" ]
+    grep -q '^subscription|provider_errors|1|0$' "$TEST_DIR/profile"
+done
 SUBSCRIPTION_CACHE_FILE="$TEST_DIR/cache"
 SUBSCRIPTION_LOCK_FILE="$TEST_DIR/lock"
 printf '192.0.2.77\n' > "$SUBSCRIPTION_CACHE_FILE"

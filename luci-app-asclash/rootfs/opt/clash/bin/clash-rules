@@ -816,6 +816,15 @@ extract_subscription_ips() {
     done <<EOF
 $providers_info
 EOF
+    [ -z "$ASCLASH_PROFILE_FILE" ] ||
+        printf 'subscription|provider_errors|%s|0\n' "$provider_failures" >> "$ASCLASH_PROFILE_FILE"
+    if [ "$provider_failures" -ne 0 ]; then
+        [ -z "$ASCLASH_PROFILE_FILE" ] ||
+            printf 'timing|subscription_scan|%s|1\n' "$(($(profile_now_ms) - scan_start))" >> "$ASCLASH_PROFILE_FILE"
+        rm -f "$workdir/servers"
+        rmdir "$workdir"
+        return 1
+    fi
     candidate_count=$(awk 'NF { n++ } END { print n+0 }' "$workdir/servers")
     if ! LC_ALL=C sort -u "$workdir/servers" > "$workdir/unique"; then
         rm -f "$workdir/servers" "$workdir/unique"
@@ -845,11 +854,10 @@ EOF
     [ -z "$ASCLASH_PROFILE_FILE" ] || {
         printf 'timing|subscription_dns|%s|0\n' "$(($(profile_now_ms) - dns_start))" >> "$ASCLASH_PROFILE_FILE"
         printf 'subscription|dns|%s|%s\n' "$domains_total" "$domains_failed" >> "$ASCLASH_PROFILE_FILE"
-        printf 'subscription|provider_errors|%s|0\n' "$provider_failures" >> "$ASCLASH_PROFILE_FILE"
     }
     rm -f "$workdir/servers" "$workdir/unique"
     rmdir "$workdir"
-    [ "$domains_failed" -eq 0 ] && [ "$provider_failures" -eq 0 ]
+    [ "$domains_failed" -eq 0 ]
 }
 
 # Function to create subscription IP cache with locking
