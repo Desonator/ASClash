@@ -140,7 +140,8 @@ if [ "${1:-}" = validate-config ]; then
 fi
 
 sync_source_cron() (
-    local cron=/etc/crontabs/root state="$CLASH_DIR/.config-source.json" schedule="" mode hours daily tmp
+    local cron=/etc/crontabs/root state="$CLASH_DIR/.config-source.json" schedule="" mode hours daily tmp previous=""
+    local retry=/var/run/asclash-source-cron.retry
     [ -d /etc/crontabs ] || return 1
     exec 9>>/var/run/asclash-source-cron.flock || return 1
     flock 9 || return 1
@@ -156,17 +157,35 @@ sync_source_cron() (
         fi
     fi
     tmp=$(mktemp "$cron.asclash.XXXXXX") || return 1
-    trap 'rm -f "$tmp"' EXIT
+    trap 'rm -f "$tmp"; [ -z "$previous" ] || rm -f "$previous"' EXIT
     if [ -e "$cron" ]; then
         awk '/^[[:space:]]*#/ || !/[[:space:]]\/opt\/clash\/bin\/asclash-config-save[[:space:]]+source[[:space:]]+tick([[:space:]]|$)/' "$cron" > "$tmp" || return 1
     fi
     if [ -n "$schedule" ]; then
         printf '%s /opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1\n' "$schedule" >> "$tmp" || return 1
-    elif [ ! -e "$cron" ]; then
-        return 0
     fi
-    cmp -s "$tmp" "$cron" && return 0
-    mv -f "$tmp" "$cron" && /etc/init.d/cron restart
+    if cmp -s "$tmp" "$cron" || { [ -z "$schedule" ] && [ ! -e "$cron" ]; }; then
+        [ ! -e "$retry" ] || { /etc/init.d/cron restart && rm -f "$retry"; }
+        return $?
+    fi
+    if [ -e "$cron" ]; then
+        previous=$(mktemp "$cron.asclash-prev.XXXXXX") || return 1
+        cp -p "$cron" "$previous" || return 1
+    fi
+    : > "$retry" || return 1
+    mv -f "$tmp" "$cron" || return 1
+    if /etc/init.d/cron restart; then
+        rm -f "$retry"
+        return $?
+    fi
+    # The next sync must not mistake a failed restart for an applied schedule.
+    if [ -n "$previous" ]; then
+        mv -f "$previous" "$cron" || return 1
+    else
+        rm -f "$cron" || return 1
+    fi
+    /etc/init.d/cron restart && rm -f "$retry"
+    return 1
 )
 
 source_tick_due() {

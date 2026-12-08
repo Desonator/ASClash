@@ -34,6 +34,11 @@ EOF
 cat > "$work/bin/cron" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$1" >> "$work/restarts"
+if [ -f "$work/fail-cron-once" ]; then
+    [ ! -f "$work/fail-cron-twice" ] || { rm -f "$work/fail-cron-twice"; exit 1; }
+    rm -f "$work/fail-cron-once"
+    exit 1
+fi
 EOF
 cat > "$work/clash/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
@@ -80,4 +85,33 @@ sh "$work/worker" source tick
 printf 'remote\n0\n\n0\n' > "$state"
 sh "$work/worker" source sync-cron
 cmp "$work/other" "$cron"
-printf '%s\n' 'Config source cron scheduling, catch-up, retry and manual cleanup passed.'
+
+# Verify that existing jobs survive a failed reload and a retry installs the new job.
+printf 'remote\n24\n\n0\n' > "$state"
+: > "$work/fail-cron-once"
+if sh "$work/worker" source sync-cron; then exit 1; fi
+cmp "$work/other" "$cron"
+sh "$work/worker" source sync-cron
+grep -Fxq "*/15 * * * * $job" "$cron"
+
+# A failed first installation must not leave a cron file that looks applied.
+rm -f "$cron"
+: > "$work/fail-cron-once"
+if sh "$work/worker" source sync-cron; then exit 1; fi
+[ ! -e "$cron" ]
+sh "$work/worker" source sync-cron
+grep -Fxq "*/15 * * * * $job" "$cron"
+
+# When both restart attempts fail, retry even if the old file already matches.
+: > "$work/fail-cron-once"
+: > "$work/fail-cron-twice"
+printf 'remote\n0\n04:30\n0\n' > "$state"
+if sh "$work/worker" source sync-cron; then exit 1; fi
+grep -Fxq "*/15 * * * * $job" "$cron"
+[ -f "$work/asclash-source-cron.retry" ]
+printf 'remote\n24\n\n0\n' > "$state"
+before=$(wc -l < "$work/restarts")
+sh "$work/worker" source sync-cron
+[ "$(wc -l < "$work/restarts")" -eq "$((before + 1))" ]
+[ ! -e "$work/asclash-source-cron.retry" ]
+printf '%s\n' 'Config source cron scheduling, catch-up, retry, cleanup and rollback passed.'
