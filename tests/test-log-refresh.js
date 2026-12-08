@@ -96,6 +96,12 @@ const view = vm.runInNewContext(`
     assert.equal(history.length, 400);
     assert.ok(history[0].endsWith('message 5'));
     assert.ok(history.at(-1).endsWith('message 404'));
+    const processLine = vm.runInNewContext(source.slice(0, source.indexOf('return view.extend(')) + '\nprocessLogLine', {
+        view_asclash_utils: { formatClashLogMessage: message => message }
+    });
+    assert.equal(processLine(prefix + 'clash[123]: Config changed: level=error').level, 'info');
+    assert.equal(processLine(prefix + 'clash[123]: time="2026-12-08T21:13:06Z" level=error msg="test"').level, 'error');
+    assert.equal(processLine(prefix.replace('daemon.info', 'daemon.err') + 'clash-rules[123]: Provider failed, expected level=info').level, 'err');
     console.log('Log tags, bounded matching history and RPC recovery passed.');
 })().catch(err => {
     console.error(err);

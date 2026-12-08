@@ -43,7 +43,7 @@ function processLogLine(line) {
     const entry = matchClashLogLine(line);
     if (!entry) return null;
 
-    const level = entry.message.match(/\blevel=(warning|warn|error|fatal|panic|info|debug)\b/i)?.[1] || entry.level;
+    const level = entry.message.match(/^time="[^"]+"\s+level=(warning|warn|error|fatal|panic|info|debug)(?=\s|$)/i)?.[1] || entry.level;
     return { level: level.toLowerCase(), source: entry.source,
         text: formatLogEntry(extractLogTime(line), level, entry.source, entry.message) };
 }
