@@ -7,7 +7,7 @@
 let loggerPath = null;
 const MAX_LOG_LINES = 400;
 
-const SYSLOG_CLASH = /\w+\.(\w+)\s+(clash(?:-rules|-hotplug)?)(?:\[\d+\])?:\s*(.*)$/;
+const SYSLOG_CLASH = /\w+\.(\w+)\s+(clash(?:-rules|-hotplug)?)(?:\[(?:\d+|\$)\])?:\s*(.*)$/;
 
 function extractLogTime(line) {
     const bracket = line.match(/\[(\d{4}-\d{2}-\d{2}\s+([\d:]+))\]/);
@@ -39,6 +39,17 @@ function processLogLine(line) {
     return { level: level.toLowerCase(), source: m[2], text: formatLogEntry(extractLogTime(line), level, m[2], m[3]) };
 }
 
+function latestClashLogLines(text) {
+    const lines = [];
+    for (let end = text.length; end > 0 && lines.length < MAX_LOG_LINES;) {
+        const start = text.lastIndexOf('\n', end - 1);
+        const line = text.slice(start + 1, end);
+        if (SYSLOG_CLASH.test(line)) lines.push(line);
+        end = start;
+    }
+    return lines.reverse();
+}
+
 return view.extend({
     load: function () {
         return Promise.all([
@@ -68,7 +79,7 @@ return view.extend({
             E('option', { value: 'all' }, _('All levels'))
         ]);
         const errors = /^(err|error|crit|alert|emerg|fatal|panic)$/;
-        let rows = [], paused = false, previous, loading = false, visibleText = '';
+        let rows = [], paused = false, previous, loading = false, readFailed = false, visibleText = '';
         function renderRows(follow) {
             visibleText = rows.filter(row => {
                 if (source.value && source.value !== row.source) return false;
@@ -117,7 +128,7 @@ return view.extend({
             view_asclash_utils.createVersionFooter()
         ]);
         async function refresh() {
-            if (document.hidden || paused || loading) return;
+            if (!root.isConnected || document.hidden || paused || loading) return;
             if (!loggerPath) {
                 feedback.textContent = _('Error reading logs: %s').format('logread');
                 return;
@@ -125,14 +136,20 @@ return view.extend({
             loading = true;
             try {
                 const result = await fs.exec_direct(loggerPath, ['-e', 'clash']);
-                if (paused || !root.isConnected) return;
-                const latest = (result || '').trim().split('\n').slice(-MAX_LOG_LINES).join('\n');
+                if (paused || document.hidden || !root.isConnected) return;
+                if (readFailed) {
+                    feedback.textContent = '';
+                    readFailed = false;
+                }
+                const lines = latestClashLogLines(result || '');
+                const latest = lines.join('\n');
                 if (latest === previous) return;
                 previous = latest;
-                rows = latest.split('\n').map(processLogLine).filter(row => row?.text);
-                feedback.textContent = '';
+                rows = lines.map(processLogLine).filter(row => row?.text);
                 renderRows(true);
             } catch (error) {
+                if (paused || document.hidden || !root.isConnected) return;
+                readFailed = true;
                 feedback.textContent = _('Error reading logs: %s').format(error.message);
             } finally {
                 loading = false;

@@ -217,7 +217,7 @@ msg() {
         WARNING:*) priority=warning ;;
         ERROR:*) priority=err ;;
     esac
-    logger -p "daemon.$priority" -st "clash-rules[$]" "$*"
+    logger -p "daemon.$priority" -st "clash-rules[$$]" "$*"
 }
 
 # Expose the current rule-list lifecycle to LuCI. The file contains only an
