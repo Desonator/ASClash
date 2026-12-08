@@ -77,20 +77,47 @@ install_kernel() {
 
     write_status downloading || exit 1
     detail=staging
-    # A successful decompressor alone cannot confirm a successful download.
-    # Both processes must finish before the service or its binary is touched.
-    if ! {
-        curl -fLsS --proto-redir '=https' --connect-timeout 15 --max-time 300 "$url" &&
-            : > "$work/downloaded"
-    } | gzip -dc > "$work/kernel"; then
-        exit 1
+    if [ "$repo" = meow-rs/meow-rs ]; then
+        local asset archive_digest expected config_kind
+        asset=${url##*/}
+        case "$asset" in
+            meow-v0.30.0-aarch64-unknown-linux-musl.tar.gz)
+                expected=06c5eb192e819a777a9ac1cd104978828dd682080effd9cc081dd988b9134d0c ;;
+            meow-v0.30.0-x86_64-unknown-linux-musl.tar.gz)
+                expected=6866502ee06dc4683d2a5fa607bb9598599d20769b2fdc80837ae80c5b7d238a ;;
+            *) exit 1 ;;
+        esac
+        detail=download
+        curl -fLsS --proto-redir '=https' --connect-timeout 15 --max-time 300 "$url" > "$work/archive" || exit 1
+        detail=validation
+        archive_digest=$(sha256sum < "$work/archive") || exit 1
+        [ "${archive_digest%% *}" = "$expected" ] || exit 1
+        tar -xzOf "$work/archive" "${asset%.tar.gz}/meow" > "$work/kernel" || exit 1
+        chmod 0755 "$work/kernel" || exit 1
+        if ! grep -qx 'PROXY_MODE=mixed' "$CLASH_DIR/settings"; then
+            printf '%s\n' 'Meow-rs requires Tproxy (TCP) + Tun (UDP)' >&2
+            exit 1
+        fi
+        config_kind=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
+            "$work/kernel" "$CLASH_DIR/config.yaml" "$work/meow.yaml") || exit 1
+        [ "$config_kind" = meow ] &&
+            "$work/kernel" -d "$CLASH_DIR" -f "$work/meow.yaml" -t || exit 1
+    else
+        # A successful decompressor alone cannot confirm a successful download.
+        # Both processes must finish before the service or its binary is touched.
+        if ! {
+            curl -fLsS --proto-redir '=https' --connect-timeout 15 --max-time 300 "$url" &&
+                : > "$work/downloaded"
+        } | gzip -dc > "$work/kernel"; then
+            exit 1
+        fi
+        detail=download
+        [ -f "$work/downloaded" ] || exit 1
+        detail=validation
+        chmod 0755 "$work/kernel" &&
+            "$work/kernel" -v &&
+            "$work/kernel" -d "$CLASH_DIR" -t || exit 1
     fi
-    detail=download
-    [ -f "$work/downloaded" ] || exit 1
-    detail=validation
-    chmod 0755 "$work/kernel" &&
-        "$work/kernel" -v &&
-        "$work/kernel" -d "$CLASH_DIR" -t || exit 1
 
     detail=backup
     if [ -f "$target" ]; then
@@ -135,6 +162,14 @@ case "$url" in
 esac
 printf '%s\n' "$url" | grep -Eq '^https://github\.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/releases/download/[a-zA-Z0-9_.+-]+/[a-zA-Z0-9_.+-]+\.gz$' ||
     exit 2
+
+if [ "$repo" = meow-rs/meow-rs ]; then
+    case "$(uname -m):$url" in
+        aarch64:https://github.com/meow-rs/meow-rs/releases/download/v0.30.0/meow-v0.30.0-aarch64-unknown-linux-musl.tar.gz|\
+        x86_64:https://github.com/meow-rs/meow-rs/releases/download/v0.30.0/meow-v0.30.0-x86_64-unknown-linux-musl.tar.gz) ;;
+        *) exit 2 ;;
+    esac
+fi
 
 exec 7>>"$LOCK_FILE" || exit 1
 flock -n 7 || { printf '%s\n' 'Another kernel installation is running' >&2; exit 1; }

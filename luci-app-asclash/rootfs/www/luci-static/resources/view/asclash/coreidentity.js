@@ -36,7 +36,7 @@ function coreName(kind) {
 	const names = {
 		mihomo: 'Mihomo',
 		prizrak: 'Prizrak-Core',
-		meow: 'meow-rs',
+		meow: 'Meow-rs',
 		custom: _('Custom Mihomo build'),
 		'mihomo-compatible': _('Mihomo-compatible (origin unknown)')
 	};

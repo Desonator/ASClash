@@ -437,6 +437,14 @@ function findMihomoReleaseAsset(release, arch) {
         !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(release.repo || '') ||
         !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(release.version || '')) return null;
     const repo = release.repo.toLowerCase();
+    if (repo === 'meow-rs/meow-rs') {
+        const target = { arm64: 'aarch64', 'amd64-v1': 'x86_64' }[arch];
+        if (!target || release.version !== 'v0.30.0') return null;
+        const name = `meow-${release.version}-${target}-unknown-linux-musl.tar.gz`;
+        const url = `https://github.com/${repo}/releases/download/${release.version}/${name}`;
+        const matches = release.assets.filter(asset => asset?.name === name && asset.browser_download_url === url);
+        return matches.length === 1 ? matches[0] : null;
+    }
     const project = repo.split('/')[1];
     const official = repo === 'metacubex/mihomo';
     const candidates = arch === 'amd64-v1' ? [arch, 'amd64-compatible'] : [arch];
