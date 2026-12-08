@@ -121,6 +121,23 @@ async function simulatePackageUpdate(initialPhase) {
     };
 }
 
+const cidrReadHelper = status.slice(status.indexOf('function readStatusCidrFile('), status.indexOf('return view.extend('));
+
+async function checkCidrReadFailure() {
+    let result = 'updated';
+    const read = vm.runInNewContext(cidrReadHelper + '\nreadStatusCidrFile', {
+        fs: { async read() {
+            if (result instanceof Error) throw result;
+            return result;
+        } }
+    });
+    assert.equal(await read('summary', 'cached'), 'updated');
+    result = new Error('RPC unavailable');
+    assert.equal(await read('summary', 'cached'), 'cached');
+    result.name = 'NotFoundError';
+    assert.equal(await read('summary', 'cached'), '');
+}
+
 async function checkConfigReadFailure(isWhitelistMode) {
     let callback;
     let redraws = 0;
@@ -128,11 +145,12 @@ async function checkConfigReadFailure(isWhitelistMode) {
     let cidrReads = 0;
     const start = status.indexOf("        let statusRefreshRunning = false;");
     const end = status.indexOf("        return root;", start);
-    vm.runInNewContext(status.slice(start, end), {
+    vm.runInNewContext(cidrReadHelper + status.slice(start, end), {
         root: { isConnected: true },
         document: { hidden: false },
         configContent: "mode: rule",
         isWhitelistMode,
+        whitelistSummary: '', groupedSummary: '', whitelistSourceDigest: '',
         rulesetPath: "/",
         FAKEIP_WHITELIST_SUMMARY_FILENAME: "plain",
         GROUPED_FAKEIP_SUMMARY_FILENAME: "grouped",
@@ -169,6 +187,7 @@ async function checkConfigReadFailure(isWhitelistMode) {
     await retry.failAndRetry();
     await retry.complete();
     assert.equal(retry.flushReloads(), 1);
+    await checkCidrReadFailure();
     await checkConfigReadFailure(false);
     await checkConfigReadFailure(true);
     console.log('Status page targeted refresh, package update retry and RPC isolation passed');

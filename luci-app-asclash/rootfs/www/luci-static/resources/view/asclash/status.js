@@ -573,6 +573,10 @@ function detectFakeIpWhitelistMode(configContent) {
         ['whitelist', 'rule'].includes(dns['fake-ip-filter-mode']);
 }
 
+function readStatusCidrFile(path, fallback) {
+    return fs.read(path).catch(error => error?.name === 'NotFoundError' ? '' : fallback);
+}
+
 return view.extend({
     load: async function() {
         const config = L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
@@ -896,9 +900,9 @@ return view.extend({
                 const current = await Promise.all([
                     L.resolveDefault(fs.read('/opt/clash/config.yaml'), null),
                     ...(isWhitelistMode ? [
-                        L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
-                        L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
-                        L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), '')
+                        readStatusCidrFile(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`, whitelistSummary),
+                        readStatusCidrFile(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`, groupedSummary),
+                        readStatusCidrFile('/opt/clash/lst/mrs_cache/.whitelist_src_digest', whitelistSourceDigest)
                     ] : [])
                 ]);
                 if (!root.isConnected || current[0] === null) return;
@@ -912,7 +916,7 @@ return view.extend({
 
                 let currentWhitelistFile = whitelistFile;
                 if (current[3] !== whitelistSourceDigest || whitelistFile === null)
-                    currentWhitelistFile = await L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), null);
+                    currentWhitelistFile = await readStatusCidrFile(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`, null);
                 if (!root.isConnected) return;
                 if (currentWhitelistFile === null) {
                     currentWhitelistFile = whitelistFile;
