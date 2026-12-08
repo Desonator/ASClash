@@ -331,7 +331,7 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
     ]);
 }
 
-function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, canApply, manualSaved, remoteSaved, copyRemote, additionalLocalButtons) {
+function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, canApply, manualSaved, remoteSaved, copyRemote, additionalLocalButtons, isPreviewActive) {
     const profile = state.draft || state.profile || {};
     const light = view_asclash_utils.isLightTheme();
     const helper = '/opt/clash/bin/asclash-config-save';
@@ -351,8 +351,15 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         downloadStatus.style.borderInlineStartColor = accent;
         downloadStatus.hidden = false;
     }
-    const activationStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
-    const editorStatus = E('div', { role: 'status', style: 'overflow-wrap:anywhere;' });
+    const activationStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status' });
+    const editorStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status' });
+    const previewStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status', 'data-tone': 'warning' },
+        _('Keep the Fake-IP preview in the local editor or cancel it before saving or activating the configuration.'));
+    function showEditorStatus(message, tone) {
+        editorStatus.textContent = message;
+        editorStatus.dataset.tone = tone;
+        editorStatus.hidden = !message;
+    }
     const fields = {};
     const rows = [
         ['url', _('Configuration source URL'), 'password', 'https://…'],
@@ -389,6 +396,10 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             : (action === 'manual-save' ? _('Checking and saving the local draft…')
                 : _('Checking and applying the selected configuration…'));
         if (action === 'remote-download') showDownloadStatus('pending');
+        else {
+            feedback.dataset.tone = 'pending';
+            feedback.hidden = false;
+        }
         let stage, manualContent;
         try {
             const token = Date.now() + '-' + Math.random().toString(36).slice(2);
@@ -437,6 +448,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             }
             if (!done) throw new Error(_('Configuration source result is unknown. Reload the page to check.'));
             if (action === 'manual' || action === 'remote') {
+                feedback.dataset.tone = 'success';
                 feedback.textContent = _('Configuration applied. Refreshing status…');
                 window.location.reload();
                 return;
@@ -446,6 +458,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             feedback.textContent = action === 'remote-download' ? _('Configuration downloaded and validated. The preview is ready to review.')
                 : _('Configuration saved. The running service has not changed.');
             if (action === 'remote-download') showDownloadStatus('success');
+            else feedback.dataset.tone = 'success';
         } catch (e) {
             const detail = e.message || String(e);
             const http = /^source HTTP (\d+)$/.exec(detail);
@@ -460,6 +473,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                     'download the URL configuration before activating it': _('Download the configuration from this URL before activating it.')
                 }[detail] || detail;
             if (action === 'remote-download') showDownloadStatus('error');
+            else feedback.dataset.tone = 'warning';
         } finally {
             if (stage) await view_asclash_utils.discardStagedConfig(stage);
             busy = false;
@@ -474,11 +488,13 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         if (busy || !copyRemote(fields.url.value.trim())) return;
         mode = 'manual';
         showMode();
-        editorStatus.textContent = _('YAML copied to the local editor. Save or activate it after editing.');
+        showEditorStatus(_('YAML copied to the local editor. Save or activate it after editing.'), 'success');
     } }, _('Copy to local editor'));
 
     function updateControls() {
-        additionalLocalButtons.forEach(button => { button.disabled = busy; });
+        const preview = isPreviewActive();
+        additionalLocalButtons.forEach(button => { button.disabled = busy || configApplyInProgress || preview; });
+        previewStatus.hidden = !preview;
         const remote = mode === 'remote';
         const url = fields.url.value.trim();
         const ready = !remote || hasRemoteDraft(url);
@@ -489,8 +505,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         activateLocal.classList.toggle('cbi-button-action', additionalLocalButtons.length === 0);
         additionalLocalButtons[0]?.classList.add('cbi-button-action');
         download.disabled = busy || !url;
-        save.disabled = busy || !ready;
-        activateLocal.disabled = busy;
+        save.disabled = busy || configApplyInProgress || preview || !ready;
+        activateLocal.disabled = busy || configApplyInProgress || preview;
         activateRemote.disabled = busy || !ready;
         copy.disabled = busy || (!ready && !(state.mode === 'remote' && state.profile?.url === url));
     }
@@ -522,7 +538,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     ]);
     const localActions = E('div', { style: 'text-align:center;' }, [
         E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [...(urlEnabled ? [save, activateLocal] : []), ...additionalLocalButtons]),
-        editorStatus
+        previewStatus, editorStatus
     ]);
     fields.url.addEventListener('input', updateControls);
     updateVisibility();
@@ -576,7 +592,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         body
     ]);
     const actions = E('div', { style: 'margin:10px 0;' }, [remoteActions, localActions]);
-    return { source, actions };
+    return { source, actions, updateControls, showEditorStatus };
 }
 
 function compareFakeIPEntries(current, proposed) {
@@ -739,11 +755,16 @@ return view.extend({
             if (fakeIPBase !== null) return;
             configApplyInProgress = true;
             configApplyButtons.forEach(button => { if (button) button.disabled = true; });
+            sourcePanel.updateControls();
+            sourcePanel.showEditorStatus(_('Checking the configuration and preparing to restart Clash…'), 'pending');
             let phase = 'staging and validating configuration';
             let stagedConfig = null;
             try {
                 stagedConfig = await validateAndStageConfig('full');
-                if (stagedConfig === null) return;
+                if (stagedConfig === null) {
+                    sourcePanel.showEditorStatus(_('Configuration validation failed. See the error notification for details.'), 'warning');
+                    return;
+                }
 
                 phase = 'reading firewall-list progress';
                 const progressBefore = await view_asclash_utils.getListProgress();
@@ -765,20 +786,25 @@ return view.extend({
                     view_asclash_utils.waitForListProgress(progressBefore, 90000)
                 ]);
                 if (serviceRunning && progress && progress.phase === 'applied') {
+                    sourcePanel.showEditorStatus(_('Service reloaded successfully.'), 'success');
                     ui.addNotification(null, E('p', _('Service reloaded successfully.')), 'info');
                     if (startStopButton) startStopButton.textContent = _('Stop Service');
                 } else if (!serviceRunning) {
+                    sourcePanel.showEditorStatus(_('The Clash restart could not be confirmed. Check the system log.'), 'warning');
                     notifyRestartPending();
                 } else {
+                    sourcePanel.showEditorStatus(_('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.'), 'warning');
                     ui.addNotification(null, E('p', _('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.')), 'warning');
                 }
             } catch(e) {
                 if (stagedConfig && stagedConfig.stagedPath)
                     await view_asclash_utils.discardStagedConfig(stagedConfig.stagedPath);
+                sourcePanel.showEditorStatus(_('Unable to save contents: %s').format(phase + ': ' + (e.message || String(e))), 'warning');
                 ui.addNotification(null, E('p', _('Unable to save contents: %s').format(phase + ': ' + (e.message || String(e)))), 'error');
             } finally {
                 configApplyInProgress = false;
                 configApplyButtons.forEach(button => { if (button) button.disabled = false; });
+                sourcePanel.updateControls();
             }
         };
 
@@ -787,12 +813,18 @@ return view.extend({
             if (fakeIPBase !== null) return;
             configApplyInProgress = true;
             configApplyButtons.forEach(button => { if (button) button.disabled = true; });
+            sourcePanel.updateControls();
+            sourcePanel.showEditorStatus(_('Checking and reloading the configuration…'), 'pending');
             let phase = 'checking service status';
             let staged = null;
-            const notifyUnknownReload = () => ui.addNotification(null, E('p',
-                _('Could not confirm the reload outcome. The new config remains saved. Restart Clash to synchronize the running core.')), 'warning');
+            const notifyUnknownReload = () => {
+                const message = _('Could not confirm the reload outcome. The new config remains saved. Restart Clash to synchronize the running core.');
+                sourcePanel.showEditorStatus(message, 'warning');
+                ui.addNotification(null, E('p', message), 'warning');
+            };
             try {
                 if (!(await getServiceStatus())) {
+                    sourcePanel.showEditorStatus(_('Service is not running — config reload requires a running Mihomo instance. Use "Save & Restart core" instead.'), 'warning');
                     ui.addNotification(null, E('p',
                         _('Service is not running — config reload requires a running Mihomo instance. Use "Save & Restart core" instead.')
                     ), 'warning');
@@ -800,7 +832,10 @@ return view.extend({
                 }
 
                 staged = await validateAndStageConfig();
-                if (staged === null) return;
+                if (staged === null) {
+                    sourcePanel.showEditorStatus(_('Configuration validation failed. See the error notification for details.'), 'warning');
+                    return;
+                }
                 phase = 'committing configuration';
                 const newRevision = await view_asclash_utils.commitStagedConfig(staged.stagedPath, staged.previousRevision);
                 if (staged.prepared) editor.setValue(staged.value, -1);
@@ -822,6 +857,7 @@ return view.extend({
                 const responseBody = responseLines.join('\n').trim();
 
                 if (res.code === 12) {
+                    sourcePanel.showEditorStatus(_('Settings or configuration changed. Reload the page and retry.'), 'warning');
                     ui.addNotification(null, E('p', _('Settings or configuration changed. Reload the page and retry.')), 'warning');
                     return;
                 }
@@ -843,6 +879,7 @@ return view.extend({
                     } catch (rollbackError) {
                         rollbackMessage = _('The previous configuration could not be restored: %s').format(rollbackError.message || String(rollbackError));
                     }
+                    sourcePanel.showEditorStatus(rollbackMessage, 'warning');
                     let detail = [res.stderr, responseBody].filter(Boolean).join('\n').trim();
                     if (res.code === 4)
                         detail += ' ' + _('The API controller must use a loopback address for safe local reload.');
@@ -858,6 +895,7 @@ return view.extend({
                 }
                 ui.addNotification(null, E('p', _('Configuration saved successfully.')), 'info');
 
+                sourcePanel.showEditorStatus(_('Config reloaded via Mihomo API — active connections preserved.'), 'success');
                 const progressBefore = await view_asclash_utils.getListProgress();
                 try {
                     await view_asclash_utils.execDetached('/opt/clash/bin/clash-rules update');
@@ -879,12 +917,14 @@ return view.extend({
             } catch(e) {
                 if (staged && staged.stagedPath)
                     await view_asclash_utils.discardStagedConfig(staged.stagedPath);
+                sourcePanel.showEditorStatus(_('Config reload error: %s. Try "Save & Restart core" for a full restart.').format(phase + ': ' + (e.message || String(e))), 'warning');
                 ui.addNotification(null, E('p',
                     _('Config reload error: %s. Try "Save & Restart core" for a full restart.').format(phase + ': ' + (e.message || String(e)))
                 ), 'error');
             } finally {
                 configApplyInProgress = false;
                 configApplyButtons.forEach(button => { if (button) button.disabled = false; });
+                sourcePanel.updateControls();
             }
         };
 
@@ -988,6 +1028,7 @@ return view.extend({
             if (fakeIPBase !== null) {
                 if (!keep) editor.setValue(fakeIPBase, -1);
                 fakeIPBase = null;
+                sourcePanel.updateControls();
                 editor.setReadOnly(false);
                 updateEditStatus();
             }
@@ -1019,6 +1060,8 @@ return view.extend({
                     return;
                 }
                 fakeIPBase = yaml;
+                sourcePanel.showEditorStatus('', 'pending');
+                sourcePanel.updateControls();
                 editor.setReadOnly(true);
                 editor.setValue(preview.yaml, -1);
                 editor.gotoLine(preview.row + 1, 0, true);
@@ -1080,6 +1123,13 @@ return view.extend({
                 .asclash-editor-actions { margin-inline-start:auto;min-width:0; }
                 .asclash-editor-actions:not([hidden]) { display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px 6px; }
                 .asclash-editor-actions .btn { max-width:100%;white-space:normal; }
+                .asclash-apply-status {
+                    margin-top:8px;padding:8px 10px;border-inline-start:4px solid #888;
+                    border-radius:4px;background:rgba(127,127,127,.13);text-align:left;overflow-wrap:anywhere;
+                }
+                .asclash-apply-status[data-tone=success] { border-color:#198754;background:rgba(25,135,84,.16); }
+                .asclash-apply-status[data-tone=warning] { border-color:#ffc107;background:rgba(255,193,7,.13); }
+
                 .asclash-fakeip-notice {
                     padding:10px;margin-bottom:10px;min-width:0;
                     border:1px solid rgba(127,127,127,.35);border-radius:4px;
@@ -1167,7 +1217,7 @@ return view.extend({
                     !window.confirm(_('Replace the contents of the local editor with the URL configuration?'))) return false;
                 manualBuffer = yaml;
                 return true;
-            }, additionalLocalButtons);
+            }, additionalLocalButtons, () => fakeIPBase !== null);
         const view = E([
             E('div', {
                 'style': 'margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;'

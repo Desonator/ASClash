@@ -2788,3 +2788,18 @@ msgstr "Правил IPv4, обрабатываемых firewall ASClash: %d"
 
 msgid "Rule notes (%d)"
 msgstr "Пояснения к правилам (%d)"
+
+msgid "Keep the Fake-IP preview in the local editor or cancel it before saving or activating the configuration."
+msgstr "Перед сохранением или активацией оставьте предпросмотр Fake-IP в локальном редакторе или отмените его."
+
+msgid "Checking the configuration and preparing to restart Clash…"
+msgstr "Проверяем конфигурацию и готовим перезапуск Clash…"
+
+msgid "Configuration validation failed. See the error notification for details."
+msgstr "Конфигурация не прошла проверку. Подробности указаны в уведомлении об ошибке."
+
+msgid "The Clash restart could not be confirmed. Check the system log."
+msgstr "Не удалось подтвердить перезапуск Clash. Проверьте системный журнал."
+
+msgid "Checking and reloading the configuration…"
+msgstr "Проверяем и загружаем конфигурацию…"

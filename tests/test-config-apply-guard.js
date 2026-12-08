@@ -33,7 +33,7 @@ async function checkReload(reply, expectedDisk) {
     const reloadStart = config.indexOf('const saveAndReloadConfig =');
     const reloadEnd = config.indexOf('\n        };', reloadStart) + '\n        };'.length;
     const reload = new Function('fs', 'view_asclash_utils', 'validateAndStageConfig', 'getServiceStatus', 'ui', 'E', '_',
-        `let configApplyInProgress = false; const configApplyButtons = []; let editorBaseConfig = 'old'; const fakeIPBase = null;
+        `let configApplyInProgress = false; const configApplyButtons = []; let editorBaseConfig = 'old'; const fakeIPBase = null; const sourcePanel = { updateControls() {}, showEditorStatus() {} };
         const updateEditStatus = () => {};
         ${config.slice(reloadStart, reloadEnd)}
         return saveAndReloadConfig;`)(
