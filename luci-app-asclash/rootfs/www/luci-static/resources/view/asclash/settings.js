@@ -1916,7 +1916,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const saveError = _('Could not save the Fake-IP assistant settings.');
     const fakeIPLabelStyle = 'display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;align-items:start;margin:0;';
     const fakeIPDescriptionStyle = cardDescStyle + 'margin:4px 0 0;padding-inline-start:24px;';
-    const strategy = E('div', { style: 'margin-top:10px;' }, [
+    const strategy = E('div', { style: 'margin-top:10px;padding-top:10px;border-top:1px solid ' + PANEL_BORDER + ';' }, [
         E('label', { for: captureRest.id, style: fakeIPLabelStyle }, [
             captureRest, E('span', {}, '🔀 ' + _('Send remaining domains to Mihomo in rule mode'))
         ]),
