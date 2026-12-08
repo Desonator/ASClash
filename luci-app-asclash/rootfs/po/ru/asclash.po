@@ -2677,3 +2677,24 @@ msgstr "Проверки сверяют выбранный режим с акт�
 
 msgid "Matching rules and routes confirm the router configuration. Site availability also depends on DNS answers, the core and the upstream proxy."
 msgstr "Совпадение правил и маршрутов подтверждает настройку роутера. Доступность сайтов также зависит от ответов DNS, работы ядра и вышестоящего прокси."
+
+msgid "When testing calls or games, compare UDP paths while keeping TCP and the proxy node fixed. For downloads, compare TCP paths while keeping UDP fixed. Check that the application traffic is intercepted. Latency and throughput also depend on the router, the Tun stack, and the proxy node."
+msgstr "Для звонков и игр сравнивайте пути UDP при одинаковых настройках TCP и на одном прокси-узле. Для скачивания сравнивайте пути TCP, сохраняя один режим UDP. Убедитесь, что трафик приложения попадает под перехват. Задержка и скорость также зависят от роутера, стека Tun и прокси-узла."
+
+msgid "Download kernel draft"
+msgstr "Скачать черновик конфигурации"
+
+msgid "Discard the downloaded kernel and its draft? Download the draft first if you want to keep it."
+msgstr "Удалить скачанное ядро и его черновик? Чтобы сохранить черновик, сначала скачайте его."
+
+msgid "Prepared kernel update discarded."
+msgstr "Подготовленное обновление отменено."
+
+msgid "Could not discard the prepared update. Refresh the status and retry."
+msgstr "Не удалось отменить подготовленное обновление. Обновите статус и повторите попытку."
+
+msgid "Discard prepared update"
+msgstr "Отменить подготовленное обновление"
+
+msgid "Prepared kernel update (%s)"
+msgstr "Подготовленное обновление ядра (%s)"

@@ -511,7 +511,7 @@ function bypassCounters(addresses, acceptRules, dnsRules) {
 function detailsPane(title, content, heading, className) {
 	const body = E('div');
 	const details = E('details', { class: heading ? 'asclash-diagnostics-help' : className || '' }, [
-		E('summary', {}, heading ? [heading, E('span', { class: 'asclash-diagnostics-help-label' }, title)] : title),
+		E('summary', { 'data-diagnostics-label': title }, heading ? [heading, E('span', { class: 'asclash-diagnostics-help-label' }, title)] : title),
 		body
 	]);
 	details.diagnosticsContent = content;
@@ -533,21 +533,21 @@ function detailsPane(title, content, heading, className) {
 function patchDiagnosticsSection(container, next) {
 	const markup = next.outerHTML;
 	if (container.diagnosticsMarkup === markup) {
-		const readers = new Map([...next.querySelectorAll('details')].map(details => [details.firstChild.textContent, details.diagnosticsContent]));
+		const readers = new Map([...next.querySelectorAll('details')].map(details => [details.firstChild.dataset.diagnosticsLabel, details.diagnosticsContent]));
 		for (const details of container.querySelectorAll('details'))
-			details.diagnosticsContent = readers.get(details.firstChild.textContent);
+			details.diagnosticsContent = readers.get(details.firstChild.dataset.diagnosticsLabel);
 		return;
 	}
-	const open = new Set([...container.querySelectorAll('details[open] > summary')].map(item => item.textContent));
+	const open = new Set([...container.querySelectorAll('details[open] > summary')].map(item => item.dataset.diagnosticsLabel));
 	for (const details of next.querySelectorAll('details')) {
-		details.open = open.has(details.firstChild.textContent);
+		details.open = open.has(details.firstChild.dataset.diagnosticsLabel);
 	}
 	const focused = document.activeElement;
-	const label = container.contains(focused) ? focused.textContent : null;
+	const label = container.contains(focused) ? (focused.dataset.diagnosticsLabel ?? focused.textContent) : null;
 	container.replaceChildren(next);
 	container.diagnosticsMarkup = markup;
 	if (label !== null)
-		[...next.querySelectorAll('summary, button')].find(item => item.textContent === label)?.focus({ preventScroll: true });
+		[...next.querySelectorAll('summary, button')].find(item => (item.dataset.diagnosticsLabel ?? item.textContent) === label)?.focus({ preventScroll: true });
 }
 
 function configParserStatus(text) {
@@ -737,14 +737,18 @@ return view.extend({
 		const groupedMetrics = parserReportAvailable
 			? _('Accepted: %d · Skipped: %d · nft sets: %d · CIDR entries: %d').format(accepted, skipped.reduce((sum, row) => sum + (Number(row[2]) || 0), 0), grouped.sets.size, grouped.total)
 			: _('Accepted: — · Skipped: — · nft sets: %d · CIDR entries: %d').format(grouped.sets.size, grouped.total);
+		const listHeading = E('div', { class: 'asclash-diagnostics-list-heading' }, [
+			E('h3', { class: 'asclash-diagnostics-heading' }, _('Rule-list generation and application')),
+			E('div', { class: 'asclash-diagnostics-list-status' }, [
+				statePill(listsState, listsStatus),
+				E('span', { 'class': 'cbi-section-descr', 'style': 'margin:0;font-size:12px;line-height:18px;' }, compactDate(listDiagnostics.cycle.time || progressTime))
+			])
+		]);
 		const listsCard = E('section', { class: 'cbi-section asclash-diagnostics-card' }, [
-			E('div', { class: 'asclash-diagnostics-list-heading' }, [
-				E('h3', { 'style': 'margin:0;text-align:left;min-width:0;font-size:16px;line-height:20px;font-weight:600;' }, _('Rule-list generation and application')),
-				E('div', { class: 'asclash-diagnostics-list-status' }, [
-					statePill(listsState, listsStatus),
-					E('span', { 'class': 'cbi-section-descr', 'style': 'margin:0;font-size:12px;line-height:18px;' }, compactDate(listDiagnostics.cycle.time || progressTime))
-				])
-			]),
+			detailsPane(_('How to read the rule-list checks'), () => [
+				E('p', {}, _('List status is based on the last generation cycle and the presence of the expected firewall objects. A retained list means ASClash is still using the last successful result. Open the provider details or the journal to see which input failed.')),
+				E('p', {}, _('CIDR totals describe the generated data. Traffic counters and connection tests are separate checks.'))
+			], listHeading),
 			configParserStatus(files[FILES.configParser]),
 			E('div', { 'class': 'asclash-diagnostics-list-grid' }, [
 				listSection(_('IP-CIDR list without conditions'), serviceRunning === true ? fakeSectionState : 'unknown',
@@ -752,10 +756,6 @@ return view.extend({
 					_('CIDR entries: %d · Providers: %d').format(whitelist.total, whitelist.providers.length), fakeNote),
 				listSection(_('IP-CIDR list with AND conditions'), serviceRunning === true ? groupedSectionState : 'unknown',
 					serviceRunning === true ? groupedStatus : _('Not checked'), groupedMetrics, groupedNote)
-			]),
-			detailsPane(_('How to read the rule-list checks'), () => [
-				E('p', {}, _('List status is based on the last generation cycle and the presence of the expected firewall objects. A retained list means ASClash is still using the last successful result. Open the provider details or the journal to see which input failed.')),
-				E('p', {}, _('CIDR totals describe the generated data. Traffic counters and connection tests are separate checks.'))
 			]),
 			detailsPane(_('Processing performance'), () => [
 						E('p', { 'class': 'cbi-section-descr' }, _('Last rule-list cycle. Timings include nested stages and must not be added together. Clock resolution: approximately 10 ms.')),
@@ -766,7 +766,7 @@ return view.extend({
 						listDiagnostics.performance.subscription.servers ? E('div', {}, _('Subscription servers: %d · Unique addresses: %d').format(listDiagnostics.performance.subscription.servers.total, listDiagnostics.performance.subscription.servers.unique)) : null,
 						listDiagnostics.performance.subscription.dns ? E('div', {}, _('Subscription DNS lookups: %d · Failed: %d').format(listDiagnostics.performance.subscription.dns.total, listDiagnostics.performance.subscription.dns.unique)) : null,
 						listDiagnostics.performance.subscription.provider_errors && listDiagnostics.performance.subscription.provider_errors.total ? E('div', {}, _('Subscription provider read failures: %d').format(listDiagnostics.performance.subscription.provider_errors.total)) : null
-					].filter(Boolean))
+					].filter(Boolean), null, 'asclash-diagnostics-detail-card')
 		]);
 
 		const modeLabel = view_asclash_utils.proxyModeLabel(proxyMode);
@@ -796,7 +796,7 @@ return view.extend({
 				E('h4', {}, _('TUN interface')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, tunLink.output || tunLink.error || _('Not present')),
 				E('h4', {}, _('Forced DNS redirect rules (TCP/UDP 53)')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, dnsRedirect.output || dnsRedirect.error || _('No output')),
 				(['tun', 'mixed', 'redirect_tun'].includes(proxyMode) ? E('p', { 'class': 'cbi-section-descr' }, _('On a virtual TUN interface, state UNKNOWN alone is not an error. Check the UP flag and active route as well.')) : null)
-			].filter(Boolean), null, 'asclash-diagnostics-network-details')
+			].filter(Boolean), null, 'asclash-diagnostics-detail-card')
 		].filter(Boolean)), undefined, {
 			title: _('How to read the network checks'),
 			content: () => [
@@ -944,9 +944,11 @@ return view.extend({
 		} }, _('Test TPROXY reception'));
 		const probeCard = card(_('TPROXY reception test'), E('div', {}, [
 			E('p', { class: 'cbi-section-descr' }, _('Open a new TCP connection from a LAN device while the test is running.')),
-			detailsPane(_('FAQ'), () => [E('p', {}, _('This check helps verify that Mihomo accepts client TCP traffic redirected through TPROXY, including on kernels or firmware with possible transparent-proxy compatibility issues. It observes current connections only; it does not generate traffic or change firewall rules, and it does not test UDP/QUIC.'))]),
 			probe, probeResult
-		]));
+		]), null, {
+			title: _('FAQ'),
+			content: () => [E('p', {}, _('This check helps verify that Mihomo accepts client TCP traffic redirected through TPROXY, including on kernels or firmware with possible transparent-proxy compatibility issues. It observes current connections only; it does not generate traffic or change firewall rules, and it does not test UDP/QUIC.'))]
+		});
 		const journal = card(_('Recent parser and firewall messages'), detailsPane(
 			_('Historical log messages (not used for current list status)'), async () => {
 				const result = await command('/sbin/logread', ['-e', 'clash-rules']);
@@ -987,7 +989,7 @@ return view.extend({
 				.asclash-diagnostics-list-heading, .asclash-diagnostics-list-status {
 					display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-width:0;
 				}
-				.asclash-diagnostics-list-heading { justify-content:space-between; margin-bottom:5px; }
+				.asclash-diagnostics-list-status { border-inline-start:1px solid rgba(127,127,127,.55); padding-inline-start:10px; }
 				.asclash-diagnostics-grid, .asclash-diagnostics-list-grid { margin:6px 0; }
 				.asclash-diagnostics-row { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
 				.asclash-diagnostics-tile > .asclash-diagnostics-row + .asclash-diagnostics-row { margin-top:6px; }
@@ -1011,13 +1013,13 @@ return view.extend({
 				.asclash-diagnostics-help > div { margin:8px 0; padding:8px 10px; border:1px solid rgba(127,127,127,.35); border-radius:4px; }
 				.asclash-diagnostics-help p { margin:0; }
 				.asclash-diagnostics-help p + p { margin-top:6px; }
-				.asclash-diagnostics-network-details {
+				.asclash-diagnostics-detail-card {
 					margin-top:10px; min-width:0; border:1px solid rgba(127,127,127,.35); border-radius:4px;
 					background:rgba(127,127,127,.06);
 				}
-				.asclash-diagnostics .asclash-diagnostics-network-details > summary { padding:8px 10px; font-weight:600; }
-				.asclash-diagnostics-network-details[open] > summary { border-bottom:1px solid rgba(127,127,127,.35); }
-				.asclash-diagnostics-network-details > div { padding:8px 10px; min-width:0; }
+				.asclash-diagnostics .asclash-diagnostics-detail-card > summary { padding:8px 10px; font-weight:600; }
+				.asclash-diagnostics-detail-card[open] > summary { border-bottom:1px solid rgba(127,127,127,.35); }
+				.asclash-diagnostics-detail-card > div { padding:8px 10px; min-width:0; }
 				.asclash-diagnostics pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow:auto; }
 				.asclash-diagnostics [data-state=error] { color:${light ? '#a61e32' : '#ff9ba9'}; }
 				.asclash-diagnostics [data-state=ok] { color:${light ? '#146c43' : '#89dbad'}; }

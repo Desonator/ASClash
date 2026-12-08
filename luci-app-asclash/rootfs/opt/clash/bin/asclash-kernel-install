@@ -256,6 +256,15 @@ install_kernel() {
 }
 
 action="${1:-}"
+if [ "$action" = discard ] && [ "$#" -eq 2 ]; then
+    printf '%s\n' "$2" | grep -Eq '^[a-zA-Z0-9-]{1,64}$' || exit 2
+    exec 7>>"$LOCK_FILE" || exit 1
+    flock -n 7 || exit 1
+    read -r candidate_token candidate_repo < "$PENDING/source" || exit 1
+    [ "$candidate_token" = "$2" ] || exit 1
+    rm -rf "$PENDING"
+    exit $?
+fi
 if [ "$action" = pending ] && [ "$#" -eq 1 ]; then
     candidate_token= candidate_repo= has_backup=false
     if [ -f "$PENDING/kernel" ]; then

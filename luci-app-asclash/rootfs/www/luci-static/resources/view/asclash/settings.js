@@ -1069,6 +1069,7 @@ function createProxyModeSection(currentProxyMode) {
         E('h3', { style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Proxy Mode')),
         E('div', {}, [
             E('p', { style: 'margin:0 0 10px;' }, _('Tproxy keeps the original destination for Mihomo. Redir redirects TCP to a listener on the router. Tun sends the selected traffic through clash-tun and uses the configured Tun stack.')),
+            E('p', { style: 'margin:0 0 10px;' }, _('When testing calls or games, compare UDP paths while keeping TCP and the proxy node fixed. For downloads, compare TCP paths while keeping UDP fixed. Check that the application traffic is intercepted. Latency and throughput also depend on the router, the Tun stack, and the proxy node.')),
             E('dl', { style: 'margin:0;display:grid;gap:8px;' },
                 modes.map(mode => E('div', {
                     style: 'padding-top:8px;border-top:1px solid ' + PANEL_BORDER + ';'
@@ -1533,8 +1534,8 @@ function createDirectSubnetsSection(value, savedUrl) {
         placeholder: 'https://github.com/owner/repo/blob/main/direct-subnets.txt',
         style: 'flex:1 1 20rem;min-width:0;max-width:100%;'
     });
-    const cacheStatus = E('div', { class: 'cbi-section-descr', 'aria-live': 'polite' });
-    const sourceRows = E('div', { style: 'display:grid;gap:6px;min-width:0;' });
+    const cacheStatus = E('div', { class: 'cbi-section-descr asclash-subnet-source-status', 'aria-live': 'polite' });
+    const sourceRows = E('div', { class: 'asclash-subnet-source-rows' });
     const downloadTarget = 'asclash-direct-subnet-download';
     const downloadFrame = E('iframe', { name: downloadTarget, hidden: '', title: _('Download subnet list') });
     downloadFrame.addEventListener('load', () => {
@@ -2447,6 +2448,8 @@ return view.extend({
         proxyModeSection.appendChild(createFlowOffloadControls());
         const view = E([
             E('style', {}, `
+                .asclash-subnet-source-rows { display:grid;gap:6px;min-width:0; }
+                .asclash-subnet-source-rows:empty, .asclash-subnet-source-status:empty { display:none; }
                 .asclash-settings-subsection {
                     border-top:1px solid ${PANEL_BORDER}; margin:12px 0 0; padding-top:10px;
                 }

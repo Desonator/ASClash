@@ -146,6 +146,20 @@ grep -q '"repo":"MetaCubeX/mihomo"' "$work/clash/bin/kernel-origin.json"
 
 rm "$work/running"
 : > "$work/calls"
+touch "$work/fail-validation"
+run_job discard-config pending configuration
+rm "$work/fail-validation"
+! sh "$work/worker" discard old-token || exit 1
+(
+    flock -n 7
+    ! sh "$work/worker" discard discard-config || exit 1
+) 7>>"$work/install.flock"
+[ "$(sh "$work/worker" pending)" = 'discard-config|MetaCubeX/mihomo|true' ]
+sh "$work/worker" discard discard-config
+[ "$(sh "$work/worker" pending)" = '||true' ]
+cmp "$work/new" "$target"
+[ "$(cat "$work/clash/config.yaml")" = 'new YAML' ]
+[ ! -s "$work/calls" ]
 run_job good-while-stopped done
 [ ! -e "$work/running" ] && [ ! -s "$work/calls" ]
 printf '%s\n' 'Kernel worker validates before stop, rolls back failed startup, and preserves prior service state.'

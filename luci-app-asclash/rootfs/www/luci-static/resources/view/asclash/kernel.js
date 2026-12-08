@@ -215,8 +215,7 @@ function createKernelCandidatePanel(onApplied) {
 	}
 	const editor = E('textarea', { class: 'cbi-input-text', spellcheck: 'false',
 		'aria-label': _('Configuration draft for the candidate kernel'), style: 'display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box;min-height:16rem;resize:vertical;overflow:auto;font-family:monospace;' });
-	const downloadYaml = async (path, filename) => {
-		const data = await fs.read(path);
+	const downloadYaml = (data, filename) => {
 		const url = URL.createObjectURL(new Blob([data], { type: 'application/yaml' }));
 		const link = E('a', { href: url, download: filename });
 		document.body.appendChild(link);
@@ -226,7 +225,7 @@ function createKernelCandidatePanel(onApplied) {
 	};
 	const download = (label, path, filename) => E('button', { type: 'button', class: 'btn', click: async () => {
 		try {
-			await downloadYaml(path, filename);
+			downloadYaml(await fs.read(path), filename);
 		} catch (_error) {
 			showStatus(_('Could not download the configuration backup.'), 'error');
 		}
@@ -245,7 +244,31 @@ function createKernelCandidatePanel(onApplied) {
 	const panel = E('div', { style: 'margin-top:10px;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:4px;' },
 		[header, editorBlock, actions, status]);
 	panel.hidden = true;
-	let candidate = '', busy = false, verified = null, refreshRevision = 0;
+	let candidate = '', pending = '', selected = '', savedDraft = '';
+	let busy = false, verified = null, refreshRevision = 0;
+	const exportDraft = E('button', { type: 'button', class: 'btn', click: () => {
+		downloadYaml(candidate ? editor.value : savedDraft, 'asclash-kernel-draft.yaml');
+	} }, _('Download kernel draft'));
+	const discard = E('button', { type: 'button', class: 'btn', click: async () => {
+		if (busy || !pending || !window.confirm(_('Discard the downloaded kernel and its draft? Download the draft first if you want to keep it.')))
+			return;
+		busy = true;
+		editor.disabled = true;
+		updateButtons();
+		try {
+			const result = await fs.exec(helper, ['discard', pending]);
+			if (result.code !== 0) throw new Error();
+			await refresh(selected);
+			ui.addNotification(null, E('p', _('Prepared kernel update discarded.')), 'info');
+		} catch (_error) {
+			showStatus(_('Could not discard the prepared update. Refresh the status and retry.'), 'error');
+		} finally {
+			busy = false;
+			editor.disabled = false;
+			updateButtons();
+		}
+	} }, _('Discard prepared update'));
+	downloads.append(exportDraft, discard);
 	const run = action => async () => {
 		const yaml = editor.value;
 		if (busy || !candidate || !yaml.trim() || (action === 'activate' && yaml !== verified)) return;
@@ -279,6 +302,8 @@ function createKernelCandidatePanel(onApplied) {
 	const activate = E('button', { type: 'button', class: 'btn', click: run('activate') }, _('Switch kernel and configuration'));
 	actions.append(check, activate);
 	function updateButtons() {
+		discard.disabled = busy || !pending;
+		exportDraft.disabled = busy || !(candidate ? editor.value : savedDraft).trim();
 		check.disabled = busy || !editor.value.trim();
 		const ready = verified !== null && editor.value === verified;
 		activate.disabled = busy || !ready;
@@ -287,6 +312,7 @@ function createKernelCandidatePanel(onApplied) {
 	}
 	editor.addEventListener('input', updateButtons);
 	async function refresh(selectedRepo) {
+		selected = selectedRepo;
 		const revision = ++refreshRevision;
 		const result = await fs.exec(helper, ['pending']);
 		if (revision !== refreshRevision || result.code !== 0) return;
@@ -294,21 +320,31 @@ function createKernelCandidatePanel(onApplied) {
 		const normalizedRepo = pendingRepo?.toLowerCase();
 		const repo = normalizedRepo !== PAUSED_REPO && normalizedRepo === selectedRepo.toLowerCase() ? pendingRepo : '';
 		const token = repo ? pendingToken : '';
-		panel.hidden = !token;
-		panel.style.display = token ? '' : 'none';
-		backup.style.display = hasBackup === 'true' ? '' : 'none';
+		panel.hidden = !pendingToken;
+		panel.style.display = pendingToken ? '' : 'none';
+		editorBlock.style.display = token ? '' : 'none';
+		actions.style.display = token ? '' : 'none';
+		current.style.display = token ? '' : 'none';
+		backup.style.display = token && hasBackup === 'true' ? '' : 'none';
+		if (pending !== pendingToken) {
+			const draft = pendingToken ? await fs.exec(helper, ['draft', pendingToken]) : null;
+			if (revision !== refreshRevision) return;
+			pending = pendingToken;
+			savedDraft = draft?.code === 0 ? draft.stdout || '' : '';
+			showStatus('');
+		}
+		if (pendingToken)
+			heading.textContent = token ? _('Kernel downloaded · configuration required (%s)').format(repo) :
+				_('Prepared kernel update (%s)').format(pendingRepo);
 		if (candidate !== token) {
-			candidate = token;
 			verified = null;
 			if (token) {
 				showStatus('');
-				heading.textContent = _('Kernel downloaded · configuration required (%s)').format(repo);
-				const draft = await fs.exec(helper, ['draft', token]);
-				const yaml = draft.code === 0 && draft.stdout ? draft.stdout :
-					await L.resolveDefault(fs.read(currentPath), '');
-				if (candidate !== token) return;
+				const yaml = savedDraft || await L.resolveDefault(fs.read(currentPath), '');
+				if (revision !== refreshRevision) return;
 				editor.value = yaml;
 			}
+			candidate = token;
 		}
 		updateButtons();
 	}
