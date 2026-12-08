@@ -642,41 +642,31 @@ run_with_timeout() (
 
 # Function to resolve domain name to IP addresses
 resolve_domain() {
-    local domain="$1"
-    local resolved_ips=""
-
-    # Without a default route the WAN is down: skip the lookup entirely. This
-    # is the common cold-boot-without-internet case and keeps startup from
-    # touching DNS at all (subscriptions are refreshed later via the
-    # cron/hotplug update hook once the link is up).
+    local domain="$1" response resolved_ips=""
+    # WAN hotplug refreshes the cache when a default route becomes available.
     if ! has_network_route; then
         msg "Skipping DNS resolve for '$domain' (no default route, WAN down)"
         return 0
     fi
 
-    # Every lookup is wrapped in a short timeout so a present-but-dead resolver
-    # (e.g. PPPoE up but upstream DNS not yet reachable) can never block the
-    # init sequence (uhttpd / LuCI) the way an unbounded lookup could.
-    if command -v nslookup >/dev/null 2>&1; then
-        resolved_ips=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" nslookup "$domain" | awk '
+    # Discard partial answers from failed or timed-out resolver commands.
+    if command -v nslookup >/dev/null 2>&1 &&
+       response=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" nslookup "$domain"); then
+        resolved_ips=$(printf '%s\n' "$response" | awk '
+            /^Server:/ { resolver = 1; next }
+            /^Name:|^Non-authoritative answer:/ { resolver = 0; next }
             /^Address([[:space:]]+[0-9]+)?:[[:space:]]+/ {
-                value = $0
-                sub(/^Address([[:space:]]+[0-9]+)?:[[:space:]]+/, "", value)
-                split(value, fields, /[[:space:]]+/)
-                if (fields[1] != "") print fields[1]
+                if (resolver) { resolver = 0; next }
+                sub(/^Address([[:space:]]+[0-9]+)?:[[:space:]]+/, "")
+                if ($1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && !seen[$1]++) print $1
             }
-        ' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')
+        ')
     fi
-
-    # If nslookup failed or not available, try using getent
-    if [ -z "$resolved_ips" ] && command -v getent >/dev/null 2>&1; then
-        resolved_ips=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" getent hosts "$domain" | awk '{print $1}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')
+    if [ -z "$resolved_ips" ] && command -v getent >/dev/null 2>&1 &&
+       response=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" getent hosts "$domain"); then
+        resolved_ips=$(printf '%s\n' "$response" | awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && !seen[$1]++ {print $1}')
     fi
-
-    # Ensure each IP is on a separate line and remove duplicates
-    if [ -n "$resolved_ips" ]; then
-        echo "$resolved_ips" | tr ' ' '\n' | grep -v '^$' | sort -u
-    fi
+    [ -z "$resolved_ips" ] || printf '%s\n' "$resolved_ips"
 }
 
 # Function to decode base64 using available utilities

@@ -30,3 +30,31 @@ grep -Fxq 'partial output' "$work/timeout"
 
 for dir in "$work"/asclash-timeout.*; do [ ! -e "$dir" ]; done
 echo 'DNS command timeout tests passed.'
+
+# BusyBox can print the resolver address and valid-looking partial answers.
+# Only successful lookups may contribute IPv4 addresses to the cache.
+sed -n '/^resolve_domain() {/,/^}/p' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/resolve"
+. "$work/resolve"
+has_network_route() { return 0; }
+DOMAIN_RESOLVE_TIMEOUT=2
+nslookup() { :; }
+getent() { :; }
+run_with_timeout() {
+    shift
+    case "$1:${LOOKUP_MODE:-}" in
+        nslookup:ok)
+            printf '%s\n' 'Server: resolver' 'Address: 192.0.2.53' 'Name: example.test' \
+                'Address: 192.0.2.1' 'Address: 2001:db8::1' 'Address: 192.0.2.1'
+            ;;
+        nslookup:timeout)
+            printf '%s\n' 'Name: example.test' 'Address: 192.0.2.2'
+            return 124
+            ;;
+        getent:fallback) printf '%s\n' '192.0.2.3 example.test' ;;
+        *) return 1 ;;
+    esac
+}
+[ "$(LOOKUP_MODE=ok resolve_domain example.test)" = '192.0.2.1' ]
+[ -z "$(LOOKUP_MODE=timeout resolve_domain example.test)" ]
+[ "$(LOOKUP_MODE=fallback resolve_domain example.test)" = '192.0.2.3' ]
+echo 'Subscription DNS rejects partial output and ignores resolver metadata.'
