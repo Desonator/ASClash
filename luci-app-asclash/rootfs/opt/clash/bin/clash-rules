@@ -3970,11 +3970,16 @@ update_fakeip_whitelist_sets() {
         ASCLASH_GROUPED_STATE="disabled"
         msg "fake-ip-filter-mode is '${fake_ip_filter_mode:-blacklist}', not 'whitelist'/'rule' — clearing fakeip sets if they exist"
         set_list_progress "applying"
-        rm -f "$FAKEIP_WHITELIST_DIGEST_FILE" 2>/dev/null
-        if hash nft 2>/dev/null && nft -t list set inet clash fakeip_whitelist >/dev/null 2>&1; then
-            nft flush set inet clash fakeip_whitelist 2>/dev/null
+        if nft -t list set inet clash fakeip_whitelist >/dev/null 2>&1; then
+            if ! nft flush set inet clash fakeip_whitelist 2>/dev/null; then
+                ASCLASH_FAKEIP_STATE="error"
+                set_list_progress "failed"
+                warn "Could not clear the Fake-IP whitelist nft set"
+                return 1
+            fi
             msg "nft fakeip_whitelist set cleared"
         fi
+        rm -f "$FAKEIP_WHITELIST_DIGEST_FILE" 2>/dev/null
         return 0
     fi
 
