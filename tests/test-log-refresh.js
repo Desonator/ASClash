@@ -11,6 +11,7 @@ const prefix = 'Tue Dec  8 21:13:06 2026 daemon.info ';
 const rule = prefix + 'clash-rules[$]: Firewall policy applied';
 const currentRule = prefix + 'clash-rules[123]: Firewall policy applied';
 let error = false;
+let statError = false;
 let reads = 0;
 let callback;
 let feedback;
@@ -22,7 +23,7 @@ const view = vm.runInNewContext(`
 `, {
     view: { extend: value => value },
     fs: {
-        async stat(file) { return { path: file }; },
+        async stat(file) { if (statError) throw Error('RPC unavailable'); return { path: file }; },
         async exec_direct() {
             reads++;
             if (error) throw Error('RPC unavailable');
@@ -45,8 +46,7 @@ const view = vm.runInNewContext(`
 });
 
 (async () => {
-    await view.load();
-    const root = view.render();
+    const root = view.render(await view.load());
     await callback();
     assert.equal(output.textContent.match(/Firewall policy applied/g)?.length, 2);
     assert.ok(output.textContent.includes('[clash-rules]'));
@@ -60,6 +60,16 @@ const view = vm.runInNewContext(`
     root.isConnected = false;
     await callback();
     assert.equal(reads, 3);
+    statError = true;
+    view.render(await view.load());
+    await callback();
+    assert.match(feedback.textContent, /logread/);
+    assert.equal(reads, 3);
+    statError = false;
+    await callback();
+    assert.equal(feedback.textContent, '');
+    assert.equal(reads, 4);
+    assert.match(output.textContent, /Firewall policy applied/);
     const parse = vm.runInNewContext(source.slice(0, source.indexOf('return view.extend(')) + '\nlatestClashLogLines');
     const history = parse(Array.from({ length: 405 }, (_, i) => prefix + 'clash[123]: message ' + i).join('\n'));
     assert.equal(history.length, 400);

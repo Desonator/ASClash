@@ -50,18 +50,18 @@ function latestClashLogLines(text) {
     return lines.reverse();
 }
 
-return view.extend({
-    load: function () {
-        return Promise.all([
-            L.resolveDefault(fs.stat('/sbin/logread'), null),
-            L.resolveDefault(fs.stat('/usr/sbin/logread'), null)
-        ]).then(function(stats) {
-            loggerPath = (stats[0] && stats[0].path) ||
-                (stats[1] && stats[1].path) || null;
-        });
-    },
+async function findLoggerPath() {
+    const [regular, alternate] = await Promise.all([
+        L.resolveDefault(fs.stat('/sbin/logread'), null),
+        L.resolveDefault(fs.stat('/usr/sbin/logread'), null)
+    ]);
+    return regular?.path || alternate?.path || null;
+}
 
-    render: function () {
+return view.extend({
+    load: findLoggerPath,
+
+    render: function (loggerPath) {
         const output = E('pre', {
             tabindex: '0',
             style: 'box-sizing:border-box;width:100%;height:clamp(280px,64vh,900px);overflow:auto;' +
@@ -129,12 +129,13 @@ return view.extend({
         ]);
         async function refresh() {
             if (!root.isConnected || document.hidden || paused || loading) return;
-            if (!loggerPath) {
-                feedback.textContent = _('Error reading logs: %s').format('logread');
-                return;
-            }
             loading = true;
             try {
+                if (!loggerPath) {
+                    loggerPath = await findLoggerPath();
+                    if (paused || document.hidden || !root.isConnected) return;
+                    if (!loggerPath) throw new Error('logread');
+                }
                 const result = await fs.exec_direct(loggerPath, ['-e', 'clash']);
                 if (paused || document.hidden || !root.isConnected) return;
                 if (readFailed) {
