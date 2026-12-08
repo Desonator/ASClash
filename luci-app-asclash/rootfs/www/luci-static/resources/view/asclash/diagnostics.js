@@ -617,7 +617,8 @@ return view.extend({
 			serviceRunning === true ? command('/opt/clash/bin/clash-rules', ['dns-upstream-status']) : null,
 			markChain.ok && /\bjump\s+CLASH_GROUPED\b/.test(markChain.output)
 				? command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_GROUPED']) : null,
-			summariesChanged ? Promise.all(summaries.map(read)) : summaries.map(path => previous.files[path])
+			Promise.all(summaries.map(path => summariesChanged || previous.files[path] == null
+				? L.resolveDefault(fs.read(path), null) : previous.files[path]))
 		]);
 		summaries.forEach((path, index) => { files[path] = summaryValues[index]; });
 		const [directRules, redirectRules] = (bypass?.output || '').split(/^dns$/m);

@@ -33,12 +33,17 @@ assert.strictEqual(groupedActive(unreadable, grouped), null);
 
 const calls = [];
 let groupedJump = false;
+let failGroupedSummary = false;
 let packets = 8;
 let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
 const mockFs = {
 	async read(file) {
 		calls.push(file);
 		if (file.endsWith('/settings')) return settings;
+		if (file.endsWith('fakeip-port-summary.txt')) {
+			if (failGroupedSummary) throw new Error('RPC unavailable');
+			return 'provider|tcp|443|5|set|5';
+		}
 		return '';
 	},
 	async exec(file, args) {
@@ -93,6 +98,14 @@ async function checkPolling() {
 	assert(!calls.some(call => call.endsWith('fakeip-port-summary.txt')));
 	assert.strictEqual(refreshed.bypass[0].previous.direct, 8);
 	assert.strictEqual(refreshed.bypass[0].direct, 10);
+	failGroupedSummary = true;
+	const failedSummary = await diagnostics.load();
+	failGroupedSummary = false;
+	calls.length = 0;
+	const recoveredSummary = await diagnostics.load(failedSummary);
+	assert(calls.some(call => call.endsWith('fakeip-port-summary.txt')));
+	assert(!calls.some(call => call.endsWith('fakeip-whitelist-summary.txt')));
+	assert(Object.values(recoveredSummary.files).includes('provider|tcp|443|5|set|5'));
 	for (const bypass of [[], refreshed.bypass]) {
 		const sections = diagnostics.renderSections({ ...refreshed, bypass });
 		for (const section of Object.values(sections)) assertNoNullChildren(section);
