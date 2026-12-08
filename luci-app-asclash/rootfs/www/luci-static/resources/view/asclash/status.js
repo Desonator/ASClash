@@ -202,11 +202,17 @@ function getWhitelistSummaryData(summary, whitelistFile) {
         .filter(row => row.provider);
 
     let inAutoBlock = false;
+    let hasAutoBegin = false;
+    let hasAutoEnd = false;
     let autoCount = 0;
     let sourceNames = [];
-    for (const line of String(whitelistFile || '').split(/\r?\n/)) {
-        if (/^#[\s]*AUTO-BEGIN/.test(line)) { inAutoBlock = true; continue; }
-        if (/^#[\s]*AUTO-END/.test(line)) { inAutoBlock = false; continue; }
+    const text = String(whitelistFile || '');
+    for (let start = 0, end; start < text.length; start = end + 1) {
+        end = text.indexOf('\n', start);
+        if (end === -1) end = text.length;
+        const line = text.slice(start, text[end - 1] === '\r' ? end - 1 : end);
+        if (/^#[\s]*AUTO-BEGIN/.test(line)) { hasAutoBegin = inAutoBlock = true; continue; }
+        if (/^#[\s]*AUTO-END/.test(line)) { hasAutoEnd = true; inAutoBlock = false; continue; }
         if (!inAutoBlock) continue;
         const sourceMatch = line.match(/^#[\s]*Sources\s*\([^)]*\):\s*(.+)$/i);
         if (sourceMatch && !/\(none/i.test(sourceMatch[1]))
@@ -216,8 +222,7 @@ function getWhitelistSummaryData(summary, whitelistFile) {
             autoCount++;
     }
 
-    const hasAutoBlock = /^#[\s]*AUTO-BEGIN/m.test(String(whitelistFile || '')) && /^#[\s]*AUTO-END/m.test(String(whitelistFile || ''));
-    const fallback = hasAutoBlock && autoCount !== summaryCount;
+    const fallback = hasAutoBegin && hasAutoEnd && autoCount !== summaryCount;
     if (fallback)
         providers = sourceNames.map(provider => ({ provider, count: '—' }));
     else if (providers.length === 0 && sourceNames.length > 0)
