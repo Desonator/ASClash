@@ -2732,23 +2732,30 @@ msgstr "Приоритет DIRECT проверяет ядро после пер�
 msgid "A default proxy route cannot be expressed as a selective whitelist."
 msgstr "Маршрут в прокси по умолчанию нельзя выразить выборочным whitelist."
 
-msgid "Replace selected filter"
-msgstr "Заменить выделенный фильтр"
 
 msgid "Rule %d"
 msgstr "Правило %d"
 
-msgid "Select the existing filter fields in the editor before opening the preview to replace them. You can also copy the proposed YAML."
-msgstr "Чтобы заменить существующие поля фильтра, выделите их в редакторе перед открытием предпросмотра. Предложенный YAML также можно скопировать."
 
-msgid "This whitelist is incomplete. Review the notes before copying entries."
-msgstr "Этот whitelist неполный. Проверьте пояснения перед копированием записей."
 
 msgid "Could not generate the Fake-IP filter preview."
 msgstr "Не удалось подготовить предпросмотр Fake-IP-фильтра."
 
-msgid "Close"
-msgstr "Закрыть"
 
 msgid "To bypass Mihomo by destination address, add IPv4 CIDRs under Subnets that bypass the core. These exclusions take precedence over interception and apply to the entire subnet. They do not support AND, protocol or port conditions."
 msgstr "Для обхода Mihomo по адресу назначения добавьте IPv4-подсети в раздел «Подсети мимо ядра». Эти исключения имеют приоритет над перехватом и действуют на всю подсеть. Условия AND, протоколы и порты в них не поддерживаются."
+
+msgid "Keep in local editor"
+msgstr "Оставить в локальном редакторе"
+
+msgid "Cancel preview changes"
+msgstr "Отменить изменения предпросмотра"
+
+msgid "The inline preview requires an editable block-style DNS section."
+msgstr "Для предпросмотра в редакторе нужна секция DNS в блочном формате YAML."
+
+msgid "Preview only. Keep the changes in the local editor or cancel them."
+msgstr "Предпросмотр. Оставьте изменения в локальном редакторе или отмените их."
+
+msgid "This whitelist is incomplete. The preview cannot be kept as a replacement filter."
+msgstr "Этот whitelist неполный. Его можно просмотреть, но нельзя использовать для замены фильтра."
