@@ -2720,8 +2720,6 @@ msgstr "Предпросмотр Fake-IP-фильтра"
 msgid "Fake-IP filter mode"
 msgstr "Режим Fake-IP-фильтра"
 
-msgid "Needs connection metadata."
-msgstr "Требуются данные соединения."
 
 msgid "Only domain matches from this classical provider are used at DNS time."
 msgstr "На этапе DNS используются только доменные совпадения этого classical-провайдера."
@@ -2762,3 +2760,33 @@ msgstr "Этот whitelist неполный. Его можно просмотр�
 
 msgid "Connections made directly to an IPv4 address bypass DNS. ASClash sends them to Mihomo only when an interception rule matches. Add IP-CIDR entries or an IP-CIDR provider with a proxy rule in rules. Supported AND rules can narrow interception by transport or destination port."
 msgstr "Подключения сразу по IPv4 обходят DNS. ASClash отправит их в Mihomo, только если сработает правило перехвата. Добавьте в rules записи IP-CIDR или правило на IP-CIDR-провайдер с выходом через прокси. В поддерживаемых правилах AND можно уточнить протокол или порт назначения."
+
+msgid "This rule cannot be represented in the DNS filter. It is evaluated for the connection."
+msgstr "Это правило нельзя выразить в DNS-фильтре. Оно проверяется при обработке соединения."
+
+msgid "The assistant does not transfer domain matches from this classical provider to Whitelist. Use Rule or review the existing filter."
+msgstr "В Whitelist помощник не переносит доменную часть этого classical-провайдера. Выберите Rule или проверьте действующий фильтр."
+
+msgid "Filter changes · Added: %d · Removed: %d · Reordered: %d"
+msgstr "Изменения фильтра · Добавлено: %d · Удалено: %d · Изменён порядок: %d"
+
+msgid "Filter mode: %s → %s"
+msgstr "Режим фильтра: %s → %s"
+
+msgid "Added entries"
+msgstr "Добавленные записи"
+
+msgid "Removed entries"
+msgstr "Удалённые записи"
+
+msgid "Reordered entries"
+msgstr "Записи с изменённым порядком"
+
+msgid "The proposed filter matches the current draft."
+msgstr "Предложенный фильтр совпадает с текущим черновиком."
+
+msgid "IPv4 rules handled by ASClash firewall: %d"
+msgstr "Правил IPv4, обрабатываемых firewall ASClash: %d"
+
+msgid "Rule notes (%d)"
+msgstr "Пояснения к правилам (%d)"

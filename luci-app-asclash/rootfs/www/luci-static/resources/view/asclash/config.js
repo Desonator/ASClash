@@ -579,6 +579,27 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     return { source, actions };
 }
 
+function compareFakeIPEntries(current, proposed) {
+    // Match duplicate entries by occurrence and compare the order of common rows.
+    function indexEntries(entries) {
+        const counts = new Map();
+        return new Map(entries.map(entry => {
+            const count = (counts.get(entry) || 0) + 1;
+            counts.set(entry, count);
+            return [JSON.stringify([entry, count]), entry];
+        }));
+    }
+    const before = indexEntries(current);
+    const after = indexEntries(proposed);
+    const commonBefore = [...before.keys()].filter(key => after.has(key));
+    const commonAfter = [...after.keys()].filter(key => before.has(key));
+    return {
+        added: [...after].filter(([key]) => !before.has(key)).map(([, entry]) => entry),
+        removed: [...before].filter(([key]) => !after.has(key)).map(([, entry]) => entry),
+        reordered: commonAfter.filter((key, index) => key !== commonBefore[index]).map(key => after.get(key))
+    };
+}
+
 function replaceFakeIPPreviewFields(yaml, report) {
     const newline = yaml.includes('\r\n') ? '\r\n' : '\n';
     const lines = yaml.split(/\r?\n/);
@@ -950,13 +971,15 @@ return view.extend({
         fakeIPMode.value = sourceState.fakeIPCaptureRest ||
             /^\s*fake-ip-filter-mode:\s*['"]?rule\b/m.test(manualBuffer ?? '') ? 'rule' : 'whitelist';
         const fakeIPFeedback = E('div', { role: 'status' });
-        const fakeIPIssues = E('ul', { style: 'max-height:8rem;overflow:auto;' });
+        const fakeIPChanges = E('div');
+        const fakeIPIssues = E('div');
         const fakeIPNotice = E('div', { hidden: '', style: 'padding:8px 10px;margin-bottom:8px;border:1px solid rgba(127,127,127,.35);border-radius:4px;' },
-            [fakeIPFeedback, fakeIPIssues]);
+            [fakeIPFeedback, fakeIPChanges, fakeIPIssues]);
         const fakeIPKeep = E('button', { type: 'button', class: 'btn', hidden: '', click: () => finishFakeIPPreview(true) }, _('Keep in local editor'));
         const fakeIPCancel = E('button', { type: 'button', class: 'btn', hidden: '', click: () => finishFakeIPPreview(false) }, _('Cancel preview changes'));
         const reasonLabels = {
-            'connection-rule': _('Needs connection metadata.'),
+            'connection-rule': _('This rule cannot be represented in the DNS filter. It is evaluated for the connection.'),
+            'classical-whitelist': _('The assistant does not transfer domain matches from this classical provider to Whitelist. Use Rule or review the existing filter.'),
             'classical-domain-only': _('Only domain matches from this classical provider are used at DNS time.'),
             'whitelist-direct-priority': _('DIRECT precedence is preserved by the core after interception.'),
             'whitelist-proxy-fallback': _('A default proxy route cannot be expressed as a selective whitelist.')
@@ -985,6 +1008,7 @@ return view.extend({
             fakeIPPreview.disabled = true;
             fakeIPKeep.hidden = true;
             fakeIPNotice.hidden = false;
+            fakeIPChanges.replaceChildren();
             fakeIPIssues.replaceChildren();
             fakeIPFeedback.textContent = _('Loading…');
             try {
@@ -1001,8 +1025,37 @@ return view.extend({
                 editor.gotoLine(preview.row + 1, 0, true);
                 fakeIPCancel.hidden = false;
                 fakeIPKeep.hidden = !report.complete;
-                fakeIPIssues.replaceChildren(...report.issues.map(issue => E('li', {},
-                    _('Rule %d').format(issue.rule) + ' · ' + (reasonLabels[issue.reason] || issue.reason))));
+                const diff = compareFakeIPEntries(report.currentEntries || [], report.entries);
+                const modeChanged = report.currentMode !== report.mode;
+                const changeList = (label, entries) => entries.length ? E('div', {}, [
+                    E('strong', {}, label),
+                    E('ul', {}, entries.map(entry => E('li', {}, E('code', {}, entry))))
+                ]) : null;
+                if (modeChanged || diff.added.length || diff.removed.length || diff.reordered.length) {
+                    fakeIPChanges.replaceChildren(E('details', {}, [
+                        E('summary', {}, _('Filter changes · Added: %d · Removed: %d · Reordered: %d')
+                            .format(diff.added.length, diff.removed.length, diff.reordered.length)),
+                        E('div', { style: 'max-height:12rem;overflow:auto;overflow-wrap:anywhere;' }, [
+                            modeChanged ? E('p', {}, _('Filter mode: %s → %s').format(report.currentMode || '—', report.mode)) : null,
+                            changeList(_('Added entries'), diff.added),
+                            changeList(_('Removed entries'), diff.removed),
+                            changeList(_('Reordered entries'), diff.reordered)
+                        ].filter(Boolean))
+                    ]));
+                } else {
+                    fakeIPChanges.textContent = _('The proposed filter matches the current draft.');
+                }
+                if (report.firewallRules) fakeIPIssues.appendChild(E('p', {},
+                    _('IPv4 rules handled by ASClash firewall: %d').format(report.firewallRules)));
+                if (report.issues.length) fakeIPIssues.appendChild(E('details', {}, [
+                    E('summary', {}, _('Rule notes (%d)').format(report.issues.length)),
+                    E('ul', { style: 'max-height:12rem;overflow:auto;overflow-wrap:anywhere;' }, report.issues.map(issue =>
+                        E('li', {}, [
+                            _('Rule %d').format(issue.rule) + ' · ',
+                            E('code', {}, issue.text),
+                            E('div', {}, reasonLabels[issue.reason] || issue.reason)
+                        ])))
+                ]));
                 fakeIPFeedback.textContent = report.complete
                     ? _('Keep in local editor makes the preview editable as an unsaved draft. Use the regular save action to apply it.')
                     : _('This whitelist is incomplete. The preview cannot be kept as a replacement filter.');

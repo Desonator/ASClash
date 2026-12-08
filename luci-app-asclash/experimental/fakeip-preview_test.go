@@ -67,7 +67,7 @@ rules:
 	want := []string{"DOMAIN-SUFFIX,4pda.to,fake-ip", "RULE-SET,geosite-ru,real-ip",
 		"RULE-SET,ru-block,fake-ip", "MATCH,fake-ip"}
 	if !got.CaptureRest || !slices.Equal(got.Entries, want) ||
-		len(got.Issues) != 1 || got.Issues[0] != (fakeIPPreviewIssue{3, "classical-domain-only"}) {
+		len(got.Issues) != 1 || got.Issues[0] != (fakeIPPreviewIssue{3, "classical-domain-only", "RULE-SET,ru-block,VPN"}) {
 		t.Fatalf("unexpected preview: %+v", got)
 	}
 }
@@ -111,9 +111,9 @@ rules:
 		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
-		want := []fakeIPPreviewIssue{{4, "connection-rule"}}
+		want := []fakeIPPreviewIssue{{4, "connection-rule", "AND,((RULE-SET,cdn-hosts),(NETWORK,tcp)),VPN"}}
 		if mode == "whitelist" {
-			want = append(want, fakeIPPreviewIssue{5, "connection-rule"})
+			want = append(want, fakeIPPreviewIssue{5, "connection-rule", "AND,((RULE-SET,cdn-ip),(DOMAIN-SUFFIX,example.net),(DST-PORT,443)),VPN"})
 		}
 		if !slices.Equal(got.Issues, want) {
 			t.Fatalf("%s: unexpected issues: %+v", mode, got.Issues)
@@ -129,7 +129,31 @@ rules:
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if !got.Complete || len(got.Issues) != 0 {
+	if !got.Complete || len(got.Issues) != 0 || got.FirewallRules != 3 {
 		t.Fatalf("firewall-covered rules made whitelist incomplete: %+v", got)
+	}
+}
+
+func TestFakeIPPreviewReportsCurrentFilter(t *testing.T) {
+	const input = `dns:
+  fake-ip-filter-mode: whitelist
+  fake-ip-filter: [old.example, old.example]
+rule-providers:
+  mixed: {behavior: classical}
+rules:
+  - RULE-SET,mixed,VPN
+  - MATCH,DIRECT
+`
+	var out bytes.Buffer
+	if err := previewFakeIPFilter("whitelist", false, strings.NewReader(input), &out); err != nil {
+		t.Fatal(err)
+	}
+	var got fakeIPPreview
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.CurrentMode != "whitelist" || !slices.Equal(got.CurrentEntries, []string{"old.example", "old.example"}) ||
+		got.Complete || len(got.Issues) != 1 || got.Issues[0].Reason != "classical-whitelist" {
+		t.Fatalf("unexpected preview: %+v", got)
 	}
 }
