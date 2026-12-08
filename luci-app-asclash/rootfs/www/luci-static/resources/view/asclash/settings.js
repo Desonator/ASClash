@@ -1909,32 +1909,30 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             _('Shows the device profile in Configuration. Hiding it keeps your saved profile and subscription headers. Applies immediately without restarting Clash.')),
         profileFeedback
     ]));
-    const assistant = E('input', { type: 'checkbox', id: 'fakeip-assistant', style: 'margin:2px 0 0;' });
+    const assistant = E('input', { type: 'checkbox', id: 'fakeip-assistant' });
     assistant.checked = fakeIPAssistant;
-    const captureRest = E('input', { type: 'checkbox', id: 'fakeip-capture-rest', style: 'margin:2px 0 0;' });
+    const captureRest = E('input', { type: 'checkbox', id: 'fakeip-capture-rest' });
     captureRest.checked = fakeIPCaptureRest;
     const saveError = _('Could not save the Fake-IP assistant settings.');
-    const fakeIPLabelStyle = 'display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;align-items:start;margin:0;';
-    const fakeIPDescriptionStyle = cardDescStyle + 'margin:4px 0 0;padding-inline-start:24px;';
     const strategy = E('div', { style: 'margin-top:10px;padding-top:10px;border-top:1px solid ' + PANEL_BORDER + ';' }, [
-        E('label', { for: captureRest.id, style: fakeIPLabelStyle }, [
+        E('label', { for: captureRest.id, style: cardHeaderStyle }, [
             captureRest, E('span', {}, '🔀 ' + _('Send remaining domains to Mihomo in rule mode'))
         ]),
-        E('div', { style: fakeIPDescriptionStyle },
+        E('div', { style: cardDescStyle },
             _('The reverse policy gives eligible DIRECT domains real IPs and sends remaining domains to Mihomo via Fake-IP.')),
-        E('div', { style: fakeIPDescriptionStyle },
+        E('div', { style: cardDescStyle },
             _('Connections made directly to an IPv4 address bypass DNS. ASClash sends them to Mihomo only when an interception rule matches. Add IP-CIDR entries or an IP-CIDR provider with a proxy rule in rules. Supported AND rules can narrow interception by transport or destination port.')),
-        E('div', { style: fakeIPDescriptionStyle },
+        E('div', { style: cardDescStyle },
             _('To bypass Mihomo by destination address, add IPv4 CIDRs manually or import a GitHub list under Subnets that bypass the core. These exclusions take precedence over IP-CIDR interception and apply to the entire subnet. AND, protocol and destination port conditions are unavailable here.'))
     ]);
     strategy.hidden = !assistant.checked;
     const assistantFeedback = bindInstantPreference(assistant, 'fakeip-assistant', saveError, enabled => { strategy.hidden = !enabled; });
     const strategyFeedback = bindInstantPreference(captureRest, 'fakeip-capture-rest', saveError);
     settingsContainer.appendChild(E('div', { style: cardStyle }, [
-        E('label', { for: assistant.id, style: fakeIPLabelStyle }, [
-            assistant, '🧩 ' + _('Fake-IP filter assistant')
+        E('label', { for: assistant.id, style: cardHeaderStyle }, [
+            assistant, E('span', {}, '🧩 ' + _('Fake-IP filter assistant'))
         ]),
-        E('div', { style: fakeIPDescriptionStyle },
+        E('div', { style: cardDescStyle },
             _('Previews a domain filter for whitelist and rule in the local editor. ASClash already parses supported IPv4 CIDR rules for firewall interception in both modes, including combinations with transport or destination port. The switch applies immediately without restarting Clash.')),
         strategy,
         assistantFeedback,
