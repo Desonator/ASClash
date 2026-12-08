@@ -4657,6 +4657,7 @@ finalize_grouped_list_diagnostics() {
         ASCLASH_GROUPED_STATE="applied"
     else
         ASCLASH_GROUPED_STATE="error"
+        return 1
     fi
 }
 
@@ -5110,13 +5111,15 @@ run_update_cycle() {
             msg "DEBUG: Grouped fakeip sources unchanged, keeping active nftables rules"
         fi
     fi
+    if [ "$update_rc" -eq 0 ] && [ "$ASCLASH_UPDATE_DEFERRED" != true ]; then
+        finalize_grouped_list_diagnostics || update_rc=$?
+    fi
     if [ "$update_rc" -ne 0 ]; then
         set_list_progress "failed"
     elif [ "$ASCLASH_UPDATE_DEFERRED" = "true" ]; then
         set_list_progress "deferred"
     else
         set_list_progress "applied"
-        finalize_grouped_list_diagnostics
     fi
     ASCLASH_LIST_CYCLE_TIME=$(date +%s 2>/dev/null)
     case "$ASCLASH_LIST_CYCLE_TIME" in ''|*[!0-9]*) ASCLASH_LIST_CYCLE_TIME=0 ;; esac
@@ -5493,8 +5496,10 @@ case "$1" in
         update_rc=0
         with_firewall_config_snapshot report update_fakeip_whitelist_sets || update_rc=$?
         if [ "$update_rc" -eq 0 ]; then
+            finalize_grouped_list_diagnostics || update_rc=$?
+        fi
+        if [ "$update_rc" -eq 0 ]; then
             set_list_progress "applied"
-            finalize_grouped_list_diagnostics
             ASCLASH_LIST_CYCLE_PHASE="complete"
         else
             set_list_progress "failed"
