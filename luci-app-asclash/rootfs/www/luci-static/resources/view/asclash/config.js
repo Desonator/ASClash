@@ -497,7 +497,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         const remote = mode === 'remote';
         const url = fields.url.value.trim();
         const ready = !remote || hasRemoteDraft(url);
-        modeButtons.forEach(button => { button.disabled = busy; });
+        modeButtons.forEach(button => { button.disabled = busy || configApplyInProgress; });
         Object.values(fields).forEach(field => { field.disabled = busy; });
         download.classList.toggle('cbi-button-action', remote && !ready);
         activateRemote.classList.toggle('cbi-button-action', remote && ready);
@@ -735,15 +735,8 @@ return view.extend({
             }
 
             const staged = await view_asclash_utils.stageValidatedConfig(value, scope);
-            if (!staged.ok) {
-                ui.addNotification(null, E('div', {}, [
-                    E('p', _('Configuration test failed — service not reloaded. Please fix the errors below:')),
-                    E('pre', {
-                        'style': 'margin: 6px 0 0; padding: 0 0 0 10px; font-size: 11px; line-height: 1.45; font-family: monospace; white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow: auto; background: none; border: 0; border-left: 2px solid rgba(0,0,0,0.18);'
-                    }, staged.detail || _('unknown error'))
-                ]), 'error');
-                return null;
-            }
+            if (!staged.ok)
+                throw new Error(_('Configuration validation failed: %s').format(staged.detail || _('unknown error')));
 
             const preparedValue = await fs.read(staged.path);
             return { value: preparedValue, previousConfig, previousRevision, stagedPath: staged.path, prepared: preparedValue !== value };
@@ -760,10 +753,7 @@ return view.extend({
             let stagedConfig = null;
             try {
                 stagedConfig = await validateAndStageConfig('full');
-                if (stagedConfig === null) {
-                    sourcePanel.showEditorStatus(_('Configuration validation failed. See the error notification for details.'), 'warning');
-                    return;
-                }
+                if (stagedConfig === null) return;
 
                 phase = 'reading firewall-list progress';
                 const progressBefore = await view_asclash_utils.getListProgress();
@@ -773,12 +763,10 @@ return view.extend({
                 if (stagedConfig.prepared) editor.setValue(stagedConfig.value, -1);
                 editorBaseConfig = stagedConfig.value;
                 updateEditStatus(editorBaseConfig);
-                ui.addNotification(null, E('p', _('Configuration saved successfully.')), 'info');
                 phase = 'dispatching service reload';
                 await view_asclash_utils.execDetached('/etc/init.d/clash reload');
 
-                ui.addNotification(null, E('p', _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.')), 'info');
-                watchListProgress(progressBefore);
+                sourcePanel.showEditorStatus(_('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.'), 'pending');
 
                 const [serviceRunning, progress] = await Promise.all([
                     view_asclash_utils.waitForServiceStatus(getServiceStatus, true),
@@ -786,20 +774,16 @@ return view.extend({
                 ]);
                 if (serviceRunning && progress && progress.phase === 'applied') {
                     sourcePanel.showEditorStatus(_('Service reloaded successfully.'), 'success');
-                    ui.addNotification(null, E('p', _('Service reloaded successfully.')), 'info');
                     if (startStopButton) startStopButton.textContent = _('Stop Service');
                 } else if (!serviceRunning) {
                     sourcePanel.showEditorStatus(_('The Clash restart could not be confirmed. Check the system log.'), 'warning');
-                    notifyRestartPending();
                 } else {
                     sourcePanel.showEditorStatus(_('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.'), 'warning');
-                    ui.addNotification(null, E('p', _('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.')), 'warning');
                 }
             } catch(e) {
                 if (stagedConfig && stagedConfig.stagedPath)
                     await view_asclash_utils.discardStagedConfig(stagedConfig.stagedPath);
                 sourcePanel.showEditorStatus(_('Unable to save contents: %s').format(phase + ': ' + (e.message || String(e))), 'warning');
-                ui.addNotification(null, E('p', _('Unable to save contents: %s').format(phase + ': ' + (e.message || String(e)))), 'error');
             } finally {
                 configApplyInProgress = false;
                 configApplyButtons.forEach(button => { if (button) button.disabled = false; });
@@ -819,22 +803,15 @@ return view.extend({
             const notifyUnknownReload = () => {
                 const message = _('Could not confirm the reload outcome. The new config remains saved. Restart Clash to synchronize the running core.');
                 sourcePanel.showEditorStatus(message, 'warning');
-                ui.addNotification(null, E('p', message), 'warning');
             };
             try {
                 if (!(await getServiceStatus())) {
                     sourcePanel.showEditorStatus(_('Service is not running — config reload requires a running Mihomo instance. Use "Save & Restart core" instead.'), 'warning');
-                    ui.addNotification(null, E('p',
-                        _('Service is not running — config reload requires a running Mihomo instance. Use "Save & Restart core" instead.')
-                    ), 'warning');
                     return;
                 }
 
                 staged = await validateAndStageConfig();
-                if (staged === null) {
-                    sourcePanel.showEditorStatus(_('Configuration validation failed. See the error notification for details.'), 'warning');
-                    return;
-                }
+                if (staged === null) return;
                 phase = 'committing configuration';
                 const newRevision = await view_asclash_utils.commitStagedConfig(staged.stagedPath, staged.previousRevision);
                 if (staged.prepared) editor.setValue(staged.value, -1);
@@ -857,7 +834,6 @@ return view.extend({
 
                 if (res.code === 12) {
                     sourcePanel.showEditorStatus(_('Settings or configuration changed. Reload the page and retry.'), 'warning');
-                    ui.addNotification(null, E('p', _('Settings or configuration changed. Reload the page and retry.')), 'warning');
                     return;
                 }
                 const reloadAcceptedByHttp = httpCode === '204' || httpCode === '200';
@@ -878,7 +854,6 @@ return view.extend({
                     } catch (rollbackError) {
                         rollbackMessage = _('The previous configuration could not be restored: %s').format(rollbackError.message || String(rollbackError));
                     }
-                    sourcePanel.showEditorStatus(rollbackMessage, 'warning');
                     let detail = [res.stderr, responseBody].filter(Boolean).join('\n').trim();
                     if (res.code === 4)
                         detail += ' ' + _('The API controller must use a loopback address for safe local reload.');
@@ -886,40 +861,31 @@ return view.extend({
                         detail += ' ' + _('The configured API secret contains unsupported line breaks.');
                     else if (res.code === 10 && /Protocol\s+"?https"?\s+not\s+supported/i.test(detail))
                         detail += ' ' + _('(Hint: the system curl has no HTTPS support. Install curl-ssl.)');
-                    ui.addNotification(null, E('p',
+                    sourcePanel.showEditorStatus(
                         _('Config reload failed (HTTP %s). %s %s Try "Save & Restart core" for a full restart.')
-                        .format(httpCode || 'n/a', detail, rollbackMessage)
-                    ), 'error');
+                            .format(httpCode || 'n/a', detail, rollbackMessage), 'warning');
                     return;
                 }
-                ui.addNotification(null, E('p', _('Configuration saved successfully.')), 'info');
 
-                sourcePanel.showEditorStatus(_('Config reloaded via Mihomo API — active connections preserved.'), 'success');
-                const progressBefore = await view_asclash_utils.getListProgress();
+                sourcePanel.showEditorStatus(_('Config reloaded; checking and updating generated firewall lists…'), 'pending');
                 try {
+                    const progressBefore = await view_asclash_utils.getListProgress();
                     await view_asclash_utils.execDetached('/opt/clash/bin/clash-rules update');
-                    ui.addNotification(null, E('p', _('Config reloaded; checking and updating generated firewall lists…')), 'info');
-                    watchListProgress(progressBefore);
+                    const progress = await view_asclash_utils.waitForListProgress(progressBefore, 90000);
+                    if (progress?.phase === 'applied') {
+                        sourcePanel.showEditorStatus(_('Configuration reloaded. Active connections were preserved and firewall lists were applied.'), 'success');
+                    } else if (progress?.phase === 'failed') {
+                        sourcePanel.showEditorStatus(_('Configuration reloaded, but firewall list application failed. Check Diagnostics and the system log.'), 'warning');
+                    } else {
+                        sourcePanel.showEditorStatus(_('Configuration reloaded. Firewall list application could not be confirmed yet.'), 'warning');
+                    }
                 } catch (err) {
-                    ui.addNotification(null, E('p',
-                        _('Config reloaded, but updating subscription IP cache failed: %s').format((err && err.message) || String(err))
-                    ), 'warning');
+                    sourcePanel.showEditorStatus(_('Config reloaded, but updating subscription IP cache failed: %s').format((err && err.message) || String(err)), 'warning');
                 }
-
-                ui.addNotification(null, E('p',
-                    _('Config reloaded via Mihomo API — active connections preserved.')
-                ), 'info');
-
-                await view_asclash_utils.waitForServiceStatus(
-                    getServiceStatus, true, 5000
-                );
             } catch(e) {
                 if (staged && staged.stagedPath)
                     await view_asclash_utils.discardStagedConfig(staged.stagedPath);
                 sourcePanel.showEditorStatus(_('Config reload error: %s. Try "Save & Restart core" for a full restart.').format(phase + ': ' + (e.message || String(e))), 'warning');
-                ui.addNotification(null, E('p',
-                    _('Config reload error: %s. Try "Save & Restart core" for a full restart.').format(phase + ': ' + (e.message || String(e)))
-                ), 'error');
             } finally {
                 configApplyInProgress = false;
                 configApplyButtons.forEach(button => { if (button) button.disabled = false; });
@@ -1136,7 +1102,7 @@ return view.extend({
                 .asclash-editor-actions .btn { max-width:100%;white-space:normal; }
                 .asclash-apply-status {
                     margin-top:8px;padding:8px 10px;border-inline-start:4px solid #888;
-                    border-radius:4px;background:rgba(127,127,127,.13);text-align:left;overflow-wrap:anywhere;
+                    border-radius:4px;background:rgba(127,127,127,.13);text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;
                 }
                 .asclash-apply-status[data-tone=success] { border-color:#198754;background:rgba(25,135,84,.16); }
                 .asclash-apply-status[data-tone=warning] { border-color:#ffc107;background:rgba(255,193,7,.13); }

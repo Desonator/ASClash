@@ -27,13 +27,14 @@ if (!utils.includes("let phase = 'writing temporary config';") ||
     !utils.includes('detail: phase +'))
     throw new Error('Staging errors do not identify whether writing or core validation failed');
 
-async function checkReload(reply, expectedDisk) {
+async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expectedTone = 'warning') {
     let disk = 'old';
     const revisions = [];
+    const statuses = [];
     const reloadStart = config.indexOf('const saveAndReloadConfig =');
     const reloadEnd = config.indexOf('\n        };', reloadStart) + '\n        };'.length;
-    const reload = new Function('fs', 'view_asclash_utils', 'validateAndStageConfig', 'getServiceStatus', 'ui', 'E', '_',
-        `let configApplyInProgress = false; const configApplyButtons = []; let editorBaseConfig = 'old'; const fakeIPBase = null; const sourcePanel = { updateControls() {}, showEditorStatus() {} };
+    const reload = new Function('fs', 'view_asclash_utils', 'validateAndStageConfig', 'getServiceStatus', 'ui', 'E', '_', 'statuses',
+        `let configApplyInProgress = false; const configApplyButtons = []; let editorBaseConfig = 'old'; const fakeIPBase = null; const sourcePanel = { updateControls() {}, showEditorStatus(_message, tone) { statuses.push(tone); } };
         const updateEditStatus = () => {};
         ${config.slice(reloadStart, reloadEnd)}
         return saveAndReloadConfig;`)(
@@ -41,12 +42,17 @@ async function checkReload(reply, expectedDisk) {
         {
             commitStagedConfig: async (_path, revision) => { revisions.push(revision); disk = 'new'; return 'new-revision'; },
             writeConfigFileChecked: async (_path, previous, revision) => { revisions.push(revision); disk = previous; },
-            discardStagedConfig: async () => {}
+            discardStagedConfig: async () => {},
+            getListProgress: async () => 'before',
+            execDetached: async () => {},
+            waitForListProgress: async () => ({ phase: firewallPhase })
         },
         async () => ({ value: 'new', previousConfig: 'old', previousRevision: 'old-revision', stagedPath: '/staged' }),
         async () => true,
-        { addNotification() {} }, () => {}, value => ({ format: () => value }));
+        { addNotification() { assert.fail('Unexpected global notification'); } }, () => {}, value => ({ format: () => value }), statuses);
     await reload();
+    assert.equal(statuses[0], 'pending');
+    assert.equal(statuses.at(-1), expectedTone);
     assert.equal(disk, expectedDisk);
     assert.deepEqual(revisions, expectedDisk === 'old' ? ['old-revision', 'new-revision'] : ['old-revision']);
 }
@@ -92,6 +98,8 @@ async function checkSettingsReadFailure() {
     await checkReload(async () => ({ code: 0, stdout: '\n500' }), 'new');
     await checkReload(async () => ({ code: 0, stdout: '\n400' }), 'old');
     await checkReload(async () => ({ code: 12, stdout: '' }), 'new');
+    await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'applied', 'success');
+    await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'failed', 'warning');
     await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
     await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
     await checkSettingsReadFailure();

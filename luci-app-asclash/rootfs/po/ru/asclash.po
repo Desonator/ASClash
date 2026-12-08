@@ -2817,3 +2817,15 @@ msgstr "Проверьте изменения ниже. Примите филь�
 
 msgid "This whitelist is incomplete. You can review it, choose Rule, or cancel to restore your draft."
 msgstr "Этот Whitelist неполный. Его можно просмотреть, выбрать Rule или отменить предпросмотр, чтобы вернуть черновик."
+
+msgid "Configuration validation failed: %s"
+msgstr "Конфигурация не прошла проверку: %s"
+
+msgid "Configuration reloaded. Active connections were preserved and firewall lists were applied."
+msgstr "Конфигурация загружена. Активные соединения сохранены, списки файрвола применены."
+
+msgid "Configuration reloaded, but firewall list application failed. Check Diagnostics and the system log."
+msgstr "Конфигурация загружена, но применить списки файрвола не удалось. Проверьте диагностику и системный журнал."
+
+msgid "Configuration reloaded. Firewall list application could not be confirmed yet."
+msgstr "Конфигурация загружена. Применение списков файрвола пока не подтверждено."
