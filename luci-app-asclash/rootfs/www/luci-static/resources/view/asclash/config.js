@@ -337,7 +337,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const helper = '/opt/clash/bin/asclash-config-save';
     const downloadStatus = E('div', {
         role: 'status', hidden: '',
-        style: 'grid-column:1/-1;padding:8px 10px;border-inline-start:4px solid;border-radius:4px;line-height:1.45;overflow-wrap:anywhere;'
+        style: 'flex:1 0 100%;box-sizing:border-box;padding:8px 10px;border-inline-start:4px solid;border-radius:4px;line-height:1.45;overflow-wrap:anywhere;'
     });
     const downloadStyles = {
         pending: ['rgba(127,127,127,.13)', 'inherit', '#888'],
@@ -371,23 +371,24 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             style: 'box-sizing:border-box;width:100%;min-width:0;',
             ...(key === 'hours' ? { min: 1, max: 168, step: 1 } : {})
         });
-        return E('div', { style: 'display:grid;gap:4px;min-width:0;align-content:start;' }, [
-            E('label', { for: field.id }, title), field,
-            key === 'dailyAt' && state.routerTime
-                ? E('span', { class: 'cbi-section-descr' }, _('Router time when this page opened: %s').format(state.routerTime))
-                : null
+        return E('div', { style: 'display:grid;gap:4px;min-width:0;flex:' +
+            (key === 'url' ? '1 1 16rem;' : '0 1 10rem;') }, [
+            E('label', { for: field.id }, title), field
         ]);
     });
-    const scheduleMode = E('select', { id: 'asclash-source-schedule', class: 'cbi-input-select' }, [
+    const scheduleMode = E('select', { id: 'asclash-source-schedule', class: 'cbi-input-select', style: 'width:100%;min-width:0;' }, [
         E('option', { value: 'manual' }, _('Manual update')),
         E('option', { value: 'interval' }, _('At an interval')),
         E('option', { value: 'daily' }, _('Daily at router time'))
     ]);
     scheduleMode.value = profile.dailyAt ? 'daily' : Number(profile.hours) > 0 ? 'interval' : 'manual';
     if (!fields.hours.value || Number(fields.hours.value) === 0) fields.hours.value = '24';
+    const routerClock = E('div', { class: 'cbi-section-descr', style: 'flex:1 0 100%;margin:0;' },
+        state.routerTime ? _('Router time when this page opened: %s').format(state.routerTime) : '');
     function updateScheduleFields() {
         rows[1].style.display = scheduleMode.value === 'interval' ? 'grid' : 'none';
         rows[2].style.display = scheduleMode.value === 'daily' ? 'grid' : 'none';
+        routerClock.style.display = scheduleMode.value === 'daily' && state.routerTime ? '' : 'none';
     }
     scheduleMode.addEventListener('change', updateScheduleFields);
     updateScheduleFields();
@@ -532,7 +533,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         additionalLocalButtons[0]?.classList.add('cbi-button-action');
         download.disabled = busy || !url;
         scheduleMode.disabled = busy;
-        saveSchedule.hidden = state.mode !== 'remote';
+        saveSchedule.style.display = state.mode === 'remote' ? '' : 'none';
         saveSchedule.disabled = busy || !url || state.profile?.url !== url;
         save.disabled = busy || configApplyInProgress || preview || !ready;
         activateLocal.disabled = busy || configApplyInProgress || preview;
@@ -541,7 +542,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     }
     function updateVisibility() {
         const remote = mode === 'remote';
-        remoteFields.style.display = urlEnabled && remote ? 'grid' : 'none';
+        remoteFields.style.display = urlEnabled && remote ? 'flex' : 'none';
         modeButtons.forEach((button, index) => {
             const selected = index === (remote ? 1 : 0);
             button.setAttribute('aria-pressed', String(selected));
@@ -556,11 +557,13 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         pickMode(mode);
         updateControls();
     }
-    const remoteFields = E('div', { style: 'grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:8px 12px;align-items:end;margin-top:8px;' }, [
+    const remoteFields = E('div', { style: 'flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin-top:8px;' }, [
         rows[0],
-        E('div', { style: 'display:grid;gap:4px;' }, [E('label', { for: scheduleMode.id }, _('Update schedule')), scheduleMode]),
+        E('div', { style: 'display:grid;gap:4px;min-width:0;flex:0 1 15rem;' },
+            [E('label', { for: scheduleMode.id }, _('Update schedule')), scheduleMode]),
         ...rows.slice(1),
         E('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, [download, saveSchedule]),
+        routerClock,
         downloadStatus
     ]);
     const remoteActions = E('div', { style: 'text-align:center;' }, [
