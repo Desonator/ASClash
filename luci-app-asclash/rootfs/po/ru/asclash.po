@@ -2702,11 +2702,11 @@ msgstr "Подготовленное обновление ядра (%s)"
 msgid "Could not save the Fake-IP assistant settings."
 msgstr "Не удалось сохранить настройки помощника Fake-IP."
 
-msgid "Send remaining traffic to Mihomo in rule mode"
-msgstr "Остальной трафик направлять в Mihomo в режиме rule"
+msgid "Send remaining domains to Mihomo in rule mode"
+msgstr "Остальные домены направлять в Mihomo в режиме rule"
 
-msgid "The reverse policy gives eligible DIRECT domains real IPs and sends the remaining domains to Mihomo via Fake-IP. Connections to real IPs, including direct IP connections, are still subject to ASClash firewall interception rules."
-msgstr "При обратной политике подходящие DIRECT-домены получают реальные IP, а остальные домены идут в Mihomo через Fake-IP. Для соединений с реальными IP, в том числе при подключении сразу по адресу, действуют правила перехвата ASClash."
+msgid "The reverse policy gives eligible DIRECT domains real IPs and sends remaining domains to Mihomo via Fake-IP."
+msgstr "При обратной политике подходящие DIRECT-домены получают реальные IP, а остальные домены идут в Mihomo через Fake-IP."
 
 msgid "Fake-IP filter assistant"
 msgstr "Помощник настройки Fake-IP"
@@ -2754,8 +2754,11 @@ msgstr "Отменить изменения предпросмотра"
 msgid "The inline preview requires an editable block-style DNS section."
 msgstr "Для предпросмотра в редакторе нужна секция DNS в блочном формате YAML."
 
-msgid "Preview only. Keep the changes in the local editor or cancel them."
-msgstr "Предпросмотр. Оставьте изменения в локальном редакторе или отмените их."
+msgid "Keep in local editor makes the preview editable as an unsaved draft. Use the regular save action to apply it."
+msgstr "«Оставить в локальном редакторе» превращает предпросмотр в редактируемый черновик. Для применения воспользуйтесь обычной кнопкой сохранения."
 
 msgid "This whitelist is incomplete. The preview cannot be kept as a replacement filter."
 msgstr "Этот whitelist неполный. Его можно просмотреть, но нельзя использовать для замены фильтра."
+
+msgid "Connections made directly to an IPv4 address bypass DNS. ASClash sends them to Mihomo only when an interception rule matches. Add IP-CIDR entries or an IP-CIDR provider with a proxy rule in rules. Supported AND rules can narrow interception by transport or destination port."
+msgstr "Подключения сразу по IPv4 обходят DNS. ASClash отправит их в Mihomo, только если сработает правило перехвата. Добавьте в rules записи IP-CIDR или правило на IP-CIDR-провайдер с выходом через прокси. В поддерживаемых правилах AND можно уточнить протокол или порт назначения."

@@ -897,7 +897,7 @@ return view.extend({
         ] : _('Save a draft to keep your changes for later, or make the local configuration active to apply it.'));
         remoteNotice.hidden = !remoteActive;
         localNotice.hidden = remoteActive;
-        const editorTitle = E('h3', { class: 'asclash-editor-title', style: 'margin:0;font-size:1.05em;text-align:center;' });
+        const editorTitle = E('h3', { class: 'asclash-editor-title', style: 'margin:0;font-size:1.05em;text-align:left;' });
         function updateEditorTitle() {
             if (editorMode === 'remote') {
                 editorTitle.textContent = _('URL configuration preview');
@@ -1004,7 +1004,7 @@ return view.extend({
                 fakeIPIssues.replaceChildren(...report.issues.map(issue => E('li', {},
                     _('Rule %d').format(issue.rule) + ' · ' + (reasonLabels[issue.reason] || issue.reason))));
                 fakeIPFeedback.textContent = report.complete
-                    ? _('Preview only. Keep the changes in the local editor or cancel them.')
+                    ? _('Keep in local editor makes the preview editable as an unsaved draft. Use the regular save action to apply it.')
                     : _('This whitelist is incomplete. The preview cannot be kept as a replacement filter.');
             } catch (_error) {
                 if (revision === fakeIPRevision)
@@ -1022,17 +1022,13 @@ return view.extend({
         const editorSection = E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
             E('style', {}, `
                 .asclash-editor-header {
-                    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);
-                    align-items:center;gap:6px 10px;margin-bottom:8px;
+                    display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;
+                    gap:6px 12px;margin-bottom:8px;
                 }
-                .asclash-editor-title { grid-column:2;overflow-wrap:anywhere; }
-                .asclash-editor-actions { grid-column:3;justify-self:end;min-width:0; }
+                .asclash-editor-title { min-width:0;overflow-wrap:anywhere; }
+                .asclash-editor-actions { margin-inline-start:auto;min-width:0; }
                 .asclash-editor-actions:not([hidden]) { display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px 6px; }
                 .asclash-editor-actions .btn { max-width:100%;white-space:normal; }
-                @media (max-width:760px) {
-                    .asclash-editor-header { grid-template-columns:minmax(0,1fr); }
-                    .asclash-editor-title, .asclash-editor-actions { grid-column:1; }
-                }
             `),
             E('div', { class: 'asclash-editor-header' }, [editorTitle, fakeIPActions]),
             localNotice, remoteNotice, fakeIPNotice,

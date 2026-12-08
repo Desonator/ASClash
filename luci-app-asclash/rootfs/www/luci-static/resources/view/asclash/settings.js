@@ -1918,10 +1918,12 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const fakeIPDescriptionStyle = cardDescStyle + 'margin:4px 0 0;padding-inline-start:24px;';
     const strategy = E('div', { style: 'margin-top:10px;' }, [
         E('label', { for: captureRest.id, style: fakeIPLabelStyle }, [
-            captureRest, E('span', {}, '🔀 ' + _('Send remaining traffic to Mihomo in rule mode'))
+            captureRest, E('span', {}, '🔀 ' + _('Send remaining domains to Mihomo in rule mode'))
         ]),
         E('div', { style: fakeIPDescriptionStyle },
-            _('The reverse policy gives eligible DIRECT domains real IPs and sends the remaining domains to Mihomo via Fake-IP. Connections to real IPs, including direct IP connections, are still subject to ASClash firewall interception rules.')),
+            _('The reverse policy gives eligible DIRECT domains real IPs and sends remaining domains to Mihomo via Fake-IP.')),
+        E('div', { style: fakeIPDescriptionStyle },
+            _('Connections made directly to an IPv4 address bypass DNS. ASClash sends them to Mihomo only when an interception rule matches. Add IP-CIDR entries or an IP-CIDR provider with a proxy rule in rules. Supported AND rules can narrow interception by transport or destination port.')),
         E('div', { style: fakeIPDescriptionStyle },
             _('To bypass Mihomo by destination address, add IPv4 CIDRs manually or import a GitHub list under Subnets that bypass the core. These exclusions take precedence over IP-CIDR interception and apply to the entire subnet. AND, protocol and destination port conditions are unavailable here.'))
     ]);
