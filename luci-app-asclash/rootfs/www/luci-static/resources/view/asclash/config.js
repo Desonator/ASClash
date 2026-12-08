@@ -979,7 +979,6 @@ return view.extend({
         const fakeIPCancel = E('button', { type: 'button', class: 'btn', hidden: '', click: () => finishFakeIPPreview(false) }, _('Cancel preview changes'));
         const reasonLabels = {
             'connection-rule': _('This rule cannot be represented in the DNS filter. It is evaluated for the connection.'),
-            'classical-whitelist': _('The assistant does not transfer domain matches from this classical provider to Whitelist. Use Rule or review the existing filter.'),
             'classical-domain-only': _('Only domain matches from this classical provider are used at DNS time.'),
             'whitelist-direct-priority': _('DIRECT precedence is preserved by the core after interception.'),
             'whitelist-proxy-fallback': _('A default proxy route cannot be expressed as a selective whitelist.')

@@ -133,15 +133,11 @@ func previewFakeIPFilter(mode string, captureRest bool, input io.Reader, output 
 			case "RULE-SET":
 				behavior := config.Providers[parts[1]].Behavior
 				classical = behavior == "classical"
-				supported = behavior == "domain" || mode == "rule" && classical
+				supported = behavior == "domain" || classical
 			}
 		}
 		if !supported {
-			if classical {
-				addIssue("classical-whitelist")
-			} else {
-				addIssue("connection-rule")
-			}
+			addIssue("connection-rule")
 			if !direct {
 				if mode == "rule" {
 					break
@@ -178,7 +174,7 @@ func previewFakeIPFilter(mode string, captureRest bool, input io.Reader, output 
 		}
 		if classical {
 			addIssue("classical-domain-only")
-			if !direct {
+			if mode == "rule" && !direct {
 				// The provider can also match by IP or port. DNS lacks these
 				// signals, so subsequent real-ip entries could bypass it.
 				break

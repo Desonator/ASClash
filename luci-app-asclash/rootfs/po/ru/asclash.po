@@ -2764,8 +2764,6 @@ msgstr "Подключения сразу по IPv4 обходят DNS. ASClash 
 msgid "This rule cannot be represented in the DNS filter. It is evaluated for the connection."
 msgstr "Это правило нельзя выразить в DNS-фильтре. Оно проверяется при обработке соединения."
 
-msgid "The assistant does not transfer domain matches from this classical provider to Whitelist. Use Rule or review the existing filter."
-msgstr "В Whitelist помощник не переносит доменную часть этого classical-провайдера. Выберите Rule или проверьте действующий фильтр."
 
 msgid "Filter changes · Added: %d · Removed: %d · Reordered: %d"
 msgstr "Изменения фильтра · Добавлено: %d · Удалено: %d · Изменён порядок: %d"

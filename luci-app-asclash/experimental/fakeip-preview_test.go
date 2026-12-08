@@ -153,7 +153,8 @@ rules:
 		t.Fatal(err)
 	}
 	if got.CurrentMode != "whitelist" || !slices.Equal(got.CurrentEntries, []string{"old.example", "old.example"}) ||
-		got.Complete || len(got.Issues) != 1 || got.Issues[0].Reason != "classical-whitelist" {
+		!got.Complete || !slices.Equal(got.Entries, []string{"RULE-SET:mixed"}) ||
+		len(got.Issues) != 1 || got.Issues[0].Reason != "classical-domain-only" {
 		t.Fatalf("unexpected preview: %+v", got)
 	}
 }
