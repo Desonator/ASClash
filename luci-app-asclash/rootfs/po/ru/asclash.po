@@ -2665,3 +2665,6 @@ msgstr "Скачать текущий конфиг"
 
 msgid "Kernel downloaded · configuration required (%s)"
 msgstr "Ядро скачано · требуется конфигурация (%s)"
+
+msgid "Meow-rs downloads are paused. Select and save another source."
+msgstr "Загрузка Meow-rs приостановлена. Выберите и сохраните другой источник."

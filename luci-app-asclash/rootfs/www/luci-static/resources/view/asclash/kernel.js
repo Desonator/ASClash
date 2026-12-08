@@ -8,13 +8,12 @@
 
 const { OFFICIAL_REPO, PRIZRAK_REPO, REPO_PATTERN, readRepository, installedStatus } = coreIdentity;
 
-const MEOW_REPO = 'meow-rs/meow-rs';
-const MEOW_TESTED_TAG = 'v0.30.0';
+const PAUSED_REPO = 'meow-rs/meow-rs';
 
 async function latestRelease(repo) {
 	if (!REPO_PATTERN.test(repo)) throw new Error(_('Invalid GitHub repository. Use owner/repository format.'));
-	const releasePath = repo.toLowerCase() === MEOW_REPO ? `tags/${MEOW_TESTED_TAG}` : 'latest';
-	const response = await fetch(`https://api.github.com/repos/${repo}/releases/${releasePath}`, {
+	if (repo.toLowerCase() === PAUSED_REPO) return null;
+	const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
 		headers: { 'Accept': 'application/vnd.github+json' }
 	});
 	if (!response.ok) throw new Error(_('HTTP %d: %s').format(response.status, response.statusText));
@@ -335,7 +334,6 @@ function createKernelManagementSection(runtimeBadges) {
 	const sourceSelect = E('select', { 'class': 'cbi-input-select' }, [
 		E('option', { value: 'official' }, _('Official Mihomo')),
 		E('option', { value: 'prizrak' }, _('Prizrak-Core')),
-		E('option', { value: 'meow' }, 'Meow-rs'),
 		E('option', { value: 'custom' }, _('Custom GitHub release'))
 	]);
 	const repoInput = E('input', { type: 'text', class: 'cbi-input-text', placeholder: 'owner/repository', style: 'flex:0 1 14rem;min-width:0;max-width:100%;' });
@@ -413,7 +411,8 @@ function createKernelManagementSection(runtimeBadges) {
 				downloadButton.disabled = false;
 			} else {
 				rows.push(E('div', { style: 'margin-top:5px;color:#dc3545' },
-					release ? _('No compatible kernel binary in the latest release.') : _('Failed to check latest version')));
+					repo.toLowerCase() === PAUSED_REPO ? _('Meow-rs downloads are paused. Select and save another source.')
+						: release ? _('No compatible kernel binary in the latest release.') : _('Failed to check latest version')));
 				downloadButton.textContent = _('Download Latest Kernel');
 			}
 			statusContent.replaceChildren(...rows);
@@ -425,9 +424,8 @@ function createKernelManagementSection(runtimeBadges) {
 	readRepository().then(value => {
 		repo = value;
 		const normalizedRepo = repo.toLowerCase();
-		const source = normalizedRepo === OFFICIAL_REPO.toLowerCase() ? 'official'
-			: normalizedRepo === PRIZRAK_REPO.toLowerCase() ? 'prizrak'
-			: normalizedRepo === MEOW_REPO ? 'meow' : 'custom';
+		const source = normalizedRepo === OFFICIAL_REPO.toLowerCase() || normalizedRepo === PAUSED_REPO ? 'official'
+			: normalizedRepo === PRIZRAK_REPO.toLowerCase() ? 'prizrak' : 'custom';
 		sourceSelect.value = source;
 		repoInput.value = source === 'custom' ? repo : '';
 		repoInput.style.display = source === 'custom' ? '' : 'none';
@@ -436,8 +434,11 @@ function createKernelManagementSection(runtimeBadges) {
 	sourceSelect.addEventListener('change', () => { repoInput.style.display = sourceSelect.value === 'custom' ? '' : 'none'; });
 	saveButton.addEventListener('click', async () => {
 		const nextRepo = sourceSelect.value === 'official' ? OFFICIAL_REPO
-			: sourceSelect.value === 'prizrak' ? PRIZRAK_REPO
-			: sourceSelect.value === 'meow' ? MEOW_REPO : repoInput.value.trim();
+			: sourceSelect.value === 'prizrak' ? PRIZRAK_REPO : repoInput.value.trim();
+		if (nextRepo.toLowerCase() === PAUSED_REPO) {
+			ui.addNotification(null, E('p', _('Meow-rs downloads are paused. Select and save another source.')), 'warning');
+			return;
+		}
 		if (!REPO_PATTERN.test(nextRepo)) {
 			ui.addNotification(null, E('p', _('Enter a GitHub repository as owner/repository.')), 'error');
 			return;
