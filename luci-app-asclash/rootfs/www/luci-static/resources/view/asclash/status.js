@@ -686,10 +686,10 @@ return view.extend({
             card.insertBefore(faq, card.firstChild);
         }
 
+        let whitelistStats = isWhitelistMode ? getWhitelistSummaryData(whitelistSummary, whitelistFile) : null;
         function buildFirewallSections() {
         const whitelistSections = [];
         if (isWhitelistMode) {
-            const whitelistStats = getWhitelistSummaryData(whitelistSummary, whitelistFile);
             const whitelistRows = whitelistStats.providers.map(row => {
                 return E('tr', {}, [
                     E('td', { 'data-label': _('Provider') }, row.provider),
@@ -914,6 +914,9 @@ return view.extend({
                 if (current[1] !== whitelistSummary || current[2] !== groupedSummary ||
                     currentWhitelistFile !== whitelistFile || current[3] !== whitelistSourceDigest ||
                     current[4] !== groupedSourceDigest) {
+                    if (isWhitelistMode &&
+                        (current[1] !== whitelistSummary || currentWhitelistFile !== whitelistFile))
+                        whitelistStats = getWhitelistSummaryData(current[1], currentWhitelistFile);
                     [, whitelistSummary, groupedSummary, whitelistSourceDigest, groupedSourceDigest] = current;
                     whitelistFile = currentWhitelistFile;
                     const expandedCards = Array.from(firewallContainer.querySelectorAll('.asclash-firewall-card')).map(card => {
