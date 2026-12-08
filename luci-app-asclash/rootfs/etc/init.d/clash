@@ -512,7 +512,11 @@ stop_device_bypass_dns() {
 
 validate_clash_config() {
 	local output result=0
-	output=$("$CLASH_BIN" -d "$CLASH_DIR" -t 2>&1) || result=$?
+	if [ -n "${clash_runtime_config:-}" ]; then
+		output=$("$CLASH_BIN" -d "$CLASH_DIR" -f "$clash_runtime_config" -t 2>&1) || result=$?
+	else
+		output=$("$CLASH_BIN" -d "$CLASH_DIR" -t 2>&1) || result=$?
+	fi
 	if [ "$result" -ne 0 ]; then
 		msg "ERROR: Mihomo configuration validation failed (exit $result); see the configuration check output"
 		printf '%s\n' "$output" >&2
@@ -540,10 +544,38 @@ start_service() {
 	# Set up the directories (ruleset and proxy_providers)
 	setup_clash_directories || return 1
 
-	# Check Clash configuration
+	local config_kind staged_runtime
+	clash_runtime_config=""
+	mkdir -p /tmp/clash || return 1
+	staged_runtime=$(mktemp /tmp/clash/.meow-stage.XXXXXX) || return 1
+	config_kind=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
+		"$CLASH_BIN" "$CLASH_DIR/config.yaml" "$staged_runtime") || {
+		rm -f "$staged_runtime"
+		return 1
+	}
+	case "$config_kind" in
+		meow)
+			if ! grep -qx 'PROXY_MODE=mixed' "$SETTINGS_FILE"; then
+				rm -f "$staged_runtime"
+				msg "ERROR: meow currently requires Tproxy (TCP) + Tun (UDP)"
+				return 1
+			fi
+			clash_runtime_config="$staged_runtime"
+			;;
+		native) ;;
+		*) rm -f "$staged_runtime"; return 1 ;;
+	esac
+
 	if ! validate_clash_config; then
+		rm -f "$staged_runtime"
 		msg "ERROR: Clash configuration test failed"
 		return 1
+	fi
+	if [ "$config_kind" = meow ]; then
+		clash_runtime_config=/tmp/clash/.meow-runtime.yaml
+		mv -f "$staged_runtime" "$clash_runtime_config" || { rm -f "$staged_runtime"; return 1; }
+	else
+		rm -f "$staged_runtime" /tmp/clash/.meow-runtime.yaml || return 1
 	fi
 	clash_dns_target=$(read_dns_target) || return 1
 	start_device_bypass_dns || {
@@ -566,7 +598,11 @@ start_service() {
 
 	# Start Clash via procd
 	procd_open_instance
-	procd_set_param command "$CLASH_BIN" -d "$CLASH_DIR"
+	if [ -n "$clash_runtime_config" ]; then
+		procd_set_param command "$CLASH_BIN" -d "$CLASH_DIR" -f "$clash_runtime_config"
+	else
+		procd_set_param command "$CLASH_BIN" -d "$CLASH_DIR"
+	fi
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_set_param respawn ${respawn_threshold:-3600} ${respawn_timeout:-5} ${respawn_retry:-5}

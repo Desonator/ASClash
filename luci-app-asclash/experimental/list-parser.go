@@ -34,6 +34,9 @@ func init() {
 }
 
 func runListParser(args []string) error {
+	if len(args) > 0 && args[0] == "core-config-prepare" {
+		return runCoreConfigPrepare(args[1:], os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "preview-meow-config" {
 		return runMeowPreview(args[1:])
 	}

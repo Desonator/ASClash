@@ -7,6 +7,10 @@ CONFIG_FILE="/opt/clash/config.yaml"
 exec 7>>/var/run/asclash-rules.flock || exit 11
 flock -n 7 || exit 11
 [ -r "$CONFIG_FILE" ] || exit 1
+if [ -f /tmp/clash/.meow-runtime.yaml ]; then
+    printf '%s\n' 'meow configuration changes require a service restart' >&2
+    exit 13
+fi
 if [ "$#" -eq 1 ]; then
     revision=$(sha256sum < "$CONFIG_FILE") || exit 1
     [ "${revision%% *}" = "$1" ] || exit 12

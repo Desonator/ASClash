@@ -34,6 +34,10 @@ exit 0
 EOF
 cat > "$work/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
+if [ "$#" -eq 4 ] && [ "$1" = core-config-prepare ]; then
+    printf '%s\n' native
+    exit 0
+fi
 [ "$#" -eq 5 ] && [ "$1" = read-firewall-config ] &&
     [ -d "$2" ] && [ "$3" = "$work/settings" ] || exit 2
 printf '%s\n' "$2" > "$work/snapshot"

@@ -180,3 +180,34 @@ func runMeowPreview(args []string) error {
 	}
 	return previewMeowConfig(os.Stdin, os.Stdout)
 }
+
+func runCoreConfigPrepare(args []string, output io.Writer) error {
+	if len(args) != 3 {
+		return errors.New("usage: core-config-prepare CORE SOURCE RUNTIME")
+	}
+	core, err := readInstalledCore(args[0], "")
+	if err != nil {
+		return err
+	}
+	if core.Kind != "meow" {
+		_, err = fmt.Fprintln(output, "native")
+		return err
+	}
+	if strings.TrimPrefix(core.Version, "v") != "0.30.0" {
+		return errors.New("experimental meow integration requires v0.30.0")
+	}
+	source, err := os.Open(args[1])
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	var runtime bytes.Buffer
+	if err := previewMeowConfig(source, &runtime); err != nil {
+		return err
+	}
+	if err := writeSourceBytes(args[2], runtime.Bytes()); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(output, "meow")
+	return err
+}

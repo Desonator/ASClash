@@ -27,16 +27,22 @@ valid_stage() {
 }
 
 validate_config() (
-    local candidate="$1" scope="$2" snapshot
+    local candidate="$1" scope="$2" snapshot config_kind core_config
     valid_stage "$candidate" "$CONFIG_FILE" || exit 2
     case "$scope" in core|full) ;; *) exit 2 ;; esac
-
-    "$CLASH_DIR/bin/clash" -d "$CLASH_DIR" -f "$candidate" -t || exit $?
-    [ "$scope" = full ] || exit 0
 
     snapshot=$(mktemp -d /tmp/asclash-config-check.XXXXXX) || exit 1
     trap 'rm -rf "$snapshot"' EXIT
     trap 'exit 1' HUP INT TERM
+    config_kind=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
+        "$CLASH_DIR/bin/clash" "$candidate" "$snapshot/meow.yaml") || exit $?
+    case "$config_kind" in
+        meow) core_config="$snapshot/meow.yaml" ;;
+        native) core_config="$candidate" ;;
+        *) exit 1 ;;
+    esac
+    "$CLASH_DIR/bin/clash" -d "$CLASH_DIR" -f "$core_config" -t || exit $?
+    [ "$scope" = full ] || exit 0
     if ! GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" read-firewall-config \
         "$snapshot" "$SETTINGS_FILE" "" /tmp/clash/direct-subnets.prepared < "$candidate"; then
         printf '%s\n' 'ASClash firewall could not prepare this configuration.' >&2

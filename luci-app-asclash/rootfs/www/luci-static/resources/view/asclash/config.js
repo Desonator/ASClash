@@ -601,6 +601,7 @@ return view.extend({
     },
     render: async function([config, sourceState, manual, remoteDraft]) {
         editor = null;
+        configApplyButtons = [];
         const remoteActive = sourceState.mode === 'remote';
         const urlEnabled = sourceState.urlEnabled === true || remoteActive;
         if (!urlEnabled) {
@@ -743,7 +744,7 @@ return view.extend({
                 }
                 const reloadAcceptedByHttp = httpCode === '204' || httpCode === '200';
                 const reloadRejected = /^4\d\d$/.test(httpCode) ||
-                    (!httpCode && [1, 2, 3, 4, 5].includes(res.code));
+                    (!httpCode && [1, 2, 3, 4, 5, 13].includes(res.code));
                 if (!reloadAcceptedByHttp && !reloadRejected) {
                     notifyUnknownReload();
                     return;
@@ -804,18 +805,18 @@ return view.extend({
             }
         };
 
-        configApplyButtons[0] = E('button', {
+        if (installed.kind !== 'meow') configApplyButtons.push(E('button', {
             type: 'button',
             class: 'btn',
             click: saveAndReloadConfig,
             title: _('Reloads YAML via the Mihomo API and then checks the generated firewall lists. Use Save & Restart core for changes to listeners, TUN, Fake-IP filter mode or the interception mode.')
-        }, _('Save and reload without restarting'));
-        configApplyButtons[1] = E('button', {
+        }, _('Save and reload without restarting')));
+        configApplyButtons.push(E('button', {
             type: 'button',
             class: 'btn',
             click: saveAndRestartCore,
             title: _('Restarts Mihomo and reconciles the firewall policy. Active connections must reconnect.')
-        }, _('Save & Restart core'));
+        }, _('Save & Restart core')));
 
         const additionalLocalButtons = !remoteActive && (manual === null || manual === config) ? configApplyButtons : [];
         const noticeStyle = 'margin:0 0 10px;padding:8px 10px;border-inline-start:3px solid #1684d6;' +
@@ -823,10 +824,10 @@ return view.extend({
         const remoteNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle },
             _('URL configuration preview (read-only). Copy it to the local editor to make changes.'));
         const localNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle }, additionalLocalButtons.length ? [
-            E('div', {}, [
+            ...(installed.kind === 'meow' ? [] : [E('div', {}, [
                 E('strong', {}, _('Save and reload without restarting')), ' — ',
                 _('Use for changes to rules and groups while keeping active connections.')
-            ]),
+            ])]),
             E('div', { style: 'margin-top:4px;' }, [
                 E('strong', {}, _('Save & Restart core')), ' — ',
                 _('Use after changing listeners, TUN or interception. Active connections must reconnect.')
