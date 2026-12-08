@@ -839,7 +839,7 @@ return view.extend({
         ] : _('Save a draft to keep your changes for later, or make the local configuration active to apply it.'));
         remoteNotice.hidden = !remoteActive;
         localNotice.hidden = remoteActive;
-        const editorTitle = E('h3', { style: 'margin:0 0 8px;font-size:1.05em;text-align:center;' });
+        const editorTitle = E('h3', { class: 'asclash-editor-title', style: 'margin:0;font-size:1.05em;text-align:center;' });
         function updateEditorTitle() {
             if (editorMode === 'remote') {
                 editorTitle.textContent = _('URL configuration preview');
@@ -949,10 +949,24 @@ return view.extend({
             ]);
             await generate();
         }
-        const fakeIPActions = E('div', { style: 'text-align:center;margin:8px 0;' }, [fakeIPPreview]);
+        const fakeIPActions = E('div', { class: 'asclash-editor-actions' }, [fakeIPPreview]);
         fakeIPActions.hidden = !sourceState.fakeIPAssistant || editorMode !== 'manual';
         const editorSection = E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
-            editorTitle, localNotice, remoteNotice, fakeIPActions,
+            E('style', {}, `
+                .asclash-editor-header {
+                    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1fr);
+                    align-items:center;gap:6px 10px;margin-bottom:8px;
+                }
+                .asclash-editor-title { grid-column:2;overflow-wrap:anywhere; }
+                .asclash-editor-actions { grid-column:3;justify-self:end;text-align:right;min-width:0; }
+                .asclash-editor-actions .btn { max-width:100%;white-space:normal; }
+                @media (max-width:760px) {
+                    .asclash-editor-header { grid-template-columns:minmax(0,1fr); }
+                    .asclash-editor-title, .asclash-editor-actions { grid-column:1; }
+                }
+            `),
+            E('div', { class: 'asclash-editor-header' }, [editorTitle, fakeIPActions]),
+            localNotice, remoteNotice,
             E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
             E('div', { style: 'margin-top:4px;' }, [editStatus])
         ]);
