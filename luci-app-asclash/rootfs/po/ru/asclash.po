@@ -2668,3 +2668,9 @@ msgstr "Ядро скачано · требуется конфигурация (
 
 msgid "Meow-rs downloads are paused. Select and save another source."
 msgstr "Загрузка Meow-rs приостановлена. Выберите и сохраните другой источник."
+
+msgid "API reachable"
+msgstr "Доступен"
+
+msgid "Rule lists applied"
+msgstr "Применены"

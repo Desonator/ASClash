@@ -704,7 +704,7 @@ return view.extend({
 			: listCycle === 'checking' ? _('Checking provider files')
 			: listCycle === 'timeout' ? _('Provider wait timed out')
 			: listCycle === 'deferred' ? _('Firewall is not active; list refresh is deferred until Clash starts')
-			: listsState === 'ok' ? _('OK') : listsState === 'error' ? _('Problem')
+			: listsState === 'ok' ? _('Rule lists applied') : listsState === 'error' ? _('Problem')
 			: listCycle === 'complete' ? _('Completed with warnings') : _('Not checked');
 		const fakeStatus = fakeState === 'waiting' || fakeState === 'checking' ? _('Waiting for providers')
 			: fakeState === 'fallback' ? _('Previous list retained')
@@ -890,10 +890,11 @@ return view.extend({
 		}
 		const overviewItems = [
 			[_('Clash service'), serviceRunning == null ? statePill('unknown') : statusPill(serviceRunning, _('Running'), _('Stopped'))],
-			[_('Mihomo API'), statePill(serviceRunning === true ? api.state : 'unknown')],
+			[_('Mihomo API'), statePill(serviceRunning === true ? api.state : 'unknown',
+				serviceRunning === true && api.state === 'ok' ? _('API reachable') : undefined)],
 			[_('Network mode'), serviceRunning !== true ? statePill('unknown') : statusPill(routingOk, _('Consistent'), _('Mismatch'))],
 			[_('Forced DNS'), statePill(forceDnsTone, forceDnsState)],
-			[_('Rule-list generation and application'), statePill(listsState)]
+			[_('Rule-list generation and application'), statePill(listsState, listsState === 'ok' ? listsStatus : undefined)]
 		];
 		const overview = card(_('Overall status'), E('div', {}, [
 			E('div', { class: 'asclash-diagnostics-overview' }, overviewItems.map(([label, badge]) =>
