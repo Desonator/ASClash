@@ -575,11 +575,14 @@ function detectFakeIpWhitelistMode(configContent) {
 
 return view.extend({
     load: async function() {
+        const config = L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
+        const whitelistMode = config.then(detectFakeIpWhitelistMode);
         const [whitelistSummary, groupedSummary, configContent, whitelistFile, whitelistSourceDigest, groupedSourceDigest, settingsContent, smartWeightsPreference] = await Promise.all([
             L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
             L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
-            L.resolveDefault(fs.read('/opt/clash/config.yaml'), ''),
-            L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), null),
+            config,
+            whitelistMode.then(enabled => enabled
+                ? L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), null) : ''),
             L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), ''),
             L.resolveDefault(fs.read('/tmp/clash/fakeip_port_groups.digest'), ''),
             L.resolveDefault(fs.read('/opt/clash/settings'), ''),
@@ -591,7 +594,7 @@ return view.extend({
             fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status', 'sources']), null) : null;
         const [total = '', ...sourceStats] = githubStatus?.code === 0 ? githubStatus.stdout.trim().split('\n') : [];
         return {
-            isWhitelistMode: detectFakeIpWhitelistMode(configContent),
+            isWhitelistMode: await whitelistMode,
             githubTotal: /^\d+\|\d+$/.test(total) ? total.split('|')[0] : '0',
             githubRows: githubSources.flatMap((source, index) => {
                 const stat = /^(\d+)\|(\d+)$/.exec(sourceStats[index] || '');
@@ -903,7 +906,7 @@ return view.extend({
                 }
 
                 let currentWhitelistFile = whitelistFile;
-                if (current[3] !== whitelistSourceDigest || whitelistFile === null)
+                if (isWhitelistMode && (current[3] !== whitelistSourceDigest || whitelistFile === null))
                     currentWhitelistFile = await L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), null);
                 if (!root.isConnected) return;
                 if (currentWhitelistFile === null) {
