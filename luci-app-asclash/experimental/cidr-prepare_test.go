@@ -638,3 +638,18 @@ func TestPrepareClassical(t *testing.T) {
 		t.Fatalf("got %q, want %q", got.String(), want)
 	}
 }
+
+func TestIntersectFullIPv4Range(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "full.cidr")
+	if err := os.WriteFile(path, []byte("0.0.0.0/0\n255.255.255.255/32\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := intersectCIDRs(path, path, &output); err != nil {
+		t.Fatal(err)
+	}
+	if got := output.String(); got != "0.0.0.0/0\n" {
+		t.Fatalf("unexpected full-range intersection: %q", got)
+	}
+}

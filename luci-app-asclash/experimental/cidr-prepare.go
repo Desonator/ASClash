@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/md5"
 	"crypto/sha256"
@@ -207,7 +208,7 @@ func appendNFTIPv4Interval(dst []byte, interval ipv4Range) []byte {
 	return dst
 }
 
-func ipv4RangeAddress(value uint64) netip.Addr {
+func ipv4RangeAddress(value uint32) netip.Addr {
 	return netip.AddrFrom4([4]byte{byte(value >> 24), byte(value >> 16), byte(value >> 8), byte(value)})
 }
 
@@ -316,7 +317,7 @@ func renderGrouped(dir, tcpMark, udpMark string, output io.Writer) error {
 	return w.Flush()
 }
 
-type ipv4Range struct{ first, last uint64 }
+type ipv4Range struct{ first, last uint32 }
 
 func cidrRange(line string) ipv4Range {
 	ip, mask, hasMask := strings.Cut(line, "/")
@@ -331,7 +332,7 @@ func cidrRange(line string) ipv4Range {
 	}
 	size := uint64(1) << (32 - prefix)
 	first := address &^ (size - 1)
-	return ipv4Range{first, first + size - 1}
+	return ipv4Range{uint32(first), uint32(first + size - 1)}
 }
 
 func prepareClassicalAND(input io.Reader, output io.Writer) error {
@@ -401,7 +402,7 @@ func classicalANDCondition(leaves []string) (string, string, string) {
 	if count > 1 {
 		first := overlap.first
 		address = fmt.Sprintf("%d.%d.%d.%d/%d", first>>24, first>>16&255, first>>8&255, first&255,
-			32-(bits.Len64(overlap.last-first+1)-1))
+			32-(bits.Len64(uint64(overlap.last)-uint64(first)+1)-1))
 	}
 	return address, network, ports
 }
@@ -429,10 +430,10 @@ func readRanges(path string) ([]ipv4Range, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-	sort.Slice(ranges, func(i, j int) bool { return ranges[i].first < ranges[j].first })
+	slices.SortFunc(ranges, func(a, b ipv4Range) int { return cmp.Compare(a.first, b.first) })
 	merged := ranges[:0]
 	for _, next := range ranges {
-		if len(merged) == 0 || next.first > merged[len(merged)-1].last+1 {
+		if len(merged) == 0 || uint64(next.first) > uint64(merged[len(merged)-1].last)+1 {
 			merged = append(merged, next)
 		} else {
 			tail := &merged[len(merged)-1]
@@ -463,7 +464,7 @@ func parseCanonicalIPv4Range(line string) (ipv4Range, bool) {
 	octets := address.As4()
 	size := uint64(1) << (32 - prefix)
 	first := uint64(binary.BigEndian.Uint32(octets[:])) &^ (size - 1)
-	return ipv4Range{first, first + size - 1}, true
+	return ipv4Range{uint32(first), uint32(first + size - 1)}, true
 }
 
 func intersectCIDRs(leftPath, rightPath string, output io.Writer) error {
@@ -477,8 +478,8 @@ func intersectCIDRs(leftPath, rightPath string, output io.Writer) error {
 	}
 	w := bufio.NewWriter(output)
 	for i, j := 0, 0; i < len(left) && j < len(right); {
-		first := max(left[i].first, right[j].first)
-		last := min(left[i].last, right[j].last)
+		first := uint64(max(left[i].first, right[j].first))
+		last := uint64(min(left[i].last, right[j].last))
 		for first <= last {
 			power := min(bits.TrailingZeros64(first), bits.Len64(last-first+1)-1)
 			if _, err := fmt.Fprintf(w, "%d.%d.%d.%d/%d\n", first>>24, first>>16&255, first>>8&255, first&255, 32-power); err != nil {
