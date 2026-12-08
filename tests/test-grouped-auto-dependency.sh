@@ -4,7 +4,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 RULES_SCRIPT="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
-for name in profile_now_ms profile_run select_rule_provider_rows grouped_rule_set_operands grouped_provider_hashes attach_grouped_provider_hashes firewall_provider_content_rows generate_grouped_port_sources_impl prepare_grouped_text_ipcidr prepare_grouped_ipcidr_file run_grouped_renderer_stage run_grouped_nft_batch render_grouped_port_nft_batch apply_grouped_port_nft_rules_impl filter_valid_provider_entries; do
+for name in profile_now_ms profile_run select_rule_provider_rows grouped_rule_set_operands grouped_digest_provider_rows grouped_provider_hashes attach_grouped_provider_hashes firewall_provider_content_rows generate_grouped_port_sources_impl prepare_grouped_text_ipcidr prepare_grouped_ipcidr_file run_grouped_renderer_stage run_grouped_nft_batch render_grouped_port_nft_batch apply_grouped_port_nft_rules_impl filter_valid_provider_entries; do
     awk -v name="$name" '
         $0 ~ ("^" name "\\(\\) [({]") { active=1 }
         active && /^[A-Za-z_][A-Za-z0-9_]*\(\) [({]/ && $0 !~ ("^" name "\\(\\) [({]") { exit }
@@ -17,8 +17,9 @@ export ASCLASH_PROVIDER_GO_HELPER
 . "$TEST_DIR/functions"
 mkdir -p "$TEST_DIR/runtime"
 CONFIG_FILE="$TEST_DIR/config"
-printf '%s\n' 'rule-providers:' '  alpha:' '    behavior: ipcidr' '    type: file' '    path: ./alpha.txt' 'rules:' '  - RULE-SET,alpha,VPN' '  - AND,((IP-CIDR,10.0.0.0/24),(NETWORK,tcp),(DST-PORT,443)),VPN' > "$CONFIG_FILE"
+printf '%s\n' 'rule-providers:' '  alpha:' '    behavior: ipcidr' '    type: file' '    path: ./alpha.txt' '  names:' '    behavior: domain' '    type: file' '    path: ./names.txt' 'rules:' '  - RULE-SET,alpha,VPN' '  - RULE-SET,names,VPN' '  - AND,((IP-CIDR,10.0.0.0/24),(NETWORK,tcp),(DST-PORT,443)),VPN' > "$CONFIG_FILE"
 printf '%s\n' '192.0.2.0/24' > "$TEST_DIR/alpha.txt"
+printf '%s\n' 'example.test' > "$TEST_DIR/names.txt"
 FAKEIP_WHITELIST_FILE="$TEST_DIR/whitelist"
 : > "$FAKEIP_WHITELIST_FILE"
 GROUPED_FAKEIP_PORT_RULES_ENABLED=true
@@ -36,8 +37,8 @@ MARK_TPROXY=0x80
 MARK_TUN_UDP=0x81
 PROXY_MODE=mixed
 extract_grouped_port_rules() { printf '%s\n' 'IP-CIDR:10.0.0.0/24|tcp|443|VPN'; }
-extract_rule_providers() { printf '%s\n' 'alpha|ipcidr|file|./alpha.txt'; }
-extract_proxy_rule_set_names() { printf '%s\n' alpha; }
+extract_rule_providers() { printf '%s\n' 'alpha|ipcidr|file|./alpha.txt' 'names|domain|file|./names.txt'; }
+extract_proxy_rule_set_names() { printf '%s\n' alpha names; }
 get_providers_base_dir() { printf '%s\n' "$TEST_DIR"; }
 msg() { :; }
 warn() { printf '%s\n' "$*" >&2; }
@@ -46,6 +47,11 @@ original=$(cat "$GROUPED_FAKEIP_DIGEST_FILE")
 digest_helper="$SCRIPT_DIR/../luci-app-asclash/experimental/grouped-and-generation-digest.sh"
 recomputed=$(sh "$digest_helper" "$RULES_SCRIPT" "$CONFIG_FILE" "$FAKEIP_WHITELIST_FILE" 32 150000)
 [ "$recomputed" = "$original" ] || { echo 'Standalone digest differs from production generator' >&2; exit 1; }
+printf '%s\n' 'another.test' >> "$TEST_DIR/names.txt"
+generate_grouped_port_sources_impl
+[ "$(cat "$GROUPED_FAKEIP_DIGEST_FILE")" = "$original" ] || { echo 'Top-level domain changes invalidated grouped IP-CIDR rules' >&2; exit 1; }
+[ "$(sh "$digest_helper" "$RULES_SCRIPT" "$CONFIG_FILE" "$FAKEIP_WHITELIST_FILE" 32 150000)" = "$original" ]
+[ "$(grouped_digest_provider_rows 'names|domain|file|./names.txt' names)" = 'names|domain|file|./names.txt' ]
 printf '%s\n' '198.51.100.0/24' >> "$TEST_DIR/alpha.txt"
 changed=$(sh "$digest_helper" "$RULES_SCRIPT" "$CONFIG_FILE" "$FAKEIP_WHITELIST_FILE" 32 150000)
 [ "$changed" != "$original" ] || { echo 'Provider changes must affect source digest' >&2; exit 1; }

@@ -1145,6 +1145,17 @@ grouped_rule_set_operands() {
     }'
 }
 
+grouped_digest_provider_rows() {
+    local rows="$1" required="$2"
+    printf '%s\n' "$rows" | awk -F'|' -v required="$required" '
+        BEGIN {
+            count = split(required, names, "\n")
+            for (i = 1; i <= count; i++) explicit[names[i]] = 1
+        }
+        NF && ($2 != "domain" || $1 in explicit)
+    '
+}
+
 grouped_source_artifact_digest() {
     local hashes digest
     hashes=$(md5sum /tmp/clash/fakeip_port_groups /tmp/clash/fakeip_port_group_set_*.cidr 2>/dev/null) || return 1
@@ -1275,8 +1286,11 @@ generate_grouped_port_sources_impl() {
             "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" | md5sum)
         identity=${identity%% *}
     fi
-    local hashed_provider_rows
-    hashed_provider_rows=$(firewall_provider_content_rows "$base_dir" "$referenced_providers") || return 1
+    # Top-level domain providers cannot contribute grouped IPv4 CIDRs.
+    # Keep explicit operands in the digest and retain the full outage identity.
+    local digest_providers hashed_provider_rows
+    digest_providers=$(grouped_digest_provider_rows "$referenced_providers" "$required_top") || return 1
+    hashed_provider_rows=$(firewall_provider_content_rows "$base_dir" "$digest_providers") || return 1
     while IFS='|' read -r provider_hash _provider _behavior _type _path; do
         case "$_path" in
             ./*) _full="$base_dir/${_path#./}" ;;

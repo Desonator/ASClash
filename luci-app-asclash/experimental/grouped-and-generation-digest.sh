@@ -23,15 +23,17 @@ trap 'exit 1' HUP INT TERM
 helper=${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}
 [ -x "$helper" ] || fail 'Go configuration parser missing'
 "$helper" read-firewall-config "$work" < "$CONFIG_FILE" || fail 'cannot parse configuration'
-for name in select_rule_provider_rows; do
+for name in select_rule_provider_rows grouped_rule_set_operands grouped_digest_provider_rows; do
     awk -v name="$name" '
         $0 ~ ("^" name "\\(\\) \\{") { active=1 }
         active && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ ("^" name "\\(\\) \\{") { exit }
         active { sub(/\r$/, ""); print }
     ' "$rules_script" > "$work/$name" || fail 'cannot extract parser function'
-    [ -s "$work/$name" ] || fail 'parser function missing'
+    [ -s "$work/$name" ] || [ "$name" != select_rule_provider_rows ] || fail 'parser function missing'
 done
 . "$work/select_rule_provider_rows"
+. "$work/grouped_rule_set_operands"
+. "$work/grouped_digest_provider_rows"
 rules=$(cat "$work/grouped-rules") || fail 'cannot extract grouped rules'
 providers=$(cat "$work/providers") || fail 'cannot extract providers'
 rule_set_names=$(cat "$work/proxy-providers") || fail 'cannot extract provider names'
@@ -42,6 +44,11 @@ if [ -n "${ASCLASH_CAPTURE_DIR:-}" ]; then
     printf '%s\n' "$rules" > "$ASCLASH_CAPTURE_DIR/canonical-rules" || fail 'cannot capture canonical rules'
     printf '%s\n' "$classical_candidates" > "$ASCLASH_CAPTURE_DIR/provider-names" || fail 'cannot capture provider names'
     printf '%s\n' "$referenced_providers" > "$ASCLASH_CAPTURE_DIR/providers" || fail 'cannot capture provider metadata'
+fi
+digest_providers=$referenced_providers
+if command -v grouped_digest_provider_rows >/dev/null 2>&1; then
+    required_top=$(printf '%s\n' "$rules" | grouped_rule_set_operands) || fail 'cannot extract grouped operands'
+    digest_providers=$(grouped_digest_provider_rows "$referenced_providers" "$required_top") || fail 'cannot select digest providers'
 fi
 base_dir=$(dirname "$CONFIG_FILE")
 digest_input=$(printf 'generator=9\n%s\n%s\n%s\nlimits=%s|%s\n' "$CONFIG_FILE" "$rules" "$classical_candidates" "$max_groups" "$max_cidrs")
@@ -58,7 +65,7 @@ while IFS='|' read -r provider behavior kind path; do
         digest_input="$digest_input\nmissing:$full"
     fi
 done <<EOF
-$referenced_providers
+$digest_providers
 EOF
 {
     [ -z "$parser_generation" ] || printf '%s\n' "$parser_generation"
