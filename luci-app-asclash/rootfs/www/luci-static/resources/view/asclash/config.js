@@ -331,7 +331,7 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
     ]);
 }
 
-function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, canApply, manualSaved, remoteSaved, copyRemote, additionalLocalButtons, isPreviewActive) {
+function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, canApply, manualSaved, remoteSaved, copyRemote, additionalLocalButtons, isPreviewActive, previewControls) {
     const profile = state.draft || state.profile || {};
     const light = view_asclash_utils.isLightTheme();
     const helper = '/opt/clash/bin/asclash-config-save';
@@ -353,8 +353,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     }
     const activationStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status' });
     const editorStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status' });
-    const previewStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status', 'data-tone': 'warning' },
-        _('Keep the Fake-IP preview in the local editor or cancel it before saving or activating the configuration.'));
+    const previewStatus = E('div', { hidden: '', class: 'asclash-apply-status asclash-preview-status', 'data-tone': 'warning' }, previewControls);
     function showEditorStatus(message, tone) {
         editorStatus.textContent = message;
         editorStatus.dataset.tone = tone;
@@ -1015,8 +1014,14 @@ return view.extend({
         const fakeIPIssues = E('div', { class: 'asclash-fakeip-issues' });
         const fakeIPNotice = E('div', { class: 'asclash-fakeip-notice', hidden: '' },
             [fakeIPFeedback, fakeIPChanges, fakeIPIssues]);
-        const fakeIPKeep = E('button', { type: 'button', class: 'btn', hidden: '', click: () => finishFakeIPPreview(true) }, _('Keep in local editor'));
-        const fakeIPCancel = E('button', { type: 'button', class: 'btn', hidden: '', click: () => finishFakeIPPreview(false) }, _('Cancel preview changes'));
+        const fakeIPPrompt = E('div', { role: 'status' });
+        const fakeIPKeep = E('button', { type: 'button', class: 'btn cbi-button-action', hidden: '', click: () => finishFakeIPPreview(true) }, _('Accept into draft'));
+        const fakeIPCancel = E('button', { type: 'button', class: 'btn', click: () => finishFakeIPPreview(false) }, _('Cancel preview'));
+        const fakeIPControls = [
+            E('strong', {}, _('Fake-IP filter preview')),
+            fakeIPPrompt,
+            E('div', { class: 'asclash-preview-buttons' }, [fakeIPKeep, fakeIPCancel])
+        ];
         const reasonLabels = {
             'connection-rule': _('This rule cannot be represented in the DNS filter. It is evaluated for the connection.'),
             'classical-domain-only': _('Only domain matches from this classical provider are used at DNS time.'),
@@ -1029,11 +1034,13 @@ return view.extend({
                 if (!keep) editor.setValue(fakeIPBase, -1);
                 fakeIPBase = null;
                 sourcePanel.updateControls();
+                sourcePanel.showEditorStatus(keep
+                    ? _('Filter added to the draft. Save the configuration to use it.')
+                    : _('Preview canceled. The previous draft was restored.'), 'success');
                 editor.setReadOnly(false);
                 updateEditStatus();
             }
             fakeIPKeep.hidden = true;
-            fakeIPCancel.hidden = true;
             fakeIPNotice.hidden = true;
             fakeIPPreview.disabled = false;
             fakeIPMode.disabled = false;
@@ -1051,6 +1058,7 @@ return view.extend({
             fakeIPChanges.replaceChildren();
             fakeIPIssues.replaceChildren();
             fakeIPFeedback.textContent = _('Loading…');
+            fakeIPPrompt.textContent = _('Preparing the selected filter…');
             try {
                 const report = await requestFakeIPPreview(yaml, mode, mode === 'rule' && sourceState.fakeIPCaptureRest);
                 if (revision !== fakeIPRevision || editorMode !== 'manual' || editor.getValue() !== shown) return;
@@ -1065,7 +1073,6 @@ return view.extend({
                 editor.setReadOnly(true);
                 editor.setValue(preview.yaml, -1);
                 editor.gotoLine(preview.row + 1, 0, true);
-                fakeIPCancel.hidden = false;
                 fakeIPKeep.hidden = !report.complete;
                 const diff = compareFakeIPEntries(report.currentEntries || [], report.entries);
                 const modeChanged = report.currentMode !== report.mode;
@@ -1097,12 +1104,16 @@ return view.extend({
                             E('div', { class: 'asclash-fakeip-reason' }, reasonLabels[issue.reason] || issue.reason)
                         ]))))
                 ]));
-                fakeIPFeedback.textContent = report.complete
-                    ? _('Keep in local editor makes the preview editable as an unsaved draft. Use the regular save action to apply it.')
-                    : _('This whitelist is incomplete. The preview cannot be kept as a replacement filter.');
+                fakeIPFeedback.textContent = '';
+                fakeIPPrompt.textContent = report.complete
+                    ? _('Review the changes below. Accept the filter to edit and save it, or cancel to restore your previous draft.')
+                    : _('This whitelist is incomplete. You can review it, choose Rule, or cancel to restore your draft.');
             } catch (_error) {
-                if (revision === fakeIPRevision)
-                    fakeIPFeedback.textContent = _('Could not generate the Fake-IP filter preview.');
+                if (revision === fakeIPRevision) {
+                    const message = _('Could not generate the Fake-IP filter preview.');
+                    fakeIPFeedback.textContent = fakeIPBase === null ? message : '';
+                    fakeIPPrompt.textContent = message;
+                }
             } finally {
                 if (revision === fakeIPRevision) {
                     fakeIPPreview.disabled = false;
@@ -1111,7 +1122,7 @@ return view.extend({
             }
         }
         fakeIPMode.addEventListener('change', () => { if (fakeIPBase !== null) showFakeIPPreview(); });
-        const fakeIPActions = E('div', { class: 'asclash-editor-actions' }, [fakeIPPreview, fakeIPMode, fakeIPKeep, fakeIPCancel]);
+        const fakeIPActions = E('div', { class: 'asclash-editor-actions' }, [fakeIPPreview, fakeIPMode]);
         fakeIPActions.hidden = !sourceState.fakeIPAssistant || editorMode !== 'manual';
         const editorSection = E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
             E('style', {}, `
@@ -1129,6 +1140,9 @@ return view.extend({
                 }
                 .asclash-apply-status[data-tone=success] { border-color:#198754;background:rgba(25,135,84,.16); }
                 .asclash-apply-status[data-tone=warning] { border-color:#ffc107;background:rgba(255,193,7,.13); }
+                .asclash-preview-status:not([hidden]) { display:grid;gap:6px; }
+                .asclash-preview-buttons { display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center; }
+
 
                 .asclash-fakeip-notice {
                     padding:10px;margin-bottom:10px;min-width:0;
@@ -1217,7 +1231,7 @@ return view.extend({
                     !window.confirm(_('Replace the contents of the local editor with the URL configuration?'))) return false;
                 manualBuffer = yaml;
                 return true;
-            }, additionalLocalButtons, () => fakeIPBase !== null);
+            }, additionalLocalButtons, () => fakeIPBase !== null, fakeIPControls);
         const view = E([
             E('div', {
                 'style': 'margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;'

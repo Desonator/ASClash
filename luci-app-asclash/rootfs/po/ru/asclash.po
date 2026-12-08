@@ -2743,20 +2743,12 @@ msgstr "Не удалось подготовить предпросмотр Fake
 msgid "To bypass Mihomo by destination address, add IPv4 CIDRs manually or import a GitHub list under Subnets that bypass the core. These exclusions take precedence over IP-CIDR interception and apply to the entire subnet. AND, protocol and destination port conditions are unavailable here."
 msgstr "Чтобы отправить IPv4-подсети мимо Mihomo, добавьте их вручную или импортируйте список с GitHub в разделе «Подсети мимо ядра». Исключения имеют приоритет над перехватом IP-CIDR и действуют на всю подсеть. Условия AND, протокол и порт назначения здесь задать нельзя."
 
-msgid "Keep in local editor"
-msgstr "Оставить в локальном редакторе"
 
-msgid "Cancel preview changes"
-msgstr "Отменить изменения предпросмотра"
 
 msgid "The inline preview requires an editable block-style DNS section."
 msgstr "Для предпросмотра в редакторе нужна секция DNS в блочном формате YAML."
 
-msgid "Keep in local editor makes the preview editable as an unsaved draft. Use the regular save action to apply it."
-msgstr "«Оставить в локальном редакторе» превращает предпросмотр в редактируемый черновик. Для применения воспользуйтесь обычной кнопкой сохранения."
 
-msgid "This whitelist is incomplete. The preview cannot be kept as a replacement filter."
-msgstr "Этот whitelist неполный. Его можно просмотреть, но нельзя использовать для замены фильтра."
 
 msgid "Connections made directly to an IPv4 address bypass DNS. ASClash sends them to Mihomo only when an interception rule matches. Add IP-CIDR entries or an IP-CIDR provider with a proxy rule in rules. Supported AND rules can narrow interception by transport or destination port."
 msgstr "Подключения сразу по IPv4 обходят DNS. ASClash отправит их в Mihomo, только если сработает правило перехвата. Добавьте в rules записи IP-CIDR или правило на IP-CIDR-провайдер с выходом через прокси. В поддерживаемых правилах AND можно уточнить протокол или порт назначения."
@@ -2789,8 +2781,6 @@ msgstr "Правил IPv4, обрабатываемых firewall ASClash: %d"
 msgid "Rule notes (%d)"
 msgstr "Пояснения к правилам (%d)"
 
-msgid "Keep the Fake-IP preview in the local editor or cancel it before saving or activating the configuration."
-msgstr "Перед сохранением или активацией оставьте предпросмотр Fake-IP в локальном редакторе или отмените его."
 
 msgid "Checking the configuration and preparing to restart Clash…"
 msgstr "Проверяем конфигурацию и готовим перезапуск Clash…"
@@ -2803,3 +2793,27 @@ msgstr "Не удалось подтвердить перезапуск Clash. �
 
 msgid "Checking and reloading the configuration…"
 msgstr "Проверяем и загружаем конфигурацию…"
+
+msgid "Accept into draft"
+msgstr "Принять в черновик"
+
+msgid "Cancel preview"
+msgstr "Отменить предпросмотр"
+
+msgid "Fake-IP filter preview"
+msgstr "Предпросмотр фильтра Fake-IP"
+
+msgid "Filter added to the draft. Save the configuration to use it."
+msgstr "Фильтр добавлен в черновик. Сохраните конфигурацию, чтобы применить фильтр."
+
+msgid "Preview canceled. The previous draft was restored."
+msgstr "Предпросмотр отменён. Прежний черновик восстановлен."
+
+msgid "Preparing the selected filter…"
+msgstr "Готовим фильтр для выбранного режима…"
+
+msgid "Review the changes below. Accept the filter to edit and save it, or cancel to restore your previous draft."
+msgstr "Проверьте изменения ниже. Примите фильтр, чтобы отредактировать и сохранить его, или отмените предпросмотр, чтобы вернуть прежний черновик."
+
+msgid "This whitelist is incomplete. You can review it, choose Rule, or cancel to restore your draft."
+msgstr "Этот Whitelist неполный. Его можно просмотреть, выбрать Rule или отменить предпросмотр, чтобы вернуть черновик."
