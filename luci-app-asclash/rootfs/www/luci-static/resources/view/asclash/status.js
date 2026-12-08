@@ -254,6 +254,11 @@ function createASClashUpdateSection(runtimeBadges) {
     const updateButton = E('button', { 'class': 'btn cbi-button-action', 'style': 'margin:0;display:none;' }, _('Update ASClash'));
     let updateAvailable = false;
     let pollTimer = null;
+    let pollInProgress = false;
+    const stopPolling = () => {
+        if (pollTimer !== null) clearInterval(pollTimer);
+        pollTimer = null;
+    };
     let reloadScheduled = false;
     let updateObserved = false;
 
@@ -299,12 +304,17 @@ function createASClashUpdateSection(runtimeBadges) {
 
     async function pollUpdateStatus() {
         if (!section.isConnected) {
-            if (pollTimer) clearInterval(pollTimer);
+            stopPolling();
             return;
         }
-        if (document.hidden) return;
+        if (document.hidden || pollInProgress) return;
+        pollInProgress = true;
         try {
             const state = String(await fs.read(statusFile)).trim().split('|');
+            if (!section.isConnected) {
+                stopPolling();
+                return;
+            }
             const phase = state[0] || 'idle';
             const version = state[1] || '';
             if (phase === 'queued' || phase === 'downloading') {
@@ -337,13 +347,13 @@ function createASClashUpdateSection(runtimeBadges) {
                     reloadScheduled = true;
                     setTimeout(() => window.location.reload(), 1800);
                 }
-                if (pollTimer) clearInterval(pollTimer);
+                stopPolling();
             } else if (phase === 'failed') {
                 setStatus('❌', _('ASClash update failed. Check the system log.'));
                 showAction(checkButton, true);
                 showAction(updateButton, false);
                 checkButton.disabled = false;
-                if (pollTimer) clearInterval(pollTimer);
+                stopPolling();
             } else if (phase !== 'idle' && phase !== '') {
                 setStatus('⏳', _('Another ASClash update is already in progress.'));
                 showAction(checkButton, false);
@@ -352,6 +362,8 @@ function createASClashUpdateSection(runtimeBadges) {
             return phase;
         } catch (_error) {
             // rpcd reloads during package installation; keep polling until it returns.
+        } finally {
+            pollInProgress = false;
         }
     }
 
@@ -366,7 +378,7 @@ function createASClashUpdateSection(runtimeBadges) {
             const result = await fs.exec('/opt/clash/bin/asclash-update', ['start']);
             if (result.code !== 0) throw new Error(result.stderr || _('ASClash update failed. Check the system log.'));
             updateObserved = true;
-            if (!pollTimer) pollTimer = setInterval(pollUpdateStatus, 1500);
+            if (pollTimer === null) pollTimer = setInterval(pollUpdateStatus, 1500);
             await pollUpdateStatus();
         } catch (_error) {
             setStatus('❌', _('ASClash update failed. Check the system log.'));
@@ -391,7 +403,7 @@ function createASClashUpdateSection(runtimeBadges) {
         if (['queued', 'downloading', 'installing'].includes(phase)) {
             checkButton.disabled = true;
             updateButton.disabled = true;
-            if (!pollTimer) pollTimer = setInterval(pollUpdateStatus, 1500);
+            if (pollTimer === null) pollTimer = setInterval(pollUpdateStatus, 1500);
         } else {
             checkForUpdate();
         }
@@ -874,12 +886,13 @@ return view.extend({
             statusRefreshRunning = true;
             try {
                 const current = await Promise.all([
-                    L.resolveDefault(fs.read('/opt/clash/config.yaml'), ''),
+                    L.resolveDefault(fs.read('/opt/clash/config.yaml'), null),
                     L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
                     L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
                     L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), ''),
                     L.resolveDefault(fs.read('/tmp/clash/fakeip_port_groups.digest'), '')
                 ]);
+                if (!root.isConnected || current[0] === null) return;
                 if (current[0] !== configContent) {
                     clearInterval(statusRefreshTimer);
                     window.location.reload();

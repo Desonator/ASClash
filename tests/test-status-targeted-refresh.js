@@ -63,23 +63,29 @@ async function simulatePackageUpdate(initialPhase) {
     let redraws = 0;
     const timers = [];
     let poll;
+    let readCount = 0;
+    let response;
+    const clicks = [];
     const renderUpdateSection = vm.runInNewContext(`
         ${status.slice(status.indexOf('function createASClashUpdateSection('), status.indexOf('function createSmartWeightsSection('))}
         createASClashUpdateSection
     `, {
         document: { hidden: false },
         window: { location: { reload() { redraws++; } } },
-        fs: { async read() { return phase; } },
+        fs: {
+            async read() { readCount++; return response ?? phase; },
+            async exec() { phase = "queued|4.8.6.2"; return { code: 0 }; }
+        },
         view_asclash_utils: {
             ASCLASH_VERSION: '4.8.6.1',
             async checkASClashPackageUpdate() { return '4.8.6.2'; }
         },
         compareASClashVersions: (a, b) => a.localeCompare(b),
         _: (label) => ({ format: () => label }),
-        E: () => ({ isConnected: true, style: {}, addEventListener() {}, appendChild() {}, setAttribute() {} }),
+        E: () => ({ isConnected: true, style: {}, addEventListener(event, callback) { if (event === "click") clicks.push(callback); }, appendChild() {}, setAttribute() {} }),
         setTimeout: (callback) => timers.push(callback),
         setInterval: (callback) => { poll = callback; return 1; },
-        clearInterval() {}
+        clearInterval() { poll = null; }
     });
     renderUpdateSection({});
     await timers.shift()();
@@ -87,7 +93,26 @@ async function simulatePackageUpdate(initialPhase) {
         async complete() {
             phase = 'done|4.8.6.2';
             await poll();
+            if (poll) await poll();
+        },
+        async failAndRetry() {
+            phase = "failed|4.8.6.2";
             await poll();
+            assert.equal(poll, null);
+            await clicks[0]();
+            await clicks[1]();
+            assert.equal(typeof poll, "function", "Retry must rearm the polling interval");
+        },
+        async checkSlowRead() {
+            let resolve;
+            response = new Promise(done => { resolve = done; });
+            const start = readCount;
+            const pending = poll();
+            const concurrent = poll();
+            assert.equal(readCount - start, 1, "A slow status RPC must not overlap a second poll");
+            resolve(phase);
+            await Promise.all([pending, concurrent]);
+            response = null;
         },
         flushReloads() {
             timers.splice(0).forEach((callback) => callback());
@@ -96,13 +121,49 @@ async function simulatePackageUpdate(initialPhase) {
     };
 }
 
+async function checkConfigReadFailure() {
+    let callback;
+    let redraws = 0;
+    let unavailable = true;
+    const start = status.indexOf("        let statusRefreshRunning = false;");
+    const end = status.indexOf("        return root;", start);
+    vm.runInNewContext(status.slice(start, end), {
+        root: { isConnected: true },
+        document: { hidden: false },
+        configContent: "mode: rule",
+        rulesetPath: "/",
+        FAKEIP_WHITELIST_SUMMARY_FILENAME: "plain",
+        GROUPED_FAKEIP_SUMMARY_FILENAME: "grouped",
+        fs: { async read(file) {
+            if (file !== "/opt/clash/config.yaml") return "";
+            if (unavailable) throw Error("RPC unavailable");
+            return "mode: direct";
+        } },
+        L: { resolveDefault(promise, fallback) { return promise.catch(() => fallback); } },
+        window: { location: { reload() { redraws++; } } },
+        setInterval(fn) { callback = fn; return 1; },
+        clearInterval() {}
+    });
+    await callback();
+    assert.equal(redraws, 0, "A failed config read must not reload the status view");
+    unavailable = false;
+    await callback();
+    assert.equal(redraws, 1, "A confirmed config change must still refresh the view");
+}
+
 (async () => {
     const stale = await simulatePackageUpdate('done|4.8.6.2');
     assert.strictEqual(stale.flushReloads(), 0, 'An old completion must not reload a newly opened view');
     const active = await simulatePackageUpdate('installing|4.8.6.2');
     await active.complete();
     assert.strictEqual(active.flushReloads(), 1, 'Observing an active update permits exactly one reload');
-    console.log('Status page targeted refresh and package update reload tests passed.');
+    const retry = await simulatePackageUpdate('installing|4.8.6.2');
+    await retry.checkSlowRead();
+    await retry.failAndRetry();
+    await retry.complete();
+    assert.equal(retry.flushReloads(), 1);
+    await checkConfigReadFailure();
+    console.log('Status page targeted refresh, package update retry and RPC isolation passed');
 })().catch((error) => {
     console.error(error);
     process.exitCode = 1;
