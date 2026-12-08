@@ -61,116 +61,65 @@ restore_upgrade_config_backup() {
 	return 0
 }
 
-# Function to set up clash directories
-setup_clash_directories() {
-	if [ "$USE_TMPFS_RULES" = "true" ]; then
-		# Setup ruleset in tmpfs with symlink from CLASH_DIR
-		if [ ! -d "$RULESET_TMPFS" ]; then
-			if ! mkdir -p "$RULESET_TMPFS"; then
-				msg "ERROR: Failed to create directory $RULESET_TMPFS"
-				return 1
-			fi
-			msg "Created directory '$RULESET_TMPFS'"
-		fi
-
-		if [ -L "$RULESET_LINK" ] && [ "$(readlink "$RULESET_LINK")" != "$RULESET_TMPFS" ]; then
-			if [ -d "$RULESET_LINK" ] && ! cp -a "$RULESET_LINK/." "$RULESET_TMPFS/"; then
-				msg "ERROR: Failed to preserve data from the previous ruleset target"
-				return 1
-			fi
-			rm -f "$RULESET_LINK" || return 1
-		fi
-		if [ ! -L "$RULESET_LINK" ]; then
-			if [ -e "$RULESET_LINK" ]; then
-				if [ ! -d "$RULESET_LINK" ] || ! cp -a "$RULESET_LINK/." "$RULESET_TMPFS/"; then
-					msg "ERROR: Failed to preserve existing ruleset data while switching to tmpfs"
-					return 1
-				fi
-				rm -rf "$RULESET_LINK" || return 1
-			fi
-			if ! ln -s "$RULESET_TMPFS" "$RULESET_LINK"; then
-				msg "ERROR: Failed to create symlink from '$RULESET_TMPFS' to '$RULESET_LINK'"
-				return 1
-			fi
-			msg "Created symlink from '$RULESET_TMPFS' to '$RULESET_LINK'"
-		fi
-
-		# Setup proxy_providers in tmpfs with symlink from CLASH_DIR
-		if [ ! -d "$PROXY_PROVIDERS_TMPFS" ]; then
-			if ! mkdir -p "$PROXY_PROVIDERS_TMPFS"; then
-				msg "ERROR: Failed to create directory $PROXY_PROVIDERS_TMPFS"
-				return 1
-			fi
-			msg "Created directory '$PROXY_PROVIDERS_TMPFS'"
-		fi
-
-		if [ -L "$PROXY_PROVIDERS_LINK" ] && [ "$(readlink "$PROXY_PROVIDERS_LINK")" != "$PROXY_PROVIDERS_TMPFS" ]; then
-			if [ -d "$PROXY_PROVIDERS_LINK" ] && ! cp -a "$PROXY_PROVIDERS_LINK/." "$PROXY_PROVIDERS_TMPFS/"; then
-				msg "ERROR: Failed to preserve data from the previous proxy-provider target"
-				return 1
-			fi
-			rm -f "$PROXY_PROVIDERS_LINK" || return 1
-		fi
-		if [ ! -L "$PROXY_PROVIDERS_LINK" ]; then
-			if [ -e "$PROXY_PROVIDERS_LINK" ]; then
-				if [ ! -d "$PROXY_PROVIDERS_LINK" ] || ! cp -a "$PROXY_PROVIDERS_LINK/." "$PROXY_PROVIDERS_TMPFS/"; then
-					msg "ERROR: Failed to preserve existing proxy-provider data while switching to tmpfs"
-					return 1
-				fi
-				rm -rf "$PROXY_PROVIDERS_LINK" || return 1
-			fi
-			if ! ln -s "$PROXY_PROVIDERS_TMPFS" "$PROXY_PROVIDERS_LINK"; then
-				msg "ERROR: Failed to create symlink from '$PROXY_PROVIDERS_TMPFS' to '$PROXY_PROVIDERS_LINK'"
-				return 1
-			fi
-			msg "Created symlink from '$PROXY_PROVIDERS_TMPFS' to '$PROXY_PROVIDERS_LINK'"
-		fi
-	else
-		# Use persistent storage under CLASH_DIR without tmpfs or symlinks
-		if [ -L "$RULESET_LINK" ]; then
-			local ruleset_migration="$CLASH_DIR/.ruleset-migration.$$"
-			rm -rf "$ruleset_migration"
-			mkdir -p "$ruleset_migration" && cp -a "$RULESET_LINK/." "$ruleset_migration/" || {
-				rm -rf "$ruleset_migration"
-				msg "ERROR: Failed to preserve tmpfs ruleset data while switching to persistent storage"
-				return 1
-			}
-			rm -f "$RULESET_LINK" && mv "$ruleset_migration" "$RULESET_LINK" || {
-				msg "ERROR: Failed to switch ruleset storage to persistent directory"
-				return 1
-			}
-		fi
-		if [ ! -d "$RULESET_LINK" ]; then
-			if ! mkdir -p "$RULESET_LINK"; then
-				msg "ERROR: Failed to create persistent ruleset directory $RULESET_LINK"
-				return 1
-			fi
-			msg "Created persistent ruleset directory '$RULESET_LINK'"
-		fi
-
-		if [ -L "$PROXY_PROVIDERS_LINK" ]; then
-			local proxy_migration="$CLASH_DIR/.proxy-providers-migration.$$"
-			rm -rf "$proxy_migration"
-			mkdir -p "$proxy_migration" && cp -a "$PROXY_PROVIDERS_LINK/." "$proxy_migration/" || {
-				rm -rf "$proxy_migration"
-				msg "ERROR: Failed to preserve tmpfs proxy-provider data while switching to persistent storage"
-				return 1
-			}
-			rm -f "$PROXY_PROVIDERS_LINK" && mv "$proxy_migration" "$PROXY_PROVIDERS_LINK" || {
-				msg "ERROR: Failed to switch proxy-provider storage to persistent directory"
-				return 1
-			}
-		fi
-		if [ ! -d "$PROXY_PROVIDERS_LINK" ]; then
-			if ! mkdir -p "$PROXY_PROVIDERS_LINK"; then
-				msg "ERROR: Failed to create persistent proxy_providers directory $PROXY_PROVIDERS_LINK"
-				return 1
-			fi
-			msg "Created persistent proxy_providers directory '$PROXY_PROVIDERS_LINK'"
+prepare_clash_storage() (
+	local path="$1" tmpfs="$2" previous="$1.asclash-previous" stage
+	# A crash between renames leaves the previous path recoverable.
+	if [ -e "$previous" ] || [ -L "$previous" ]; then
+		if [ -e "$path" ] || [ -L "$path" ]; then
+			rm -rf "$previous" || return 1
+		else
+			mv "$previous" "$path" || return 1
 		fi
 	fi
 
-	return 0
+	if [ "$USE_TMPFS_RULES" = true ]; then
+		mkdir -p "$tmpfs" || return 1
+		if [ -L "$path" ] && [ "$(readlink "$path")" = "$tmpfs" ]; then
+			return 0
+		fi
+	elif [ ! -L "$path" ]; then
+		mkdir -p "$path"
+		return $?
+	fi
+	if [ -e "$path" ] && [ ! -d "$path" ]; then
+		return 1
+	fi
+
+	stage=$(mktemp -d "$path.asclash-stage.XXXXXX") || return 1
+	trap 'rm -rf "$stage"' EXIT
+	if [ "$USE_TMPFS_RULES" = true ]; then
+		if [ -d "$path" ]; then
+			cp -a "$path/." "$tmpfs/" || return 1
+		fi
+		ln -s "$tmpfs" "$stage/next" || return 1
+	else
+		mkdir "$stage/next" || return 1
+		# After reboot a tmpfs link may have no target yet.
+		if [ -d "$path" ]; then
+			cp -a "$path/." "$stage/next/" || return 1
+		fi
+	fi
+	if [ -e "$path" ] || [ -L "$path" ]; then
+		mv "$path" "$previous" || return 1
+	fi
+	if ! mv "$stage/next" "$path"; then
+		if [ -e "$previous" ] || [ -L "$previous" ]; then
+			mv "$previous" "$path" || msg "ERROR: Previous storage retained at $previous"
+		fi
+		return 1
+	fi
+	rm -rf "$previous"
+)
+
+setup_clash_directories() {
+	prepare_clash_storage "$RULESET_LINK" "$RULESET_TMPFS" || {
+		msg "ERROR: Failed to prepare ruleset storage at $RULESET_LINK"
+		return 1
+	}
+	prepare_clash_storage "$PROXY_PROVIDERS_LINK" "$PROXY_PROVIDERS_TMPFS" || {
+		msg "ERROR: Failed to prepare proxy-provider storage at $PROXY_PROVIDERS_LINK"
+		return 1
+	}
 }
 
 write_dns_backup() {
