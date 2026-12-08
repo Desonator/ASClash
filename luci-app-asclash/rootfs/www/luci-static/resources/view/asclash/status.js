@@ -577,24 +577,28 @@ return view.extend({
     load: async function() {
         const config = L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
         const whitelistMode = config.then(detectFakeIpWhitelistMode);
-        const [whitelistSummary, groupedSummary, configContent, whitelistFile, whitelistSourceDigest, groupedSourceDigest, settingsContent, smartWeightsPreference] = await Promise.all([
-            L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
-            L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
+        const [isWhitelistMode, configContent, settingsContent, smartWeightsPreference, cidrData] = await Promise.all([
+            whitelistMode,
             config,
-            whitelistMode.then(enabled => enabled
-                ? L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), null) : ''),
-            L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), ''),
-            L.resolveDefault(fs.read('/tmp/clash/fakeip_port_groups.digest'), ''),
             L.resolveDefault(fs.read('/opt/clash/settings'), ''),
-            L.resolveDefault(fs.read('/opt/clash/.luci-smart-weights'), '')
+            L.resolveDefault(fs.read('/opt/clash/.luci-smart-weights'), ''),
+            whitelistMode.then(enabled => enabled ? Promise.all([
+                L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
+                L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
+                L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), null),
+                L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), ''),
+                L.resolveDefault(fs.read('/tmp/clash/fakeip_port_groups.digest'), '')
+            ]) : [])
         ]);
+        const [whitelistSummary = '', groupedSummary = '', whitelistFile = '',
+            whitelistSourceDigest = '', groupedSourceDigest = ''] = cidrData;
         const githubSource = (settingsContent.match(/^DIRECT_SUBNETS_URL=.*$/gm) || []).at(-1)?.slice('DIRECT_SUBNETS_URL='.length).trim();
         const githubSources = githubSource ? githubSource.split(/\s+/) : [];
         const githubStatus = githubSource ? await L.resolveDefault(
             fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status', 'sources']), null) : null;
         const [total = '', ...sourceStats] = githubStatus?.code === 0 ? githubStatus.stdout.trim().split('\n') : [];
         return {
-            isWhitelistMode: await whitelistMode,
+            isWhitelistMode,
             githubTotal: /^\d+\|\d+$/.test(total) ? total.split('|')[0] : '0',
             githubRows: githubSources.flatMap((source, index) => {
                 const stat = /^(\d+)\|(\d+)$/.exec(sourceStats[index] || '');
@@ -893,10 +897,12 @@ return view.extend({
             try {
                 const current = await Promise.all([
                     L.resolveDefault(fs.read('/opt/clash/config.yaml'), null),
-                    L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
-                    L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
-                    L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), ''),
-                    L.resolveDefault(fs.read('/tmp/clash/fakeip_port_groups.digest'), '')
+                    ...(isWhitelistMode ? [
+                        L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
+                        L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
+                        L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), ''),
+                        L.resolveDefault(fs.read('/tmp/clash/fakeip_port_groups.digest'), '')
+                    ] : [])
                 ]);
                 if (!root.isConnected || current[0] === null) return;
                 if (current[0] !== configContent) {
@@ -905,8 +911,10 @@ return view.extend({
                     return;
                 }
 
+                if (!isWhitelistMode) return;
+
                 let currentWhitelistFile = whitelistFile;
-                if (isWhitelistMode && (current[3] !== whitelistSourceDigest || whitelistFile === null))
+                if (current[3] !== whitelistSourceDigest || whitelistFile === null)
                     currentWhitelistFile = await L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), null);
                 if (!root.isConnected) return;
                 if (currentWhitelistFile === null) {
@@ -917,8 +925,7 @@ return view.extend({
                 if (current[1] !== whitelistSummary || current[2] !== groupedSummary ||
                     currentWhitelistFile !== whitelistFile || current[3] !== whitelistSourceDigest ||
                     current[4] !== groupedSourceDigest) {
-                    if (isWhitelistMode &&
-                        (current[1] !== whitelistSummary || currentWhitelistFile !== whitelistFile))
+                    if (current[1] !== whitelistSummary || currentWhitelistFile !== whitelistFile)
                         whitelistStats = getWhitelistSummaryData(current[1], currentWhitelistFile);
                     [, whitelistSummary, groupedSummary, whitelistSourceDigest, groupedSourceDigest] = current;
                     whitelistFile = currentWhitelistFile;
