@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"gopkg.in/yaml.v3"
@@ -149,7 +151,31 @@ func writeDirectMRSCache(source, digest string, input io.Reader, output io.Write
 	if len(rows) == 0 {
 		return errors.New("GitHub subnet list is empty")
 	}
-	return encodeDirectSubnetCache(raw, digest, sortedUnique(rows), output)
+	sourceJSON, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	digestJSON, err := json.Marshal(digest)
+	if err != nil {
+		return err
+	}
+	writer := bufio.NewWriter(output)
+	fmt.Fprintf(writer, `{"source":%s,"updated":%d,"rows":[`, sourceJSON, time.Now().Unix())
+	for i, row := range sortedUnique(rows) {
+		if i != 0 {
+			writer.WriteByte(',')
+		}
+		// Rows are serialized IPv4 prefixes produced by walkCIDRMRS.
+		writer.WriteByte('"')
+		writer.WriteString(row)
+		writer.WriteByte('"')
+	}
+	writer.WriteByte(']')
+	if digest != "" {
+		fmt.Fprintf(writer, `,"digest":%s`, digestJSON)
+	}
+	writer.WriteString("}\n")
+	return writer.Flush()
 }
 
 func writeListFile(path string, write func(*os.File) error) error {
