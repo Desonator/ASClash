@@ -591,9 +591,26 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const cardStyle = 'box-sizing:border-box;min-width:0;margin:10px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;background:' +
         (light ? '#f9f9f9' : 'rgba(255,255,255,.05)') + ';';
 
+    const attempt = state.lastAttempt;
+    const attemptMessages = {
+        checking: _('Checking the URL source…'),
+        unchanged: _('Configuration is unchanged.'),
+        updated: _('New configuration saved.'),
+        'download-failed': _('Could not download the configuration from the URL source.'),
+        'validation-failed': _('The downloaded configuration failed validation.'),
+        failed: _('Could not finish the scheduled configuration update. Check the system log.')
+    };
+    const attemptTone = attempt?.result === 'checking' ? 'pending'
+        : ['unchanged', 'updated'].includes(attempt?.result) ? 'success' : 'warning';
     const body = E('div', { id: 'asclash-source-fields' }, [
         ...(remoteActive && state.updated ? [E('p', { class: 'cbi-section-descr', style: 'margin:6px 0;' },
-            _('URL configuration applied: %s').format(new Date(state.updated * 1000).toLocaleString()))] : []),
+            _('Last successful URL check or activation: %s').format(new Date(state.updated * 1000).toLocaleString()))] : []),
+        ...(remoteActive && attempt && attemptMessages[attempt.result] ? [E('div', {
+            role: 'status', class: 'asclash-apply-status', 'data-tone': attemptTone
+        }, [
+            E('strong', {}, _('Last scheduled check: %s').format(new Date(attempt.started * 1000).toLocaleString())),
+            E('div', {}, attemptMessages[attempt.result])
+        ])] : []),
         ...(urlEnabled ? [E('div', { role: 'group', 'aria-label': _('Configuration to edit'),
             style: 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;' }, modeButtons)] : []),
         remoteFields,

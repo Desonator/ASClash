@@ -173,12 +173,23 @@ ASClash can run YAML you edit locally or a complete Mihomo configuration from an
 <summary>Download, validate and activate a remote configuration</summary>
 
 1. Turn on **Download configuration from a URL** under **Settings → Additional Settings**.
-2. Open **Configuration → Configuration source**, choose **Configuration from URL**, and enter a trusted HTTPS URL and an interval in hours. Use `0` for manual updates or `1–168` for periodic refreshes of an active URL profile.
+2. Open **Configuration → Configuration source**, choose **Configuration from URL**, and enter a trusted HTTPS URL. Choose manual updates, an interval of 1–168 hours, or a daily time on the router.
 3. Select **Download from URL**. ASClash prepares and validates the YAML and opens a read-only preview. Downloading leaves the active configuration in place.
 4. Select **Make configuration active** to apply the downloaded YAML. Applying it restarts Clash if the service is running. If application fails, ASClash attempts to restore the previous configuration.
 5. To edit the download, select **Copy to local editor**. To return to the manual profile, select **Local configuration** and make it active. Return to the local profile before disabling URL downloads.
 
-ASClash inserts its managed proxy-mode and Tun stack settings during YAML preparation. Validation checks the installed core and ASClash firewall requirements. The HTTPS source must return a complete YAML configuration supported by your core. Scheduled updates can replace the active URL profile. Set the interval to `0` if you want to review each download manually.
+ASClash inserts its managed proxy-mode and Tun stack settings during YAML preparation. Validation checks the installed core and ASClash firewall requirements. The HTTPS source must return a complete YAML configuration supported by your core. The schedule can be saved separately for the active URL. Manual mode and switching to the local configuration remove the URL update job from cron. ASClash revalidates scheduled downloads, restarts a running Clash when the YAML changes, and shows the latest scheduled result in the source card. Identical YAML only updates the timestamp.
+
+</details>
+
+### Fake-IP filter assistant
+
+Enable the Fake-IP assistant under **Settings → Additional Settings** to preview a proposed Whitelist or Rule filter in the local editor. You can accept it into your draft or cancel it. The regular configuration save action applies accepted changes.
+
+<details>
+<summary>How the assistant builds the filter</summary>
+
+The assistant uses domain rules and references to providers. Supported IPv4 firewall rules are handled separately by ASClash. The reverse Rule policy suggests `real-ip` for eligible DIRECT domains and `MATCH,fake-ip` for the rest. Connections made directly to an IPv4 address still depend on firewall interception rules. URL profiles keep the filter supplied by their source.
 
 </details>
 

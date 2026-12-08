@@ -59,6 +59,18 @@ type sourceDraft struct {
 }
 
 const sourceDraftFile = ".config-source-url-draft.json"
+const sourceAttemptFile = "/tmp/asclash-config-source-attempt.json"
+
+type sourceAttempt struct {
+	Started int64  `json:"started"`
+	Result  string `json:"result"`
+}
+
+func saveSourceAttempt(attempt sourceAttempt) {
+	_ = writeListFile(sourceAttemptFile, func(file *os.File) error {
+		return json.NewEncoder(file).Encode(attempt)
+	})
+}
 
 func decodeSourceDraft(reader io.Reader) (sourceDraft, error) {
 	var draft sourceDraft
@@ -802,11 +814,21 @@ func runConfigSource(args []string) error {
 			value, _ := exec.Command("date", "+%Y-%m-%d %H:%M %Z").Output()
 			routerTime = strings.TrimSpace(string(value))
 		}
+		var attempt *sourceAttempt
+		if state.Mode == "remote" {
+			if data, err := os.ReadFile(sourceAttemptFile); err == nil {
+				var record sourceAttempt
+				if json.Unmarshal(data, &record) == nil && record.Started > 0 {
+					attempt = &record
+				}
+			}
+		}
 		return json.NewEncoder(os.Stdout).Encode(struct {
 			configSourceState
-			URLEnabled bool   `json:"urlEnabled"`
-			RouterTime string `json:"routerTime,omitempty"`
-		}{state, urlEnabled, routerTime})
+			URLEnabled  bool           `json:"urlEnabled"`
+			RouterTime  string         `json:"routerTime,omitempty"`
+			LastAttempt *sourceAttempt `json:"lastAttempt,omitempty"`
+		}{state, urlEnabled, routerTime, attempt})
 	case "manual-draft":
 		paths := []string{".config-source-manual-draft.yaml", "config.yaml"}
 		if state.Mode == "remote" {
@@ -882,7 +904,21 @@ func runConfigSource(args []string) error {
 	return applySourceConfig(args[0], statePath, state, global, downloadedYAML)
 }
 
-func applySourceConfig(action, statePath string, state configSourceState, profile configSourceProfile, downloadedYAML string) error {
+func applySourceConfig(action, statePath string, state configSourceState, profile configSourceProfile, downloadedYAML string) (resultErr error) {
+	attempt := sourceAttempt{}
+	if action == "tick" {
+		attempt = sourceAttempt{Started: time.Now().Unix(), Result: "checking"}
+		saveSourceAttempt(attempt)
+		defer func() {
+			if resultErr != nil && (attempt.Result == "checking" || attempt.Result == "unchanged" || attempt.Result == "updated") {
+				attempt.Result = "failed"
+			}
+			saveSourceAttempt(attempt)
+			if resultErr != nil {
+				_ = exec.Command("logger", "-t", "asclash-config-source", "Scheduled configuration update: "+attempt.Result).Run()
+			}
+		}()
+	}
 	worker := filepath.Join(configSourceDir, "bin/asclash-config-save")
 	manualPath := filepath.Join(configSourceDir, ".config-source-manual.yaml")
 	activePath := filepath.Join(configSourceDir, "config.yaml")
@@ -925,6 +961,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			body, fetchErr = fetchSourceYAML(requestProfile, core, client)
 			transport.CloseIdleConnections()
 			if fetchErr != nil {
+				attempt.Result = "download-failed"
 				return fetchErr
 			}
 		} else if err := requestProfile.validate(); err != nil {
@@ -936,6 +973,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		}
 	}
 	if err != nil {
+		attempt.Result = "validation-failed"
 		return err
 	}
 	stage, err := os.CreateTemp(configSourceDir, "config.yaml.tmp-source-")
@@ -948,6 +986,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		return errors.New("could not write source configuration")
 	}
 	if runSourceCommand(worker, "validate-config", stage.Name(), "full") != nil {
+		attempt.Result = "validation-failed"
 		return errors.New("source rejected by core or firewall validation")
 	}
 	switch action {
@@ -977,11 +1016,14 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		}
 	}
 	if bytes.Equal(current, candidate) {
+		attempt.Result = "unchanged"
 		err = writeSourceState(statePath, next)
 	} else {
+		attempt.Result = "updated"
 		err = commitSourceTransaction(configSourceDir, worker, statePath, stage.Name(), rev, current, candidate, next, runSourceCommand)
 	}
 	if err == nil && (action == "manual" || action == "remote") {
+		_ = os.Remove(sourceAttemptFile)
 		if runSourceCommand(worker, "source", "sync-cron") != nil {
 			return errors.New("configuration is active; could not update its schedule")
 		}

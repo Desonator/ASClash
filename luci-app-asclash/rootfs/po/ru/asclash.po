@@ -2892,3 +2892,27 @@ msgstr "Более раннее правило соединения может �
 
 msgid "This filter is incomplete. Review the rule notes or cancel to restore your draft."
 msgstr "Фильтр неполный. Проверьте пояснения к правилам или отмените предпросмотр, чтобы вернуть черновик."
+
+msgid "Checking the URL source…"
+msgstr "Проверяем источник по URL…"
+
+msgid "Configuration is unchanged."
+msgstr "Конфигурация не изменилась."
+
+msgid "New configuration saved."
+msgstr "Новая конфигурация сохранена."
+
+msgid "Could not download the configuration from the URL source."
+msgstr "Не удалось скачать конфигурацию из источника."
+
+msgid "The downloaded configuration failed validation."
+msgstr "Загруженная конфигурация не прошла проверку."
+
+msgid "Could not finish the scheduled configuration update. Check the system log."
+msgstr "Не удалось завершить обновление конфигурации по расписанию. Проверьте системный журнал."
+
+msgid "Last successful URL check or activation: %s"
+msgstr "Последняя успешная проверка или активация URL: %s"
+
+msgid "Last scheduled check: %s"
+msgstr "Последняя проверка по расписанию: %s"
