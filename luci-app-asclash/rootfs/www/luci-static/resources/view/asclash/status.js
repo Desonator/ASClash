@@ -873,8 +873,6 @@ return view.extend({
         // Provider-derived summaries can be regenerated shortly after Mihomo
         // starts because rule-provider files live in tmpfs. Refresh this view
         // when their persisted summaries/digests or config actually change.
-        let snapshot = JSON.stringify([configContent, whitelistSummary, groupedSummary,
-            whitelistFile, whitelistSourceDigest, groupedSourceDigest]);
         let statusRefreshRunning = false;
         let statusRefreshTimer;
         statusRefreshTimer = setInterval(async function() {
@@ -908,10 +906,11 @@ return view.extend({
                     current[3] = whitelistSourceDigest;
                 }
 
-                const nextValues = [current[0], current[1], current[2], currentWhitelistFile, current[3], current[4]];
-                const nextSnapshot = JSON.stringify(nextValues);
-                if (nextSnapshot !== snapshot) {
-                    [, whitelistSummary, groupedSummary, whitelistFile, whitelistSourceDigest, groupedSourceDigest] = nextValues;
+                if (current[1] !== whitelistSummary || current[2] !== groupedSummary ||
+                    currentWhitelistFile !== whitelistFile || current[3] !== whitelistSourceDigest ||
+                    current[4] !== groupedSourceDigest) {
+                    [, whitelistSummary, groupedSummary, whitelistSourceDigest, groupedSourceDigest] = current;
+                    whitelistFile = currentWhitelistFile;
                     const expandedCards = Array.from(firewallContainer.querySelectorAll('.asclash-firewall-card')).map(card => {
                         const details = card.querySelector('.asclash-faq');
                         return !!(details && details.open);
@@ -920,7 +919,6 @@ return view.extend({
                     firewallContainer.querySelectorAll('.asclash-firewall-card .asclash-faq').forEach((details, index) => {
                         details.open = expandedCards[index] || false;
                     });
-                    snapshot = nextSnapshot;
                 }
             } finally {
                 statusRefreshRunning = false;
