@@ -1855,7 +1855,14 @@ func directSubnetURL(value string) (string, error) {
 }
 
 func parseDirectSubnet(entry string) (netip.Prefix, error) {
+	return parseDirectSubnetPrefix(entry, false)
+}
+
+func parseDirectSubnetPrefix(entry string, ignoreIPv6 bool) (netip.Prefix, error) {
 	prefix, err := netip.ParsePrefix(strings.TrimSpace(entry))
+	if err == nil && ignoreIPv6 && prefix.Addr().Is6() {
+		return netip.Prefix{}, nil
+	}
 	if err != nil || !prefix.Addr().Is4() || prefix.Bits() == 0 {
 		return netip.Prefix{}, fmt.Errorf("invalid DIRECT subnet: %q", entry)
 	}
@@ -1877,14 +1884,12 @@ func readRemoteDirectSubnetFormat(input io.Reader, convertedMRS bool) ([]string,
 	var rows []string
 	readEntry := func(entry string) error {
 		entry = configScalar(entry)
-		if convertedMRS {
-			if prefix, err := netip.ParsePrefix(entry); err == nil && prefix.Addr().Is6() {
-				return nil
-			}
-		}
-		prefix, err := parseDirectSubnet(entry)
+		prefix, err := parseDirectSubnetPrefix(entry, convertedMRS)
 		if err != nil {
 			return err
+		}
+		if !prefix.IsValid() {
+			return nil
 		}
 		rows = append(rows, prefix.String())
 		if len(rows) > directSubnetMaxRows {
