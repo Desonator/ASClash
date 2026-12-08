@@ -1890,7 +1890,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         E('div', { style: 'margin-top:5px;padding:8px 10px;border:1px solid rgba(22,132,214,.34);border-inline-start:3px solid #1684d6;border-radius:4px;' +
             (light ? 'background:rgba(22,132,214,.07);' : 'background:rgba(22,132,214,.12);') + SETTINGS_DESCRIPTION_STYLE }, [
             E('p', { style: 'margin:0 0 6px;' }, _('Use a trusted HTTPS subscription only if you intend to use its rules and proxy servers on this router. A downloaded configuration can change DNS, traffic routing and listeners. Review the YAML before activating it.')),
-            E('p', { style: 'margin:0;' }, _('Scheduled updates can replace the active URL configuration. Use an interval of 0 to review each download manually. To disable downloads, first make the local configuration active.'))
+            E('p', { style: 'margin:0;' }, _('Scheduled updates can replace the active URL configuration. Select Manual update to review each download before applying it. To disable downloads, first make the local configuration active.'))
         ]),
         E('div', { style: cardDescStyle }, sourceState?.mode === 'remote'
             ? _('Activate the local configuration before disabling URL downloads.')

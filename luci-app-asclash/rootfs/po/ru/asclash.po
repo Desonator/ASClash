@@ -2486,8 +2486,8 @@ msgstr "Скачивание профиля по URL"
 msgid "Use a trusted HTTPS subscription only if you intend to use its rules and proxy servers on this router. A downloaded configuration can change DNS, traffic routing and listeners. Review the YAML before activating it."
 msgstr "Включайте этот режим, если понимаете, зачем роутеру нужна удалённая конфигурация. Используйте доверенный HTTPS-источник. Загруженный YAML может изменить DNS, маршрутизацию и слушатели, поэтому просмотрите его перед активацией."
 
-msgid "Scheduled updates can replace the active URL configuration. Use an interval of 0 to review each download manually. To disable downloads, first make the local configuration active."
-msgstr "Обновления по расписанию могут заменить активную конфигурацию из URL. Укажите интервал 0, чтобы проверять каждую загрузку вручную. Перед отключением загрузки сделайте локальную конфигурацию активной."
+msgid "Scheduled updates can replace the active URL configuration. Select Manual update to review each download before applying it. To disable downloads, first make the local configuration active."
+msgstr "Обновления по расписанию могут заменить активную конфигурацию из URL. Выберите «Вручную», чтобы проверять каждую загрузку перед применением. Перед отключением загрузки сделайте локальную конфигурацию активной."
 
 msgid "Adds a URL source to the configuration tab. Enable it only if you need to use a remote subscription."
 msgstr "Добавляет источник по URL во вкладке «Конфигурация». Включайте только для работы с удалённой подпиской."
