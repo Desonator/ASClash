@@ -5,7 +5,7 @@ set -u
 
 API_URL="https://api.github.com/repos/Desonator/ASClash/releases/latest"
 STATUS_FILE="/tmp/asclash-update.status"
-LOCK_DIR="/tmp/asclash-update.lock"
+LOCK_FILE="/var/run/asclash-package-update.flock"
 LOG_TAG="asclash-update"
 
 log() {
@@ -122,9 +122,10 @@ package_install_confirmed() {
 }
 
 run_update() {
-	local release version url format package_file
-	trap 'rm -f "$LOCK_DIR/pid"; rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
-	trap 'exit 1' HUP INT TERM
+	local release url format
+	version="" package_dir="" package_file=""
+	trap '[ -z "$package_file" ] || rm -f "$package_file"; [ -z "$package_dir" ] || rmdir "$package_dir"' EXIT
+	trap 'write_status failed "$version"; exit 1' INT TERM
 	format=$(get_package_format) || {
 		write_status failed ""
 		log "No supported OpenWrt package manager found"
@@ -138,7 +139,11 @@ run_update() {
 	version=${release%%|*}
 	url=${release#*|}
 	write_status downloading "$version" || return 1
-	package_file="/tmp/luci-app-asclash-update-$$.$format"
+	if ! package_dir=$(mktemp -d /tmp/luci-app-asclash-update.XXXXXX); then
+		write_status failed "$version"
+		return 1
+	fi
+	package_file="$package_dir/luci-app-asclash.$format"
 	if ! curl -fLsS --retry 2 --connect-timeout 15 --max-time 300 "$url" -o "$package_file"; then
 		rm -f "$package_file"
 		write_status failed "$version"
@@ -147,9 +152,9 @@ run_update() {
 	fi
 	write_status installing "$version" || { rm -f "$package_file"; return 1; }
 	if [ "$format" = "apk" ]; then
-		apk add --allow-untrusted "$package_file" >/tmp/asclash-update-install.log 2>&1
+		apk add --allow-untrusted "$package_file" >/tmp/asclash-update-install.log 2>&1 9>&-
 	else
-		opkg install "$package_file" >/tmp/asclash-update-install.log 2>&1
+		opkg install "$package_file" >/tmp/asclash-update-install.log 2>&1 9>&-
 	fi
 	local install_result=$?
 	rm -f "$package_file"
@@ -183,41 +188,23 @@ case "${1:-}" in
 		fi
 		;;
 	start)
-		mkdir -p /tmp || exit 1
-		if [ -d "$LOCK_DIR" ]; then
-			lock_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
-			case "$lock_pid" in
-				''|*[!0-9]*)
-					printf 'running\n'
-					exit 0
-					;;
-			esac
-			if kill -0 "$lock_pid" 2>/dev/null; then
-				printf 'running\n'
-				exit 0
-			fi
-			rm -f "$LOCK_DIR/pid"
-			rmdir "$LOCK_DIR" 2>/dev/null || {
-				printf 'running\n'
-				exit 0
-			}
-		fi
-		if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-			printf 'running\n'
+		exec 9>>"$LOCK_FILE" || exit 1
+		if ! flock -n 9; then
+			printf '%s\n' running
 			exit 0
 		fi
-		write_status queued "" || { rmdir "$LOCK_DIR"; exit 1; }
-		if command -v setsid >/dev/null 2>&1; then
-			setsid "$0" run >/dev/null 2>&1 </dev/null &
-		else
-			"$0" run >/dev/null 2>&1 </dev/null &
-		fi
-		printf '%s\n' "$!" > "$LOCK_DIR/pid" 2>/dev/null || true
+		# A worker from a previous package can still be finishing the upgrade.
+		legacy_pid=$(cat /tmp/asclash-update.lock/pid 2>/dev/null) || legacy_pid=""
+		case "$legacy_pid" in
+			''|*[!0-9]*) ;;
+			*) if grep -aq asclash-update "/proc/$legacy_pid/cmdline" 2>/dev/null; then
+				printf '%s\n' running
+				exit 0
+			fi ;;
+		esac
+		write_status queued "" || exit 1
+		( trap '' HUP; run_update ) </dev/null >/dev/null 2>&1 &
 		printf '%s\n' started
-		;;
-	run)
-		[ -d "$LOCK_DIR" ] || exit 1
-		run_update
 		;;
 	*)
 		exit 2

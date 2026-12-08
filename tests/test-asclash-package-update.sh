@@ -128,3 +128,64 @@ package_install_confirmed apk 'https://example.test/luci-app-asclash-4.8.6.4_rc1
 if package_install_confirmed apk 'https://example.test/luci-app-asclash-4.8.6.4-r1_aarch64_cortex-a53.apk'; then exit 1; fi
 
 printf '%s\n' 'ASClash package release selection and installed version confirmation tests passed.'
+
+# Exercise the real asynchronous entry point with an isolated package manager.
+mkdir -p "$TEST_DIR/bin" "$TEST_DIR/legacy.lock"
+printf '%s\n' "DISTRIB_ARCH='aarch64_cortex-a53'" > "$TEST_DIR/release"
+printf '%s\n' aarch64_cortex-a53 > "$TEST_DIR/architectures"
+sed -e "s|/var/run/asclash-package-update.flock|$TEST_DIR/update.flock|g" \
+    -e "s|/tmp/asclash-update.lock|$TEST_DIR/legacy.lock|g" \
+    -e "s|/tmp/asclash-update.status|$TEST_DIR/update.status|g" \
+    -e "s|/tmp/asclash-update-install.log|$TEST_DIR/install.log|g" \
+    -e "s|/tmp/luci-app-asclash-update\.|$TEST_DIR/file.|g" \
+    -e "s|/etc/openwrt_release|$TEST_DIR/release|g" \
+    -e "s|/etc/apk/arch|$TEST_DIR/architectures|g" "$HELPER" > "$TEST_DIR/worker"
+export TEST_DIR
+cat > "$TEST_DIR/bin/curl" <<'STUB'
+#!/bin/sh
+case "$*" in
+    *api.github.com*) cat "$TEST_DIR/multi.json" ;;
+    *) for arg do output=$arg; done; printf 'package\n' > "$output" ;;
+esac
+STUB
+cat > "$TEST_DIR/bin/apk" <<'STUB'
+#!/bin/sh
+case "$1" in
+    add)
+        [ ! -e "/proc/$$/fd/9" ] || exit 91
+        [ -f "$3" ] || exit 92
+        printf '%s\n' add >> "$TEST_DIR/installs"
+        if [ -f "$TEST_DIR/fail" ]; then exit 7; fi
+        if [ -f "$TEST_DIR/hold" ]; then sleep 1; fi
+        ;;
+    list) printf '%s\n' 'luci-app-asclash 4.8.2.46-r1' ;;
+    *) exit 2 ;;
+esac
+STUB
+printf '%s\n' '#!/bin/sh' 'exit 0' > "$TEST_DIR/bin/logger"
+chmod +x "$TEST_DIR/bin/"*
+PATH="$TEST_DIR/bin:$PATH"
+export PATH
+wait_for_status() {
+    for attempt in 1 2 3 4 5; do
+        if grep -Fqx "$1|4.8.2.46" "$TEST_DIR/update.status" 2>/dev/null &&
+            flock -n "$TEST_DIR/update.flock" true; then return 0; fi
+        sleep 1
+    done
+    cat "$TEST_DIR/update.status" "$TEST_DIR/install.log" >&2
+    return 1
+}
+: > "$TEST_DIR/hold"
+[ "$(sh "$TEST_DIR/worker" start)" = started ]
+[ "$(sh "$TEST_DIR/worker" start)" = running ]
+wait_for_status done
+[ "$(wc -l < "$TEST_DIR/installs")" -eq 1 ]
+: > "$TEST_DIR/fail"
+[ "$(sh "$TEST_DIR/worker" start)" = started ]
+wait_for_status failed
+rm "$TEST_DIR/fail"
+[ "$(sh "$TEST_DIR/worker" start)" = started ]
+wait_for_status done
+[ "$(wc -l < "$TEST_DIR/installs")" -eq 3 ]
+for directory in "$TEST_DIR"/file.*; do [ ! -e "$directory" ]; done
+printf '%s\n' 'Updater locking, retry and package cleanup passed.'
