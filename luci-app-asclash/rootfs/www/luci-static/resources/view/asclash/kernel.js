@@ -200,7 +200,7 @@ function createKernelCandidatePanel(onApplied) {
 	const backupPath = '/opt/clash/.kernel-last-config.yaml';
 	const status = E('div', { role: 'status' });
 	const editor = E('textarea', { class: 'cbi-input-text', spellcheck: 'false',
-		'aria-label': _('Configuration draft for the candidate kernel'), style: 'width:100%;min-height:16rem;font-family:monospace;' });
+		'aria-label': _('Configuration draft for the candidate kernel'), style: 'display:block;width:100%;box-sizing:border-box;min-height:16rem;font-family:monospace;' });
 	const downloadYaml = async (path, filename) => {
 		const data = await fs.read(path);
 		const url = URL.createObjectURL(new Blob([data], { type: 'application/yaml' }));
@@ -218,15 +218,18 @@ function createKernelCandidatePanel(onApplied) {
 		}
 	} }, label);
 	const backup = download(_('Download last working configuration'), backupPath, 'asclash-last-working.yaml');
-	const heading = E('strong');
-	const editorBlock = E('div', { style: 'display:grid;gap:8px;' }, [
-		heading,
+	const current = download(_('Download current configuration'), currentPath, 'asclash-current.yaml');
+	const heading = E('strong', { style: 'flex:1 1 18rem;min-width:0;overflow-wrap:anywhere;' });
+	const downloads = E('div', { style: 'display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;' }, [current, backup]);
+	const header = E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;' },
+		[heading, downloads]);
+	const editorBlock = E('div', { style: 'display:grid;gap:8px;margin-top:8px;' }, [
 		E('div', {}, _('The current configuration did not pass validation with the candidate. Edit a draft below and check it before switching.')),
 		editor
 	]);
-	const actions = E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;' });
+	const actions = E('div', { style: 'display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:12px;' });
 	const panel = E('div', { style: 'margin-top:10px;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:4px;' },
-		[editorBlock, actions, backup, status]);
+		[header, editorBlock, actions, status]);
 	panel.hidden = true;
 	let candidate = '', busy = false, verified = null;
 	const run = action => async () => {
@@ -259,11 +262,14 @@ function createKernelCandidatePanel(onApplied) {
 		}
 	};
 	const check = E('button', { type: 'button', class: 'btn', click: run('check') }, _('Save and check draft'));
-	const activate = E('button', { type: 'button', class: 'btn cbi-button-action', click: run('activate') }, _('Switch kernel and configuration'));
-	actions.append(download(_('Download current configuration'), currentPath, 'asclash-current.yaml'), check, activate);
+	const activate = E('button', { type: 'button', class: 'btn', click: run('activate') }, _('Switch kernel and configuration'));
+	actions.append(check, activate);
 	function updateButtons() {
 		check.disabled = busy || !editor.value.trim();
-		activate.disabled = busy || verified === null || editor.value !== verified;
+		const ready = verified !== null && editor.value === verified;
+		activate.disabled = busy || !ready;
+		check.classList.toggle('cbi-button-action', !ready && !check.disabled);
+		activate.classList.toggle('cbi-button-action', ready && !activate.disabled);
 	}
 	editor.addEventListener('input', updateButtons);
 	async function refresh() {
@@ -273,7 +279,9 @@ function createKernelCandidatePanel(onApplied) {
 		panel.hidden = !token && hasBackup !== 'true';
 		editorBlock.style.display = token ? 'grid' : 'none';
 		actions.style.display = token ? 'flex' : 'none';
+		heading.hidden = current.hidden = !token;
 		backup.hidden = hasBackup !== 'true';
+		downloads.style.marginInlineStart = token ? '' : 'auto';
 		if (candidate !== token) {
 			candidate = token;
 			verified = null;
