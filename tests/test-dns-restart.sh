@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sed -n -e '/^activate_clash_dns() {/,/^}/p' -e '/^restart() {/,/^}/p' \
     -e '/^wait_for_clash_stop() {/,/^}/p' \
-    -e '/^stop_service() {/,/^}/p' -e '/^validate_clash_config() {/,/^}/p' \
+    -e '/^stop_service() {/,/^}/p' -e '/^validate_clash_config() {/,/^}/p' -e '/^start_service() {/,/^}/p' \
     -e '/^wait_for_clash_runtime() {/,/^}/p' -e '/^service_started() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
 
@@ -31,6 +31,23 @@ start() {
         return 1
     fi
 }
+
+(
+    : > "$work/calls"
+    restore_upgrade_config_backup() { record restore-upgrade; }
+    check_files() { record check-files; return 42; }
+
+    (running=true PKG_UPGRADE=1 start_service; exit 99)
+    [ "$(cat "$work/calls")" = restore-upgrade ]
+
+    : > "$work/calls"
+    status=0
+    running=false PKG_UPGRADE=1 start_service || status=$?
+    [ "$status" -eq 1 ]
+    printf '%s\n' restore-upgrade check-files > "$work/expected"
+    cmp "$work/expected" "$work/calls"
+)
+: > "$work/calls"
 
 clash_dns_target='127.0.0.1#7874'
 DNS_BACKUP_FILE="$work/backup"

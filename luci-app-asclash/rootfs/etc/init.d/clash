@@ -534,9 +534,14 @@ validate_clash_config() {
 
 start_service() {
 	clash_start_prepared=false
-	msg "Starting Clash service..."
-
 	restore_upgrade_config_backup || return 1
+	# OpenWrt starts init scripts again in post-upgrade even when procd
+	# still runs the service. Exit before rc.common submits a new instance.
+	if [ "${PKG_UPGRADE:-}" = 1 ] && service_running; then
+		msg "Keeping the running Clash service during package upgrade"
+		exit 0
+	fi
+	msg "Starting Clash service..."
 
 	# Check the required files
 	check_files || return 1
