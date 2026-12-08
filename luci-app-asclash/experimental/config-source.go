@@ -31,6 +31,7 @@ const configSourceLimit = 2 << 20
 type configSourceProfile struct {
 	URL          string `json:"url"`
 	Hours        int    `json:"hours"`
+	DailyAt      string `json:"dailyAt,omitempty"`
 	HWID         string `json:"hwid"`
 	UserAgent    string `json:"userAgent"`
 	DeviceOS     string `json:"deviceOS"`
@@ -52,6 +53,7 @@ type configSourceState struct {
 type sourceDraft struct {
 	URL        string `json:"url"`
 	Hours      int    `json:"hours"`
+	DailyAt    string `json:"dailyAt,omitempty"`
 	YAML       string `json:"yaml"`
 	Downloaded int64  `json:"downloaded,omitempty"`
 }
@@ -77,6 +79,11 @@ func (p configSourceProfile) validate() error {
 	}
 	if p.Hours < 0 || p.Hours > 168 {
 		return errors.New("invalid update interval")
+	}
+	if p.DailyAt != "" {
+		if _, err := time.Parse("15:04", p.DailyAt); err != nil || len(p.DailyAt) != 5 || p.Hours != 0 {
+			return errors.New("invalid daily update time")
+		}
 	}
 	if p.HWID != "" && !sourceHWID.MatchString(p.HWID) {
 		return errors.New("invalid HWID format")
@@ -757,7 +764,7 @@ func runConfigSource(args []string) error {
 	}
 	switch args[0] {
 	case "profile":
-		global.URL, global.Hours = "", 0
+		global.URL, global.Hours, global.DailyAt = "", 0, ""
 		core, _ := readInstalledCore(filepath.Join(configSourceDir, "bin/clash"), filepath.Join(configSourceDir, "bin/kernel-origin.json"))
 		return json.NewEncoder(os.Stdout).Encode(struct {
 			Profile   configSourceProfile `json:"profile"`
@@ -768,7 +775,7 @@ func runConfigSource(args []string) error {
 		if err != nil {
 			return err
 		}
-		profile.URL, profile.Hours = "https://example.invalid/", 0
+		profile.URL, profile.Hours, profile.DailyAt = "https://example.invalid/", 0, ""
 		if err := profile.validate(); err != nil {
 			return err
 		}
@@ -790,10 +797,16 @@ func runConfigSource(args []string) error {
 		_, err = os.Stdout.Write(prepared)
 		return err
 	case "status":
+		var routerTime string
+		if urlEnabled {
+			value, _ := exec.Command("date", "+%Y-%m-%d %H:%M %Z").Output()
+			routerTime = strings.TrimSpace(string(value))
+		}
 		return json.NewEncoder(os.Stdout).Encode(struct {
 			configSourceState
-			URLEnabled bool `json:"urlEnabled"`
-		}{state, urlEnabled})
+			URLEnabled bool   `json:"urlEnabled"`
+			RouterTime string `json:"routerTime,omitempty"`
+		}{state, urlEnabled, routerTime})
 	case "manual-draft":
 		paths := []string{".config-source-manual-draft.yaml", "config.yaml"}
 		if state.Mode == "remote" {
@@ -810,12 +823,37 @@ func runConfigSource(args []string) error {
 			}
 		}
 		return errors.New("could not read local YAML")
+	case "schedule":
+		draft, err := decodeSourceDraft(os.Stdin)
+		if err != nil {
+			return err
+		}
+		if !urlEnabled || state.Mode != "remote" || draft.URL != state.Profile.URL {
+			return errors.New("activate this URL before saving its schedule")
+		}
+		previous := state
+		state.Profile.Hours, state.Profile.DailyAt = draft.Hours, draft.DailyAt
+		if err := state.Profile.validate(); err != nil {
+			return err
+		}
+		if err := writeSourceState(statePath, state); err != nil {
+			return err
+		}
+		worker := filepath.Join(configSourceDir, "bin/asclash-config-save")
+		if runSourceCommand(worker, "source", "sync-cron") != nil {
+			if writeSourceState(statePath, previous) != nil || runSourceCommand(worker, "source", "sync-cron") != nil {
+				return errors.New("could not update or restore the schedule")
+			}
+			return errors.New("could not update the schedule; previous schedule restored")
+		}
+		return nil
 	case "check", "remote-download", "remote", "manual-save", "manual", "tick":
 	default:
 		return errors.New("invalid configuration source action")
 	}
-	if args[0] == "tick" && (state.Mode != "remote" || state.Profile.Hours == 0 ||
-		time.Now().Unix()-state.Updated < int64(state.Profile.Hours)*3600) {
+	if args[0] == "tick" && (state.Mode != "remote" ||
+		state.Profile.DailyAt == "" && (state.Profile.Hours == 0 ||
+			time.Now().Unix()-state.Updated < int64(state.Profile.Hours)*3600)) {
 		return nil
 	}
 
@@ -826,7 +864,7 @@ func runConfigSource(args []string) error {
 		if err != nil {
 			return err
 		}
-		profile.URL, profile.Hours = draft.URL, draft.Hours
+		profile.URL, profile.Hours, profile.DailyAt = draft.URL, draft.Hours, draft.DailyAt
 		if args[0] == "remote" {
 			file, err := os.Open(filepath.Join(configSourceDir, sourceDraftFile))
 			if err != nil {
@@ -840,7 +878,7 @@ func runConfigSource(args []string) error {
 			downloadedYAML = saved.YAML
 		}
 	}
-	global.URL, global.Hours = profile.URL, profile.Hours
+	global.URL, global.Hours, global.DailyAt = profile.URL, profile.Hours, profile.DailyAt
 	return applySourceConfig(args[0], statePath, state, global, downloadedYAML)
 }
 
@@ -917,7 +955,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		return nil
 	case "remote-download":
 		return writeListFile(filepath.Join(configSourceDir, sourceDraftFile), func(file *os.File) error {
-			return json.NewEncoder(file).Encode(sourceDraft{URL: profile.URL, Hours: profile.Hours, YAML: string(candidate), Downloaded: time.Now().Unix()})
+			return json.NewEncoder(file).Encode(sourceDraft{URL: profile.URL, Hours: profile.Hours, DailyAt: profile.DailyAt, YAML: string(candidate), Downloaded: time.Now().Unix()})
 		})
 	case "manual-save":
 		return writeSourceBytes(filepath.Join(configSourceDir, ".config-source-manual-draft.yaml"), candidate)
@@ -942,6 +980,11 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		err = writeSourceState(statePath, next)
 	} else {
 		err = commitSourceTransaction(configSourceDir, worker, statePath, stage.Name(), rev, current, candidate, next, runSourceCommand)
+	}
+	if err == nil && (action == "manual" || action == "remote") {
+		if runSourceCommand(worker, "source", "sync-cron") != nil {
+			return errors.New("configuration is active; could not update its schedule")
+		}
 	}
 	if err == nil && action == "remote" {
 		if removeErr := os.Remove(filepath.Join(configSourceDir, sourceDraftFile)); removeErr != nil && !os.IsNotExist(removeErr) {

@@ -362,18 +362,35 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const fields = {};
     const rows = [
         ['url', _('Configuration source URL'), 'password', 'https://…'],
-        ['hours', _('Update interval in hours (0 for manual)'), 'number', '0']
+        ['hours', _('Update interval in hours'), 'number', '24'],
+        ['dailyAt', _('Time on the router'), 'time', '']
     ].map(([key, title, type, placeholder]) => {
         const field = fields[key] = E('input', {
             type, id: 'asclash-source-' + key, value: profile[key] ?? '',
             placeholder, autocomplete: 'off', class: 'cbi-input-text',
             style: 'box-sizing:border-box;width:100%;min-width:0;',
-            ...(key === 'hours' ? { min: 0, max: 168, step: 1 } : {})
+            ...(key === 'hours' ? { min: 1, max: 168, step: 1 } : {})
         });
         return E('div', { style: 'display:grid;gap:4px;min-width:0;align-content:start;' }, [
-            E('label', { for: field.id }, title), field
+            E('label', { for: field.id }, title), field,
+            key === 'dailyAt' && state.routerTime
+                ? E('span', { class: 'cbi-section-descr' }, _('Router time when this page opened: %s').format(state.routerTime))
+                : null
         ]);
     });
+    const scheduleMode = E('select', { id: 'asclash-source-schedule', class: 'cbi-input-select' }, [
+        E('option', { value: 'manual' }, _('Manual update')),
+        E('option', { value: 'interval' }, _('At an interval')),
+        E('option', { value: 'daily' }, _('Daily at router time'))
+    ]);
+    scheduleMode.value = profile.dailyAt ? 'daily' : Number(profile.hours) > 0 ? 'interval' : 'manual';
+    if (!fields.hours.value || Number(fields.hours.value) === 0) fields.hours.value = '24';
+    function updateScheduleFields() {
+        rows[1].style.display = scheduleMode.value === 'interval' ? 'grid' : 'none';
+        rows[2].style.display = scheduleMode.value === 'daily' ? 'grid' : 'none';
+    }
+    scheduleMode.addEventListener('change', updateScheduleFields);
+    updateScheduleFields();
     const urlEnabled = state.urlEnabled === true || state.mode === 'remote';
     let mode = urlEnabled ? state.mode : 'manual';
     const modeButtons = [
@@ -388,10 +405,11 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const run = action => async () => {
         if (busy || !canApply(action)) return;
         const feedback = action === 'remote-download' ? downloadStatus
-            : (action === 'remote' ? activationStatus : editorStatus);
+            : (action === 'remote' || action === 'schedule' ? activationStatus : editorStatus);
         busy = true;
         updateControls();
         feedback.textContent = action === 'remote-download' ? _('Downloading and checking the URL configuration…')
+            : action === 'schedule' ? _('Saving the update schedule…')
             : (action === 'manual-save' ? _('Checking and saving the local draft…')
                 : _('Checking and applying the selected configuration…'));
         if (action === 'remote-download') showDownloadStatus('pending');
@@ -410,8 +428,12 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                 args.push(stage);
             } else {
                 const values = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value.trim()]));
-                values.hours = Number(values.hours || 0);
-                if (!Number.isInteger(values.hours)) throw new Error(_('Invalid update interval'));
+                values.hours = scheduleMode.value === 'interval' ? Number(values.hours) : 0;
+                values.dailyAt = scheduleMode.value === 'daily' ? values.dailyAt : '';
+                if (scheduleMode.value === 'interval' && (!Number.isInteger(values.hours) || values.hours < 1 || values.hours > 168))
+                    throw new Error(_('Invalid update interval'));
+                if (scheduleMode.value === 'daily' && !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(values.dailyAt))
+                    throw new Error(_('Enter a valid daily update time.'));
                 stage = '/opt/clash/settings.tmp-source-' + token;
                 await view_asclash_utils.writeFile(stage, JSON.stringify(values));
                 args.push(stage);
@@ -455,6 +477,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             if (action === 'manual-save') manualSaved(manualContent);
             if (action === 'remote-download') await remoteSaved();
             feedback.textContent = action === 'remote-download' ? _('Configuration downloaded and validated. The preview is ready to review.')
+                : action === 'schedule' ? _('Update schedule saved.')
                 : _('Configuration saved. The running service has not changed.');
             if (action === 'remote-download') showDownloadStatus('success');
             else feedback.dataset.tone = 'success';
@@ -469,6 +492,9 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                     'source rejected by core or firewall validation': _('The YAML did not pass core or firewall validation.'),
                     'invalid HTTPS source': _('Enter a valid HTTPS subscription URL.'),
                     'configuration URL downloads are disabled': _('URL configuration downloads are disabled.'),
+                    'activate this URL before saving its schedule': _('Activate this URL before saving its schedule.'),
+                    'could not update the schedule; previous schedule restored': _('Could not update the schedule. The previous schedule was restored.'),
+                    'configuration is active; could not update its schedule': _('The configuration is active, but its schedule could not be updated.'),
                     'download the URL configuration before activating it': _('Download the configuration from this URL before activating it.')
                 }[detail] || detail;
             if (action === 'remote-download') showDownloadStatus('error');
@@ -483,6 +509,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const save = E('button', { type: 'button', class: 'btn', click: run('manual-save') }, _('Save local draft'));
     const activateLocal = E('button', { type: 'button', class: 'btn', click: run('manual') }, _('Make configuration active'));
     const activateRemote = E('button', { type: 'button', class: 'btn', click: run('remote') }, _('Make configuration active'));
+    const saveSchedule = E('button', { type: 'button', class: 'btn', click: run('schedule') }, _('Save update schedule'));
     const copy = E('button', { type: 'button', class: 'btn', click: () => {
         if (busy || !copyRemote(fields.url.value.trim())) return;
         mode = 'manual';
@@ -504,6 +531,9 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         activateLocal.classList.toggle('cbi-button-action', additionalLocalButtons.length === 0);
         additionalLocalButtons[0]?.classList.add('cbi-button-action');
         download.disabled = busy || !url;
+        scheduleMode.disabled = busy;
+        saveSchedule.hidden = state.mode !== 'remote';
+        saveSchedule.disabled = busy || !url || state.profile?.url !== url;
         save.disabled = busy || configApplyInProgress || preview || !ready;
         activateLocal.disabled = busy || configApplyInProgress || preview;
         activateRemote.disabled = busy || !ready;
@@ -527,8 +557,10 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         updateControls();
     }
     const remoteFields = E('div', { style: 'grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:8px 12px;align-items:end;margin-top:8px;' }, [
-        ...rows,
-        E('div', {}, [download]),
+        rows[0],
+        E('div', { style: 'display:grid;gap:4px;' }, [E('label', { for: scheduleMode.id }, _('Update schedule')), scheduleMode]),
+        ...rows.slice(1),
+        E('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, [download, saveSchedule]),
         downloadStatus
     ]);
     const remoteActions = E('div', { style: 'text-align:center;' }, [
@@ -546,7 +578,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         E('p', { style: 'margin:0 0 7px;' }, _("The active source is shown in the header. Selecting Local or From URL changes the editor view. Only Make active switches the running configuration.")),
         E('p', { style: 'margin:0 0 7px;' }, _("Download from URL fetches and validates a fresh YAML without applying it. The preview is read-only. Copy it to the local editor if you want to make changes.")),
         E('p', { style: 'margin:0 0 7px;' }, _("Save draft keeps local changes for later. Make active validates and applies the selected configuration and restarts Clash if it is running. If application fails, ASClash restores the previous YAML.")),
-        E('p', { style: 'margin:0 0 7px;' }, _("An update interval of 0 disables scheduled downloads. Scheduled updates fetch a new YAML only while the URL source is active.")),
+        E('p', { style: 'margin:0 0 7px;' }, _("Scheduled updates run only while the URL source is active. Manual mode removes its cron job. Daily mode uses the router time and catches up after the scheduled time if the router was offline.")),
     ] : [
         E('p', { style: 'margin:0;' }, _('Save and reload to apply rule changes without restarting Clash. For changes to listeners, TUN or interception, save and restart the core.'))
     ]));

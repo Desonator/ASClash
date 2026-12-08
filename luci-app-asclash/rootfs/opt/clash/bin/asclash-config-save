@@ -139,15 +139,73 @@ if [ "${1:-}" = validate-config ]; then
     exit $?
 fi
 
+sync_source_cron() (
+    local cron=/etc/crontabs/root state="$CLASH_DIR/.config-source.json" schedule="" mode hours daily tmp
+    [ -d /etc/crontabs ] || return 1
+    exec 9>>/var/run/asclash-source-cron.flock || return 1
+    flock 9 || return 1
+    if [ -f "$state" ]; then
+        mode=$(jsonfilter -i "$state" -e '@.mode') || return 1
+        if [ "$mode" = remote ]; then
+            hours=$(jsonfilter -i "$state" -e '@.profile.hours') || hours=0
+            daily=$(jsonfilter -i "$state" -e '@.profile.dailyAt') || daily=
+            case "$daily" in
+                [01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) schedule='* * * * *' ;;
+                '') case "$hours" in ''|*[!0-9]*) ;; *) [ "$hours" -eq 0 ] || schedule='*/15 * * * *' ;; esac ;;
+            esac
+        fi
+    fi
+    tmp=$(mktemp "$cron.asclash.XXXXXX") || return 1
+    trap 'rm -f "$tmp"' EXIT
+    if [ -e "$cron" ]; then
+        awk '/^[[:space:]]*#/ || !/[[:space:]]\/opt\/clash\/bin\/asclash-config-save[[:space:]]+source[[:space:]]+tick([[:space:]]|$)/' "$cron" > "$tmp" || return 1
+    fi
+    if [ -n "$schedule" ]; then
+        printf '%s /opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1\n' "$schedule" >> "$tmp" || return 1
+    elif [ ! -e "$cron" ]; then
+        return 0
+    fi
+    cmp -s "$tmp" "$cron" && return 0
+    mv -f "$tmp" "$cron" && /etc/init.d/cron restart
+)
+
+source_tick_due() {
+    local state="$CLASH_DIR/.config-source.json" attempt_file=/tmp/asclash-source-daily-attempt
+    local daily now updated last epoch attempt
+    [ -f "$state" ] || return 1
+    [ "$(jsonfilter -i "$state" -e '@.mode')" = remote ] || return 1
+    daily=$(jsonfilter -i "$state" -e '@.profile.dailyAt') || daily=
+    [ -n "$daily" ] || return 0
+    case "$daily" in [01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) ;; *) return 1 ;; esac
+    now=$(date '+%Y-%m-%d %H:%M') || return 1
+    [ "${now#* }" \< "$daily" ] && return 1
+    updated=$(jsonfilter -i "$state" -e '@.updated') || updated=0
+    case "$updated" in ''|*[!0-9]*) return 1 ;; esac
+    last=$(date -d "@$updated" '+%Y-%m-%d %H:%M') || return 1
+    [ "$last" \< "${now%% *} $daily" ] || return 1
+    epoch=$(date +%s) || return 1
+    attempt=$(cat "$attempt_file" 2>/dev/null) || attempt=0
+    case "$attempt" in ''|*[!0-9]*) attempt=0 ;; esac
+    if [ "$epoch" -ge "$attempt" ] && [ "$((epoch - attempt))" -lt 900 ]; then
+        return 1
+    fi
+    printf '%s\n' "$epoch" > "$attempt_file"
+}
+
 if [ "${1:-}" = source ]; then
     helper="$CLASH_DIR/lib/grouped-go/cidr-intersect"
     case "${2:-}" in
+        sync-cron)
+            [ "$#" -eq 2 ] || exit 2
+            sync_source_cron
+            exit $?
+            ;;
         start)
             token="${3:-}" action="${4:-}"
             case "$token" in ''|*[!0-9a-zA-Z-]*) exit 2 ;; esac
             [ "${#token}" -le 64 ] || exit 2
             case "$action" in
-                check|remote|remote-download|manual|manual-save)
+                check|remote|remote-download|manual|manual-save|schedule)
                     [ "$#" -eq 5 ] && valid_stage "$5" "$SETTINGS_FILE" || {
                         printf '%s\n' 'The staged source settings are missing or invalid' >&2
                         exit 2
@@ -194,6 +252,7 @@ if [ "${1:-}" = source ]; then
                     ;;
                 tick)
                     [ "$#" -eq 2 ] || exit 2
+                    source_tick_due || exit 0
                     exec "$helper" config-source "$2"
                     ;;
             esac

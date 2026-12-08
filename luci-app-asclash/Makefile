@@ -182,11 +182,8 @@ fi
 		echo "$$CRON_LINE" >> "$$CRON_FILE"
 		CRON_CHANGED=1
 	fi
-	if ! grep -Fq "/opt/clash/bin/asclash-config-save source tick" "$$CRON_FILE"; then
-		echo '*/15 * * * * /opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1' >> "$$CRON_FILE"
-		CRON_CHANGED=1
-	fi
 	[ "$$CRON_CHANGED" -eq 0 ] || /etc/init.d/cron restart >/dev/null 2>&1 || true
+	/opt/clash/bin/asclash-config-save source sync-cron || exit 1
 }
 exit 0
 endef

@@ -1,0 +1,83 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export work
+mkdir -p "$work/crontabs" "$work/clash/lib/grouped-go" "$work/bin"
+export PATH="$work/bin:$PATH"
+
+sed -e "s|^CLASH_DIR=/opt/clash$|CLASH_DIR=$work/clash|" \
+    -e "s|/etc/crontabs|$work/crontabs|g" \
+    -e "s|/etc/init.d/cron|$work/bin/cron|g" \
+    -e "s|/var/run/asclash-|$work/asclash-|g" \
+    -e "s|/tmp/asclash-source-daily-attempt|$work/attempt|g" \
+    "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-config-save" > "$work/worker"
+cat > "$work/bin/jsonfilter" <<'EOF'
+#!/bin/sh
+case "$4" in
+    '@.mode') sed -n '1p' "$2" ;;
+    '@.profile.hours') sed -n '2p' "$2" ;;
+    '@.profile.dailyAt') sed -n '3p' "$2" ;;
+    '@.updated') sed -n '4p' "$2" ;;
+esac
+EOF
+cat > "$work/bin/date" <<'EOF'
+#!/bin/sh
+case "$1" in
+    -d) printf '%s\n' "$LAST_DAY" ;;
+    +%s) printf '%s\n' "$NOW_EPOCH" ;;
+    *) printf '%s\n' "$NOW" ;;
+esac
+EOF
+cat > "$work/bin/cron" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$1" >> "$work/restarts"
+EOF
+cat > "$work/clash/lib/grouped-go/cidr-intersect" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$work/ticks"
+EOF
+chmod +x "$work/bin/"* "$work/clash/lib/grouped-go/cidr-intersect"
+
+cron="$work/crontabs/root"
+state="$work/clash/.config-source.json"
+job='/opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1'
+printf '# %s\n5 * * * * /example-other-job\n' "$job" > "$work/other"
+cat "$work/other" > "$cron"
+printf '*/15 * * * * %s\n' "$job" >> "$cron"
+sh "$work/worker" source sync-cron
+cmp "$work/other" "$cron"
+sh "$work/worker" source sync-cron
+[ "$(wc -l < "$work/restarts")" -eq 1 ]
+
+printf 'remote\n24\n\n0\n' > "$state"
+sh "$work/worker" source sync-cron
+grep -Fxq "*/15 * * * * $job" "$cron"
+printf 'remote\n0\n04:30\n0\n' > "$state"
+sh "$work/worker" source sync-cron
+grep -Fxq "* * * * * $job" "$cron"
+[ "$(wc -l < "$cron")" -eq 3 ]
+
+export NOW='2026-12-08 04:29' LAST_DAY='2026-12-07 04:30' NOW_EPOCH=2000
+sh "$work/worker" source tick
+[ ! -e "$work/ticks" ]
+export NOW='2026-12-08 04:31'
+sh "$work/worker" source tick
+sh "$work/worker" source tick
+[ "$(wc -l < "$work/ticks")" -eq 1 ]
+export NOW_EPOCH=2900
+sh "$work/worker" source tick
+[ "$(wc -l < "$work/ticks")" -eq 2 ]
+export LAST_DAY='2026-12-08 04:31' NOW_EPOCH=4000
+sh "$work/worker" source tick
+[ "$(wc -l < "$work/ticks")" -eq 2 ]
+export LAST_DAY='2026-12-08 04:00'
+sh "$work/worker" source tick
+[ "$(wc -l < "$work/ticks")" -eq 3 ]
+
+printf 'remote\n0\n\n0\n' > "$state"
+sh "$work/worker" source sync-cron
+cmp "$work/other" "$cron"
+printf '%s\n' 'Config source cron scheduling, catch-up, retry and manual cleanup passed.'

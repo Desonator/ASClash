@@ -320,3 +320,19 @@ func TestSourceURLPreferenceOverridesOldSetting(t *testing.T) {
 		t.Fatalf("dedicated preference = %v, %v", enabled, err)
 	}
 }
+
+func TestSourceScheduleValidation(t *testing.T) {
+	for _, tc := range []struct {
+		hours int
+		daily string
+		valid bool
+	}{
+		{0, "", true}, {24, "", true}, {0, "04:30", true}, {0, "23:59", true},
+		{24, "04:30", false}, {0, "24:00", false}, {0, "4:30", false}, {169, "", false},
+	} {
+		p := configSourceProfile{URL: "https://example.test/config", Hours: tc.hours, DailyAt: tc.daily}
+		if err := p.validate(); (err == nil) != tc.valid {
+			t.Errorf("hours=%d daily=%q: %v", tc.hours, tc.daily, err)
+		}
+	}
+}

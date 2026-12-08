@@ -2576,8 +2576,8 @@ msgstr "«Скачать из URL» загружает и проверяет с�
 msgid "Save draft keeps local changes for later. Make active validates and applies the selected configuration and restarts Clash if it is running. If application fails, ASClash restores the previous YAML."
 msgstr "«Сохранить черновик» оставляет локальные правки на потом. «Сделать активным» проверяет и применяет выбранную конфигурацию и перезапускает Clash, если служба запущена. При сбое ASClash восстанавливает прежний YAML."
 
-msgid "An update interval of 0 disables scheduled downloads. Scheduled updates fetch a new YAML only while the URL source is active."
-msgstr "Интервал 0 отключает скачивание по расписанию. Плановые обновления загружают новый YAML, пока активен источник из URL."
+msgid "Scheduled updates run only while the URL source is active. Manual mode removes its cron job. Daily mode uses the router time and catches up after the scheduled time if the router was offline."
+msgstr "Расписание действует только для активной конфигурации из URL. Ручной режим удаляет задание cron. Ежедневный режим использует время роутера. Если роутер был выключен, проверка выполнится после включения."
 
 msgid "Remnawave HWID documentation"
 msgstr "Документация Remnawave по HWID"
@@ -2841,3 +2841,45 @@ msgstr "Конфигурация применена. Clash работает, а�
 
 msgid "Firewall lists were applied, but Clash could not be confirmed running. Check the system log."
 msgstr "Списки файрвола применены, но работу Clash не удалось подтвердить. Проверьте системный журнал."
+
+msgid "Update interval in hours"
+msgstr "Интервал обновления в часах"
+
+msgid "Time on the router"
+msgstr "Время роутера"
+
+msgid "Manual update"
+msgstr "Вручную"
+
+msgid "At an interval"
+msgstr "Через интервал"
+
+msgid "Daily at router time"
+msgstr "Ежедневно по времени роутера"
+
+msgid "Saving the update schedule…"
+msgstr "Сохраняем расписание обновлений…"
+
+msgid "Enter a valid daily update time."
+msgstr "Укажите корректное время ежедневного обновления."
+
+msgid "Update schedule saved."
+msgstr "Расписание обновлений сохранено."
+
+msgid "Activate this URL before saving its schedule."
+msgstr "Сначала сделайте конфигурацию с этого URL активной."
+
+msgid "Could not update the schedule. The previous schedule was restored."
+msgstr "Не удалось изменить расписание. Прежнее расписание восстановлено."
+
+msgid "The configuration is active, but its schedule could not be updated."
+msgstr "Конфигурация активна, но обновить расписание не удалось."
+
+msgid "Save update schedule"
+msgstr "Сохранить расписание"
+
+msgid "Update schedule"
+msgstr "Расписание обновлений"
+
+msgid "Router time when this page opened: %s"
+msgstr "Время роутера при открытии страницы: %s"
