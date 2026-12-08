@@ -585,7 +585,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         activationStatus
     ]);
     const localActions = E('div', { style: 'text-align:center;' }, [
-        E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [...(urlEnabled ? [save, activateLocal] : []), ...additionalLocalButtons]),
+        E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [...(urlEnabled && additionalLocalButtons.length === 0 ? [save, activateLocal] : additionalLocalButtons)]),
         previewStatus, editorStatus
     ]);
     fields.url.addEventListener('input', updateControls);
