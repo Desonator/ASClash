@@ -263,7 +263,7 @@ function createKernelCandidatePanel(onApplied) {
 				verified = yaml;
 				showStatus(_('Draft saved and validated. You can now switch kernels.'), 'success');
 			} else if (state === 'done') {
-				showStatus(_('Kernel installed successfully.'), 'success');
+				ui.addNotification(null, E('p', _('Kernel installed successfully.')), 'info');
 				await onApplied();
 			}
 		} catch (error) {
@@ -294,12 +294,9 @@ function createKernelCandidatePanel(onApplied) {
 		const normalizedRepo = pendingRepo?.toLowerCase();
 		const repo = normalizedRepo !== PAUSED_REPO && normalizedRepo === selectedRepo.toLowerCase() ? pendingRepo : '';
 		const token = repo ? pendingToken : '';
-		panel.hidden = !token && hasBackup !== 'true';
-		editorBlock.style.display = token ? 'grid' : 'none';
-		actions.style.display = token ? 'flex' : 'none';
-		heading.hidden = current.hidden = !token;
-		backup.hidden = hasBackup !== 'true';
-		downloads.style.marginInlineStart = token ? '' : 'auto';
+		panel.hidden = !token;
+		panel.style.display = token ? '' : 'none';
+		backup.style.display = hasBackup === 'true' ? '' : 'none';
 		if (candidate !== token) {
 			candidate = token;
 			verified = null;
