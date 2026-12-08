@@ -1,0 +1,182 @@
+//go:build listparser
+
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// prepareMeowMixedConfig renders the runtime copy. Firewall planning must use
+// the original YAML, including the original Fake-IP filter mode and providers.
+func prepareMeowMixedConfig(data []byte) ([]byte, error) {
+	root, err := sourceYAMLMapping(data)
+	if err != nil {
+		return nil, err
+	}
+	tun := sourceYAMLField(root, "tun")
+	dns := sourceYAMLField(root, "dns")
+	for _, node := range []*yaml.Node{root, tun, dns} {
+		if node != nil && (node.Kind != yaml.MappingNode || sourceYAMLField(node, "<<") != nil) {
+			return nil, errors.New("meow preparation requires explicit configuration, tun and dns mappings")
+		}
+	}
+	var port int
+	portField := sourceYAMLField(root, "tproxy-port")
+	tunEnabled := sourceYAMLField(tun, "enable")
+	if portField == nil || portField.Decode(&port) != nil || port < 1 || port > 65535 ||
+		tunEnabled == nil || tunEnabled.Value != "true" || sourceYAMLField(root, "redir-port") != nil {
+		return nil, errors.New("meow preview requires ASClash Tproxy (TCP) + Tun (UDP) settings")
+	}
+	stack := sourceYAMLField(tun, "stack")
+	if stack != nil && (stack.Kind != yaml.ScalarNode || (stack.Value != "system" && stack.Value != "lwip")) {
+		return nil, errors.New("meow TUN stack must be system or lwip")
+	}
+	if err := prepareMeowDNS(root, dns); err != nil {
+		return nil, err
+	}
+
+	listeners := sourceYAMLField(root, "listeners")
+	if listeners == nil {
+		listeners = &yaml.Node{Kind: yaml.SequenceNode}
+		sourceReplaceField(root, "listeners", listeners)
+	}
+	if listeners.Kind != yaml.SequenceNode {
+		return nil, errors.New("meow preparation requires an explicit listeners sequence")
+	}
+	for _, listener := range listeners.Content {
+		name, kind := sourceYAMLField(listener, "name"), sourceYAMLField(listener, "type")
+		if listener.Kind != yaml.MappingNode || sourceYAMLField(listener, "<<") != nil ||
+			(kind != nil && (kind.Kind != yaml.ScalarNode || kind.Value == "tproxy" || kind.Value == "redir" || kind.Value == "tun")) ||
+			(name != nil && (name.Kind != yaml.ScalarNode || name.Value == "asclash-tproxy")) {
+			return nil, errors.New("meow preview cannot combine ASClash with another transparent listener")
+		}
+	}
+	var listener yaml.Node
+	if err := listener.Encode(map[string]any{
+		"name": "asclash-tproxy", "type": "tproxy", "listen": "0.0.0.0", "port": port,
+		"firewall": false, "transparent": true, "udp": false,
+	}); err != nil {
+		return nil, err
+	}
+	listeners.Content = append(listeners.Content, &listener)
+	sourceReplaceField(root, "tproxy-port", nil)
+	for _, field := range []struct {
+		node *yaml.Node
+		key  string
+		tag  string
+		val  string
+	}{
+		{root, "routing-mark", "!!int", "2"},
+		{tun, "device", "!!str", "clash-tun"},
+		{tun, "auto-route", "!!bool", "false"},
+	} {
+		sourceReplaceField(field.node, field.key, &yaml.Node{Kind: yaml.ScalarNode, Tag: field.tag, Value: field.val})
+	}
+	sourceReplaceField(tun, "auto-redirect", nil)
+	sourceReplaceField(tun, "auto-detect-interface", nil)
+	if stack == nil {
+		sourceReplaceField(tun, "stack", &yaml.Node{Kind: yaml.ScalarNode, Value: "system"})
+	}
+	sourceReplaceField(tun, "dns-hijack", &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle})
+	return marshalSourceYAML(root)
+}
+
+func prepareMeowDNS(root, dns *yaml.Node) error {
+	if sourceYAMLField(dns, "nftset") != nil {
+		return errors.New("meow dns.nftset needs a separate ASClash policy")
+	}
+	enhanced := sourceYAMLField(dns, "enhanced-mode")
+	if enhanced == nil {
+		return nil
+	}
+	switch enhanced.Value {
+	case "normal", "redir-host":
+		return nil
+	case "fake-ip":
+	default:
+		return errors.New("unsupported meow DNS enhanced-mode")
+	}
+	mode := "blacklist"
+	if field := sourceYAMLField(dns, "fake-ip-filter-mode"); field != nil {
+		mode = field.Value
+	}
+	if mode != "whitelist" && mode != "blacklist" {
+		return fmt.Errorf("meow preview does not support fake-ip-filter-mode %q", mode)
+	}
+	if sourceYAMLField(dns, "response-rules") != nil {
+		return errors.New("custom meow response-rules require an explicit ASClash firewall policy")
+	}
+	filter := sourceYAMLField(dns, "fake-ip-filter")
+	if filter == nil {
+		return nil
+	}
+	if filter.Kind != yaml.SequenceNode {
+		return errors.New("meow preparation requires an explicit fake-ip-filter sequence")
+	}
+	providers := sourceYAMLField(root, "rule-providers")
+	rules := make([]map[string]string, 0, len(filter.Content))
+	translate := false
+	for _, item := range filter.Content {
+		match := item.Value
+		if item.Kind != yaml.ScalarNode || item.Tag != "!!str" || match == "" {
+			return errors.New("unsupported meow fake-ip-filter entry")
+		}
+		if name, ok := strings.CutPrefix(match, "RULE-SET:"); ok {
+			behavior := sourceYAMLField(sourceYAMLField(providers, name), "behavior")
+			if mode != "whitelist" || name == "" || strings.Contains(name, ",") ||
+				behavior == nil || (behavior.Value != "domain" && behavior.Value != "classical") {
+				return fmt.Errorf("unsupported meow Fake-IP provider %q", name)
+			}
+			match = "rule-set:" + name
+			translate = true
+		} else if strings.ContainsAny(match, ":,") || match == "*" {
+			return fmt.Errorf("unsupported meow Fake-IP pattern %q", match)
+		}
+		rules = append(rules, map[string]string{"match": match, "action": "fake-ip"})
+	}
+	if !translate {
+		return nil
+	}
+	var responseRules yaml.Node
+	if err := responseRules.Encode(rules); err != nil {
+		return err
+	}
+	sourceReplaceField(dns, "response-rules", &responseRules)
+	sourceReplaceField(dns, "fake-ip-filter-mode", &yaml.Node{Kind: yaml.ScalarNode, Value: "blacklist"})
+	sourceReplaceField(dns, "fake-ip-filter", &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle,
+		Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "+.*"}}})
+	return nil
+}
+
+func previewMeowConfig(input io.Reader, output io.Writer) error {
+	data, err := io.ReadAll(io.LimitReader(input, configSourceLimit+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > configSourceLimit {
+		return errors.New("meow preview configuration exceeds supported size")
+	}
+	if _, err := readFirewallConfig(bytes.NewReader(data)); err != nil {
+		return fmt.Errorf("original firewall configuration: %w", err)
+	}
+	runtime, err := prepareMeowMixedConfig(data)
+	if err != nil {
+		return err
+	}
+	_, err = output.Write(runtime)
+	return err
+}
+
+func runMeowPreview(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: preview-meow-config < original.yaml")
+	}
+	return previewMeowConfig(os.Stdin, os.Stdout)
+}
