@@ -128,7 +128,12 @@ return view.extend({
             view_asclash_utils.createVersionFooter()
         ]);
         async function refresh() {
-            if (!root.isConnected || document.hidden || paused || loading) return;
+            if (!root.isConnected) {
+                // Remove after LuCI finishes iterating over the poll queue.
+                queueMicrotask(() => poll.remove(refresh));
+                return;
+            }
+            if (document.hidden || paused || loading) return;
             loading = true;
             try {
                 if (!loggerPath) {
@@ -157,7 +162,10 @@ return view.extend({
             }
         }
         renderRows(false);
-        poll.add(refresh);
+        // LuCI attaches the rendered view before the next browser task.
+        setTimeout(() => {
+            if (root.isConnected) poll.add(refresh);
+        }, 0);
         return root;
     },
 

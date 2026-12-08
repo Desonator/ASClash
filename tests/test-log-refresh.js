@@ -14,6 +14,8 @@ let error = false;
 let statError = false;
 let reads = 0;
 let callback;
+let register;
+let removed;
 let feedback;
 let output;
 const view = vm.runInNewContext(`
@@ -32,7 +34,9 @@ const view = vm.runInNewContext(`
         }
     },
     L: { resolveDefault(promise, fallback) { return promise.catch(() => fallback); } },
-    poll: { add(fn) { callback = fn; } },
+    poll: { add(fn) { callback = fn; }, remove(fn) { removed = fn; } },
+    setTimeout(fn) { register = fn; },
+    queueMicrotask,
     document: { hidden: false },
     view_asclash_utils: { formatClashLogMessage: message => message, createVersionFooter: () => ({}) },
     _: message => ({ toString: () => message, format: value => message.replace('%s', value) }),
@@ -47,6 +51,8 @@ const view = vm.runInNewContext(`
 
 (async () => {
     const root = view.render(await view.load());
+    assert.equal(callback, undefined);
+    register();
     await callback();
     assert.equal(output.textContent.match(/Firewall policy applied/g)?.length, 2);
     assert.ok(output.textContent.includes('[clash-rules]'));
@@ -59,9 +65,11 @@ const view = vm.runInNewContext(`
     assert.equal(output.textContent.match(/Firewall policy applied/g)?.length, 2);
     root.isConnected = false;
     await callback();
+    assert.equal(removed, callback);
     assert.equal(reads, 3);
     statError = true;
     view.render(await view.load());
+    register();
     await callback();
     assert.match(feedback.textContent, /logread/);
     assert.equal(reads, 3);
