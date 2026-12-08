@@ -90,6 +90,9 @@ func previewFakeIPFilter(mode string, captureRest bool, input io.Reader, output 
 
 	preview := fakeIPPreview{Mode: mode, CaptureRest: captureRest, Entries: []string{}, Issues: []fakeIPPreviewIssue{}, Complete: true, CurrentMode: config.DNS.Mode, CurrentEntries: config.DNS.Entries}
 	seen := make(map[string]bool)
+	// A preceding connection rule can take priority over a later DIRECT.
+	// Keep scanning for domain rules, but leave that DIRECT decision to Mihomo.
+	connectionPriority := false
 	for i, line := range config.Rules {
 		parts := strings.Split(line, ",")
 		for j := range parts {
@@ -112,15 +115,12 @@ func previewFakeIPFilter(mode string, captureRest bool, input io.Reader, output 
 		}
 		direct := parts[len(parts)-1] == "DIRECT"
 		if len(parts) == 2 && parts[0] == "MATCH" && parts[1] != "" {
-			if mode == "rule" {
-				action := "fake-ip"
-				if direct && !captureRest {
-					action = "real-ip"
-				}
-				preview.Entries = append(preview.Entries, "MATCH,"+action)
-			} else if !direct {
+			if !direct && !captureRest {
 				preview.Complete = false
-				addIssue("whitelist-proxy-fallback")
+				addIssue("selective-proxy-fallback")
+			}
+			if mode == "rule" {
+				preview.Entries = append(preview.Entries, fakeIPPreviewFallback(captureRest))
 			}
 			return json.NewEncoder(output).Encode(preview)
 		}
@@ -139,10 +139,10 @@ func previewFakeIPFilter(mode string, captureRest bool, input io.Reader, output 
 		if !supported {
 			addIssue("connection-rule")
 			if !direct {
-				if mode == "rule" {
-					break
+				connectionPriority = true
+				if !captureRest {
+					preview.Complete = false
 				}
-				preview.Complete = false
 			}
 			continue
 		}
@@ -150,8 +150,10 @@ func previewFakeIPFilter(mode string, captureRest bool, input io.Reader, output 
 		entry := parts[0] + "," + parts[1]
 		if mode == "rule" {
 			action := "fake-ip"
-			if direct {
+			if direct && !connectionPriority {
 				action = "real-ip"
+			} else if direct {
+				addIssue("direct-deferred")
 			}
 			entry += "," + action
 		} else {
@@ -175,17 +177,22 @@ func previewFakeIPFilter(mode string, captureRest bool, input io.Reader, output 
 		if classical {
 			addIssue("classical-domain-only")
 			if mode == "rule" && !direct {
-				// The provider can also match by IP or port. DNS lacks these
-				// signals, so subsequent real-ip entries could bypass it.
-				break
+				connectionPriority = true
 			}
 		}
 	}
 
 	if mode == "rule" {
-		preview.Entries = append(preview.Entries, "MATCH,fake-ip")
+		preview.Entries = append(preview.Entries, fakeIPPreviewFallback(captureRest))
 	} else {
 		preview.Complete = false
 	}
 	return json.NewEncoder(output).Encode(preview)
+}
+
+func fakeIPPreviewFallback(captureRest bool) string {
+	if captureRest {
+		return "MATCH,fake-ip"
+	}
+	return "MATCH,real-ip"
 }

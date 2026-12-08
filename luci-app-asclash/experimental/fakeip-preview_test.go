@@ -26,7 +26,7 @@ rules:
 	}{
 		{"rule priority", "rule", config, []string{"DOMAIN-SUFFIX,4pda.to,fake-ip", "RULE-SET,local,real-ip", "DOMAIN,other.example,fake-ip", "MATCH,real-ip"}, true},
 		{"whitelist", "whitelist", config, []string{"+.4pda.to", "other.example"}, true},
-		{"port fallback", "rule", "rules: ['DST-PORT,443,VPN', 'DOMAIN,example.org,DIRECT', 'MATCH,DIRECT']", []string{"MATCH,fake-ip"}, true},
+		{"port fallback", "rule", "rules: ['DST-PORT,443,VPN', 'DOMAIN,example.org,DIRECT', 'MATCH,DIRECT']", []string{"DOMAIN,example.org,fake-ip", "MATCH,real-ip"}, false},
 		{"partial whitelist", "whitelist", "rules: ['DST-PORT,443,VPN', 'DOMAIN,example.org,VPN', 'MATCH,DIRECT']", []string{"example.org"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,21 +54,27 @@ rules:
   - RULE-SET,geosite-ru,DIRECT
   - RULE-SET,ru-block,VPN
   - DOMAIN,late.example,DIRECT
+  - DOMAIN,late-proxy.example,VPN
   - MATCH,DIRECT
 `
-	var out bytes.Buffer
-	if err := previewFakeIPFilter("rule", true, strings.NewReader(config), &out); err != nil {
-		t.Fatal(err)
-	}
-	var got fakeIPPreview
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"DOMAIN-SUFFIX,4pda.to,fake-ip", "RULE-SET,geosite-ru,real-ip",
-		"RULE-SET,ru-block,fake-ip", "MATCH,fake-ip"}
-	if !got.CaptureRest || !slices.Equal(got.Entries, want) ||
-		len(got.Issues) != 1 || got.Issues[0] != (fakeIPPreviewIssue{3, "classical-domain-only", "RULE-SET,ru-block,VPN"}) {
-		t.Fatalf("unexpected preview: %+v", got)
+	for _, captureRest := range []bool{false, true} {
+		var out bytes.Buffer
+		if err := previewFakeIPFilter("rule", captureRest, strings.NewReader(config), &out); err != nil {
+			t.Fatal(err)
+		}
+		var got fakeIPPreview
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"DOMAIN-SUFFIX,4pda.to,fake-ip", "RULE-SET,geosite-ru,real-ip",
+			"RULE-SET,ru-block,fake-ip", "DOMAIN,late.example,fake-ip", "DOMAIN,late-proxy.example,fake-ip", "MATCH,real-ip"}
+		if captureRest {
+			want[len(want)-1] = "MATCH,fake-ip"
+		}
+		if got.CaptureRest != captureRest || !got.Complete || !slices.Equal(got.Entries, want) ||
+			len(got.Issues) != 2 || got.Issues[0].Reason != "classical-domain-only" || got.Issues[1].Reason != "direct-deferred" {
+			t.Fatalf("unexpected preview: %+v", got)
+		}
 	}
 }
 
@@ -112,9 +118,7 @@ rules:
 			t.Fatal(err)
 		}
 		want := []fakeIPPreviewIssue{{4, "connection-rule", "AND,((RULE-SET,cdn-hosts),(NETWORK,tcp)),VPN"}}
-		if mode == "whitelist" {
-			want = append(want, fakeIPPreviewIssue{5, "connection-rule", "AND,((RULE-SET,cdn-ip),(DOMAIN-SUFFIX,example.net),(DST-PORT,443)),VPN"})
-		}
+		want = append(want, fakeIPPreviewIssue{5, "connection-rule", "AND,((RULE-SET,cdn-ip),(DOMAIN-SUFFIX,example.net),(DST-PORT,443)),VPN"})
 		if !slices.Equal(got.Issues, want) {
 			t.Fatalf("%s: unexpected issues: %+v", mode, got.Issues)
 		}
@@ -156,5 +160,21 @@ rules:
 		!got.Complete || !slices.Equal(got.Entries, []string{"RULE-SET:mixed"}) ||
 		len(got.Issues) != 1 || got.Issues[0].Reason != "classical-domain-only" {
 		t.Fatalf("unexpected preview: %+v", got)
+	}
+}
+
+func TestFakeIPPreviewDoesNotForceCatchAll(t *testing.T) {
+	for _, input := range []string{"rules: ['MATCH,VPN']", "rules: ['DOMAIN,example.org,VPN']"} {
+		var out bytes.Buffer
+		if err := previewFakeIPFilter("rule", false, strings.NewReader(input), &out); err != nil {
+			t.Fatal(err)
+		}
+		var got fakeIPPreview
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Entries[len(got.Entries)-1] != "MATCH,real-ip" || strings.Contains(input, "MATCH,VPN") && got.Complete {
+			t.Fatalf("unexpected default policy: %+v", got)
+		}
 	}
 }

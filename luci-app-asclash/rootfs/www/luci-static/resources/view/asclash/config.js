@@ -1029,7 +1029,8 @@ return view.extend({
             'connection-rule': _('This rule cannot be represented in the DNS filter. It is evaluated for the connection.'),
             'classical-domain-only': _('Only domain matches from this classical provider are used at DNS time.'),
             'whitelist-direct-priority': _('DIRECT precedence is preserved by the core after interception.'),
-            'whitelist-proxy-fallback': _('A default proxy route cannot be expressed as a selective whitelist.')
+            'selective-proxy-fallback': _('The routing rules send unmatched traffic to the core. Enable the reverse policy in Rule to preserve that fallback.'),
+            'direct-deferred': _('An earlier connection rule may take precedence. The domain receives Fake-IP so Mihomo can decide.')
         };
         function finishFakeIPPreview(keep) {
             fakeIPRevision++;
@@ -1110,7 +1111,7 @@ return view.extend({
                 fakeIPFeedback.textContent = '';
                 fakeIPPrompt.textContent = report.complete
                     ? _('Review the changes below. Accept the filter to edit and save it, or cancel to restore your previous draft.')
-                    : _('This whitelist is incomplete. You can review it, choose Rule, or cancel to restore your draft.');
+                    : _('This filter is incomplete. Review the rule notes or cancel to restore your draft.');
             } catch (_error) {
                 if (revision === fakeIPRevision) {
                     const message = _('Could not generate the Fake-IP filter preview.');

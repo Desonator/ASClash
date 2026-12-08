@@ -2883,3 +2883,12 @@ msgstr "Расписание обновлений"
 
 msgid "Router time when this page opened: %s"
 msgstr "Время роутера при открытии страницы: %s"
+
+msgid "The routing rules send unmatched traffic to the core. Enable the reverse policy in Rule to preserve that fallback."
+msgstr "Правила маршрутизации отправляют остальной трафик в ядро. Чтобы сохранить такое поведение, включите обратную политику в режиме Rule."
+
+msgid "An earlier connection rule may take precedence. The domain receives Fake-IP so Mihomo can decide."
+msgstr "Более раннее правило соединения может иметь приоритет. Домен получит Fake-IP, чтобы решение принял Mihomo."
+
+msgid "This filter is incomplete. Review the rule notes or cancel to restore your draft."
+msgstr "Фильтр неполный. Проверьте пояснения к правилам или отмените предпросмотр, чтобы вернуть черновик."
