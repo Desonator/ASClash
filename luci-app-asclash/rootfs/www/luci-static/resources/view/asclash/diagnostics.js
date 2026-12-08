@@ -594,7 +594,7 @@ return view.extend({
 		const summaries = [FILES.whitelist, FILES.grouped, FILES.parserDiagnostics];
 		const paths = Object.values(FILES).filter(path => !summaries.includes(path));
 		const [fileValues, nft, rules, route100, route101, tunLink, serviceRunning, whitelistSet, markChain, dnsRedirect, flowtables, api] = await Promise.all([
-			Promise.all(paths.map(path => path === FILES.settings ? fs.read(path) : read(path))),
+			Promise.all(paths.map(path => path === FILES.settings ? L.resolveDefault(fs.read(path), null) : read(path))),
 			command('/usr/sbin/nft', ['list', 'chains', 'inet']),
 			command('/sbin/ip', ['rule', 'show']),
 			command('/sbin/ip', ['route', 'show', 'table', '100']),
@@ -651,11 +651,11 @@ return view.extend({
 		const forceDnsEnabled = /^FORCE_DNS_REDIRECT=true\s*$/mi.test(files[FILES.settings] || '');
 		const forceDnsCounters = parseForcedDnsCounters(dnsRedirect.output);
 		const forceDnsRulesActive = forceDnsCounters.udp.rules > 0 && forceDnsCounters.tcp.rules > 0;
-		const forceDnsState = !forceDnsEnabled ? _('Disabled')
+		const forceDnsState = files[FILES.settings] == null ? _('Not checked') : !forceDnsEnabled ? _('Disabled')
 			: serviceRunning === false ? _('Service stopped')
 			: serviceRunning == null || dnsRedirect.code === null ? _('Not checked')
 			: forceDnsRulesActive ? _('Active') : _('Rules missing');
-		const forceDnsTone = forceDnsEnabled && serviceRunning === true && dnsRedirect.code !== null
+		const forceDnsTone = files[FILES.settings] == null ? 'unknown' : forceDnsEnabled && serviceRunning === true && dnsRedirect.code !== null
 			? (forceDnsRulesActive ? 'ok' : 'warning') : forceDnsEnabled ? 'unknown' : 'disabled';
 		const forceDnsStatusPill = statePill(forceDnsTone, forceDnsState);
 		forceDnsStatusPill.id = 'asclash-force-dns-status';
@@ -849,7 +849,7 @@ return view.extend({
 				E('div', { class: 'asclash-diagnostics-tile' }, [
 					E('div', { class: 'asclash-diagnostics-row' }, [
 						_('DNS via WAN'),
-						!data.wanDnsEnabled ? statePill('unknown', _('Disabled')) :
+						files[FILES.settings] == null ? statePill('unknown', _('Not checked')) : !data.wanDnsEnabled ? statePill('unknown', _('Disabled')) :
 							!data.wanDnsChecked ? statePill('unknown', _('Not checked')) :
 								statusPill(!!data.wanDns, _('Active'), _('Missing'))
 					]),
@@ -1039,7 +1039,7 @@ return view.extend({
 			const sections = this.renderSections(data);
 			for (const key of Object.keys(slots)) patchDiagnosticsSection(slots[key], sections[key]);
 			probeCard.hidden = data.serviceRunning !== true || !['mixed', 'tproxy'].includes(sections.proxyMode);
-			lastCheck.textContent = _('Last successful check: %s').format(data.checkedAt);
+			lastCheck.textContent = data.files[FILES.settings] == null ? _('Not checked') : _('Last successful check: %s').format(data.checkedAt);
 		};
 		const refreshDiagnostics = async () => {
 			if (!root.isConnected) { clearInterval(timer); return; }
@@ -1049,11 +1049,11 @@ return view.extend({
 			try {
 				const next = await this.load(current);
 				if (!root.isConnected) return;
-				if (next.serviceRunning == null && next.nft.code == null) throw new Error('RPC unavailable');
+				if (next.files[FILES.settings] == null || (next.serviceRunning == null && next.nft.code == null)) throw new Error('RPC unavailable');
 				update(next);
 				current = next;
 			} catch (_e) {
-				lastCheck.textContent = _('Diagnostics refresh failed. Last successful check: %s').format(current.checkedAt);
+				lastCheck.textContent = current.files[FILES.settings] == null ? _('Not checked') : _('Diagnostics refresh failed. Last successful check: %s').format(current.checkedAt);
 			} finally {
 				refresh.disabled = false;
 				polling = false;

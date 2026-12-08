@@ -34,12 +34,16 @@ assert.strictEqual(groupedActive(unreadable, grouped), null);
 const calls = [];
 let groupedJump = false;
 let failGroupedSummary = false;
+let failSettings = false;
 let packets = 8;
 let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
 const mockFs = {
 	async read(file) {
 		calls.push(file);
-		if (file.endsWith('/settings')) return settings;
+		if (file.endsWith('/settings')) {
+			if (failSettings) throw new Error('RPC unavailable');
+			return settings;
+		}
 		if (file.endsWith('fakeip-port-summary.txt')) {
 			if (failGroupedSummary) throw new Error('RPC unavailable');
 			return 'provider|tcp|443|5|set|5';
@@ -78,7 +82,12 @@ function assertNoNullChildren(node) {
 	}
 }
 async function checkPolling() {
-	const initial = await diagnostics.load();
+	failSettings = true;
+	const incomplete = await diagnostics.load();
+	assert.strictEqual(incomplete.files['/opt/clash/settings'], null);
+	for (const section of Object.values(diagnostics.renderSections(incomplete))) assertNoNullChildren(section);
+	failSettings = false;
+	const initial = await diagnostics.load(incomplete);
 	assert.strictEqual(initial.listener, true);
 	assert.strictEqual(initial.wanDnsEnabled, true);
 	assert.deepStrictEqual(initial.wanDns.slice(1), ['127.0.0.1:1053', '1.1.1.1,9.9.9.9']);
