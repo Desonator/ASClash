@@ -574,7 +574,7 @@ return view.extend({
             L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
             L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
             L.resolveDefault(fs.read('/opt/clash/config.yaml'), ''),
-            L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), ''),
+            L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), null),
             L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), ''),
             L.resolveDefault(fs.read('/tmp/clash/fakeip_port_groups.digest'), ''),
             L.resolveDefault(fs.read('/opt/clash/settings'), ''),
@@ -900,8 +900,13 @@ return view.extend({
                 }
 
                 let currentWhitelistFile = whitelistFile;
-                if (current[3] !== whitelistSourceDigest)
-                    currentWhitelistFile = await L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), '');
+                if (current[3] !== whitelistSourceDigest || whitelistFile === null)
+                    currentWhitelistFile = await L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), null);
+                if (!root.isConnected) return;
+                if (currentWhitelistFile === null) {
+                    currentWhitelistFile = whitelistFile;
+                    current[3] = whitelistSourceDigest;
+                }
 
                 const nextValues = [current[0], current[1], current[2], currentWhitelistFile, current[3], current[4]];
                 const nextSnapshot = JSON.stringify(nextValues);
