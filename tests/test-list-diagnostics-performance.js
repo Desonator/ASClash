@@ -112,6 +112,19 @@ async function checkPolling() {
 	assert.strictEqual(String(runningBadges[3].children), 'Active');
 	assert.strictEqual(String(runningBadges[4].children), 'Check in progress');
 	assert.strictEqual(runningBadges[4].attrs['data-tone'], 'pending');
+	const unavailable = { ok: false, code: null, output: "", error: "RPC unavailable" };
+	const partialRpc = { ...stopped, serviceRunning: true, nft: unavailable, rules: unavailable,
+		route100: unavailable, route101: unavailable, tunLink: unavailable, dnsRedirect: unavailable };
+	assert.deepStrictEqual(overviewBadges(partialRpc).slice(2, 4).map(badge => String(badge.children)),
+		["Not checked", "Not checked"]);
+	const absent = { ok: false, code: 1, output: "", error: "No such file or directory" };
+	const diagnosed = { ...partialRpc, nft: absent, dnsRedirect: absent };
+	assert.deepStrictEqual(overviewBadges(diagnosed).slice(2, 4).map(badge => String(badge.children)),
+		["Mismatch", "Rules missing"]);
+	const getClashRunning = new Function("callServiceList", utils.slice(utils.indexOf("async function getClashRunning("),
+		utils.indexOf("async function waitForServiceStatus(")) + "\nreturn getClashRunning;")(async () => { throw Error("RPC unavailable"); });
+	assert.strictEqual(await getClashRunning(), false);
+	assert.strictEqual(await getClashRunning(null), null);
 	const bypassBadge = data => {
 		const { dnsCard: card } = diagnostics.renderSections(data);
 		const row = card.children[1].children.find(node => String(node?.children?.[0]) === 'DIRECT device bypass');

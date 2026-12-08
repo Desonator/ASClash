@@ -311,12 +311,12 @@ function execDetached(script) {
     return fs.exec('/bin/sh', ['-c', wrapped]);
 }
 
-async function getClashRunning() {
+async function getClashRunning(fallback = false) {
     try {
         const instances = (await callServiceList('clash'))['clash']?.instances;
         return Object.values(instances || {})[0]?.running || false;
     } catch (e) {
-        return false;
+        return fallback;
     }
 }
 

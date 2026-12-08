@@ -445,7 +445,7 @@ function formatDiagnosticLogLine(line) {
 }
 
 function statusPill(ok, yes, no) {
-	return statePill(ok ? 'ok' : 'error', ok ? yes : no);
+	return ok === null ? statePill('unknown') : statePill(ok ? 'ok' : 'error', ok ? yes : no);
 }
 
 function card(title, content, extraStyle, help) {
@@ -462,7 +462,7 @@ function compactDate(timestamp) {
 }
 
 function listSection(title, state, statusText, metrics, note) {
-	const stateColor = state === 'ok' ? '#198754' : state === 'error' ? '#b42336' : state === 'warning' ? '#b7791f' : '#667085';
+	const stateColor = state === 'ok' ? '#198754' : state === 'error' ? '#b42336' : state === 'warning' ? '#b7791f' : state === 'pending' ? '#28558c' : '#667085';
 	const children = [
 		E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;' }, [
 		E('h4', { 'style': 'margin:0;text-align:left;font-size:14px;line-height:18px;font-weight:600;' }, title),
@@ -598,7 +598,7 @@ return view.extend({
 			command('/sbin/ip', ['route', 'show', 'table', '100']),
 			command('/sbin/ip', ['route', 'show', 'table', '101']),
 			command('/sbin/ip', ['link', 'show', 'clash-tun']),
-			view_asclash_utils.getClashRunning().catch(() => null),
+			view_asclash_utils.getClashRunning(null),
 			command('/usr/sbin/nft', ['-t', 'list', 'set', 'inet', 'clash', 'fakeip_whitelist']),
 			command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']),
 			command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_GROUPED']),
@@ -649,32 +649,26 @@ return view.extend({
 		const forceDnsRulesActive = forceDnsCounters.udp.rules > 0 && forceDnsCounters.tcp.rules > 0;
 		const forceDnsState = !forceDnsEnabled ? _('Disabled')
 			: serviceRunning === false ? _('Service stopped')
-			: serviceRunning == null ? _('Not checked')
+			: serviceRunning == null || dnsRedirect.code === null ? _('Not checked')
 			: forceDnsRulesActive ? _('Active') : _('Rules missing');
-		const forceDnsTone = forceDnsEnabled && serviceRunning === true
+		const forceDnsTone = forceDnsEnabled && serviceRunning === true && dnsRedirect.code !== null
 			? (forceDnsRulesActive ? 'ok' : 'warning') : forceDnsEnabled ? 'unknown' : 'disabled';
 		const forceDnsStatusPill = statePill(forceDnsTone, forceDnsState);
 		forceDnsStatusPill.id = 'asclash-force-dns-status';
 		const forceDnsCounterText = E('div', { id: 'asclash-force-dns-counters', class: 'asclash-diagnostics-dns-counters' },
 			forceDnsEnabled ? formatForcedDnsCounters(forceDnsCounters) : []);
+		const check = (result, present) => result.code === null ? null : present;
+		const both = (a, b) => [a, b].includes(false) ? false : [a, b].includes(null) ? null : true;
 		const hasClashTable = nft.ok && /table\s+inet\s+clash\b/i.test(nft.output);
-		const nftOk = hasClashTable && /chain\s+mangle\b/i.test(nft.output) && /chain\s+proxy\b/i.test(nft.output) && /chain\s+CLASH_MARK\b/i.test(nft.output);
-		const tproxyRule = /^1000:[ \t]+from all fwmark (?:0x0*1|1)(?:\/(?:0xffffffff|4294967295))?[ \t]+lookup 100[ \t]*$/im.test(rules.output);
-		const tunRule = /^1001:[ \t]+from all fwmark (?:0x0*3|3)(?:\/(?:0xffffffff|4294967295))?[ \t]+lookup 101[ \t]*$/im.test(rules.output);
-		const localRoute100 = /\blocal\s+default\b.*\bdev\s+lo\b/i.test(route100.output);
-		const tunRoute100 = /\bdefault\b.*\bdev\s+clash-tun\b/i.test(route100.output);
-		const tunRoute101 = /\bdefault\b.*\bdev\s+clash-tun\b/i.test(route101.output);
-		const tunInterface = tunLink.ok;
-		const redirectReady = /\bchain tcp_redirect_prerouting\b/.test(nft.output) && /\bchain tcp_redirect_output\b/.test(nft.output);
-		const udpLocalRoute = /\blocal\s+default\b.*\bdev\s+lo\b/i.test(route101.output);
-		const routingChecks = {
-			redirect_tun: redirectReady && tunRule && tunInterface && tunRoute101,
-			redirect_tproxy: redirectReady && tunRule && udpLocalRoute,
-			tproxy: tproxyRule && localRoute100,
-			tun: tproxyRule && tunInterface && tunRoute100,
-			mixed: tproxyRule && localRoute100 && tunRule && tunInterface && tunRoute101
-		};
-		const routingOk = !!routingChecks[proxyMode] && nftOk;
+		const nftOk = check(nft, hasClashTable && /chain\s+mangle\b/i.test(nft.output) && /chain\s+proxy\b/i.test(nft.output) && /chain\s+CLASH_MARK\b/i.test(nft.output));
+		const tproxyRule = check(rules, /^1000:[ \t]+from all fwmark (?:0x0*1|1)(?:\/(?:0xffffffff|4294967295))?[ \t]+lookup 100[ \t]*$/im.test(rules.output));
+		const tunRule = check(rules, /^1001:[ \t]+from all fwmark (?:0x0*3|3)(?:\/(?:0xffffffff|4294967295))?[ \t]+lookup 101[ \t]*$/im.test(rules.output));
+		const localRoute100 = check(route100, /\blocal\s+default\b.*\bdev\s+lo\b/i.test(route100.output));
+		const tunRoute100 = check(route100, /\bdefault\b.*\bdev\s+clash-tun\b/i.test(route100.output));
+		const tunRoute101 = check(route101, /\bdefault\b.*\bdev\s+clash-tun\b/i.test(route101.output));
+		const tunInterface = check(tunLink, tunLink.ok);
+		const redirectReady = check(nft, /\bchain tcp_redirect_prerouting\b/.test(nft.output) && /\bchain tcp_redirect_output\b/.test(nft.output));
+		const udpLocalRoute = check(route101, /\blocal\s+default\b.*\bdev\s+lo\b/i.test(route101.output));
 		const skippedCounts = new Map();
 		for (const row of skipped) {
 			if (String(row[1] || '').startsWith('excluded-action-')) continue;
@@ -684,18 +678,21 @@ return view.extend({
 		const skippedSummary = [...skippedCounts.entries()].map(([reason, count]) => `${reason} (${count})`);
 		const listDiagnostics = parseListDiagnostics(files[FILES.listDiagnostics]);
 
-		const whitelistActive = whitelist.total === 0 || whitelistSet.ok;
-		const groupedActive = grouped.total === 0 || (!!groupedSourceDigest && groupedSourceDigest === groupedAppliedDigest && hasActiveGroupedRules(markChain, groupedChain));
+		const whitelistActive = whitelist.total === 0 ? true : check(whitelistSet, whitelistSet.ok);
+		const groupedActive = !groupedEnabled || grouped.total === 0 ? true
+			: markChain.code === null || groupedChain.code === null ? null
+			: !!groupedSourceDigest && groupedSourceDigest === groupedAppliedDigest && hasActiveGroupedRules(markChain, groupedChain);
 		const fakeState = listDiagnostics.fakeip.state;
 		const groupedState = listDiagnostics.grouped.state;
 		const listCycle = listDiagnostics.cycle.phase;
-		const listHasError = fakeState === 'error' || groupedState === 'error' || (listCycle === 'complete' && (!whitelistActive || !groupedActive));
+		const listHasError = fakeState === 'error' || groupedState === 'error' || (listCycle === 'complete' && (whitelistActive === false || groupedActive === false));
 		const listHasWarning = ['timeout', 'partial', 'fallback', 'generated', 'not-applied'].includes(fakeState) || ['timeout', 'partial', 'fallback', 'generated', 'not-applied'].includes(groupedState) || ['timeout', 'deferred'].includes(listCycle) || skippedSummary.length > 0;
 		const listsState = listCycle === 'failed' || (listCycle === 'waiting' && progressPhase === 'failed') ? 'error'
 			: serviceRunning !== true ? 'unknown'
 			: listHasError ? 'error'
 			: ['waiting', 'checking'].includes(listCycle) ? 'pending'
 			: ['timeout', 'deferred'].includes(listCycle) ? 'warning'
+			: whitelistActive === null || groupedActive === null ? 'unknown'
 			: listCycle === 'complete' && !listHasWarning ? 'ok' : listHasWarning ? 'warning' : 'unknown';
 		const listsStatus = listCycle === 'failed' || (listCycle === 'waiting' && progressPhase === 'failed') ? _('List update failed')
 			: serviceRunning === false ? _('Service stopped')
@@ -705,7 +702,7 @@ return view.extend({
 			: listCycle === 'timeout' ? _('Provider wait timed out')
 			: listCycle === 'deferred' ? _('Firewall is not active; list refresh is deferred until Clash starts')
 			: listsState === 'ok' ? _('Rule lists applied') : listsState === 'error' ? _('Problem')
-			: listCycle === 'complete' ? _('Completed with warnings') : _('Not checked');
+			: listsState === 'warning' && listCycle === 'complete' ? _('Completed with warnings') : _('Not checked');
 		const fakeStatus = fakeState === 'waiting' || fakeState === 'checking' ? _('Waiting for providers')
 			: fakeState === 'fallback' ? _('Previous list retained')
 			: fakeState === 'partial' ? _('Partially applied')
@@ -713,22 +710,22 @@ return view.extend({
 			: fakeState === 'disabled' ? _('Disabled')
 			: fakeState === 'empty' ? _('No entries')
 			: fakeState === 'applied-manual' ? _('Manual list applied')
-			: fakeState === 'applied' ? (whitelistActive ? _('Set is present') : _('Set is missing'))
+			: fakeState === 'applied' ? (whitelistActive === null ? _('Not checked') : whitelistActive ? _('Set is present') : _('Set is missing'))
 			: whitelist.total === 0 ? _('No entries') : _('Not checked');
-		const fakeSectionState = ['waiting', 'checking', 'fallback', 'partial'].includes(fakeState) ? 'warning' : fakeState === 'error' || (fakeState === 'applied' && !whitelistActive) ? 'error' : fakeState.startsWith('applied') ? 'ok' : 'unknown';
+		const fakeSectionState = ['waiting', 'checking'].includes(fakeState) ? 'pending' : fakeState === 'disabled' ? 'disabled' : ['fallback', 'partial'].includes(fakeState) ? 'warning' : fakeState === 'error' || (fakeState === 'applied' && whitelistActive === false) ? 'error' : fakeState.startsWith('applied') && whitelistActive !== null ? 'ok' : 'unknown';
 		const fakeNote = providerIssueNote(fakeState, listDiagnostics.fakeip.issues);
-		const groupedStatus = groupedState === 'waiting' || groupedState === 'checking' ? _('Waiting for providers')
+		const groupedStatus = !groupedEnabled ? _('Disabled') : groupedState === 'waiting' || groupedState === 'checking' ? _('Waiting for providers')
 			: groupedState === 'fallback' ? _('Previous list retained')
 			: groupedState === 'partial' ? _('Partially applied')
 			: groupedState === 'error' ? _('Update failed')
 			: groupedState === 'disabled' ? _('Disabled')
 			: groupedState === 'empty' ? _('No entries')
 			: groupedState === 'not-applied' || groupedState === 'generated' ? _('Generated, not applied')
-			: groupedState === 'applied' ? (groupedActive ? _('Rules are active') : _('Not confirmed active'))
-			: !groupedEnabled ? _('Disabled') : grouped.total === 0 ? _('No entries') : _('Not checked');
-		const groupedSectionState = ['waiting', 'checking', 'fallback', 'partial', 'generated', 'not-applied'].includes(groupedState) ? 'warning'
-			: groupedState === 'error' || (groupedState === 'applied' && !groupedActive) ? 'error'
-			: groupedState === 'applied' || groupedState === 'empty' || groupedState === 'disabled' ? 'ok' : 'unknown';
+			: groupedState === 'applied' ? (groupedActive === null ? _('Not checked') : groupedActive ? _('Rules are active') : _('Not confirmed active'))
+			: grouped.total === 0 ? _('No entries') : _('Not checked');
+		const groupedSectionState = !groupedEnabled || groupedState === 'disabled' ? 'disabled' : ['waiting', 'checking'].includes(groupedState) ? 'pending' : ['fallback', 'partial', 'generated', 'not-applied'].includes(groupedState) ? 'warning'
+			: groupedState === 'error' || (groupedState === 'applied' && groupedActive === false) ? 'error'
+			: (groupedState === 'applied' && groupedActive !== null) || groupedState === 'empty' ? 'ok' : 'unknown';
 		const groupedIssueNote = providerIssueNote(groupedState, listDiagnostics.grouped.issues);
 		const groupedNotes = [];
 		if (groupedIssueNote) groupedNotes.push(groupedIssueNote);
@@ -774,19 +771,20 @@ return view.extend({
 			? [[_('Firewall chains'), nftOk], [_('TCP REDIRECT'), redirectReady], [_('UDP policy rule'), tunRule],
 				...(proxyMode === 'redirect_tun' ? [[_('TUN interface'), tunInterface], [_('UDP route via clash-tun'), tunRoute101]] : [[_('Local route in table 101'), udpLocalRoute]])]
 			: proxyMode === 'mixed'
-			? [[_('Firewall chains'), nftOk], [_('TPROXY rule and local route'), tproxyRule && localRoute100], [_('UDP policy rule'), tunRule], [_('TUN interface'), tunInterface], [_('UDP route via clash-tun'), tunRoute101]]
+			? [[_('Firewall chains'), nftOk], [_('TPROXY rule and local route'), both(tproxyRule, localRoute100)], [_('UDP policy rule'), tunRule], [_('TUN interface'), tunInterface], [_('UDP route via clash-tun'), tunRoute101]]
 			: proxyMode === 'tun'
-				? [[_('Firewall chains'), nftOk], [_('Policy rule'), tproxyRule], [_('TUN interface and route'), tunInterface && tunRoute100]]
+				? [[_('Firewall chains'), nftOk], [_('Policy rule'), tproxyRule], [_('TUN interface and route'), both(tunInterface, tunRoute100)]]
 				: proxyMode === 'tproxy'
 					? [[_('Firewall chains'), nftOk], [_('TPROXY rule'), tproxyRule], [_('Local route in table 100'), localRoute100]]
 					: [[_('Configured network mode'), false]];
-		const missingModeChecks = modeChecks.filter(([, ok]) => !ok).map(([label]) => label);
+		const missingModeChecks = modeChecks.filter(([, ok]) => ok === false).map(([label]) => label);
+		const routingOk = missingModeChecks.length ? false : modeChecks.some(([, ok]) => ok === null) ? null : true;
 		const modeCard = card(_('Network mode consistency'), E('div', {}, [
 			E('div', { class: 'asclash-diagnostics-row' }, [_('Configured mode'), E('strong', {}, modeLabel),
 				serviceRunning !== true ? statePill('unknown', serviceRunning === false ? _('Service stopped') : _('Not checked')) : statusPill(routingOk, _('Consistent'), _('Mismatch'))]),
 			serviceRunning === true ? E('div', { class: 'asclash-diagnostics-grid' }, modeChecks.map(([label, ok]) =>
 				E('div', { class: 'asclash-diagnostics-tile asclash-diagnostics-row' }, [E('span', { class: 'asclash-diagnostics-label' }, label), statusPill(ok, _('Present'), _('Missing'))]))) : null,
-			serviceRunning === true && !routingOk ? E('p', { 'class': 'alert-message warning', 'style': 'margin:10px 0 0;' }, [_('Missing or inconsistent components: %s. Compare the configured mode with the active nftables chains, ip rules, routes and TUN interface; after changing network-mode settings, restart the Clash service.').format(missingModeChecks.join(', '))]) : null,
+			serviceRunning === true && routingOk === false ? E('p', { 'class': 'alert-message warning', 'style': 'margin:10px 0 0;' }, [_('Missing or inconsistent components: %s. Compare the configured mode with the active nftables chains, ip rules, routes and TUN interface; after changing network-mode settings, restart the Clash service.').format(missingModeChecks.join(', '))]) : null,
 			detailsPane(_('Raw network details'), () => [
 				E('h4', {}, _('nftables chains')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, nft.output || nft.error || _('No output')),
 				E('h4', {}, _('nftables flowtables')), E('pre', {}, flowtables?.output || flowtables?.error || _('No output')),
@@ -882,7 +880,7 @@ return view.extend({
 		if (serviceRunning === false) attention.push(['warning', _('Clash service'), _('Service stopped')]);
 		if (serviceRunning === true) {
 			if (api.state !== 'ok') attention.push([api.state, _('Mihomo API'), api.detail || _('Not checked')]);
-			if (!routingOk) attention.push(['error', _('Network mode'), _('Mismatch')]);
+			if (routingOk !== true) attention.push([routingOk === null ? 'unknown' : 'error', _('Network mode'), routingOk === null ? _('Not checked') : _('Mismatch')]);
 			if (listsState !== 'ok') attention.push([listsState, _('Rule-list generation and application'), listsStatus]);
 			if (forceDnsTone === 'warning') attention.push(['warning', _('Forced DNS'), forceDnsState]);
 			if (data.competingDnsUpstream) attention.push(['warning', _('DNS and device bypass'), _('Another global DNS upstream is configured')]);
