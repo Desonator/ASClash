@@ -110,9 +110,16 @@ async function restartService() {
 
 function parseYamlValue(yaml, key) {
     const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`^\\s*${escapedKey}\\s*:\\s*(["\']?)([^#\\r\\n]+?)\\1\\s*(?:#.*)?$`, 'm');
-    const m = yaml.match(re);
-    return m ? m[2].trim() : null;
+    const line = yaml.match(new RegExp(`^${escapedKey}[\\t ]*:[\\t ]*([^\\r\\n]*)`, 'm'));
+    if (!line) return null;
+    const value = line[1];
+    const single = /^'((?:[^']|'')*)'[\t ]*(?:#.*)?$/.exec(value);
+    if (single) return single[1].replace(/''/g, "'");
+    const double = /^("(?:[^"\\]|\\.)*")[\t ]*(?:#.*)?$/.exec(value);
+    if (double) {
+        try { return JSON.parse(double[1]); } catch (_error) { return null; }
+    }
+    return value.replace(/(?:^|[\t ])#.*$/, '').trim();
 }
 
 function dashboardUrl(config, routerHost) {
@@ -125,11 +132,11 @@ function dashboardUrl(config, routerHost) {
     const host = ['', '0.0.0.0', '[::]'].includes(bindHost) ? routerHost : bindHost;
     const port = match ? match[2] : '9090';
     const url = new URL(scheme + '//' + host + ':' + port + '/ui/');
-    const params = new URLSearchParams({ hostname: url.hostname, port });
+    const params = new URLSearchParams({ hostname: url.hostname, port, protocol: scheme.slice(0, -1) });
     const secret = parseYamlValue(config, 'secret');
     if (secret) params.set('secret', secret);
-    // Zashboard reads bootstrap parameters from the fragment.
-    url.hash = '?' + params.toString();
+    // Give the router a real route so its first-run redirect can forward the fragment query.
+    url.hash = '/proxies?' + params.toString();
     return url.href;
 }
 
