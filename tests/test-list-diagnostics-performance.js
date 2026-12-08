@@ -26,6 +26,10 @@ assert.strictEqual(groupedActive(parent, grouped), true);
 assert.strictEqual(groupedActive(parent, missing), false);
 assert.strictEqual(groupedActive({ ok: true, output: '' }, grouped), false);
 assert.strictEqual(groupedActive(grouped, missing), true);
+const unreadable = { code: null, ok: false, output: '' };
+assert.strictEqual(groupedActive(grouped, unreadable), true);
+assert.strictEqual(groupedActive(parent, unreadable), null);
+assert.strictEqual(groupedActive(unreadable, grouped), null);
 
 const calls = [];
 let packets = 8;

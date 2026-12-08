@@ -476,10 +476,12 @@ function listSection(title, state, statusText, metrics, note) {
 }
 
 function hasActiveGroupedRules(markChain, groupedChain) {
+	if (markChain.code === null)
+		return null;
 	if (!markChain.ok)
 		return false;
 	if (/\bjump\s+CLASH_GROUPED\b/.test(markChain.output))
-		return groupedChain.ok && /@fp_[a-f0-9]+\b/.test(groupedChain.output);
+		return groupedChain.code === null ? null : groupedChain.ok && /@fp_[a-f0-9]+\b/.test(groupedChain.output);
 	return /@fp_[a-f0-9]+\b/.test(markChain.output);
 }
 
@@ -680,7 +682,6 @@ return view.extend({
 
 		const whitelistActive = whitelist.total === 0 ? true : check(whitelistSet, whitelistSet.ok);
 		const groupedActive = !groupedEnabled || grouped.total === 0 ? true
-			: markChain.code === null || groupedChain.code === null ? null
 			: !!groupedSourceDigest && groupedSourceDigest === groupedAppliedDigest && hasActiveGroupedRules(markChain, groupedChain);
 		const fakeState = listDiagnostics.fakeip.state;
 		const groupedState = listDiagnostics.grouped.state;
