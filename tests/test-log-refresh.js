@@ -13,6 +13,7 @@ const currentRule = prefix + 'clash-rules[123]: Firewall policy applied';
 let error = false;
 let statError = false;
 let reads = 0;
+let extra = [];
 let callback;
 let register;
 let removed;
@@ -29,7 +30,7 @@ const view = vm.runInNewContext(`
         async exec_direct() {
             reads++;
             if (error) throw Error('RPC unavailable');
-            return [rule, currentRule, ...Array.from({ length: 420 }, (_, i) =>
+            return [rule, currentRule, ...extra, ...Array.from({ length: 420 }, (_, i) =>
                 prefix + 'dnsmasq[321]: Unrelated warning mentioning clash ' + i)].join('\n');
         }
     },
@@ -41,7 +42,7 @@ const view = vm.runInNewContext(`
     view_asclash_utils: { formatClashLogMessage: message => message, createVersionFooter: () => ({}) },
     _: message => ({ toString: () => message, format: value => message.replace('%s', value) }),
     E(tag, attrs, children) {
-        const node = { isConnected: true, attrs, children, textContent: '', addEventListener() {} };
+        const node = { isConnected: true, attrs, children, textContent: '', scrollHeight: 500, clientHeight: 100, scrollTop: 0, addEventListener() {} };
         if (tag === 'select') node.value = children[0].attrs.value;
         if (tag === 'pre') output = node;
         if (attrs.role === 'status') feedback = node;
@@ -78,6 +79,16 @@ const view = vm.runInNewContext(`
     assert.equal(feedback.textContent, '');
     assert.equal(reads, 4);
     assert.match(output.textContent, /Firewall policy applied/);
+    assert.equal(output.scrollTop, 500);
+    output.scrollTop = 42;
+    extra.push(prefix + 'clash[123]: New entry');
+    await callback();
+    assert.match(output.textContent, /New entry/);
+    assert.equal(output.scrollTop, 42);
+    output.scrollTop = 400;
+    extra.push(prefix + 'clash[123]: Latest entry');
+    await callback();
+    assert.equal(output.scrollTop, 500);
     const parse = vm.runInNewContext(source.slice(0, source.indexOf('return view.extend(')) + '\nlatestClashLogLines');
     const history = parse(Array.from({ length: 405 }, (_, i) => prefix + 'clash[123]: message ' + i).join('\n'));
     assert.equal(history.length, 400);

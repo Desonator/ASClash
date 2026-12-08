@@ -89,8 +89,11 @@ return view.extend({
             })
                 .map(row => row.text).join('\n');
             const displayText = visibleText || _('No matching log entries.');
-            if (output.textContent !== displayText) output.textContent = displayText;
-            if (follow && !paused) output.scrollTop = output.scrollHeight;
+            if (output.textContent !== displayText) {
+                const scrollTop = output.scrollTop;
+                output.textContent = displayText;
+                output.scrollTop = follow && !paused ? output.scrollHeight : scrollTop;
+            }
             copy.disabled = !visibleText;
         }
         const pause = E('button', { type: 'button', class: 'btn', 'aria-pressed': 'false', click: () => {
@@ -150,9 +153,10 @@ return view.extend({
                 const lines = latestClashLogLines(result || '');
                 const latest = lines.join('\n');
                 if (latest === previous) return;
+                const follow = previous === undefined || output.scrollHeight - output.clientHeight - output.scrollTop <= 2;
                 previous = latest;
                 rows = lines.map(processLogLine).filter(row => row?.text);
-                renderRows(true);
+                renderRows(follow);
             } catch (error) {
                 if (paused || document.hidden || !root.isConnected) return;
                 readFailed = true;
