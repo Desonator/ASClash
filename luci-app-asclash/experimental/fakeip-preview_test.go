@@ -89,3 +89,47 @@ func TestFakeIPPreviewCaptureRestAtMatch(t *testing.T) {
 		t.Fatal("whitelist unexpectedly accepted capture-rest")
 	}
 }
+
+func TestFakeIPPreviewSeparatesFirewallAndDomainRules(t *testing.T) {
+	const input = `rule-providers:
+  cdn-ip: {behavior: ipcidr}
+  cdn-hosts: {behavior: domain}
+rules:
+  - IP-CIDR,192.0.2.0/24,VPN,no-resolve
+  - RULE-SET,cdn-ip,VPN
+  - AND,((RULE-SET,cdn-ip),(NETWORK,tcp),(DST-PORT,80,443)),VPN
+  - AND,((RULE-SET,cdn-hosts),(NETWORK,tcp)),VPN
+  - AND,((RULE-SET,cdn-ip),(DOMAIN-SUFFIX,example.net),(DST-PORT,443)),VPN
+  - MATCH,DIRECT
+`
+	for _, mode := range []string{"whitelist", "rule"} {
+		var out bytes.Buffer
+		if err := previewFakeIPFilter(mode, false, strings.NewReader(input), &out); err != nil {
+			t.Fatal(err)
+		}
+		var got fakeIPPreview
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		want := []fakeIPPreviewIssue{{4, "connection-rule"}}
+		if mode == "whitelist" {
+			want = append(want, fakeIPPreviewIssue{5, "connection-rule"})
+		}
+		if !slices.Equal(got.Issues, want) {
+			t.Fatalf("%s: unexpected issues: %+v", mode, got.Issues)
+		}
+	}
+	var out bytes.Buffer
+	ipOnly := strings.Replace(input, "  - AND,((RULE-SET,cdn-hosts),(NETWORK,tcp)),VPN\n", "", 1)
+	ipOnly = strings.Replace(ipOnly, "  - AND,((RULE-SET,cdn-ip),(DOMAIN-SUFFIX,example.net),(DST-PORT,443)),VPN\n", "", 1)
+	if err := previewFakeIPFilter("whitelist", false, strings.NewReader(ipOnly), &out); err != nil {
+		t.Fatal(err)
+	}
+	var got fakeIPPreview
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Complete || len(got.Issues) != 0 {
+		t.Fatalf("firewall-covered rules made whitelist incomplete: %+v", got)
+	}
+}

@@ -11,6 +11,39 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+type fakeIPRuleProvider struct {
+	Behavior string
+}
+
+func firewallCoversFakeIPRule(line string, fields []string, providers map[string]fakeIPRuleProvider) bool {
+	switch fields[0] {
+	case "IP-CIDR", "RULE-SET":
+		if len(fields) < 3 || fields[2] == "" || excludedProviderAction(fields[2]) ||
+			!destinationIPOptions(fields[3:]) {
+			return false
+		}
+		if fields[0] == "IP-CIDR" {
+			return firewallCIDR.MatchString(fields[1])
+		}
+		name := providerOperand(fields[:2])
+		return name != "" && providers[name].Behavior == "ipcidr"
+	case "AND":
+		row, reason := groupedRuleRow(line)
+		if reason != "" {
+			return false
+		}
+		operands, _, _ := strings.Cut(row, "|")
+		for _, operand := range strings.Split(operands, ";") {
+			name, fromProvider := strings.CutPrefix(operand, "RULE-SET:")
+			if fromProvider && providers[name].Behavior != "ipcidr" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 type fakeIPPreviewIssue struct {
 	Rule   int    `json:"rule,omitempty"`
 	Reason string `json:"reason"`
@@ -40,7 +73,7 @@ func previewFakeIPFilter(mode string, captureRest bool, input io.Reader, output 
 	}
 	var config struct {
 		Rules     []string
-		Providers map[string]struct{ Behavior string } `yaml:"rule-providers"`
+		Providers map[string]fakeIPRuleProvider `yaml:"rule-providers"`
 	}
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return errors.New("could not read rules and rule-providers from YAML")
@@ -52,6 +85,9 @@ func previewFakeIPFilter(mode string, captureRest bool, input io.Reader, output 
 		parts := strings.Split(line, ",")
 		for j := range parts {
 			parts[j] = strings.TrimSpace(parts[j])
+		}
+		if firewallCoversFakeIPRule(line, parts, config.Providers) {
+			continue
 		}
 		direct := parts[len(parts)-1] == "DIRECT"
 		if len(parts) == 2 && parts[0] == "MATCH" && parts[1] != "" {
