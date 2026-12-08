@@ -5165,13 +5165,17 @@ direct_subnet_source() {
 publish_direct_subnets() {
     local source="$1" candidate="$2" work="$3" prepared="${4:-}"
     local cache="/opt/clash/direct-subnets-cache.json" helper="/opt/clash/lib/grouped-go/cidr-intersect"
-    local active=false
+    local active=false tables
     [ "$(direct_subnet_source)" = "$source" ] || return 1
     if [ "$prepared" != ready ]; then
         cp "$SETTINGS_FILE" "$work/settings" && cp "$CONFIG_FILE" "$work/config" || return 1
         GOMAXPROCS=1 GOGC=25 "$helper" read-firewall-config "$work" "$work/settings" "$candidate" < "$work/config" || return 1
     fi
-    if nft -t list table inet clash >/dev/null 2>&1; then
+    if ! tables=$(nft -t list tables 2>/dev/null); then
+        warn "Could not read the active firewall; keeping the previous DIRECT subnet cache"
+        return 1
+    fi
+    if printf '%s\n' "$tables" | grep -Fxq "table inet clash"; then
         nft -t list set inet clash direct_subnets >/dev/null 2>&1 || return 1
         if [ "$prepared" != ready ]; then
             {

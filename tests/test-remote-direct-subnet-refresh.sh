@@ -26,6 +26,15 @@ direct_subnet_source() { sed -n 's/^DIRECT_SUBNETS_URL=//p' "$SETTINGS_FILE"; }
 msg() { :; }
 warn() { printf '%s\n' "$*" >&2; }
 nft() {
+    case "$*" in
+        "-t list tables")
+            [ "${reject_tables:-0}" = 0 ] || return 1
+            printf '%s\n' "table inet fw4"
+            [ "${firewall_stopped:-0}" = 1 ] || printf '%s\n' "table inet clash"
+            return 0
+            ;;
+        "-t list set inet clash direct_subnets") [ "${missing_set:-0}" = 0 ]; return $? ;;
+    esac
     case "$1" in
         -c) [ "${reject_check:-0}" = 0 ] ;;
         -f)
@@ -37,6 +46,12 @@ nft() {
 mkdir "$work/stage"
 printf '%s\n' old > "$work/cache"
 printf '%s\n' new > "$work/stage/candidate"
+if reject_tables=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"; then exit 1; fi
+grep -Fxq old "$work/cache"
+[ ! -e "$work/applied" ]
+if missing_set=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"; then exit 1; fi
+grep -Fxq old "$work/cache"
+[ ! -e "$work/applied" ]
 if reject_check=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"; then exit 1; fi
 grep -Fxq old "$work/cache"
 [ ! -e "$work/applied" ]
@@ -49,6 +64,13 @@ publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"
 grep -Fxq new "$work/cache"
 grep -Fxq 'flush set inet clash direct_subnets' "$work/applied"
 grep -Fxq 'add element inet clash direct_subnets { 192.0.2.0/24 }' "$work/applied"
+
+# With a readable firewall and no Clash table the next start can use the cache.
+rm "$work/applied"
+printf '%s\n' stopped > "$work/stage/candidate"
+firewall_stopped=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"
+grep -Fxq stopped "$work/cache"
+[ ! -e "$work/applied" ]
 
 export mock_root
 cat > "$work/status" <<'EOF'
