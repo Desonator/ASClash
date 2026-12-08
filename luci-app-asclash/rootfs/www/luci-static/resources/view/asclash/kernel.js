@@ -198,7 +198,22 @@ function createKernelCandidatePanel(onApplied) {
 	const helper = '/opt/clash/bin/asclash-kernel-install';
 	const currentPath = '/opt/clash/config.yaml';
 	const backupPath = '/opt/clash/.kernel-last-config.yaml';
-	const status = E('div', { role: 'status' });
+	const status = E('div', { role: 'status', hidden: '',
+		style: 'margin-top:10px;padding:8px 12px;border-inline-start:4px solid;border-radius:4px;text-align:center;overflow-wrap:anywhere;' });
+	const light = view_asclash_utils.isLightTheme();
+	const tones = {
+		pending: ['rgba(127,127,127,.13)', 'inherit', '#888'],
+		success: ['rgba(25,135,84,.14)', light ? '#145232' : '#9ee5bb', '#198754'],
+		error: ['rgba(220,53,69,.13)', light ? '#842029' : '#ffc0c7', '#dc3545']
+	};
+	function showStatus(message, tone = 'pending') {
+		const [background, color, accent] = tones[tone];
+		status.style.background = background;
+		status.style.color = color;
+		status.style.borderInlineStartColor = accent;
+		status.textContent = message;
+		status.hidden = !message;
+	}
 	const editor = E('textarea', { class: 'cbi-input-text', spellcheck: 'false',
 		'aria-label': _('Configuration draft for the candidate kernel'), style: 'display:block;width:100%;box-sizing:border-box;min-height:16rem;font-family:monospace;' });
 	const downloadYaml = async (path, filename) => {
@@ -214,7 +229,7 @@ function createKernelCandidatePanel(onApplied) {
 		try {
 			await downloadYaml(path, filename);
 		} catch (_error) {
-			status.textContent = _('Could not download the configuration backup.');
+			showStatus(_('Could not download the configuration backup.'), 'error');
 		}
 	} }, label);
 	const backup = download(_('Download last working configuration'), backupPath, 'asclash-last-working.yaml');
@@ -240,20 +255,20 @@ function createKernelCandidatePanel(onApplied) {
 		updateButtons();
 		const token = Date.now() + '-' + Math.random().toString(36).slice(2);
 		const stage = currentPath + '.tmp-kernel-' + token;
-		status.textContent = action === 'check' ? _('Checking the draft with the candidate kernel…') : _('Switching kernel and configuration…');
+		showStatus(action === 'check' ? _('Checking the draft with the candidate kernel…') : _('Switching kernel and configuration…'));
 		if (action === 'check') verified = null;
 		try {
 			await view_asclash_utils.writeFile(stage, yaml);
 			const state = await runKernelJob(token, [action, token, candidate, stage]);
 			if (state === 'checked') {
 				verified = yaml;
-				status.textContent = _('Draft saved and validated. You can now switch kernels.');
+				showStatus(_('Draft saved and validated. You can now switch kernels.'), 'success');
 			} else if (state === 'done') {
-				status.textContent = _('Kernel installed successfully.');
+				showStatus(_('Kernel installed successfully.'), 'success');
 				await onApplied();
 			}
 		} catch (error) {
-			status.textContent = error.message || String(error);
+			showStatus(error.message || String(error), 'error');
 		} finally {
 			await view_asclash_utils.discardStagedConfig(stage);
 			busy = false;
@@ -285,8 +300,8 @@ function createKernelCandidatePanel(onApplied) {
 		if (candidate !== token) {
 			candidate = token;
 			verified = null;
-			status.textContent = '';
 			if (token) {
+				showStatus('');
 				heading.textContent = _('Kernel downloaded · configuration required (%s)').format(repo);
 				const draft = await fs.exec(helper, ['draft', token]);
 				editor.value = draft.code === 0 && draft.stdout ? draft.stdout :

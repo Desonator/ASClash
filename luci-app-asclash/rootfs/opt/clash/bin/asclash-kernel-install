@@ -35,7 +35,7 @@ wait_for_stop() {
 }
 
 validate_kernel_config() {
-    local kernel="$1" config="$2" runtime="$2" kind
+    local kernel="$1" config="$2" runtime="$2" kind safe_paths
     if [ "$repo" = meow-rs/meow-rs ]; then
         grep -qx 'PROXY_MODE=mixed' "$CLASH_DIR/settings" || {
             printf '%s\n' 'Meow-rs requires Tproxy (TCP) + Tun (UDP)' >&2
@@ -45,8 +45,13 @@ validate_kernel_config() {
             "$kernel" "$config" "$work/meow.yaml") || return 1
         [ "$kind" = meow ] || return 1
         runtime="$work/meow.yaml"
+        . "$CLASH_DIR/lib/asclash-core-paths.sh" || return 1
+        safe_paths=$(asclash_meow_safe_paths "$CLASH_DIR")
+        SAFE_PATHS="$safe_paths" \
+            "$kernel" -d "$CLASH_DIR" -f "$runtime" -t || return 1
+    else
+        "$kernel" -d "$CLASH_DIR" -f "$runtime" -t || return 1
     fi
-    "$kernel" -d "$CLASH_DIR" -f "$runtime" -t || return 1
     [ "$action" != start ] || return 0
     mkdir "$work/firewall" || return 1
     GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" read-firewall-config \

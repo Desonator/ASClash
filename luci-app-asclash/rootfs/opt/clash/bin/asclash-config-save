@@ -27,7 +27,7 @@ valid_stage() {
 }
 
 validate_config() (
-    local candidate="$1" scope="$2" snapshot config_kind core_config
+    local candidate="$1" scope="$2" snapshot config_kind safe_paths
     valid_stage "$candidate" "$CONFIG_FILE" || exit 2
     case "$scope" in core|full) ;; *) exit 2 ;; esac
 
@@ -37,11 +37,15 @@ validate_config() (
     config_kind=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
         "$CLASH_DIR/bin/clash" "$candidate" "$snapshot/meow.yaml") || exit $?
     case "$config_kind" in
-        meow) core_config="$snapshot/meow.yaml" ;;
-        native) core_config="$candidate" ;;
+        meow)
+            . "$CLASH_DIR/lib/asclash-core-paths.sh" || exit 1
+            safe_paths=$(asclash_meow_safe_paths "$CLASH_DIR")
+            SAFE_PATHS="$safe_paths" \
+                "$CLASH_DIR/bin/clash" -d "$CLASH_DIR" -f "$snapshot/meow.yaml" -t || exit $?
+            ;;
+        native) "$CLASH_DIR/bin/clash" -d "$CLASH_DIR" -f "$candidate" -t || exit $? ;;
         *) exit 1 ;;
     esac
-    "$CLASH_DIR/bin/clash" -d "$CLASH_DIR" -f "$core_config" -t || exit $?
     [ "$scope" = full ] || exit 0
     if ! GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" read-firewall-config \
         "$snapshot" "$SETTINGS_FILE" "" /tmp/clash/direct-subnets.prepared < "$candidate"; then

@@ -513,7 +513,7 @@ stop_device_bypass_dns() {
 validate_clash_config() {
 	local output result=0
 	if [ -n "${clash_runtime_config:-}" ]; then
-		output=$("$CLASH_BIN" -d "$CLASH_DIR" -f "$clash_runtime_config" -t 2>&1) || result=$?
+		output=$(SAFE_PATHS="$clash_safe_paths" "$CLASH_BIN" -d "$CLASH_DIR" -f "$clash_runtime_config" -t 2>&1) || result=$?
 	else
 		output=$("$CLASH_BIN" -d "$CLASH_DIR" -t 2>&1) || result=$?
 	fi
@@ -560,6 +560,11 @@ start_service() {
 				msg "ERROR: meow currently requires Tproxy (TCP) + Tun (UDP)"
 				return 1
 			fi
+			if ! . "$CLASH_DIR/lib/asclash-core-paths.sh"; then
+				rm -f "$staged_runtime"
+				return 1
+			fi
+			clash_safe_paths=$(asclash_meow_safe_paths "$CLASH_DIR")
 			clash_runtime_config="$staged_runtime"
 			;;
 		native) ;;
@@ -600,6 +605,7 @@ start_service() {
 	procd_open_instance
 	if [ -n "$clash_runtime_config" ]; then
 		procd_set_param command "$CLASH_BIN" -d "$CLASH_DIR" -f "$clash_runtime_config"
+		procd_set_param env "SAFE_PATHS=$clash_safe_paths"
 	else
 		procd_set_param command "$CLASH_BIN" -d "$CLASH_DIR"
 	fi
