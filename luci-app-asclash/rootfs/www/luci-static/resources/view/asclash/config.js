@@ -853,6 +853,37 @@ return view.extend({
                     ? _('Local draft') : _('Local configuration');
             }
         }
+        let fakeIPPreviewYAML;
+        const fakeIPPreviewCache = new Map();
+        async function requestFakeIPPreview(yaml, mode, captureRest) {
+            if (yaml !== fakeIPPreviewYAML) {
+                fakeIPPreviewYAML = yaml;
+                fakeIPPreviewCache.clear();
+            }
+            const key = mode + ':' + captureRest;
+            if (fakeIPPreviewCache.has(key)) return fakeIPPreviewCache.get(key);
+
+            const stage = '/opt/clash/config.yaml.tmp-fakeip-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+            const request = (async () => {
+                try {
+                    await view_asclash_utils.writeFile(stage, yaml);
+                    const reply = await fs.exec('/opt/clash/bin/asclash-config-save', [
+                        'preview-fakeip-filter', stage, mode, String(captureRest)
+                    ]);
+                    if (reply.code !== 0) throw new Error();
+                    return JSON.parse(reply.stdout);
+                } finally {
+                    await view_asclash_utils.discardStagedConfig(stage);
+                }
+            })();
+            fakeIPPreviewCache.set(key, request);
+            try {
+                return await request;
+            } catch (error) {
+                if (fakeIPPreviewCache.get(key) === request) fakeIPPreviewCache.delete(key);
+                throw error;
+            }
+        }
         const fakeIPPreview = E('button', { type: 'button', class: 'btn', click: showFakeIPPreview }, _('Preview Fake-IP filter'));
         async function showFakeIPPreview() {
             if (!editor || editorMode !== 'manual') return;
@@ -887,19 +918,13 @@ return view.extend({
             } }, _('Replace selected filter'));
             async function generate() {
                 const mode = modeSelect.value;
-                const stage = '/opt/clash/config.yaml.tmp-fakeip-' + Date.now() + '-' + Math.random().toString(36).slice(2);
                 modeSelect.disabled = true;
                 insert.disabled = true;
                 output.value = '';
                 issues.replaceChildren();
                 feedback.textContent = _('Loading…');
                 try {
-                    await view_asclash_utils.writeFile(stage, yaml);
-                    const reply = await fs.exec('/opt/clash/bin/asclash-config-save', [
-                        'preview-fakeip-filter', stage, mode, String(mode === 'rule' && sourceState.fakeIPCaptureRest)
-                    ]);
-                    if (reply.code !== 0) throw new Error();
-                    const report = JSON.parse(reply.stdout);
+                    const report = await requestFakeIPPreview(yaml, mode, mode === 'rule' && sourceState.fakeIPCaptureRest);
                     output.value = '  fake-ip-filter-mode: ' + report.mode + '\n' +
                         (report.entries.length ? '  fake-ip-filter:\n' +
                             report.entries.map(entry => '    - ' + JSON.stringify(entry)).join('\n') : '  fake-ip-filter: []') + '\n';
@@ -912,7 +937,6 @@ return view.extend({
                 } catch (_error) {
                     feedback.textContent = _('Could not generate the Fake-IP filter preview.');
                 } finally {
-                    await view_asclash_utils.discardStagedConfig(stage);
                     modeSelect.disabled = false;
                 }
             }
