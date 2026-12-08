@@ -581,15 +581,19 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
 
 return view.extend({
     load: async function() {
-        const [config, sourceState, profilePreference] = await Promise.all([
+        const [config, sourceState, profilePreference, fakeIPAssistant, fakeIPCaptureRest] = await Promise.all([
             L.resolveDefault(fs.read('/opt/clash/config.yaml'), ''),
             fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(result => {
                 if (result.code !== 0) throw new Error('Could not load configuration source state');
                 return JSON.parse(result.stdout);
             }),
-            L.resolveDefault(fs.read('/opt/clash/.luci-subscription-profile'), '')
+            L.resolveDefault(fs.read('/opt/clash/.luci-subscription-profile'), ''),
+            L.resolveDefault(fs.read('/opt/clash/.luci-fakeip-assistant'), ''),
+            L.resolveDefault(fs.read('/opt/clash/.luci-fakeip-capture-rest'), '')
         ]);
         sourceState.profileVisible = profilePreference.trim() !== 'false';
+        sourceState.fakeIPAssistant = fakeIPAssistant.trim() === 'true';
+        sourceState.fakeIPCaptureRest = fakeIPCaptureRest.trim() === 'true';
         if (!sourceState.urlEnabled && sourceState.mode !== 'remote')
             return [config, sourceState, null, null];
         const [manual, remoteDraft] = await Promise.all([
@@ -849,14 +853,89 @@ return view.extend({
                     ? _('Local draft') : _('Local configuration');
             }
         }
+        const fakeIPPreview = E('button', { type: 'button', class: 'btn', click: showFakeIPPreview }, _('Preview Fake-IP filter'));
+        async function showFakeIPPreview() {
+            if (!editor || editorMode !== 'manual') return;
+            const yaml = editor.getValue();
+            const range = editor.getSelectionRange();
+            const selectedLines = editor.getSelectedText().trimEnd().split(/\r?\n/);
+            const filterKeys = selectedLines.filter(line => /^  fake-ip-filter(?:-mode)?:/.test(line));
+            const canReplace = range.start.column === 0 && range.end.column === 0 &&
+                filterKeys.length === 2 && filterKeys.some(line => line.startsWith('  fake-ip-filter-mode:')) &&
+                filterKeys.some(line => line.startsWith('  fake-ip-filter:')) &&
+                selectedLines.every(line => /^  fake-ip-filter(?:-mode)?:|^ {3,}|^\s*$/.test(line));
+            const modeSelect = E('select', { class: 'cbi-input-select', 'aria-label': _('Fake-IP filter mode') }, [
+                E('option', { value: 'whitelist' }, 'whitelist'),
+                E('option', { value: 'rule' }, 'rule')
+            ]);
+            modeSelect.value = sourceState.fakeIPCaptureRest ||
+                /^\s*fake-ip-filter-mode:\s*['"]?rule\b/m.test(yaml) ? 'rule' : 'whitelist';
+            const output = E('textarea', { readonly: '', rows: 8, style: 'width:100%;box-sizing:border-box;font-family:monospace;' });
+            const feedback = E('p', { role: 'status' });
+            const issues = E('ul');
+            const reasonLabels = {
+                'connection-rule': _('Needs connection metadata.'),
+                'classical-domain-only': _('Only domain matches from this classical provider are used at DNS time.'),
+                'whitelist-direct-priority': _('DIRECT precedence is preserved by the core after interception.'),
+                'whitelist-proxy-fallback': _('A default proxy route cannot be expressed as a selective whitelist.')
+            };
+            const insert = E('button', { type: 'button', class: 'btn', disabled: '', click: () => {
+                if (!canReplace || editorMode !== 'manual' || editor.getValue() !== yaml || !output.value) return;
+                editor.session.replace(range, output.value);
+                ui.hideModal();
+                editor.focus();
+            } }, _('Replace selected filter'));
+            async function generate() {
+                const mode = modeSelect.value;
+                const stage = '/opt/clash/config.yaml.tmp-fakeip-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+                modeSelect.disabled = true;
+                insert.disabled = true;
+                output.value = '';
+                issues.replaceChildren();
+                feedback.textContent = _('Loading…');
+                try {
+                    await view_asclash_utils.writeFile(stage, yaml);
+                    const reply = await fs.exec('/opt/clash/bin/asclash-config-save', [
+                        'preview-fakeip-filter', stage, mode, String(mode === 'rule' && sourceState.fakeIPCaptureRest)
+                    ]);
+                    if (reply.code !== 0) throw new Error();
+                    const report = JSON.parse(reply.stdout);
+                    output.value = '  fake-ip-filter-mode: ' + report.mode + '\n' +
+                        (report.entries.length ? '  fake-ip-filter:\n' +
+                            report.entries.map(entry => '    - ' + JSON.stringify(entry)).join('\n') : '  fake-ip-filter: []') + '\n';
+                    issues.replaceChildren(...report.issues.map(issue => E('li', {},
+                        _('Rule %d').format(issue.rule) + ' · ' + (reasonLabels[issue.reason] || issue.reason))));
+                    feedback.textContent = report.complete
+                        ? _('Select the existing filter fields in the editor before opening the preview to replace them. You can also copy the proposed YAML.')
+                        : _('This whitelist is incomplete. Review the notes before copying entries.');
+                    insert.disabled = !report.complete || !canReplace;
+                } catch (_error) {
+                    feedback.textContent = _('Could not generate the Fake-IP filter preview.');
+                } finally {
+                    await view_asclash_utils.discardStagedConfig(stage);
+                    modeSelect.disabled = false;
+                }
+            }
+            modeSelect.addEventListener('change', generate);
+            ui.showModal(_('Preview Fake-IP filter'), [modeSelect, feedback, output, issues,
+                E('div', { class: 'right' }, [
+                    E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, _('Close')),
+                    insert
+                ])
+            ]);
+            await generate();
+        }
+        const fakeIPActions = E('div', { style: 'text-align:center;margin:8px 0;' }, [fakeIPPreview]);
+        fakeIPActions.hidden = !sourceState.fakeIPAssistant || editorMode !== 'manual';
         const editorSection = E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
-            editorTitle, localNotice, remoteNotice,
+            editorTitle, localNotice, remoteNotice, fakeIPActions,
             E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
             E('div', { style: 'margin-top:4px;' }, [editStatus])
         ]);
         function pickMode(mode) {
             if (editorMode === 'manual' && editor && manualBuffer !== null) manualBuffer = editor.getValue();
             editorMode = mode;
+            fakeIPActions.hidden = !sourceState.fakeIPAssistant || mode !== 'manual';
             const remote = mode === 'remote';
             editStatus.hidden = remote;
             editorSection.hidden = remote ? !remoteActive && !remoteDraft : manualBuffer === null;

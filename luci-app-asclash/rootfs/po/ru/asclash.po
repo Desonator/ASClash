@@ -2698,3 +2698,54 @@ msgstr "Отменить подготовленное обновление"
 
 msgid "Prepared kernel update (%s)"
 msgstr "Подготовленное обновление ядра (%s)"
+
+msgid "Could not save the Fake-IP assistant settings."
+msgstr "Не удалось сохранить настройки помощника Fake-IP."
+
+msgid "Send remaining traffic to Mihomo in rule mode"
+msgstr "Остальной трафик направлять в Mihomo в режиме rule"
+
+msgid "The preview suggests real IPs for eligible DIRECT rules and Fake-IP for the remaining domains. This policy applies only to rule mode."
+msgstr "Предпросмотр предлагает реальные IP для подходящих правил DIRECT и Fake-IP для остальных доменов. Эта политика действует только в режиме rule."
+
+msgid "Fake-IP filter assistant"
+msgstr "Помощник настройки Fake-IP"
+
+msgid "Shows a filter preview in the local configuration editor. Applies immediately without restarting Clash."
+msgstr "Показывает предпросмотр фильтра в локальном редакторе конфигурации. Действует сразу, без перезапуска Clash."
+
+msgid "Preview Fake-IP filter"
+msgstr "Предпросмотр Fake-IP-фильтра"
+
+msgid "Fake-IP filter mode"
+msgstr "Режим Fake-IP-фильтра"
+
+msgid "Needs connection metadata."
+msgstr "Требуются данные соединения."
+
+msgid "Only domain matches from this classical provider are used at DNS time."
+msgstr "На этапе DNS используются только доменные совпадения этого classical-провайдера."
+
+msgid "DIRECT precedence is preserved by the core after interception."
+msgstr "Приоритет DIRECT проверяет ядро после перехвата."
+
+msgid "A default proxy route cannot be expressed as a selective whitelist."
+msgstr "Маршрут в прокси по умолчанию нельзя выразить выборочным whitelist."
+
+msgid "Replace selected filter"
+msgstr "Заменить выделенный фильтр"
+
+msgid "Rule %d"
+msgstr "Правило %d"
+
+msgid "Select the existing filter fields in the editor before opening the preview to replace them. You can also copy the proposed YAML."
+msgstr "Чтобы заменить существующие поля фильтра, выделите их в редакторе перед открытием предпросмотра. Предложенный YAML также можно скопировать."
+
+msgid "This whitelist is incomplete. Review the notes before copying entries."
+msgstr "Этот whitelist неполный. Проверьте пояснения перед копированием записей."
+
+msgid "Could not generate the Fake-IP filter preview."
+msgstr "Не удалось подготовить предпросмотр Fake-IP-фильтра."
+
+msgid "Close"
+msgstr "Закрыть"

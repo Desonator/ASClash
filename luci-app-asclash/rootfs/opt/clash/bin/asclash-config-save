@@ -118,6 +118,21 @@ save_pair() (
 
 # Validation writes only to the private snapshot and may take long enough to
 # overlap with a list update. The commit still checks the expected revision.
+if [ "${1:-}" = preview-fakeip-filter ]; then
+    [ "$#" -eq 4 ] || exit 2
+    [ "$(cat "$CLASH_DIR/.luci-fakeip-assistant" 2>/dev/null)" = true ] || exit 2
+    valid_stage "$2" "$CONFIG_FILE" || exit 2
+    case "$3:$4" in
+        rule:true) set -- "$2" rule capture-rest ;;
+        rule:false|whitelist:false) set -- "$2" "$3" ;;
+        *) exit 2 ;;
+    esac
+    candidate="$1"
+    shift
+    GOMAXPROCS=1 "$CLASH_DIR/lib/grouped-go/cidr-intersect" preview-fakeip-filter "$@" < "$candidate"
+    exit $?
+fi
+
 if [ "${1:-}" = validate-config ]; then
     [ "$#" -eq 3 ] || exit 2
     validate_config "$2" "$3"
@@ -208,7 +223,7 @@ case "${1:-}" in
         printf '%s\n' "$2" > "$tmp" && mv -f "$tmp" "$CLASH_DIR/.config-source-url-enabled" || exit 1
         printf '%s\n' "$2"
         ;;
-    smart-weights|subscription-profile)
+    smart-weights|subscription-profile|fakeip-assistant|fakeip-capture-rest)
         marker="$CLASH_DIR/.luci-$1"
         [ "$#" -eq 2 ] || exit 2
         case "$2" in true|false) ;; *) exit 2 ;; esac

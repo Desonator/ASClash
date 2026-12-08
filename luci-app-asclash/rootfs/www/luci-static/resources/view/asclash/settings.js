@@ -1754,7 +1754,7 @@ function bindInstantPreference(control, action, errorText, afterSave) {
     return feedback;
 }
 
-function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState, diagnosticsVisible, profileVisible) {
+function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState, diagnosticsVisible, profileVisible, fakeIPAssistant, fakeIPCaptureRest) {
     const dns = E('div', { style: 'display:grid;gap:8px;margin:10px 0;min-width:0;' });
     const settingsContainer = E('div', { style: 'display:grid;gap:8px;margin:10px 0;' });
 
@@ -1909,6 +1909,29 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             _('Shows the device profile in Configuration. Hiding it keeps your saved profile and subscription headers. Applies immediately without restarting Clash.')),
         profileFeedback
     ]));
+    const assistant = E('input', { type: 'checkbox', id: 'fakeip-assistant' });
+    assistant.checked = fakeIPAssistant;
+    const captureRest = E('input', { type: 'checkbox', id: 'fakeip-capture-rest' });
+    captureRest.checked = fakeIPCaptureRest;
+    const saveError = _('Could not save the Fake-IP assistant settings.');
+    const strategy = E('div', { style: 'padding-inline-start:18px;margin-top:8px;' }, [
+        E('label', { for: captureRest.id, style: cardHeaderStyle }, [
+            captureRest, _('Send remaining traffic to Mihomo in rule mode')
+        ]),
+        E('div', { style: cardDescStyle },
+            _('The preview suggests real IPs for eligible DIRECT rules and Fake-IP for the remaining domains. This policy applies only to rule mode.')),
+        bindInstantPreference(captureRest, 'fakeip-capture-rest', saveError)
+    ]);
+    strategy.hidden = !assistant.checked;
+    settingsContainer.appendChild(E('div', { style: cardStyle }, [
+        E('label', { for: assistant.id, style: cardHeaderStyle }, [
+            assistant, '🧩 ' + _('Fake-IP filter assistant')
+        ]),
+        E('div', { style: cardDescStyle },
+            _('Shows a filter preview in the local configuration editor. Applies immediately without restarting Clash.')),
+        bindInstantPreference(assistant, 'fakeip-assistant', saveError, enabled => { strategy.hidden = !enabled; }),
+        strategy
+    ]));
     const diagnosticsToggle = E('input', { type: 'checkbox', id: 'show_diagnostics_tab' });
     diagnosticsToggle.checked = diagnosticsVisible !== false;
     diagnosticsToggle.disabled = diagnosticsVisible === null;
@@ -2013,12 +2036,14 @@ return view.extend({
                 return state === 'true' ? true : state === 'false' ? false : null;
             }), null),
             L.resolveDefault(fs.read('/opt/clash/.luci-smart-weights'), ''),
-            L.resolveDefault(fs.read('/opt/clash/.luci-subscription-profile'), '')
+            L.resolveDefault(fs.read('/opt/clash/.luci-subscription-profile'), ''),
+            L.resolveDefault(fs.read('/opt/clash/.luci-fakeip-assistant'), ''),
+            L.resolveDefault(fs.read('/opt/clash/.luci-fakeip-capture-rest'), '')
         ]);
     },
 
     render: async function(data) {
-        const [interfaces, settings, sourceState, diagnosticsVisible, smartWeightsPreference = '', profilePreference = ''] = data;
+        const [interfaces, settings, sourceState, diagnosticsVisible, smartWeightsPreference = '', profilePreference = '', fakeIPAssistant = '', fakeIPCaptureRest = ''] = data;
 
         const light = view_asclash_utils.isLightTheme();
         if (!light) {
@@ -2077,7 +2102,9 @@ return view.extend({
             settings.blockEncryptedDns,
             sourceState,
             diagnosticsVisible,
-            profilePreference.trim() !== 'false'
+            profilePreference.trim() !== 'false',
+            fakeIPAssistant.trim() === 'true',
+            fakeIPCaptureRest.trim() === 'true'
         );
         const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets, settings.directSubnetsUrl);
         const deviceDirectSection = createDeviceDirectSection(

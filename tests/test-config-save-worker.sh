@@ -38,6 +38,11 @@ if [ "$#" -eq 4 ] && [ "$1" = core-config-prepare ]; then
     printf '%s\n' native
     exit 0
 fi
+if [ "$1" = preview-fakeip-filter ]; then
+    printf '%s\n' "$*"
+    cat
+    exit 0
+fi
 [ "$#" -eq 5 ] && [ "$1" = read-firewall-config ] &&
     [ -d "$2" ] && [ "$3" = "$work/settings" ] || exit 2
 printf '%s\n' "$2" > "$work/snapshot"
@@ -46,6 +51,16 @@ grep -Fq 'reject-firewall' && exit 9
 exit 0
 EOF
 chmod +x "$work/bin/clash" "$work/lib/grouped-go/cidr-intersect"
+
+preview="$work/config.yaml.tmp-fakeip-test"
+printf '%s\n' 'rules: [MATCH,DIRECT]' > "$preview"
+! sh "$work/worker" preview-fakeip-filter "$preview" rule true || exit 1
+[ "$(sh "$work/worker" fakeip-assistant true)" = true ]
+[ "$(sh "$work/worker" fakeip-capture-rest true)" = true ]
+[ "$(sh "$work/worker" preview-fakeip-filter "$preview" rule true)" = "$(printf '%s\n' 'preview-fakeip-filter rule capture-rest' 'rules: [MATCH,DIRECT]')" ]
+! sh "$work/worker" preview-fakeip-filter "$preview" whitelist true || exit 1
+! sh "$work/worker" preview-fakeip-filter "$work/settings" rule false || exit 1
+[ ! -e "$work/config.yaml" ]
 
 candidate="$work/config.yaml.tmp-validate"
 printf '%s\n' valid > "$candidate"
