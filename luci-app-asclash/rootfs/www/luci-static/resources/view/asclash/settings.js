@@ -911,18 +911,35 @@ function createFlowOffloadControls() {
     const helper = '/opt/clash/bin/asclash-offload';
     const modes = { keep: _('Use OpenWrt settings'), off: _('Disabled'), software: _('Software'), hardware: _('Hardware') };
     const states = {
-        checking: _('Checking and reloading the firewall…'),
-        ready: _('Check connectivity and confirm within 45 seconds. The previous settings are restored if you do not confirm.'),
-        reverted: _('Confirmation expired. Previous settings restored.'),
-        busy: _('Save or discard pending firewall edits before applying flow offload.'),
-        failed: _('Flow offload could not be applied. Previous settings retained or restored.'),
-        restore_failed: _('Firewall reload failed during rollback. Check the system log.')
+        checking: ['pending', _('Checking and reloading the firewall…')],
+        ready: ['warning', _('Check connectivity and confirm within 45 seconds. The previous settings are restored if you do not confirm.')],
+        reverted: ['warning', _('Confirmation expired. Previous settings restored.')],
+        busy: ['warning', _('Save or discard pending firewall edits before applying flow offload.')],
+        failed: ['error', _('Flow offload could not be applied. Previous settings retained or restored.')],
+        restore_failed: ['error', _('Firewall reload failed during rollback. Check the system log.')],
+        applied: ['success', _('Flow offload settings saved.')]
     };
     const preview = E('span', { role: 'status', style: SETTINGS_DESCRIPTION_STYLE +
         'margin-inline-start:auto;padding:3px 8px;border:1px solid ' + PANEL_BORDER +
         ';border-radius:4px;background:' + PANEL_STATUS_BG + ';color:' + PANEL_TEXT + ';overflow-wrap:anywhere;'
     }, _('Not checked'));
-    const result = E('div', { 'aria-live': 'polite', class: 'cbi-section-descr' });
+    const light = view_asclash_utils.isLightTheme();
+    const result = E('div', { role: 'status', hidden: '',
+        style: 'margin-top:8px;padding:8px 12px;border-inline-start:4px solid;border-radius:4px;text-align:center;overflow-wrap:anywhere;' });
+    const tones = {
+        pending: ['rgba(127,127,127,.13)', 'inherit', '#888'],
+        success: ['rgba(25,135,84,.14)', light ? '#145232' : '#9ee5bb', '#198754'],
+        warning: ['rgba(255,193,7,.13)', light ? '#856404' : '#fcd34d', '#ffc107'],
+        error: ['rgba(220,53,69,.13)', light ? '#842029' : '#ffc0c7', '#dc3545']
+    };
+    function showResult(tone, message) {
+        const [background, color, accent] = tones[tone];
+        result.style.background = background;
+        result.style.color = color;
+        result.style.borderInlineStartColor = accent;
+        result.textContent = message;
+        result.hidden = !message;
+    }
     const mode = E('select', { id: 'asclash-flow-offload', class: 'cbi-input-select', 'aria-labelledby': 'asclash-flow-offload-title' },
         Object.keys(modes).map(key => E('option', { value: key }, modes[key])));
     let timer, busy = false, retryUntil = 0, syncSelection = true, status;
@@ -979,7 +996,7 @@ function createFlowOffloadControls() {
             status = fields;
             updateStatus();
             if (fields.trial && Object.hasOwn(states, fields.trial))
-                result.textContent = states[fields.trial];
+                showResult(...states[fields.trial]);
             setControls(fields.trial);
             if (fields.trial === 'checking' || fields.trial === 'ready') {
                 if (!retryUntil) retryUntil = Date.now() + 60000;
@@ -999,7 +1016,7 @@ function createFlowOffloadControls() {
     async function action(command, value) {
         if (busy) return;
         busy = true;
-        result.textContent = '';
+        showResult('pending', command === 'check' ? _('Checking…') : states.checking[1]);
         if (command === 'apply') {
             syncSelection = true;
             retryUntil = Date.now() + 60000;
@@ -1009,12 +1026,12 @@ function createFlowOffloadControls() {
             const response = await fs.exec(helper, value ? [command, value] : [command]);
             if (response.code !== 0) throw new Error();
             if (command === 'check') {
-                result.textContent = _('Firewall precheck passed. Hardware acceleration is confirmed only on a forwarded connection.');
+                showResult('success', _('Firewall precheck passed. Hardware acceleration is confirmed only on a forwarded connection.'));
                 return;
             }
         } catch (_error) {
-            result.textContent = command === 'check' ? _('Firewall precheck failed or the selected mode is unavailable.')
-                : _('Could not complete the action. Check the current firewall state.');
+            showResult('error', command === 'check' ? _('Firewall precheck failed or the selected mode is unavailable.')
+                : _('Could not complete the action. Check the current firewall state.'));
         } finally {
             busy = false;
             if (command === 'check') setControls();
@@ -1024,7 +1041,7 @@ function createFlowOffloadControls() {
 
     mode.addEventListener('change', () => {
         syncSelection = false;
-        result.textContent = '';
+        showResult('pending', '');
         updateStatus();
         setControls();
     });
