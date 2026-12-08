@@ -970,10 +970,10 @@ return view.extend({
         ]);
         fakeIPMode.value = sourceState.fakeIPCaptureRest ||
             /^\s*fake-ip-filter-mode:\s*['"]?rule\b/m.test(manualBuffer ?? '') ? 'rule' : 'whitelist';
-        const fakeIPFeedback = E('div', { role: 'status' });
+        const fakeIPFeedback = E('div', { class: 'asclash-fakeip-feedback', role: 'status' });
         const fakeIPChanges = E('div');
-        const fakeIPIssues = E('div');
-        const fakeIPNotice = E('div', { hidden: '', style: 'padding:8px 10px;margin-bottom:8px;border:1px solid rgba(127,127,127,.35);border-radius:4px;' },
+        const fakeIPIssues = E('div', { class: 'asclash-fakeip-issues' });
+        const fakeIPNotice = E('div', { class: 'asclash-fakeip-notice', hidden: '' },
             [fakeIPFeedback, fakeIPChanges, fakeIPIssues]);
         const fakeIPKeep = E('button', { type: 'button', class: 'btn', hidden: '', click: () => finishFakeIPPreview(true) }, _('Keep in local editor'));
         const fakeIPCancel = E('button', { type: 'button', class: 'btn', hidden: '', click: () => finishFakeIPPreview(false) }, _('Cancel preview changes'));
@@ -1031,10 +1031,10 @@ return view.extend({
                     E('ul', {}, entries.map(entry => E('li', {}, E('code', {}, entry))))
                 ]) : null;
                 if (modeChanged || diff.added.length || diff.removed.length || diff.reordered.length) {
-                    fakeIPChanges.replaceChildren(E('details', {}, [
+                    fakeIPChanges.replaceChildren(E('details', { class: 'asclash-fakeip-details' }, [
                         E('summary', {}, _('Filter changes · Added: %d · Removed: %d · Reordered: %d')
                             .format(diff.added.length, diff.removed.length, diff.reordered.length)),
-                        E('div', { style: 'max-height:12rem;overflow:auto;overflow-wrap:anywhere;' }, [
+                        E('div', { class: 'asclash-fakeip-scroll asclash-fakeip-groups' }, [
                             modeChanged ? E('p', {}, _('Filter mode: %s → %s').format(report.currentMode || '—', report.mode)) : null,
                             changeList(_('Added entries'), diff.added),
                             changeList(_('Removed entries'), diff.removed),
@@ -1044,16 +1044,15 @@ return view.extend({
                 } else {
                     fakeIPChanges.textContent = _('The proposed filter matches the current draft.');
                 }
-                if (report.firewallRules) fakeIPIssues.appendChild(E('p', {},
+                if (report.firewallRules) fakeIPIssues.appendChild(E('p', { class: 'asclash-fakeip-count' },
                     _('IPv4 rules handled by ASClash firewall: %d').format(report.firewallRules)));
-                if (report.issues.length) fakeIPIssues.appendChild(E('details', {}, [
+                if (report.issues.length) fakeIPIssues.appendChild(E('details', { class: 'asclash-fakeip-details' }, [
                     E('summary', {}, _('Rule notes (%d)').format(report.issues.length)),
-                    E('ul', { style: 'max-height:12rem;overflow:auto;overflow-wrap:anywhere;' }, report.issues.map(issue =>
+                    E('div', { class: 'asclash-fakeip-scroll' }, E('ul', { class: 'asclash-fakeip-rule-list' }, report.issues.map(issue =>
                         E('li', {}, [
-                            _('Rule %d').format(issue.rule) + ' · ',
-                            E('code', {}, issue.text),
-                            E('div', {}, reasonLabels[issue.reason] || issue.reason)
-                        ])))
+                            E('div', {}, [_('Rule %d').format(issue.rule) + ' · ', E('code', {}, issue.text)]),
+                            E('div', { class: 'asclash-fakeip-reason' }, reasonLabels[issue.reason] || issue.reason)
+                        ]))))
                 ]));
                 fakeIPFeedback.textContent = report.complete
                     ? _('Keep in local editor makes the preview editable as an unsaved draft. Use the regular save action to apply it.')
@@ -1081,6 +1080,37 @@ return view.extend({
                 .asclash-editor-actions { margin-inline-start:auto;min-width:0; }
                 .asclash-editor-actions:not([hidden]) { display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px 6px; }
                 .asclash-editor-actions .btn { max-width:100%;white-space:normal; }
+                .asclash-fakeip-notice {
+                    padding:10px;margin-bottom:10px;min-width:0;
+                    border:1px solid rgba(127,127,127,.35);border-radius:4px;
+                }
+                .asclash-fakeip-notice:not([hidden]), .asclash-fakeip-issues { display:grid;gap:8px; }
+                .asclash-fakeip-notice > :empty { display:none; }
+                .asclash-fakeip-feedback, .asclash-fakeip-count { line-height:1.45; }
+                .asclash-fakeip-notice .asclash-fakeip-count { margin:0;padding:0 2px; }
+                .asclash-fakeip-details {
+                    margin:0;min-width:0;border:1px solid rgba(127,127,127,.30);border-radius:4px;
+                }
+                .asclash-fakeip-details > summary {
+                    margin:0;padding:7px 9px;cursor:pointer;line-height:1.4;overflow-wrap:anywhere;
+                }
+                .asclash-fakeip-details[open] > summary { border-bottom:1px solid rgba(127,127,127,.30); }
+                .asclash-fakeip-scroll {
+                    max-height:12rem;overflow:auto;scrollbar-gutter:stable;min-width:0;box-sizing:border-box;
+                    padding:8px 10px;line-height:1.45;overflow-wrap:anywhere;
+                }
+                .asclash-fakeip-groups { display:grid;gap:10px; }
+                .asclash-fakeip-groups ul, .asclash-fakeip-scroll .asclash-fakeip-rule-list {
+                    margin:4px 0 0;padding:0;list-style:none;
+                }
+                .asclash-fakeip-scroll li { margin:0;color:inherit; }
+                .asclash-fakeip-groups li + li { margin-top:3px; }
+                .asclash-fakeip-rule-list li + li {
+                    margin-top:6px;padding-top:6px;border-top:1px solid rgba(127,127,127,.22);
+                }
+                .asclash-fakeip-scroll code { white-space:normal;overflow-wrap:anywhere; }
+                .asclash-fakeip-reason { margin-top:2px; }
+
             `),
             E('div', { class: 'asclash-editor-header' }, [editorTitle, fakeIPActions]),
             localNotice, remoteNotice, fakeIPNotice,
