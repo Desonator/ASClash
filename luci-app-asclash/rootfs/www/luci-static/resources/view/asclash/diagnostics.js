@@ -608,8 +608,9 @@ return view.extend({
 			checkMihomoApi()
 		]);
 		const files = Object.fromEntries(paths.map((path, index) => [path, fileValues[index]]));
-		const summariesChanged = !previous || [FILES.listDiagnostics, FILES.listProgress, FILES.groupedSourceDigest, FILES.settings]
-			.some(path => previous.files[path] !== files[path]);
+		const summariesChanged = !previous || previous.serviceRunning !== serviceRunning ||
+			[FILES.listDiagnostics, FILES.listProgress, FILES.groupedSourceDigest, FILES.groupedAppliedDigest, FILES.settings]
+				.some(path => previous.files[path] !== files[path]);
 		const addresses = bypassAddresses(files[FILES.settings]);
 		const wanDnsEnabled = /^WAN_DNS_ENABLED=true\r?$/m.test(files[FILES.settings] || '');
 		const [bypass, dnsUpstream, groupedChain, summaryValues] = await Promise.all([

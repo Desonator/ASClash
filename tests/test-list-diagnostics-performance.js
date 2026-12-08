@@ -35,12 +35,15 @@ const calls = [];
 let groupedJump = false;
 let failGroupedSummary = false;
 let missingGroupedSummary = false;
+let appliedDigest = '';
+let serviceRunning = true;
 let failSettings = false;
 let packets = 8;
 let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
 const mockFs = {
 	async read(file) {
 		calls.push(file);
+		if (file.endsWith('/fakeip_port_groups.applied.digest')) return appliedDigest;
 		if (file.endsWith('/settings')) {
 			if (failSettings) throw new Error('RPC unavailable');
 			return settings;
@@ -69,7 +72,7 @@ const mockFs = {
 };
 const diagnostics = new Function('view', 'fs', 'L', 'view_asclash_utils', '_', 'E', source)(
 	{ extend: view => view }, mockFs, { resolveDefault: (result, fallback) => result.catch(() => fallback) },
-	{ getClashRunning: async () => true, proxyModeLabel },
+	{ getClashRunning: async () => serviceRunning, proxyModeLabel },
 	message => Object.assign(new String(message), { format: (...args) => message.replace(/%[ds]/g, () => args.shift()) }),
 	(tag, attrs, children) => ({
 		tag, attrs, children,
@@ -117,6 +120,15 @@ async function checkPolling() {
 	assert(calls.some(call => call.endsWith('fakeip-port-summary.txt')));
 	assert(!calls.some(call => call.endsWith('fakeip-whitelist-summary.txt')));
 	assert(Object.values(recoveredSummary.files).includes('provider|tcp|443|5|set|5'));
+	calls.length = 0;
+	appliedDigest = 'new-digest';
+	const appliedSummary = await diagnostics.load(recoveredSummary);
+	assert(calls.some(call => call.endsWith('fakeip-port-summary.txt')));
+	calls.length = 0;
+	serviceRunning = false;
+	await diagnostics.load(appliedSummary);
+	assert(calls.some(call => call.endsWith('fakeip-port-summary.txt')));
+	serviceRunning = true;
 	missingGroupedSummary = true;
 	const missingSummary = await diagnostics.load();
 	calls.length = 0;
