@@ -7,7 +7,15 @@
 let loggerPath = null;
 const MAX_LOG_LINES = 400;
 
-const SYSLOG_CLASH = /\w+\.(\w+)\s+(clash(?:-rules|-hotplug)?)(?:\[(?:\d+|\$)\])?:\s*(.*)$/;
+const SYSLOG_ENTRY = /\b\w+\.(\w+)\s+(\S+)/;
+const CLASH_TAG = /^(clash(?:-rules|-hotplug)?)(?:\[(?:\d+|\$)\])?:$/;
+
+function matchClashLogLine(line) {
+    const entry = SYSLOG_ENTRY.exec(line);
+    if (!entry) return null;
+    const tag = CLASH_TAG.exec(entry[2]);
+    return tag ? { level: entry[1], source: tag[1], message: line.slice(entry.index + entry[0].length).trim() } : null;
+}
 
 function extractLogTime(line) {
     const bracket = line.match(/\[(\d{4}-\d{2}-\d{2}\s+([\d:]+))\]/);
@@ -32,11 +40,12 @@ function formatLogEntry(time, level, daemon, rawMessage) {
 function processLogLine(line) {
     if (!line || !line.trim()) return null;
 
-    const m = line.trim().match(SYSLOG_CLASH);
-    if (!m) return null;
+    const entry = matchClashLogLine(line);
+    if (!entry) return null;
 
-    const level = m[3].match(/\blevel=(warning|warn|error|fatal|panic|info|debug)\b/i)?.[1] || m[1];
-    return { level: level.toLowerCase(), source: m[2], text: formatLogEntry(extractLogTime(line), level, m[2], m[3]) };
+    const level = entry.message.match(/\blevel=(warning|warn|error|fatal|panic|info|debug)\b/i)?.[1] || entry.level;
+    return { level: level.toLowerCase(), source: entry.source,
+        text: formatLogEntry(extractLogTime(line), level, entry.source, entry.message) };
 }
 
 function latestClashLogLines(text) {
@@ -44,7 +53,7 @@ function latestClashLogLines(text) {
     for (let end = text.length; end > 0 && lines.length < MAX_LOG_LINES;) {
         const start = text.lastIndexOf('\n', end - 1);
         const line = text.slice(start + 1, end);
-        if (SYSLOG_CLASH.test(line)) lines.push(line);
+        if (matchClashLogLine(line)) lines.push(line);
         end = start;
     }
     return lines.reverse();

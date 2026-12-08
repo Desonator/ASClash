@@ -10,6 +10,7 @@ const source = fs.readFileSync(path.join(__dirname,
 const prefix = 'Tue Dec  8 21:13:06 2026 daemon.info ';
 const rule = prefix + 'clash-rules[$]: Firewall policy applied';
 const currentRule = prefix + 'clash-rules[123]: Firewall policy applied';
+const quotedTag = prefix + 'dnsmasq[321]: daemon.err clash[321]: Quoted message';
 let error = false;
 let statError = false;
 let reads = 0;
@@ -30,7 +31,7 @@ const view = vm.runInNewContext(`
         async exec_direct() {
             reads++;
             if (error) throw Error('RPC unavailable');
-            return [rule, currentRule, ...extra, ...Array.from({ length: 420 }, (_, i) =>
+            return [rule, currentRule, quotedTag, ...extra, ...Array.from({ length: 420 }, (_, i) =>
                 prefix + 'dnsmasq[321]: Unrelated warning mentioning clash ' + i)].join('\n');
         }
     },
@@ -57,6 +58,7 @@ const view = vm.runInNewContext(`
     await callback();
     assert.equal(output.textContent.match(/Firewall policy applied/g)?.length, 2);
     assert.ok(output.textContent.includes('[clash-rules]'));
+    assert(!output.textContent.includes('Quoted message'));
     error = true;
     await callback();
     assert.match(feedback.textContent, /RPC unavailable/);
