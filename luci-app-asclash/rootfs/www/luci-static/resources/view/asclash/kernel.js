@@ -245,7 +245,7 @@ function createKernelCandidatePanel(onApplied) {
 	const panel = E('div', { style: 'margin-top:10px;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:4px;' },
 		[header, editorBlock, actions, status]);
 	panel.hidden = true;
-	let candidate = '', busy = false, verified = null;
+	let candidate = '', busy = false, verified = null, refreshRevision = 0;
 	const run = action => async () => {
 		const yaml = editor.value;
 		if (busy || !candidate || !yaml.trim() || (action === 'activate' && yaml !== verified)) return;
@@ -286,10 +286,14 @@ function createKernelCandidatePanel(onApplied) {
 		activate.classList.toggle('cbi-button-action', ready && !activate.disabled);
 	}
 	editor.addEventListener('input', updateButtons);
-	async function refresh() {
+	async function refresh(selectedRepo) {
+		const revision = ++refreshRevision;
 		const result = await fs.exec(helper, ['pending']);
-		if (result.code !== 0) return;
-		const [token, repo, hasBackup] = result.stdout.trim().split('|');
+		if (revision !== refreshRevision || result.code !== 0) return;
+		const [pendingToken, pendingRepo, hasBackup] = result.stdout.trim().split('|');
+		const normalizedRepo = pendingRepo?.toLowerCase();
+		const repo = normalizedRepo !== PAUSED_REPO && normalizedRepo === selectedRepo.toLowerCase() ? pendingRepo : '';
+		const token = repo ? pendingToken : '';
 		panel.hidden = !token && hasBackup !== 'true';
 		editorBlock.style.display = token ? 'grid' : 'none';
 		actions.style.display = token ? 'flex' : 'none';
@@ -303,8 +307,10 @@ function createKernelCandidatePanel(onApplied) {
 				showStatus('');
 				heading.textContent = _('Kernel downloaded · configuration required (%s)').format(repo);
 				const draft = await fs.exec(helper, ['draft', token]);
-				editor.value = draft.code === 0 && draft.stdout ? draft.stdout :
+				const yaml = draft.code === 0 && draft.stdout ? draft.stdout :
 					await L.resolveDefault(fs.read(currentPath), '');
+				if (candidate !== token) return;
+				editor.value = yaml;
 			}
 		}
 		updateButtons();
@@ -381,7 +387,7 @@ function createKernelManagementSection(runtimeBadges) {
 	let repo = OFFICIAL_REPO;
 	async function refresh() {
 		refreshRuntimeState();
-		candidatePanel.refresh().catch(() => {});
+		candidatePanel.refresh(repo).catch(() => {});
 		downloadButton.disabled = true;
 		downloadButton.textContent = _('Checking...');
 		try {
