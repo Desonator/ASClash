@@ -685,7 +685,7 @@ return view.extend({
 		const fakeState = listDiagnostics.fakeip.state;
 		const groupedState = listDiagnostics.grouped.state;
 		const listCycle = listDiagnostics.cycle.phase;
-		const listHasError = fakeState === 'error' || groupedState === 'error' || (listCycle === 'complete' && (whitelistActive === false || groupedActive === false));
+		const listHasError = fakeState === 'error' || groupedState === 'error' || (listCycle === 'complete' && (whitelistActive === false || (groupedState === 'applied' && groupedActive === false)));
 		const listHasWarning = ['timeout', 'partial', 'fallback', 'generated', 'not-applied'].includes(fakeState) || ['timeout', 'partial', 'fallback', 'generated', 'not-applied'].includes(groupedState) || ['timeout', 'deferred'].includes(listCycle) || skippedSummary.length > 0;
 		const listsState = listCycle === 'failed' || (listCycle === 'waiting' && progressPhase === 'failed') ? 'error'
 			: serviceRunning !== true ? 'unknown'
