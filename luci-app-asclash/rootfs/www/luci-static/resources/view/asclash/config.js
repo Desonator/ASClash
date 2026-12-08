@@ -379,7 +379,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             ...(key === 'hours' ? { min: 1, max: 168, step: 1 } : {})
         });
         return E('div', { style: 'display:grid;gap:4px;min-width:0;flex:' +
-            (key === 'url' ? '1 1 16rem;' : '0 1 10rem;') }, [
+            (key === 'url' ? '1 1 16rem;' : key === 'hours' ? '0 1 15rem;' : '0 1 10rem;') }, [
             E('label', { for: field.id }, title), field
         ]);
     });
@@ -390,12 +390,13 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     ]);
     scheduleMode.value = profile.dailyAt ? 'daily' : Number(profile.hours) > 0 ? 'interval' : 'manual';
     if (!fields.hours.value || Number(fields.hours.value) === 0) fields.hours.value = '24';
-    const routerClock = E('div', { class: 'cbi-section-descr', style: 'margin:0;' },
-        state.routerTime ? _('Router time when this page opened: %s').format(state.routerTime) : '');
+    const openedAt = state.routerTime?.match(/^\d{4}-\d{2}-\d{2} (\d{2}:\d{2})(?: |$)/)?.[1];
+    const routerClock = E('span', { class: 'cbi-section-descr', style: 'margin:0 0 6px;' },
+        openedAt ? _('Time when this page opened: %s').format(openedAt) : '');
     function updateScheduleFields() {
         rows[1].style.display = scheduleMode.value === 'interval' ? 'grid' : 'none';
         rows[2].style.display = scheduleMode.value === 'daily' ? 'grid' : 'none';
-        routerClock.style.display = scheduleMode.value === 'daily' && state.routerTime ? '' : 'none';
+        routerClock.style.display = scheduleMode.value === 'daily' && openedAt ? '' : 'none';
     }
     scheduleMode.addEventListener('change', updateScheduleFields);
     updateScheduleFields();
@@ -574,9 +575,9 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                     E('label', { for: scheduleMode.id }, _('Update schedule')), scheduleMode
                 ]),
                 ...rows.slice(1),
+                routerClock,
                 saveSchedule
-            ]),
-            routerClock
+            ])
         ])
     ]);
     const remoteActions = E('div', { style: 'text-align:center;' }, [

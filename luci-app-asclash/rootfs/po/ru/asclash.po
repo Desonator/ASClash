@@ -2881,8 +2881,8 @@ msgstr "Сохранить расписание"
 msgid "Update schedule"
 msgstr "Расписание обновлений"
 
-msgid "Router time when this page opened: %s"
-msgstr "Время роутера при открытии страницы: %s"
+msgid "Time when this page opened: %s"
+msgstr "Время при открытии страницы: %s"
 
 msgid "The routing rules send unmatched traffic to the core. Enable the reverse policy in Rule to preserve that fallback."
 msgstr "Правила маршрутизации отправляют остальной трафик в ядро. Чтобы сохранить такое поведение, включите обратную политику в режиме Rule."
