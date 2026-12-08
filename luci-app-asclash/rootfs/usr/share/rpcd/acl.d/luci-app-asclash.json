@@ -66,6 +66,7 @@
             "file": {
                 "/opt/clash/config.yaml": [ "write" ],
                 "/opt/clash/config.yaml.tmp-*": [ "read", "write", "remove" ],
+                "/opt/clash/.kernel-last-config.yaml": [ "read" ],
                 "/opt/clash/settings": [ "write" ],
                 "/opt/clash/settings.tmp-*": [ "write", "remove" ],
                 "/opt/clash/lst/*.txt": [ "write", "remove" ],

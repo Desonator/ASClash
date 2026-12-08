@@ -2626,3 +2626,42 @@ msgstr "Показывать профиль устройства для подп
 
 msgid "Shows the device profile in Configuration. Hiding it keeps your saved profile and subscription headers. Applies immediately without restarting Clash."
 msgstr "Показывает профиль устройства во вкладке «Конфигурация». При скрытии сохранённый профиль и заголовки подписок сохраняются. Применяется сразу, без перезапуска Clash."
+
+msgid "Activate the local configuration before applying a kernel candidate."
+msgstr "Сделайте локальную конфигурацию активной перед переключением на скачанное ядро."
+
+msgid "The candidate rejected this YAML. Check the system log."
+msgstr "Скачанное ядро или firewall отклонили YAML. Проверьте системный журнал."
+
+msgid "Configuration draft for the candidate kernel"
+msgstr "Черновик конфигурации для скачанного ядра"
+
+msgid "Could not download the configuration backup."
+msgstr "Не удалось скачать копию конфигурации."
+
+msgid "Download last working configuration"
+msgstr "Скачать последний рабочий конфиг"
+
+msgid "The current configuration did not pass validation with the candidate. Edit a draft below and check it before switching."
+msgstr "Текущая конфигурация не прошла проверку новым ядром. Отредактируйте черновик и проверьте его перед переключением."
+
+msgid "Checking the draft with the candidate kernel…"
+msgstr "Проверяем черновик скачанным ядром…"
+
+msgid "Switching kernel and configuration…"
+msgstr "Переключаем ядро и конфигурацию…"
+
+msgid "Draft saved and validated. You can now switch kernels."
+msgstr "Черновик сохранён и проверен. Теперь можно переключить ядро."
+
+msgid "Save and check draft"
+msgstr "Сохранить и проверить черновик"
+
+msgid "Switch kernel and configuration"
+msgstr "Переключить ядро и конфигурацию"
+
+msgid "Download current configuration"
+msgstr "Скачать текущий конфиг"
+
+msgid "Kernel downloaded · configuration required (%s)"
+msgstr "Ядро скачано · требуется конфигурация (%s)"

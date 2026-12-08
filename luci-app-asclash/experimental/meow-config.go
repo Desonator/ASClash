@@ -57,11 +57,7 @@ func prepareMeowMixedConfig(data []byte) ([]byte, error) {
 			(name != nil && (name.Kind != yaml.ScalarNode || name.Value == "asclash-tproxy")) {
 			return nil, errors.New("meow preview cannot combine ASClash with another transparent listener")
 		}
-		if err := prepareMeowListenerUsers(listener, kind); err != nil {
-			return nil, err
-		}
 	}
-	prepareMeowGroups(root)
 	var listener yaml.Node
 	if err := listener.Encode(map[string]any{
 		"name": "asclash-tproxy", "type": "tproxy", "listen": "0.0.0.0", "port": port,
@@ -90,47 +86,6 @@ func prepareMeowMixedConfig(data []byte) ([]byte, error) {
 	}
 	sourceReplaceField(tun, "dns-hijack", &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle})
 	return marshalSourceYAML(root)
-}
-
-func prepareMeowGroups(root *yaml.Node) {
-	groups := sourceYAMLField(root, "proxy-groups")
-	if groups == nil || groups.Kind != yaml.SequenceNode {
-		return
-	}
-	for _, group := range groups.Content {
-		kind := sourceYAMLField(group, "type")
-		if kind == nil || kind.Value != "smart" {
-			continue
-		}
-		sourceReplaceField(group, "type", &yaml.Node{Kind: yaml.ScalarNode, Value: "fallback"})
-		for _, field := range []string{"ping-config", "uselightgbm", "collectdata", "strategy", "policy-priority"} {
-			sourceReplaceField(group, field, nil)
-		}
-	}
-}
-
-func prepareMeowListenerUsers(listener *yaml.Node, kind *yaml.Node) error {
-	if kind == nil || (kind.Value != "mixed" && kind.Value != "http" && kind.Value != "socks5") {
-		return nil
-	}
-	users := sourceYAMLField(listener, "users")
-	if users == nil || users.Kind != yaml.SequenceNode {
-		return nil
-	}
-	mapping := &yaml.Node{Kind: yaml.MappingNode}
-	seen := make(map[string]bool)
-	for _, entry := range users.Content {
-		name, password := sourceYAMLField(entry, "username"), sourceYAMLField(entry, "password")
-		if name == nil || password == nil || name.Kind != yaml.ScalarNode || password.Kind != yaml.ScalarNode ||
-			name.Tag != "!!str" || password.Tag != "!!str" || name.Value == "" || seen[name.Value] {
-			return errors.New("invalid or duplicate inbound user in Meow-rs configuration")
-		}
-		seen[name.Value] = true
-		mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name.Value},
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: password.Value})
-	}
-	sourceReplaceField(listener, "users", mapping)
-	return nil
 }
 
 func prepareMeowDNS(root, dns *yaml.Node) error {

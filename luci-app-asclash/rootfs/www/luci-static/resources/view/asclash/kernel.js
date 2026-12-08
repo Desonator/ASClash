@@ -152,12 +152,18 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 
 async function installKernel(url, sourceRepo) {
 	const token = Date.now() + '-' + Math.random().toString(36).slice(2);
+	const result = await runKernelJob(token, ['start', token, sourceRepo, url]);
+	if (result === 'done') ui.addNotification(null, E('p', _('Kernel installed successfully.')), 'info');
+	return result;
+}
+
+async function runKernelJob(token, args) {
 	const helper = '/opt/clash/bin/asclash-kernel-install';
 	const statusPath = '/tmp/asclash-kernel-install.status';
 
 	let start;
 	try {
-		start = await fs.exec(helper, ['start', token, sourceRepo, url]);
+		start = await fs.exec(helper, args);
 	} catch (_e) {
 		// The router may have accepted the job before the RPC connection was lost.
 	}
@@ -170,18 +176,118 @@ async function installKernel(url, sourceRepo) {
 		const [state, job, detail] = status.trim().split('|');
 		if (job === token) {
 			accepted = true;
-			if (state === 'done') {
-				ui.addNotification(null, E('p', _('Kernel installed successfully.')), 'info');
-				return;
-			}
-			if (state === 'failed')
+			if (['done', 'pending', 'checked'].includes(state)) return state;
+			if (state === 'failed') {
+				if (detail === 'source-active')
+					throw new Error(_('Activate the local configuration before applying a kernel candidate.'));
+				if (detail === 'source-busy')
+					throw new Error(_('Another source configuration operation is running. Please wait and try again.'));
+				if (detail === 'validation' && args[0] !== 'start')
+					throw new Error(_('The candidate rejected this YAML. Check the system log.'));
 				throw new Error(_('Kernel installation failed. Stage: %s. Check the system log.').format(detail));
+			}
 		}
 		if (!accepted && attempt >= 10)
 			throw new Error(_('Could not confirm that the router accepted the kernel installation.'));
 		await new Promise(resolve => setTimeout(resolve, 2000));
 	}
 	throw new Error(_('Kernel installation status is unavailable. Check the system log before retrying.'));
+}
+
+function createKernelCandidatePanel(onApplied) {
+	const helper = '/opt/clash/bin/asclash-kernel-install';
+	const currentPath = '/opt/clash/config.yaml';
+	const backupPath = '/opt/clash/.kernel-last-config.yaml';
+	const status = E('div', { role: 'status' });
+	const editor = E('textarea', { class: 'cbi-input-text', spellcheck: 'false',
+		'aria-label': _('Configuration draft for the candidate kernel'), style: 'width:100%;min-height:16rem;font-family:monospace;' });
+	const downloadYaml = async (path, filename) => {
+		const data = await fs.read(path);
+		const url = URL.createObjectURL(new Blob([data], { type: 'application/yaml' }));
+		const link = E('a', { href: url, download: filename });
+		document.body.appendChild(link);
+		link.click();
+		link.remove();
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
+	};
+	const download = (label, path, filename) => E('button', { type: 'button', class: 'btn', click: async () => {
+		try {
+			await downloadYaml(path, filename);
+		} catch (_error) {
+			status.textContent = _('Could not download the configuration backup.');
+		}
+	} }, label);
+	const backup = download(_('Download last working configuration'), backupPath, 'asclash-last-working.yaml');
+	const heading = E('strong');
+	const editorBlock = E('div', { style: 'display:grid;gap:8px;' }, [
+		heading,
+		E('div', {}, _('The current configuration did not pass validation with the candidate. Edit a draft below and check it before switching.')),
+		editor
+	]);
+	const actions = E('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;' });
+	const panel = E('div', { style: 'margin-top:10px;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:4px;' },
+		[editorBlock, actions, backup, status]);
+	panel.hidden = true;
+	let candidate = '', busy = false, verified = null;
+	const run = action => async () => {
+		const yaml = editor.value;
+		if (busy || !candidate || !yaml.trim() || (action === 'activate' && yaml !== verified)) return;
+		busy = true;
+		editor.disabled = true;
+		updateButtons();
+		const token = Date.now() + '-' + Math.random().toString(36).slice(2);
+		const stage = currentPath + '.tmp-kernel-' + token;
+		status.textContent = action === 'check' ? _('Checking the draft with the candidate kernel…') : _('Switching kernel and configuration…');
+		if (action === 'check') verified = null;
+		try {
+			await view_asclash_utils.writeFile(stage, yaml);
+			const state = await runKernelJob(token, [action, token, candidate, stage]);
+			if (state === 'checked') {
+				verified = yaml;
+				status.textContent = _('Draft saved and validated. You can now switch kernels.');
+			} else if (state === 'done') {
+				status.textContent = _('Kernel installed successfully.');
+				await onApplied();
+			}
+		} catch (error) {
+			status.textContent = error.message || String(error);
+		} finally {
+			await view_asclash_utils.discardStagedConfig(stage);
+			busy = false;
+			editor.disabled = false;
+			updateButtons();
+		}
+	};
+	const check = E('button', { type: 'button', class: 'btn', click: run('check') }, _('Save and check draft'));
+	const activate = E('button', { type: 'button', class: 'btn cbi-button-action', click: run('activate') }, _('Switch kernel and configuration'));
+	actions.append(download(_('Download current configuration'), currentPath, 'asclash-current.yaml'), check, activate);
+	function updateButtons() {
+		check.disabled = busy || !editor.value.trim();
+		activate.disabled = busy || verified === null || editor.value !== verified;
+	}
+	editor.addEventListener('input', updateButtons);
+	async function refresh() {
+		const result = await fs.exec(helper, ['pending']);
+		if (result.code !== 0) return;
+		const [token, repo, hasBackup] = result.stdout.trim().split('|');
+		panel.hidden = !token && hasBackup !== 'true';
+		editorBlock.style.display = token ? 'grid' : 'none';
+		actions.style.display = token ? 'flex' : 'none';
+		backup.hidden = hasBackup !== 'true';
+		if (candidate !== token) {
+			candidate = token;
+			verified = null;
+			status.textContent = '';
+			if (token) {
+				heading.textContent = _('Kernel downloaded · configuration required (%s)').format(repo);
+				const draft = await fs.exec(helper, ['draft', token]);
+				editor.value = draft.code === 0 && draft.stdout ? draft.stdout :
+					await L.resolveDefault(fs.read(currentPath), '');
+			}
+		}
+		updateButtons();
+	}
+	return { panel, refresh };
 }
 
 function createKernelManagementSection(runtimeBadges) {
@@ -217,12 +323,14 @@ function createKernelManagementSection(runtimeBadges) {
 	const refreshButton = E('button', { class: 'btn' }, _('Refresh Status'));
 	const restartButton = E('button', { class: 'btn' }, _('Restart Service'));
 	const actions = E('div', { style: 'margin:10px 0 0;display:flex;justify-content:center;flex-wrap:wrap;gap:8px;' }, [downloadButton, refreshButton, restartButton]);
+	const candidatePanel = createKernelCandidatePanel(refresh);
+
 	const notice = E('div', { style: `margin: 12px 0 6px; padding: 8px 12px; background: ${light ? '#fff3cd' : 'rgba(255,193,7,0.12)'}; border-left: 4px solid #ffc107; border-radius: 4px; font-size: 12px; color: ${light ? '#856404' : '#fcd34d'};` }, _('Restart Clash service after installing or updating the kernel'));
 	status.appendChild(statusContent);
 	container.appendChild(E('div', { style: 'display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:12px 0;' }, [
 		E('label', { class: 'cbi-value-title', style: 'width:auto;' }, _('Source for the next download')), sourceSelect, repoInput, saveButton
 	]));
-	container.append(status, notice, actions);
+	container.append(status, notice, actions, candidatePanel.panel);
 
 	const observation = { checkedAt: 0, previous: null, scope: 'unknown' };
 	let badgesUpdating = false;
@@ -252,6 +360,7 @@ function createKernelManagementSection(runtimeBadges) {
 	let repo = OFFICIAL_REPO;
 	async function refresh() {
 		refreshRuntimeState();
+		candidatePanel.refresh().catch(() => {});
 		downloadButton.disabled = true;
 		downloadButton.textContent = _('Checking...');
 		try {

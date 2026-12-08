@@ -5,11 +5,19 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fixture="$work"
 export fixture
-mkdir -p "$work/clash/bin" "$work/bin"
+mkdir -p "$work/clash/bin" "$work/clash/lib/grouped-go" "$work/bin"
+printf 'current YAML\n' > "$work/clash/config.yaml"
+cat > "$work/clash/lib/grouped-go/cidr-intersect" <<'EOF'
+#!/bin/sh
+[ "$1" = read-firewall-config ]
+EOF
+chmod +x "$work/clash/lib/grouped-go/cidr-intersect"
 sed -e "s@/opt/clash@$work/clash@g" \
     -e "s@/etc/init.d/clash@$work/init@g" \
     -e "s@/tmp/asclash-kernel-install@$work/install@g" \
     -e "s@/var/run/asclash-kernel-install@$work/install@g" \
+    -e "s@/var/run/asclash-config-source.flock@$work/source.flock@g" \
+    -e "s@/var/run/asclash-rules.flock@$work/rules.flock@g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-kernel-install" > "$work/worker"
 
 cat > "$work/init" <<'EOF'
@@ -54,6 +62,11 @@ run_job() {
     local token="$1" expected="$2" i=0
     sh "$work/worker" start "$token" MetaCubeX/mihomo \
         'https://github.com/MetaCubeX/mihomo/releases/download/v1/mihomo.gz'
+    wait_job "$token" "$expected" "${3:-}"
+}
+
+wait_job() {
+    local token="$1" expected="$2" i=0
     while ! grep -Fxq "$expected|$token|${3:-}" "$work/install.status" 2>/dev/null; do
         i=$((i + 1))
         if [ "$i" -gt 15 ]; then cat "$work/install.status" "$work/install.log"; return 1; fi
@@ -93,13 +106,25 @@ EOF
 fi
 
 touch "$work/fail-validation"
-run_job bad-config failed validation
+run_job bad-config pending configuration
+[ "$(sh "$work/worker" pending)" = 'bad-config|MetaCubeX/mihomo|false' ]
 cmp "$work/old" "$target"
 [ -e "$work/running" ] && [ ! -e "$work/calls" ]
 rm "$work/fail-validation"
+draft="$work/clash/config.yaml.tmp-kernel-check-draft"
+printf 'new YAML\n' > "$draft"
+sh "$work/worker" check check-draft bad-config "$draft"
+wait_job check-draft checked
+[ "$(sh "$work/worker" draft bad-config)" = 'new YAML' ]
+[ "$(cat "$work/clash/config.yaml")" = 'current YAML' ]
+[ ! -e "$work/calls" ]
 
 touch "$work/fail-start"
-run_job bad-launch failed start
+mv "$draft" "$work/clash/config.yaml.tmp-kernel-bad-launch"
+sh "$work/worker" activate bad-launch bad-config "$work/clash/config.yaml.tmp-kernel-bad-launch"
+wait_job bad-launch failed start
+[ "$(cat "$work/clash/config.yaml")" = 'current YAML' ]
+[ "$(sh "$work/worker" pending)" = 'bad-config|MetaCubeX/mihomo|true' ]
 cmp "$work/old" "$target"
 [ -e "$work/running" ]
 [ -e "$work/backup-linked" ]
@@ -108,8 +133,13 @@ printf '%s\n' stop start stop start | cmp - "$work/calls"
 rm "$work/fail-start"
 
 : > "$work/calls"
-run_job good-during-service done
+mv "$work/clash/config.yaml.tmp-kernel-bad-launch" "$work/clash/config.yaml.tmp-kernel-good-during-service"
+sh "$work/worker" activate good-during-service bad-config "$work/clash/config.yaml.tmp-kernel-good-during-service"
+wait_job good-during-service done
 cmp "$work/new" "$target"
+[ "$(cat "$work/clash/config.yaml")" = 'new YAML' ]
+[ "$(cat "$work/clash/.kernel-last-config.yaml")" = 'current YAML' ]
+[ "$(sh "$work/worker" pending)" = '||true' ]
 printf '%s\n' stop start | cmp - "$work/calls"
 [ -e "$work/running" ]
 grep -q '"repo":"MetaCubeX/mihomo"' "$work/clash/bin/kernel-origin.json"

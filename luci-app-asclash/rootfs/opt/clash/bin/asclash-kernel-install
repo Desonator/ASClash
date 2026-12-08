@@ -8,6 +8,11 @@ CLASH_INIT=/etc/init.d/clash
 STATUS_FILE=/tmp/asclash-kernel-install.status
 LOCK_FILE=/var/run/asclash-kernel-install.flock
 LOG_FILE=/var/run/asclash-kernel-install.log
+CONFIG="$CLASH_DIR/config.yaml"
+LAST_CONFIG="$CLASH_DIR/.kernel-last-config.yaml"
+PENDING="$CLASH_DIR/bin/.kernel-pending"
+SOURCE_LOCK=/var/run/asclash-config-source.flock
+RULES_LOCK=/var/run/asclash-rules.flock
 
 write_status() {
     local state="$1" detail="${2:-}" temp
@@ -29,9 +34,29 @@ wait_for_stop() {
     done
 }
 
+validate_kernel_config() {
+    local kernel="$1" config="$2" runtime="$2" kind
+    if [ "$repo" = meow-rs/meow-rs ]; then
+        grep -qx 'PROXY_MODE=mixed' "$CLASH_DIR/settings" || {
+            printf '%s\n' 'Meow-rs requires Tproxy (TCP) + Tun (UDP)' >&2
+            return 1
+        }
+        kind=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
+            "$kernel" "$config" "$work/meow.yaml") || return 1
+        [ "$kind" = meow ] || return 1
+        runtime="$work/meow.yaml"
+    fi
+    "$kernel" -d "$CLASH_DIR" -f "$runtime" -t || return 1
+    [ "$action" != start ] || return 0
+    mkdir "$work/firewall" || return 1
+    GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" read-firewall-config \
+        "$work/firewall" "$CLASH_DIR/settings" "" /tmp/clash/direct-subnets.prepared < "$config"
+}
+
 install_kernel() {
     local work target="$CLASH_DIR/bin/clash" was_running=false
     local stop_requested=false replace_attempted=false committed=false detail=download
+    local config_replaced=false deferred=false checked=false
 
     work=$(mktemp -d "$CLASH_DIR/bin/.kernel-install.XXXXXX") || {
         write_status failed staging
@@ -41,6 +66,7 @@ install_kernel() {
     finish_install() {
         local status=$?
         trap - EXIT
+        exec 9>&-
         # If cleanup itself is interrupted, keep the backup on the router.
         trap '' HUP INT TERM
         if [ "$committed" = false ]; then
@@ -55,9 +81,12 @@ install_kernel() {
                     rm -f "$target" || detail=rollback
                 fi
             fi
+            if [ "$config_replaced" = true ]; then
+                mv -f "$work/previous-config" "$CONFIG" || detail=rollback
+            fi
             if [ "$detail" != rollback ] && [ "$was_running" = true ] &&
                [ "$stop_requested" = true ] && ! "$CLASH_INIT" running; then
-                { "$CLASH_INIT" start && "$CLASH_INIT" running; } || detail=rollback
+                { "$CLASH_INIT" start 8>&- && "$CLASH_INIT" running; } || detail=rollback
             fi
             if [ "$detail" = rollback ]; then
                 logger -t asclash-kernel-install "Rollback incomplete; staging directory retained: $work"
@@ -68,17 +97,44 @@ install_kernel() {
             write_status failed "$detail" || :
         else
             rm -rf "$work"
-            write_status done || :
+            if [ "$deferred" = true ]; then
+                write_status pending configuration || :
+            elif [ "$checked" = true ]; then
+                write_status checked || :
+            else
+                write_status done || :
+            fi
         fi
         exit "$status"
     }
     trap finish_install EXIT
     trap 'exit 1' HUP INT TERM
 
-    write_status downloading || exit 1
-    detail=staging
-    if [ "$repo" = meow-rs/meow-rs ]; then
-        local asset archive_digest expected config_kind
+    detail=validation
+    if [ "$action" != start ]; then
+        [ -f "$PENDING/kernel" ] &&
+            read -r candidate_token repo < "$PENDING/source" &&
+            [ "$candidate_token" = "$expected_candidate" ] || exit 1
+        cp "$draft" "$work/config" || exit 1
+        if [ "$action" = check ]; then
+            cp "$work/config" "$work/pending-draft" &&
+                mv -f "$work/pending-draft" "$PENDING/draft.yaml" || exit 1
+        fi
+        ln "$PENDING/kernel" "$work/kernel" || exit 1
+        if [ "$action" = activate ]; then
+            exec 8>>"$SOURCE_LOCK" || exit 1
+            flock -n 8 || { detail=source-busy; exit 1; }
+            if [ -e "$CLASH_DIR/.config-source.json" ]; then
+                [ "$(jsonfilter -i "$CLASH_DIR/.config-source.json" -e '@.mode')" = manual ] ||
+                    { detail=source-active; exit 1; }
+            fi
+        fi
+    else
+        write_status downloading || exit 1
+        detail=staging
+    fi
+    if [ "$action" = start ] && [ "$repo" = meow-rs/meow-rs ]; then
+        local asset archive_digest expected
         asset=${url##*/}
         case "$asset" in
             meow-v0.30.0-aarch64-unknown-linux-musl.tar.gz)
@@ -94,15 +150,7 @@ install_kernel() {
         [ "${archive_digest%% *}" = "$expected" ] || exit 1
         tar -xzOf "$work/archive" "${asset%.tar.gz}/meow" > "$work/kernel" || exit 1
         chmod 0755 "$work/kernel" || exit 1
-        if ! grep -qx 'PROXY_MODE=mixed' "$CLASH_DIR/settings"; then
-            printf '%s\n' 'Meow-rs requires Tproxy (TCP) + Tun (UDP)' >&2
-            exit 1
-        fi
-        config_kind=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
-            "$work/kernel" "$CLASH_DIR/config.yaml" "$work/meow.yaml") || exit 1
-        [ "$config_kind" = meow ] &&
-            "$work/kernel" -d "$CLASH_DIR" -f "$work/meow.yaml" -t || exit 1
-    else
+    elif [ "$action" = start ]; then
         # A successful decompressor alone cannot confirm a successful download.
         # Both processes must finish before the service or its binary is touched.
         if ! {
@@ -114,9 +162,43 @@ install_kernel() {
         detail=download
         [ -f "$work/downloaded" ] || exit 1
         detail=validation
-        chmod 0755 "$work/kernel" &&
-            "$work/kernel" -v &&
-            "$work/kernel" -d "$CLASH_DIR" -t || exit 1
+        chmod 0755 "$work/kernel" || exit 1
+    fi
+
+    if [ "$action" = start ]; then
+        detail=source-busy
+        exec 8>>"$SOURCE_LOCK" || exit 1
+        flock -n 8 || exit 1
+    fi
+    detail=binary
+    "$work/kernel" -v || exit 1
+    detail=backup
+    if [ -f "$CONFIG" ]; then
+        cp "$CONFIG" "$work/previous-config" || exit 1
+    fi
+    detail=validation
+    if [ "$action" = start ]; then
+        if [ -f "$work/previous-config" ] && validate_kernel_config "$work/kernel" "$work/previous-config"; then
+            :
+        else
+            mkdir "$work/pending" || exit 1
+            printf '%s %s\n' "$token" "$repo" > "$work/pending/source" || exit 1
+            mv "$work/kernel" "$work/pending/kernel" || exit 1
+            rm -rf "$PENDING" && mv "$work/pending" "$PENDING" || exit 1
+            deferred=true committed=true
+            exit 0
+        fi
+    else
+        validate_kernel_config "$work/kernel" "$work/config" || exit 1
+        if [ "$action" = check ]; then
+            checked=true committed=true
+            exit 0
+        fi
+    fi
+    if [ -f "$work/previous-config" ]; then
+        cmp -s "$work/previous-config" "$CONFIG" || { detail=config-changed; exit 1; }
+        cp "$work/previous-config" "$work/last-config" &&
+            mv -f "$work/last-config" "$LAST_CONFIG" || exit 1
     fi
 
     detail=backup
@@ -129,15 +211,33 @@ install_kernel() {
     if "$CLASH_INIT" running; then
         was_running=true
         stop_requested=true
-        "$CLASH_INIT" stop && wait_for_stop || exit 1
+        "$CLASH_INIT" stop 8>&- && wait_for_stop || exit 1
     fi
 
+    if [ -f "$work/previous-config" ] && ! cmp -s "$work/previous-config" "$CONFIG"; then
+        detail=config-changed
+        exit 1
+    fi
+    if [ "$action" = activate ]; then
+        detail=config-busy
+        exec 9>>"$RULES_LOCK" || exit 1
+        flock -n 9 || exit 1
+    fi
     detail=install
     replace_attempted=true
     mv -f "$work/kernel" "$target" || exit 1
+    if [ "$action" = activate ]; then
+        if [ ! -f "$work/previous-config" ] || ! cmp -s "$work/previous-config" "$CONFIG"; then
+            detail=config-changed
+            exit 1
+        fi
+        mv -f "$work/config" "$CONFIG" || exit 1
+        config_replaced=true
+        exec 9>&-
+    fi
     if [ "$was_running" = true ]; then
         detail=start
-        "$CLASH_INIT" start && "$CLASH_INIT" running || exit 1
+        "$CLASH_INIT" start 8>&- && "$CLASH_INIT" running || exit 1
     fi
 
     local fingerprint
@@ -146,11 +246,41 @@ install_kernel() {
             mv -f "$work/origin" "$CLASH_DIR/bin/kernel-origin.json" || :
     fi
     committed=true
+    rm -rf "$PENDING"
     exit 0
 }
 
-[ "$#" -eq 4 ] && [ "$1" = start ] || exit 2
-token="$2" repo="$3" url="$4"
+action="${1:-}"
+if [ "$action" = pending ] && [ "$#" -eq 1 ]; then
+    candidate_token= candidate_repo= has_backup=false
+    if [ -f "$PENDING/kernel" ]; then
+        read -r candidate_token candidate_repo < "$PENDING/source" || exit 1
+    fi
+    [ ! -f "$LAST_CONFIG" ] || has_backup=true
+    printf '%s|%s|%s\n' "$candidate_token" "$candidate_repo" "$has_backup"
+    exit 0
+fi
+if [ "$action" = draft ] && [ "$#" -eq 2 ]; then
+    read -r candidate_token candidate_repo < "$PENDING/source" || exit 1
+    [ "$candidate_token" = "$2" ] || exit 1
+    [ ! -f "$PENDING/draft.yaml" ] || cat "$PENDING/draft.yaml"
+    exit $?
+fi
+[ "$#" -eq 4 ] || exit 2
+token="$2"
+case "$token" in *[!a-zA-Z0-9-]*) exit 2 ;; esac
+printf '%s\n' "$token" | grep -Eq '^[a-zA-Z0-9-]{1,64}$' || exit 2
+case "$action" in
+    start) repo="$3" url="$4" ;;
+    check|activate)
+        expected_candidate="$3"
+        draft="$4"
+        case "$draft" in "$CONFIG".tmp-kernel-"$token") ;; *) exit 2 ;; esac
+        [ -f "$draft" ] && [ ! -L "$draft" ] || exit 2
+        ;;
+    *) exit 2 ;;
+esac
+if [ "$action" = start ]; then
 case "$token" in *[!a-zA-Z0-9-]*) exit 2 ;; esac
 case "$repo" in *[!a-zA-Z0-9_./-]*) exit 2 ;; esac
 case "$url" in *[!a-zA-Z0-9_./:+-]*) exit 2 ;; esac
@@ -169,6 +299,8 @@ if [ "$repo" = meow-rs/meow-rs ]; then
         x86_64:https://github.com/meow-rs/meow-rs/releases/download/v0.30.0/meow-v0.30.0-x86_64-unknown-linux-musl.tar.gz) ;;
         *) exit 2 ;;
     esac
+fi
+
 fi
 
 exec 7>>"$LOCK_FILE" || exit 1
