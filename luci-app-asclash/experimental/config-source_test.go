@@ -336,3 +336,38 @@ func TestSourceScheduleValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestManualSourceKeepsDNSFormatting(t *testing.T) {
+	manual := []byte(`mode: rule
+# ASCLASH:PROXY-MODE-BEGIN
+# Proxy Mode: TPROXY
+tproxy-port: 7894
+# ASCLASH:PROXY-MODE-END
+x-dns: &resolver [1.1.1.1]
+dns:
+  enable: true
+  listen: 127.0.0.1:7874
+  nameserver-policy:
+    # Group A
+    "+.example": *resolver
+    # Group B
+    "+.example.net": *resolver
+  fake-ip-filter-mode: rule
+  fake-ip-filter: [MATCH,real-ip]
+`)
+	merged, err := mergeSourceSettings(manual, manual, configSourceProfile{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(merged, manual) || !bytes.Equal(preserveManualSourceFormatting(manual, merged), manual) {
+		t.Fatal("formatting-only merge must keep the original editor text")
+	}
+	changed := bytes.Replace(manual, []byte("7894"), []byte("7895"), 1)
+	merged, err = mergeSourceSettings(manual, changed, configSourceProfile{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(preserveManualSourceFormatting(manual, merged), merged) {
+		t.Fatal("a changed router listener must be applied")
+	}
+}

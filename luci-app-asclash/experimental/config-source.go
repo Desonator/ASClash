@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -904,6 +905,23 @@ func runConfigSource(args []string) error {
 	return applySourceConfig(args[0], statePath, state, global, downloadedYAML)
 }
 
+// Keep the editor text when applying router settings did not change the YAML.
+func preserveManualSourceFormatting(original, candidate []byte) []byte {
+	for _, marker := range []string{sourceModeBegin, sourceModeEnd, sourceRedirBegin, sourceRedirEnd, managedSubscriptionHeader} {
+		if bytes.Count(original, []byte(marker)) != bytes.Count(candidate, []byte(marker)) {
+			return candidate
+		}
+	}
+	if sourceModeDescription(original) != sourceModeDescription(candidate) {
+		return candidate
+	}
+	var before, after map[string]any
+	if yaml.Unmarshal(original, &before) == nil && yaml.Unmarshal(candidate, &after) == nil && reflect.DeepEqual(before, after) {
+		return original
+	}
+	return candidate
+}
+
 func applySourceConfig(action, statePath string, state configSourceState, profile configSourceProfile, downloadedYAML string) (resultErr error) {
 	attempt := sourceAttempt{}
 	if action == "tick" {
@@ -940,11 +958,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			candidate, err = prepareSubscriptionYAML(candidate, resolveSubscriptionProfile(profile).withCore(core))
 		}
 		if err == nil {
-			if original, parseErr := sourceYAMLMapping(manual); parseErr == nil {
-				if normalized, marshalErr := yaml.Marshal(original); marshalErr == nil && bytes.Equal(normalized, candidate) {
-					candidate = manual
-				}
-			}
+			candidate = preserveManualSourceFormatting(manual, candidate)
 		}
 	} else {
 		core, coreErr := readInstalledCore(filepath.Join(configSourceDir, "bin/clash"), filepath.Join(configSourceDir, "bin/kernel-origin.json"))
