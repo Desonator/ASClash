@@ -770,13 +770,16 @@ return view.extend({
 
                 const [serviceRunning, progress] = await Promise.all([
                     view_asclash_utils.waitForServiceStatus(getServiceStatus, true),
-                    view_asclash_utils.waitForListProgress(progressBefore, 90000)
+                    view_asclash_utils.waitForListProgress(progressBefore, 90000, 'post-start-')
                 ]);
-                if (serviceRunning && progress && progress.phase === 'applied') {
-                    sourcePanel.showEditorStatus(_('Service reloaded successfully.'), 'success');
+                const runningAfterUpdate = serviceRunning && await getServiceStatus();
+                if (runningAfterUpdate && progress?.phase === 'applied') {
+                    sourcePanel.showEditorStatus(_('Configuration applied. Clash is running and firewall lists are up to date.'), 'success');
                     if (startStopButton) startStopButton.textContent = _('Stop Service');
-                } else if (!serviceRunning) {
+                } else if (!runningAfterUpdate) {
                     sourcePanel.showEditorStatus(_('The Clash restart could not be confirmed. Check the system log.'), 'warning');
+                } else if (progress?.phase === 'failed') {
+                    sourcePanel.showEditorStatus(_('Clash restarted, but firewall list application failed. Check Diagnostics and the system log.'), 'warning');
                 } else {
                     sourcePanel.showEditorStatus(_('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.'), 'warning');
                 }
@@ -871,9 +874,11 @@ return view.extend({
                 try {
                     const progressBefore = await view_asclash_utils.getListProgress();
                     await view_asclash_utils.execDetached('/opt/clash/bin/clash-rules update');
-                    const progress = await view_asclash_utils.waitForListProgress(progressBefore, 90000);
-                    if (progress?.phase === 'applied') {
-                        sourcePanel.showEditorStatus(_('Configuration reloaded. Active connections were preserved and firewall lists were applied.'), 'success');
+                    const progress = await view_asclash_utils.waitForListProgress(progressBefore, 90000, 'update-');
+                    if (progress?.phase === 'applied' && await getServiceStatus()) {
+                        sourcePanel.showEditorStatus(_('Configuration applied. Clash is running, active connections were preserved, and firewall lists are up to date.'), 'success');
+                    } else if (progress?.phase === 'applied') {
+                        sourcePanel.showEditorStatus(_('Firewall lists were applied, but Clash could not be confirmed running. Check the system log.'), 'warning');
                     } else if (progress?.phase === 'failed') {
                         sourcePanel.showEditorStatus(_('Configuration reloaded, but firewall list application failed. Check Diagnostics and the system log.'), 'warning');
                     } else {

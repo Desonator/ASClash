@@ -341,16 +341,17 @@ async function getListProgress() {
     }
 }
 
-async function waitForListProgress(previous, timeoutMs) {
+async function waitForListProgress(previous, timeoutMs, operationPrefix = "") {
     const baseline = String(previous || '').trim();
     const deadline = Date.now() + (timeoutMs || 75000);
     while (Date.now() < deadline) {
         const current = await getListProgress();
         if (current && current !== baseline) {
             const fields = current.split('|');
+            const operation = fields[0] || '';
             const phase = fields[1] || '';
-            if (phase === 'applied' || phase === 'failed' || phase === 'deferred')
-                return { operation: fields[0] || '', phase };
+            if (operation.startsWith(operationPrefix) && (phase === 'applied' || phase === 'failed' || phase === 'deferred'))
+                return { operation, phase };
         }
         await new Promise(resolve => setTimeout(resolve, 750));
     }
