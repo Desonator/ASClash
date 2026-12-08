@@ -65,3 +65,34 @@ func TestPreviewMeowRejectsUnsupportedPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewMeowConvertsPrizrakSpecificConfig(t *testing.T) {
+	input := strings.Replace(meowMixedFixture, "  - {name: local, type: mixed, port: 7890}", `  - name: local
+    type: mixed
+    port: 7890
+    users:
+      - username: alice
+        password: "123"
+proxy-groups:
+  - name: VPN
+    type: smart
+    proxies: [DIRECT]
+    url: https://example.test/health
+    uselightgbm: false
+    collectdata: true
+    ping-config: {sampling: 1}`, 1)
+	var runtime bytes.Buffer
+	if err := previewMeowConfig(strings.NewReader(input), &runtime); err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range []string{"type: fallback", "alice: \"123\"", "url: https://example.test/health"} {
+		if !strings.Contains(runtime.String(), fragment) {
+			t.Errorf("missing %q in runtime YAML", fragment)
+		}
+	}
+	for _, field := range []string{"type: smart", "ping-config:", "uselightgbm:", "collectdata:", "username:"} {
+		if strings.Contains(runtime.String(), field) {
+			t.Errorf("unexpected %q in runtime YAML", field)
+		}
+	}
+}
