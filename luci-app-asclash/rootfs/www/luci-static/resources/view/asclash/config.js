@@ -337,7 +337,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const helper = '/opt/clash/bin/asclash-config-save';
     const downloadStatus = E('div', {
         role: 'status', hidden: '',
-        style: 'flex:1 0 100%;box-sizing:border-box;padding:8px 10px;border-inline-start:4px solid;border-radius:4px;line-height:1.45;overflow-wrap:anywhere;'
+        style: 'box-sizing:border-box;padding:8px 10px;border-inline-start:4px solid;border-radius:4px;line-height:1.45;overflow-wrap:anywhere;'
     });
     const downloadStyles = {
         pending: ['rgba(127,127,127,.13)', 'inherit', '#888'],
@@ -383,7 +383,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     ]);
     scheduleMode.value = profile.dailyAt ? 'daily' : Number(profile.hours) > 0 ? 'interval' : 'manual';
     if (!fields.hours.value || Number(fields.hours.value) === 0) fields.hours.value = '24';
-    const routerClock = E('div', { class: 'cbi-section-descr', style: 'flex:1 0 100%;margin:0;' },
+    const routerClock = E('div', { class: 'cbi-section-descr', style: 'margin:0;' },
         state.routerTime ? _('Router time when this page opened: %s').format(state.routerTime) : '');
     function updateScheduleFields() {
         rows[1].style.display = scheduleMode.value === 'interval' ? 'grid' : 'none';
@@ -542,7 +542,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     }
     function updateVisibility() {
         const remote = mode === 'remote';
-        remoteFields.style.display = urlEnabled && remote ? 'flex' : 'none';
+        remoteFields.style.display = urlEnabled && remote ? 'grid' : 'none';
         modeButtons.forEach((button, index) => {
             const selected = index === (remote ? 1 : 0);
             button.setAttribute('aria-pressed', String(selected));
@@ -557,14 +557,20 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         pickMode(mode);
         updateControls();
     }
-    const remoteFields = E('div', { style: 'flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin-top:8px;' }, [
-        rows[0],
-        E('div', { style: 'display:grid;gap:4px;min-width:0;flex:0 1 15rem;' },
-            [E('label', { for: scheduleMode.id }, _('Update schedule')), scheduleMode]),
-        ...rows.slice(1),
-        E('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, [download, saveSchedule]),
-        routerClock,
-        downloadStatus
+    const sourceRowStyle = 'display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;min-width:0;';
+    const remoteFields = E('div', { style: 'gap:10px;margin-top:8px;min-width:0;' }, [
+        E('div', { style: sourceRowStyle }, [rows[0], download]),
+        downloadStatus,
+        E('div', { style: 'display:grid;gap:6px;min-width:0;padding-top:10px;border-top:1px solid rgba(127,127,127,.3);' }, [
+            E('div', { style: sourceRowStyle }, [
+                E('div', { style: 'display:grid;gap:4px;min-width:0;flex:0 1 17rem;' }, [
+                    E('label', { for: scheduleMode.id }, _('Update schedule')), scheduleMode
+                ]),
+                ...rows.slice(1),
+                saveSchedule
+            ]),
+            routerClock
+        ])
     ]);
     const remoteActions = E('div', { style: 'text-align:center;' }, [
         E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [copy, activateRemote]),
