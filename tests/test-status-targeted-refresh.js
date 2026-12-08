@@ -138,6 +138,7 @@ async function checkConfigReadFailure(isWhitelistMode) {
         GROUPED_FAKEIP_SUMMARY_FILENAME: "grouped",
         fs: { async read(file) {
             if (file !== "/opt/clash/config.yaml") {
+                assert(!file.endsWith('fakeip_port_groups.digest'));
                 cidrReads++;
                 return "";
             }
@@ -154,7 +155,7 @@ async function checkConfigReadFailure(isWhitelistMode) {
     unavailable = false;
     await callback();
     assert.equal(redraws, 1, "A confirmed config change must still refresh the view");
-    assert.equal(cidrReads, isWhitelistMode ? 8 : 0, "Only visible CIDR cards should poll summaries and digests");
+    assert.equal(cidrReads, isWhitelistMode ? 6 : 0, "Only visible CIDR cards should poll summaries and digests");
 }
 
 (async () => {

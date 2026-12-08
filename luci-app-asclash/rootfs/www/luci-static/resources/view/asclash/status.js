@@ -586,12 +586,11 @@ return view.extend({
                 L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
                 L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
                 L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), null),
-                L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), ''),
-                L.resolveDefault(fs.read('/tmp/clash/fakeip_port_groups.digest'), '')
+                L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), '')
             ]) : [])
         ]);
         const [whitelistSummary = '', groupedSummary = '', whitelistFile = '',
-            whitelistSourceDigest = '', groupedSourceDigest = ''] = cidrData;
+            whitelistSourceDigest = ''] = cidrData;
         const githubSource = (settingsContent.match(/^DIRECT_SUBNETS_URL=.*$/gm) || []).at(-1)?.slice('DIRECT_SUBNETS_URL='.length).trim();
         const githubSources = githubSource ? githubSource.split(/\s+/) : [];
         const githubStatus = githubSource ? await L.resolveDefault(
@@ -609,7 +608,6 @@ return view.extend({
             configContent,
             whitelistFile,
             whitelistSourceDigest,
-            groupedSourceDigest,
             showSmartWeights: smartWeightsPreference.trim()
                 ? smartWeightsPreference.trim() === 'true'
                 : /^SHOW_SMART_WEIGHTS=true[ \t\r]*$/m.test(settingsContent),
@@ -619,9 +617,9 @@ return view.extend({
 
     render: function(data) {
         let { isWhitelistMode, whitelistSummary, groupedSummary, configContent, whitelistFile, smartGroupNames, showSmartWeights = false,
-            whitelistSourceDigest = '', groupedSourceDigest = '' } = data || {
+            whitelistSourceDigest = '' } = data || {
             isWhitelistMode: false, whitelistSummary: '', groupedSummary: '', configContent: '', whitelistFile: '', smartGroupNames: null, showSmartWeights: false,
-            whitelistSourceDigest: '', groupedSourceDigest: ''
+            whitelistSourceDigest: ''
         };
 
         const _light = view_asclash_utils.isLightTheme();
@@ -900,8 +898,7 @@ return view.extend({
                     ...(isWhitelistMode ? [
                         L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
                         L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
-                        L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), ''),
-                        L.resolveDefault(fs.read('/tmp/clash/fakeip_port_groups.digest'), '')
+                        L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), '')
                     ] : [])
                 ]);
                 if (!root.isConnected || current[0] === null) return;
@@ -923,11 +920,10 @@ return view.extend({
                 }
 
                 if (current[1] !== whitelistSummary || current[2] !== groupedSummary ||
-                    currentWhitelistFile !== whitelistFile || current[3] !== whitelistSourceDigest ||
-                    current[4] !== groupedSourceDigest) {
+                    currentWhitelistFile !== whitelistFile || current[3] !== whitelistSourceDigest) {
                     if (current[1] !== whitelistSummary || currentWhitelistFile !== whitelistFile)
                         whitelistStats = getWhitelistSummaryData(current[1], currentWhitelistFile);
-                    [, whitelistSummary, groupedSummary, whitelistSourceDigest, groupedSourceDigest] = current;
+                    [, whitelistSummary, groupedSummary, whitelistSourceDigest] = current;
                     whitelistFile = currentWhitelistFile;
                     const expandedCards = Array.from(firewallContainer.querySelectorAll('.asclash-firewall-card')).map(card => {
                         const details = card.querySelector('.asclash-faq');
