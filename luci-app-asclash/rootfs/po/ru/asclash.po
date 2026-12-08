@@ -2705,8 +2705,8 @@ msgstr "Не удалось сохранить настройки помощни
 msgid "Send remaining traffic to Mihomo in rule mode"
 msgstr "Остальной трафик направлять в Mihomo в режиме rule"
 
-msgid "In rule mode, the preview suggests real IPs for eligible DIRECT domains and Fake-IP for the rest. The ASClash firewall still checks supported IP-CIDR interception rules."
-msgstr "В режиме rule предпросмотр предлагает реальные IP для подходящих DIRECT-доменов и Fake-IP для остальных. Firewall ASClash продолжает проверять поддерживаемые правила перехвата IP-CIDR."
+msgid "The reverse policy gives eligible DIRECT domains real IPs and sends the remaining domains to Mihomo via Fake-IP. Connections to real IPs, including direct IP connections, are still subject to ASClash firewall interception rules."
+msgstr "При обратной политике подходящие DIRECT-домены получают реальные IP, а остальные домены идут в Mihomo через Fake-IP. Для соединений с реальными IP, в том числе при подключении сразу по адресу, действуют правила перехвата ASClash."
 
 msgid "Fake-IP filter assistant"
 msgstr "Помощник настройки Fake-IP"
@@ -2742,8 +2742,8 @@ msgid "Could not generate the Fake-IP filter preview."
 msgstr "Не удалось подготовить предпросмотр Fake-IP-фильтра."
 
 
-msgid "To bypass Mihomo by destination address, add IPv4 CIDRs under Subnets that bypass the core. These exclusions take precedence over interception and apply to the entire subnet. They do not support AND, protocol or port conditions."
-msgstr "Для обхода Mihomo по адресу назначения добавьте IPv4-подсети в раздел «Подсети мимо ядра». Эти исключения имеют приоритет над перехватом и действуют на всю подсеть. Условия AND, протоколы и порты в них не поддерживаются."
+msgid "To bypass Mihomo by destination address, add IPv4 CIDRs manually or import a GitHub list under Subnets that bypass the core. These exclusions take precedence over IP-CIDR interception and apply to the entire subnet. AND, protocol and destination port conditions are unavailable here."
+msgstr "Чтобы отправить IPv4-подсети мимо Mihomo, добавьте их вручную или импортируйте список с GitHub в разделе «Подсети мимо ядра». Исключения имеют приоритет над перехватом IP-CIDR и действуют на всю подсеть. Условия AND, протокол и порт назначения здесь задать нельзя."
 
 msgid "Keep in local editor"
 msgstr "Оставить в локальном редакторе"

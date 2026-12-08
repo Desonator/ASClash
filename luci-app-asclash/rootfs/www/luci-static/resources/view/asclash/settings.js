@@ -1921,9 +1921,9 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             captureRest, E('span', {}, '🔀 ' + _('Send remaining traffic to Mihomo in rule mode'))
         ]),
         E('div', { style: fakeIPDescriptionStyle },
-            _('In rule mode, the preview suggests real IPs for eligible DIRECT domains and Fake-IP for the rest. The ASClash firewall still checks supported IP-CIDR interception rules.')),
+            _('The reverse policy gives eligible DIRECT domains real IPs and sends the remaining domains to Mihomo via Fake-IP. Connections to real IPs, including direct IP connections, are still subject to ASClash firewall interception rules.')),
         E('div', { style: fakeIPDescriptionStyle },
-            _('To bypass Mihomo by destination address, add IPv4 CIDRs under Subnets that bypass the core. These exclusions take precedence over interception and apply to the entire subnet. They do not support AND, protocol or port conditions.'))
+            _('To bypass Mihomo by destination address, add IPv4 CIDRs manually or import a GitHub list under Subnets that bypass the core. These exclusions take precedence over IP-CIDR interception and apply to the entire subnet. AND, protocol and destination port conditions are unavailable here.'))
     ]);
     strategy.hidden = !assistant.checked;
     const assistantFeedback = bindInstantPreference(assistant, 'fakeip-assistant', saveError, enabled => { strategy.hidden = !enabled; });
