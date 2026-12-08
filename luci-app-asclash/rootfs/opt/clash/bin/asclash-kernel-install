@@ -295,10 +295,8 @@ case "$action" in
     *) exit 2 ;;
 esac
 if [ "$action" = start ]; then
-case "$token" in *[!a-zA-Z0-9-]*) exit 2 ;; esac
 case "$repo" in *[!a-zA-Z0-9_./-]*) exit 2 ;; esac
 case "$url" in *[!a-zA-Z0-9_./:+-]*) exit 2 ;; esac
-printf '%s\n' "$token" | grep -Eq '^[a-zA-Z0-9-]{1,64}$' || exit 2
 printf '%s\n' "$repo" | grep -Eq '^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$' || exit 2
 case "$url" in
     "https://github.com/$repo/releases/download/"*.gz) ;;
