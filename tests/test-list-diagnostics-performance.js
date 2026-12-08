@@ -34,6 +34,7 @@ assert.strictEqual(groupedActive(unreadable, grouped), null);
 const calls = [];
 let groupedJump = false;
 let failGroupedSummary = false;
+let missingGroupedSummary = false;
 let failSettings = false;
 let packets = 8;
 let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
@@ -46,6 +47,7 @@ const mockFs = {
 		}
 		if (file.endsWith('fakeip-port-summary.txt')) {
 			if (failGroupedSummary) throw new Error('RPC unavailable');
+			if (missingGroupedSummary) throw Object.assign(new Error('File missing'), { name: 'NotFoundError' });
 			return 'provider|tcp|443|5|set|5';
 		}
 		return '';
@@ -115,6 +117,12 @@ async function checkPolling() {
 	assert(calls.some(call => call.endsWith('fakeip-port-summary.txt')));
 	assert(!calls.some(call => call.endsWith('fakeip-whitelist-summary.txt')));
 	assert(Object.values(recoveredSummary.files).includes('provider|tcp|443|5|set|5'));
+	missingGroupedSummary = true;
+	const missingSummary = await diagnostics.load();
+	calls.length = 0;
+	await diagnostics.load(missingSummary);
+	assert(!calls.some(call => call.endsWith('fakeip-port-summary.txt')));
+	missingGroupedSummary = false;
 	for (const bypass of [[], refreshed.bypass]) {
 		const sections = diagnostics.renderSections({ ...refreshed, bypass });
 		for (const section of Object.values(sections)) assertNoNullChildren(section);
