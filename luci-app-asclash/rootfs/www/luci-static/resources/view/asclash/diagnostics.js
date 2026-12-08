@@ -508,9 +508,9 @@ function bypassCounters(addresses, acceptRules, dnsRules) {
 	return [...rows.values()];
 }
 
-function detailsPane(title, content, heading) {
+function detailsPane(title, content, heading, className) {
 	const body = E('div');
-	const details = E('details', heading ? { class: 'asclash-diagnostics-help' } : {}, [
+	const details = E('details', { class: heading ? 'asclash-diagnostics-help' : className || '' }, [
 		E('summary', {}, heading ? [heading, E('span', { class: 'asclash-diagnostics-help-label' }, title)] : title),
 		body
 	]);
@@ -787,9 +787,6 @@ return view.extend({
 			serviceRunning === true ? E('div', { class: 'asclash-diagnostics-grid' }, modeChecks.map(([label, ok]) =>
 				E('div', { class: 'asclash-diagnostics-tile asclash-diagnostics-row' }, [E('span', { class: 'asclash-diagnostics-label' }, label), statusPill(ok, _('Present'), _('Missing'))]))) : null,
 			serviceRunning === true && !routingOk ? E('p', { 'class': 'alert-message warning', 'style': 'margin:10px 0 0;' }, [_('Missing or inconsistent components: %s. Compare the configured mode with the active nftables chains, ip rules, routes and TUN interface; after changing network-mode settings, restart the Clash service.').format(missingModeChecks.join(', '))]) : null,
-			detailsPane(_('How to read the network checks'), () => [
-				E('p', {}, _('This check verifies that the selected mode has its required nftables chains, policy rules, routes and TUN interface. It checks router state; reachability also depends on DNS, the core and the upstream proxy. Expand Raw network details to inspect a missing component.'))
-			]),
 			detailsPane(_('Raw network details'), () => [
 				E('h4', {}, _('nftables chains')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, nft.output || nft.error || _('No output')),
 				E('h4', {}, _('nftables flowtables')), E('pre', {}, flowtables?.output || flowtables?.error || _('No output')),
@@ -799,8 +796,14 @@ return view.extend({
 				E('h4', {}, _('TUN interface')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, tunLink.output || tunLink.error || _('Not present')),
 				E('h4', {}, _('Forced DNS redirect rules (TCP/UDP 53)')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, dnsRedirect.output || dnsRedirect.error || _('No output')),
 				(['tun', 'mixed', 'redirect_tun'].includes(proxyMode) ? E('p', { 'class': 'cbi-section-descr' }, _('On a virtual TUN interface, state UNKNOWN alone is not an error. Check the UP flag and active route as well.')) : null)
-			].filter(Boolean))
-		].filter(Boolean)));
+			].filter(Boolean), null, 'asclash-diagnostics-network-details')
+		].filter(Boolean)), undefined, {
+			title: _('How to read the network checks'),
+			content: () => [
+				E('p', {}, _('These checks compare the selected mode with the active nftables chains, policy rules, routes and TUN interface. Open Raw network details to inspect a missing component.')),
+				E('p', {}, _('Matching rules and routes confirm the router configuration. Site availability also depends on DNS answers, the core and the upstream proxy.'))
+			]
+		});
 
 
 		const wanDnsResult = E('span', { role: 'status' });
@@ -1008,6 +1011,13 @@ return view.extend({
 				.asclash-diagnostics-help > div { margin:8px 0; padding:8px 10px; border:1px solid rgba(127,127,127,.35); border-radius:4px; }
 				.asclash-diagnostics-help p { margin:0; }
 				.asclash-diagnostics-help p + p { margin-top:6px; }
+				.asclash-diagnostics-network-details {
+					margin-top:10px; min-width:0; border:1px solid rgba(127,127,127,.35); border-radius:4px;
+					background:rgba(127,127,127,.06);
+				}
+				.asclash-diagnostics .asclash-diagnostics-network-details > summary { padding:8px 10px; font-weight:600; }
+				.asclash-diagnostics-network-details[open] > summary { border-bottom:1px solid rgba(127,127,127,.35); }
+				.asclash-diagnostics-network-details > div { padding:8px 10px; min-width:0; }
 				.asclash-diagnostics pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow:auto; }
 				.asclash-diagnostics [data-state=error] { color:${light ? '#a61e32' : '#ff9ba9'}; }
 				.asclash-diagnostics [data-state=ok] { color:${light ? '#146c43' : '#89dbad'}; }

@@ -2216,9 +2216,6 @@ msgstr "В режимах Fake-IP whitelist и rule nftables помечает т
 msgid "A packet must match the destination subnet and every condition shown in the row. A row may specify a transport, destination ports, or both."
 msgstr "Пакет должен совпасть с подсетью назначения и всеми условиями в строке. В строке могут быть указаны транспорт, порты назначения или оба условия."
 
-msgid "This check verifies that the selected mode has its required nftables chains, policy rules, routes and TUN interface. It checks router state; reachability also depends on DNS, the core and the upstream proxy. Expand Raw network details to inspect a missing component."
-msgstr "Проверка сверяет цепочки nftables, правила маршрутизации, маршруты и интерфейс TUN, необходимые выбранному режиму. Она проверяет состояние роутера. Доступность сайтов также зависит от DNS, ядра и прокси. Откройте подробные сетевые данные, чтобы найти отсутствующий компонент."
-
 msgid "Forced DNS counters show matches for the TCP and UDP port 53 rules. Bypass counters show why packets skipped redirection. A counter increase confirms a firewall match; it does not confirm a DNS answer or measure encrypted DNS."
 msgstr "Счётчики принудительного DNS показывают совпадения с правилами для порта 53 TCP и UDP. Счётчики обхода показывают, почему пакеты миновали перенаправление. Рост счётчика подтверждает совпадение с правилом. Ответ DNS и зашифрованные запросы здесь не измеряются."
 
@@ -2674,3 +2671,9 @@ msgstr "Доступен"
 
 msgid "Rule lists applied"
 msgstr "Применены"
+
+msgid "These checks compare the selected mode with the active nftables chains, policy rules, routes and TUN interface. Open Raw network details to inspect a missing component."
+msgstr "Проверки сверяют выбранный режим с активными цепочками nftables, правилами маршрутизации, маршрутами и интерфейсом TUN. Откройте «Подробные сетевые данные», чтобы найти отсутствующий компонент."
+
+msgid "Matching rules and routes confirm the router configuration. Site availability also depends on DNS answers, the core and the upstream proxy."
+msgstr "Совпадение правил и маршрутов подтверждает настройку роутера. Доступность сайтов также зависит от ответов DNS, работы ядра и вышестоящего прокси."
