@@ -4034,7 +4034,8 @@ update_fakeip_whitelist_sets() {
         grouped_refresh_whitelist_digest="$current_digest"
         return 0
     fi
-    if [ -n "$prev_digest" ] && [ "$current_digest" = "$prev_digest" ]; then
+    if [ -n "$prev_digest" ] && [ "$current_digest" = "$prev_digest" ] &&
+       nft -t list set inet clash fakeip_whitelist >/dev/null 2>&1; then
         msg "DEBUG: Fakeip whitelist nft set unchanged (same CIDR digest, skipping rewrite)"
         case "$ASCLASH_FAKEIP_STATE" in
             fallback|partial) ;;
