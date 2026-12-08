@@ -5258,7 +5258,7 @@ refresh_multiple_direct_subnets() (
         index=$((index - 1))
     done
     "$helper" combine-direct-subnet-caches "$@" > "$work/candidate" || exit 1
-    publish_direct_subnets "$source" "$work/candidate" "$work"
+    with_operation_lock publish_direct_subnets "$source" "$work/candidate" "$work"
 )
 
 direct_subnets_refresh_timestamp() {
@@ -5286,6 +5286,15 @@ refresh_direct_subnets() (
     local helper="/opt/clash/lib/grouped-go/cidr-intersect" work
     source=$(direct_subnet_source) || exit 1
     [ -n "$source" ] || exit 0
+    # Serialize cache writers without blocking firewall operations during HTTPS requests.
+    exec 6>>/var/run/asclash-direct-subnets.flock || exit 1
+    if ! flock -n 6; then
+        [ "${1:-}" != periodic ] || exit 0
+        printf '%s\n' 'Another DIRECT subnet refresh is running' >&2
+        exit 75
+    fi
+    source=$(direct_subnet_source) || exit 1
+    [ -n "$source" ] || exit 0
     if [ "${1:-}" = periodic ]; then
         updated=$(direct_subnets_refresh_timestamp "$source" "$cache" "$helper") || exit 1
         now=$(date +%s) || exit 1
@@ -5296,11 +5305,11 @@ refresh_direct_subnets() (
     trap 'exit 1' HUP INT TERM
     if [ "${1:-}" = source ]; then
         [ -n "${2:-}" ] || exit 1
-        with_operation_lock refresh_multiple_direct_subnets "$source" "$cache" "$work" "$2"
+        refresh_multiple_direct_subnets "$source" "$cache" "$work" "$2"
         exit $?
     fi
     case "$source" in
-        *' '*) with_operation_lock refresh_multiple_direct_subnets "$source" "$cache" "$work"; exit $? ;;
+        *' '*) refresh_multiple_direct_subnets "$source" "$cache" "$work"; exit $? ;;
     esac
     raw=$("$helper" direct-subnets-url "$source") || exit 1
     code=$(curl -q -fsS --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 262144 \

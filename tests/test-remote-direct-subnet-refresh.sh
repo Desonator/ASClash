@@ -92,3 +92,66 @@ printf '200\n' > "$work/cache"
 [ "$(wc -l < "$work/status-calls")" -eq 3 ]
 grep -Fxq direct-subnet-refresh-timestamp "$work/status-calls"
 echo 'GitHub subnet update, stale source and rollback checks passed.'
+
+# Isolate the normal entry point while retaining real flock semantics.
+sed -n -e '/^refresh_multiple_direct_subnets() (/,/^)/p' \
+    -e '/^refresh_direct_subnets() (/,/^)/p' "$rules" |
+    sed -e "s@/opt/clash/direct-subnets-cache.json@$mock_root/cache@" \
+        -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$mock_root/helper@" \
+        -e "s@/opt/clash/.direct-subnets\.@$mock_root/refresh.@" \
+        -e "s@/var/run/asclash-direct-subnets.flock@$mock_root/direct.flock@" > "$mock_root/locking-functions"
+. "$mock_root/locking-functions"
+other=https://raw.githubusercontent.com/example/lists/main/ipv4-other.txt
+printf '%s\n' "DIRECT_SUBNETS_URL=$source $other" > "$SETTINGS_FILE"
+cat > "$mock_root/helper" <<'EOF'
+#!/bin/sh
+case "$1" in
+    direct-subnets-url) printf '%s\n' "$2" ;;
+    reuse-direct-subnet-cache) exit 4 ;;
+    prepare-direct-subnet-cache) cat ;;
+    select-direct-subnet-cache) printf '%s\n' cached ;;
+    combine-direct-subnet-caches) shift; cat "$@" ;;
+    *) exit 2 ;;
+esac
+EOF
+curl() {
+    # The transaction lock is free throughout the download.
+    flock -n "$mock_root/firewall.flock" true || return 1
+    # Another DIRECT refresh cannot publish over this one.
+    if flock -n "$mock_root/direct.flock" true; then return 1; fi
+    printf '%s\n' download >> "$mock_root/events"
+    while [ "$#" -gt 0 ]; do
+        if [ "$1" = -o ]; then printf 'fetched\n' > "$2"; break; fi
+        shift
+    done
+    printf '200'
+}
+with_operation_lock() (
+    flock -n 7 || exit 1
+    "$@"
+) 7>>"$mock_root/firewall.flock"
+publish_direct_subnets() {
+    if flock -n "$mock_root/firewall.flock" true || flock -n "$mock_root/direct.flock" true; then
+        return 1
+    fi
+    cmp -s "$2" "$mock_root/expected-cache" || return 1
+    printf '%s\n' publish >> "$mock_root/events"
+}
+printf 'fetched\nfetched\n' > "$mock_root/expected-cache"
+refresh_direct_subnets
+printf 'download\ndownload\npublish\n' | cmp - "$mock_root/events"
+: > "$mock_root/events"
+printf 'cached\nfetched\n' > "$mock_root/expected-cache"
+refresh_direct_subnets source "$other"
+printf 'download\npublish\n' | cmp - "$mock_root/events"
+: > "$mock_root/events"
+(
+    flock -n 8
+    rc=0
+    refresh_direct_subnets source "$other" > "$mock_root/busy-out" 2>&1 || rc=$?
+    [ "$rc" -eq 75 ]
+    refresh_direct_subnets periodic
+) 8>>"$mock_root/direct.flock"
+[ ! -s "$mock_root/events" ]
+grep -Fq 'Another DIRECT subnet refresh is running' "$mock_root/busy-out"
+echo 'Multiple DIRECT sources download without the firewall lock and publish under both locks.'
