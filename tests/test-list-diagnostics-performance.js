@@ -32,6 +32,7 @@ assert.strictEqual(groupedActive(parent, unreadable), null);
 assert.strictEqual(groupedActive(unreadable, grouped), null);
 
 const calls = [];
+let groupedJump = false;
 let packets = 8;
 let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
 const mockFs = {
@@ -42,6 +43,7 @@ const mockFs = {
 	},
 	async exec(file, args) {
 		calls.push([file, ...args].join(' '));
+		if (args.includes('CLASH_MARK')) return { code: 0, stdout: groupedJump ? 'jump CLASH_GROUPED' : grouped.output };
 		if (args[0] === 'version') return { code: 0, stdout: '{}\n200' };
 		if (args[0] === 'device-bypass-status') return { code: 0, stdout: [
 			'listener|active', 'wan-dns|127.0.0.1:1053|1.1.1.1,9.9.9.9', 'direct',
@@ -82,9 +84,12 @@ async function checkPolling() {
 	assert(calls.some(call => call.endsWith('fakeip-port-summary.txt')));
 	assert(!calls.some(call => call.includes('logread')));
 	assert(calls.some(call => call.includes('-t list set')));
+	assert(!calls.some(call => call.endsWith(' CLASH_GROUPED')));
+	groupedJump = true;
 	calls.length = 0;
 	packets = 10;
 	const refreshed = await diagnostics.load(initial);
+	assert(calls.some(call => call.endsWith(' CLASH_GROUPED')));
 	assert(!calls.some(call => call.endsWith('fakeip-port-summary.txt')));
 	assert.strictEqual(refreshed.bypass[0].previous.direct, 8);
 	assert.strictEqual(refreshed.bypass[0].direct, 10);

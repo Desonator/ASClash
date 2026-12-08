@@ -593,7 +593,7 @@ return view.extend({
 	load: async function(previous) {
 		const summaries = [FILES.whitelist, FILES.grouped, FILES.parserDiagnostics];
 		const paths = Object.values(FILES).filter(path => !summaries.includes(path));
-		const [fileValues, nft, rules, route100, route101, tunLink, serviceRunning, whitelistSet, markChain, groupedChain, dnsRedirect, flowtables, api] = await Promise.all([
+		const [fileValues, nft, rules, route100, route101, tunLink, serviceRunning, whitelistSet, markChain, dnsRedirect, flowtables, api] = await Promise.all([
 			Promise.all(paths.map(path => path === FILES.settings ? fs.read(path) : read(path))),
 			command('/usr/sbin/nft', ['list', 'chains', 'inet']),
 			command('/sbin/ip', ['rule', 'show']),
@@ -603,7 +603,6 @@ return view.extend({
 			view_asclash_utils.getClashRunning(null),
 			command('/usr/sbin/nft', ['-t', 'list', 'set', 'inet', 'clash', 'fakeip_whitelist']),
 			command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']),
-			command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_GROUPED']),
 			command('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'dns_redirect']),
 			command('/usr/sbin/nft', ['list', 'flowtables']),
 			checkMihomoApi()
@@ -613,9 +612,11 @@ return view.extend({
 			.some(path => previous.files[path] !== files[path]);
 		const addresses = bypassAddresses(files[FILES.settings]);
 		const wanDnsEnabled = /^WAN_DNS_ENABLED=true\r?$/m.test(files[FILES.settings] || '');
-		const [bypass, dnsUpstream, summaryValues] = await Promise.all([
+		const [bypass, dnsUpstream, groupedChain, summaryValues] = await Promise.all([
 			addresses.length || wanDnsEnabled ? command('/opt/clash/bin/clash-rules', ['device-bypass-status']) : null,
 			serviceRunning === true ? command('/opt/clash/bin/clash-rules', ['dns-upstream-status']) : null,
+			markChain.ok && /\bjump\s+CLASH_GROUPED\b/.test(markChain.output)
+				? command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_GROUPED']) : null,
 			summariesChanged ? Promise.all(summaries.map(read)) : summaries.map(path => previous.files[path])
 		]);
 		summaries.forEach((path, index) => { files[path] = summaryValues[index]; });
