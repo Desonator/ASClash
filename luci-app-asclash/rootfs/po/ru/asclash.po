@@ -2705,14 +2705,14 @@ msgstr "Не удалось сохранить настройки помощни
 msgid "Send remaining traffic to Mihomo in rule mode"
 msgstr "Остальной трафик направлять в Mihomo в режиме rule"
 
-msgid "The preview suggests real IPs for eligible DIRECT rules and Fake-IP for the remaining domains. This policy applies only to rule mode."
-msgstr "Предпросмотр предлагает реальные IP для подходящих правил DIRECT и Fake-IP для остальных доменов. Эта политика действует только в режиме rule."
+msgid "In rule mode, the preview suggests real IPs for eligible DIRECT domains and Fake-IP for the rest. The ASClash firewall still checks supported IP-CIDR interception rules."
+msgstr "В режиме rule предпросмотр предлагает реальные IP для подходящих DIRECT-доменов и Fake-IP для остальных. Firewall ASClash продолжает проверять поддерживаемые правила перехвата IP-CIDR."
 
 msgid "Fake-IP filter assistant"
 msgstr "Помощник настройки Fake-IP"
 
-msgid "Shows a filter preview in the local configuration editor. Applies immediately without restarting Clash."
-msgstr "Показывает предпросмотр фильтра в локальном редакторе конфигурации. Действует сразу, без перезапуска Clash."
+msgid "Previews a domain filter for whitelist and rule in the local editor. ASClash already parses supported IPv4 CIDR rules for firewall interception in both modes, including combinations with transport or destination port. The switch applies immediately without restarting Clash."
+msgstr "Показывает в локальном редакторе предпросмотр доменного фильтра для whitelist и rule. В обоих режимах ASClash уже разбирает поддерживаемые правила IPv4 CIDR для перехвата в firewall, включая сочетания с протоколом или портом назначения. Переключатель действует сразу, без перезапуска Clash."
 
 msgid "Preview Fake-IP filter"
 msgstr "Предпросмотр Fake-IP-фильтра"
@@ -2749,3 +2749,6 @@ msgstr "Не удалось подготовить предпросмотр Fake
 
 msgid "Close"
 msgstr "Закрыть"
+
+msgid "To bypass Mihomo by destination address, add IPv4 CIDRs under Subnets that bypass the core. These exclusions take precedence over interception and apply to the entire subnet. They do not support AND, protocol or port conditions."
+msgstr "Для обхода Mihomo по адресу назначения добавьте IPv4-подсети в раздел «Подсети мимо ядра». Эти исключения имеют приоритет над перехватом и действуют на всю подсеть. Условия AND, протоколы и порты в них не поддерживаются."

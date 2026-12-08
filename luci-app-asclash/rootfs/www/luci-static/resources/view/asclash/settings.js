@@ -1914,23 +1914,27 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const captureRest = E('input', { type: 'checkbox', id: 'fakeip-capture-rest' });
     captureRest.checked = fakeIPCaptureRest;
     const saveError = _('Could not save the Fake-IP assistant settings.');
-    const strategy = E('div', { style: 'padding-inline-start:18px;margin-top:8px;' }, [
+    const strategy = E('div', { style: 'margin-top:10px;' }, [
         E('label', { for: captureRest.id, style: cardHeaderStyle }, [
-            captureRest, _('Send remaining traffic to Mihomo in rule mode')
+            captureRest, E('span', {}, _('Send remaining traffic to Mihomo in rule mode'))
         ]),
         E('div', { style: cardDescStyle },
-            _('The preview suggests real IPs for eligible DIRECT rules and Fake-IP for the remaining domains. This policy applies only to rule mode.')),
-        bindInstantPreference(captureRest, 'fakeip-capture-rest', saveError)
+            _('In rule mode, the preview suggests real IPs for eligible DIRECT domains and Fake-IP for the rest. The ASClash firewall still checks supported IP-CIDR interception rules.')),
+        E('div', { style: cardDescStyle + 'margin-top:4px;' },
+            _('To bypass Mihomo by destination address, add IPv4 CIDRs under Subnets that bypass the core. These exclusions take precedence over interception and apply to the entire subnet. They do not support AND, protocol or port conditions.'))
     ]);
     strategy.hidden = !assistant.checked;
+    const assistantFeedback = bindInstantPreference(assistant, 'fakeip-assistant', saveError, enabled => { strategy.hidden = !enabled; });
+    const strategyFeedback = bindInstantPreference(captureRest, 'fakeip-capture-rest', saveError);
     settingsContainer.appendChild(E('div', { style: cardStyle }, [
         E('label', { for: assistant.id, style: cardHeaderStyle }, [
             assistant, '🧩 ' + _('Fake-IP filter assistant')
         ]),
         E('div', { style: cardDescStyle },
-            _('Shows a filter preview in the local configuration editor. Applies immediately without restarting Clash.')),
-        bindInstantPreference(assistant, 'fakeip-assistant', saveError, enabled => { strategy.hidden = !enabled; }),
-        strategy
+            _('Previews a domain filter for whitelist and rule in the local editor. ASClash already parses supported IPv4 CIDR rules for firewall interception in both modes, including combinations with transport or destination port. The switch applies immediately without restarting Clash.')),
+        strategy,
+        assistantFeedback,
+        strategyFeedback
     ]));
     const diagnosticsToggle = E('input', { type: 'checkbox', id: 'show_diagnostics_tab' });
     diagnosticsToggle.checked = diagnosticsVisible !== false;
