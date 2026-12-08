@@ -62,6 +62,7 @@ install_kernel() {
     local work target="$CLASH_DIR/bin/clash" was_running=false
     local stop_requested=false replace_attempted=false committed=false detail=download
     local config_replaced=false deferred=false checked=false
+    local origin="$CLASH_DIR/bin/kernel-origin.json" fingerprint
 
     work=$(mktemp -d "$CLASH_DIR/bin/.kernel-install.XXXXXX") || {
         write_status failed staging
@@ -206,6 +207,11 @@ install_kernel() {
             mv -f "$work/last-config" "$LAST_CONFIG" || exit 1
     fi
 
+    detail=metadata
+    [ ! -d "$origin" ] || exit 1
+    fingerprint=$(md5sum "$work/kernel") || exit 1
+    printf '{"repo":"%s","fingerprint":"%s"}\n' "$repo" "${fingerprint%% *}" > "$work/origin" || exit 1
+
     detail=backup
     if [ -f "$target" ]; then
         ln "$target" "$work/previous" 2>/dev/null ||
@@ -245,11 +251,8 @@ install_kernel() {
         "$CLASH_INIT" start 8>&- && "$CLASH_INIT" running || exit 1
     fi
 
-    local fingerprint
-    if fingerprint=$(md5sum "$target"); then
-        printf '{"repo":"%s","fingerprint":"%s"}\n' "$repo" "${fingerprint%% *}" > "$work/origin" &&
-            mv -f "$work/origin" "$CLASH_DIR/bin/kernel-origin.json" || :
-    fi
+    detail=metadata
+    [ ! -d "$origin" ] && mv -f "$work/origin" "$origin" || exit 1
     committed=true
     rm -rf "$PENDING"
     exit 0

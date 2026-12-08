@@ -162,4 +162,24 @@ cmp "$work/new" "$target"
 [ ! -s "$work/calls" ]
 run_job good-while-stopped done
 [ ! -e "$work/running" ] && [ ! -s "$work/calls" ]
-printf '%s\n' 'Kernel worker validates before stop, rolls back failed startup, and preserves prior service state.'
+
+# A failed metadata rename must restore the previous binary and service state.
+cp "$work/old" "$target"
+cp "$work/clash/bin/kernel-origin.json" "$work/origin-before"
+touch "$work/running"
+: > "$work/calls"
+REAL_MV=$(command -v mv)
+export REAL_MV
+cat > "$work/bin/mv" <<'EOF'
+#!/bin/sh
+case "$*" in *"/origin "*"/kernel-origin.json") exit 1 ;; esac
+exec "$REAL_MV" "$@"
+EOF
+chmod +x "$work/bin/mv"
+run_job failed-origin failed metadata
+cmp "$work/old" "$target"
+cmp "$work/origin-before" "$work/clash/bin/kernel-origin.json"
+[ -e "$work/running" ]
+printf '%s\n' stop start stop start | cmp - "$work/calls"
+rm "$work/bin/mv"
+printf '%s\n' 'Kernel worker validates before stop and rolls back failed startup or metadata publication.'
