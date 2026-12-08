@@ -697,6 +697,7 @@ type firewallConfig struct {
 	firewallRules      []string
 	groupedInputs      []string
 	flowConfig         bool
+	routingMode        string
 	fakeIPFilter       []string
 	subscriptions      []configProvider
 	proxyServers       []string
@@ -866,6 +867,40 @@ func (c *firewallConfig) autoProviderNames() []string {
 		}
 	}
 	return sortedUnique(names)
+}
+
+// Only leading, connection-only DIRECT rules can bypass without changing rule priority.
+func (c firewallConfig) sourcePortBypassRows() []string {
+	if !strings.EqualFold(c.routingMode, "rule") {
+		return nil
+	}
+	var rows []string
+	for _, rule := range c.Rules {
+		match := groupAction.FindStringSubmatchIndex(rule)
+		if match == nil || !strings.HasPrefix(rule, "AND,") || !strings.EqualFold(strings.TrimSpace(rule[match[2]:match[3]]), "DIRECT") {
+			break
+		}
+		leaves := flatLogicLeaves(rule[4:match[0]])
+		if len(leaves) != 2 {
+			break
+		}
+		var protocol string
+		var port uint64
+		for _, leaf := range leaves {
+			key, value, _ := strings.Cut(leaf, ",")
+			switch strings.ToUpper(strings.TrimSpace(key)) {
+			case "NETWORK":
+				protocol = strings.ToLower(strings.TrimSpace(value))
+			case "SRC-PORT":
+				port, _ = strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+			}
+		}
+		if (protocol != "udp" && protocol != "tcp") || port == 0 || port > 65535 {
+			break
+		}
+		rows = append(rows, protocol+"|"+strconv.FormatUint(port, 10))
+	}
+	return sortedUnique(rows)
 }
 
 func groupedRuleRow(rule string) (string, string) {
@@ -1398,6 +1433,8 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 				continue
 			}
 			switch key {
+			case "mode":
+				result.routingMode = configScalar(value)
 			case "dns", "rule-providers", "proxy-providers", "rules", "proxies":
 				if !mapping {
 					continue
@@ -1576,6 +1613,7 @@ func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 		"proxy-servers":          config.proxyServers,
 		"grouped-inputs":         config.groupedInputs, "grouped-rules": config.GroupedRules,
 		"grouped-diagnostics": config.GroupedDiagnostics,
+		"source-port-bypass":  config.sourcePortBypassRows(),
 	} {
 		// Omit oversized evidence. The parsed rules remain usable, but the
 		// Shell capture path will mark the evidence as incomplete.
@@ -2623,6 +2661,18 @@ func run(args []string) error {
 			return fakeIPRefreshBatch(previous, next, whitelist, os.Stdout)
 		}
 		return groupedRefreshBatch(previous, next, os.Stdout)
+	}
+	if len(args) == 1 && args[0] == "read-source-port-bypass" {
+		config, err := readFirewallConfig(os.Stdin)
+		if err != nil {
+			return err
+		}
+		for _, row := range config.sourcePortBypassRows() {
+			if _, err := fmt.Fprintln(os.Stdout, row); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if len(args) >= 1 && len(args) <= 5 && args[0] == "read-firewall-config" {
 		config, err := readFirewallConfig(os.Stdin)

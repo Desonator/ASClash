@@ -16,6 +16,14 @@ if [ "$#" -eq 1 ]; then
     [ "${revision%% *}" = "$1" ] || exit 12
 fi
 
+helper=/opt/clash/lib/grouped-go/cidr-intersect
+applied=$(nft list chain inet clash CLASH_MARK 2>/dev/null | sed -nE 's/.* comment "asclash-sport-(tcp|udp)-([0-9]+)".*/\1|\2/p' | LC_ALL=C sort -u)
+wanted=$("$helper" read-source-port-bypass < "$CONFIG_FILE") || exit 1
+if [ "$applied" != "$wanted" ]; then
+    printf '%s\n' 'Changes to DIRECT source-port bypass require a service restart.' >&2
+    exit 13
+fi
+
 . /opt/clash/lib/yaml-scalar.sh || exit 1
 
 controller=$(yaml_scalar external-controller)

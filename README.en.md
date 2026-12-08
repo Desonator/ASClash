@@ -125,6 +125,7 @@ For destination-based bypass, edit the built-in service subnets and add multiple
 <summary>Bypass precedence, caching and scope</summary>
 
 - **Subnets that bypass the core** are excluded before interception lists are evaluated. The default service subnets include RFC 1918, `169.254.0.0/16` and `100.64.0.0/10`. You can edit or reset them. You can also add multiple public GitHub sources in IPv4 CIDR text/YAML or IP-CIDR MRS format. Domain MRS files are unsuitable. A failed refresh keeps the last successful copy. If a subnet overlaps an interception list, bypass takes precedence.
+- **Source-port bypass.** In YAML with `mode: rule`, put `AND,((NETWORK,UDP),(SRC-PORT,6881)),DIRECT` at the start of `rules`. ASClash bypasses Mihomo for matching real IPv4 traffic from the primary LAN. Use TCP or UDP and one source port per rule. Fake-IP traffic still goes through the core. Adding or removing these rules requires a service restart.
 - **Direct access for devices** uses permanent DHCP reservations selected in LuCI. Selected IPv4 devices on the detected LAN bypass Mihomo and use a separate DNS path. A `DIRECT` rule in YAML takes effect inside Mihomo if the connection reaches the core.
 
 Public GitHub file links include `blob`, `raw` and supported GitHub links through jsDelivr. ASClash reads IP-CIDR MRS with its built-in Go decoder. Each source has its own cached copy. Status shows the imported source lists, while the built-in service subnets are edited in Settings.

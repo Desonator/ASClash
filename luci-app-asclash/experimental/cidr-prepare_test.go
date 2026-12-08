@@ -653,3 +653,27 @@ func TestIntersectFullIPv4Range(t *testing.T) {
 		t.Fatalf("unexpected full-range intersection: %q", got)
 	}
 }
+
+func TestLeadingDirectSourcePortBypass(t *testing.T) {
+	yaml := "mode: rule\nrules:\n" +
+		"  - AND,((NETWORK,UDP),(SRC-PORT,6881)),DIRECT\n" +
+		"  - 'AND,((SRC-PORT,65535),(NETWORK,TCP)),DIRECT'\n" +
+		"  - AND,((NETWORK,UDP),(SRC-PORT,65536)),DIRECT\n" +
+		"  - AND,((NETWORK,TCP),(SRC-PORT,1234)),DIRECT\n"
+	config, err := readFirewallConfig(strings.NewReader(yaml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(config.sourcePortBypassRows(), ","); got != "tcp|65535,udp|6881" {
+		t.Fatalf("unexpected bypass rows: %q", got)
+	}
+	config.routingMode = "global"
+	if got := config.sourcePortBypassRows(); len(got) != 0 {
+		t.Fatalf("unexpected bypass outside rule mode: %v", got)
+	}
+	config.routingMode = "rule"
+	config.Rules = append([]string{"DOMAIN-SUFFIX,example.test,Proxy"}, config.Rules...)
+	if got := config.sourcePortBypassRows(); len(got) != 0 {
+		t.Fatalf("unexpected bypass after a preceding rule: %v", got)
+	}
+}
