@@ -31,7 +31,7 @@ rules:
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
-			if err := previewFakeIPFilter(tc.mode, strings.NewReader(tc.input), &out); err != nil {
+			if err := previewFakeIPFilter(tc.mode, false, strings.NewReader(tc.input), &out); err != nil {
 				t.Fatal(err)
 			}
 			var got fakeIPPreview
@@ -42,5 +42,50 @@ rules:
 				t.Fatalf("unexpected preview: %+v", got)
 			}
 		})
+	}
+}
+
+func TestFakeIPPreviewCaptureRestWithClassical(t *testing.T) {
+	config := `rule-providers:
+  geosite-ru: {behavior: domain}
+  ru-block: {behavior: classical}
+rules:
+  - DOMAIN-SUFFIX,4pda.to,VPN
+  - RULE-SET,geosite-ru,DIRECT
+  - RULE-SET,ru-block,VPN
+  - DOMAIN,late.example,DIRECT
+  - MATCH,DIRECT
+`
+	var out bytes.Buffer
+	if err := previewFakeIPFilter("rule", true, strings.NewReader(config), &out); err != nil {
+		t.Fatal(err)
+	}
+	var got fakeIPPreview
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"DOMAIN-SUFFIX,4pda.to,fake-ip", "RULE-SET,geosite-ru,real-ip",
+		"RULE-SET,ru-block,fake-ip", "MATCH,fake-ip"}
+	if !got.CaptureRest || !slices.Equal(got.Entries, want) ||
+		len(got.Issues) != 1 || got.Issues[0] != (fakeIPPreviewIssue{3, "classical-domain-only"}) {
+		t.Fatalf("unexpected preview: %+v", got)
+	}
+}
+
+func TestFakeIPPreviewCaptureRestAtMatch(t *testing.T) {
+	const input = "rules: ['DOMAIN,local.example,DIRECT', 'MATCH,DIRECT']"
+	var out bytes.Buffer
+	if err := previewFakeIPFilter("rule", true, strings.NewReader(input), &out); err != nil {
+		t.Fatal(err)
+	}
+	var got fakeIPPreview
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Entries, []string{"DOMAIN,local.example,real-ip", "MATCH,fake-ip"}) {
+		t.Fatalf("unexpected preview: %+v", got)
+	}
+	if err := previewFakeIPFilter("whitelist", true, strings.NewReader(input), &out); err == nil {
+		t.Fatal("whitelist unexpectedly accepted capture-rest")
 	}
 }

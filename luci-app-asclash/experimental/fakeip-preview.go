@@ -17,15 +17,19 @@ type fakeIPPreviewIssue struct {
 }
 
 type fakeIPPreview struct {
-	Mode     string               `json:"mode"`
-	Entries  []string             `json:"entries"`
-	Issues   []fakeIPPreviewIssue `json:"issues"`
-	Complete bool                 `json:"complete"`
+	CaptureRest bool                 `json:"captureRest"`
+	Mode        string               `json:"mode"`
+	Entries     []string             `json:"entries"`
+	Issues      []fakeIPPreviewIssue `json:"issues"`
+	Complete    bool                 `json:"complete"`
 }
 
-func previewFakeIPFilter(mode string, input io.Reader, output io.Writer) error {
+func previewFakeIPFilter(mode string, captureRest bool, input io.Reader, output io.Writer) error {
 	if mode != "rule" && mode != "whitelist" {
 		return errors.New("expected fake-ip filter mode: rule or whitelist")
+	}
+	if captureRest && mode != "rule" {
+		return errors.New("capture-rest requires fake-ip filter mode rule")
 	}
 	data, err := io.ReadAll(io.LimitReader(input, configSourceLimit+1))
 	if err != nil {
@@ -42,7 +46,7 @@ func previewFakeIPFilter(mode string, input io.Reader, output io.Writer) error {
 		return errors.New("could not read rules and rule-providers from YAML")
 	}
 
-	preview := fakeIPPreview{Mode: mode, Entries: []string{}, Issues: []fakeIPPreviewIssue{}, Complete: true}
+	preview := fakeIPPreview{Mode: mode, CaptureRest: captureRest, Entries: []string{}, Issues: []fakeIPPreviewIssue{}, Complete: true}
 	seen := make(map[string]bool)
 	for i, line := range config.Rules {
 		parts := strings.Split(line, ",")
@@ -53,7 +57,7 @@ func previewFakeIPFilter(mode string, input io.Reader, output io.Writer) error {
 		if len(parts) == 2 && parts[0] == "MATCH" && parts[1] != "" {
 			if mode == "rule" {
 				action := "fake-ip"
-				if direct {
+				if direct && !captureRest {
 					action = "real-ip"
 				}
 				preview.Entries = append(preview.Entries, "MATCH,"+action)
@@ -64,13 +68,15 @@ func previewFakeIPFilter(mode string, input io.Reader, output io.Writer) error {
 			return json.NewEncoder(output).Encode(preview)
 		}
 
-		supported := false
+		supported, classical := false, false
 		if len(parts) == 3 && parts[1] != "" && parts[2] != "" {
 			switch parts[0] {
 			case "DOMAIN", "DOMAIN-SUFFIX":
 				supported = !strings.ContainsAny(parts[1], "*+ \t")
 			case "RULE-SET":
-				supported = config.Providers[parts[1]].Behavior == "domain"
+				behavior := config.Providers[parts[1]].Behavior
+				classical = mode == "rule" && behavior == "classical"
+				supported = behavior == "domain" || classical
 			}
 		}
 		if !supported {
@@ -108,6 +114,14 @@ func previewFakeIPFilter(mode string, input io.Reader, output io.Writer) error {
 		if !seen[entry] {
 			preview.Entries = append(preview.Entries, entry)
 			seen[entry] = true
+		}
+		if classical {
+			preview.Issues = append(preview.Issues, fakeIPPreviewIssue{i + 1, "classical-domain-only"})
+			if !direct {
+				// The provider can also match by IP or port. DNS lacks these
+				// signals, so subsequent real-ip entries could bypass it.
+				break
+			}
 		}
 	}
 

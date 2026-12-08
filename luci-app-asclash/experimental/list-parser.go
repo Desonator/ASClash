@@ -36,8 +36,12 @@ func init() {
 }
 
 func runListParser(args []string) error {
-	if len(args) == 2 && args[0] == "preview-fakeip-filter" {
-		return previewFakeIPFilter(args[1], os.Stdin, os.Stdout)
+	if len(args) > 0 && args[0] == "preview-fakeip-filter" {
+		captureRest := len(args) == 3 && args[2] == "capture-rest"
+		if len(args) != 2 && !captureRest {
+			return errors.New("usage: preview-fakeip-filter rule|whitelist [capture-rest]")
+		}
+		return previewFakeIPFilter(args[1], captureRest, os.Stdin, os.Stdout)
 	}
 	if len(args) > 0 && args[0] == "core-config-prepare" {
 		return runCoreConfigPrepare(args[1:], os.Stdout)
