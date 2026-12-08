@@ -215,7 +215,7 @@ function createKernelCandidatePanel(onApplied) {
 		status.hidden = !message;
 	}
 	const editor = E('textarea', { class: 'cbi-input-text', spellcheck: 'false',
-		'aria-label': _('Configuration draft for the candidate kernel'), style: 'display:block;width:100%;box-sizing:border-box;min-height:16rem;font-family:monospace;' });
+		'aria-label': _('Configuration draft for the candidate kernel'), style: 'display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box;min-height:16rem;resize:vertical;overflow:auto;font-family:monospace;' });
 	const downloadYaml = async (path, filename) => {
 		const data = await fs.read(path);
 		const url = URL.createObjectURL(new Blob([data], { type: 'application/yaml' }));
@@ -238,7 +238,7 @@ function createKernelCandidatePanel(onApplied) {
 	const downloads = E('div', { style: 'display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;' }, [current, backup]);
 	const header = E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;' },
 		[heading, downloads]);
-	const editorBlock = E('div', { style: 'display:grid;gap:8px;margin-top:8px;' }, [
+	const editorBlock = E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:8px;margin-top:8px;' }, [
 		E('div', {}, _('The current configuration did not pass validation with the candidate. Edit a draft below and check it before switching.')),
 		editor
 	]);
