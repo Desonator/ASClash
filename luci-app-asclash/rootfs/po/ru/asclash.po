@@ -1603,6 +1603,9 @@ msgstr "Конфигурация изменилась после открыти�
 msgid "Firewall is not active; provider-derived firewall lists will be refreshed when Clash starts."
 msgstr "Firewall ещё не активен; списки на основе provider-ов будут обновлены после запуска Clash."
 
+msgid "List update deferred. See the system log for details."
+msgstr "Обновление списков отложено. Подробности в системном журнале."
+
 msgid "Firewall is not active; list refresh is deferred until Clash starts"
 msgstr "Firewall ещё не активен; обновление списков отложено до запуска Clash"
 

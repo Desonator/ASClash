@@ -705,7 +705,9 @@ return view.extend({
 			: listCycle === 'waiting' ? _('Waiting for provider files')
 			: listCycle === 'checking' ? _('Checking provider files')
 			: listCycle === 'timeout' ? _('Provider wait timed out')
-			: listCycle === 'deferred' ? _('Firewall is not active; list refresh is deferred until Clash starts')
+			: listCycle === 'deferred' ? (fakeState === 'waiting' && groupedState === 'waiting'
+				? _('Firewall is not active; list refresh is deferred until Clash starts')
+				: _('List update deferred. See the system log for details.'))
 			: listsState === 'ok' ? _('Rule lists applied') : listsState === 'error' ? _('Problem')
 			: listsState === 'warning' && listCycle === 'complete' ? _('Completed with warnings') : _('Not checked');
 		const fakeStatus = fakeState === 'waiting' || fakeState === 'checking' ? _('Waiting for providers')

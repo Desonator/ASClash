@@ -59,7 +59,7 @@ if extract_servers_from_subscription "$TEST_DIR/urls-invalid" > "$TEST_DIR/urls-
 [ ! -s "$TEST_DIR/urls-actual" ]
 extract_servers_from_subscription() { cat "$1"; }
 is_valid_ip() { case "$1" in 192.0.2.*) return 0;; *) return 1;; esac; }
-resolve_domain() { printf '%s\n' "$1" >> "$TEST_DIR/lookups"; [ "$1" != fail.example ] || return 1; printf '192.0.2.50\n'; }
+resolve_domain() { printf '%s\n' "$1" >> "$TEST_DIR/lookups"; printf '192.0.2.50\n'; [ "$1" != fail.example ]; }
 printf 'same.example\n192.0.2.1\nsame.example\n' > "$TEST_DIR/first"
 printf 'same.example\nother.example\n' > "$TEST_DIR/second"
 extract_subscription_ips > "$TEST_DIR/result"
@@ -69,6 +69,7 @@ grep -q '^subscription|servers|5|3$' "$TEST_DIR/profile"
 grep -q '^subscription|dns|2|0$' "$TEST_DIR/profile"
 printf 'fail.example\n' >> "$TEST_DIR/second"
 if extract_subscription_ips > "$TEST_DIR/result"; then exit 1; fi
+[ "$(grep -c '^192.0.2.50$' "$TEST_DIR/result")" -eq 2 ]
 grep -q '^subscription|dns|3|1$' "$TEST_DIR/profile"
 rm "$TEST_DIR/second"
 if extract_subscription_ips > "$TEST_DIR/result"; then exit 1; fi
@@ -76,7 +77,9 @@ grep -q '^subscription|provider_errors|1|0$' "$TEST_DIR/profile"
 SUBSCRIPTION_CACHE_FILE="$TEST_DIR/cache"
 SUBSCRIPTION_LOCK_FILE="$TEST_DIR/lock"
 printf '192.0.2.77\n' > "$SUBSCRIPTION_CACHE_FILE"
+ASCLASH_UPDATE_DEFERRED=false
 cache_subscription_ips
+[ "$ASCLASH_UPDATE_DEFERRED" = true ]
 [ "$(cat "$SUBSCRIPTION_CACHE_FILE")" = 192.0.2.77 ]
 printf 'same.example\n' > "$TEST_DIR/second"
 cache_subscription_ips

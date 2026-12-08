@@ -834,8 +834,7 @@ EOF
             printf '%s\n' "$server"
         else
             domains_total=$((domains_total + 1))
-            resolved_ips=$(resolve_domain "$server")
-            if [ -n "$resolved_ips" ]; then
+            if resolved_ips=$(resolve_domain "$server") && [ -n "$resolved_ips" ]; then
                 printf '%s\n' "$resolved_ips"
             else
                 domains_failed=$((domains_failed + 1))
@@ -905,7 +904,7 @@ cache_subscription_ips() {
     cached_ips="${SUBSCRIPTION_CACHE_FILE}.tmp.$$"
     if ! extract_subscription_ips "$providers_info" > "$raw_ips"; then
         msg "WARNING: Subscription refresh incomplete; preserving previous IP cache"
-        cache_rc=0
+        ASCLASH_UPDATE_DEFERRED="true"
     elif ! LC_ALL=C sort -u "$raw_ips" > "$cached_ips"; then
         cache_rc=1
     elif [ -s "$cached_ips" ]; then
@@ -3526,6 +3525,8 @@ update_rules() {
         msg "ERROR: Failed to update subscription cache. Aborting update."
         return 1
     fi
+
+    [ "$ASCLASH_UPDATE_DEFERRED" != "true" ] || return 0
 
     # Rebuild from the complete current server list, not only subscription
     # IPs. The set also contains static `proxies:` servers and must retain

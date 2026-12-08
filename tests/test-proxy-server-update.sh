@@ -32,7 +32,13 @@ YAML
 msg() { :; }
 warn() { :; }
 update_fakeip_whitelist_sets() { :; }
-cache_subscription_ips() { printf '%s\n' 192.0.2.11 > "$SUBSCRIPTION_CACHE_FILE"; }
+cache_subscription_ips() {
+    if [ "${FAIL_SUBSCRIPTION:-false}" = true ]; then
+        ASCLASH_UPDATE_DEFERRED=true
+        return 0
+    fi
+    printf '%s\n' 192.0.2.11 > "$SUBSCRIPTION_CACHE_FILE"
+}
 extract_proxy_providers() { printf '%s\n' 'unexpected provider parsing' >&2; exit 90; }
 is_valid_ip() { case "$1" in 192.0.2.*) return 0 ;; esac; return 1; }
 resolve_domain() {
@@ -63,6 +69,16 @@ fi
 [ ! -e "$PROXY_SERVERS_APPLIED_FILE" ]
 nft list set inet clash proxy_servers | grep -q 192.0.2.10
 
+# An unreadable subscription with no cache must not flush live exclusions.
+rm -f "$SUBSCRIPTION_CACHE_FILE"
+ASCLASH_UPDATE_DEFERRED=false
+FAIL_SUBSCRIPTION=true update_rules
+[ "$ASCLASH_UPDATE_DEFERRED" = true ]
+[ ! -e "$SUBSCRIPTION_CACHE_FILE" ]
+nft list set inet clash proxy_servers | grep -q 192.0.2.10
+nft list set inet clash proxy_servers | grep -q 192.0.2.20
+
+ASCLASH_UPDATE_DEFERRED=false
 FAIL_DNS=true update_rules
 [ "$ASCLASH_UPDATE_DEFERRED" = true ]
 nft list set inet clash proxy_servers | grep -q 192.0.2.10
