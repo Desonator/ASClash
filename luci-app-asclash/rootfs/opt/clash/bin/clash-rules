@@ -758,18 +758,9 @@ extract_servers_from_subscription() {
         msg "Processing file with direct proxy URLs: $file_path"
         extract_subscription_url_servers "$file_path"
     else
-        # Process as regular YAML file
         msg "Processing YAML file with proxies structure: $file_path"
-        awk '
-        /^proxies:/ { in_proxies = 1; next }
-        /^[a-zA-Z]/ && !/^ / { in_proxies = 0 }
-        in_proxies && /server:/ {
-            gsub(/^[[:space:]]*server:[[:space:]]*/, "")
-            gsub(/[[:space:]]*$/, "")
-            sub(/#.*/, "")
-            if ($0 != "" && $0 != "0.0.0.0") print $0
-        }
-        ' "$file_path"
+        GOMAXPROCS=1 GOGC=25 profile_run config_parse "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
+            read-proxy-servers < "$file_path"
     fi
 }
 

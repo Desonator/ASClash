@@ -57,6 +57,23 @@ cmp "$TEST_DIR/urls-expected" "$TEST_DIR/urls-actual"
 printf '%051d=invalid\n' 0 > "$TEST_DIR/urls-invalid"
 if extract_servers_from_subscription "$TEST_DIR/urls-invalid" > "$TEST_DIR/urls-actual"; then exit 1; fi
 [ ! -s "$TEST_DIR/urls-actual" ]
+ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/cidr-intersect"
+cat > "$TEST_DIR/yaml-subscription" <<'YAML'
+x-server: &server quoted.example
+proxies: # subscription
+  - name: first
+    server: *server
+    ws-opts:
+      server: not-a-proxy.example
+  - {name: second, server: 'flow.example'}
+  - {name: placeholder, server: 0.0.0.0}
+YAML
+printf '%s\n' quoted.example flow.example > "$TEST_DIR/yaml-expected"
+extract_servers_from_subscription "$TEST_DIR/yaml-subscription" > "$TEST_DIR/yaml-actual"
+cmp "$TEST_DIR/yaml-expected" "$TEST_DIR/yaml-actual"
+printf '%s\n' 'proxies: [{server: *missing}]' > "$TEST_DIR/yaml-invalid"
+if extract_servers_from_subscription "$TEST_DIR/yaml-invalid" > "$TEST_DIR/yaml-actual" 2>/dev/null; then exit 1; fi
+[ ! -s "$TEST_DIR/yaml-actual" ]
 extract_servers_from_subscription() {
     cat "$1" || return 1
     [ "${FAIL_PROVIDER:-}" != "$1" ]

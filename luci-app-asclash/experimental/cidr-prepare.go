@@ -2574,6 +2574,9 @@ func run(args []string) error {
 			return err
 		}
 		for _, server := range config.proxyServers {
+			if server == "0.0.0.0" {
+				continue
+			}
 			if _, err := fmt.Fprintln(os.Stdout, server); err != nil {
 				return err
 			}
