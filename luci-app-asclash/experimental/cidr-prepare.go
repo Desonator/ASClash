@@ -2573,15 +2573,16 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		writer := bufio.NewWriter(os.Stdout)
 		for _, server := range config.proxyServers {
 			if server == "0.0.0.0" {
 				continue
 			}
-			if _, err := fmt.Fprintln(os.Stdout, server); err != nil {
+			if _, err := fmt.Fprintln(writer, server); err != nil {
 				return err
 			}
 		}
-		return nil
+		return writer.Flush()
 	}
 	if len(args) == 2 && args[0] == "wan-dns-probe" {
 		return probeWANDNS(args[1])
