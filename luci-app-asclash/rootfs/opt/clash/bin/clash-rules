@@ -796,15 +796,16 @@ extract_subscription_ips() {
             *) full_path="$base_dir/$path" ;;
         esac
 
-        if [ -f "$full_path" ]; then
-            if ! extract_servers_from_subscription "$full_path" >> "$workdir/servers"; then
-                provider_failures=$((provider_failures + 1))
-                msg "WARNING: Failed to read subscription provider: $provider_name"
-            fi
-        else
+        if [ ! -f "$full_path" ]; then
             msg "WARNING: Subscription file not found: $full_path"
-            provider_failures=$((provider_failures + 1))
+        elif [ ! -s "$full_path" ]; then
+            msg "WARNING: Subscription file is empty: $provider_name"
+        elif extract_servers_from_subscription "$full_path" >> "$workdir/servers"; then
+            continue
+        else
+            msg "WARNING: Failed to read subscription provider: $provider_name"
         fi
+        provider_failures=$((provider_failures + 1))
     done <<EOF
 $providers_info
 EOF

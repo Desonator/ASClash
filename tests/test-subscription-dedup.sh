@@ -74,6 +74,9 @@ cmp "$TEST_DIR/yaml-expected" "$TEST_DIR/yaml-actual"
 printf '%s\n' 'proxies: [{server: *missing}]' > "$TEST_DIR/yaml-invalid"
 if extract_servers_from_subscription "$TEST_DIR/yaml-invalid" > "$TEST_DIR/yaml-actual" 2>/dev/null; then exit 1; fi
 [ ! -s "$TEST_DIR/yaml-actual" ]
+printf '%s\n' 'proxies: []' > "$TEST_DIR/yaml-empty"
+extract_servers_from_subscription "$TEST_DIR/yaml-empty" > "$TEST_DIR/yaml-actual"
+[ ! -s "$TEST_DIR/yaml-actual" ]
 extract_servers_from_subscription() {
     cat "$1" || return 1
     [ "${FAIL_PROVIDER:-}" != "$1" ]
@@ -100,12 +103,13 @@ if FAIL_SORT=true extract_subscription_ips > "$TEST_DIR/result"; then exit 1; fi
 [ ! -s "$TEST_DIR/result" ]
 [ ! -s "$TEST_DIR/lookups" ]
 grep -q '^timing|subscription_scan|0|1$' "$TEST_DIR/profile"
-for failure in unreadable missing; do
+for failure in unreadable empty missing; do
     : > "$TEST_DIR/lookups"
     : > "$TEST_DIR/profile"
     case "$failure" in
         unreadable) FAIL_PROVIDER="$TEST_DIR/second" ;;
-        missing) FAIL_PROVIDER=""; rm "$TEST_DIR/second" ;;
+        empty) FAIL_PROVIDER=""; : > "$TEST_DIR/second" ;;
+        missing) rm "$TEST_DIR/second" ;;
     esac
     if extract_subscription_ips > "$TEST_DIR/result"; then exit 1; fi
     [ ! -s "$TEST_DIR/result" ]
