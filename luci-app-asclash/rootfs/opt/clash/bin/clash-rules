@@ -642,7 +642,8 @@ run_with_timeout() (
 
 # Function to resolve domain name to IP addresses
 resolve_domain() {
-    local domain="$1" response resolved_ips=""
+    local domain="$1" response resolved_ips="" ipv4
+    ipv4='^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)[.]){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$'
     # WAN hotplug refreshes the cache when a default route becomes available.
     if ! has_network_route; then
         msg "Skipping DNS resolve for '$domain' (no default route, WAN down)"
@@ -652,19 +653,19 @@ resolve_domain() {
     # Discard partial answers from failed or timed-out resolver commands.
     if command -v nslookup >/dev/null 2>&1 &&
        response=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" nslookup "$domain"); then
-        resolved_ips=$(printf '%s\n' "$response" | awk '
+        resolved_ips=$(printf '%s\n' "$response" | awk -v ipv4="$ipv4" '
             /^Server:/ { resolver = 1; next }
             /^Name:|^Non-authoritative answer:/ { resolver = 0; next }
             /^Address([[:space:]]+[0-9]+)?:[[:space:]]+/ {
                 if (resolver) { resolver = 0; next }
                 sub(/^Address([[:space:]]+[0-9]+)?:[[:space:]]+/, "")
-                if ($1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && !seen[$1]++) print $1
+                if ($1 ~ ipv4 && !seen[$1]++) print $1
             }
         ')
     fi
     if [ -z "$resolved_ips" ] && command -v getent >/dev/null 2>&1 &&
        response=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" getent hosts "$domain"); then
-        resolved_ips=$(printf '%s\n' "$response" | awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && !seen[$1]++ {print $1}')
+        resolved_ips=$(printf '%s\n' "$response" | awk -v ipv4="$ipv4" '$1 ~ ipv4 && !seen[$1]++ {print $1}')
     fi
     [ -z "$resolved_ips" ] || printf '%s\n' "$resolved_ips"
 }

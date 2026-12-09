@@ -44,13 +44,14 @@ run_with_timeout() {
     case "$1:${LOOKUP_MODE:-}" in
         nslookup:ok)
             printf '%s\n' 'Server: resolver' 'Address: 192.0.2.53' 'Name: example.test' \
-                'Address: 192.0.2.1' 'Address: 2001:db8::1' 'Address: 192.0.2.1'
+                'Address: 192.0.2.1' 'Address: 2001:db8::1' 'Address: 192.0.2.1' 'Address: 999.0.2.1'
             ;;
         nslookup:timeout)
             printf '%s\n' 'Name: example.test' 'Address: 192.0.2.2'
             return 124
             ;;
-        getent:fallback) printf '%s\n' '192.0.2.3 example.test' ;;
+        nslookup:fallback) printf '%s\n' 'Name: example.test' 'Address: 192.0.2.999' ;;
+        getent:fallback) printf '%s\n' '192.0.2.999 example.test' '192.0.2.3 example.test' ;;
         *) return 1 ;;
     esac
 }
