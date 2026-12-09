@@ -1402,6 +1402,10 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 						if server == "" || strings.ContainsAny(server, space) {
 							return result, firewallFlowError{"proxies"}
 						}
+						// A short scalar in a long YAML line would keep the whole line alive.
+						if len(source) > 4*len(server) {
+							server = strings.Clone(server)
+						}
 						result.proxyServers = append(result.proxyServers, server)
 					}
 				}
