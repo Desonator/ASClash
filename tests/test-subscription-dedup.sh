@@ -70,10 +70,19 @@ extract_subscription_ips > "$TEST_DIR/result"
 [ "$(grep -c '^same.example$' "$TEST_DIR/lookups")" -eq 1 ]
 grep -q '^subscription|servers|5|3$' "$TEST_DIR/profile"
 grep -q '^subscription|dns|2|0$' "$TEST_DIR/profile"
+grep -q '^timing|subscription_dns|0|0$' "$TEST_DIR/profile"
 printf 'fail.example\n' >> "$TEST_DIR/second"
 if extract_subscription_ips > "$TEST_DIR/result"; then exit 1; fi
 [ "$(grep -c '^192.0.2.50$' "$TEST_DIR/result")" -eq 2 ]
 grep -q '^subscription|dns|3|1$' "$TEST_DIR/profile"
+grep -q '^timing|subscription_dns|0|1$' "$TEST_DIR/profile"
+sort() { [ "${FAIL_SORT:-false}" = false ] || return 1; command sort "$@"; }
+: > "$TEST_DIR/profile"
+: > "$TEST_DIR/lookups"
+if FAIL_SORT=true extract_subscription_ips > "$TEST_DIR/result"; then exit 1; fi
+[ ! -s "$TEST_DIR/result" ]
+[ ! -s "$TEST_DIR/lookups" ]
+grep -q '^timing|subscription_scan|0|1$' "$TEST_DIR/profile"
 for failure in unreadable missing; do
     : > "$TEST_DIR/lookups"
     : > "$TEST_DIR/profile"
