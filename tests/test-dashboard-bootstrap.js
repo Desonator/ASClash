@@ -4,10 +4,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const config = fs.readFileSync(path.join(__dirname, '../luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/config.js'), 'utf8');
-const start = config.indexOf('function parseYamlValue(');
-const end = config.indexOf('async function openDashboard(', start);
-const dashboardUrl = new Function('_', config.slice(start, end) + '\nreturn dashboardUrl;')(value => value);
+const views = path.join(__dirname, '../luci-app-asclash/rootfs/www/luci-static/resources/view/asclash');
+const config = fs.readFileSync(path.join(views, 'config.js'), 'utf8');
+const dashboard = fs.readFileSync(path.join(views, 'dashboard.js'), 'utf8');
+const settings = fs.readFileSync(path.join(views, 'settings.js'), 'utf8');
+const start = dashboard.indexOf('function parseYamlValue(');
+const end = dashboard.indexOf('async function openDashboard(', start);
+const dashboardUrl = new Function('_', dashboard.slice(start, end) + '\nreturn dashboardUrl;')(value => value);
 
 const configFor = (...lines) => ['external-ui: ./ui', ...lines].join('\n');
 assert.equal(dashboardUrl(configFor('external-controller: 0.0.0.0:9191', 'secret: private',
@@ -35,7 +38,7 @@ assert.equal(dashboardUrl(configFor('external-controller: :9191'), 'router.lan',
     'https://other.example/dashboard/'), 'https://other.example/dashboard/');
 
 async function testDashboardLauncher() {
-    const functionEnd = config.indexOf('function loadScript(', end);
+    const functionEnd = dashboard.indexOf('return baseclass.extend(', end);
     const readCalls = [];
     const navigations = [];
     const status = { setAttribute(key, value) { this[key] = value; } };
@@ -53,11 +56,11 @@ async function testDashboardLauncher() {
     };
     const translate = value => ({ format: arg => value.replace('%s', arg) });
     const { dashboardLaunchPage, openDashboard } = new Function('window', 'fs', '_',
-        config.slice(start, functionEnd) + '\nreturn { dashboardLaunchPage, openDashboard };')(window, mockFs, translate);
+        dashboard.slice(start, functionEnd) + '\nreturn { dashboardLaunchPage, openDashboard };')(window, mockFs, translate);
     assert.equal(dashboardLaunchPage('https://router.lan/cgi-bin/luci/config?unused=1#editor'),
         'https://router.lan/cgi-bin/luci/config?asclash-dashboard=1');
     assert.deepEqual(readCalls, []);
-    assert.match(config, /href: dashboardLaunchPage\(window\.location\.href\),\s*target: '_blank',\s*rel: 'noopener'/);
+    assert.match(config, /href: dashboard\.dashboardLaunchPage\(window\.location\.href\),\s*target: '_blank',\s*rel: 'noopener'/);
     await openDashboard(status);
     assert.deepEqual(readCalls, ['/opt/clash/.luci-dashboard-url', '/opt/clash/config.yaml']);
     assert.deepEqual(navigations, [managed.href]);
@@ -68,4 +71,6 @@ async function testDashboardLauncher() {
     assert.equal(navigations.length, 1);
 }
 
+assert.doesNotMatch(config, /configureDashboard/);
+assert.match(settings, /click: dashboard\.configureDashboard[\s\S]*settingsDisclosure\(_\('Additional Settings'\)/);
 testDashboardLauncher().catch(error => { console.error(error); process.exitCode = 1; });
