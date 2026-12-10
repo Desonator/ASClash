@@ -8,38 +8,33 @@ const views = path.join(__dirname, '../luci-app-asclash/rootfs/www/luci-static/r
 const config = fs.readFileSync(path.join(views, 'config.js'), 'utf8');
 const dashboard = fs.readFileSync(path.join(views, 'dashboard.js'), 'utf8');
 const settings = fs.readFileSync(path.join(views, 'settings.js'), 'utf8');
-const start = dashboard.indexOf('function parseYamlValue(');
+const start = dashboard.indexOf('function dashboardUrl(');
 const end = dashboard.indexOf('async function dashboardAction(', start);
 const dashboardUrl = new Function('_', dashboard.slice(start, end) + '\nreturn dashboardUrl;')(value => value);
 
-const configFor = (...lines) => ['external-ui: ./ui', ...lines].join('\n');
-assert.equal(dashboardUrl(configFor('external-controller: 0.0.0.0:9191', 'secret: private',
-    'external-ui-url: https://example.com/archive.zip'), 'router.lan'), 'http://router.lan:9191/ui/');
-assert.equal(dashboardUrl(configFor('external-controller-tls: "[::]:9443"',
-    'external-ui-name: "named panel"'), '[fd00::1]'), 'https://[fd00::1]:9443/ui/');
-assert.equal(dashboardUrl(configFor('external-controller: "[fd00::a]:8080"'), 'router.lan'),
+const configFor = (controller = '', tls = '') => ({ enabled: true, controller, tls });
+assert.equal(dashboardUrl(configFor('0.0.0.0:9191'), 'router.lan'), 'http://router.lan:9191/ui/');
+assert.equal(dashboardUrl(configFor('', '[::]:9443'), '[fd00::1]'), 'https://[fd00::1]:9443/ui/');
+assert.equal(dashboardUrl(configFor('[fd00::a]:8080'), 'router.lan'),
     'http://[fd00::a]:8080/ui/');
-assert.equal(dashboardUrl(configFor('external-controller-tls: "[::1]:9443"',
-    'external-controller: :9191'), 'router.lan'), 'http://router.lan:9191/ui/');
-for (const listener of ['external-controller: 127.0.0.2:9090',
-    'external-controller: "[::1]:9090"', 'external-controller-unix: /tmp/mihomo.sock', '',
-    'external-controller: :70000']) {
+assert.equal(dashboardUrl(configFor(':9191', '[::1]:9443'), 'router.lan'), 'http://router.lan:9191/ui/');
+for (const listener of ['127.0.0.2:9090', '[::1]:9090', '/tmp/mihomo.sock', '', ':70000']) {
     assert.throws(() => dashboardUrl(configFor(listener), 'router.lan'), /browser-accessible/);
 }
-assert.throws(() => dashboardUrl('external-controller: :9090', 'router.lan'), /disabled/);
+assert.throws(() => dashboardUrl({ enabled: false, controller: ':9090' }, 'router.lan'), /disabled/);
 assert.equal(dashboardUrl('', 'router.lan', 'https://panel.example/named/#/main'),
     'https://panel.example/named/#/main');
 assert.throws(() => dashboardUrl('', 'router.lan', 'javascript:alert(1)'), /HTTP or HTTPS/);
 console.log('Dashboard URL and controller reachability tests passed.');
-const managed = new URL(dashboardUrl(configFor('external-controller: :9191', 'secret: private'),
+const managed = new URL(dashboardUrl(configFor(':9191'),
     'router.lan', 'https://other.example/dashboard/', 'asclash-zashboard-v3.30.31'));
 assert.equal(managed.href, 'http://router.lan:9191/ui/asclash-zashboard-v3.30.31/#/proxies?managedBy=asclash');
-assert.equal(dashboardUrl(configFor('external-controller: :9191'), 'router.lan',
+assert.equal(dashboardUrl(configFor(':9191'), 'router.lan',
     'https://other.example/dashboard/'), 'https://other.example/dashboard/');
 
 async function testDashboardLauncher() {
     const functionEnd = dashboard.indexOf('return baseclass.extend(', end);
-    const readCalls = [];
+    const actions = [];
     const navigations = [];
     const warnings = [];
     const E = (tag, attributes, content) => ({
@@ -60,17 +55,18 @@ async function testDashboardLauncher() {
     let fork = 'asclash-zashboard-v3.30.31';
     const rpc = { declare({ object, method, nobatch }) {
         assert.equal(object, 'file');
+        assert.equal(method, 'exec');
         assert.equal(nobatch, true);
         return async (path, args) => {
             assert.equal(tab.opener, null);
             assert.equal(screen.body.main.content[0].content, 'Opening dashboard…');
-            if (method === 'exec') {
-                assert.deepEqual(args, ['preferences']);
-                if (readError) return { code: 1, stderr: readError.message };
+            assert.equal(path, '/opt/clash/bin/asclash-dashboard');
+            actions.push(...args);
+            if (args[0] === 'preferences')
                 return { code: 0, stdout: JSON.stringify({ url: storedUrl, directory: fork }) };
-            }
-            readCalls.push(path);
-            return { data: configFor('external-controller: :9191') };
+            assert.deepEqual(args, ['controllers']);
+            if (readError) return { code: 1, stderr: readError.message };
+            return { code: 0, stdout: JSON.stringify(configFor(':9191')) };
         };
     } };
     const translate = value => value.includes('%s') ? { format: arg => value.replace('%s', arg) } : value;
@@ -80,15 +76,16 @@ async function testDashboardLauncher() {
     assert.match(config, /click: dashboard\.openDashboard/);
     assert.doesNotMatch(config, /DASHBOARD_LAUNCH_PARAM/);
     await openDashboard();
-    assert.deepEqual(readCalls, ['/opt/clash/config.yaml']);
+    assert.deepEqual(actions, ['preferences', 'controllers']);
     assert.deepEqual(navigations, [managed.href]);
 
     fork = '';
     storedUrl = 'https://other.example/dashboard/';
     await openDashboard();
     assert.equal(navigations[1], storedUrl);
-    assert.equal(readCalls.length, 1);
+    assert.deepEqual(actions, ['preferences', 'controllers', 'preferences']);
 
+    storedUrl = '';
     readError = new Error('read failure');
     await openDashboard();
     const status = screen.body.main.content[0];

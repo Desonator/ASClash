@@ -9,6 +9,7 @@
                 "/etc/openwrt_release": [ "read" ],
                 "/opt/clash/config.yaml": [ "read" ],
                 "/opt/clash/bin/asclash-dashboard preferences": [ "exec" ],
+                "/opt/clash/bin/asclash-dashboard controllers": [ "exec" ],
                 "/opt/clash/bin/asclash-dashboard removable": [ "exec" ],
                 "/opt/clash/settings": [ "read" ],
                 "/opt/clash/bin/clash": [ "read", "stat", "exec" ],

@@ -4,20 +4,6 @@
 'require rpc';
 'require ui';
 
-function parseYamlValue(yaml, key) {
-    const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const line = yaml.match(new RegExp(`^${escapedKey}[\\t ]*:[\\t ]*([^\\r\\n]*)`, 'm'));
-    if (!line) return null;
-    const value = line[1];
-    const single = /^'((?:[^']|'')*)'[\t ]*(?:#.*)?$/.exec(value);
-    if (single) return single[1].replace(/''/g, "'");
-    const double = /^("(?:[^"\\]|\\.)*")[\t ]*(?:#.*)?$/.exec(value);
-    if (double) {
-        try { return JSON.parse(double[1]); } catch (_error) { return null; }
-    }
-    return value.replace(/(?:^|[\t ])#.*$/, '').trim();
-}
-
 function dashboardUrl(config, routerHost, launchUrl, managedDirectory) {
     if (launchUrl && !managedDirectory) {
         const url = new URL(launchUrl);
@@ -26,12 +12,12 @@ function dashboardUrl(config, routerHost, launchUrl, managedDirectory) {
         return url.href;
     }
 
-    if (!parseYamlValue(config, 'external-ui'))
+    if (!config.enabled)
         throw new Error(_('The dashboard is disabled in the active configuration.'));
 
     const listeners = [
-        ['https:', parseYamlValue(config, 'external-controller-tls')],
-        ['http:', parseYamlValue(config, 'external-controller')]
+        ['https:', config.tls],
+        ['http:', config.controller]
     ];
     for (const [scheme, address] of listeners) {
         if (!address) continue;
@@ -56,6 +42,12 @@ async function dashboardAction(action, execFile = fs.exec, args = []) {
         throw new Error((result.stderr || '').trim() || _('Dashboard operation failed.'));
     const directory = (result.stdout || '').trim();
     if (action === 'removable') return directory === 'yes';
+    if (action === 'controllers') {
+        const config = JSON.parse(directory);
+        if (typeof config?.enabled !== 'boolean' || typeof config.tls !== 'string' || typeof config.controller !== 'string')
+            throw new Error(_('Dashboard operation failed.'));
+        return config;
+    }
     if (action === 'preferences') {
         const preference = JSON.parse(directory);
         if (typeof preference?.url !== 'string' || typeof preference.directory !== 'string' ||
@@ -109,14 +101,14 @@ function dashboardSettings(descriptionStyle, borderColor) {
 
     const save = action(_('Use this dashboard'), async () => {
         const value = input.value.trim();
-        if (value) dashboardUrl('', '', value);
+        if (value) dashboardUrl(null, '', value);
         await dashboardAction('select', fs.exec, ['url:' + value]);
         input.value = value;
         setSelection(false, value);
         await refreshRemoval();
     });
     const fork = action(_('Use Desonator Zashboard'), async () => {
-        const config = await fs.read('/opt/clash/config.yaml');
+        const config = await dashboardAction('controllers');
         dashboardUrl(config, window.location.hostname);
         await dashboardAction('fork');
         setSelection(true);
@@ -177,15 +169,7 @@ function dashboardSettings(descriptionStyle, borderColor) {
 
 // LuCI batches ordinary file calls with the page's animation frames. The
 // opener becomes hidden when the dashboard tab takes focus.
-const launchRead = rpc.declare({ object: 'file', method: 'read', params: ['path'], nobatch: true });
 const launchExec = rpc.declare({ object: 'file', method: 'exec', params: ['command', 'params'], nobatch: true });
-
-async function readLaunchFile(path) {
-    const reply = await launchRead(path);
-    if (typeof reply?.data === 'string') return reply.data;
-    if (reply === 4) throw Object.assign(new Error(_('Dashboard operation failed.')), { name: 'NotFoundError' });
-    throw new Error(_('Dashboard operation failed.'));
-}
 
 async function openDashboard() {
     const tab = window.open('', '_blank');
@@ -205,7 +189,7 @@ async function openDashboard() {
 
     try {
         const { url: launchUrl, directory: managedDirectory } = await dashboardAction('preferences', launchExec);
-        const config = launchUrl && !managedDirectory ? '' : await readLaunchFile('/opt/clash/config.yaml');
+        const config = launchUrl && !managedDirectory ? null : await dashboardAction('controllers', launchExec);
         if (!tab.closed)
             tab.location.replace(dashboardUrl(config, window.location.hostname, launchUrl, managedDirectory));
     } catch (error) {

@@ -184,6 +184,10 @@ elif [ "$$FIRST_INSTALL" = "1" ] && [ ! -e "$$CLASH_DIR/ui" ] && [ ! -L "$$CLASH
 	cp -a "$$UI_SEED" "$$CLASH_DIR/ui" || exit 1
 fi
 [ -n "$$IPKG_INSTROOT" ] || {
+	if [ -e "$$CLASH_DIR/.luci-dashboard-selection.json" ] || [ -L "$$CLASH_DIR/.luci-dashboard-selection.json" ]; then
+		/opt/clash/bin/asclash-dashboard sync-preferences ||
+			printf '%s\n' 'ASClash: could not synchronize dashboard preferences for rollback' >&2
+	fi
 	/etc/init.d/rpcd reload
 	rm -f /tmp/luci-indexcache
 

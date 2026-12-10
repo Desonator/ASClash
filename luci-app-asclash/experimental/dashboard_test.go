@@ -197,6 +197,9 @@ func TestDashboardRemovePreservesActivePanel(t *testing.T) {
 		t.Fatal("modified fork removed")
 	}
 	dashboardTestWrite(t, pinnedIndex, pinned)
+	if err := os.Symlink("missing.css", filepath.Join(dir, "unused.css")); err != nil {
+		t.Fatal(err)
+	}
 	if err := remove(); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +209,7 @@ func TestDashboardRemovePreservesActivePanel(t *testing.T) {
 		}
 	}
 	dashboardTestRead(t, index, active)
-	dashboardTestRead(t, custom, customURL)
+	dashboardTestRead(t, custom, []byte("\n"))
 	dashboardTestRead(t, filepath.Join(root, "config.yaml"), config)
 	if remove() == nil {
 		t.Fatal("second removal unexpectedly succeeded")
@@ -253,7 +256,7 @@ func TestDashboardSelectionFailedRenameKeepsLegacyPreferences(t *testing.T) {
 	legacyFork := filepath.Join(root, ".luci-dashboard-fork")
 	dashboardTestWrite(t, legacyURL, []byte(oldURL+"\n"))
 	dashboardTestWrite(t, legacyFork, []byte(oldFork))
-	want := dashboardPreference{URL: oldURL, Fork: oldFork, legacyForkMarker: true}
+	want := dashboardPreference{URL: oldURL, Fork: oldFork}
 	if got, err := readDashboardPreference(root); err != nil || got != want {
 		t.Fatalf("legacy preference = %+v, error = %v", got, err)
 	}
@@ -322,5 +325,87 @@ func TestDashboardRejectsIncompletePreferences(t *testing.T) {
 		if _, err := readDashboardPreference(root); err == nil {
 			t.Fatalf("read incomplete preference %q", state)
 		}
+		if err := runDashboard(root, []string{"select", "url:"}); err != nil {
+			t.Fatalf("could not recover from incomplete preference %q: %v", state, err)
+		}
+	}
+}
+
+func TestDashboardConfigParsesYAML(t *testing.T) {
+	for _, yaml := range []string{
+		"{external-ui: ui, external-controller: ':9090', external-controller-tls: '[::]:9443'}",
+		"\"external-ui\": ui\n'external-controller': ':9090'\nexternal-controller-tls: '[::]:9443'\n",
+		"dashboard: &dashboard {external-ui: ui, external-controller: ':9090', external-controller-tls: '[::]:9443'}\n<<: *dashboard\n",
+	} {
+		root := t.TempDir()
+		dashboardTestWrite(t, filepath.Join(root, "config.yaml"), []byte(yaml))
+		got, err := readDashboardConfig(root)
+		want := dashboardConfig{UI: "ui", Controller: ":9090", TLS: "[::]:9443"}
+		if err != nil || got != want {
+			t.Fatalf("config for %q = %+v, error = %v", yaml, got, err)
+		}
+	}
+}
+
+func TestDashboardSelectionSurvivesDowngradeAndReupgrade(t *testing.T) {
+	root := t.TempDir()
+	journal := filepath.Join(root, dashboardPreferenceFile)
+	urlFile := filepath.Join(root, dashboardLegacyURL)
+	forkFile := filepath.Join(root, dashboardLegacyFork)
+	const oldURL = "https://old.example/"
+	const customURL = "https://current.example/"
+	dashboardTestWrite(t, urlFile, []byte(oldURL+"\n"))
+	dashboardTestWrite(t, journal, []byte(`{"url":"https://current.example/","fork":"/opt/clash/ui"}`))
+	if err := runDashboard(root, []string{"sync-preferences"}); err != nil {
+		t.Fatal(err)
+	}
+	dashboardTestRead(t, urlFile, []byte(customURL+"\n"))
+	dashboardTestRead(t, forkFile, []byte("/opt/clash/ui"))
+	for _, url := range []string{customURL, ""} {
+		if err := runDashboard(root, []string{"select", "url:" + url}); err != nil {
+			t.Fatal(err)
+		}
+		dashboardTestRead(t, urlFile, []byte(url+"\n"))
+		for _, name := range []string{forkFile, journal} {
+			if _, err := os.Lstat(name); !os.IsNotExist(err) {
+				t.Fatalf("unexpected state at %s: %v", name, err)
+			}
+		}
+	}
+	// The old binary changes only the files it understands.
+	dashboardTestWrite(t, urlFile, []byte(oldURL+"\n"))
+	if got, err := readDashboardPreference(root); err != nil || got != (dashboardPreference{URL: oldURL}) {
+		t.Fatalf("preference after re-upgrade = %+v, error = %v", got, err)
+	}
+}
+
+func TestDashboardSelectionRestoresLegacyURLWhenMarkerUpdateFails(t *testing.T) {
+	root := t.TempDir()
+	urlFile := filepath.Join(root, dashboardLegacyURL)
+	forkFile := filepath.Join(root, dashboardLegacyFork)
+	journal := filepath.Join(root, dashboardPreferenceFile)
+	old := []byte(`{"url":"https://old.example/","fork":""}`)
+	dashboardTestWrite(t, journal, old)
+	if err := os.Mkdir(forkFile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	obstruction := filepath.Join(forkFile, "keep")
+	dashboardTestWrite(t, obstruction, []byte("keep"))
+	args := []string{"select", "url:https://new.example/"}
+	if err := runDashboard(root, args); err == nil {
+		t.Fatal("updated preferences despite the blocked fork marker")
+	}
+	dashboardTestRead(t, urlFile, []byte("https://old.example/\n"))
+	dashboardTestRead(t, journal, old)
+	dashboardTestRead(t, obstruction, []byte("keep"))
+	if err := os.Remove(obstruction); err != nil {
+		t.Fatal(err)
+	}
+	if err := runDashboard(root, args); err != nil {
+		t.Fatal(err)
+	}
+	dashboardTestRead(t, urlFile, []byte("https://new.example/\n"))
+	if _, err := os.Lstat(journal); !os.IsNotExist(err) {
+		t.Fatalf("journal was not committed: %v", err)
 	}
 }
