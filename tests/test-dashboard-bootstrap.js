@@ -74,3 +74,20 @@ async function testDashboardLauncher() {
 assert.doesNotMatch(config, /configureDashboard/);
 assert.match(settings, /click: dashboard\.configureDashboard[\s\S]*settingsDisclosure\(_\('Additional Settings'\)/);
 testDashboardLauncher().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function testConfigurationRenderEntry() {
+    const afterInitialization = new Error('Reached service status check');
+    const createView = new Function('view', 'view_asclash_utils', 'coreIdentity', 'dashboard', 'E', '_', config);
+    const view = createView({ extend: methods => methods }, {
+        bumpRpcTimeout() {},
+        getClashRunning() { throw afterInitialization; }
+    }, {}, {
+        openDashboard(status) { status.launchStarted = true; }
+    }, (tag, attributes, children) => ({ tag, attributes, children }), value => value);
+    await assert.rejects(view.render(['mode: rule', { mode: 'manual', urlEnabled: false }, null, null]),
+        err => err === afterInitialization);
+    const launcher = await view.render(null);
+    assert.equal(launcher.attributes[1].launchStarted, true);
+}
+
+testConfigurationRenderEntry().catch(error => { console.error(error); process.exitCode = 1; });

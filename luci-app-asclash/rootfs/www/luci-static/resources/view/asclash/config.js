@@ -721,7 +721,8 @@ return view.extend({
             dashboard.openDashboard(status);
             return E('div', [E('h2', {}, _('Open Dashboard')), status]);
         }
-        const [config, sourceState, manual, remoteDraft] = data;
+        const [config, sourceState] = data;
+        let manual = data[2], remoteDraft = data[3];
         editor = null;
         configApplyButtons = [];
         let fakeIPBase = null, fakeIPRevision = 0;
