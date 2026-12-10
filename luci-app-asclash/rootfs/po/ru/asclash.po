@@ -2919,3 +2919,12 @@ msgstr "Последняя успешная проверка или актива
 
 msgid "Last scheduled check: %s"
 msgstr "Последняя проверка по расписанию: %s"
+
+msgid "The dashboard launch URL must use HTTP or HTTPS."
+msgstr "URL для запуска панели должен использовать HTTP или HTTPS."
+
+msgid "The dashboard is disabled in the active configuration."
+msgstr "В активной конфигурации панель отключена."
+
+msgid "The active controller has no browser-accessible HTTP or HTTPS listener."
+msgstr "У активного контроллера нет доступного браузеру адреса HTTP или HTTPS."

@@ -122,35 +122,47 @@ function parseYamlValue(yaml, key) {
     return value.replace(/(?:^|[\t ])#.*$/, '').trim();
 }
 
-function dashboardUrl(config, routerHost) {
-    const tls = parseYamlValue(config, 'external-controller-tls');
-    const address = tls || parseYamlValue(config, 'external-controller');
-    const scheme = tls ? 'https:' : 'http:';
-    const match = /^(\[[^\]]+\]|[^:]*):(\d+)$/.exec(address || '');
-    if (address && !match) throw new Error(_('Invalid dashboard controller address'));
-    const bindHost = match ? match[1] : '';
-    const host = ['', '0.0.0.0', '[::]'].includes(bindHost) ? routerHost : bindHost;
-    const port = match ? match[2] : '9090';
-    const url = new URL(scheme + '//' + host + ':' + port + '/ui/');
-    const params = new URLSearchParams({ hostname: url.hostname, port, protocol: scheme.slice(0, -1) });
-    const secret = parseYamlValue(config, 'secret');
-    if (secret) params.set('secret', secret);
-    // Give the router a real route so its first-run redirect can forward the fragment query.
-    url.hash = '/proxies?' + params.toString();
-    return url.href;
+function dashboardUrl(config, routerHost, launchUrl) {
+    if (launchUrl) {
+        const url = new URL(launchUrl);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+            throw new Error(_('The dashboard launch URL must use HTTP or HTTPS.'));
+        return url.href;
+    }
+
+    if (!parseYamlValue(config, 'external-ui'))
+        throw new Error(_('The dashboard is disabled in the active configuration.'));
+
+    const listeners = [
+        ['https:', parseYamlValue(config, 'external-controller-tls')],
+        ['http:', parseYamlValue(config, 'external-controller')]
+    ];
+    for (const [scheme, address] of listeners) {
+        if (!address) continue;
+        const match = /^(\[[^\]]+\]|[^:]*):(\d+)$/.exec(address);
+        if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535) continue;
+        const host = ['', '0.0.0.0', '[::]'].includes(match[1]) ? routerHost : match[1];
+        const url = new URL(scheme + '//' + host + ':' + match[2] + '/ui/');
+        if (/^(?:localhost\.?|127\.|\[::1\]|\[::ffff:7f[0-9a-f]{2}:)/i.test(url.hostname)) continue;
+        // Mihomo mounts external-ui at /ui/. external-ui-name selects a directory on disk.
+        return url.href;
+    }
+    throw new Error(_('The active controller has no browser-accessible HTTP or HTTPS listener.'));
 }
 
-function openDashboard(config) {
+async function openDashboard() {
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) {
+        ui.addNotification(null, E('p', _('Popup was blocked. Please allow popups for this site.')), 'warning');
+        return;
+    }
+    tab.opener = null;
     try {
-        // Navigate during the click, without waiting on RPC after opening a blank tab.
-        const tab = window.open(dashboardUrl(config, window.location.hostname), '_blank');
-        if (!tab) {
-            ui.addNotification(null, E('p', _('Popup was blocked. Please allow popups for this site.')), 'warning');
-            return;
-        }
-        tab.opener = null;
+        const config = await fs.read('/opt/clash/config.yaml');
+        tab.location.replace(dashboardUrl(config, window.location.hostname));
         tab.focus();
     } catch (error) {
+        tab.close();
         ui.addNotification(null, E('p', _('Failed to open dashboard: %s').format(error.message)), 'error');
     }
 }
@@ -1284,7 +1296,7 @@ return view.extend({
                 }, [
                     E('button', {
                         'class': 'btn',
-                        'click': () => openDashboard(editorBaseConfig),
+                        'click': openDashboard,
                         'style': 'margin:0 8px 0 0;'
                     }, _('Open Dashboard')),
                     (restartButton = E('button', {
