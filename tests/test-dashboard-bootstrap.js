@@ -71,8 +71,8 @@ async function testDashboardLauncher() {
     assert.equal(navigations.length, 1);
 }
 
-assert.doesNotMatch(config, /configureDashboard/);
-assert.match(settings, /click: dashboard\.configureDashboard[\s\S]*settingsDisclosure\(_\('Additional Settings'\)/);
+assert.doesNotMatch(config, /dashboard\.dashboardSettings/);
+assert.match(settings, /dashboard\.dashboardSettings[\s\S]*settingsDisclosure\(_\('Additional Settings'\)/);
 testDashboardLauncher().catch(error => { console.error(error); process.exitCode = 1; });
 
 async function testConfigurationRenderEntry() {

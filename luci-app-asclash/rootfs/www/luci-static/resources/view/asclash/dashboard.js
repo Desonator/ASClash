@@ -1,7 +1,6 @@
 'use strict';
 'require baseclass';
 'require fs';
-'require ui';
 
 function parseYamlValue(yaml, key) {
     const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -59,51 +58,102 @@ async function dashboardAction(action) {
     return /^asclash-zashboard-v\d+\.\d+\.\d+$/.test(directory) ? directory : '';
 }
 
-function configureDashboard() {
-    const input = E('input', { type: 'url', class: 'cbi-input-text', autocomplete: 'off', style: 'width:100%;' });
-    const status = E('p', { role: 'status' });
+function dashboardSettings(descriptionStyle, borderColor) {
+    const input = E('input', {
+        id: 'asclash-dashboard-launch-url', type: 'url', class: 'cbi-input-text',
+        autocomplete: 'off', placeholder: 'https://panel.example/', disabled: '',
+        style: 'width:100%;min-width:0;box-sizing:border-box;'
+    });
+    const selection = E('strong');
+    const feedback = E('div', { role: 'status', hidden: '' });
+    let loaded = false;
+    let busy = false;
+
+    function showFeedback(message, failed = false) {
+        feedback.hidden = !message;
+        feedback.textContent = message;
+        feedback.className = message ? 'alert-message ' + (failed ? 'warning' : 'info') : '';
+    }
+
+    function setSelection(fork, url) {
+        selection.textContent = fork ? _('Desonator Zashboard') :
+            url ? _('Custom dashboard URL') : _('Core dashboard');
+    }
+
+    function setBusy(value) {
+        busy = value;
+        input.disabled = save.disabled = fork.disabled = value || !loaded;
+    }
+
     function action(label, operation) {
-        return E('button', { type: 'button', class: 'btn', disabled: '', click: async () => {
-            save.disabled = fork.disabled = true;
-            status.textContent = _('Updating dashboard selection…');
+        return E('button', { type: 'button', class: 'btn cbi-button', disabled: '', click: async () => {
+            if (busy || !loaded) return;
+            setBusy(true);
+            showFeedback(_('Updating dashboard selection…'));
             try {
                 await operation();
-                ui.hideModal();
+                showFeedback(_('Dashboard selection saved.'));
             } catch (error) {
-                status.textContent = error.message;
+                showFeedback(error.message, true);
             } finally {
-                save.disabled = fork.disabled = false;
+                setBusy(false);
             }
         } }, label);
     }
 
-    const save = action(_('Use core dashboard or custom URL'), async () => {
+    const save = action(_('Use this dashboard'), async () => {
         const value = input.value.trim();
         if (value) dashboardUrl('', '', value);
         await fs.write(DASHBOARD_LAUNCH_URL, value + '\n', 0o600);
         await dashboardAction('default');
+        input.value = value;
+        setSelection(false, value);
     });
     const fork = action(_('Use Desonator Zashboard'), async () => {
         const config = await fs.read('/opt/clash/config.yaml');
         dashboardUrl(config, window.location.hostname);
         await dashboardAction('fork');
+        setSelection(true);
     });
-
-    ui.showModal(_('Dashboard settings'), [
-        E('p', {}, _('Leave the launch URL empty to open the dashboard served by the active core. This setting does not change the dashboard archive URL.')),
-        E('label', {}, [E('span', {}, _('Dashboard launch URL')), input]),
-        E('p', {}, _('Selecting Desonator Zashboard installs the verified release next to the current dashboard.')),
-        status,
-        E('div', { class: 'right' }, [
-            E('button', { type: 'button', class: 'btn', click: ui.hideModal }, _('Cancel')),
-            ' ', save, ' ', fork
-        ])
+    const row = 'display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;';
+    const content = E('div', { style: 'display:grid;gap:10px;min-width:0;' }, [
+        E('div', { style: descriptionStyle }, [_('Active dashboard'), ' · ', selection]),
+        E('div', { style: row }, [
+            E('div', { style: 'flex:1 1 16rem;min-width:0;' }, [
+                E('label', { for: input.id }, _('Dashboard launch URL')),
+                input,
+                E('div', { style: descriptionStyle }, _('Leave the URL empty to use the dashboard served by the core.'))
+            ]),
+            save
+        ]),
+        E('div', { style: row + 'border-top:1px solid ' + borderColor + ';padding-top:10px;' }, [
+            E('div', { style: 'flex:1 1 16rem;min-width:0;' }, [
+                E('strong', {}, _('Desonator Zashboard')),
+                E('div', { style: descriptionStyle }, _('Installs the verified build alongside the current dashboard.'))
+            ]),
+            fork
+        ]),
+        feedback
     ]);
-    Promise.all([readDashboardLaunchUrl(), dashboardAction('status')]).then(([value, selected]) => {
-        input.value = value;
-        if (selected) status.textContent = _('Desonator Zashboard is selected.');
-        save.disabled = fork.disabled = false;
-    }).catch(error => { status.textContent = error.message; });
+
+    async function load() {
+        if (busy || loaded) return;
+        setBusy(true);
+        showFeedback(_('Loading dashboard settings…'));
+        try {
+            const [url, selected] = await Promise.all([readDashboardLaunchUrl(), dashboardAction('status')]);
+            input.value = url;
+            setSelection(selected, url);
+            loaded = true;
+            showFeedback('');
+        } catch (error) {
+            showFeedback(error.message, true);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    return { content, load };
 }
 
 async function readDashboardLaunchUrl() {
@@ -139,5 +189,5 @@ async function openDashboard(status) {
 }
 
 return baseclass.extend({
-    DASHBOARD_LAUNCH_PARAM, dashboardLaunchPage, openDashboard, configureDashboard
+    DASHBOARD_LAUNCH_PARAM, dashboardLaunchPage, openDashboard, dashboardSettings
 });

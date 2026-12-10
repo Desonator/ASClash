@@ -2958,3 +2958,30 @@ msgstr "Выбран Zashboard от Desonator."
 
 msgid "Opening dashboard…"
 msgstr "Открывается веб-панель…"
+
+msgid "Desonator Zashboard"
+msgstr "Zashboard от Desonator"
+
+msgid "Custom dashboard URL"
+msgstr "Панель по своему URL"
+
+msgid "Core dashboard"
+msgstr "Панель ядра"
+
+msgid "Active dashboard"
+msgstr "Активная панель"
+
+msgid "Use this dashboard"
+msgstr "Использовать эту панель"
+
+msgid "Dashboard selection saved."
+msgstr "Выбор панели сохранён."
+
+msgid "Leave the URL empty to use the dashboard served by the core."
+msgstr "Оставьте URL пустым, чтобы использовать панель ядра."
+
+msgid "Installs the verified build alongside the current dashboard."
+msgstr "Проверенная сборка устанавливается рядом с текущей панелью."
+
+msgid "Loading dashboard settings…"
+msgstr "Загружаются настройки веб-панели…"

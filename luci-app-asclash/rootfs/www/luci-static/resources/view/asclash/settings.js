@@ -1955,9 +1955,13 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             _('Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash.')),
         diagnosticsFeedback
     ]));
-    settingsContainer.appendChild(E('div', { style: cardStyle }, [
-        E('button', { type: 'button', class: 'btn', click: dashboard.configureDashboard }, _('Dashboard settings'))
-    ]));
+    const panel = dashboard.dashboardSettings(cardDescStyle, PANEL_BORDER);
+    const panelCard = settingsDisclosure(_('Dashboard settings'), [panel.content], cardHeaderStyle);
+    panelCard.style.margin = '0';
+    panelCard.addEventListener('toggle', () => {
+        if (panelCard.open) panel.load();
+    });
+    settingsContainer.appendChild(panelCard);
     const advanced = settingsDisclosure(_('Additional Settings'), [settingsContainer]);
     return { dns, advanced };
 }
