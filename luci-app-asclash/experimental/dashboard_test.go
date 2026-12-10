@@ -105,7 +105,9 @@ func TestDashboardPinnedRelease(t *testing.T) {
 	if err := runDashboardAction(root, []string{"fork"}, func() ([]byte, error) { return zipData, nil }); err != nil {
 		t.Fatal(err)
 	}
-	dashboardTestRead(t, filepath.Join(root, ".luci-dashboard-fork"), []byte(ui))
+	if pref, err := readDashboardPreference(root); err != nil || pref.Fork != ui {
+		t.Fatalf("fork preference = %+v, error = %v", pref, err)
+	}
 	dashboardTestRead(t, filepath.Join(ui, "index.html"), []byte("original panel"))
 	if !verifiedDashboard(root, ui) {
 		t.Fatal("trusted dashboard is missing")
@@ -117,8 +119,8 @@ func TestDashboardPinnedRelease(t *testing.T) {
 	if err := runDashboard(root, []string{"default"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".luci-dashboard-fork")); !os.IsNotExist(err) {
-		t.Fatal("fork preference remains after switching back")
+	if pref, err := readDashboardPreference(root); err != nil || pref.Fork != "" {
+		t.Fatalf("fork preference remains after switching back: %+v, %v", pref, err)
 	}
 }
 
@@ -154,8 +156,22 @@ func TestDashboardRemovePreservesActivePanel(t *testing.T) {
 		t.Fatal("active fork removed")
 	}
 	dashboardTestRead(t, pinnedIndex, pinned)
-	if err := runDashboard(root, []string{"default"}); err != nil {
+	if err := os.Remove(pref); err != nil {
 		t.Fatal(err)
+	}
+	for _, marker := range []string{"empty", "dangling"} {
+		if marker == "empty" {
+			dashboardTestWrite(t, pref, nil)
+		} else if err := os.Symlink(filepath.Join(root, "missing"), pref); err != nil {
+			t.Fatal(err)
+		}
+		if err := remove(); err == nil {
+			t.Fatalf("removed fork with %s legacy marker", marker)
+		}
+		dashboardTestRead(t, pinnedIndex, pinned)
+		if err := os.Remove(pref); err != nil {
+			t.Fatal(err)
+		}
 	}
 	customURL := []byte("https://custom.example/panel\n")
 	dashboardTestWrite(t, custom, customURL)
@@ -190,9 +206,89 @@ func TestDashboardRemovePreservesActivePanel(t *testing.T) {
 		}
 	}
 	dashboardTestRead(t, index, active)
-	dashboardTestRead(t, custom, []byte("\n"))
+	dashboardTestRead(t, custom, customURL)
 	dashboardTestRead(t, filepath.Join(root, "config.yaml"), config)
 	if remove() == nil {
 		t.Fatal("second removal unexpectedly succeeded")
+	}
+}
+
+func TestDashboardSelectionFailedRenameKeepsLegacyPreferences(t *testing.T) {
+	root := t.TempDir()
+	oldURL := "https://old.example/panel"
+	oldFork := filepath.Join(root, "ui")
+	legacyURL := filepath.Join(root, ".luci-dashboard-url")
+	legacyFork := filepath.Join(root, ".luci-dashboard-fork")
+	dashboardTestWrite(t, legacyURL, []byte(oldURL+"\n"))
+	dashboardTestWrite(t, legacyFork, []byte(oldFork))
+	want := dashboardPreference{URL: oldURL, Fork: oldFork, legacyForkMarker: true}
+	if got, err := readDashboardPreference(root); err != nil || got != want {
+		t.Fatalf("legacy preference = %+v, error = %v", got, err)
+	}
+
+	state := filepath.Join(root, dashboardPreferenceFile)
+	if err := os.Mkdir(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	selectURL := []string{"select", "url:https://new.example/panel"}
+	if err := runDashboard(root, selectURL); err == nil {
+		t.Fatal("rename over a directory unexpectedly succeeded")
+	}
+	dashboardTestRead(t, legacyURL, []byte(oldURL+"\n"))
+	dashboardTestRead(t, legacyFork, []byte(oldFork))
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 3 {
+		t.Fatalf("temporary state leaked: %v, %v", entries, err)
+	}
+	if err := os.Remove(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := runDashboard(root, selectURL); err != nil {
+		t.Fatal(err)
+	}
+	want = dashboardPreference{URL: "https://new.example/panel"}
+	if got, err := readDashboardPreference(root); err != nil || got != want {
+		t.Fatalf("committed preference = %+v, error = %v", got, err)
+	}
+	if err := runDashboard(root, []string{"select", "url:invalid"}); err == nil {
+		t.Fatal("invalid replacement accepted")
+	}
+	if got, err := readDashboardPreference(root); err != nil || got != want {
+		t.Fatalf("preference after invalid replacement = %+v, error = %v", got, err)
+	}
+}
+
+func TestDashboardSelectionWriteFailurePreservesCommittedPreferences(t *testing.T) {
+	root := t.TempDir()
+	want := dashboardPreference{URL: "https://old.example/panel", Fork: filepath.Join(root, "ui")}
+	if err := saveDashboardPreference(root, want); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(root, 0700)
+	if file, err := os.CreateTemp(root, "probe-"); err == nil {
+		file.Close()
+		os.Remove(file.Name())
+		t.Skip("test requires an account subject to directory write permissions")
+	}
+	if err := runDashboard(root, []string{"select", "url:https://new.example/panel"}); err == nil {
+		t.Fatal("write to read-only directory unexpectedly succeeded")
+	}
+	if got, err := readDashboardPreference(root); err != nil || got != want {
+		t.Fatalf("preference after write failure = %+v, error = %v", got, err)
+	}
+}
+
+func TestDashboardRejectsIncompletePreferences(t *testing.T) {
+	root := t.TempDir()
+	for _, state := range []string{"null", "{}", `{"url":"","fork":null}`} {
+		dashboardTestWrite(t, filepath.Join(root, dashboardPreferenceFile), []byte(state))
+		if err := runDashboard(root, []string{"remove"}); err == nil {
+			t.Fatalf("accepted incomplete preference %q", state)
+		}
+		if _, err := readDashboardPreference(root); err == nil {
+			t.Fatalf("read incomplete preference %q", state)
+		}
 	}
 }

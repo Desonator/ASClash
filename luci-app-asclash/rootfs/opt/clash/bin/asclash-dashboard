@@ -1,6 +1,6 @@
 #!/bin/sh
 case "$#:${1:-}" in
-	1:status|1:removable) ;;
+	1:status|1:preferences|1:removable) ;;
 	1:default|1:fork|1:remove|2:select)
 		exec 8>>/var/run/asclash-dashboard.flock || exit 1
 		flock -n 8 || { printf '%s\n' 'Another dashboard operation is running' >&2; exit 1; }

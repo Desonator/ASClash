@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -215,16 +216,75 @@ func downloadDashboardArchive() ([]byte, error) {
 	return io.ReadAll(io.LimitReader(response.Body, dashboardArchiveLimit+1))
 }
 
-func removableDashboard(root, selection string) (string, error) {
-	if _, err := os.Lstat(selection); !os.IsNotExist(err) {
-		return "", fmt.Errorf("switch to the core dashboard before removing Desonator Zashboard")
+const dashboardPreferenceFile = ".luci-dashboard-selection.json"
+
+type dashboardPreference struct {
+	URL              string `json:"url"`
+	Fork             string `json:"fork"`
+	legacyForkMarker bool
+}
+
+func readDashboardPreference(root string) (dashboardPreference, error) {
+	var pref dashboardPreference
+	name := filepath.Join(root, dashboardPreferenceFile)
+	if _, err := os.Lstat(name); err == nil {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return pref, err
+		}
+		var stored struct {
+			URL  *string `json:"url"`
+			Fork *string `json:"fork"`
+		}
+		if err := json.Unmarshal(data, &stored); err != nil {
+			return pref, err
+		}
+		if stored.URL == nil || stored.Fork == nil {
+			return pref, fmt.Errorf("incomplete dashboard preference")
+		}
+		return dashboardPreference{URL: *stored.URL, Fork: *stored.Fork}, nil
+	} else if !os.IsNotExist(err) {
+		return pref, err
 	}
-	launch, err := os.ReadFile(filepath.Join(root, ".luci-dashboard-url"))
+	oldURL, err := os.ReadFile(filepath.Join(root, ".luci-dashboard-url"))
 	if err != nil && !os.IsNotExist(err) {
-		return "", err
+		return pref, err
 	}
+	legacyFork := filepath.Join(root, ".luci-dashboard-fork")
+	oldFork, err := os.ReadFile(legacyFork)
+	if err != nil && !os.IsNotExist(err) {
+		return pref, err
+	}
+	// Keep removal blocked even if a legacy marker is empty or a dangling link.
+	_, markerErr := os.Lstat(legacyFork)
+	return dashboardPreference{
+		URL:              strings.TrimSpace(string(oldURL)),
+		Fork:             string(oldFork),
+		legacyForkMarker: !os.IsNotExist(markerErr),
+	}, nil
+}
+
+func saveDashboardPreference(root string, pref dashboardPreference) error {
+	data, err := json.Marshal(pref)
+	if err != nil {
+		return err
+	}
+	return writeDashboardState(filepath.Join(root, dashboardPreferenceFile), string(data))
+}
+
+func activeDashboardFork(root string, pref dashboardPreference) string {
+	if pref.Fork != "" {
+		dir, err := dashboardUI(root)
+		if err == nil && pref.Fork == dir && verifiedDashboard(root, dir) {
+			return dashboardDirectory
+		}
+	}
+	return ""
+}
+
+func removableDashboard(root string, pref dashboardPreference) (string, error) {
 	// A custom URL can serve these files through a reverse proxy.
-	if strings.TrimSpace(string(launch)) != "" {
+	if pref.Fork != "" || pref.URL != "" || pref.legacyForkMarker {
 		return "", fmt.Errorf("switch to the core dashboard before removing Desonator Zashboard")
 	}
 	dir, err := dashboardUI(root)
@@ -280,7 +340,6 @@ func runDashboard(root string, args []string) error {
 }
 
 func runDashboardAction(root string, args []string, download func() ([]byte, error)) error {
-	selection := filepath.Join(root, ".luci-dashboard-fork")
 	if len(args) == 2 && args[0] == "select" {
 		value, ok := strings.CutPrefix(args[1], "url:")
 		if !ok || len(value) > 4096 || strings.ContainsAny(value, "\r\n") {
@@ -292,29 +351,33 @@ func runDashboardAction(root string, args []string, download func() ([]byte, err
 				return fmt.Errorf("invalid dashboard launch URL")
 			}
 		}
-		if err := writeDashboardState(filepath.Join(root, ".luci-dashboard-url"), value+"\n"); err != nil {
-			return err
-		}
-		args = []string{"default"}
+		return saveDashboardPreference(root, dashboardPreference{URL: value})
 	}
 	if len(args) != 1 {
 		return fmt.Errorf("expected a dashboard action")
 	}
+	pref, err := readDashboardPreference(root)
+	if err != nil {
+		return err
+	}
 	switch args[0] {
+	case "preferences":
+		return json.NewEncoder(os.Stdout).Encode(struct {
+			URL       string `json:"url"`
+			Directory string `json:"directory"`
+		}{URL: pref.URL, Directory: activeDashboardFork(root, pref)})
 	case "status":
-		dir, err := dashboardUI(root)
-		chosen, readErr := os.ReadFile(selection)
-		if err == nil && readErr == nil && string(chosen) == dir && verifiedDashboard(root, dir) {
-			fmt.Println(dashboardDirectory)
+		if directory := activeDashboardFork(root, pref); directory != "" {
+			fmt.Println(directory)
 		}
 		return nil
 	case "removable":
-		if _, err := removableDashboard(root, selection); err == nil {
+		if _, err := removableDashboard(root, pref); err == nil {
 			fmt.Println("yes")
 		}
 		return nil
 	case "remove":
-		dir, err := removableDashboard(root, selection)
+		dir, err := removableDashboard(root, pref)
 		if err != nil {
 			return err
 		}
@@ -323,10 +386,8 @@ func runDashboardAction(root string, args []string, download func() ([]byte, err
 		}
 		return os.Remove(dashboardTrustPath(root, dir))
 	case "default":
-		if err := os.Remove(selection); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
+		pref.Fork = ""
+		return saveDashboardPreference(root, pref)
 	case "fork":
 		dir, err := dashboardUI(root)
 		if err != nil {
@@ -345,7 +406,8 @@ func runDashboardAction(root string, args []string, download func() ([]byte, err
 		if err != nil || current != dir {
 			return fmt.Errorf("the active dashboard directory changed during installation")
 		}
-		return writeDashboardState(selection, dir)
+		pref.Fork = dir
+		return saveDashboardPreference(root, pref)
 	default:
 		return fmt.Errorf("unknown dashboard action")
 	}

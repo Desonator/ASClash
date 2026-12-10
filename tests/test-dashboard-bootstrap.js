@@ -9,7 +9,7 @@ const config = fs.readFileSync(path.join(views, 'config.js'), 'utf8');
 const dashboard = fs.readFileSync(path.join(views, 'dashboard.js'), 'utf8');
 const settings = fs.readFileSync(path.join(views, 'settings.js'), 'utf8');
 const start = dashboard.indexOf('function parseYamlValue(');
-const end = dashboard.indexOf('const DASHBOARD_LAUNCH_URL', start);
+const end = dashboard.indexOf('async function dashboardAction(', start);
 const dashboardUrl = new Function('_', dashboard.slice(start, end) + '\nreturn dashboardUrl;')(value => value);
 
 const configFor = (...lines) => ['external-ui: ./ui', ...lines].join('\n');
@@ -56,8 +56,8 @@ async function testDashboardLauncher() {
         location: { hostname: 'router.lan' }
     };
     let readError;
-    let storedUrl;
-    let fork = 'asclash-zashboard-v3.30.31\n';
+    let storedUrl = '';
+    let fork = 'asclash-zashboard-v3.30.31';
     const rpc = { declare({ object, method, nobatch }) {
         assert.equal(object, 'file');
         assert.equal(nobatch, true);
@@ -65,12 +65,11 @@ async function testDashboardLauncher() {
             assert.equal(tab.opener, null);
             assert.equal(screen.body.main.content[0].content, 'Opening dashboard…');
             if (method === 'exec') {
-                assert.deepEqual(args, ['status']);
-                return { code: 0, stdout: fork };
+                assert.deepEqual(args, ['preferences']);
+                if (readError) return { code: 1, stderr: readError.message };
+                return { code: 0, stdout: JSON.stringify({ url: storedUrl, directory: fork }) };
             }
             readCalls.push(path);
-            if (readError) throw readError;
-            if (path.endsWith('.luci-dashboard-url')) return storedUrl ? { data: storedUrl } : 4;
             return { data: configFor('external-controller: :9191') };
         };
     } };
@@ -81,14 +80,14 @@ async function testDashboardLauncher() {
     assert.match(config, /click: dashboard\.openDashboard/);
     assert.doesNotMatch(config, /DASHBOARD_LAUNCH_PARAM/);
     await openDashboard();
-    assert.deepEqual(readCalls, ['/opt/clash/.luci-dashboard-url', '/opt/clash/config.yaml']);
+    assert.deepEqual(readCalls, ['/opt/clash/config.yaml']);
     assert.deepEqual(navigations, [managed.href]);
 
     fork = '';
     storedUrl = 'https://other.example/dashboard/';
     await openDashboard();
     assert.equal(navigations[1], storedUrl);
-    assert.equal(readCalls.length, 3);
+    assert.equal(readCalls.length, 1);
 
     readError = new Error('read failure');
     await openDashboard();

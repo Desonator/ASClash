@@ -50,15 +50,19 @@ function dashboardUrl(config, routerHost, launchUrl, managedDirectory) {
     throw new Error(_('The active controller has no browser-accessible HTTP or HTTPS listener.'));
 }
 
-const DASHBOARD_LAUNCH_URL = '/opt/clash/.luci-dashboard-url';
-
 async function dashboardAction(action, execFile = fs.exec, args = []) {
     const result = await execFile('/opt/clash/bin/asclash-dashboard', [action, ...args]);
     if (result.code !== 0)
         throw new Error((result.stderr || '').trim() || _('Dashboard operation failed.'));
     const directory = (result.stdout || '').trim();
     if (action === 'removable') return directory === 'yes';
-    return /^asclash-zashboard-v\d+\.\d+\.\d+$/.test(directory) ? directory : '';
+    if (action === 'preferences') {
+        const preference = JSON.parse(directory);
+        if (typeof preference?.url !== 'string' || typeof preference.directory !== 'string' ||
+            (preference.directory && !/^asclash-zashboard-v\d+\.\d+\.\d+$/.test(preference.directory)))
+            throw new Error(_('Dashboard operation failed.'));
+        return preference;
+    }
 }
 
 function dashboardSettings(descriptionStyle, borderColor) {
@@ -155,12 +159,12 @@ function dashboardSettings(descriptionStyle, borderColor) {
         setBusy(true);
         showFeedback(_('Loading dashboard settings…'));
         try {
-            const [url, selected] = await Promise.all([readDashboardLaunchUrl(), dashboardAction('status')]);
+            const { url, directory } = await dashboardAction('preferences');
             input.value = url;
-            setSelection(selected, url);
+            setSelection(directory, url);
             loaded = true;
             showFeedback('');
-            if (!selected && !url) await refreshRemoval();
+            if (!directory && !url) await refreshRemoval();
         } catch (error) {
             showFeedback(error.message, true);
         } finally {
@@ -169,15 +173,6 @@ function dashboardSettings(descriptionStyle, borderColor) {
     }
 
     return { content, load };
-}
-
-async function readDashboardLaunchUrl(readFile = fs.read) {
-    try {
-        return (await readFile(DASHBOARD_LAUNCH_URL)).trim();
-    } catch (error) {
-        if (error.name === 'NotFoundError') return '';
-        throw error;
-    }
 }
 
 // LuCI batches ordinary file calls with the page's animation frames. The
@@ -209,9 +204,7 @@ async function openDashboard() {
     screen.body.appendChild(E('main', { style: 'max-width:42rem;margin:10vh auto 0;' }, [status]));
 
     try {
-        const [launchUrl, managedDirectory] = await Promise.all([
-            readDashboardLaunchUrl(readLaunchFile), dashboardAction('status', launchExec).catch(() => '')
-        ]);
+        const { url: launchUrl, directory: managedDirectory } = await dashboardAction('preferences', launchExec);
         const config = launchUrl && !managedDirectory ? '' : await readLaunchFile('/opt/clash/config.yaml');
         if (!tab.closed)
             tab.location.replace(dashboardUrl(config, window.location.hostname, launchUrl, managedDirectory));
