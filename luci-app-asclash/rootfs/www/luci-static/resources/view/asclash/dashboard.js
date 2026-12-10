@@ -1,6 +1,8 @@
 'use strict';
 'require baseclass';
 'require fs';
+'require rpc';
+'require ui';
 
 function parseYamlValue(yaml, key) {
     const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -50,8 +52,8 @@ function dashboardUrl(config, routerHost, launchUrl, managedDirectory) {
 
 const DASHBOARD_LAUNCH_URL = '/opt/clash/.luci-dashboard-url';
 
-async function dashboardAction(action) {
-    const result = await fs.exec('/opt/clash/bin/asclash-dashboard', [action]);
+async function dashboardAction(action, execFile = fs.exec) {
+    const result = await execFile('/opt/clash/bin/asclash-dashboard', [action]);
     if (result.code !== 0)
         throw new Error((result.stderr || '').trim() || _('Dashboard operation failed.'));
     const directory = (result.stdout || '').trim();
@@ -156,32 +158,50 @@ function dashboardSettings(descriptionStyle, borderColor) {
     return { content, load };
 }
 
-async function readDashboardLaunchUrl() {
+async function readDashboardLaunchUrl(readFile = fs.read) {
     try {
-        return (await fs.read(DASHBOARD_LAUNCH_URL)).trim();
+        return (await readFile(DASHBOARD_LAUNCH_URL)).trim();
     } catch (error) {
         if (error.name === 'NotFoundError') return '';
         throw error;
     }
 }
 
-const DASHBOARD_LAUNCH_PARAM = 'asclash-dashboard';
+// LuCI batches ordinary file calls with the page's animation frames. The
+// opener becomes hidden when the dashboard tab takes focus.
+const launchRead = rpc.declare({ object: 'file', method: 'read', params: ['path'], nobatch: true });
+const launchExec = rpc.declare({ object: 'file', method: 'exec', params: ['command', 'params'], nobatch: true });
 
-function dashboardLaunchPage(href) {
-    const url = new URL(href);
-    url.search = '';
-    url.searchParams.set(DASHBOARD_LAUNCH_PARAM, '1');
-    url.hash = '';
-    return url.href;
+async function readLaunchFile(path) {
+    const reply = await launchRead(path);
+    if (typeof reply?.data === 'string') return reply.data;
+    if (reply === 4) throw Object.assign(new Error(_('Dashboard operation failed.')), { name: 'NotFoundError' });
+    throw new Error(_('Dashboard operation failed.'));
 }
 
-async function openDashboard(status) {
+async function openDashboard() {
+    const tab = window.open('', '_blank');
+    if (!tab) {
+        ui.addNotification(null, E('p', _('Popup was blocked. Please allow popups for this site.')), 'warning');
+        return;
+    }
+
+    const screen = tab.document;
+    tab.opener = null;
+    screen.title = _('Open Dashboard');
+    screen.documentElement.style.colorScheme = 'light dark';
+    screen.head.appendChild(E('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }));
+    const status = E('p', { role: 'status', style: 'margin:0;overflow-wrap:anywhere;' }, _('Opening dashboard…'));
+    screen.body.style.cssText = 'margin:0;padding:24px;box-sizing:border-box;font:16px/1.5 system-ui,sans-serif;';
+    screen.body.appendChild(E('main', { style: 'max-width:42rem;margin:10vh auto 0;' }, [status]));
+
     try {
         const [launchUrl, managedDirectory] = await Promise.all([
-            readDashboardLaunchUrl(), dashboardAction('status').catch(() => '')
+            readDashboardLaunchUrl(readLaunchFile), dashboardAction('status', launchExec).catch(() => '')
         ]);
-        const config = launchUrl && !managedDirectory ? '' : await fs.read('/opt/clash/config.yaml');
-        window.location.replace(dashboardUrl(config, window.location.hostname, launchUrl, managedDirectory));
+        const config = launchUrl && !managedDirectory ? '' : await readLaunchFile('/opt/clash/config.yaml');
+        if (!tab.closed)
+            tab.location.replace(dashboardUrl(config, window.location.hostname, launchUrl, managedDirectory));
     } catch (error) {
         status.textContent = _('Failed to open dashboard: %s').format(error.message);
         status.setAttribute('role', 'alert');
@@ -189,5 +209,5 @@ async function openDashboard(status) {
 }
 
 return baseclass.extend({
-    DASHBOARD_LAUNCH_PARAM, dashboardLaunchPage, openDashboard, dashboardSettings
+    openDashboard, dashboardSettings
 });

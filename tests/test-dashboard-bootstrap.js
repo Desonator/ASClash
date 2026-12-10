@@ -9,7 +9,7 @@ const config = fs.readFileSync(path.join(views, 'config.js'), 'utf8');
 const dashboard = fs.readFileSync(path.join(views, 'dashboard.js'), 'utf8');
 const settings = fs.readFileSync(path.join(views, 'settings.js'), 'utf8');
 const start = dashboard.indexOf('function parseYamlValue(');
-const end = dashboard.indexOf('async function openDashboard(', start);
+const end = dashboard.indexOf('const DASHBOARD_LAUNCH_URL', start);
 const dashboardUrl = new Function('_', dashboard.slice(start, end) + '\nreturn dashboardUrl;')(value => value);
 
 const configFor = (...lines) => ['external-ui: ./ui', ...lines].join('\n');
@@ -41,34 +41,65 @@ async function testDashboardLauncher() {
     const functionEnd = dashboard.indexOf('return baseclass.extend(', end);
     const readCalls = [];
     const navigations = [];
-    const status = { setAttribute(key, value) { this[key] = value; } };
+    const warnings = [];
+    const E = (tag, attributes, content) => ({
+        tag, attributes, content, setAttribute(key, value) { this.attributes[key] = value; }
+    });
+    const screen = {
+        documentElement: { style: {} },
+        head: { appendChild() {} },
+        body: { style: {}, appendChild(main) { this.main = main; } }
+    };
+    const tab = { document: screen, opener: {}, location: { replace: url => navigations.push(url) } };
     const window = {
-        location: { hostname: 'router.lan', replace: url => navigations.push(url) }
+        open: () => tab,
+        location: { hostname: 'router.lan' }
     };
-    const mockFs = {
-        async read(path) {
+    let readError;
+    let storedUrl;
+    let fork = 'asclash-zashboard-v3.30.31\n';
+    const rpc = { declare({ object, method, nobatch }) {
+        assert.equal(object, 'file');
+        assert.equal(nobatch, true);
+        return async (path, args) => {
+            assert.equal(tab.opener, null);
+            assert.equal(screen.body.main.content[0].content, 'Opening dashboard…');
+            if (method === 'exec') {
+                assert.deepEqual(args, ['status']);
+                return { code: 0, stdout: fork };
+            }
             readCalls.push(path);
-            if (path.endsWith('.luci-dashboard-url'))
-                throw Object.assign(new Error('missing'), { name: 'NotFoundError' });
-            return configFor('external-controller: :9191');
-        },
-        async exec() { return { code: 0, stdout: 'asclash-zashboard-v3.30.31\n' }; }
-    };
-    const translate = value => ({ format: arg => value.replace('%s', arg) });
-    const { dashboardLaunchPage, openDashboard } = new Function('window', 'fs', '_',
-        dashboard.slice(start, functionEnd) + '\nreturn { dashboardLaunchPage, openDashboard };')(window, mockFs, translate);
-    assert.equal(dashboardLaunchPage('https://router.lan/cgi-bin/luci/config?unused=1#editor'),
-        'https://router.lan/cgi-bin/luci/config?asclash-dashboard=1');
-    assert.deepEqual(readCalls, []);
-    assert.match(config, /href: dashboard\.dashboardLaunchPage\(window\.location\.href\),\s*target: '_blank',\s*rel: 'noopener'/);
-    await openDashboard(status);
+            if (readError) throw readError;
+            if (path.endsWith('.luci-dashboard-url')) return storedUrl ? { data: storedUrl } : 4;
+            return { data: configFor('external-controller: :9191') };
+        };
+    } };
+    const translate = value => value.includes('%s') ? { format: arg => value.replace('%s', arg) } : value;
+    const openDashboard = new Function('window', 'rpc', 'ui', 'E', '_',
+        dashboard.slice(start, functionEnd) + '\nreturn openDashboard;')(
+        window, rpc, { addNotification: (...args) => warnings.push(args) }, E, translate);
+    assert.match(config, /click: dashboard\.openDashboard/);
+    assert.doesNotMatch(config, /DASHBOARD_LAUNCH_PARAM/);
+    await openDashboard();
     assert.deepEqual(readCalls, ['/opt/clash/.luci-dashboard-url', '/opt/clash/config.yaml']);
     assert.deepEqual(navigations, [managed.href]);
-    mockFs.read = async () => { throw new Error('read failure'); };
-    await openDashboard(status);
-    assert.equal(status.role, 'alert');
+
+    fork = '';
+    storedUrl = 'https://other.example/dashboard/';
+    await openDashboard();
+    assert.equal(navigations[1], storedUrl);
+    assert.equal(readCalls.length, 3);
+
+    readError = new Error('read failure');
+    await openDashboard();
+    const status = screen.body.main.content[0];
+    assert.equal(status.attributes.role, 'alert');
     assert.match(status.textContent, /read failure/);
-    assert.equal(navigations.length, 1);
+    assert.equal(navigations.length, 2);
+
+    window.open = () => null;
+    await openDashboard();
+    assert.equal(warnings[0][2], 'warning');
 }
 
 assert.doesNotMatch(config, /dashboard\.dashboardSettings/);
@@ -81,13 +112,9 @@ async function testConfigurationRenderEntry() {
     const view = createView({ extend: methods => methods }, {
         bumpRpcTimeout() {},
         getClashRunning() { throw afterInitialization; }
-    }, {}, {
-        openDashboard(status) { status.launchStarted = true; }
-    }, (tag, attributes, children) => ({ tag, attributes, children }), value => value);
+    }, {}, {}, (tag, attributes, children) => ({ tag, attributes, children }), value => value);
     await assert.rejects(view.render(['mode: rule', { mode: 'manual', urlEnabled: false }, null, null]),
         err => err === afterInitialization);
-    const launcher = await view.render(null);
-    assert.equal(launcher.attributes[1].launchStarted, true);
 }
 
 testConfigurationRenderEntry().catch(error => { console.error(error); process.exitCode = 1; });

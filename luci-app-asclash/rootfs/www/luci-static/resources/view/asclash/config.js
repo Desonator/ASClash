@@ -692,7 +692,6 @@ function replaceFakeIPPreviewFields(yaml, report) {
 
 return view.extend({
     load: async function() {
-        if (new URLSearchParams(window.location.search).get(dashboard.DASHBOARD_LAUNCH_PARAM) === '1') return null;
         const [config, sourceState, profilePreference, fakeIPAssistant, fakeIPCaptureRest] = await Promise.all([
             L.resolveDefault(fs.read('/opt/clash/config.yaml'), ''),
             fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(result => {
@@ -715,14 +714,7 @@ return view.extend({
         ]);
         return [config, sourceState, manual, remoteDraft];
     },
-    render: async function(data) {
-        if (data === null) {
-            const status = E('p', { role: 'status' }, _('Opening dashboard…'));
-            dashboard.openDashboard(status);
-            return E('div', [E('h2', {}, _('Open Dashboard')), status]);
-        }
-        const [config, sourceState] = data;
-        let manual = data[2], remoteDraft = data[3];
+    render: async function([config, sourceState, manual, remoteDraft]) {
         editor = null;
         configApplyButtons = [];
         let fakeIPBase = null, fakeIPRevision = 0;
@@ -1244,11 +1236,10 @@ return view.extend({
                 E('div', {
                     'style': 'margin-left:auto;display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;column-gap:8px;row-gap:6px;'
                 }, [
-                    E('a', {
+                    E('button', {
+                        type: 'button',
                         class: 'btn',
-                        href: dashboard.dashboardLaunchPage(window.location.href),
-                        target: '_blank',
-                        rel: 'noopener',
+                        click: dashboard.openDashboard,
                         style: 'margin:0 8px 0 0;'
                     }, _('Open Dashboard')),
                     (restartButton = E('button', {
