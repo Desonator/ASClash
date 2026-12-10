@@ -2955,3 +2955,6 @@ msgstr "При выборе Zashboard от Desonator проверенная сб
 
 msgid "Desonator Zashboard is selected."
 msgstr "Выбран Zashboard от Desonator."
+
+msgid "Opening dashboard…"
+msgstr "Открывается веб-панель…"

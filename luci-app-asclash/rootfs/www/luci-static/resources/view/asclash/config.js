@@ -220,23 +220,26 @@ async function readDashboardLaunchUrl() {
     }
 }
 
-async function openDashboard() {
-    const tab = window.open('about:blank', '_blank');
-    if (!tab) {
-        ui.addNotification(null, E('p', _('Popup was blocked. Please allow popups for this site.')), 'warning');
-        return;
-    }
-    tab.opener = null;
+const DASHBOARD_LAUNCH_PARAM = 'asclash-dashboard';
+
+function dashboardLaunchPage(href) {
+    const url = new URL(href);
+    url.search = '';
+    url.searchParams.set(DASHBOARD_LAUNCH_PARAM, '1');
+    url.hash = '';
+    return url.href;
+}
+
+async function openDashboard(status) {
     try {
         const [launchUrl, managedDirectory] = await Promise.all([
             readDashboardLaunchUrl(), dashboardAction('status').catch(() => '')
         ]);
         const config = launchUrl && !managedDirectory ? '' : await fs.read('/opt/clash/config.yaml');
-        tab.location.replace(dashboardUrl(config, window.location.hostname, launchUrl, managedDirectory));
-        tab.focus();
+        window.location.replace(dashboardUrl(config, window.location.hostname, launchUrl, managedDirectory));
     } catch (error) {
-        tab.close();
-        ui.addNotification(null, E('p', _('Failed to open dashboard: %s').format(error.message)), 'error');
+        status.textContent = _('Failed to open dashboard: %s').format(error.message);
+        status.setAttribute('role', 'alert');
     }
 }
 
@@ -823,6 +826,7 @@ function replaceFakeIPPreviewFields(yaml, report) {
 
 return view.extend({
     load: async function() {
+        if (new URLSearchParams(window.location.search).get(DASHBOARD_LAUNCH_PARAM) === '1') return null;
         const [config, sourceState, profilePreference, fakeIPAssistant, fakeIPCaptureRest] = await Promise.all([
             L.resolveDefault(fs.read('/opt/clash/config.yaml'), ''),
             fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(result => {
@@ -845,7 +849,13 @@ return view.extend({
         ]);
         return [config, sourceState, manual, remoteDraft];
     },
-    render: async function([config, sourceState, manual, remoteDraft]) {
+    render: async function(data) {
+        if (data === null) {
+            const status = E('p', { role: 'status' }, _('Opening dashboard…'));
+            openDashboard(status);
+            return E('div', [E('h2', {}, _('Open Dashboard')), status]);
+        }
+        const [config, sourceState, manual, remoteDraft] = data;
         editor = null;
         configApplyButtons = [];
         let fakeIPBase = null, fakeIPRevision = 0;
@@ -1367,10 +1377,12 @@ return view.extend({
                 E('div', {
                     'style': 'margin-left:auto;display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;column-gap:8px;row-gap:6px;'
                 }, [
-                    E('button', {
-                        'class': 'btn',
-                        'click': openDashboard,
-                        'style': 'margin:0 8px 0 0;'
+                    E('a', {
+                        class: 'btn',
+                        href: dashboardLaunchPage(window.location.href),
+                        target: '_blank',
+                        rel: 'noopener',
+                        style: 'margin:0 8px 0 0;'
                     }, _('Open Dashboard')),
                     E('button', { type: 'button', class: 'btn', click: configureDashboard }, _('Dashboard settings')),
                     (restartButton = E('button', {

@@ -33,3 +33,39 @@ const managed = new URL(dashboardUrl(configFor('external-controller: :9191', 'se
 assert.equal(managed.href, 'http://router.lan:9191/ui/asclash-zashboard-v3.30.31/#/proxies?managedBy=asclash');
 assert.equal(dashboardUrl(configFor('external-controller: :9191'), 'router.lan',
     'https://other.example/dashboard/'), 'https://other.example/dashboard/');
+
+async function testDashboardLauncher() {
+    const functionEnd = config.indexOf('function loadScript(', end);
+    const readCalls = [];
+    const navigations = [];
+    const status = { setAttribute(key, value) { this[key] = value; } };
+    const window = {
+        location: { hostname: 'router.lan', replace: url => navigations.push(url) }
+    };
+    const mockFs = {
+        async read(path) {
+            readCalls.push(path);
+            if (path.endsWith('.luci-dashboard-url'))
+                throw Object.assign(new Error('missing'), { name: 'NotFoundError' });
+            return configFor('external-controller: :9191');
+        },
+        async exec() { return { code: 0, stdout: 'asclash-zashboard-v3.30.31\n' }; }
+    };
+    const translate = value => ({ format: arg => value.replace('%s', arg) });
+    const { dashboardLaunchPage, openDashboard } = new Function('window', 'fs', '_',
+        config.slice(start, functionEnd) + '\nreturn { dashboardLaunchPage, openDashboard };')(window, mockFs, translate);
+    assert.equal(dashboardLaunchPage('https://router.lan/cgi-bin/luci/config?unused=1#editor'),
+        'https://router.lan/cgi-bin/luci/config?asclash-dashboard=1');
+    assert.deepEqual(readCalls, []);
+    assert.match(config, /href: dashboardLaunchPage\(window\.location\.href\),\s*target: '_blank',\s*rel: 'noopener'/);
+    await openDashboard(status);
+    assert.deepEqual(readCalls, ['/opt/clash/.luci-dashboard-url', '/opt/clash/config.yaml']);
+    assert.deepEqual(navigations, [managed.href]);
+    mockFs.read = async () => { throw new Error('read failure'); };
+    await openDashboard(status);
+    assert.equal(status.role, 'alert');
+    assert.match(status.textContent, /read failure/);
+    assert.equal(navigations.length, 1);
+}
+
+testDashboardLauncher().catch(error => { console.error(error); process.exitCode = 1; });
