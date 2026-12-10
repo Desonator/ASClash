@@ -77,6 +77,11 @@ if extract_servers_from_subscription "$TEST_DIR/yaml-invalid" > "$TEST_DIR/yaml-
 printf '%s\n' 'proxies: []' > "$TEST_DIR/yaml-empty"
 extract_servers_from_subscription "$TEST_DIR/yaml-empty" > "$TEST_DIR/yaml-actual"
 [ ! -s "$TEST_DIR/yaml-actual" ]
+for response in '<html>Subscription unavailable</html>' 'error: subscription expired'; do
+    printf '%s\n' "$response" > "$TEST_DIR/yaml-invalid"
+    if extract_servers_from_subscription "$TEST_DIR/yaml-invalid" > "$TEST_DIR/yaml-actual" 2>/dev/null; then exit 1; fi
+    [ ! -s "$TEST_DIR/yaml-actual" ]
+done
 extract_servers_from_subscription() {
     cat "$1" || return 1
     [ "${FAIL_PROVIDER:-}" != "$1" ]

@@ -1443,6 +1443,9 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 				if !mapping {
 					continue
 				}
+				if key == "proxies" && result.proxyServers == nil {
+					result.proxyServers = []string{}
+				}
 				if value == "" {
 					section = key
 				} else if value != "{}" && value != "[]" &&
@@ -2576,6 +2579,9 @@ func run(args []string) error {
 		config, err := readFirewallConfig(os.Stdin)
 		if err != nil {
 			return err
+		}
+		if config.proxyServers == nil {
+			return fmt.Errorf("subscription has no proxies section")
 		}
 		writer := bufio.NewWriter(os.Stdout)
 		for _, server := range config.proxyServers {
