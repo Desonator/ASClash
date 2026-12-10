@@ -1398,13 +1398,9 @@ EOF
     # Scan referenced classical providers for embedded AND/IP-CIDR payload
     # rules. Their own NETWORK/DST-PORT conditions define the grouped target;
     # they are not assigned the ports from the outer RULE-SET rule.
-    local nested_source nested_filtered nested_counts provider_line provider_name behavior provider_type path provider_extra full_path nested_key nested_group provider_ui_key provider_ui_file nested_input
-    for provider in $classical_candidates; do
-        provider_line=$(printf '%s\n' "$providers" | awk -F'|' -v n="$provider" '$1 == n { print; exit }')
-        [ -n "$provider_line" ] || continue
-        IFS='|' read -r provider_name behavior provider_type path provider_extra <<EOF
-$provider_line
-EOF
+    local nested_source nested_filtered nested_counts provider_line provider_name behavior provider_type path provider_extra full_path nested_key nested_group provider_ui_key provider_ui_file nested_input nested_providers
+    nested_providers=$(select_rule_provider_rows "$providers" "$classical_candidates" selected) || return 1
+    while IFS='|' read -r provider behavior provider_type path provider_extra; do
         [ "$behavior" = "classical" ] || continue
         case "$path" in
             ./*) full_path="$base_dir/${path#./}" ;;
@@ -1481,7 +1477,9 @@ EOF
             printf '%s|%s|%s|classical-payload\n' "$provider" "$nested_network" "$nested_ports" >> "$summary"
         done < "$nested_counts"
         rm -f "$nested_source" "$nested_filtered" "$nested_counts"
-    done
+    done <<EOF
+$nested_providers
+EOF
 
     local rules_started rules_rc artifacts_started
     [ -z "$ASCLASH_PROFILE_FILE" ] || rules_started=$(profile_now_ms)
