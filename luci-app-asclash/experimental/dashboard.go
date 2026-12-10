@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -214,15 +215,91 @@ func downloadDashboardArchive() ([]byte, error) {
 	return io.ReadAll(io.LimitReader(response.Body, dashboardArchiveLimit+1))
 }
 
+func removableDashboard(root, selection string) (string, error) {
+	if _, err := os.Lstat(selection); !os.IsNotExist(err) {
+		return "", fmt.Errorf("switch to the core dashboard before removing Desonator Zashboard")
+	}
+	launch, err := os.ReadFile(filepath.Join(root, ".luci-dashboard-url"))
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	// A custom URL can serve these files through a reverse proxy.
+	if strings.TrimSpace(string(launch)) != "" {
+		return "", fmt.Errorf("switch to the core dashboard before removing Desonator Zashboard")
+	}
+	dir, err := dashboardUI(root)
+	if err != nil {
+		return "", err
+	}
+	if !verifiedDashboard(root, dir) {
+		return "", fmt.Errorf("no unmodified downloaded Desonator Zashboard was found")
+	}
+	target, err := filepath.EvalSymlinks(filepath.Join(dir, dashboardDirectory))
+	if err != nil {
+		return "", err
+	}
+	index, err := filepath.EvalSymlinks(filepath.Join(dir, "index.html"))
+	if err != nil {
+		return "", fmt.Errorf("cannot verify the active core dashboard")
+	}
+	relative, err := filepath.Rel(target, index)
+	if err != nil || filepath.IsLocal(relative) {
+		return "", fmt.Errorf("the active core dashboard uses this directory")
+	}
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	if err := filepath.WalkDir(realDir, func(name string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if name == target {
+			return filepath.SkipDir
+		}
+		if entry.Type()&os.ModeSymlink == 0 {
+			return nil
+		}
+		resolved, err := filepath.EvalSymlinks(name)
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(target, resolved)
+		if err != nil || filepath.IsLocal(relative) {
+			return fmt.Errorf("the active core dashboard uses this directory")
+		}
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
 func runDashboard(root string, args []string) error {
 	return runDashboardAction(root, args, downloadDashboardArchive)
 }
 
 func runDashboardAction(root string, args []string, download func() ([]byte, error)) error {
+	selection := filepath.Join(root, ".luci-dashboard-fork")
+	if len(args) == 2 && args[0] == "select" {
+		value, ok := strings.CutPrefix(args[1], "url:")
+		if !ok || len(value) > 4096 || strings.ContainsAny(value, "\r\n") {
+			return fmt.Errorf("invalid dashboard launch URL")
+		}
+		if value != "" {
+			u, err := url.Parse(value)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+				return fmt.Errorf("invalid dashboard launch URL")
+			}
+		}
+		if err := writeDashboardState(filepath.Join(root, ".luci-dashboard-url"), value+"\n"); err != nil {
+			return err
+		}
+		args = []string{"default"}
+	}
 	if len(args) != 1 {
 		return fmt.Errorf("expected a dashboard action")
 	}
-	selection := filepath.Join(root, ".luci-dashboard-fork")
 	switch args[0] {
 	case "status":
 		dir, err := dashboardUI(root)
@@ -231,6 +308,20 @@ func runDashboardAction(root string, args []string, download func() ([]byte, err
 			fmt.Println(dashboardDirectory)
 		}
 		return nil
+	case "removable":
+		if _, err := removableDashboard(root, selection); err == nil {
+			fmt.Println("yes")
+		}
+		return nil
+	case "remove":
+		dir, err := removableDashboard(root, selection)
+		if err != nil {
+			return err
+		}
+		if err := os.RemoveAll(filepath.Join(dir, dashboardDirectory)); err != nil {
+			return err
+		}
+		return os.Remove(dashboardTrustPath(root, dir))
 	case "default":
 		if err := os.Remove(selection); err != nil && !os.IsNotExist(err) {
 			return err

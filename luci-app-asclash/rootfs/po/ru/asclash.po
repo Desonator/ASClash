@@ -2985,3 +2985,9 @@ msgstr "Проверенная сборка устанавливается ря�
 
 msgid "Loading dashboard settings…"
 msgstr "Загружаются настройки веб-панели…"
+
+msgid "Remove downloaded Zashboard"
+msgstr "Удалить скачанный Zashboard"
+
+msgid "Downloaded Zashboard removed."
+msgstr "Скачанный Zashboard удалён."

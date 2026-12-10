@@ -121,3 +121,78 @@ func TestDashboardPinnedRelease(t *testing.T) {
 		t.Fatal("fork preference remains after switching back")
 	}
 }
+
+func TestDashboardRemovePreservesActivePanel(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "ui")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, dashboardDirectory)
+	if err := os.Mkdir(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	config := []byte("external-ui: ui\n")
+	active := []byte("core dashboard")
+	pinned := []byte("downloaded Zashboard")
+	index := filepath.Join(dir, "index.html")
+	pinnedIndex := filepath.Join(target, "index.html")
+	pref := filepath.Join(root, ".luci-dashboard-fork")
+	custom := filepath.Join(root, ".luci-dashboard-url")
+	trust := dashboardTrustPath(root, dir)
+	dashboardTestWrite(t, filepath.Join(root, "config.yaml"), config)
+	dashboardTestWrite(t, index, active)
+	dashboardTestWrite(t, pinnedIndex, pinned)
+	hash, err := dashboardTreeHash(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dashboardTestWrite(t, trust, []byte(hash))
+	dashboardTestWrite(t, pref, []byte(dir))
+	remove := func() error { return runDashboard(root, []string{"remove"}) }
+	if remove() == nil {
+		t.Fatal("active fork removed")
+	}
+	dashboardTestRead(t, pinnedIndex, pinned)
+	if err := runDashboard(root, []string{"default"}); err != nil {
+		t.Fatal(err)
+	}
+	customURL := []byte("https://custom.example/panel\n")
+	dashboardTestWrite(t, custom, customURL)
+	if remove() == nil {
+		t.Fatal("removed fork while a custom dashboard could reference it")
+	}
+	dashboardTestRead(t, custom, customURL)
+	if err := runDashboard(root, []string{"select", "url:"}); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "assets")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if remove() == nil {
+		t.Fatal("removed fork referenced by the core dashboard")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	dashboardTestWrite(t, pinnedIndex, []byte("changed"))
+	if remove() == nil {
+		t.Fatal("modified fork removed")
+	}
+	dashboardTestWrite(t, pinnedIndex, pinned)
+	if err := remove(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{target, trust} {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Fatalf("downloaded files remain: %s: %v", name, err)
+		}
+	}
+	dashboardTestRead(t, index, active)
+	dashboardTestRead(t, custom, []byte("\n"))
+	dashboardTestRead(t, filepath.Join(root, "config.yaml"), config)
+	if remove() == nil {
+		t.Fatal("second removal unexpectedly succeeded")
+	}
+}

@@ -52,11 +52,12 @@ function dashboardUrl(config, routerHost, launchUrl, managedDirectory) {
 
 const DASHBOARD_LAUNCH_URL = '/opt/clash/.luci-dashboard-url';
 
-async function dashboardAction(action, execFile = fs.exec) {
-    const result = await execFile('/opt/clash/bin/asclash-dashboard', [action]);
+async function dashboardAction(action, execFile = fs.exec, args = []) {
+    const result = await execFile('/opt/clash/bin/asclash-dashboard', [action, ...args]);
     if (result.code !== 0)
         throw new Error((result.stderr || '').trim() || _('Dashboard operation failed.'));
     const directory = (result.stdout || '').trim();
+    if (action === 'removable') return directory === 'yes';
     return /^asclash-zashboard-v\d+\.\d+\.\d+$/.test(directory) ? directory : '';
 }
 
@@ -84,7 +85,7 @@ function dashboardSettings(descriptionStyle, borderColor) {
 
     function setBusy(value) {
         busy = value;
-        input.disabled = save.disabled = fork.disabled = value || !loaded;
+        input.disabled = save.disabled = fork.disabled = remove.disabled = value || !loaded;
     }
 
     function action(label, operation) {
@@ -93,8 +94,7 @@ function dashboardSettings(descriptionStyle, borderColor) {
             setBusy(true);
             showFeedback(_('Updating dashboard selection…'));
             try {
-                await operation();
-                showFeedback(_('Dashboard selection saved.'));
+                showFeedback(await operation() || _('Dashboard selection saved.'));
             } catch (error) {
                 showFeedback(error.message, true);
             } finally {
@@ -106,17 +106,29 @@ function dashboardSettings(descriptionStyle, borderColor) {
     const save = action(_('Use this dashboard'), async () => {
         const value = input.value.trim();
         if (value) dashboardUrl('', '', value);
-        await fs.write(DASHBOARD_LAUNCH_URL, value + '\n', 0o600);
-        await dashboardAction('default');
+        await dashboardAction('select', fs.exec, ['url:' + value]);
         input.value = value;
         setSelection(false, value);
+        await refreshRemoval();
     });
     const fork = action(_('Use Desonator Zashboard'), async () => {
         const config = await fs.read('/opt/clash/config.yaml');
         dashboardUrl(config, window.location.hostname);
         await dashboardAction('fork');
         setSelection(true);
+        remove.hidden = true;
     });
+    const remove = action(_('Remove downloaded Zashboard'), async () => {
+        await dashboardAction('remove');
+        remove.hidden = true;
+        return _('Downloaded Zashboard removed.');
+    });
+    remove.hidden = true;
+
+    async function refreshRemoval() {
+        remove.hidden = !await dashboardAction('removable').catch(() => false);
+    }
+
     const row = 'display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;';
     const content = E('div', { style: 'display:grid;gap:10px;min-width:0;' }, [
         E('div', { style: descriptionStyle }, [_('Active dashboard'), ' · ', selection]),
@@ -133,7 +145,7 @@ function dashboardSettings(descriptionStyle, borderColor) {
                 E('strong', {}, _('Desonator Zashboard')),
                 E('div', { style: descriptionStyle }, _('Installs the verified build alongside the current dashboard.'))
             ]),
-            fork
+            E('div', { style: row }, [fork, remove])
         ]),
         feedback
     ]);
@@ -148,6 +160,7 @@ function dashboardSettings(descriptionStyle, borderColor) {
             setSelection(selected, url);
             loaded = true;
             showFeedback('');
+            if (!selected && !url) await refreshRemoval();
         } catch (error) {
             showFeedback(error.message, true);
         } finally {

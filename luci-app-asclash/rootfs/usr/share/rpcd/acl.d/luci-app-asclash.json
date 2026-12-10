@@ -10,6 +10,7 @@
                 "/opt/clash/config.yaml": [ "read" ],
                 "/opt/clash/.luci-dashboard-url": [ "read" ],
                 "/opt/clash/bin/asclash-dashboard status": [ "exec" ],
+                "/opt/clash/bin/asclash-dashboard removable": [ "exec" ],
                 "/opt/clash/settings": [ "read" ],
                 "/opt/clash/bin/clash": [ "read", "stat", "exec" ],
                 "/opt/clash/bin/kernel-origin.json": [ "read" ],
@@ -69,9 +70,9 @@
         "write": {
             "file": {
                 "/opt/clash/config.yaml": [ "write" ],
-                "/opt/clash/.luci-dashboard-url": [ "write" ],
                 "/opt/clash/bin/asclash-dashboard fork": [ "exec" ],
-                "/opt/clash/bin/asclash-dashboard default": [ "exec" ],
+                "/opt/clash/bin/asclash-dashboard select *": [ "exec" ],
+                "/opt/clash/bin/asclash-dashboard remove": [ "exec" ],
                 "/opt/clash/config.yaml.tmp-*": [ "read", "write", "remove" ],
                 "/opt/clash/.kernel-last-config.yaml": [ "read" ],
                 "/opt/clash/settings": [ "write" ],
