@@ -379,6 +379,104 @@ func TestDashboardSelectionSurvivesDowngradeAndReupgrade(t *testing.T) {
 	}
 }
 
+func TestDashboardRemovesVerifiedForkFromPreviousUIDirectory(t *testing.T) {
+	root := t.TempDir()
+	oldUI := filepath.Join(root, "previous")
+	newUI := filepath.Join(root, "current")
+	alias := filepath.Join(root, "previous-alias")
+	target := filepath.Join(oldUI, dashboardDirectory)
+	for _, dir := range []string{target, newUI} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(oldUI, alias); err != nil {
+		t.Fatal(err)
+	}
+	oldIndex := filepath.Join(oldUI, "index.html")
+	newIndex := filepath.Join(newUI, "index.html")
+	forkIndex := filepath.Join(target, "index.html")
+	dashboardTestWrite(t, oldIndex, []byte("previous core"))
+	dashboardTestWrite(t, newIndex, []byte("current core"))
+	dashboardTestWrite(t, forkIndex, []byte("downloaded Zashboard"))
+	hash, err := dashboardTreeHash(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust := dashboardTrustPath(root, alias)
+	dashboardTestWrite(t, trust, []byte(hash))
+	dashboardTestWrite(t, filepath.Join(root, dashboardLegacyFork), []byte(alias))
+	dashboardTestWrite(t, filepath.Join(root, "config.yaml"), []byte("external-ui: current\n"))
+	if err := runDashboard(root, []string{"select", "url:"}); err != nil {
+		t.Fatal(err)
+	}
+	record, err := os.ReadFile(trust + ".path")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	remove := func() error { return runDashboard(root, []string{"remove"}) }
+	for _, core := range []string{newUI, oldUI} {
+		link := filepath.Join(core, "fork-assets")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := remove(); err == nil {
+			t.Fatalf("removed fork referenced by %s", core)
+		}
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(shared, "fork-assets")); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(newUI, "shared")
+	if err := os.Symlink(shared, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := remove(); err == nil {
+		t.Fatal("removed fork referenced through an external directory")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	dashboardTestWrite(t, trust+".path", []byte(fmt.Sprintf(`{"Dir":%q,"RealDir":%q}`, newUI, oldUI)))
+	if err := remove(); err == nil {
+		t.Fatal("accepted mismatched path record")
+	}
+	dashboardTestWrite(t, trust+".path", record)
+	dashboardTestWrite(t, forkIndex, []byte("modified copy"))
+	if err := remove(); err == nil {
+		t.Fatal("removed a modified fork from the previous directory")
+	}
+	dashboardTestWrite(t, forkIndex, []byte("downloaded Zashboard"))
+	replacement := filepath.Join(newUI, dashboardDirectory)
+	if err := os.Mkdir(replacement, 0755); err != nil {
+		t.Fatal(err)
+	}
+	replacementIndex := filepath.Join(replacement, "index.html")
+	dashboardTestWrite(t, replacementIndex, []byte("downloaded Zashboard"))
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(newUI, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := remove(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{target, trust, trust + ".path"} {
+		if _, err := os.Lstat(name); !os.IsNotExist(err) {
+			t.Fatalf("old installation state remains at %s: %v", name, err)
+		}
+	}
+	dashboardTestRead(t, oldIndex, []byte("previous core"))
+	dashboardTestRead(t, newIndex, []byte("current core"))
+	dashboardTestRead(t, replacementIndex, []byte("downloaded Zashboard"))
+}
+
 func TestDashboardSelectionRestoresLegacyURLWhenMarkerUpdateFails(t *testing.T) {
 	root := t.TempDir()
 	urlFile := filepath.Join(root, dashboardLegacyURL)

@@ -102,6 +102,89 @@ assert.doesNotMatch(config, /dashboard\.dashboardSettings/);
 assert.match(settings, /dashboard\.dashboardSettings[\s\S]*settingsDisclosure\(_\('Additional Settings'\)/);
 testDashboardLauncher().catch(error => { console.error(error); process.exitCode = 1; });
 
+async function testDashboardSettingsRefresh() {
+    const nodes = [];
+    const E = (tag, options, children) => {
+        const node = { tag, options, children, addEventListener(name, fn) { this[name] = fn; } };
+        nodes.push(node);
+        return node;
+    };
+    let url = '';
+    let directory = '';
+    const fs = { async exec(_path, [action, value]) {
+        if (action === 'preferences')
+            return { code: 0, stdout: JSON.stringify({ url, directory }) };
+        if (action === 'removable') return { code: 0, stdout: 'yes' };
+        assert.equal(action, 'select');
+        url = value.slice('url:'.length);
+        directory = '';
+        return { code: 0 };
+    } };
+    const create = new Function('fs', 'E', '_',
+        dashboard.slice(start, dashboard.indexOf('// LuCI batches')) + '\nreturn dashboardSettings;');
+    const panel = create(fs, E, value => value)('', '');
+    const input = nodes.find(node => node.tag === 'input');
+    const selection = nodes.find(node => node.tag === 'strong' && !node.options);
+    const save = nodes.find(node => node.children === 'Use this dashboard');
+    const remove = nodes.find(node => node.children === 'Remove downloaded Zashboard');
+    await panel.load();
+    assert.equal(selection.textContent, 'Core dashboard');
+    assert.equal(remove.hidden, false);
+
+    url = 'https://changed.example/';
+    await panel.load();
+    assert.equal(input.value, url);
+    assert.equal(selection.textContent, 'Custom dashboard URL');
+    assert.equal(remove.hidden, true);
+
+    input.value = 'https://unsaved.example/';
+    input.input();
+    url = '';
+    directory = 'asclash-zashboard-v3.30.31';
+    await panel.load();
+    assert.equal(selection.textContent, 'Desonator Zashboard');
+    assert.equal(input.value, 'https://unsaved.example/');
+    await save.options.click();
+    assert.equal(url, 'https://unsaved.example/');
+    url = '';
+    await panel.load();
+    assert.equal(input.value, '');
+    assert.equal(selection.textContent, 'Core dashboard');
+    assert.equal(remove.hidden, false);
+}
+
+testDashboardSettingsRefresh().catch(error => { console.error(error); process.exitCode = 1; });
+
+function testDashboardSettingsDisclosure() {
+    const details = [];
+    const settingsDisclosure = () => {
+        const node = { style: {}, addEventListener(name, handler) { this[name] = handler; } };
+        details.push(node);
+        return node;
+    };
+    let loads = 0;
+    const start = settings.indexOf('    const panel = dashboard.dashboardSettings(');
+    const end = settings.indexOf('    return { dns, advanced };', start);
+    new Function('dashboard', 'cardDescStyle', 'PANEL_BORDER', 'settingsDisclosure', 'cardHeaderStyle',
+        'settingsContainer', '_', settings.slice(start, end))(
+        { dashboardSettings: () => ({ load: () => loads++ }) }, '', '', settingsDisclosure, '',
+        { appendChild() {} }, value => value);
+    const [panel, advanced] = details;
+    panel.open = true;
+    panel.toggle();
+    assert.equal(loads, 0);
+    advanced.open = true;
+    advanced.toggle();
+    assert.equal(loads, 1);
+    advanced.open = false;
+    advanced.toggle();
+    advanced.open = true;
+    advanced.toggle();
+    assert.equal(loads, 2);
+}
+
+testDashboardSettingsDisclosure();
+
 async function testConfigurationRenderEntry() {
     const afterInitialization = new Error('Reached service status check');
     const createView = new Function('view', 'view_asclash_utils', 'coreIdentity', 'dashboard', 'E', '_', config);

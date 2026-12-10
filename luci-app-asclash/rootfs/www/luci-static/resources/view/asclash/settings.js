@@ -1965,11 +1965,13 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const panel = dashboard.dashboardSettings(cardDescStyle, PANEL_BORDER);
     const panelCard = settingsDisclosure(_('Dashboard settings'), [panel.content], cardHeaderStyle);
     panelCard.style.margin = '0';
-    panelCard.addEventListener('toggle', () => {
-        if (panelCard.open) panel.load();
-    });
     settingsContainer.appendChild(panelCard);
     const advanced = settingsDisclosure(_('Additional Settings'), [settingsContainer]);
+    const reloadDashboard = () => {
+        if (advanced.open && panelCard.open) panel.load();
+    };
+    panelCard.addEventListener('toggle', reloadDashboard);
+    advanced.addEventListener('toggle', reloadDashboard);
     return { dns, advanced };
 }
 

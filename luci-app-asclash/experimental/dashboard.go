@@ -106,12 +106,47 @@ func dashboardTrustPath(root, uiDir string) string {
 	return filepath.Join(root, fmt.Sprintf(".luci-dashboard-trust-%x", sha256.Sum256([]byte(dashboardDigest+uiDir))))
 }
 
+type dashboardLocation struct {
+	Dir     string
+	RealDir string
+}
+
+func rememberDashboardDirectory(root, dir string) error {
+	record := dashboardTrustPath(root, dir) + ".path"
+	if _, err := os.Lstat(record); err == nil {
+		// Keep the original location if a directory alias has been redirected.
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(dashboardLocation{Dir: dir, RealDir: realDir})
+	if err != nil {
+		return err
+	}
+	return writeDashboardState(record, string(data))
+}
+
+func rememberVerifiedDashboard(root, dir string) error {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || !verifiedDashboard(root, dir) {
+		return nil
+	}
+	return rememberDashboardDirectory(root, dir)
+}
+
 func verifiedDashboard(root, uiDir string) bool {
+	return verifiedDashboardAt(root, uiDir, filepath.Join(uiDir, dashboardDirectory))
+}
+
+func verifiedDashboardAt(root, uiDir, target string) bool {
 	expected, err := os.ReadFile(dashboardTrustPath(root, uiDir))
 	if err != nil {
 		return false
 	}
-	actual, err := dashboardTreeHash(filepath.Join(uiDir, dashboardDirectory))
+	actual, err := dashboardTreeHash(target)
 	return err == nil && actual == string(expected)
 }
 
@@ -187,6 +222,9 @@ func installDashboardArchive(root, uiDir string, data []byte, digest string) err
 	// The caller serializes changes. Publish trust first so an interruption
 	// cannot leave a successfully published tree with no verification record.
 	if err := writeDashboardState(dashboardTrustPath(root, uiDir), treeHash); err != nil {
+		return err
+	}
+	if err := rememberDashboardDirectory(root, uiDir); err != nil {
 		return err
 	}
 	return os.Rename(stage, target)
@@ -295,6 +333,14 @@ func saveDashboardPreference(root string, pref dashboardPreference) error {
 	if err != nil {
 		return err
 	}
+	if err := rememberVerifiedDashboard(root, previous.Fork); err != nil {
+		return err
+	}
+	if dir, err := dashboardUI(root); err == nil && dir != previous.Fork {
+		if err := rememberVerifiedDashboard(root, dir); err != nil {
+			return err
+		}
+	}
 	data, err := json.Marshal(previous)
 	if err != nil {
 		return err
@@ -339,35 +385,104 @@ func activeDashboardFork(root string, pref dashboardPreference) string {
 	return ""
 }
 
-func removableDashboard(root string, pref dashboardPreference) (string, error) {
+type dashboardRemoval struct {
+	dir    string
+	target string
+}
+
+func removableDashboard(root string, pref dashboardPreference) (dashboardRemoval, error) {
 	// A custom URL can serve these files through a reverse proxy.
 	if pref.Fork != "" || pref.URL != "" || pref.LegacyForkMarker {
-		return "", fmt.Errorf("switch to the core dashboard before removing Desonator Zashboard")
+		return dashboardRemoval{}, fmt.Errorf("switch to the core dashboard before removing Desonator Zashboard")
 	}
-	dir, err := dashboardUI(root)
+	active, err := dashboardUI(root)
 	if err != nil {
-		return "", err
+		return dashboardRemoval{}, err
 	}
-	if !verifiedDashboard(root, dir) {
-		return "", fmt.Errorf("no unmodified downloaded Desonator Zashboard was found")
-	}
-	target, err := filepath.EvalSymlinks(filepath.Join(dir, dashboardDirectory))
+	realActive, err := filepath.EvalSymlinks(active)
 	if err != nil {
-		return "", err
+		return dashboardRemoval{}, err
 	}
-	index, err := filepath.EvalSymlinks(filepath.Join(dir, "index.html"))
+	if _, err := filepath.EvalSymlinks(filepath.Join(realActive, "index.html")); err != nil {
+		return dashboardRemoval{}, fmt.Errorf("cannot verify the active core dashboard")
+	}
+
+	entries, err := os.ReadDir(root)
 	if err != nil {
-		return "", fmt.Errorf("cannot verify the active core dashboard")
+		return dashboardRemoval{}, err
 	}
-	relative, err := filepath.Rel(target, index)
-	if err != nil || filepath.IsLocal(relative) {
-		return "", fmt.Errorf("the active core dashboard uses this directory")
+	var locations, currentLocations []dashboardLocation
+	records := make(map[string]bool)
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), ".luci-dashboard-trust-") || !strings.HasSuffix(entry.Name(), ".path") {
+			continue
+		}
+		records[entry.Name()] = true
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, entry.Name()))
+		var location dashboardLocation
+		if err == nil && json.Unmarshal(data, &location) == nil &&
+			filepath.IsAbs(location.Dir) && filepath.Clean(location.Dir) == location.Dir &&
+			filepath.IsAbs(location.RealDir) && filepath.Clean(location.RealDir) == location.RealDir &&
+			entry.Name() == filepath.Base(dashboardTrustPath(root, location.Dir))+".path" {
+			if location.RealDir == realActive {
+				currentLocations = append(currentLocations, location)
+			} else {
+				locations = append(locations, location)
+			}
+		}
 	}
-	realDir, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", err
+	// The bundled location is also known for installations predating the path records.
+	bundled := filepath.Join(root, "ui")
+	if bundled != active && !records[filepath.Base(dashboardTrustPath(root, bundled))+".path"] {
+		locations = append(locations, dashboardLocation{Dir: bundled, RealDir: bundled})
 	}
-	if err := filepath.WalkDir(realDir, func(name string, entry os.DirEntry, walkErr error) error {
+	if !records[filepath.Base(dashboardTrustPath(root, active))+".path"] {
+		currentLocations = append(currentLocations, dashboardLocation{Dir: active, RealDir: realActive})
+	}
+	locations = append(locations, currentLocations...)
+	var blocked error
+	for _, location := range locations {
+		realDir, err := filepath.EvalSymlinks(location.RealDir)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				blocked = err
+			}
+			continue
+		}
+		if realDir != location.RealDir {
+			continue
+		}
+		target := filepath.Join(realDir, dashboardDirectory)
+		if !verifiedDashboardAt(root, location.Dir, target) {
+			continue
+		}
+		if err := checkDashboardReferences(realActive, target); err != nil {
+			blocked = err
+			continue
+		}
+		if realDir != realActive {
+			if err := checkDashboardReferences(realDir, target); err != nil {
+				blocked = err
+				continue
+			}
+		}
+		return dashboardRemoval{dir: location.Dir, target: target}, nil
+	}
+	if blocked != nil {
+		return dashboardRemoval{}, blocked
+	}
+	return dashboardRemoval{}, fmt.Errorf("no unmodified downloaded Desonator Zashboard was found")
+}
+
+func checkDashboardReferences(dir, target string) error {
+	protected := fmt.Errorf("a core dashboard uses this directory")
+	if dashboardPathWithin(target, dir) {
+		return protected
+	}
+	return filepath.WalkDir(dir, func(name string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -384,15 +499,25 @@ func removableDashboard(root string, pref dashboardPreference) (string, error) {
 		if err != nil {
 			return err
 		}
-		relative, err := filepath.Rel(target, resolved)
-		if err != nil || filepath.IsLocal(relative) {
-			return fmt.Errorf("the active core dashboard uses this directory")
+		if dashboardPathWithin(target, resolved) || dashboardPathWithin(resolved, target) {
+			return protected
+		}
+		if !dashboardPathWithin(dir, resolved) {
+			info, err := os.Stat(resolved)
+			if err != nil {
+				return err
+			}
+			if info.IsDir() {
+				return fmt.Errorf("cannot verify dashboard references through an external directory")
+			}
 		}
 		return nil
-	}); err != nil {
-		return "", err
-	}
-	return dir, nil
+	})
+}
+
+func dashboardPathWithin(parent, name string) bool {
+	relative, err := filepath.Rel(parent, name)
+	return err == nil && filepath.IsLocal(relative)
 }
 
 func runDashboard(root string, args []string) error {
@@ -432,6 +557,14 @@ func runDashboardAction(root string, args []string, download func() ([]byte, err
 	}
 	switch args[0] {
 	case "sync-preferences":
+		if err := rememberVerifiedDashboard(root, pref.Fork); err != nil {
+			return err
+		}
+		if dir, err := dashboardUI(root); err == nil && dir != pref.Fork {
+			if err := rememberVerifiedDashboard(root, dir); err != nil {
+				return err
+			}
+		}
 		if _, err := os.Lstat(filepath.Join(root, dashboardPreferenceFile)); os.IsNotExist(err) {
 			return nil
 		} else if err != nil {
@@ -454,15 +587,18 @@ func runDashboardAction(root string, args []string, download func() ([]byte, err
 		}
 		return nil
 	case "remove":
-		dir, err := removableDashboard(root, pref)
+		removal, err := removableDashboard(root, pref)
 		if err != nil {
 			return err
 		}
-		if err := os.RemoveAll(filepath.Join(dir, dashboardDirectory)); err != nil {
+		if err := os.RemoveAll(removal.target); err != nil {
 			return err
 		}
-		if err := os.Remove(dashboardTrustPath(root, dir)); err != nil && !os.IsNotExist(err) {
-			fmt.Fprintf(os.Stderr, "dashboard removed, but trust marker cleanup failed: %v\n", err)
+		trust := dashboardTrustPath(root, removal.dir)
+		for _, file := range []string{trust, trust + ".path"} {
+			if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+				fmt.Fprintf(os.Stderr, "dashboard removed, but trust marker cleanup failed: %v\n", err)
+			}
 		}
 		return nil
 	case "default":

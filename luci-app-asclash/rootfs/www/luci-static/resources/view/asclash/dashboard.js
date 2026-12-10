@@ -58,15 +58,19 @@ async function dashboardAction(action, execFile = fs.exec, args = []) {
 }
 
 function dashboardSettings(descriptionStyle, borderColor) {
+    let storedUrl = '';
+    let draft = false;
     const input = E('input', {
         id: 'asclash-dashboard-launch-url', type: 'url', class: 'cbi-input-text',
         autocomplete: 'off', placeholder: 'https://panel.example/', disabled: '',
         style: 'width:100%;min-width:0;box-sizing:border-box;'
     });
+    input.addEventListener('input', () => { draft = input.value !== storedUrl; });
     const selection = E('strong');
     const feedback = E('div', { role: 'status', hidden: '' });
     let loaded = false;
     let busy = false;
+    let refreshPending = false;
 
     function showFeedback(message, failed = false) {
         feedback.hidden = !message;
@@ -95,6 +99,7 @@ function dashboardSettings(descriptionStyle, borderColor) {
                 showFeedback(error.message, true);
             } finally {
                 setBusy(false);
+                if (refreshPending) await load();
             }
         } }, label);
     }
@@ -104,6 +109,8 @@ function dashboardSettings(descriptionStyle, borderColor) {
         if (value) dashboardUrl(null, '', value);
         await dashboardAction('select', fs.exec, ['url:' + value]);
         input.value = value;
+        storedUrl = value;
+        draft = false;
         setSelection(false, value);
         await refreshRemoval();
     });
@@ -116,7 +123,7 @@ function dashboardSettings(descriptionStyle, borderColor) {
     });
     const remove = action(_('Remove downloaded Zashboard'), async () => {
         await dashboardAction('remove');
-        remove.hidden = true;
+        await refreshRemoval();
         return _('Downloaded Zashboard removed.');
     });
     remove.hidden = true;
@@ -147,20 +154,28 @@ function dashboardSettings(descriptionStyle, borderColor) {
     ]);
 
     async function load() {
-        if (busy || loaded) return;
+        if (busy) {
+            refreshPending = true;
+            return;
+        }
+        refreshPending = false;
         setBusy(true);
         showFeedback(_('Loading dashboard settings…'));
         try {
             const { url, directory } = await dashboardAction('preferences');
-            input.value = url;
+            if (!draft) input.value = url;
+            storedUrl = url;
+            draft = input.value !== storedUrl;
             setSelection(directory, url);
             loaded = true;
             showFeedback('');
-            if (!directory && !url) await refreshRemoval();
+            if (directory || url) remove.hidden = true;
+            else await refreshRemoval();
         } catch (error) {
             showFeedback(error.message, true);
         } finally {
             setBusy(false);
+            if (refreshPending) await load();
         }
     }
 

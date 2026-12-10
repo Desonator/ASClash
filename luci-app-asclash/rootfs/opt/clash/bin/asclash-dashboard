@@ -15,4 +15,8 @@ case "$#:${1:-}" in
 		;;
 	*) exit 2 ;;
 esac
+if [ "$1" = remove ]; then
+	exec 7>>/var/run/asclash-rules.flock || exit 1
+	flock -sn 7 || { printf '%s\n' 'Another ASClash operation is running' >&2; exit 1; }
+fi
 exec /opt/clash/lib/grouped-go/cidr-intersect dashboard "$@"
