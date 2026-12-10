@@ -150,6 +150,50 @@ function dashboardUrl(config, routerHost, launchUrl) {
     throw new Error(_('The active controller has no browser-accessible HTTP or HTTPS listener.'));
 }
 
+const DASHBOARD_LAUNCH_URL = '/opt/clash/.luci-dashboard-url';
+
+function configureDashboard() {
+    const input = E('input', { type: 'url', class: 'cbi-input-text', autocomplete: 'off', style: 'width:100%;' });
+    const status = E('p', { role: 'status' });
+    const save = E('button', { type: 'button', class: 'btn cbi-button-action', disabled: '', click: async () => {
+        save.disabled = true;
+        try {
+            const value = input.value.trim();
+            if (value) dashboardUrl('', '', value);
+            await fs.write(DASHBOARD_LAUNCH_URL, value + '\n', 0o600);
+            ui.hideModal();
+        } catch (error) {
+            status.textContent = error.message;
+        } finally {
+            save.disabled = false;
+        }
+    } }, _('Save'));
+    ui.showModal(_('Dashboard settings'), [
+        E('p', {}, _('Leave the launch URL empty to open the dashboard served by the active core. This setting does not change the dashboard archive URL.')),
+        E('label', {}, [E('span', {}, _('Dashboard launch URL')), input]),
+        E('p', {}, [E('button', { type: 'button', class: 'btn', disabled: '' }, 'Desonator Zashboard')]),
+        E('p', {}, _('Desonator Zashboard is unavailable until a compatible release is published.')),
+        status,
+        E('div', { class: 'right' }, [
+            E('button', { type: 'button', class: 'btn', click: ui.hideModal }, _('Cancel')),
+            ' ', save
+        ])
+    ]);
+    readDashboardLaunchUrl().then(value => {
+        input.value = value;
+        save.disabled = false;
+    }).catch(error => { status.textContent = error.message; });
+}
+
+async function readDashboardLaunchUrl() {
+    try {
+        return (await fs.read(DASHBOARD_LAUNCH_URL)).trim();
+    } catch (error) {
+        if (error.name === 'NotFoundError') return '';
+        throw error;
+    }
+}
+
 async function openDashboard() {
     const tab = window.open('about:blank', '_blank');
     if (!tab) {
@@ -158,8 +202,9 @@ async function openDashboard() {
     }
     tab.opener = null;
     try {
-        const config = await fs.read('/opt/clash/config.yaml');
-        tab.location.replace(dashboardUrl(config, window.location.hostname));
+        const launchUrl = await readDashboardLaunchUrl();
+        const config = launchUrl ? '' : await fs.read('/opt/clash/config.yaml');
+        tab.location.replace(dashboardUrl(config, window.location.hostname, launchUrl));
         tab.focus();
     } catch (error) {
         tab.close();
@@ -1299,6 +1344,7 @@ return view.extend({
                         'click': openDashboard,
                         'style': 'margin:0 8px 0 0;'
                     }, _('Open Dashboard')),
+                    E('button', { type: 'button', class: 'btn', click: configureDashboard }, _('Dashboard settings')),
                     (restartButton = E('button', {
                         'class': 'btn',
                         'click': restartService,

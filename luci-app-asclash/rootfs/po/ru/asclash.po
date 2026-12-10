@@ -2928,3 +2928,15 @@ msgstr "В активной конфигурации панель отключе
 
 msgid "The active controller has no browser-accessible HTTP or HTTPS listener."
 msgstr "У активного контроллера нет доступного браузеру адреса HTTP или HTTPS."
+
+msgid "Dashboard settings"
+msgstr "Настройки веб-панели"
+
+msgid "Leave the launch URL empty to open the dashboard served by the active core. This setting does not change the dashboard archive URL."
+msgstr "Оставьте поле пустым, чтобы открыть панель активного ядра. Эта настройка не меняет URL архива панели."
+
+msgid "Dashboard launch URL"
+msgstr "URL для запуска панели"
+
+msgid "Desonator Zashboard is unavailable until a compatible release is published."
+msgstr "Zashboard от Desonator станет доступен после публикации совместимого релиза."

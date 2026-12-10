@@ -101,8 +101,8 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_DIR) $(1)/opt/clash
 	$(INSTALL_DATA) ./rootfs/opt/clash/config.yaml $(1)/opt/clash/
 
-	$(INSTALL_DIR) $(1)/opt/clash/ui
-	$(CP) ./rootfs/opt/clash/ui/* $(1)/opt/clash/ui/
+	$(INSTALL_DIR) $(1)/usr/share/asclash/default-ui
+	$(CP) ./rootfs/opt/clash/ui/* $(1)/usr/share/asclash/default-ui/
 
 	$(INSTALL_DIR) $(1)/usr/share/luci/menu.d
 	$(INSTALL_DATA) ./rootfs/usr/share/luci/menu.d/luci-app-asclash.json $(1)/usr/share/luci/menu.d/
@@ -137,6 +137,15 @@ mkdir -p "$$CLASH_DIR" || exit 1
 if [ -f "$$CLASH_DIR/config.yaml" ]; then
 	cp -p "$$CLASH_DIR/config.yaml" "$$CLASH_DIR/.config.yaml.upgrade.bak" || exit 1
 fi
+# Older packages own files in ui/ and may remove them during upgrade.
+UI_BACKUP="$$CLASH_DIR/.ui-upgrade"
+if { [ -e "$$CLASH_DIR/ui" ] || [ -L "$$CLASH_DIR/ui" ]; } && [ ! -d "$$UI_BACKUP" ]; then
+	UI_STAGE="$$(mktemp -d "$$CLASH_DIR/.ui-upgrade.XXXXXX")" || exit 1
+	if ! cp -a "$$CLASH_DIR/ui" "$$UI_STAGE/ui" || ! mv "$$UI_STAGE" "$$UI_BACKUP"; then
+		rm -rf "$$UI_STAGE"
+		exit 1
+	fi
+fi
 exit 0
 endef
 
@@ -159,6 +168,19 @@ elif [ "$${PKG_UPGRADE:-}" = "1" ]; then
 	FIRST_INSTALL=0
 else
 	FIRST_INSTALL=1
+fi
+UI_BACKUP="$$CLASH_DIR/.ui-upgrade"
+UI_SEED="$${IPKG_INSTROOT:-}/usr/share/asclash/default-ui"
+if [ -d "$$UI_BACKUP" ]; then
+	if [ ! -e "$$CLASH_DIR/ui" ] && [ ! -L "$$CLASH_DIR/ui" ]; then
+		mv "$$UI_BACKUP/ui" "$$CLASH_DIR/ui" || exit 1
+	elif [ -d "$$UI_BACKUP/ui" ] && [ ! -L "$$UI_BACKUP/ui" ] &&
+	     [ -d "$$CLASH_DIR/ui" ] && [ ! -L "$$CLASH_DIR/ui" ]; then
+		cp -an "$$UI_BACKUP/ui/." "$$CLASH_DIR/ui/" || exit 1
+	fi
+	rm -rf "$$UI_BACKUP"
+elif [ "$$FIRST_INSTALL" = "1" ] && [ ! -e "$$CLASH_DIR/ui" ] && [ ! -L "$$CLASH_DIR/ui" ]; then
+	cp -a "$$UI_SEED" "$$CLASH_DIR/ui" || exit 1
 fi
 [ -n "$$IPKG_INSTROOT" ] || {
 	/etc/init.d/rpcd reload
@@ -203,7 +225,6 @@ define Package/$(PKG_NAME)/postrm
 		/etc/init.d/cron restart >/dev/null 2>&1 || true
 	fi
 
-	rm -rf /opt/clash/ui
 	rm -f /opt/clash/ruleset
 	rm -f /opt/clash/.dns_backup
 	rm -rf /tmp/clash

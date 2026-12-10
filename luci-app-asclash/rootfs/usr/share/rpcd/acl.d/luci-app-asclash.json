@@ -8,6 +8,7 @@
             "file": {
                 "/etc/openwrt_release": [ "read" ],
                 "/opt/clash/config.yaml": [ "read" ],
+                "/opt/clash/.luci-dashboard-url": [ "read" ],
                 "/opt/clash/settings": [ "read" ],
                 "/opt/clash/bin/clash": [ "read", "stat", "exec" ],
                 "/opt/clash/bin/kernel-origin.json": [ "read" ],
@@ -67,6 +68,7 @@
         "write": {
             "file": {
                 "/opt/clash/config.yaml": [ "write" ],
+                "/opt/clash/.luci-dashboard-url": [ "write" ],
                 "/opt/clash/config.yaml.tmp-*": [ "read", "write", "remove" ],
                 "/opt/clash/.kernel-last-config.yaml": [ "read" ],
                 "/opt/clash/settings": [ "write" ],
