@@ -28,3 +28,8 @@ assert.equal(dashboardUrl('', 'router.lan', 'https://panel.example/named/#/main'
     'https://panel.example/named/#/main');
 assert.throws(() => dashboardUrl('', 'router.lan', 'javascript:alert(1)'), /HTTP or HTTPS/);
 console.log('Dashboard URL and controller reachability tests passed.');
+const managed = new URL(dashboardUrl(configFor('external-controller: :9191', 'secret: private'),
+    'router.lan', 'https://other.example/dashboard/', 'asclash-zashboard-v3.30.31'));
+assert.equal(managed.href, 'http://router.lan:9191/ui/asclash-zashboard-v3.30.31/#/proxies?managedBy=asclash');
+assert.equal(dashboardUrl(configFor('external-controller: :9191'), 'router.lan',
+    'https://other.example/dashboard/'), 'https://other.example/dashboard/');

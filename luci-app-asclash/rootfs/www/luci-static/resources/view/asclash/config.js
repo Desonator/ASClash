@@ -122,8 +122,8 @@ function parseYamlValue(yaml, key) {
     return value.replace(/(?:^|[\t ])#.*$/, '').trim();
 }
 
-function dashboardUrl(config, routerHost, launchUrl) {
-    if (launchUrl) {
+function dashboardUrl(config, routerHost, launchUrl, managedDirectory) {
+    if (launchUrl && !managedDirectory) {
         const url = new URL(launchUrl);
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
             throw new Error(_('The dashboard launch URL must use HTTP or HTTPS.'));
@@ -145,6 +145,10 @@ function dashboardUrl(config, routerHost, launchUrl) {
         const url = new URL(scheme + '//' + host + ':' + match[2] + '/ui/');
         if (/^(?:localhost\.?|127\.|\[::1\]|\[::ffff:7f[0-9a-f]{2}:)/i.test(url.hostname)) continue;
         // Mihomo mounts external-ui at /ui/. external-ui-name selects a directory on disk.
+        if (managedDirectory) {
+            url.pathname += managedDirectory + '/';
+            url.hash = '/proxies?managedBy=asclash';
+        }
         return url.href;
     }
     throw new Error(_('The active controller has no browser-accessible HTTP or HTTPS listener.'));
@@ -152,36 +156,58 @@ function dashboardUrl(config, routerHost, launchUrl) {
 
 const DASHBOARD_LAUNCH_URL = '/opt/clash/.luci-dashboard-url';
 
+async function dashboardAction(action) {
+    const result = await fs.exec('/opt/clash/bin/asclash-dashboard', [action]);
+    if (result.code !== 0)
+        throw new Error((result.stderr || '').trim() || _('Dashboard operation failed.'));
+    const directory = (result.stdout || '').trim();
+    return /^asclash-zashboard-v\d+\.\d+\.\d+$/.test(directory) ? directory : '';
+}
+
 function configureDashboard() {
     const input = E('input', { type: 'url', class: 'cbi-input-text', autocomplete: 'off', style: 'width:100%;' });
     const status = E('p', { role: 'status' });
-    const save = E('button', { type: 'button', class: 'btn cbi-button-action', disabled: '', click: async () => {
-        save.disabled = true;
-        try {
-            const value = input.value.trim();
-            if (value) dashboardUrl('', '', value);
-            await fs.write(DASHBOARD_LAUNCH_URL, value + '\n', 0o600);
-            ui.hideModal();
-        } catch (error) {
-            status.textContent = error.message;
-        } finally {
-            save.disabled = false;
-        }
-    } }, _('Save'));
+    function action(label, operation) {
+        return E('button', { type: 'button', class: 'btn', disabled: '', click: async () => {
+            save.disabled = fork.disabled = true;
+            status.textContent = _('Updating dashboard selection…');
+            try {
+                await operation();
+                ui.hideModal();
+            } catch (error) {
+                status.textContent = error.message;
+            } finally {
+                save.disabled = fork.disabled = false;
+            }
+        } }, label);
+    }
+
+    const save = action(_('Use core dashboard or custom URL'), async () => {
+        const value = input.value.trim();
+        if (value) dashboardUrl('', '', value);
+        await fs.write(DASHBOARD_LAUNCH_URL, value + '\n', 0o600);
+        await dashboardAction('default');
+    });
+    const fork = action(_('Use Desonator Zashboard'), async () => {
+        const config = await fs.read('/opt/clash/config.yaml');
+        dashboardUrl(config, window.location.hostname);
+        await dashboardAction('fork');
+    });
+
     ui.showModal(_('Dashboard settings'), [
         E('p', {}, _('Leave the launch URL empty to open the dashboard served by the active core. This setting does not change the dashboard archive URL.')),
         E('label', {}, [E('span', {}, _('Dashboard launch URL')), input]),
-        E('p', {}, [E('button', { type: 'button', class: 'btn', disabled: '' }, 'Desonator Zashboard')]),
-        E('p', {}, _('Desonator Zashboard is unavailable until a compatible release is published.')),
+        E('p', {}, _('Selecting Desonator Zashboard installs the verified release next to the current dashboard.')),
         status,
         E('div', { class: 'right' }, [
             E('button', { type: 'button', class: 'btn', click: ui.hideModal }, _('Cancel')),
-            ' ', save
+            ' ', save, ' ', fork
         ])
     ]);
-    readDashboardLaunchUrl().then(value => {
+    Promise.all([readDashboardLaunchUrl(), dashboardAction('status')]).then(([value, selected]) => {
         input.value = value;
-        save.disabled = false;
+        if (selected) status.textContent = _('Desonator Zashboard is selected.');
+        save.disabled = fork.disabled = false;
     }).catch(error => { status.textContent = error.message; });
 }
 
@@ -202,9 +228,11 @@ async function openDashboard() {
     }
     tab.opener = null;
     try {
-        const launchUrl = await readDashboardLaunchUrl();
-        const config = launchUrl ? '' : await fs.read('/opt/clash/config.yaml');
-        tab.location.replace(dashboardUrl(config, window.location.hostname, launchUrl));
+        const [launchUrl, managedDirectory] = await Promise.all([
+            readDashboardLaunchUrl(), dashboardAction('status').catch(() => '')
+        ]);
+        const config = launchUrl && !managedDirectory ? '' : await fs.read('/opt/clash/config.yaml');
+        tab.location.replace(dashboardUrl(config, window.location.hostname, launchUrl, managedDirectory));
         tab.focus();
     } catch (error) {
         tab.close();

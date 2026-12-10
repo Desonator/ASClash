@@ -28,6 +28,7 @@ mkdir -p "$clash/user-dashboard"
 printf 'custom\n' > "$clash/user-dashboard/index.html"
 printf 'custom live files\n' > "$clash/ui/index.html"
 printf 'https://example.com/dashboard/\n' > "$clash/.luci-dashboard-url"
+printf "%s" "$clash/user-dashboard" > "$clash/.luci-dashboard-fork"
 sh "$tmp/preinst"
 rm "$clash/ui/index.html"
 printf 'package sample\n' > "$clash/config.yaml"
@@ -36,6 +37,7 @@ cmp "$tmp/expected.yaml" "$clash/config.yaml"
 test "$(cat "$clash/ui/index.html")" = 'custom live files'
 test "$(cat "$clash/user-dashboard/index.html")" = 'custom'
 test "$(cat "$clash/.luci-dashboard-url")" = 'https://example.com/dashboard/'
+test "$(cat "$clash/.luci-dashboard-fork")" = "$clash/user-dashboard"
 
 rm -rf "$clash/ui"
 printf 'external-ui: ""\n' > "$clash/config.yaml"

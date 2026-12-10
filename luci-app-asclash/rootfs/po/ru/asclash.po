@@ -2938,5 +2938,20 @@ msgstr "Оставьте поле пустым, чтобы открыть пан
 msgid "Dashboard launch URL"
 msgstr "URL для запуска панели"
 
-msgid "Desonator Zashboard is unavailable until a compatible release is published."
-msgstr "Zashboard от Desonator станет доступен после публикации совместимого релиза."
+msgid "Dashboard operation failed."
+msgstr "Не удалось изменить настройки веб-панели."
+
+msgid "Updating dashboard selection…"
+msgstr "Применяется выбор веб-панели…"
+
+msgid "Use core dashboard or custom URL"
+msgstr "Использовать панель ядра или свой URL"
+
+msgid "Use Desonator Zashboard"
+msgstr "Использовать Zashboard от Desonator"
+
+msgid "Selecting Desonator Zashboard installs the verified release next to the current dashboard."
+msgstr "При выборе Zashboard от Desonator проверенная сборка устанавливается рядом с текущей панелью."
+
+msgid "Desonator Zashboard is selected."
+msgstr "Выбран Zashboard от Desonator."

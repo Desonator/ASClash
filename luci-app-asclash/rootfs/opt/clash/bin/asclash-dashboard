@@ -1,0 +1,11 @@
+#!/bin/sh
+[ "$#" = 1 ] || exit 2
+case "$1" in
+	status) ;;
+	default|fork)
+		exec 8>>/var/run/asclash-dashboard.flock || exit 1
+		flock -n 8 || { printf '%s\n' 'Another dashboard operation is running' >&2; exit 1; }
+		;;
+	*) exit 2 ;;
+esac
+exec /opt/clash/lib/grouped-go/cidr-intersect dashboard "$1"

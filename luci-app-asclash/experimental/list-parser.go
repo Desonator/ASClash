@@ -49,6 +49,9 @@ func runListParser(args []string) error {
 	if len(args) > 0 && args[0] == "preview-meow-config" {
 		return runMeowPreview(args[1:])
 	}
+	if len(args) > 0 && args[0] == "dashboard" {
+		return runDashboard(configSourceDir, args[1:])
+	}
 	if len(args) > 0 && args[0] == "config-source" {
 		return runConfigSource(args[1:])
 	}
