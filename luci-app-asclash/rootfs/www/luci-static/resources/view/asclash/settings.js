@@ -171,15 +171,22 @@ function createInterfaceEntry(name) {
 function updateRedirectListener(lines, enabled) {
     const begin = '# ASCLASH:TCP-REDIRECT-BEGIN';
     const end = '# ASCLASH:TCP-REDIRECT-END';
+    const key = /^(?:listeners|"listeners"|'listeners')\s*:/;
     const starts = lines.flatMap((line, index) => line.trim() === begin ? [index] : []);
     const ends = lines.flatMap((line, index) => line.trim() === end ? [index] : []);
     if (starts.length !== ends.length || starts.length > 1 || starts[0] > ends[0])
         throw new Error(_('The ASClash REDIRECT listener markers are invalid.'));
-    if (starts.length)
-        lines.splice(starts[0], ends[0] - starts[0] + 1);
+    if (starts.length) {
+        const start = starts[0];
+        const endIndex = ends[0];
+        const generatedHeader = lines.slice(start + 1, endIndex).find(line => key.test(line));
+        const next = lines.slice(endIndex + 1).find(line => line.trim() && !line.trimStart().startsWith('#'));
+        // A user may have appended entries to the generated list after the end marker.
+        const keepHeader = generatedHeader && /^\s*-(?:\s|$)/.test(next ?? '');
+        lines.splice(start, endIndex - start + 1, ...(keepHeader ? [generatedHeader] : []));
+    }
     if (!enabled) return;
 
-    const key = /^(?:listeners|"listeners"|'listeners')\s*:/;
     const headers = lines.flatMap((line, index) => key.test(line) ? [index] : []);
     if (headers.length > 1)
         throw new Error(_('ASClash REDIRECT requires a single block-style listeners list.'));

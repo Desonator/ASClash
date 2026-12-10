@@ -22,6 +22,18 @@ if (!configured.includes('allow-lan: false') || !configured.includes('  # ASCLAS
 const switched = transform(configured, 'mixed', 'system');
 if (switched.includes('ASCLASH:TCP-REDIRECT') || !switched.includes('  - name: user-inbound'))
     throw new Error('Managed listener was not removed cleanly');
+const addedListener = '  # Added after enabling REDIRECT\n  - name: late-inbound\n    type: socks\n    port: 10809';
+const withLateListener = viaTun.replace('# ASCLASH:TCP-REDIRECT-END',
+    '# ASCLASH:TCP-REDIRECT-END\n' + addedListener);
+for (const input of [withLateListener, transform(withLateListener, 'redirect_tproxy', 'system')]) {
+    const withoutRedirect = transform(input, 'mixed', 'system');
+    if (!withoutRedirect.includes('listeners:\n' + addedListener) ||
+        (withoutRedirect.match(/^listeners:/gm) || []).length !== 1 ||
+        /ASCLASH:TCP-REDIRECT|name: asclash-redir/.test(withoutRedirect))
+        throw new Error('Listener added under the generated heading was not preserved');
+}
+if (/^listeners:/m.test(transform(viaTun, 'mixed', 'system')))
+    throw new Error('Unused generated listeners heading was not removed');
 for (const mode of ['tproxy', 'mixed', 'redirect_tproxy', 'redirect_tun', 'tun']) {
     const first = transform(redirectConfig.replaceAll('\n', '\r\n'), mode, 'system');
     const repeated = transform(first, mode, 'system');
