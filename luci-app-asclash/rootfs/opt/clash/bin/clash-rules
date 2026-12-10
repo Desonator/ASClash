@@ -961,7 +961,7 @@ rule_provider_files_ready() {
     CLASH_RULES_QUIET=1 load_all_settings_once
 
     local providers base_dir provider path full_path issue pending=0
-    local auto_names="" grouped_names="" classical_names="" rules required proxy_names
+    local auto_names="" grouped_names="" classical_names="" rules required proxy_names selected behavior kind
     providers=$(extract_rule_providers) || return 1
     if [ "$AUTO_FAKEIP_WHITELIST" = "true" ]; then
         auto_names=$(get_fakeip_whitelist_provider_names) || return 1
@@ -976,11 +976,11 @@ rule_provider_files_ready() {
     fi
     required=$(printf '%s\n%s\n%s\n' "$auto_names" "$grouped_names" "$classical_names" | awk 'NF && !seen[$0]++')
     [ -n "$required" ] || return 0
+    selected=$(select_rule_provider_rows "$providers" "$required" selected) || return 1
     base_dir=$(get_providers_base_dir)
 
-    while IFS= read -r provider; do
+    while IFS='|' read -r provider behavior kind path; do
         [ -n "$provider" ] || continue
-        path=$(printf '%s\n' "$providers" | awk -F'|' -v name="$provider" '$1 == name {print $4; exit}')
         issue=""
         case "$path" in
             '') issue=no-path ;;
@@ -1000,7 +1000,7 @@ rule_provider_files_ready() {
         printf '%s(%s)\n' "$provider" "$issue"
         pending=1
     done <<EOF
-$required
+$selected
 EOF
     return "$pending"
 }
