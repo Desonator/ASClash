@@ -384,7 +384,10 @@ func runDashboardAction(root string, args []string, download func() ([]byte, err
 		if err := os.RemoveAll(filepath.Join(dir, dashboardDirectory)); err != nil {
 			return err
 		}
-		return os.Remove(dashboardTrustPath(root, dir))
+		if err := os.Remove(dashboardTrustPath(root, dir)); err != nil && !os.IsNotExist(err) {
+			fmt.Fprintf(os.Stderr, "dashboard removed, but trust marker cleanup failed: %v\n", err)
+		}
+		return nil
 	case "default":
 		pref.Fork = ""
 		return saveDashboardPreference(root, pref)

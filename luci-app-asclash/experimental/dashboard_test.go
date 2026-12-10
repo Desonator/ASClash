@@ -211,6 +211,38 @@ func TestDashboardRemovePreservesActivePanel(t *testing.T) {
 	if remove() == nil {
 		t.Fatal("second removal unexpectedly succeeded")
 	}
+
+	t.Run("trust cleanup denied", func(t *testing.T) {
+		if err := os.Mkdir(target, 0755); err != nil {
+			t.Fatal(err)
+		}
+		dashboardTestWrite(t, pinnedIndex, pinned)
+		hash, err := dashboardTreeHash(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dashboardTestWrite(t, trust, []byte(hash))
+		if err := os.Chmod(root, 0500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(root, 0700)
+		if err := os.Remove(trust); err == nil {
+			t.Skip("test requires an account subject to directory write permissions")
+		} else if !os.IsPermission(err) {
+			t.Fatal(err)
+		}
+		if err := remove(); err != nil {
+			t.Fatalf("removal failed after deleting the fork: %v", err)
+		}
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Fatalf("fork remains after removal: %v", err)
+		}
+		dashboardTestRead(t, trust, []byte(hash))
+		dashboardTestRead(t, index, active)
+		if verifiedDashboard(root, dir) {
+			t.Fatal("stale trust marker verified a missing fork")
+		}
+	})
 }
 
 func TestDashboardSelectionFailedRenameKeepsLegacyPreferences(t *testing.T) {
