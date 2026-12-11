@@ -2982,3 +2982,33 @@ msgstr "Результат применения конфигурации неи�
 
 msgid "Remote configuration is active"
 msgstr "Активна конфигурация из URL."
+
+msgid "Enter source ports from 1 to 65535."
+msgstr "Укажите исходные порты от 1 до 65535."
+
+msgid "TCP and UDP"
+msgstr "TCP и UDP"
+
+msgid "No source-port bypass rules."
+msgstr "Порты для обхода не добавлены."
+
+msgid "Source ports"
+msgstr "Исходные порты"
+
+msgid "Protocol for new source ports"
+msgstr "Протокол для добавляемых портов"
+
+msgid "Protocol for source port %s"
+msgstr "Протокол для исходного порта %s"
+
+msgid "Remove source port %s"
+msgstr "Удалить исходный порт %s"
+
+msgid "Source ports that bypass the core"
+msgstr "Исходные порты мимо ядра"
+
+msgid "Bypass the core for LAN IPv4 traffic from these ports in any DNS mode. Fake-IP destinations still go through the core. Save settings and restart Clash to apply."
+msgstr "IPv4-трафик LAN с этих исходных портов идёт мимо ядра при любом режиме DNS. Назначения Fake-IP по-прежнему идут в ядро. Чтобы применить изменения, сохраните настройки и перезапустите Clash."
+
+msgid "Add source ports"
+msgstr "Добавить порты"

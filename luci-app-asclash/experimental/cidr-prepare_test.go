@@ -654,26 +654,73 @@ func TestIntersectFullIPv4Range(t *testing.T) {
 	}
 }
 
-func TestLeadingDirectSourcePortBypass(t *testing.T) {
-	yaml := "mode: rule\nrules:\n" +
-		"  - AND,((NETWORK,UDP),(SRC-PORT,6881)),DIRECT\n" +
-		"  - 'AND,((SRC-PORT,65535),(NETWORK,TCP)),DIRECT'\n" +
-		"  - AND,((NETWORK,UDP),(SRC-PORT,65536)),DIRECT\n" +
-		"  - AND,((NETWORK,TCP),(SRC-PORT,1234)),DIRECT\n"
-	config, err := readFirewallConfig(strings.NewReader(yaml))
-	if err != nil {
-		t.Fatal(err)
+func TestDirectSourcePortPolicy(t *testing.T) {
+	dir := t.TempDir()
+	settings := filepath.Join(dir, "settings")
+	write := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(settings, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := strings.Join(config.sourcePortBypassRows(), ","); got != "tcp|65535,udp|6881" {
-		t.Fatalf("unexpected bypass rows: %q", got)
+	const legacy = "mode: rule\nrules:\n  - AND,((NETWORK,UDP),(SRC-PORT,6881)),DIRECT\n"
+	for _, tc := range []struct{ name, dns, guard, policy string }{
+		{"selective", "  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-filter-mode: rule\n", "198.18.0.0/15", "198.18.0.0/15|rule"},
+		{"general fake-ip", "  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.19.0.0/16\n", "198.19.0.0/16", ""},
+		{"redir-host", "  enable: true\n  enhanced-mode: redir-host\n", "", ""},
+		{"normal", "  enable: true\n  enhanced-mode: normal\n", "", ""},
+		{"DNS off", "  enable: false\n  enhanced-mode: fake-ip\n  fake-ip-filter-mode: rule\n", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, err := readFirewallConfig(strings.NewReader("dns:\n" + tc.dns + legacy))
+			if err != nil || config.fakeIPPolicy() != tc.policy {
+				t.Fatalf("unexpected Fake-IP policy: %q %v", config.fakeIPPolicy(), err)
+			}
+			write("")
+			rows, err := directSourcePortPolicy(config, settings)
+			if err != nil || len(rows) != 0 {
+				t.Fatalf("YAML rule unexpectedly produced bypass %v: %v", rows, err)
+			}
+			const source = "https://raw.githubusercontent.com/example/lists/main/direct.txt"
+			write("DIRECT_SOURCE_PORTS=both:6881,udp:53,tcp:65535,udp:6881\nDIRECT_SUBNETS=172.18.0.0/16\nDIRECT_SUBNETS_URL=" + source + "\n")
+			cache := filepath.Join(dir, directSubnetCacheName)
+			if err := os.WriteFile(cache, []byte(fmt.Sprintf(`{"source":%q,"rows":["8.8.8.0/24"]}`, source)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			subnets, err := directSubnetRows(settings, config.FakeIPRange)
+			if err != nil || strings.Join(subnets, ",") != "172.18.0.0/16,8.8.8.0/24" {
+				t.Fatalf("manual and remote CIDRs must be combined in every mode: %v %v", subnets, err)
+			}
+			if err := writeDirectSourcePorts(config, dir, settings); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "direct-source-ports"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rowList := []string{"tcp|65535", "tcp|6881", "udp|53", "udp|6881"}
+			var wantRows, wantLabels []string
+			suffix := strings.ReplaceAll(tc.guard, "/", "-")
+			if suffix == "" {
+				suffix = "real"
+			}
+			for _, row := range rowList {
+				wantRows = append(wantRows, row+"|"+tc.guard)
+				wantLabels = append(wantLabels, "asclash-src-port-"+strings.ReplaceAll(row, "|", "-")+"-"+suffix)
+			}
+			if string(data) != strings.Join(wantRows, "\n")+"\n" {
+				t.Fatalf("unexpected bypass rows: %q", data)
+			}
+			rows, err = directSourcePortPolicy(config, settings)
+			if err != nil || strings.Join(rows, ",") != strings.Join(wantLabels, ",") {
+				t.Fatalf("wrong live-rule labels: %v %v", rows, err)
+			}
+		})
 	}
-	config.routingMode = "global"
-	if got := config.sourcePortBypassRows(); len(got) != 0 {
-		t.Fatalf("unexpected bypass outside rule mode: %v", got)
-	}
-	config.routingMode = "rule"
-	config.Rules = append([]string{"DOMAIN-SUFFIX,example.test,Proxy"}, config.Rules...)
-	if got := config.sourcePortBypassRows(); len(got) != 0 {
-		t.Fatalf("unexpected bypass after a preceding rule: %v", got)
+	for _, value := range []string{"udp:0", "tcp:65536", "both:+1", "tcp:65535,", "icmp:53", "tcp:01", "udp:2;bad", "tcp:1\nDIRECT_SOURCE_PORTS=udp:2"} {
+		write("DIRECT_SOURCE_PORTS=" + value + "\n")
+		if _, err := directSourcePortRows(settings); err == nil {
+			t.Errorf("accepted %q", value)
+		}
 	}
 }

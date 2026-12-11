@@ -373,6 +373,19 @@ async function detectCurrentProxyMode() {
 
 const DEFAULT_DIRECT_SUBNETS = '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10';
 
+function normalizeDirectSourcePorts(entries) {
+    const merged = new Map();
+    const bits = { tcp: 1, udp: 2, both: 3 };
+    for (const entry of entries) {
+        const match = /^(tcp|udp|both):([1-9][0-9]{0,4})$/.exec(entry);
+        if (!match || Number(match[2]) > 65535) return null;
+        const port = Number(match[2]);
+        merged.set(port, (merged.get(port) || 0) | bits[match[1]]);
+    }
+    return [...merged.keys()].sort((a, b) => a - b)
+        .map(port => ['', 'tcp', 'udp', 'both'][merged.get(port)] + ':' + port);
+}
+
 async function loadSettings(content) {
     try {
         content ??= await L.resolveDefault(fs.read('/opt/clash/settings'), '');
@@ -387,6 +400,7 @@ async function loadSettings(content) {
             blockEncryptedDns: false,
             directSubnets: DEFAULT_DIRECT_SUBNETS,
             directSubnetsUrl: '',
+            directSourcePorts: '',
             useTmpfsRules: true,
             showSmartWeights: false,
             detectedLan: '',
@@ -416,6 +430,7 @@ async function loadSettings(content) {
                 case 'BLOCK_ENCRYPTED_DNS': settings.blockEncryptedDns = value === 'true'; break;
                 case 'DIRECT_SUBNETS': settings.directSubnets = value; break;
                 case 'DIRECT_SUBNETS_URL': settings.directSubnetsUrl = value; break;
+                case 'DIRECT_SOURCE_PORTS': settings.directSourcePorts = value; break;
                 case 'WAN_DNS_ENABLED': settings.wanDnsEnabled = value === 'true'; break;
                 case 'DEVICE_BYPASS_DNS_PORT':
                     if (/^[1-9][0-9]{0,4}$/.test(value) && Number(value) > 53 && Number(value) <= 65535)
@@ -459,6 +474,7 @@ async function loadSettings(content) {
             blockEncryptedDns: false,
             directSubnets: DEFAULT_DIRECT_SUBNETS,
             directSubnetsUrl: '',
+            directSourcePorts: '',
             useTmpfsRules: true,
             showSmartWeights: false,
             detectedLan: '',
@@ -643,12 +659,15 @@ function interfacesForMode(mode, settings, autoDetectEnabled) {
         ? [...manualList, detectedInterface] : manualList;
 }
 
-async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, settingsRevision) {
+async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, settingsRevision, directSourcePorts = null) {
     try {
         const current = await view_asclash_utils.configRevisions();
         if (current.settings !== settingsRevision)
             throw new Error(_('Settings or configuration changed. Reload the page and retry.'));
         const { content: previousSettings, revisions } = await readSettingsSnapshot(current);
+        const portRows = directSourcePorts === null ? null : normalizeDirectSourcePorts(directSourcePorts);
+        if (directSourcePorts !== null && portRows === null)
+            throw new Error(_('Enter source ports from 1 to 65535.'));
         const [lan, wan] = await Promise.all([
             autoDetectLan ? detectLanBridge() : null,
             autoDetectWan ? detectWanInterface() : null
@@ -695,6 +714,11 @@ HWID_DEVICE_OS=${hwidDeviceOS}
             const addresses = [...new Set(managedDirectIPs.map(normalizeDhcpIPv4).filter(Boolean))];
             preservedSettings.push(`DEVICE_BYPASS_IPS=${addresses.join(',')}`);
         }
+        if (portRows === null) {
+            preservedSettings.push(...previousSettings.split(/\r?\n/).filter(line => /^DIRECT_SOURCE_PORTS=/.test(line)));
+        } else if (portRows.length) {
+            preservedSettings.push(`DIRECT_SOURCE_PORTS=${portRows.join(',')}`);
+        }
         if (preservedSettings.length) settingsContent += preservedSettings.join('\n') + '\n';
         const configContent = await fs.read('/opt/clash/config.yaml');
         if (!configContent.trim()) throw new Error(_('The current configuration is empty.'));
@@ -725,7 +749,7 @@ HWID_DEVICE_OS=${hwidDeviceOS}
         await view_asclash_utils.saveSettingsPair(settingsContent, configPath, revisions);
         // Only adopt a revision that still represents the payload we saved.
         const saved = await readSettingsSnapshot().catch(() => null);
-        const runtimeKeys = /^(?:INTERFACE_MODE|PROXY_MODE|TUN_STACK|AUTO_DETECT_LAN|AUTO_DETECT_WAN|BLOCK_QUIC|FORCE_DNS_REDIRECT|BLOCK_ENCRYPTED_DNS|DIRECT_SUBNETS(?:_URL)?|WAN_DNS_ENABLED|USE_TMPFS_RULES|DETECTED_LAN|DETECTED_WAN|INCLUDED_INTERFACES|EXCLUDED_INTERFACES|ENABLE_HWID|HWID_USER_AGENT|HWID_DEVICE_OS|DEVICE_BYPASS_IPS)=/;
+        const runtimeKeys = /^(?:INTERFACE_MODE|PROXY_MODE|TUN_STACK|AUTO_DETECT_LAN|AUTO_DETECT_WAN|BLOCK_QUIC|FORCE_DNS_REDIRECT|BLOCK_ENCRYPTED_DNS|DIRECT_SUBNETS(?:_URL)?|DIRECT_SOURCE_PORTS|WAN_DNS_ENABLED|USE_TMPFS_RULES|DETECTED_LAN|DETECTED_WAN|INCLUDED_INTERFACES|EXCLUDED_INTERFACES|ENABLE_HWID|HWID_USER_AGENT|HWID_DEVICE_OS|DEVICE_BYPASS_IPS)=/;
         const runtimeValues = content => content.split(/\r?\n/).map(line => line.trim())
             .filter(line => runtimeKeys.test(line)).sort().join('\n');
         return {
@@ -1487,6 +1511,91 @@ function isValidDirectSubnet(entry) {
     return rest.length === 0 && !!normalizeDhcpIPv4(address) && /^(?:[1-9]|[12][0-9]|3[0-2])$/.test(bits);
 }
 
+function createDirectSourcePortsSection(savedValue) {
+    const saved = savedValue ? savedValue.split(',') : [];
+    let rows = normalizeDirectSourcePorts(saved) ?? saved;
+    const protocolNames = { tcp: 'TCP', udp: 'UDP', both: _('TCP and UDP') };
+    const list = E('div', { role: 'list', style: 'display:grid;gap:6px;' });
+    const empty = E('div', { class: 'cbi-section-descr' }, _('No source-port bypass rules.'));
+    const message = E('div', { id: 'asclash-direct-ports-error', 'aria-live': 'polite', class: 'cbi-section-descr' });
+    const input = E('input', {
+        type: 'text', class: 'cbi-input-text', placeholder: '6881, 6882',
+        'aria-label': _('Source ports'), 'aria-describedby': 'asclash-direct-ports-error',
+        style: 'flex:1 1 12rem;min-width:0;max-width:24rem;'
+    });
+
+    function protocolSelect(value, label, onChange) {
+        return E('select', { class: 'cbi-input-select', 'aria-label': label, ...(onChange ? { change: onChange } : {}) },
+            Object.entries(protocolNames).map(([key, name]) =>
+                E('option', { value: key, ...(key === value ? { selected: '' } : {}) }, name)));
+    }
+    const protocol = protocolSelect('both', _('Protocol for new source ports'), null);
+    function setError() {
+        message.textContent = _('Enter source ports from 1 to 65535.');
+        input.setAttribute('aria-invalid', 'true');
+    }
+    function clearError() {
+        message.textContent = '';
+        input.removeAttribute('aria-invalid');
+    }
+    function renderRows() {
+        list.replaceChildren(...rows.map((row, index) => {
+            const [type, port] = row.split(':');
+            const valid = normalizeDirectSourcePorts([row]) !== null;
+            return E('div', { role: 'listitem', style: 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;' }, [
+                E('code', {}, valid ? port : row),
+                ...(valid ? [protocolSelect(type, _('Protocol for source port %s').format(port), event => {
+                    rows[index] = event.target.value + ':' + port;
+                })] : []),
+                E('button', {
+                    type: 'button', class: 'btn', 'aria-label': _('Remove source port %s').format(valid ? port : row),
+                    click: () => {
+                        rows.splice(index, 1);
+                        clearError();
+                        renderRows();
+                        input.focus();
+                    }
+                }, '×')
+            ]);
+        }));
+        empty.hidden = rows.length !== 0;
+    }
+    function addPending() {
+        const ports = input.value.split(/[\s,]+/).filter(Boolean);
+        const normalized = normalizeDirectSourcePorts([...rows, ...ports.map(port => protocol.value + ':' + port)]);
+        if (normalized === null) {
+            setError();
+            input.focus();
+            return false;
+        }
+        rows = normalized;
+        clearError();
+        if (ports.length) {
+            input.value = '';
+            renderRows();
+        }
+        return true;
+    }
+    input.addEventListener('input', clearError);
+    input.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        addPending();
+    });
+    renderRows();
+    return {
+        element: settingsDisclosure(_('Source ports that bypass the core'), [
+            E('p', { class: 'cbi-section-descr' },
+                _('Bypass the core for LAN IPv4 traffic from these ports in any DNS mode. Fake-IP destinations still go through the core. Save settings and restart Clash to apply.')),
+            E('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;' }, [
+                input, protocol, E('button', { type: 'button', class: 'btn', click: addPending }, _('Add source ports'))
+            ]),
+            message, empty, list
+        ]),
+        getPorts() { return addPending() ? rows.slice() : null; }
+    };
+}
+
 function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
     let subnets = [...new Set(value.split(/[\s,]+/).filter(Boolean))];
     const list = E('div', { role: 'list', style: 'flex-wrap:wrap;gap:6px;min-width:0;' });
@@ -2103,6 +2212,7 @@ return view.extend({
             fakeIPCaptureRest.trim() === 'true'
         );
         const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets, settings.directSubnetsUrl, settingsBaseline);
+        const directSourcePortsSection = createDirectSourcePortsSection(settings.directSourcePorts);
         const deviceDirectSection = createDeviceDirectSection(
             dhcpDevices ?? [],
             settings.deviceBypassIPs || [],
@@ -2185,6 +2295,8 @@ return view.extend({
                         directSubnetsSection.url.focus();
                         return;
                     }
+                    const directSourcePorts = directSourcePortsSection.getPorts();
+                    if (directSourcePorts === null) return;
                     const directSubnets = directSubnetsSection.getSubnets();
                     if (directSubnets === null) return;
                     if (directSubnets.some(entry => !isValidDirectSubnet(entry))) {
@@ -2234,7 +2346,8 @@ return view.extend({
                         blockEncryptedDns,
                         directSubnets.join(','),
                         directSubnetsUrl,
-                        settingsRevision
+                        settingsRevision,
+                        directSourcePorts
                     );
 
                     if (success) {
@@ -2420,6 +2533,7 @@ return view.extend({
             ]),
             settingsDisclosure(_('DNS and device bypass'), [additionalSettings.dns, deviceDirectSection.element]),
             directSubnetsSection.element,
+            directSourcePortsSection.element,
             additionalSettings.advanced,
             buttonContainer,
             view_asclash_utils.createVersionFooter()

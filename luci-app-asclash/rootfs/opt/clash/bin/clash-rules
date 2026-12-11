@@ -3377,6 +3377,26 @@ publish_nft_rebuild_grouped_files() {
     return "$rc"
 }
 
+# Keep this after the dedicated DNS redirect and before any proxy marking.
+# It only affects forwarded IPv4 traffic on the processed interfaces.
+apply_nft_direct_source_ports() {
+    [ -n "${firewall_config_snapshot:-}" ] || return 0
+    local file="$firewall_config_snapshot/direct-source-ports" protocol port fake_range label
+    [ -s "$file" ] || return 0
+    while IFS='|' read -r protocol port fake_range; do
+        [ -n "$protocol" ] || continue
+        label="asclash-src-port-$protocol-$port"
+        if [ -n "$fake_range" ]; then
+            label="$label-$(printf '%s' "$fake_range" | tr '/' '-')"
+            nft add rule inet clash CLASH_MARK ip daddr '!=' "$fake_range" \
+                "$protocol" sport "$port" counter return comment "$label" || return 1
+        else
+            nft add rule inet clash CLASH_MARK meta nfproto ipv4 \
+                "$protocol" sport "$port" counter return comment "$label-real" || return 1
+        fi
+    done < "$file"
+}
+
 build_nft_rules() {
     local server_ips="$1" fake_ip_range="$2" fake_ip_filter_mode="$3"
     teardown_nft_tun_forward_rules
@@ -3410,18 +3430,7 @@ build_nft_rules() {
         nft add rule inet clash CLASH_MARK meta nfproto ipv4 tcp dport 53 return
     fi
 
-    # The snapshot contains only leading DIRECT rules with NETWORK and SRC-PORT.
-    local bypass_ports="${firewall_config_snapshot:-}/source-port-bypass"
-    if [ -n "$fake_ip_range" ] && [ -n "${firewall_config_snapshot:-}" ] && [ -s "$bypass_ports" ]; then
-        local lan protocol port
-        if lan=$(device_bypass_lan); then
-            while IFS='|' read -r protocol port; do
-                nft add rule inet clash CLASH_MARK iifname "$lan" ip daddr != "$fake_ip_range" "$protocol" sport "$port" counter return comment "asclash-sport-$protocol-$port" || return 1
-            done < "$bypass_ports"
-        else
-            warn "DIRECT source-port bypass skipped: could not identify the LAN interface"
-        fi
-    fi
+    apply_nft_direct_source_ports || return 1
 
     # Exclude forwarded traffic (DNAT) from TPROXY to prevent conflicts.
     # This ensures that incoming connections for port forwarding are not hijacked
@@ -4907,8 +4916,8 @@ capture_restart_reuse_sources() {
     key=$(fakeip_whitelist_source_key) || return 1
     [ "$key" = "$(cat "${FAKEIP_WHITELIST_IPS_FILE}.source-key" 2>/dev/null)" ] || return 1
     printf 'whitelist|%s\n%s\n' "$key" "$rows"
-    if [ -s "$firewall_config_snapshot/source-port-bypass" ]; then
-        sed 's/^/source-port|/' "$firewall_config_snapshot/source-port-bypass" || return 1
+    if [ -s "$firewall_config_snapshot/direct-source-ports" ]; then
+        sed 's/^/source-port|/' "$firewall_config_snapshot/direct-source-ports" || return 1
     fi
 }
 

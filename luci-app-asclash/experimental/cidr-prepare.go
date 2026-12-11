@@ -697,7 +697,6 @@ type firewallConfig struct {
 	firewallRules      []string
 	groupedInputs      []string
 	flowConfig         bool
-	routingMode        string
 	fakeIPFilter       []string
 	subscriptions      []configProvider
 	proxyServers       []string
@@ -873,38 +872,78 @@ func (c *firewallConfig) autoProviderNames() []string {
 	return sortedUnique(names)
 }
 
-// Only leading, connection-only DIRECT rules can bypass without changing rule priority.
-func (c firewallConfig) sourcePortBypassRows() []string {
-	if !strings.EqualFold(c.routingMode, "rule") {
-		return nil
+// Source-port bypass is an ASClash setting, never inferred from core rules.
+func directSourcePortRows(settings string) ([]string, error) {
+	data, err := os.ReadFile(settings)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	const key = "DIRECT_SOURCE_PORTS="
+	var raw string
+	found := false
+	for _, line := range strings.Split(string(data), "\n") {
+		if value, ok := strings.CutPrefix(line, key); ok {
+			if found {
+				return nil, fmt.Errorf("duplicate DIRECT_SOURCE_PORTS setting")
+			}
+			found = true
+			raw = strings.TrimSpace(value)
+		}
+	}
+	if raw == "" {
+		return nil, nil
 	}
 	var rows []string
-	for _, rule := range c.Rules {
-		match := groupAction.FindStringSubmatchIndex(rule)
-		if match == nil || !strings.HasPrefix(rule, "AND,") || !strings.EqualFold(strings.TrimSpace(rule[match[2]:match[3]]), "DIRECT") {
-			break
+	for _, item := range strings.Split(raw, ",") {
+		protocol, port, ok := strings.Cut(item, ":")
+		value, portErr := strconv.ParseUint(port, 10, 16)
+		if !ok || portErr != nil || value == 0 || port != strconv.FormatUint(value, 10) ||
+			(protocol != "tcp" && protocol != "udp" && protocol != "both") {
+			return nil, fmt.Errorf("invalid DIRECT_SOURCE_PORTS entry: %q", item)
 		}
-		leaves := flatLogicLeaves(rule[4:match[0]])
-		if len(leaves) != 2 {
-			break
+		if protocol == "tcp" || protocol == "both" {
+			rows = append(rows, "tcp|"+port)
 		}
-		var protocol string
-		var port uint64
-		for _, leaf := range leaves {
-			key, value, _ := strings.Cut(leaf, ",")
-			switch strings.ToUpper(strings.TrimSpace(key)) {
-			case "NETWORK":
-				protocol = strings.ToLower(strings.TrimSpace(value))
-			case "SRC-PORT":
-				port, _ = strconv.ParseUint(strings.TrimSpace(value), 10, 64)
-			}
+		if protocol == "udp" || protocol == "both" {
+			rows = append(rows, "udp|"+port)
 		}
-		if (protocol != "udp" && protocol != "tcp") || port == 0 || port > 65535 {
-			break
-		}
-		rows = append(rows, protocol+"|"+strconv.FormatUint(port, 10))
 	}
-	return sortedUnique(rows)
+	return sortedUnique(rows), nil
+}
+
+func writeDirectSourcePorts(config firewallConfig, dir, settings string) error {
+	rows, err := directSourcePortRows(settings)
+	if err != nil {
+		return err
+	}
+	// FakeIPRange can be set even without an explicit filter mode. Never
+	// bypass the synthetic destination in general or selective interception.
+	for i, row := range rows {
+		rows[i] = row + "|" + config.FakeIPRange
+	}
+	var data string
+	if len(rows) > 0 {
+		data = strings.Join(rows, "\n") + "\n"
+	}
+	return os.WriteFile(filepath.Join(dir, "direct-source-ports"), []byte(data), 0600)
+}
+
+func directSourcePortPolicy(config firewallConfig, settings string) ([]string, error) {
+	rows, err := directSourcePortRows(settings)
+	if err != nil {
+		return nil, err
+	}
+	guard := strings.ReplaceAll(config.FakeIPRange, "/", "-")
+	if guard == "" {
+		guard = "real"
+	}
+	for i, row := range rows {
+		rows[i] = "asclash-src-port-" + strings.ReplaceAll(row, "|", "-") + "-" + guard
+	}
+	return rows, nil
 }
 
 func groupedRuleRow(rule string) (string, string) {
@@ -1441,8 +1480,6 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 				continue
 			}
 			switch key {
-			case "mode":
-				result.routingMode = configScalar(value)
 			case "dns", "rule-providers", "proxy-providers", "rules", "proxies":
 				if !mapping {
 					continue
@@ -1614,11 +1651,10 @@ func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 		providers = append(providers, strings.Join([]string{p.Name, p.Behavior, p.Type, p.Path}, "|"))
 	}
 	var fakeIP []string
-	var groupedInputs, sourcePortBypass []string
+	var groupedInputs []string
 	if policy := config.fakeIPPolicy(); policy != "" {
 		fakeIP = []string{policy}
 		groupedInputs = config.groupedInputs
-		sourcePortBypass = config.sourcePortBypassRows()
 	}
 	var groupedInputBytes int
 	for _, line := range groupedInputs {
@@ -1631,7 +1667,6 @@ func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 		"proxy-servers":          config.proxyServers,
 		"grouped-inputs":         groupedInputs, "grouped-rules": config.GroupedRules,
 		"grouped-diagnostics": config.GroupedDiagnostics,
-		"source-port-bypass":  sourcePortBypass,
 	} {
 		// Omit oversized evidence. The parsed rules remain usable, but the
 		// Shell capture path will mark the evidence as incomplete.
@@ -2687,12 +2722,20 @@ func run(args []string) error {
 		}
 		return groupedRefreshBatch(previous, next, os.Stdout)
 	}
-	if len(args) == 1 && args[0] == "read-source-port-bypass" {
+	if len(args) == 2 && args[0] == "validate-direct-source-ports" {
+		_, err := directSourcePortRows(args[1])
+		return err
+	}
+	if len(args) == 2 && args[0] == "direct-source-port-policy" {
 		config, err := readFirewallConfig(os.Stdin)
 		if err != nil {
 			return err
 		}
-		for _, row := range config.sourcePortBypassRows() {
+		rows, err := directSourcePortPolicy(config, args[1])
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
 			if _, err := fmt.Fprintln(os.Stdout, row); err != nil {
 				return err
 			}
@@ -2730,6 +2773,11 @@ func run(args []string) error {
 				return err
 			}
 			if err := os.WriteFile(filepath.Join(args[1], "direct-subnets"), []byte(strings.Join(rows, "\n")), 0600); err != nil {
+				return err
+			}
+		}
+		if len(args) >= 3 {
+			if err := writeDirectSourcePorts(config, args[1], args[2]); err != nil {
 				return err
 			}
 		}

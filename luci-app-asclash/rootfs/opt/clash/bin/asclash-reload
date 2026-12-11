@@ -30,8 +30,9 @@ if ! active_chain=$(nft list chain inet clash CLASH_MARK 2>/dev/null); then
     printf '%s\n' 'Could not verify the active firewall. Restart the service to apply the configuration.' >&2
     exit 13
 fi
-applied=$(printf '%s\n' "$active_chain" | sed -nE 's/.* comment "asclash-sport-(tcp|udp)-([0-9]+)".*/\1|\2/p' | LC_ALL=C sort -u)
-wanted=$("$helper" read-source-port-bypass < "$CONFIG_FILE") || exit 1
+applied=$(printf '%s\n' "$active_chain" |
+    sed -nE 's/.* comment "(asclash-src-port-[^"]+|asclash-sport-[^"]+)".*/\1/p' | LC_ALL=C sort -u)
+wanted=$("$helper" direct-source-port-policy /opt/clash/settings < "$CONFIG_FILE") || exit 13
 if [ "$applied" != "$wanted" ]; then
     printf '%s\n' 'Changes to DIRECT source-port bypass require a service restart.' >&2
     exit 13

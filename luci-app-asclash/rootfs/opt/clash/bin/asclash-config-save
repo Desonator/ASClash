@@ -113,6 +113,12 @@ queue_status() {
     write_status queued
 }
 
+validate_direct_source_ports() {
+    # Older installed configurations may not have this setting.
+    ! grep -q '^DIRECT_SOURCE_PORTS=' "$1" ||
+        "$CLASH_DIR/lib/grouped-go/cidr-intersect" validate-direct-source-ports "$1"
+}
+
 save_pair() (
     local backup="" config_destination="$CONFIG_FILE" linked=false applied=false committed=false result=failed status
     finish() {
@@ -146,6 +152,7 @@ save_pair() (
         result=conflict
         exit 1
     fi
+    validate_direct_source_ports "$settings_stage" || exit 1
     if [ "$config_stage" = '-' ]; then
         mv -f "$settings_stage" "$SETTINGS_FILE" || exit 1
         result=done
@@ -668,6 +675,9 @@ case "${1:-}" in
         if [ "$current" != "$3" ]; then
             printf '%s\n' 'Configuration changed after it was read' >&2
             exit 3
+        fi
+        if [ "$target" = "$SETTINGS_FILE" ]; then
+            validate_direct_source_ports "$2" || exit 1
         fi
         next=$(revision "$2") || exit 1
         if [ "$target" = "$CONFIG_FILE" ] && [ -L "$target" ]; then

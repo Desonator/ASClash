@@ -520,6 +520,29 @@ async function checkSettingsKeepsCurrentReleaseSource() {
     }
 }
 
+async function checkDirectSourcePortSettings() {
+    let content = 'PROXY_MODE=mixed\nDIRECT_SOURCE_PORTS=both:6881\n';
+    let revision = 'first';
+    let writes = 0;
+    const { loadSettingsForm, saveSettings } = createSettingsForm(async path =>
+        path.endsWith('config.yaml') ? 'mode: rule\n' : content, {
+        configRevisions: async () => ({ settings: revision, config: 'same-config' }),
+        saveSettingsPair: async (payload, stage) => {
+            assert.equal(stage, null);
+            content = payload;
+            revision = 'written-' + ++writes;
+        }
+    });
+    assert.equal((await loadSettingsForm()).settings.directSourcePorts, 'both:6881');
+    assert.equal(await saveSettings(...settingsArgs, revision, ['tcp:0']), false);
+    assert.equal(writes, 0);
+    assert.equal((await saveSettings(...settingsArgs, revision, ['udp:6881', 'tcp:6881', 'udp:7'])).needsRestart, true);
+    assert.match(content, /^DIRECT_SOURCE_PORTS=udp:7,both:6881$/m);
+    assert.equal((await saveSettings(...settingsArgs, revision, ['both:6881', 'udp:7'])).changed, false);
+    assert.equal((await saveSettings(...settingsArgs, revision, [])).needsRestart, true);
+    assert.doesNotMatch(content, /^DIRECT_SOURCE_PORTS=/m);
+}
+
 async function checkSettingsFormSnapshot() {
     let content = 'PROXY_MODE=mixed\n';
     let revision = 'first';
@@ -584,6 +607,7 @@ async function checkSettingsFormSnapshot() {
     await checkSettingsReadFailure();
     await checkSettingsKeepsCurrentReleaseSource();
     await checkSettingsFormSnapshot();
+    await checkDirectSourcePortSettings();
     await checkRetargetedEditor();
     console.log('Config staging, reload rejection and lost RPC response checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

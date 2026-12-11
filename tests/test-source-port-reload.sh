@@ -10,12 +10,12 @@ awk '/^helper=/{active=1} /^\. \/opt\/clash\/lib\/yaml-scalar.sh/{exit} active{p
 
 cat > "$work/helper" <<'HELPER'
 #!/bin/sh
-[ "$1" = read-source-port-bypass ] || exit 2
+[ "$1" = direct-source-port-policy ] || exit 2
 cat
 HELPER
 chmod +x "$work/helper"
-printf '%s\n' 'tcp|6881' 'udp|6881' > "$work/both"
-printf '%s\n' 'tcp|6881' 'udp|6882' > "$work/changed"
+printf '%s\n' 'asclash-src-port-tcp-6881-real' 'asclash-src-port-udp-6881-real' > "$work/both"
+printf '%s\n' 'asclash-src-port-tcp-6881-198.18.0.0-15' 'asclash-src-port-udp-6881-198.18.0.0-15' > "$work/changed"
 : > "$work/empty"
 export WORK="$work"
 
@@ -26,9 +26,10 @@ check() {
         nft() {
             case "$ACTIVE" in
                 both)
-                    printf "%s\n" "counter return comment \"asclash-sport-udp-6881\""
-                    printf "%s\n" "counter return comment \"asclash-sport-tcp-6881\""
+                    printf "%s\n" "counter return comment \"asclash-src-port-udp-6881-real\""
+                    printf "%s\n" "counter return comment \"asclash-src-port-tcp-6881-real\""
                     ;;
+                legacy) printf "%s\n" "counter return comment \"asclash-sport-tcp-6881\"" ;;
                 empty) : ;;
                 error) return 1 ;;
             esac
@@ -47,5 +48,6 @@ check 0 empty empty
 check 13 both empty
 check 13 empty both
 check 13 changed both
+check 13 empty legacy
 check 13 empty error
 echo 'Reload requires restart on source-port changes or unreadable firewall state.'

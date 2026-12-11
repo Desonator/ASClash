@@ -48,7 +48,11 @@ if [ "$1" = preview-fakeip-filter ]; then
     cat
     exit 0
 fi
-[ "$1" != read-source-port-bypass ] || exit 0
+[ "$1" != direct-source-port-policy ] || exit 0
+if [ "$1" = validate-direct-source-ports ]; then
+    grep -q "DIRECT_SOURCE_PORTS=bad" "$2" && exit 1
+    exit 0
+fi
 if [ "$1" = fake-ip-policy ]; then
     sed -n 's/^policy: //p'
     exit 0
