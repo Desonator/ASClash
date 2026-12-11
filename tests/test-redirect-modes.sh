@@ -32,6 +32,7 @@ if get_config_redirect_port; then exit 1; fi
 
 nft() { printf '%s\n' "$*"; }
 msg() { :; }
+get_wan_interface() { [ "$1" = true ] && printf "%s\n" upstream0; }
 is_ipcidr_whitelist_mode() { return 1; }
 MARK_TPROXY=0x0001
 MARK_TUN_UDP=0x0003
@@ -49,6 +50,14 @@ for PROXY_MODE in redirect_tun redirect_tproxy; do
     [ "$(grep -Fc 'meta mark 0x0001 meta l4proto tcp ct mark set ct mark or 0x40000000 counter redirect to :17893' "$work/$PROXY_MODE.nft")" -eq 2 ]
     grep -Fq 'tcp_redirect_guard tcp dport 17893 counter drop' "$work/$PROXY_MODE.nft"
     unshare -Urn "${NFT_BIN:-nft}" -c -f "$work/$PROXY_MODE.nft"
+    {
+        printf '%s\n' 'add table inet clash' 'add chain inet clash CLASH_MARK' \
+            'add chain inet clash proxy { type filter hook prerouting priority -100; policy accept; }'
+        apply_nft_marking_mangle ''
+        apply_nft_tcp_redirect
+        apply_nft_tproxy_proxy
+    } > "$work/$PROXY_MODE-full.nft"
+    unshare -Urn "${NFT_BIN:-nft}" -c -f "$work/$PROXY_MODE-full.nft"
 done
 ! grep -Fq 'tproxy ip to' "$work/redirect_tun.nft"
 grep -Fq 'meta mark 0x0003 meta l4proto udp counter tproxy ip to 127.0.0.1:7894' "$work/redirect_tproxy.nft"
@@ -100,6 +109,25 @@ if [ -n "${DNSMASQ_BIN:-}" ]; then
         query_udp || { cat "$work/dns.log" >&2; exit 1; }
         "$nft_bin" list chain inet clash CLASH_MARK |
             grep -Eq "udp counter packets [1-9][0-9]* .*mark set 0x00000003"
+
+        # A fresh connection outside Fake-IP is not marked in selective mode
+        # but is forwarded to the same TUN DNS server in general mode.
+        nsenter -t "$upstream" -n ip addr add 198.20.0.9/32 dev upstream0
+        ip route add 198.20.0.9/32 dev clash-tun
+        nsenter -t "$upstream" -n "$DNSMASQ_BIN" --no-daemon --conf-file=/dev/null --no-resolv \
+            --no-hosts --listen-address=198.20.0.9 --bind-interfaces --port=5353 \
+            --address=/audit.test/192.0.2.99 > "$work/full-dns.log" 2>&1 &
+        full_dns=$!
+        trap "kill $client $upstream $dns $full_dns 2>/dev/null || :; wait 2>/dev/null || :" EXIT
+        "$nft_bin" flush chain inet clash CLASH_MARK
+        sed -n "/^add rule inet clash CLASH_MARK /p" "$work/redirect_tun-full.nft" |
+            "$nft_bin" -f -
+        nsenter -t "$client" -n "$work/query" udp 192.0.2.2 audit.test 192.0.2.99 198.20.0.9:5353 ||
+            { cat "$work/full-dns.log" >&2; exit 1; }
+        "$nft_bin" list chain inet clash CLASH_MARK |
+            grep -Eq "udp counter packets [1-9][0-9]* .*asclash-full-udp"
+        "$nft_bin" flush chain inet clash CLASH_MARK
+        sed -n "/^add rule inet clash CLASH_MARK /p" "$work/redirect_tun.nft" | "$nft_bin" -f -
 
         # Replace the tunnel path with one reachable only from the main table.
         ip link set clash-tun name audit-wan

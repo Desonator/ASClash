@@ -59,8 +59,10 @@ done
 	eval "$(extract_function is_ipcidr_whitelist_mode)"
 	eval "$(extract_function apply_nft_marking_mangle)"
 	eval "$(extract_function apply_nft_output_rules)"
-	nft() { printf '%s\n' "$*"; }
+	eval "$(extract_function nft_stage_command)"
+	nft() { nft_stage_command "$@"; }
 	msg() { :; }
+	get_wan_interface() { [ "$1" = true ] && printf "%s\n" pppoe-wan; }
 	apply_nft_interface_exclusion_output() { :; }
 	apply_nft_clash_exclusions_output() { :; }
 	FAKEIP_WHITELIST_IPS_FILE="$TEST_DIR/cidrs"
@@ -76,7 +78,18 @@ done
 	FAKE_IP_FILTER_MODE=
 	apply_nft_marking_mangle '' > "$TEST_DIR/mangle"
 	apply_nft_output_rules '' '' '' '' > "$TEST_DIR/output"
-	[ ! -s "$TEST_DIR/mangle" ]
+	grep -Fq 'meta nfproto ipv4 iifname "pppoe-wan" return' "$TEST_DIR/mangle"
+	grep -Fq 'meta nfproto ipv4 iifname "lo" return' "$TEST_DIR/mangle"
+	grep -Fq 'meta nfproto ipv4 iifname "clash-tun" return' "$TEST_DIR/mangle"
+	grep -Fq 'fib daddr type unicast ct direction original meta mark 0 meta l4proto tcp counter meta mark set 1 comment "asclash-full-tcp"' "$TEST_DIR/mangle"
+	grep -Fq 'fib daddr type unicast ct direction original meta mark 0 meta l4proto udp counter meta mark set 3 comment "asclash-full-udp"' "$TEST_DIR/mangle"
+	! grep -Fq '@fakeip_whitelist' "$TEST_DIR/mangle"
+	for PROXY_MODE in tun tproxy mixed redirect_tun redirect_tproxy; do
+		case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) udp_mark=3 ;; *) udp_mark=1 ;; esac
+		apply_nft_marking_mangle '' > "$TEST_DIR/mangle"
+		grep -Fq "meta l4proto tcp counter meta mark set 1 comment \"asclash-full-tcp\"" "$TEST_DIR/mangle"
+		grep -Fq "meta l4proto udp counter meta mark set $udp_mark comment \"asclash-full-udp\"" "$TEST_DIR/mangle"
+	done
 	if grep -Fq 'meta mark set' "$TEST_DIR/output"; then exit 1; fi
 	grep -Fq 'ip daddr @direct_subnets return' "$TEST_DIR/output"
 )

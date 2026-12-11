@@ -2746,15 +2746,29 @@ apply_nft_server_exclusions_mangle() {
     msg "Proxy server IPs excluded from proxy in mangle via nft set"
 }
 
-# For nftables - mark Fake-IP and matching real IPv4 destinations.
-# TPROXY/TUN: both TCP and UDP get mark 0x0001
-# MIXED:      TCP gets 0x0001 (TPROXY → table 100 → lo), UDP gets 0x0003 (TUN → table 101 → clash-tun)
+# For nftables - mark selected Fake-IP/CIDR destinations, or all eligible
+# forwarded IPv4 TCP/UDP when no selective policy is configured.
 apply_nft_marking_mangle() {
-    local fake_ip_range="$1"
-    [ -n "$fake_ip_range" ] || return 0
-    # In MIXED mode UDP uses a separate mark so it can be routed to a different table
-    local udp_mark="$MARK_TPROXY"
+    local fake_ip_range="$1" udp_mark="$MARK_TPROXY" wan
     case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) udp_mark="$MARK_TUN_UDP" ;; esac
+
+    if [ -z "$fake_ip_range" ]; then
+        # The existing CLASH_MARK jump determines the eligible interfaces.
+        # Exclude the detected uplink even if it was included manually, and
+        # keep replies, router-local services and packets from the core out.
+        wan=$(get_wan_interface true) || return 1
+        if [ -n "$wan" ]; then
+            nft add rule inet clash CLASH_MARK meta nfproto ipv4 iifname "$wan" return || return 1
+        fi
+        nft add rule inet clash CLASH_MARK meta nfproto ipv4 iifname lo return || return 1
+        nft add rule inet clash CLASH_MARK meta nfproto ipv4 iifname clash-tun return || return 1
+        nft add rule inet clash CLASH_MARK meta nfproto ipv4 fib daddr type unicast ct direction original \
+            meta mark 0 meta l4proto tcp counter meta mark set "$MARK_TPROXY" comment asclash-full-tcp || return 1
+        nft add rule inet clash CLASH_MARK meta nfproto ipv4 fib daddr type unicast ct direction original \
+            meta mark 0 meta l4proto udp counter meta mark set "$udp_mark" comment asclash-full-udp || return 1
+        msg "Full IPv4 TCP/UDP interception enabled for eligible forwarded traffic"
+        return 0
+    fi
 
     nft add rule inet clash CLASH_MARK ip daddr "$fake_ip_range" meta l4proto tcp counter meta mark set "$MARK_TPROXY"
     nft add rule inet clash CLASH_MARK ip daddr "$fake_ip_range" meta l4proto udp counter meta mark set "$udp_mark"
@@ -3486,7 +3500,7 @@ build_nft_rules() {
         grouped_use_regular_chain=true apply_grouped_port_nft_rules || return 1
     fi
 
-    profile_run firewall_nft_marking apply_nft_marking_mangle "$fake_ip_range"
+    profile_run firewall_nft_marking apply_nft_marking_mangle "$fake_ip_range" || return 1
     apply_nft_traffic_observation || return 1
 
     profile_run firewall_nft_redirect apply_nft_tcp_redirect

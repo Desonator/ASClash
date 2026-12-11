@@ -109,7 +109,7 @@ Set `AUTO_FAKEIP_WHITELIST="false"` in `/opt/clash/settings` to manage the uncon
 <details>
 <summary>Fake-IP, real addresses and bypass precedence</summary>
 
-Selective interception and CIDR/AND list generation require `dns.enable: true`, `dns.enhanced-mode: fake-ip`, and an explicit `fake-ip-filter-mode: blacklist`, `whitelist`, or `rule`. When the key is omitted, Mihomo defaults to `blacklist` for DNS while ASClash leaves automatic interception and CIDR/AND lists inactive. If clients use Mihomo DNS, set the mode explicitly so ASClash can intercept connections to the returned Fake-IP addresses.
+Selective interception and CIDR/AND list generation require `dns.enable: true`, `dns.enhanced-mode: fake-ip`, and an explicit `fake-ip-filter-mode: blacklist`, `whitelist`, or `rule`. When the key is omitted, Mihomo defaults to `blacklist` for DNS while ASClash skips selective CIDR/AND lists and uses general TCP/UDP interception on the managed interfaces.
 
 | `fake-ip-filter-mode` | What Mihomo DNS returns |
 | --- | --- |
@@ -119,7 +119,7 @@ Selective interception and CIDR/AND list generation require `dns.enable: true`, 
 
 In `blacklist`, the CIDR interception list comes from supported entries under `rules` and the providers they reference. Domain exclusions in `fake-ip-filter` only determine the DNS answer. In `whitelist` and `rule`, the list builder also considers supported provider references in filter entries that assign Fake-IP.
 
-With `redir-host`, `normal` or the core's DNS disabled, ASClash leaves automatic TCP/UDP interception and CIDR/AND interception lists inactive. Features explicitly enabled in LuCI, such as DNS redirection, QUIC blocking, and device or subnet bypass, still apply. CIDR import for bypass works independently. Apply a Fake-IP mode change with a service restart.
+With `redir-host`, `normal`, the core's DNS disabled, or Fake-IP without an explicit `fake-ip-filter-mode`, ASClash skips CIDR/AND interception lists and sends eligible IPv4 TCP/UDP from managed interfaces to the core, which decides how to route each connection. This general rule does not capture router-local destinations, detected WAN ingress, replies, or connections originating on the router. Features explicitly enabled in LuCI, such as DNS redirection, QUIC blocking, and device or subnet bypass, still apply. CIDR import for bypass works independently. Apply a Fake-IP mode change with a service restart.
 
 In `rule` mode, put the intended `real-ip` exceptions before overlapping `fake-ip` rules and finish the list with a suitable `MATCH` action. `RULE-SET,geosite-ru,real-ip` covers the entries in the selected `geosite-ru` provider. Use a separate suffix rule such as `DOMAIN-SUFFIX,ru,real-ip` for a DNS exception based on the whole zone suffix.
 
