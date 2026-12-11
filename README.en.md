@@ -2,13 +2,20 @@
 
 [Русский](README.md) · [Releases](https://github.com/Desonator/ASClash/releases) · [Report an issue](https://github.com/Desonator/ASClash/issues)
 
-ASClash is a LuCI application for managing Mihomo and selectively intercepting IPv4 traffic. It configures the router's firewall, routing and DNS. Your `config.yaml` determines what happens to connections that reach Mihomo. Devices and subnets explicitly assigned to ASClash bypass can reach the network directly, without passing through the core.
+ASClash is a LuCI application for managing Mihomo and selectively intercepting IPv4 traffic. It configures the router's firewall, routing and DNS.
 
-[Quick start](#quick-start) · [Features](#what-the-asclash-fork-adds) · [Common tasks](#common-tasks) · [LuCI guide](#luci-guide) · [Technical reference](#technical-reference) · [Maintenance](#updates-backups-and-removal)
+Your `config.yaml` determines what happens to connections that reach Mihomo. Devices and subnets explicitly assigned to ASClash bypass can reach the network directly, without passing through the core.
+
+**Get started:** [Quick start](#quick-start) · [Common tasks](#common-tasks) · [LuCI guide](#luci-guide)
+
+**Explore:** [Features](#what-the-asclash-fork-adds) · [Technical reference](#technical-reference) · [Maintenance](#updates-backups-and-removal)
 
 ## Quick start
 
-Packages are built for **OpenWrt 24.10.8 (`.ipk`)** and **25.12.6 (`.apk`)**. You need firewall4/nftables, access to the package feeds for your firmware, and enough storage for the app, core and rule lists.
+> [!NOTE]
+> Packages are built for **OpenWrt 24.10.8 (`.ipk`)** and **25.12.6 (`.apk`)**.
+>
+> You need firewall4/nftables, access to the package feeds for your firmware, and enough storage for the app, core and rule lists.
 
 ### 1. Install the app and core
 
@@ -21,7 +28,10 @@ sh /tmp/install-asclash.sh
 
 The script checks the firmware architecture against the package manager and selects an exact asset from the latest stable ASClash release. Choose official Mihomo or Prizrak-Core. The script checks that the downloaded core runs before installing the package. For unattended source selection, run `ASCLASH_KERNEL_SOURCE=official sh /tmp/install-asclash.sh` or replace `official` with `prizrak`. The installer can also reuse a saved source.
 
-Plan for a brief interruption if the installer has to stop Clash to replace a running core. If the router cannot download the script over HTTPS, download it on your computer and copy it to `/tmp`.
+> [!WARNING]
+> Plan for a brief interruption if the installer has to stop Clash to replace a running core.
+>
+> If the router cannot download the script over HTTPS, download it on your computer and copy it to `/tmp`.
 
 ### 2. Configure and start ASClash
 
@@ -56,7 +66,9 @@ Package dependencies include LuCI, firewall4, `kmod-nft-tproxy`, `kmod-tun`, `co
 
 ASClash is based on the [SSClash LuCI application by ZeroChaos](https://github.com/zerolabnet/SSClash). It develops selective interception, direct access, DNS controls and diagnostics. The features below describe this fork.
 
-### Selective interception and rule lists
+### Network and interception
+
+#### Selective interception and rule lists
 
 Choose which interfaces ASClash handles and how it intercepts TCP and UDP. Five combinations of Tproxy, Redir and Tun let you use one method for both protocols or handle them separately.
 
@@ -133,7 +145,7 @@ The observed selective interception badge uses LAN traffic. After startup, it ne
 
 </details>
 
-### Direct access for devices and traffic that bypasses the core
+#### Direct access for devices and traffic that bypasses the core
 
 Give a phone, TV or other device with a permanent DHCP reservation direct access from LuCI. Its IPv4 traffic on the managed LAN bypasses Mihomo and uses a separate DNS path. The device can then use ordinary OpenWrt routing.
 
@@ -150,7 +162,7 @@ Public GitHub file links include `blob`, `raw` and supported GitHub links throug
 
 </details>
 
-### Client DNS and WAN DNS
+#### Client DNS and WAN DNS
 
 Forced DNS sends ordinary DNS requests from managed clients through the router, including requests from devices configured with another IPv4 resolver. A separate switch blocks DoT and DoQ on the standard port. Direct-access devices are exempt from this block.
 
@@ -169,7 +181,9 @@ For direct-access devices, the main dnsmasq instance still handles local names. 
 
 </details>
 
-### Core, configuration and updates
+### Core, profiles and dashboard
+
+#### Core, configuration and updates
 
 The Status tab shows the installed core, its version and the source selected for the next download. Choose official Mihomo, Prizrak-Core or a compatible custom repository. App updates match your router's package architecture and package manager. Core updates are available separately.
 
@@ -185,7 +199,7 @@ The YAML editor validates the configuration with the installed core. You can sav
 
 </details>
 
-### Core dashboard
+#### Core dashboard
 
 Select **Open Dashboard** in Configuration to open the dashboard served by the core. Set its directory and download URL in YAML with `external-ui` and `external-ui-url`. On first installation, the package seeds `/opt/clash/ui` if the directory is absent.
 
@@ -198,7 +212,7 @@ The core handles downloads from `external-ui-url`. The sample configuration uses
 
 </details>
 
-### Local configuration and URL downloads
+#### Local configuration and URL downloads
 
 ASClash can run YAML you edit locally or a complete Mihomo configuration from an HTTPS subscription. Switching to a URL keeps the local configuration available. The Configuration source badge shows which profile is active, and the editor title shows which YAML is open.
 
@@ -215,7 +229,7 @@ ASClash inserts its managed proxy-mode and Tun stack settings during YAML prepar
 
 </details>
 
-### Fake-IP filter assistant
+#### Fake-IP filter assistant
 
 Enable the Fake-IP assistant under **Settings → Additional Settings** to preview a proposed Whitelist or Rule filter in the local editor. You can accept it into your draft or cancel it. The regular configuration save action applies accepted changes.
 
@@ -226,7 +240,7 @@ The assistant uses domain rules and references to providers. Supported IPv4 fire
 
 </details>
 
-### Subscription device profile
+#### Subscription device profile
 
 Under **Configuration → Configuration source → Subscription device profile**, you can set the User-Agent, HWID, device model and OS details. The profile is shared by URL downloads and HTTP proxy providers. Sending additional headers is controlled separately for the two uses.
 
@@ -249,7 +263,9 @@ For a custom **AX6S** template in Remnawave, set the device model to `AX6S`, ena
 
 </details>
 
-### Diagnostics and reliable rule refresh
+### Diagnostics and performance
+
+#### Diagnostics and reliable rule refresh
 
 LuCI shows whether the service is running, whether the API responds, and whether the live firewall, routes and interfaces match the selected mode. The interception badge reflects observed LAN traffic. Diagnostics also reports DNS, bypass and the most recent rule-list cycle. The log provides details about failures and the last startup.
 
@@ -285,7 +301,7 @@ Remove secrets, subscription URLs and tokens before posting logs. For DNS issues
 
 </details>
 
-### Smart groups
+#### Smart groups
 
 With a compatible core, enable the Smart weights display in Additional Settings to see group members and weights on Status. The Smart card supports manual refresh.
 
@@ -296,9 +312,12 @@ LuCI requests weights through the installed core's API. Support for `type: smart
 
 </details>
 
-### Flow offload
+#### Flow offload
 
-Flow offload changes the router-wide OpenWrt firewall setting. Enable software or hardware offload only with `dns.enable: true`, `dns.enhanced-mode: fake-ip`, and an explicit `fake-ip-filter-mode` of `blacklist`, `whitelist`, or `rule`. In other modes, including Fake-IP without an explicit `fake-ip-filter-mode`, choose **Disabled** so offloaded flows do not bypass ASClash interception rules.
+> [!IMPORTANT]
+> Flow offload changes the router-wide OpenWrt firewall setting. Enable software or hardware offload only with `dns.enable: true`, `dns.enhanced-mode: fake-ip`, and an explicit `fake-ip-filter-mode` of `blacklist`, `whitelist`, or `rule`.
+>
+> In other modes, including Fake-IP without an explicit `fake-ip-filter-mode`, choose **Disabled** so offloaded flows do not bypass ASClash interception rules.
 
 <details>
 <summary>What trial application checks</summary>
@@ -309,7 +328,7 @@ You have 45 seconds to confirm a trial. Check a fresh connection after changing 
 
 </details>
 
-### Advanced settings
+#### Advanced settings
 
 In Settings, proxy mode, Tun stack and flow offload share a card. Interfaces, DNS and device bypass, Traffic that bypasses the core, and additional settings follow below. After **Save Settings**, LuCI shows a result. It prompts you to restart Clash when service settings or its YAML changed.
 
