@@ -14,6 +14,14 @@ let configApplyInProgress = false;
 
 view_asclash_utils.bumpRpcTimeout();
 
+let serviceActionInProgress = false;
+
+function setServiceActionInProgress(inProgress) {
+    serviceActionInProgress = inProgress;
+    if (startStopButton) startStopButton.disabled = inProgress;
+    if (restartButton) restartButton.disabled = inProgress;
+}
+
 const getServiceStatus = function(fallback) {
     return view_asclash_utils.getClashRunning(fallback);
 };
@@ -35,7 +43,8 @@ function watchListProgress(previous) {
 }
 
 async function toggleService() {
-    if (startStopButton) startStopButton.disabled = true;
+    if (serviceActionInProgress) return;
+    setServiceActionInProgress(true);
     try {
         const readServiceState = () => getServiceStatus(null);
         const running = await readServiceState();
@@ -70,13 +79,13 @@ async function toggleService() {
     } catch (e) {
         ui.addNotification(null, E('p', _('Could not change the Clash service state: %s').format(e.message)), 'error');
     } finally {
-        if (startStopButton) startStopButton.disabled = false;
+        setServiceActionInProgress(false);
     }
 }
 
 async function restartService() {
-    if (restartButton) restartButton.disabled = true;
-    if (startStopButton) startStopButton.disabled = true;
+    if (serviceActionInProgress) return;
+    setServiceActionInProgress(true);
     try {
         ui.addNotification(null, E('p', _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.')), 'info');
         const { restarted, progress } = await view_asclash_utils.restartCoreWithLists(90000);
@@ -95,8 +104,7 @@ async function restartService() {
     } catch (e) {
         ui.addNotification(null, E('p', _('Failed to restart Clash service: %s').format(e.message)), 'error');
     } finally {
-        if (restartButton) restartButton.disabled = false;
-        if (startStopButton) startStopButton.disabled = false;
+        setServiceActionInProgress(false);
     }
 }
 
