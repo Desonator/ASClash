@@ -39,6 +39,7 @@ let appliedDigest = '';
 let serviceRunning = true;
 let failSettings = false;
 let packets = 8;
+let routingMode = '';
 let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
 const mockFs = {
 	async read(file) {
@@ -57,6 +58,16 @@ const mockFs = {
 	},
 	async exec(file, args) {
 		calls.push([file, ...args].join(' '));
+		if (routingMode && file === '/sbin/ip') {
+			if (args[0] === 'rule') return { code: 0, stdout: '1000: from all fwmark 0x1 lookup 100\n1001: from all fwmark 0x3 lookup 101' };
+			if (args[0] === 'route') {
+				const local = args[3] === '100' ? routingMode !== 'tun' : routingMode === 'redirect_tproxy';
+				return { code: 0, stdout: local ? 'local default dev lo' : 'default dev clash-tun' };
+			}
+		}
+		if (routingMode && args.join(' ') === 'list chains inet')
+			return { code: 0, stdout: 'table inet clash {\nchain mangle {}\nchain proxy {}\nchain CLASH_MARK {}\nchain tcp_redirect_prerouting {}\nchain tcp_redirect_output {}\n}' };
+		if (args.join(' ') === 'list flowtables') return { code: 0, stdout: 'mock flowtables' };
 		if (args.includes('CLASH_MARK')) return { code: 0, stdout: groupedJump ? 'jump CLASH_GROUPED' : grouped.output };
 		if (args[0] === 'version') return { code: 0, stdout: '{}\n200' };
 		if (args[0] === 'device-bypass-status') return { code: 0, stdout: [
@@ -194,6 +205,49 @@ async function checkPolling() {
 	calls.length = 0;
 	assert.strictEqual((await diagnostics.load()).wanDnsEnabled, false);
 	assert(!calls.some(call => call.endsWith('device-bypass-status')));
+
+	let previous = refreshed;
+	for (const [mode, routes] of [
+		['redirect_tproxy', ['route show table 101']],
+		['redirect_tun', ['route show table 101', 'link show clash-tun']],
+		['tproxy', ['route show table 100']],
+		['tun', ['route show table 100', 'link show clash-tun']],
+		['mixed', ['route show table 100', 'route show table 101', 'link show clash-tun']]
+	]) {
+		routingMode = mode;
+		settings = 'PROXY_MODE=' + mode + '\nWAN_DNS_ENABLED=true';
+		calls.length = 0;
+		previous = await diagnostics.load(previous);
+		assert.deepStrictEqual(calls.filter(call => /^\/sbin\/ip (route|link) /.test(call)).map(call => call.slice('/sbin/ip '.length)), routes);
+		assert.strictEqual(String(overviewBadges(previous)[2].children), 'Consistent');
+		assert(!calls.some(call => call.endsWith('list flowtables')));
+	}
+
+	routingMode = 'redirect_tproxy';
+	settings = 'PROXY_MODE=redirect_tproxy\nWAN_DNS_ENABLED=true';
+	calls.length = 0;
+	previous = await diagnostics.load(previous);
+	previous = await diagnostics.load(previous);
+	const execCalls = calls.filter(call => call.includes(' '));
+	assert.strictEqual(execCalls.length, 20); // Previously 26 for this fixture.
+	assert(!execCalls.some(call => /list flowtables|table 100|link show clash-tun/.test(call)));
+
+	function findRawDetails(node) {
+		if (node?.tag === 'details' && String(node.children[0].children) === 'Raw network details') return node;
+		if (Array.isArray(node?.children)) return node.children.map(findRawDetails).find(Boolean);
+	}
+	calls.length = 0;
+	const raw = findRawDetails(diagnostics.renderSections(previous).modeCard);
+	assert(raw);
+	assert.deepStrictEqual(calls, []);
+	const details = await raw.diagnosticsContent();
+	assert.deepStrictEqual(calls.sort(), [
+		'/sbin/ip link show clash-tun',
+		'/sbin/ip route show table 100',
+		'/usr/sbin/nft list flowtables'
+	]);
+	assert(details.some(node => node.children === 'mock flowtables'));
+	assert(details.some(node => node.children === 'local default dev lo'));
 	console.log('Diagnostics polling, cached summaries and DIRECT counters passed.');
 }
 checkPolling().catch(error => {

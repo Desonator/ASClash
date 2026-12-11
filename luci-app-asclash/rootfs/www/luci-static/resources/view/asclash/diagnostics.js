@@ -518,7 +518,7 @@ function detailsPane(title, content, heading, className) {
 	]);
 	details.diagnosticsContent = content;
 	let sequence = 0;
-	details.addEventListener('toggle', async () => {
+	details.refreshDiagnosticsContent = async () => {
 		const request = ++sequence;
 		if (!details.open) return;
 		body.textContent = _('Loading…');
@@ -528,16 +528,19 @@ function detailsPane(title, content, heading, className) {
 		} catch (_e) {
 			if (request === sequence) body.textContent = _('Diagnostics refresh failed');
 		}
-	});
+	};
+	details.addEventListener('toggle', details.refreshDiagnosticsContent);
 	return details;
 }
 
-function patchDiagnosticsSection(container, next) {
+function patchDiagnosticsSection(container, next, manualRefresh) {
 	const markup = next.outerHTML;
 	if (container.diagnosticsMarkup === markup) {
 		const readers = new Map([...next.querySelectorAll('details')].map(details => [details.firstChild.dataset.diagnosticsLabel, details.diagnosticsContent]));
-		for (const details of container.querySelectorAll('details'))
+		for (const details of container.querySelectorAll('details')) {
 			details.diagnosticsContent = readers.get(details.firstChild.dataset.diagnosticsLabel);
+			if (manualRefresh && details.open) details.refreshDiagnosticsContent();
+		}
 		return;
 	}
 	const open = new Set([...container.querySelectorAll('details[open] > summary')].map(item => item.dataset.diagnosticsLabel));
@@ -589,22 +592,46 @@ function formatBypassPackets(value, previous) {
 	return previous != null && value > previous ? `${value} (+${value - previous})` : String(value);
 }
 
+function configuredProxyMode(settings) {
+	return String(settings || '').match(/^PROXY_MODE=(\S+)/m)?.[1].toLowerCase() || 'unknown';
+}
+
+const routingCommands = {
+	route100: ['route', 'show', 'table', '100'],
+	route101: ['route', 'show', 'table', '101'],
+	tunLink: ['link', 'show', 'clash-tun']
+};
+
+const modeRoutingChecks = {
+	mixed: ['route100', 'route101', 'tunLink'],
+	tproxy: ['route100'],
+	tun: ['route100', 'tunLink'],
+	redirect_tproxy: ['route101'],
+	redirect_tun: ['route101', 'tunLink']
+};
+
+async function readRoutingChecks(names, available = {}) {
+	return Object.fromEntries(await Promise.all(names.map(async name =>
+		[name, available[name] ?? await command('/sbin/ip', routingCommands[name])])));
+}
+
 return view.extend({
 	load: async function(previous) {
 		const summaries = [FILES.whitelist, FILES.grouped, FILES.parserDiagnostics];
 		const paths = Object.values(FILES).filter(path => !summaries.includes(path));
-		const [fileValues, nft, rules, route100, route101, tunLink, serviceRunning, whitelistSet, markChain, dnsRedirect, flowtables, api] = await Promise.all([
-			Promise.all(paths.map(path => path === FILES.settings ? L.resolveDefault(fs.read(path), null) : read(path))),
+		const settings = L.resolveDefault(fs.read(FILES.settings), null);
+		const [fileValues, nft, rules, routing, serviceRunning, whitelistSet, markChain, dnsRedirect, api] = await Promise.all([
+			Promise.all(paths.map(path => path === FILES.settings ? settings : read(path))),
 			command('/usr/sbin/nft', ['list', 'chains', 'inet']),
 			command('/sbin/ip', ['rule', 'show']),
-			command('/sbin/ip', ['route', 'show', 'table', '100']),
-			command('/sbin/ip', ['route', 'show', 'table', '101']),
-			command('/sbin/ip', ['link', 'show', 'clash-tun']),
+			settings.then(value => {
+				const mode = configuredProxyMode(value);
+				return readRoutingChecks(Object.hasOwn(modeRoutingChecks, mode) ? modeRoutingChecks[mode] : []);
+			}),
 			view_asclash_utils.getClashRunning(null),
 			command('/usr/sbin/nft', ['-t', 'list', 'set', 'inet', 'clash', 'fakeip_whitelist']),
 			command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']),
 			command('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'dns_redirect']),
-			command('/usr/sbin/nft', ['list', 'flowtables']),
 			checkMihomoApi()
 		]);
 		const files = Object.fromEntries(paths.map((path, index) => [path, fileValues[index]]));
@@ -626,8 +653,8 @@ return view.extend({
 		const [directRules, redirectRules] = (bypass?.output || '').split(/^dns$/m);
 		const wanDns = /^wan-dns\|(127\.0\.0\.1:[0-9]+)\|((?:[0-9.]+(?:,[0-9.]+)*)?)$/m.exec(directRules);
 		const previousBypass = new Map((previous?.bypass || []).map(row => [row.address, row]));
-		return { files, nft, rules, route100, route101, tunLink, serviceRunning,
-			whitelistSet, markChain, groupedChain, dnsRedirect, flowtables, api, checkedAt: new Date().toLocaleString(),
+		return { files, nft, rules, ...routing, serviceRunning,
+			whitelistSet, markChain, groupedChain, dnsRedirect, api, checkedAt: new Date().toLocaleString(),
 			bypass: bypassCounters(addresses, directRules, redirectRules).map(row => ({ ...row, previous: previousBypass.get(row.address) })),
 			listener: bypass?.ok ? /^listener\|active$/m.test(directRules) : null,
 			wanDnsEnabled, wanDnsChecked: bypass?.ok === true, wanDns,
@@ -635,7 +662,7 @@ return view.extend({
 	},
 
 	renderSections: function(data) {
-		const { files, nft, rules, route100, route101, tunLink, serviceRunning, whitelistSet, markChain, groupedChain, dnsRedirect, flowtables, api } = data;
+		const { files, nft, rules, route100, route101, tunLink, serviceRunning, whitelistSet, markChain, groupedChain, dnsRedirect, api } = data;
 		const whitelist = parseWhitelistSummary(files[FILES.whitelist]);
 		const grouped = parseGroupedSummary(files[FILES.grouped]);
 		const progressFields = String(files[FILES.listProgress] || '').trim().split('|');
@@ -648,8 +675,7 @@ return view.extend({
 		const parserReport = parserReportAvailable ? String(files[FILES.parserDiagnostics]).split(/\r?\n/).filter(Boolean).map(line => line.split('|')) : [];
 		const accepted = parserReportAvailable ? (Number((parserReport.find(row => row[0] === 'accepted') || [])[1]) || 0) : 0;
 		const skipped = parserReportAvailable ? parserReport.filter(row => row[0] === 'skipped') : [];
-		const modeMatch = String(files[FILES.settings] || '').match(/^PROXY_MODE=(\S+)/m);
-		const proxyMode = modeMatch ? modeMatch[1].toLowerCase() : 'unknown';
+		const proxyMode = configuredProxyMode(files[FILES.settings]);
 		const forceDnsEnabled = /^FORCE_DNS_REDIRECT=true\s*$/mi.test(files[FILES.settings] || '');
 		const forceDnsCounters = parseForcedDnsCounters(dnsRedirect.output);
 		const forceDnsRulesActive = forceDnsCounters.udp.rules > 0 && forceDnsCounters.tcp.rules > 0;
@@ -663,18 +689,18 @@ return view.extend({
 		forceDnsStatusPill.id = 'asclash-force-dns-status';
 		const forceDnsCounterText = E('div', { id: 'asclash-force-dns-counters', class: 'asclash-diagnostics-dns-counters' },
 			forceDnsEnabled ? formatForcedDnsCounters(forceDnsCounters) : []);
-		const check = (result, present) => result.code === null ? null : present;
+		const check = (result, present) => result?.code == null ? null : present;
 		const both = (a, b) => [a, b].includes(false) ? false : [a, b].includes(null) ? null : true;
 		const hasClashTable = nft.ok && /table\s+inet\s+clash\b/i.test(nft.output);
 		const nftOk = check(nft, hasClashTable && /chain\s+mangle\b/i.test(nft.output) && /chain\s+proxy\b/i.test(nft.output) && /chain\s+CLASH_MARK\b/i.test(nft.output));
 		const tproxyRule = check(rules, /^1000:[ \t]+from all fwmark (?:0x0*1|1)(?:\/(?:0xffffffff|4294967295))?[ \t]+lookup 100[ \t]*$/im.test(rules.output));
 		const tunRule = check(rules, /^1001:[ \t]+from all fwmark (?:0x0*3|3)(?:\/(?:0xffffffff|4294967295))?[ \t]+lookup 101[ \t]*$/im.test(rules.output));
-		const localRoute100 = check(route100, /\blocal\s+default\b.*\bdev\s+lo\b/i.test(route100.output));
-		const tunRoute100 = check(route100, /\bdefault\b.*\bdev\s+clash-tun\b/i.test(route100.output));
-		const tunRoute101 = check(route101, /\bdefault\b.*\bdev\s+clash-tun\b/i.test(route101.output));
-		const tunInterface = check(tunLink, tunLink.ok);
+		const localRoute100 = check(route100, /\blocal\s+default\b.*\bdev\s+lo\b/i.test(route100?.output || ''));
+		const tunRoute100 = check(route100, /\bdefault\b.*\bdev\s+clash-tun\b/i.test(route100?.output || ''));
+		const tunRoute101 = check(route101, /\bdefault\b.*\bdev\s+clash-tun\b/i.test(route101?.output || ''));
+		const tunInterface = check(tunLink, tunLink?.ok);
 		const redirectReady = check(nft, /\bchain tcp_redirect_prerouting\b/.test(nft.output) && /\bchain tcp_redirect_output\b/.test(nft.output));
-		const udpLocalRoute = check(route101, /\blocal\s+default\b.*\bdev\s+lo\b/i.test(route101.output));
+		const udpLocalRoute = check(route101, /\blocal\s+default\b.*\bdev\s+lo\b/i.test(route101?.output || ''));
 		const skippedCounts = new Map();
 		for (const row of skipped) {
 			if (String(row[1] || '').startsWith('excluded-action-')) continue;
@@ -792,16 +818,23 @@ return view.extend({
 			serviceRunning === true ? E('div', { class: 'asclash-diagnostics-grid' }, modeChecks.map(([label, ok]) =>
 				E('div', { class: 'asclash-diagnostics-tile asclash-diagnostics-row' }, [E('span', { class: 'asclash-diagnostics-label' }, label), statusPill(ok, _('Present'), _('Missing'))]))) : null,
 			serviceRunning === true && routingOk === false ? E('p', { 'class': 'alert-message warning', 'style': 'margin:10px 0 0;' }, [_('Missing or inconsistent components: %s. Compare the configured mode with the active nftables chains, ip rules, routes and TUN interface; after changing network-mode settings, restart the Clash service.').format(missingModeChecks.join(', '))]) : null,
-			detailsPane(_('Raw network details'), () => [
-				E('h4', {}, _('nftables chains')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, nft.output || nft.error || _('No output')),
-				E('h4', {}, _('nftables flowtables')), E('pre', {}, flowtables?.output || flowtables?.error || _('No output')),
-				E('h4', {}, _('ip rule')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, rules.output || rules.error || _('No output')),
-				E('h4', {}, _('Routing table 100')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, route100.output || route100.error || _('Empty')),
-				E('h4', {}, _('Routing table 101')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, route101.output || route101.error || _('Empty')),
-				E('h4', {}, _('TUN interface')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, tunLink.output || tunLink.error || _('Not present')),
-				E('h4', {}, _('Forced DNS redirect rules (TCP/UDP 53)')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, dnsRedirect.output || dnsRedirect.error || _('No output')),
-				(['tun', 'mixed', 'redirect_tun'].includes(proxyMode) ? E('p', { 'class': 'cbi-section-descr' }, _('On a virtual TUN interface, state UNKNOWN alone is not an error. Check the UP flag and active route as well.')) : null)
-			].filter(Boolean), null, 'asclash-diagnostics-detail-card')
+			detailsPane(_('Raw network details'), async () => {
+				const [rawRouting, flowtables] = await Promise.all([
+					readRoutingChecks(Object.keys(routingCommands), data),
+					command('/usr/sbin/nft', ['list', 'flowtables'])
+				]);
+				const { route100, route101, tunLink } = rawRouting;
+				return [
+					E('h4', {}, _('nftables chains')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, nft.output || nft.error || _('No output')),
+					E('h4', {}, _('nftables flowtables')), E('pre', {}, flowtables.output || flowtables.error || _('No output')),
+					E('h4', {}, _('ip rule')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, rules.output || rules.error || _('No output')),
+					E('h4', {}, _('Routing table 100')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, route100.output || route100.error || _('Empty')),
+					E('h4', {}, _('Routing table 101')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, route101.output || route101.error || _('Empty')),
+					E('h4', {}, _('TUN interface')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, tunLink.output || tunLink.error || _('Not present')),
+					E('h4', {}, _('Forced DNS redirect rules (TCP/UDP 53)')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, dnsRedirect.output || dnsRedirect.error || _('No output')),
+					(['tun', 'mixed', 'redirect_tun'].includes(proxyMode) ? E('p', { 'class': 'cbi-section-descr' }, _('On a virtual TUN interface, state UNKNOWN alone is not an error. Check the UP flag and active route as well.')) : null)
+				].filter(Boolean);
+			}, null, 'asclash-diagnostics-detail-card')
 		].filter(Boolean)), undefined, {
 			title: _('How to read the network checks'),
 			content: () => [
@@ -927,7 +960,7 @@ return view.extend({
 				core.detected ? [coreIdentity.coreName(core.kind), core.version].filter(Boolean).join(' ') : _('Unknown'));
 		};
 		refreshCore();
-		const refresh = E('button', { class: 'btn', click: () => Promise.all([refreshDiagnostics(), refreshCore()]) }, _('Refresh diagnostics'));
+		const refresh = E('button', { class: 'btn', click: () => Promise.all([refreshDiagnostics(true), refreshCore()]) }, _('Refresh diagnostics'));
 		const autoRefresh = E('input', { type: 'checkbox' });
 		autoRefresh.checked = true;
 		const probeResult = E('p', { 'aria-live': 'polite' });
@@ -1039,13 +1072,13 @@ return view.extend({
 			]),
 			lastCheck, installedCore, slots.overview, slots.modeCard, slots.dnsCard, slots.listsCard, probeCard, journal, view_asclash_utils.createVersionFooter()
 		]);
-		const update = data => {
+		const update = (data, manualRefresh) => {
 			const sections = this.renderSections(data);
-			for (const key of Object.keys(slots)) patchDiagnosticsSection(slots[key], sections[key]);
+			for (const key of Object.keys(slots)) patchDiagnosticsSection(slots[key], sections[key], manualRefresh);
 			probeCard.hidden = data.serviceRunning !== true || !['mixed', 'tproxy'].includes(sections.proxyMode);
 			lastCheck.textContent = data.files[FILES.settings] == null ? _('Not checked') : _('Last successful check: %s').format(data.checkedAt);
 		};
-		const refreshDiagnostics = async () => {
+		const refreshDiagnostics = async (manualRefresh = false) => {
 			if (!root.isConnected) { clearInterval(timer); return; }
 			if (document.hidden || polling || probing) return;
 			polling = true;
@@ -1054,7 +1087,7 @@ return view.extend({
 				const next = await this.load(current);
 				if (!root.isConnected) return;
 				if (next.files[FILES.settings] == null || (next.serviceRunning == null && next.nft.code == null)) throw new Error('RPC unavailable');
-				update(next);
+				update(next, manualRefresh);
 				current = next;
 			} catch (_e) {
 				lastCheck.textContent = current.files[FILES.settings] == null ? _('Not checked') : _('Diagnostics refresh failed. Last successful check: %s').format(current.checkedAt);
