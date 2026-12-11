@@ -40,6 +40,8 @@ let serviceRunning = true;
 let failSettings = false;
 let packets = 8;
 let routingMode = '';
+let dnsRulesAvailable = true;
+const forcedDnsRules = 'comment "asclash-force-dns-udp"\ncomment "asclash-force-dns-tcp"';
 let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
 const mockFs = {
 	async read(file) {
@@ -58,6 +60,10 @@ const mockFs = {
 	},
 	async exec(file, args) {
 		calls.push([file, ...args].join(' '));
+		if (args.at(-1) === 'dns_redirect') {
+			if (!dnsRulesAvailable) throw new Error('RPC unavailable');
+			return { code: 0, stdout: forcedDnsRules };
+		}
 		if (routingMode && file === '/sbin/ip') {
 			if (args[0] === 'rule') return { code: 0, stdout: '1000: from all fwmark 0x1 lookup 100\n1001: from all fwmark 0x3 lookup 101' };
 			if (args[0] === 'route') {
@@ -159,7 +165,7 @@ async function checkPolling() {
 			'/opt/clash/settings': 'PROXY_MODE=mixed\nFORCE_DNS_REDIRECT=true',
 			'/tmp/clash/asclash-list-diagnostics.txt': 'cycle|waiting|123|service-start'
 		},
-		dnsRedirect: { ok: true, output: 'comment "asclash-force-dns-udp"\ncomment "asclash-force-dns-tcp"' }
+		dnsRedirect: { ok: true, code: 0, output: forcedDnsRules }
 	};
 	const overviewBadges = data => diagnostics.renderSections(data).overview.children[1].children[0]
 		.children.map(item => item.children[1]);
@@ -229,8 +235,9 @@ async function checkPolling() {
 	previous = await diagnostics.load(previous);
 	previous = await diagnostics.load(previous);
 	const execCalls = calls.filter(call => call.includes(' '));
-	assert.strictEqual(execCalls.length, 20); // Previously 26 for this fixture.
-	assert(!execCalls.some(call => /list flowtables|table 100|link show clash-tun/.test(call)));
+	assert.strictEqual(execCalls.length, 18); // Previously 20 for this fixture with forced DNS disabled.
+	assert(!execCalls.some(call => /list flowtables|table 100|link show clash-tun|dns_redirect/.test(call)));
+	assert.strictEqual(String(overviewBadges(previous)[3].children), 'Disabled');
 
 	function findRawDetails(node) {
 		if (node?.tag === 'details' && String(node.children[0].children) === 'Raw network details') return node;
@@ -244,10 +251,25 @@ async function checkPolling() {
 	assert.deepStrictEqual(calls.sort(), [
 		'/sbin/ip link show clash-tun',
 		'/sbin/ip route show table 100',
+		'/usr/sbin/nft -a list chain inet clash dns_redirect',
 		'/usr/sbin/nft list flowtables'
 	]);
 	assert(details.some(node => node.children === 'mock flowtables'));
 	assert(details.some(node => node.children === 'local default dev lo'));
+	assert(details.some(node => node.children === forcedDnsRules));
+
+	settings += '\nFORCE_DNS_REDIRECT=true';
+	calls.length = 0;
+	const dnsEnabled = await diagnostics.load(previous);
+	assert.strictEqual(calls.filter(call => call.endsWith(' dns_redirect')).length, 1);
+	assert.strictEqual(String(overviewBadges(dnsEnabled)[3].children), 'Active');
+	calls.length = 0;
+	await findRawDetails(diagnostics.renderSections(dnsEnabled).modeCard).diagnosticsContent();
+	assert(!calls.some(call => call.endsWith(' dns_redirect')));
+
+	dnsRulesAvailable = false;
+	const dnsUnavailable = await diagnostics.load(dnsEnabled);
+	assert.strictEqual(String(overviewBadges(dnsUnavailable)[3].children), 'Not checked');
 	console.log('Diagnostics polling, cached summaries and DIRECT counters passed.');
 }
 checkPolling().catch(error => {

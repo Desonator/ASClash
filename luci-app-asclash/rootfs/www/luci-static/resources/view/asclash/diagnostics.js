@@ -596,6 +596,14 @@ function configuredProxyMode(settings) {
 	return String(settings || '').match(/^PROXY_MODE=(\S+)/m)?.[1].toLowerCase() || 'unknown';
 }
 
+function forcedDnsConfigured(settings) {
+	return /^FORCE_DNS_REDIRECT=true\s*$/mi.test(settings || '');
+}
+
+function readForcedDnsRules() {
+	return command('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'dns_redirect']);
+}
+
 const routingCommands = {
 	route100: ['route', 'show', 'table', '100'],
 	route101: ['route', 'show', 'table', '101'],
@@ -631,7 +639,7 @@ return view.extend({
 			view_asclash_utils.getClashRunning(null),
 			command('/usr/sbin/nft', ['-t', 'list', 'set', 'inet', 'clash', 'fakeip_whitelist']),
 			command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']),
-			command('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'dns_redirect']),
+			settings.then(value => forcedDnsConfigured(value) ? readForcedDnsRules() : null),
 			checkMihomoApi()
 		]);
 		const files = Object.fromEntries(paths.map((path, index) => [path, fileValues[index]]));
@@ -676,14 +684,14 @@ return view.extend({
 		const accepted = parserReportAvailable ? (Number((parserReport.find(row => row[0] === 'accepted') || [])[1]) || 0) : 0;
 		const skipped = parserReportAvailable ? parserReport.filter(row => row[0] === 'skipped') : [];
 		const proxyMode = configuredProxyMode(files[FILES.settings]);
-		const forceDnsEnabled = /^FORCE_DNS_REDIRECT=true\s*$/mi.test(files[FILES.settings] || '');
-		const forceDnsCounters = parseForcedDnsCounters(dnsRedirect.output);
+		const forceDnsEnabled = forcedDnsConfigured(files[FILES.settings]);
+		const forceDnsCounters = parseForcedDnsCounters(dnsRedirect?.output);
 		const forceDnsRulesActive = forceDnsCounters.udp.rules > 0 && forceDnsCounters.tcp.rules > 0;
 		const forceDnsState = files[FILES.settings] == null ? _('Not checked') : !forceDnsEnabled ? _('Disabled')
 			: serviceRunning === false ? _('Service stopped')
-			: serviceRunning == null || dnsRedirect.code === null ? _('Not checked')
+			: serviceRunning == null || dnsRedirect?.code == null ? _('Not checked')
 			: forceDnsRulesActive ? _('Active') : _('Rules missing');
-		const forceDnsTone = files[FILES.settings] == null ? 'unknown' : forceDnsEnabled && serviceRunning === true && dnsRedirect.code !== null
+		const forceDnsTone = files[FILES.settings] == null ? 'unknown' : forceDnsEnabled && serviceRunning === true && dnsRedirect?.code != null
 			? (forceDnsRulesActive ? 'ok' : 'warning') : forceDnsEnabled ? 'unknown' : 'disabled';
 		const forceDnsStatusPill = statePill(forceDnsTone, forceDnsState);
 		forceDnsStatusPill.id = 'asclash-force-dns-status';
@@ -819,9 +827,10 @@ return view.extend({
 				E('div', { class: 'asclash-diagnostics-tile asclash-diagnostics-row' }, [E('span', { class: 'asclash-diagnostics-label' }, label), statusPill(ok, _('Present'), _('Missing'))]))) : null,
 			serviceRunning === true && routingOk === false ? E('p', { 'class': 'alert-message warning', 'style': 'margin:10px 0 0;' }, [_('Missing or inconsistent components: %s. Compare the configured mode with the active nftables chains, ip rules, routes and TUN interface; after changing network-mode settings, restart the Clash service.').format(missingModeChecks.join(', '))]) : null,
 			detailsPane(_('Raw network details'), async () => {
-				const [rawRouting, flowtables] = await Promise.all([
+				const [rawRouting, flowtables, dnsRules] = await Promise.all([
 					readRoutingChecks(Object.keys(routingCommands), data),
-					command('/usr/sbin/nft', ['list', 'flowtables'])
+					command('/usr/sbin/nft', ['list', 'flowtables']),
+					dnsRedirect ?? readForcedDnsRules()
 				]);
 				const { route100, route101, tunLink } = rawRouting;
 				return [
@@ -831,7 +840,7 @@ return view.extend({
 					E('h4', {}, _('Routing table 100')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, route100.output || route100.error || _('Empty')),
 					E('h4', {}, _('Routing table 101')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, route101.output || route101.error || _('Empty')),
 					E('h4', {}, _('TUN interface')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, tunLink.output || tunLink.error || _('Not present')),
-					E('h4', {}, _('Forced DNS redirect rules (TCP/UDP 53)')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, dnsRedirect.output || dnsRedirect.error || _('No output')),
+					E('h4', {}, _('Forced DNS redirect rules (TCP/UDP 53)')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, dnsRules.output || dnsRules.error || _('No output')),
 					(['tun', 'mixed', 'redirect_tun'].includes(proxyMode) ? E('p', { 'class': 'cbi-section-descr' }, _('On a virtual TUN interface, state UNKNOWN alone is not an error. Check the UP flag and active route as well.')) : null)
 				].filter(Boolean);
 			}, null, 'asclash-diagnostics-detail-card')
