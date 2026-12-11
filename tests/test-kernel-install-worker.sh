@@ -30,10 +30,14 @@ case "$1" in
         for backup in "$fixture"/clash/bin/.kernel-install.*/previous; do
             if [ "$backup" -ef "$fixture/clash/bin/clash" ]; then touch "$fixture/backup-linked"; fi
         done
+        if [ -e "$fixture/save-before-swap" ]; then
+            flock "$fixture/rules.flock" sh -c 'printf "%s\n" "saved during stop" > "$fixture/clash/custom.yaml"'
+        fi
         rm -f "$fixture/running"
         ;;
     start)
         echo start >> "$fixture/calls"
+        flock -n "$fixture/rules.flock" true || exit 1
         touch "$fixture/running"
         if [ -e "$fixture/fail-start" ] && grep -q '^# new$' "$fixture/clash/bin/clash"; then
             exit 1
@@ -226,16 +230,41 @@ sh "$work/worker" discard discard-config
 cmp "$work/new" "$target"
 [ "$(cat "$work/clash/config.yaml")" = 'new YAML' ]
 [ ! -s "$work/calls" ]
+cp "$work/old" "$target"
+REAL_MV=$(command -v mv)
+export REAL_MV
+cat > "$work/bin/mv" <<'EOF'
+#!/bin/sh
+case "$*" in
+    *"/kernel "*"/bin/clash")
+        if flock -n "$fixture/rules.flock" sh -c 'printf "%s\n" "concurrent edit" > "$fixture/clash/custom.yaml"'; then
+            exit 1
+        fi
+        ;;
+esac
+exec "$REAL_MV" "$@"
+EOF
+chmod +x "$work/bin/mv"
 run_job good-while-stopped done
+rm "$work/bin/mv"
+cmp "$work/new" "$target"
+[ "$(cat "$work/clash/config.yaml")" = 'new YAML' ]
 [ ! -e "$work/running" ] && [ ! -s "$work/calls" ]
+
+cp "$work/old" "$target"
+touch "$work/running" "$work/save-before-swap"
+run_job changed-before-swap failed config-changed
+rm "$work/save-before-swap"
+cmp "$work/old" "$target"
+[ "$(cat "$work/clash/config.yaml")" = 'saved during stop' ]
+[ -e "$work/running" ]
+printf '%s\n' stop start | cmp - "$work/calls"
 
 # A failed metadata rename must restore the previous binary and service state.
 cp "$work/old" "$target"
 cp "$work/clash/bin/kernel-origin.json" "$work/origin-before"
 touch "$work/running"
 : > "$work/calls"
-REAL_MV=$(command -v mv)
-export REAL_MV
 cat > "$work/bin/mv" <<'EOF'
 #!/bin/sh
 case "$*" in *"/origin "*"/kernel-origin.json") exit 1 ;; esac

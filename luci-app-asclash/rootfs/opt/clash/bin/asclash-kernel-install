@@ -301,15 +301,13 @@ install_kernel() {
         "$CLASH_INIT" stop 8>&- && wait_for_stop || exit 1
     fi
 
+    detail=config-busy
+    exec 9>>"$RULES_LOCK" || exit 1
+    flock -n 9 || exit 1
     if [ -f "$work/previous-config" ] &&
        { [ "$(config_destination)" != "$destination." ] || ! cmp -s "$work/previous-config" "$CONFIG"; }; then
         detail=config-changed
         exit 1
-    fi
-    if [ "$action" = activate ]; then
-        detail=config-busy
-        exec 9>>"$RULES_LOCK" || exit 1
-        flock -n 9 || exit 1
     fi
     detail=install
     replace_attempted=true
@@ -322,8 +320,8 @@ install_kernel() {
             exit 1
         }
         config_replaced=true
-        exec 9>&-
     fi
+    exec 9>&-
     if [ "$was_running" = true ]; then
         detail=start
         "$CLASH_INIT" start 8>&- && "$CLASH_INIT" running || exit 1
