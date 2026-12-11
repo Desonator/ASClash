@@ -133,9 +133,64 @@ async function checkDraftOnSourceSwitch() {
 	assert.equal(activate.disabled, true);
 }
 
+async function checkStaleReleaseRefresh() {
+	const oldRepo = 'MetaCubeX/mihomo';
+	const newRepo = 'legiz-ru/Prizrak-Core';
+	const elements = new Map();
+	const createElement = (tag, _attributes, children) => {
+		const element = {
+			style: {}, isConnected: false, value: '', textContent: children,
+			children: Array.isArray(children) ? children : [children],
+			append(...items) { this.children.push(...items); },
+			appendChild(item) { this.children.push(item); },
+			replaceChildren(...items) { this.children = items; },
+			addEventListener(event, handler) { this[event] = handler; }
+		};
+		if (tag === 'select') elements.set('source', element);
+		if (typeof children === 'string') elements.set(children, element);
+		return element;
+	};
+	let finishOld;
+	const oldRelease = new Promise(resolve => { finishOld = resolve; });
+	const dependencies = {
+		E: createElement,
+		_: value => value.includes('%s') ? { format: text => value.replace('%s', text) } : value,
+		view_asclash_utils: {
+			isLightTheme: () => true,
+			detectMihomoArchitecture: async () => 'arm64',
+			findMihomoReleaseAsset: release => release?.compatible
+		},
+		coreIdentity: { coreIcon: () => '' },
+		createKernelCandidatePanel: () => ({ panel: {}, refresh: async () => {} }),
+		setTimeout: () => {}, setInterval: () => {},
+		OFFICIAL_REPO: oldRepo, PRIZRAK_REPO: newRepo, PAUSED_REPO: 'paused/repo', REPO_PATTERN: /\//,
+		installedStatus: async () => ({ installed: false }),
+		latestRelease: repo => repo === oldRepo ? oldRelease : Promise.resolve({ repo, compatible: false }),
+		readRepository: async () => oldRepo,
+		saveRepository: async () => {},
+		ui: { addNotification() {} }
+	};
+	const makeSection = new Function(...Object.keys(dependencies),
+		source.slice(end, source.lastIndexOf('return L.Class.extend(')) + '\nreturn createKernelManagementSection;');
+	makeSection(...Object.values(dependencies))({ append() {} });
+	await new Promise(setImmediate);
+	elements.get('source').value = 'prizrak';
+	await elements.get('Save release source').click();
+	const status = elements.get('Checking kernel status...');
+	const download = elements.get('Download Latest Kernel');
+	assert.match(JSON.stringify(status.children), /No compatible kernel binary/);
+	assert.equal(download.disabled, true);
+
+	finishOld({ repo: oldRepo, version: 'old-version', compatible: true });
+	await new Promise(setImmediate);
+	assert.match(JSON.stringify(status.children), /No compatible kernel binary/);
+	assert.equal(download.disabled, true);
+}
+
 (async () => {
 	await checkKernelIdentity();
 	await checkDraftOnSourceSwitch();
+	await checkStaleReleaseRefresh();
 	const utilsSource = fs.readFileSync(path.join(path.dirname(sourcePath), 'utils.js'), 'utf8');
 	const selector = utilsSource.slice(utilsSource.indexOf('async function detectMihomoArchitecture()'),
 		utilsSource.indexOf('return L.Class.extend('));

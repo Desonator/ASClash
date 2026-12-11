@@ -462,13 +462,19 @@ function createKernelManagementSection(runtimeBadges) {
 	}, 5000);
 
 	let repo = OFFICIAL_REPO;
+	let refreshRevision = 0;
 	async function refresh() {
+		const revision = ++refreshRevision;
+		const selectedRepo = repo;
 		refreshRuntimeState();
-		candidatePanel.refresh(repo).catch(() => {});
+		candidatePanel.refresh(selectedRepo).catch(() => {});
 		downloadButton.disabled = true;
 		downloadButton.textContent = _('Checking...');
 		try {
-			const [installed, arch, release] = await Promise.all([installedStatus(), view_asclash_utils.detectMihomoArchitecture(), latestRelease(repo).catch(() => null)]);
+			const [installed, arch, release] = await Promise.all([
+				installedStatus(), view_asclash_utils.detectMihomoArchitecture(), latestRelease(selectedRepo).catch(() => null)
+			]);
+			if (revision !== refreshRevision) return;
 			const separator = () => E('span', { 'aria-hidden': 'true', style: 'opacity:.55' }, '·');
 			const row = items => E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:4px 0;' }, items);
 			const coreIcon = coreIdentity.coreIcon(installed.kind);
@@ -494,12 +500,13 @@ function createKernelManagementSection(runtimeBadges) {
 				downloadButton.disabled = false;
 			} else {
 				rows.push(E('div', { style: 'margin-top:5px;color:#dc3545' },
-					repo.toLowerCase() === PAUSED_REPO ? _('Meow-rs downloads are paused. Select and save another source.')
+					selectedRepo.toLowerCase() === PAUSED_REPO ? _('Meow-rs downloads are paused. Select and save another source.')
 						: release ? _('No compatible kernel binary in the latest release.') : _('Failed to check latest version')));
 				downloadButton.textContent = _('Download Latest Kernel');
 			}
 			statusContent.replaceChildren(...rows);
 		} catch (e) {
+			if (revision !== refreshRevision) return;
 			statusContent.textContent = _('Failed to check kernel status: %s').format(e.message);
 			downloadButton.textContent = _('Download Latest Kernel');
 		}
