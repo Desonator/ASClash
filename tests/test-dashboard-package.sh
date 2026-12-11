@@ -100,6 +100,20 @@ for conflict in "$clash"/.ui-upgrade-conflicts.*/ui/index.html; do
 done
 test "$saved" -eq 1
 
+printf 'external-controller: ":9191"\n' > "$clash/user-config.yaml"
+for config_target in user-config.yaml missing-config.yaml; do
+    rm -f "$clash/config.yaml"
+    ln -s "$config_target" "$clash/config.yaml"
+    sh "$tmp/preinst"
+    test "$(readlink "$clash/.config.yaml.upgrade.bak")" = "$config_target"
+    rm -f "$clash/config.yaml"
+    printf 'package sample\n' > "$clash/config.yaml"
+    sh "$tmp/postinst"
+    test "$(readlink "$clash/config.yaml")" = "$config_target"
+done
+test "$(cat "$clash/user-config.yaml")" = 'external-controller: ":9191"'
+rm -f "$clash/config.yaml"
+
 rm -rf "$clash/ui"
 printf 'external-ui: ""\n' > "$clash/config.yaml"
 cp "$clash/config.yaml" "$tmp/expected.yaml"

@@ -136,13 +136,15 @@ define Package/$(PKG_NAME)/preinst
 CLASH_DIR="$${IPKG_INSTROOT:-}/opt/clash"
 mkdir -p "$$CLASH_DIR" || exit 1
 CONFIG_BACKUP="$$CLASH_DIR/.config.yaml.upgrade.bak"
-if [ -f "$$CLASH_DIR/config.yaml" ] && [ ! -e "$$CONFIG_BACKUP" ] && [ ! -L "$$CONFIG_BACKUP" ]; then
-	CONFIG_STAGE="$$(mktemp "$$CLASH_DIR/.config.yaml.upgrade.XXXXXX")" || exit 1
-	if ! cp -p "$$CLASH_DIR/config.yaml" "$$CONFIG_STAGE" ||
-	   ! mv "$$CONFIG_STAGE" "$$CONFIG_BACKUP"; then
-		rm -f "$$CONFIG_STAGE"
+if { [ -f "$$CLASH_DIR/config.yaml" ] || [ -L "$$CLASH_DIR/config.yaml" ]; } &&
+   [ ! -e "$$CONFIG_BACKUP" ] && [ ! -L "$$CONFIG_BACKUP" ]; then
+	CONFIG_STAGE="$$(mktemp -d "$$CLASH_DIR/.config.yaml.upgrade.XXXXXX")" || exit 1
+	if ! cp -a "$$CLASH_DIR/config.yaml" "$$CONFIG_STAGE/config.yaml" ||
+	   ! mv "$$CONFIG_STAGE/config.yaml" "$$CONFIG_BACKUP"; then
+		rm -rf "$$CONFIG_STAGE"
 		exit 1
 	fi
+	rmdir "$$CONFIG_STAGE" || exit 1
 fi
 # Older packages own files in ui/ and may remove them during upgrade.
 UI_BACKUP="$$CLASH_DIR/.ui-upgrade"
@@ -221,7 +223,8 @@ if [ -f "$$INIT_SCRIPT" ]; then
 	chmod 0755 "$$INIT_SCRIPT" || exit 1
 fi
 CLASH_DIR="$${IPKG_INSTROOT:-}/opt/clash"
-if [ -f "$$CLASH_DIR/.config.yaml.upgrade.bak" ]; then
+if [ -f "$$CLASH_DIR/.config.yaml.upgrade.bak" ] || [ -L "$$CLASH_DIR/.config.yaml.upgrade.bak" ]; then
+	[ ! -d "$$CLASH_DIR/config.yaml" ] || exit 1
 	mv "$$CLASH_DIR/.config.yaml.upgrade.bak" "$$CLASH_DIR/config.yaml" || exit 1
 	FIRST_INSTALL=0
 elif [ "$${PKG_UPGRADE:-}" = "1" ]; then

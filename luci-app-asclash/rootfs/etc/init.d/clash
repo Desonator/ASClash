@@ -49,8 +49,8 @@ check_files() {
 }
 
 restore_upgrade_config_backup() {
-	if [ -f "$CONFIG_UPGRADE_BACKUP" ]; then
-		if mv "$CONFIG_UPGRADE_BACKUP" "$CLASH_DIR/config.yaml"; then
+	if [ -f "$CONFIG_UPGRADE_BACKUP" ] || [ -L "$CONFIG_UPGRADE_BACKUP" ]; then
+		if [ ! -d "$CLASH_DIR/config.yaml" ] && mv "$CONFIG_UPGRADE_BACKUP" "$CLASH_DIR/config.yaml"; then
 			msg "Restored preserved config.yaml from package upgrade backup"
 		else
 			msg "ERROR: Failed to restore preserved config.yaml from package upgrade backup"
