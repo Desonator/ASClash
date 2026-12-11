@@ -609,8 +609,33 @@ wait_for_clash_stop() {
 	done
 }
 
+# Check core-specific YAML before stopping the running service.
+validate_restart_config() (
+	local config_kind clash_runtime_config="" clash_safe_paths="" work
+	work=$(mktemp -d /tmp/asclash-restart-check.XXXXXX) || exit 1
+	trap 'rm -rf "$work"' EXIT
+	trap 'exit 1' HUP INT TERM
+	config_kind=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
+		"$CLASH_BIN" "$CLASH_DIR/config.yaml" "$work/meow.yaml") || exit 1
+	case "$config_kind" in
+		native) ;;
+		meow)
+			grep -qx 'PROXY_MODE=mixed' "$SETTINGS_FILE" || exit 1
+			. "$CLASH_DIR/lib/asclash-core-paths.sh" || exit 1
+			clash_safe_paths=$(asclash_meow_safe_paths "$CLASH_DIR") || exit 1
+			clash_runtime_config="$work/meow.yaml"
+			;;
+		*) exit 1 ;;
+	esac
+	validate_clash_config
+)
+
 restart() {
 	local keep_dns=false keep_firewall=false reuse_requested=false target stop_rc=0
+	if ! validate_restart_config; then
+		msg "ERROR: Core configuration check failed; keeping the current Clash service"
+		return 1
+	fi
 	if [ -x "$CLASH_RULES" ] && ! "$CLASH_RULES" check-firewall-config; then
 		msg "ERROR: Firewall configuration check failed; keeping the current Clash service"
 		return 1

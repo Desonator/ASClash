@@ -22,6 +22,7 @@ restart_dnsmasq() { record dnsmasq; }
 setup_dns() { record setup; }
 setup_dns_and_confirm_policy() { setup_dns "$1" && restart_dnsmasq; }
 wait_for_core_dns() { record probe; [ "${ready:-true}" = true ]; }
+validate_restart_config() { [ "${TEST_INVALID_CORE:-false}" = false ]; }
 running=false
 service_running() { [ "$running" = true ]; }
 stop() { stop_service && running=false; }
@@ -105,6 +106,33 @@ status=0
 [ "$status" -eq 1 ]
 if grep -q '^unexpected-' "$work/calls"; then exit 1; fi
 
+(
+    eval "$(sed -n '/^validate_restart_config() (/,/^)/p' "$script")"
+    CLASH_DIR="$work"; CLASH_BIN="$work/bin-core"; SETTINGS_FILE="$work/restart-settings"
+    mkdir -p "$work/lib/grouped-go"
+    cat > "$work/lib/grouped-go/cidr-intersect" <<'MOCK'
+#!/bin/sh
+[ "$1" = core-config-prepare ] && [ "$2" = "$EXPECTED_BIN" ] || exit 1
+[ "$RESTART_KIND" != meow ] || cp "$3" "$4"
+printf '%s\n' "$RESTART_KIND"
+MOCK
+    chmod +x "$work/lib/grouped-go/cidr-intersect"
+    EXPECTED_BIN="$CLASH_BIN"; export EXPECTED_BIN
+    printf '%s\n' 'PROXY_MODE=mixed' > "$SETTINGS_FILE"
+    printf '%s\n' 'mode: rule' > "$work/config.yaml"
+    cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-core-paths.sh" "$work/lib/"
+    validate_clash_config() {
+        if [ "$RESTART_KIND" = meow ]; then
+            [ -f "$clash_runtime_config" ] && cmp "$CLASH_DIR/config.yaml" "$clash_runtime_config"
+        else
+            [ -z "$clash_runtime_config" ]
+        fi
+    }
+    RESTART_KIND=native validate_restart_config
+    RESTART_KIND=meow validate_restart_config
+    printf '%s\n' 'PROXY_MODE=redirect' > "$SETTINGS_FILE"
+    if RESTART_KIND=meow validate_restart_config; then exit 1; fi
+)
 fake_core() {
     printf '%s\n' 'WARN[2026-12-03T07:59:19Z] proxy-domain provider is Classical, only matching it contain domain rule' >&2
     printf '%s\n' 'time="2026-12-03T08:03:08.070315774Z" level=warning msg="ru-block provider is Classical, only matching it contain domain rule"' >&2
@@ -134,6 +162,7 @@ CLASH_RULES="$work/clash-rules"
     : > "$work/calls"
     stop() { record unexpected-stop; }
     if ASCLASH_TEST_PREFLIGHT_STATUS=1 restart; then exit 1; fi
+    if TEST_INVALID_CORE=true restart; then exit 1; fi
     [ ! -s "$work/calls" ]
 )
 remove_firewall_rules() { record remove-firewall; }
