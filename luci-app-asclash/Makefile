@@ -135,17 +135,76 @@ define Package/$(PKG_NAME)/preinst
 #!/bin/sh
 CLASH_DIR="$${IPKG_INSTROOT:-}/opt/clash"
 mkdir -p "$$CLASH_DIR" || exit 1
-if [ -f "$$CLASH_DIR/config.yaml" ]; then
-	cp -p "$$CLASH_DIR/config.yaml" "$$CLASH_DIR/.config.yaml.upgrade.bak" || exit 1
+CONFIG_BACKUP="$$CLASH_DIR/.config.yaml.upgrade.bak"
+if [ -f "$$CLASH_DIR/config.yaml" ] && [ ! -e "$$CONFIG_BACKUP" ] && [ ! -L "$$CONFIG_BACKUP" ]; then
+	CONFIG_STAGE="$$(mktemp "$$CLASH_DIR/.config.yaml.upgrade.XXXXXX")" || exit 1
+	if ! cp -p "$$CLASH_DIR/config.yaml" "$$CONFIG_STAGE" ||
+	   ! mv "$$CONFIG_STAGE" "$$CONFIG_BACKUP"; then
+		rm -f "$$CONFIG_STAGE"
+		exit 1
+	fi
 fi
 # Older packages own files in ui/ and may remove them during upgrade.
 UI_BACKUP="$$CLASH_DIR/.ui-upgrade"
-if { [ -e "$$CLASH_DIR/ui" ] || [ -L "$$CLASH_DIR/ui" ]; } && [ ! -d "$$UI_BACKUP" ]; then
+UI_PREVIOUS="$$UI_BACKUP.previous"
+if [ ! -d "$$UI_BACKUP" ] && [ -d "$$UI_PREVIOUS" ]; then
+	mv "$$UI_PREVIOUS" "$$UI_BACKUP" || exit 1
+fi
+merge_previous_ui() (
+	if [ -d "$$1" ] && [ ! -L "$$1" ] && [ -d "$$2" ] && [ ! -L "$$2" ]; then
+		for entry in "$$1"/* "$$1"/.[!.]* "$$1"/..?*; do
+			[ -e "$$entry" ] || [ -L "$$entry" ] || continue
+			merge_previous_ui "$$entry" "$$2/$${entry##*/}" "$$3/$${entry##*/}" || exit 1
+		done
+	elif [ ! -e "$$2" ] && [ ! -L "$$2" ]; then
+		cp -a "$$1" "$$2"
+	elif [ -f "$$1" ] && [ ! -L "$$1" ] && [ -f "$$2" ] && [ ! -L "$$2" ] &&
+	     cmp -s "$$1" "$$2"; then
+		return 0
+	elif [ -L "$$1" ] && [ -L "$$2" ] &&
+	     old_link="$$(readlink "$$1" && printf .)" &&
+	     current_link="$$(readlink "$$2" && printf .)" &&
+	     [ "$$old_link" = "$$current_link" ]; then
+		return 0
+	else
+		# A retry cannot distinguish a user edit from a file left by unpacking.
+		mkdir -p "$${3%/*}" && cp -a "$$1" "$$3"
+	fi
+)
+if [ -e "$$CLASH_DIR/ui" ] || [ -L "$$CLASH_DIR/ui" ]; then
 	UI_STAGE="$$(mktemp -d "$$CLASH_DIR/.ui-upgrade.XXXXXX")" || exit 1
-	if ! cp -a "$$CLASH_DIR/ui" "$$UI_STAGE/ui" || ! mv "$$UI_STAGE" "$$UI_BACKUP"; then
+	if ! cp -a "$$CLASH_DIR/ui" "$$UI_STAGE/ui"; then
 		rm -rf "$$UI_STAGE"
 		exit 1
 	fi
+	if [ -e "$$UI_BACKUP/ui" ] || [ -L "$$UI_BACKUP/ui" ]; then
+		UI_CONFLICTS="$$(mktemp -d "$$CLASH_DIR/.ui-upgrade-conflicts.XXXXXX")" || {
+			rm -rf "$$UI_STAGE"
+			exit 1
+		}
+		if ! merge_previous_ui "$$UI_BACKUP/ui" "$$UI_STAGE/ui" "$$UI_CONFLICTS/ui"; then
+			rm -rf "$$UI_STAGE" "$$UI_CONFLICTS"
+			exit 1
+		fi
+		if [ -e "$$UI_CONFLICTS/ui" ] || [ -L "$$UI_CONFLICTS/ui" ]; then
+			printf 'ASClash: previous dashboard files with conflicts saved in %s\n' "$$UI_CONFLICTS" >&2
+		else
+			rmdir "$$UI_CONFLICTS" || exit 1
+		fi
+	fi
+	# A retry captures the current files first. Keep the earlier snapshot
+	# until the merged replacement has been published.
+	if [ -d "$$UI_BACKUP" ]; then
+		if ! rm -rf "$$UI_PREVIOUS" || ! mv "$$UI_BACKUP" "$$UI_PREVIOUS"; then
+			rm -rf "$$UI_STAGE"
+			exit 1
+		fi
+	fi
+	if ! mv "$$UI_STAGE" "$$UI_BACKUP"; then
+		rm -rf "$$UI_STAGE"
+		exit 1
+	fi
+	rm -rf "$$UI_PREVIOUS" || exit 1
 fi
 exit 0
 endef
@@ -171,6 +230,10 @@ else
 	FIRST_INSTALL=1
 fi
 UI_BACKUP="$$CLASH_DIR/.ui-upgrade"
+UI_PREVIOUS="$$UI_BACKUP.previous"
+if [ ! -d "$$UI_BACKUP" ] && [ -d "$$UI_PREVIOUS" ]; then
+	mv "$$UI_PREVIOUS" "$$UI_BACKUP" || exit 1
+fi
 UI_SEED="$${IPKG_INSTROOT:-}/usr/share/asclash/default-ui"
 restore_ui() (
 	if [ -d "$$1" ] && [ ! -L "$$1" ] && [ -d "$$2" ] && [ ! -L "$$2" ]; then
@@ -189,7 +252,7 @@ if [ -d "$$UI_BACKUP" ]; then
 	else
 		restore_ui "$$UI_BACKUP/ui" "$$CLASH_DIR/ui" || exit 1
 	fi
-	rm -rf "$$UI_BACKUP"
+	rm -rf "$$UI_PREVIOUS" "$$UI_BACKUP" || exit 1
 elif [ "$$FIRST_INSTALL" = "1" ] && [ ! -e "$$CLASH_DIR/ui" ] && [ ! -L "$$CLASH_DIR/ui" ]; then
 	cp -a "$$UI_SEED" "$$CLASH_DIR/ui" || exit 1
 fi

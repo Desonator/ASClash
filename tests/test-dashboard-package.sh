@@ -50,6 +50,56 @@ test "$(cat "$clash/.luci-dashboard-url")" = 'https://example.com/dashboard/'
 test "$(cat "$clash/.luci-dashboard-fork")" = "$clash/user-dashboard"
 test "$(cat "$clash/.luci-dashboard-selection.json")" = '{"url":"https://example.com/new/","fork":""}'
 
+printf 'before interrupted upgrade\n' > "$clash/ui/index.html"
+printf 'only in the first snapshot\n' > "$clash/ui/previous.css"
+sh "$tmp/preinst"
+printf 'edited after interruption\n' > "$clash/ui/index.html"
+rm "$clash/ui/previous.css"
+printf 'new user stylesheet\n' > "$clash/ui/custom.css"
+sh "$tmp/preinst"
+printf 'second package replacement\n' > "$clash/ui/index.html"
+rm "$clash/ui/custom.css"
+sh "$tmp/postinst"
+test "$(cat "$clash/ui/index.html")" = 'edited after interruption'
+test "$(cat "$clash/ui/previous.css")" = 'only in the first snapshot'
+test "$(cat "$clash/ui/custom.css")" = 'new user stylesheet'
+
+set -- "$clash"/.ui-upgrade-conflicts.*/ui/index.html
+test "$#" -eq 1
+test "$(cat "$1")" = 'before interrupted upgrade'
+test ! -e "$clash/.ui-upgrade"
+
+printf 'user panel before unpacking\n' > "$clash/ui/index.html"
+printf 'external-controller: ":9191"\nexternal-ui: ./user-dashboard\n' > "$clash/config.yaml"
+cp "$clash/config.yaml" "$tmp/expected.yaml"
+ln -s index.html "$clash/ui/current.html"
+ln -s previous.css "$clash/ui/changing.html"
+sh "$tmp/preinst"
+printf 'package panel left by interrupted unpacking\n' > "$clash/ui/index.html"
+printf 'external-controller: ":9090"\nexternal-ui: ./ui\n' > "$clash/config.yaml"
+rm "$clash/ui/changing.html"
+ln -s new.css "$clash/ui/changing.html"
+sh "$tmp/preinst"
+cmp "$tmp/expected.yaml" "$clash/.config.yaml.upgrade.bak"
+sh "$tmp/preinst"
+printf 'package panel on retry\n' > "$clash/ui/index.html"
+sh "$tmp/postinst"
+cmp "$tmp/expected.yaml" "$clash/config.yaml"
+test "$(cat "$clash/ui/index.html")" = 'package panel left by interrupted unpacking'
+test "$(readlink "$clash/ui/current.html")" = index.html
+test "$(readlink "$clash/ui/changing.html")" = new.css
+test -z "$(find "$clash" -path '*/.ui-upgrade-conflicts.*/ui/current.html' -print)"
+set -- "$clash"/.ui-upgrade-conflicts.*/ui/changing.html
+test "$#" -eq 1
+test "$(readlink "$1")" = previous.css
+saved=0
+for conflict in "$clash"/.ui-upgrade-conflicts.*/ui/index.html; do
+    if [ "$(cat "$conflict")" = 'user panel before unpacking' ]; then
+        saved=1
+    fi
+done
+test "$saved" -eq 1
+
 rm -rf "$clash/ui"
 printf 'external-ui: ""\n' > "$clash/config.yaml"
 cp "$clash/config.yaml" "$tmp/expected.yaml"

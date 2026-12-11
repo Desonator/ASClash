@@ -8,7 +8,7 @@ const views = path.join(__dirname, '../luci-app-asclash/rootfs/www/luci-static/r
 const config = fs.readFileSync(path.join(views, 'config.js'), 'utf8');
 const dashboard = fs.readFileSync(path.join(views, 'dashboard.js'), 'utf8');
 const settings = fs.readFileSync(path.join(views, 'settings.js'), 'utf8');
-const start = dashboard.indexOf('function dashboardUrl(');
+const start = dashboard.indexOf('const blockedDashboardPorts');
 const end = dashboard.indexOf('// LuCI batches', start);
 const dashboardUrl = new Function('_', dashboard.slice(start, end) + '\nreturn dashboardUrl;')(value => value);
 
@@ -20,6 +20,21 @@ assert.equal(dashboardUrl(configFor('[fd00::a]:8080'), 'router.lan'),
 assert.equal(dashboardUrl(configFor(':9191', '[::1]:9443'), 'router.lan'), 'http://router.lan:9191/ui/');
 assert.equal(dashboardUrl(configFor(':9191', '[fe80::1%br-lan]:9443'), 'router.lan'), 'http://router.lan:9191/ui/');
 assert.throws(() => dashboardUrl(configFor('', '[fe80::1%br-lan]:9443'), 'router.lan'), /browser-accessible/);
+assert.equal(dashboardUrl(configFor(':9090', ':6667'), 'router.lan'), 'http://router.lan:9090/ui/');
+assert.equal(dashboardUrl(configFor(':9090', ':06667'), 'router.lan'), 'http://router.lan:9090/ui/');
+assert.throws(() => dashboardUrl(configFor(':6000', ':6667'), 'router.lan'), /browser-accessible/);
+const chromium = { userAgentData: { brands: [{ brand: 'Chromium' }] } };
+const chrome = { userAgent: 'Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36' };
+const firefox = { userAgent: 'Mozilla/5.0 Firefox/141.0' };
+for (const browser of [chromium, chrome]) {
+    assert.equal(dashboardUrl(configFor(':9090', ':4190'), 'router.lan', browser),
+        'https://router.lan:4190/ui/');
+    assert.equal(dashboardUrl(configFor(':9090', ':6667'), 'router.lan', browser),
+        'http://router.lan:9090/ui/');
+}
+assert.equal(dashboardUrl(configFor(':9090', ':4190'), 'router.lan', firefox),
+    'http://router.lan:9090/ui/');
+assert.throws(() => dashboardUrl(configFor('', ':4190'), 'router.lan', firefox), /browser-accessible/);
 for (const listener of ['127.0.0.2:9090', '[::1]:9090', '/tmp/mihomo.sock', '', ':70000']) {
     assert.throws(() => dashboardUrl(configFor(listener), 'router.lan'), /browser-accessible/);
 }

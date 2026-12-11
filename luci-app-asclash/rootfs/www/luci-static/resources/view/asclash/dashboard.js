@@ -3,7 +3,16 @@
 'require rpc';
 'require ui';
 
-function dashboardUrl(config, routerHost) {
+// https://fetch.spec.whatwg.org/#port-blocking
+const blockedDashboardPorts = new Set([
+    0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95,
+    101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179,
+    389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601,
+    636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+    6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080
+]);
+
+function dashboardUrl(config, routerHost, browser = globalThis.navigator) {
     if (!config.enabled)
         throw new Error(_('The dashboard is disabled in the active configuration.'));
 
@@ -14,11 +23,17 @@ function dashboardUrl(config, routerHost) {
     for (const [scheme, address] of listeners) {
         if (!address) continue;
         const match = /^(\[[^\]]+\]|[^:]*):(\d+)$/.exec(address);
-        if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535) continue;
+        if (!match) continue;
+        const port = Number(match[2]);
+        const allowsPort4190 = port === 4190 && (
+            browser?.userAgentData?.brands?.some(({ brand }) => brand === 'Chromium') ||
+            /\b(?:Chrome|Chromium)\//.test(browser?.userAgent ?? '')
+        );
+        if (port > 65535 || (blockedDashboardPorts.has(port) && !allowsPort4190)) continue;
         const host = ['', '0.0.0.0', '[::]'].includes(match[1]) ? routerHost : match[1];
         let url;
         try {
-            url = new URL(scheme + '//' + host + ':' + match[2] + '/ui/');
+            url = new URL(scheme + '//' + host + ':' + port + '/ui/');
         } catch {
             continue;
         }
