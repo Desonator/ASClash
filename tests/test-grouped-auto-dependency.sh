@@ -17,7 +17,7 @@ export ASCLASH_PROVIDER_GO_HELPER
 . "$TEST_DIR/functions"
 mkdir -p "$TEST_DIR/runtime"
 CONFIG_FILE="$TEST_DIR/config"
-printf '%s\n' 'rule-providers:' '  alpha:' '    behavior: ipcidr' '    type: file' '    path: ./alpha.txt' '  names:' '    behavior: domain' '    type: file' '    path: ./names.txt' 'rules:' '  - RULE-SET,alpha,VPN' '  - RULE-SET,names,VPN' '  - AND,((IP-CIDR,10.0.0.0/24),(NETWORK,tcp),(DST-PORT,443)),VPN' > "$CONFIG_FILE"
+printf '%s\n' 'dns:' '  enable: true' '  enhanced-mode: fake-ip' '  fake-ip-filter-mode: whitelist' 'rule-providers:' '  alpha:' '    behavior: ipcidr' '    type: file' '    path: ./alpha.txt' '  names:' '    behavior: domain' '    type: file' '    path: ./names.txt' 'rules:' '  - RULE-SET,alpha,VPN' '  - RULE-SET,names,VPN' '  - AND,((IP-CIDR,10.0.0.0/24),(NETWORK,tcp),(DST-PORT,443)),VPN' > "$CONFIG_FILE"
 printf '%s\n' '192.0.2.0/24' > "$TEST_DIR/alpha.txt"
 printf '%s\n' 'example.test' > "$TEST_DIR/names.txt"
 FAKEIP_WHITELIST_FILE="$TEST_DIR/whitelist"
