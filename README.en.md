@@ -116,6 +116,8 @@ flowchart LR
     A -->|No| C["Bypass the core"]
 ```
 
+**DNS and interception.** DNS determines which address the client receives. ASClash separately decides whether to intercept the connection to that address. A connection to a real IPv4 address can reach Mihomo even if the client connects directly by IP without a DNS lookup.
+
 `DIRECT` means the connection reached Mihomo and the core chose a direct route. Bypassed connections never reach the core and do not appear in its connection list.
 
 | DNS settings in YAML | ASClash interception |
