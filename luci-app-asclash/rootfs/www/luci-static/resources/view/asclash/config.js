@@ -10,16 +10,17 @@ let startStopButton = null;
 let restartButton = null;
 let editor = null;
 let configApplyButtons = [];
-let configApplyInProgress = false;
 
 view_asclash_utils.bumpRpcTimeout();
 
 let serviceActionInProgress = false;
+let updateConfigControls = null;
 
 function setServiceActionInProgress(inProgress) {
     serviceActionInProgress = inProgress;
     if (startStopButton) startStopButton.disabled = inProgress;
     if (restartButton) restartButton.disabled = inProgress;
+    updateConfigControls?.();
 }
 
 const getServiceStatus = function(fallback) {
@@ -481,12 +482,12 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
 
     function updateControls() {
         const preview = isPreviewActive();
-        additionalLocalButtons.forEach(button => { button.disabled = busy || configApplyInProgress || preview; });
+        additionalLocalButtons.forEach(button => { button.disabled = busy || serviceActionInProgress || preview; });
         previewStatus.hidden = !preview;
         const remote = mode === 'remote';
         const url = fields.url.value.trim();
         const ready = !remote || hasRemoteDraft(url);
-        modeButtons.forEach(button => { button.disabled = busy || configApplyInProgress; });
+        modeButtons.forEach(button => { button.disabled = busy || serviceActionInProgress; });
         Object.values(fields).forEach(field => { field.disabled = busy; });
         download.classList.toggle('cbi-button-action', remote && !ready);
         activateRemote.classList.toggle('cbi-button-action', remote && ready);
@@ -496,8 +497,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         scheduleMode.disabled = busy;
         saveSchedule.style.display = state.mode === 'remote' ? '' : 'none';
         saveSchedule.disabled = busy || !url || state.profile?.url !== url;
-        save.disabled = busy || configApplyInProgress || preview || !ready;
-        activateLocal.disabled = busy || configApplyInProgress || preview;
+        save.disabled = busy || serviceActionInProgress || preview || !ready;
+        activateLocal.disabled = busy || serviceActionInProgress || preview;
         activateRemote.disabled = busy || !ready;
         copy.disabled = busy || (!ready && !(state.mode === 'remote' && state.profile?.url === url));
     }
@@ -769,11 +770,9 @@ return view.extend({
         };
 
         const saveAndRestartCore = async function() {
-            if (configApplyInProgress) return;
+            if (serviceActionInProgress) return;
             if (fakeIPBase !== null) return;
-            configApplyInProgress = true;
-            configApplyButtons.forEach(button => { if (button) button.disabled = true; });
-            sourcePanel.updateControls();
+            setServiceActionInProgress(true);
             sourcePanel.showEditorStatus(_('Checking the configuration and preparing to restart Clash…'), 'pending');
             let phase = 'staging and validating configuration';
             let stagedConfig = null;
@@ -805,18 +804,14 @@ return view.extend({
                     await view_asclash_utils.discardStagedConfig(stagedConfig.stagedPath);
                 sourcePanel.showEditorStatus(_('Unable to save contents: %s').format(phase + ': ' + (e.message || String(e))), 'warning');
             } finally {
-                configApplyInProgress = false;
-                configApplyButtons.forEach(button => { if (button) button.disabled = false; });
-                sourcePanel.updateControls();
+                setServiceActionInProgress(false);
             }
         };
 
         const saveAndReloadConfig = async function() {
-            if (configApplyInProgress) return;
+            if (serviceActionInProgress) return;
             if (fakeIPBase !== null) return;
-            configApplyInProgress = true;
-            configApplyButtons.forEach(button => { if (button) button.disabled = true; });
-            sourcePanel.updateControls();
+            setServiceActionInProgress(true);
             sourcePanel.showEditorStatus(_('Checking and reloading the configuration…'), 'pending');
             let phase = 'checking service status';
             let staged = null;
@@ -918,9 +913,7 @@ return view.extend({
                     await view_asclash_utils.discardStagedConfig(staged.stagedPath);
                 sourcePanel.showEditorStatus(_('Config reload error: %s. Try "Save & Restart core" for a full restart.').format(phase + ': ' + (e.message || String(e))), 'warning');
             } finally {
-                configApplyInProgress = false;
-                configApplyButtons.forEach(button => { if (button) button.disabled = false; });
-                sourcePanel.updateControls();
+                setServiceActionInProgress(false);
             }
         };
 
@@ -1044,7 +1037,7 @@ return view.extend({
             fakeIPMode.disabled = false;
         }
         async function showFakeIPPreview() {
-            if (!editor || editorMode !== 'manual' || configApplyInProgress) return;
+            if (!editor || editorMode !== 'manual' || serviceActionInProgress) return;
             const revision = ++fakeIPRevision;
             const shown = editor.getValue();
             const yaml = fakeIPBase ?? shown;
@@ -1199,7 +1192,7 @@ return view.extend({
         updateEditorTitle();
         const sourcePanel = createConfigSourcePanel(sourceState, pickMode, () => editor.getValue(),
                 url => !!remoteDraft?.yaml && remoteDraft.url === url, action => {
-                if (configApplyInProgress) return false;
+                if (serviceActionInProgress) return false;
                 if (action === 'manual' || action === 'manual-save') return editor && manualBuffer !== null && fakeIPBase === null;
                 if (action === 'remote' && manualBuffer !== null &&
                     manualBuffer.trim() !== initialManual.trim()) {
@@ -1230,6 +1223,7 @@ return view.extend({
                 manualBuffer = yaml;
                 return true;
             }, additionalLocalButtons, () => fakeIPBase !== null, fakeIPControls);
+        updateConfigControls = sourcePanel.updateControls;
         const view = E([
             E('div', {
                 'style': 'margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;'

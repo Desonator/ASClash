@@ -15,12 +15,12 @@ for (const operation of ['saveAndRestartCore', 'saveAndReloadConfig']) {
     if (start < 0) throw new Error(`Missing ${operation}`);
     const next = config.indexOf('\n        const ', start + 1);
     const body = config.slice(start, next < 0 ? config.length : next);
-    if (!body.includes('if (configApplyInProgress) return;'))
+    if (!body.includes('if (serviceActionInProgress) return;'))
         throw new Error(`${operation} does not reject concurrent apply attempts`);
-    if (!body.includes('configApplyInProgress = false;'))
+    if (!body.includes('setServiceActionInProgress(false);'))
         throw new Error(`${operation} does not release the apply lock`);
-    if (!body.includes('configApplyButtons.forEach(button => { if (button) button.disabled = true; })'))
-        throw new Error(`${operation} does not disable both apply controls`);
+    if (!body.includes('setServiceActionInProgress(true);'))
+        throw new Error(`${operation} does not acquire the service action lock`);
 }
 
 if (!utils.includes("let phase = 'writing temporary config';") ||
@@ -36,7 +36,9 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
     const reloadStart = config.indexOf('const saveAndReloadConfig =');
     const reloadEnd = config.indexOf('\n        };', reloadStart) + '\n        };'.length;
     const reload = new Function('fs', 'view_asclash_utils', 'validateAndStageConfig', 'getServiceStatus', 'ui', 'E', '_', 'statuses',
-        `let configApplyInProgress = false; const configApplyButtons = []; let editorBaseConfig = 'old', editorBaseRevision = 'old-revision'; const fakeIPBase = null; const sourcePanel = { updateControls() {}, showEditorStatus(_message, tone) { statuses.push(tone); } };
+        `${serviceActionGuard}
+        const startStopButton = null, restartButton = null;
+        let editorBaseConfig = 'old', editorBaseRevision = 'old-revision'; const fakeIPBase = null; const sourcePanel = { showEditorStatus(_message, tone) { statuses.push(tone); } };
         const updateEditStatus = () => {};
         ${config.slice(reloadStart, reloadEnd)}
         return saveAndReloadConfig;`)(
@@ -132,12 +134,22 @@ async function checkFastManualRestart() {
 async function checkManualActionsAreExclusive() {
     const start = config.indexOf('let serviceActionInProgress =');
     const end = config.indexOf('function loadScript(', start);
+    const editorStart = config.indexOf('const saveAndRestartCore =');
+    const editorEnd = config.indexOf("if (installed.kind !== 'meow') configApplyButtons.push", editorStart);
     const createActions = new Function('fs', 'view_asclash_utils', 'ui', 'E', '_', 'startStopButton', 'restartButton',
-        config.slice(start, end) + '\nreturn { toggleService, restartService };');
+        'validateAndStageConfig', 'editorButtons', `
+        ${config.slice(start, end)}
+        const fakeIPBase = null, sourcePanel = { showEditorStatus() {} };
+        updateConfigControls = () => { editorButtons.disabled = serviceActionInProgress; };
+        ${config.slice(editorStart, editorEnd)}
+        return { toggleService, restartService, saveAndRestartCore, saveAndReloadConfig };
+    `);
     for (const { first, firstCommand, running } of [
         { first: 'toggleService', firstCommand: 'start', running: false },
         { first: 'toggleService', firstCommand: 'stop', running: true },
-        { first: 'restartService', firstCommand: 'restart', running: true }
+        { first: 'restartService', firstCommand: 'restart', running: true },
+        { first: 'saveAndRestartCore', firstCommand: 'stage-full', running: true },
+        { first: 'saveAndReloadConfig', firstCommand: 'stage-reload', running: true }
     ]) {
         const calls = [];
         let markDispatched;
@@ -152,20 +164,22 @@ async function checkManualActionsAreExclusive() {
         };
         const startStopButton = { disabled: false };
         const restartButton = { disabled: false };
+        const editorButtons = { disabled: false };
         const actions = createActions({ exec: async (_path, [command]) => dispatch(command) }, {
             getClashRunning: async () => running,
             getListProgress: async () => '',
             restartCoreWithLists: () => dispatch('restart')
         }, { addNotification() {} }, (_tag, text) => text,
         text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text,
-        startStopButton, restartButton);
+        startStopButton, restartButton, scope => dispatch(scope === 'full' ? 'stage-full' : 'stage-reload'), editorButtons);
 
         const firstAction = actions[first]();
         await dispatched;
-        const competing = [actions.toggleService(), actions.restartService()];
+        const competing = Object.values(actions).map(action => action());
         try {
             assert.equal(startStopButton.disabled, true);
             assert.equal(restartButton.disabled, true);
+            assert.equal(editorButtons.disabled, true);
             assert.deepEqual(calls, [firstCommand]);
         } finally {
             finish();
@@ -174,6 +188,7 @@ async function checkManualActionsAreExclusive() {
         assert.deepEqual(calls, [firstCommand]);
         assert.equal(startStopButton.disabled, false);
         assert.equal(restartButton.disabled, false);
+        assert.equal(editorButtons.disabled, false);
     }
 }
 
@@ -304,8 +319,9 @@ async function checkRequestedRestart() {
     const editorEnd = config.indexOf('const saveAndReloadConfig =', editorStart);
     const tones = [];
     const saveAndRestart = new Function('view_asclash_utils', 'validateAndStageConfig', 'sourcePanel', 'getServiceStatus', '_', `
-        let configApplyInProgress = false, editorBaseConfig, editorBaseRevision;
-        const configApplyButtons = [], fakeIPBase = null, startStopButton = null;
+        ${serviceActionGuard}
+        let editorBaseConfig, editorBaseRevision;
+        const fakeIPBase = null, startStopButton = null, restartButton = null;
         const updateEditStatus = () => {};
         ${config.slice(editorStart, editorEnd)}
         return saveAndRestartCore;
