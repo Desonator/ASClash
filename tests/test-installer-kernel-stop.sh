@@ -51,4 +51,10 @@ status=0
 [ "$status" -eq 23 ]
 [ "$(grep -c '^wait$' "$work/calls")" -eq 10 ]
 ! grep -q '^replace$' "$work/calls"
+chmod -x "$work/clash"
+: > "$work/calls"
+status=0
+(stop_clash_for_kernel_install) 2>"$work/error" || status=$?
+[ "$status" -eq 23 ]
+[ ! -s "$work/calls" ]
 echo 'Installer waits for Clash to exit and rejects failed or incomplete stops.'

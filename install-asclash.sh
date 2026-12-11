@@ -282,9 +282,7 @@ remove_legacy_package() {
 
     warn "Обнаружен старый пакет luci-app-ssclash; переношу установку на luci-app-asclash."
     warn "Конфигурация в /opt/clash/config.yaml и пользовательские данные сохраняются."
-    if [ -x /etc/init.d/clash ]; then
-        /etc/init.d/clash stop || warn "Не удалось штатно остановить старую службу; продолжаю миграцию."
-    fi
+    stop_clash_for_kernel_install
 
     if [ "$PKG_MGR" = "apk" ]; then
         apk del luci-app-ssclash || die "Не удалось удалить старый пакет luci-app-ssclash"
@@ -293,23 +291,68 @@ remove_legacy_package() {
     fi
 }
 
-install_asclash() {
-    log "Загрузка ASClash v${ASCLASH_VER}..."
-
-    if [ "$PKG_MGR" = "apk" ]; then
-        PKG_FILE="/tmp/luci-app-asclash.apk"
-        curl -fL --retry 2 --connect-timeout 15 --max-time 300 \
-            "$ASCLASH_APK_URL" -o "$PKG_FILE" || die "Ошибка загрузки .apk"
-        log "Установка пакета..."
-        apk add --allow-untrusted "$PKG_FILE" || die "Ошибка установки .apk"
-        rm -f "$PKG_FILE"
+validate_asclash_package() {
+    local meta format="$1" package="$2" control_member data_member marker_member control_entry members
+    if [ "$format" = apk ]; then
+        apk --allow-untrusted verify "$package" || return 1
+        meta=$(apk adbdump "$package") || return 1
+        # Read fields in any order below; adbdump also lists payload paths.
+        meta=$(printf '%s\n' "$meta" | awk '
+            /^info:$/ { info=1; next }
+            info && /^[^[:space:]#]/ { exit }
+            info && /^  (name|version|arch): / { sub(/^  /,""); print }
+        ') || return 1
+        printf '%s\n' "$meta" | awk -F ': ' -v arch="$ARCH_PKG" -v version="$ASCLASH_VER" '
+            $1=="name" { names++; name=$2 }
+            $1=="arch" { arches++; actual=$2 }
+            $1=="version" { versions++; ver=$2 }
+            END { suffix=substr(ver,length(version)+1)
+                  exit !(names==1 && arches==1 && versions==1 && name=="luci-app-asclash" &&
+                         actual==arch && index(ver,version)==1 && (suffix=="" || suffix ~ /^-r[0-9]+$/)) }
+        '
     else
-        PKG_FILE="/tmp/luci-app-asclash.ipk"
-        curl -fL --retry 2 --connect-timeout 15 --max-time 300 \
-            "$ASCLASH_IPK_URL" -o "$PKG_FILE" || die "Ошибка загрузки .ipk"
-        log "Установка пакета..."
-        (cd /tmp && opkg install luci-app-asclash.ipk) || die "Ошибка установки .ipk"
-        rm -f "$PKG_FILE"
+        # OpenWrt SDK IPKs are gzip-compressed tar archives. Stream only the
+        # two known members; never extract arbitrary package paths here.
+        gzip -t "$package" || return 1
+        members=$(tar -tzf "$package") || return 1
+        marker_member=$(printf '%s\n' "$members" | grep -Ex '(\./)?debian-binary') || return 1
+        [ "$(tar -xOzf "$package" "$marker_member")" = 2.0 ] || return 1
+        control_member=$(printf '%s\n' "$members" | grep -Ex '(\./)?control\.tar\.gz') || return 1
+        data_member=$(printf '%s\n' "$members" | grep -Ex '(\./)?data\.tar\.gz') || return 1
+        control_entry=$(tar -xOzf "$package" "$control_member" | tar -tzf - |
+            grep -Ex '(\./)?control') || return 1
+        meta=$(tar -xOzf "$package" "$control_member" | tar -xOzf - "$control_entry") || return 1
+        tar -xOzf "$package" "$data_member" | tar -tzf - >/dev/null || return 1
+        printf '%s\n' "$meta" | awk -F ': ' -v arch="$ARCH_PKG" -v version="$ASCLASH_VER" '
+            $1=="Package" { names++; name=$2 }
+            $1=="Architecture" { arches++; actual=$2 }
+            $1=="Version" { versions++; ver=$2 }
+            END { suffix=substr(ver,length(version)+1)
+                  exit !(names==1 && arches==1 && versions==1 && name=="luci-app-asclash" &&
+                         actual==arch && index(ver,version)==1 && (suffix=="" || suffix ~ /^-r?[0-9]+$/)) }
+        '
+    fi
+}
+
+install_asclash() {
+    local package url
+    log "Загрузка ASClash v${ASCLASH_VER}..."
+    case "$PKG_MGR" in
+        apk) package="$INSTALL_WORK/luci-app-asclash.apk"; url="$ASCLASH_APK_URL" ;;
+        opkg) package="$INSTALL_WORK/luci-app-asclash.ipk"; url="$ASCLASH_IPK_URL" ;;
+        *) die "Неизвестный пакетный менеджер" ;;
+    esac
+    curl -fL --retry 2 --connect-timeout 15 --max-time 300 "$url" -o "$package" ||
+        die "Ошибка загрузки пакета ASClash; старый пакет не удалён"
+    validate_asclash_package "$PKG_MGR" "$package" ||
+        die "Пакет ASClash повреждён или не соответствует версии и архитектуре; старый пакет не удалён"
+
+    remove_legacy_package
+    log "Установка пакета..."
+    if [ "$PKG_MGR" = apk ]; then
+        apk add --allow-untrusted "$package" || die "Ошибка установки .apk"
+    else
+        opkg install "$package" || die "Ошибка установки .ipk"
     fi
 }
 
@@ -430,7 +473,8 @@ install_mihomo() {
 }
 
 stop_clash_for_kernel_install() {
-    [ -x /etc/init.d/clash ] && pidof clash >/dev/null 2>&1 || return 0
+    pidof clash >/dev/null 2>&1 || return 0
+    [ -x /etc/init.d/clash ] || die "Процесс clash запущен, но скрипт службы недоступен; установка остановлена"
     warn "Сервис clash запущен — останавливаю перед заменой ядра Mihomo..."
     /etc/init.d/clash stop || die "Не удалось остановить службу clash; ядро не заменено"
     local attempt=0
@@ -467,7 +511,6 @@ if [ -x /etc/init.d/clash ] && /etc/init.d/clash enabled 2>/dev/null; then
 fi
 
 install_deps
-remove_legacy_package
 sep
 install_asclash
 
