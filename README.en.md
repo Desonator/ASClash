@@ -143,7 +143,7 @@ For destination-based bypass, edit the built-in service subnets and add multiple
 <summary>Bypass precedence, caching and scope</summary>
 
 - **Subnets that bypass the core** are excluded before interception lists are evaluated. The default service subnets include RFC 1918, `169.254.0.0/16` and `100.64.0.0/10`. You can edit or reset them. You can also add multiple public GitHub sources in IPv4 CIDR text/YAML or IP-CIDR MRS format. Domain MRS files are unsuitable. A failed refresh keeps the last successful copy. If a subnet overlaps an interception list, bypass takes precedence.
-- **Source ports that bypass the core.** Add ports such as `6881` in LuCI Settings and choose TCP, UDP, or both. Matching LAN IPv4 traffic to real addresses bypasses the core in every DNS mode; Fake-IP traffic still reaches the core. Save settings and restart the service. Migrate any legacy YAML `SRC-PORT` bypass rules to LuCI: YAML rules are now handled only by the core.
+- **Source ports.** Add ports such as `6881` under LuCI Settings → Traffic that bypasses the core and choose TCP, UDP, or both. Matching LAN IPv4 traffic to real addresses bypasses the core in every DNS mode; Fake-IP traffic still reaches the core. Save settings and restart the service. Migrate any legacy YAML `SRC-PORT` bypass rules to LuCI: YAML rules are now handled only by the core.
 - **Direct access for devices** uses permanent DHCP reservations selected in LuCI. Selected IPv4 devices on the detected LAN bypass Mihomo and use a separate DNS path. A `DIRECT` rule in YAML takes effect inside Mihomo if the connection reaches the core.
 
 Public GitHub file links include `blob`, `raw` and supported GitHub links through jsDelivr. ASClash reads IP-CIDR MRS with its built-in Go decoder. Each source has its own cached copy. Status shows the imported source lists, while the built-in service subnets are edited in Settings.
@@ -336,7 +336,7 @@ Smart weights visibility, subscription profile visibility, diagnostics visibilit
 | --- | --- |
 | Proxy home network traffic | Select LAN and a proxy mode in Settings. After startup, check network mode in Diagnostics and observed traffic in Status. |
 | Give a phone or TV direct access | Create a permanent DHCP reservation in OpenWrt. Add the device under **DNS and device bypass**, save and apply the settings, then verify its DNS and connectivity. |
-| Exclude destination networks from interception | Under **Subnets that bypass the core**, add IPv4 CIDRs or a GitHub list. After refresh, Status shows the downloaded list's CIDR count. |
+| Exclude destination networks from interception | Under **Traffic that bypasses the core**, add IPv4 CIDRs or a GitHub list. After refresh, Status shows the downloaded list's CIDR count. |
 | Send one service from a shared network to Mihomo | Add a supported AND rule with a CIDR and a protocol or port condition to your YAML. After the refresh, check the source and conditions in the grouped AND table. |
 | Manage client DNS | Enable redirection to the router and, if needed, DoT/DoQ blocking in DNS settings. Test WAN DNS in Diagnostics when its listener is enabled. |
 | Reduce CPU load for direct flows | Trial a flow offload setting, open a new connection from LAN, and confirm the change once connectivity works as expected. |

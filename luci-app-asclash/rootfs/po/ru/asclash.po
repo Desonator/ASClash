@@ -2252,9 +2252,6 @@ msgstr "Перезапускает Mihomo и приводит правила fir
 msgid "The listener sends queries to WAN DNS servers. Adding it alongside other resolvers allows Mihomo to use it according to that resolver list and its DNS policy. Use Test WAN DNS in Diagnostics to check that the listener answers."
 msgstr "Слушатель передаёт запросы DNS-серверам WAN. Если добавить его рядом с другими резолверами, Mihomo будет выбирать сервер согласно этому списку и своей политике DNS. Кнопка «Проверить DNS через WAN» в диагностике проверяет, отвечает ли слушатель."
 
-msgid "Service subnets"
-msgstr "Служебные подсети"
-
 msgid "Unique CIDR entries"
 msgstr "Уникальных записей CIDR"
 
@@ -2752,8 +2749,8 @@ msgid "Could not generate the Fake-IP filter preview."
 msgstr "Не удалось подготовить предпросмотр Fake-IP-фильтра."
 
 
-msgid "This option does not change IPv4 address interception. In selective mode, connections to real IPv4 addresses can still reach Mihomo through CIDR or AND rules, even without a DNS lookup. Manual and GitHub-imported bypass subnets take precedence."
-msgstr "Опция не меняет правила перехвата по IPv4-адресам. В выборочном режиме соединения к реальным IPv4 могут попасть в Mihomo по правилам CIDR или AND даже без DNS-запроса. Подсети из раздела «Подсети мимо ядра», добавленные вручную или с GitHub, имеют приоритет."
+msgid "This option does not change IPv4 address interception. In selective mode, connections to real IPv4 addresses can still reach Mihomo through CIDR or AND rules, even without a DNS lookup. Manual and GitHub-imported subnets under Traffic that bypasses the core take precedence."
+msgstr "Опция не меняет правила перехвата по IPv4-адресам. В выборочном режиме соединения к реальным IPv4 могут попасть в Mihomo по правилам CIDR или AND даже без DNS-запроса. Подсети, добавленные вручную или с GitHub в разделе «Трафик мимо ядра», имеют приоритет."
 
 
 
@@ -2995,17 +2992,8 @@ msgstr "Порты для обхода не добавлены."
 msgid "Source ports"
 msgstr "Исходные порты"
 
-msgid "Protocol for new source ports"
-msgstr "Протокол для добавляемых портов"
-
-msgid "Protocol for source port %s"
-msgstr "Протокол для исходного порта %s"
-
 msgid "Remove source port %s"
 msgstr "Удалить исходный порт %s"
-
-msgid "Source ports that bypass the core"
-msgstr "Исходные порты мимо ядра"
 
 msgid "Bypass the core for LAN IPv4 traffic from these ports in any DNS mode. Fake-IP destinations still go through the core. Save settings and restart Clash to apply."
 msgstr "IPv4-трафик LAN с этих исходных портов идёт мимо ядра при любом режиме DNS. Назначения Fake-IP по-прежнему идут в ядро. Чтобы применить изменения, сохраните настройки и перезапустите Clash."
@@ -3015,3 +3003,30 @@ msgstr "Добавить порты"
 
 msgid "The assistant proposes real-ip for eligible DIRECT domains and ends the filter with MATCH,fake-ip instead of MATCH,real-ip. Domains that did not match an earlier filter entry get a Fake-IP. Their connections reach Mihomo, which still chooses the route using rules."
 msgstr "Помощник предлагает real-ip для подходящих DIRECT-доменов и ставит в конец фильтра MATCH,fake-ip вместо MATCH,real-ip. Домены, не совпавшие с предыдущими записями фильтра, получают Fake-IP. Соединения с ними попадают в Mihomo, а маршрут по-прежнему выбирается по rules."
+
+msgid "Subnets"
+msgstr "Подсети"
+
+msgid "Traffic that bypasses the core"
+msgstr "Трафик мимо ядра"
+
+msgid "Source port protocol"
+msgstr "Протокол исходного порта"
+
+msgid "Edit protocol for source port %s"
+msgstr "Изменить протокол исходного порта %s"
+
+msgid "Apply protocol"
+msgstr "Применить протокол"
+
+msgid "The default entries are service networks: private LAN subnets, link-local addresses and carrier-grade NAT. Removing them may send local or provider resources through the core and make them unreachable. Restore the defaults if needed."
+msgstr "По умолчанию здесь служебные диапазоны: частные подсети LAN, локальные адреса link-local и диапазон CGNAT провайдера. Если удалить их, пакеты к локальным ресурсам или ресурсам провайдера могут попасть в ядро, а сами ресурсы стать недоступными. При необходимости восстановите список по умолчанию."
+
+msgid "An added subnet sends all traffic to its addresses outside the core, including traffic you may have intended to proxy. Add only the ranges you want to bypass."
+msgstr "Добавленный диапазон отправляет весь трафик к его адресам мимо ядра, даже если вы хотели пустить его через прокси. Добавляйте только нужные диапазоны."
+
+msgid "The source port belongs to the device sending the packet. A connection to port 6881 does not match unless its source port is also 6881. Select TCP, UDP, or both; select a port card to change its protocol."
+msgstr "Исходный порт принадлежит устройству, отправившему пакет. Само по себе подключение к порту 6881 не подходит: важен порт отправителя. Можно выбрать TCP, UDP или оба протокола. Чтобы сменить протокол, нажмите на карточку порта."
+
+msgid "Torrent example: if the client sends DHT or µTP from UDP port 6881, add 6881 (UDP). Outgoing TCP connections can use other local ports, so this does not bypass all torrent traffic."
+msgstr "Пример с торрентом: если клиент отправляет DHT или µTP с UDP-порта 6881, добавьте 6881 (UDP). Исходящие TCP-соединения могут использовать другие локальные порты, поэтому это не обходит весь торрент-трафик."

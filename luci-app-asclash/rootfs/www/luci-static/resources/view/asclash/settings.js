@@ -1511,58 +1511,105 @@ function isValidDirectSubnet(entry) {
     return rest.length === 0 && !!normalizeDhcpIPv4(address) && /^(?:[1-9]|[12][0-9]|3[0-2])$/.test(bits);
 }
 
+function bypassCardStyle() {
+    return settingsCardStyle() + 'display:grid;gap:8px;margin:0;background:' + PANEL_ITEM_BG + ';';
+}
+
+function bypassChipList() {
+    return E('div', { role: 'list', style: 'flex-wrap:wrap;gap:6px;min-width:0;' });
+}
+
+function bypassChip(content, removeLabel, remove) {
+    return E('div', {
+        role: 'listitem',
+        style: 'display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;padding:4px 7px;border:1px solid ' +
+            PANEL_BORDER_ITEM + ';border-radius:4px;background:' + PANEL_ITEM_BG + ';color:' + PANEL_TEXT + ';'
+    }, [
+        content,
+        E('button', {
+            type: 'button', class: 'btn', 'aria-label': removeLabel,
+            style: 'display:inline-grid;place-items:center;flex:none;box-sizing:border-box;width:20px;height:20px;' +
+                'min-width:0;min-height:0;padding:0;margin:0;font-size:12px;line-height:1;',
+            click: remove
+        }, '×')
+    ]);
+}
+
 function createDirectSourcePortsSection(savedValue) {
     const saved = savedValue ? savedValue.split(',') : [];
     let rows = normalizeDirectSourcePorts(saved) ?? saved;
+    let editingPort = null;
     const protocolNames = { tcp: 'TCP', udp: 'UDP', both: _('TCP and UDP') };
-    const list = E('div', { role: 'list', style: 'display:grid;gap:6px;' });
+    const list = bypassChipList();
     const empty = E('div', { class: 'cbi-section-descr' }, _('No source-port bypass rules.'));
-    const message = E('div', { id: 'asclash-direct-ports-error', 'aria-live': 'polite', class: 'cbi-section-descr' });
+    const message = E('div', { id: 'asclash-direct-ports-error', 'aria-live': 'polite', class: 'cbi-section-descr', hidden: '' });
     const input = E('input', {
         type: 'text', class: 'cbi-input-text', placeholder: '6881, 6882',
         'aria-label': _('Source ports'), 'aria-describedby': 'asclash-direct-ports-error',
         style: 'flex:1 1 12rem;min-width:0;max-width:24rem;'
     });
+    const protocol = E('select', { class: 'cbi-input-select', 'aria-label': _('Source port protocol'), style: 'max-width:100%;' },
+        Object.entries(protocolNames).map(([key, name]) =>
+            E('option', { value: key, ...(key === 'both' ? { selected: '' } : {}) }, name)));
+    const add = E('button', { type: 'button', class: 'btn', click: addPending }, _('Add source ports'));
+    const cancel = E('button', { type: 'button', class: 'btn', hidden: '', click: () => {
+        resetInput();
+        input.focus();
+    } }, _('Cancel'));
 
-    function protocolSelect(value, label, onChange) {
-        return E('select', { class: 'cbi-input-select', 'aria-label': label, ...(onChange ? { change: onChange } : {}) },
-            Object.entries(protocolNames).map(([key, name]) =>
-                E('option', { value: key, ...(key === value ? { selected: '' } : {}) }, name)));
-    }
-    const protocol = protocolSelect('both', _('Protocol for new source ports'), null);
     function setError() {
         message.textContent = _('Enter source ports from 1 to 65535.');
+        message.hidden = false;
         input.setAttribute('aria-invalid', 'true');
     }
     function clearError() {
         message.textContent = '';
+        message.hidden = true;
         input.removeAttribute('aria-invalid');
+    }
+    function resetInput() {
+        editingPort = null;
+        input.readOnly = false;
+        input.value = '';
+        add.textContent = _('Add source ports');
+        cancel.hidden = true;
+        clearError();
     }
     function renderRows() {
         list.replaceChildren(...rows.map((row, index) => {
             const [type, port] = row.split(':');
             const valid = normalizeDirectSourcePorts([row]) !== null;
-            return E('div', { role: 'listitem', style: 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;' }, [
-                E('code', {}, valid ? port : row),
-                ...(valid ? [protocolSelect(type, _('Protocol for source port %s').format(port), event => {
-                    rows[index] = event.target.value + ':' + port;
-                })] : []),
-                E('button', {
-                    type: 'button', class: 'btn', 'aria-label': _('Remove source port %s').format(valid ? port : row),
-                    click: () => {
-                        rows.splice(index, 1);
-                        clearError();
-                        renderRows();
-                        input.focus();
-                    }
-                }, '×')
-            ]);
+            const label = valid ? port + (type === 'both' ? '' : ' (' + protocolNames[type] + ')') : row;
+            const value = valid ? E('button', {
+                type: 'button', 'aria-label': _('Edit protocol for source port %s').format(port),
+                title: _('Edit protocol for source port %s').format(port),
+                style: 'background:none;border:0;padding:0;margin:0;min-width:0;color:inherit;cursor:pointer;',
+                click: () => {
+                    editingPort = port;
+                    input.value = port;
+                    input.readOnly = true;
+                    protocol.value = type;
+                    add.textContent = _('Apply protocol');
+                    cancel.hidden = false;
+                    clearError();
+                    protocol.focus();
+                }
+            }, E('code', {}, label)) : E('code', { style: 'overflow-wrap:anywhere;min-width:0;' }, label);
+            return bypassChip(value, _('Remove source port %s').format(valid ? port : row), () => {
+                rows.splice(index, 1);
+                if (editingPort === port) resetInput();
+                else clearError();
+                renderRows();
+                input.focus();
+            });
         }));
+        list.style.display = rows.length ? 'flex' : 'none';
         empty.hidden = rows.length !== 0;
     }
     function addPending() {
         const ports = input.value.split(/[\s,]+/).filter(Boolean);
-        const normalized = normalizeDirectSourcePorts([...rows, ...ports.map(port => protocol.value + ':' + port)]);
+        const previous = editingPort === null ? rows : rows.filter(row => row.split(':')[1] !== editingPort);
+        const normalized = normalizeDirectSourcePorts([...previous, ...ports.map(port => protocol.value + ':' + port)]);
         if (normalized === null) {
             setError();
             input.focus();
@@ -1571,7 +1618,7 @@ function createDirectSourcePortsSection(savedValue) {
         rows = normalized;
         clearError();
         if (ports.length) {
-            input.value = '';
+            resetInput();
             renderRows();
         }
         return true;
@@ -1584,13 +1631,17 @@ function createDirectSourcePortsSection(savedValue) {
     });
     renderRows();
     return {
-        element: settingsDisclosure(_('Source ports that bypass the core'), [
-            E('p', { class: 'cbi-section-descr' },
-                _('Bypass the core for LAN IPv4 traffic from these ports in any DNS mode. Fake-IP destinations still go through the core. Save settings and restart Clash to apply.')),
-            E('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;' }, [
-                input, protocol, E('button', { type: 'button', class: 'btn', click: addPending }, _('Add source ports'))
-            ]),
-            message, empty, list
+        element: E('section', { style: bypassCardStyle() }, [
+            settingsFaq('direct-source-ports-faq',
+                E('h4', { style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('Source ports')),
+                E('div', {}, [
+                    E('p', {}, _('Bypass the core for LAN IPv4 traffic from these ports in any DNS mode. Fake-IP destinations still go through the core. Save settings and restart Clash to apply.')),
+                    E('p', {}, _('The source port belongs to the device sending the packet. A connection to port 6881 does not match unless its source port is also 6881. Select TCP, UDP, or both; select a port card to change its protocol.')),
+                    E('p', {}, _('Torrent example: if the client sends DHT or µTP from UDP port 6881, add 6881 (UDP). Outgoing TCP connections can use other local ports, so this does not bypass all torrent traffic.'))
+                ])),
+            list, empty,
+            E('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;' }, [input, protocol, add, cancel]),
+            message
         ]),
         getPorts() { return addPending() ? rows.slice() : null; }
     };
@@ -1598,7 +1649,7 @@ function createDirectSourcePortsSection(savedValue) {
 
 function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
     let subnets = [...new Set(value.split(/[\s,]+/).filter(Boolean))];
-    const list = E('div', { role: 'list', style: 'flex-wrap:wrap;gap:6px;min-width:0;' });
+    const list = bypassChipList();
     const empty = E('div', { class: 'cbi-section-descr' }, _('No manual subnets added.'));
     const message = E('div', { id: 'asclash-direct-subnets-message', class: 'cbi-section-descr', 'aria-live': 'polite' });
     const input = E('input', {
@@ -1610,23 +1661,15 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
         style: 'flex:1 1 14rem;min-width:0;max-width:24rem;'
     });
     function renderSubnets() {
-        list.replaceChildren(...subnets.map(entry => E('div', {
-            role: 'listitem',
-            style: 'display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;padding:4px 7px;border:1px solid ' +
-                PANEL_BORDER_ITEM + ';border-radius:4px;background:' + PANEL_ITEM_BG + ';color:' + PANEL_TEXT + ';'
-        }, [
+        list.replaceChildren(...subnets.map(entry => bypassChip(
             E('code', { style: 'overflow-wrap:anywhere;min-width:0;' }, entry),
-            E('button', {
-                type: 'button', class: 'btn', 'aria-label': _('Remove subnet %s').format(entry),
-                style: 'display:inline-grid;place-items:center;flex:none;box-sizing:border-box;width:20px;height:20px;' +
-                    'min-width:0;min-height:0;padding:0;margin:0;font-size:12px;line-height:1;',
-                click: () => {
-                    subnets = subnets.filter(subnet => subnet !== entry);
-                    renderSubnets();
-                    input.focus();
-                }
-            }, '×')
-        ])));
+            _('Remove subnet %s').format(entry),
+            () => {
+                subnets = subnets.filter(subnet => subnet !== entry);
+                renderSubnets();
+                input.focus();
+            }
+        )));
         list.style.display = subnets.length ? 'flex' : 'none';
         empty.hidden = subnets.length !== 0;
     }
@@ -1805,12 +1848,15 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
     });
     updateButton();
     renderSources();
-    const subnetCardStyle = settingsCardStyle() + 'display:grid;gap:8px;margin:0;background:' + PANEL_ITEM_BG + ';';
+    const subnetCardStyle = bypassCardStyle();
     const manualCard = E('section', { style: subnetCardStyle }, [
         settingsFaq('direct-subnets-faq',
-            E('h4', { style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('Service subnets')),
-            E('p', { id: 'asclash-direct-subnets-help', class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE + 'margin:0;' },
-                _('Add IPv4 subnets in CIDR notation. These destinations bypass Mihomo before the CIDR and Fake-IP rules.'))),
+            E('h4', { style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('Subnets')),
+            E('div', { id: 'asclash-direct-subnets-help' }, [
+                E('p', {}, _('Add IPv4 subnets in CIDR notation. These destinations bypass Mihomo before the CIDR and Fake-IP rules.')),
+                E('p', {}, _('The default entries are service networks: private LAN subnets, link-local addresses and carrier-grade NAT. Removing them may send local or provider resources through the core and make them unreachable. Restore the defaults if needed.')),
+                E('p', {}, _('An added subnet sends all traffic to its addresses outside the core, including traffic you may have intended to proxy. Add only the ranges you want to bypass.'))
+            ])),
         list, empty,
         E('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, [input, add]),
         message,
@@ -1829,13 +1875,8 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
         E('div', { class: 'cbi-section-descr' }, _('Add a link, then use the refresh button next to that source to download it.')),
         sourceRows, cacheStatus, downloadFrame
     ]);
-    const content = E('div', { style: 'display:grid;gap:8px;min-width:0;margin-top:10px;' }, [
-        manualCard,
-        E('hr', { style: 'width:100%;margin:4px 0;border:0;border-top:1px solid ' + PANEL_BORDER + ';' }),
-        githubCard
-    ]);
     return {
-        element: settingsDisclosure(_('Subnets that bypass the core'), [content]), input, url, requestedUrl,
+        cards: [manualCard, githubCard], input, url, requestedUrl,
         getSubnets() {
             return addPending() ? subnets.slice() : null;
         },
@@ -1848,6 +1889,15 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
             renderSources();
         }
     };
+}
+
+function createBypassDisclosure(subnets, sourcePorts) {
+    const divider = () => E('hr', { style: 'width:100%;margin:4px 0;border:0;border-top:1px solid ' + PANEL_BORDER + ';' });
+    return settingsDisclosure(_('Traffic that bypasses the core'), [
+        E('div', { style: 'display:grid;gap:8px;min-width:0;margin-top:10px;' }, [
+            subnets.cards[0], divider(), subnets.cards[1], divider(), sourcePorts.element
+        ])
+    ]);
 }
 
 function updateDiagnosticsMenu(visible) {
@@ -2069,7 +2119,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         E('div', { style: cardDescStyle },
             _('In Configuration, preview the Fake-IP filter in rule mode, accept the result into the draft, then save the configuration. Restart the core if you change the Fake-IP interception mode.')),
         E('div', { style: cardDescStyle },
-            _('This option does not change IPv4 address interception. In selective mode, connections to real IPv4 addresses can still reach Mihomo through CIDR or AND rules, even without a DNS lookup. Manual and GitHub-imported bypass subnets take precedence.'))
+            _('This option does not change IPv4 address interception. In selective mode, connections to real IPv4 addresses can still reach Mihomo through CIDR or AND rules, even without a DNS lookup. Manual and GitHub-imported subnets under Traffic that bypasses the core take precedence.'))
     ]);
     strategy.hidden = !assistant.checked;
     const assistantFeedback = bindInstantPreference(assistant, 'fakeip-assistant', saveError, enabled => { strategy.hidden = !enabled; });
@@ -2532,8 +2582,7 @@ return view.extend({
                 settingsDisclosure(_('Interface Processing Mode'), [modeSelector, autoDetectOptions, interfaceSelector], SETTINGS_LABEL_STYLE)
             ]),
             settingsDisclosure(_('DNS and device bypass'), [additionalSettings.dns, deviceDirectSection.element]),
-            directSubnetsSection.element,
-            directSourcePortsSection.element,
+            createBypassDisclosure(directSubnetsSection, directSourcePortsSection),
             additionalSettings.advanced,
             buttonContainer,
             view_asclash_utils.createVersionFooter()
