@@ -94,6 +94,17 @@ apk --print-arch         # OpenWrt 25.12
 
 </details>
 
+<details>
+<summary><strong>Скриншот: «Трафик мимо ядра»</strong></summary>
+
+<br>
+
+На снимке FAQ раскрыты для примера. В LuCI они по умолчанию свёрнуты.
+
+[![Настройки ASClash: ручные подсети, список подсетей с GitHub и исходные порты](docs/assets/asclash-bypass.png)](docs/assets/asclash-bypass.png)
+
+</details>
+
 ## Сценарии настройки
 
 ### Какой трафик попадёт в Mihomo

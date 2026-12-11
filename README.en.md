@@ -94,6 +94,17 @@ The screenshot shows the service and core state, interception mode, and the appl
 
 </details>
 
+<details>
+<summary><strong>Screenshot: Traffic that bypasses the core</strong></summary>
+
+<br>
+
+The FAQs are expanded for this screenshot. In LuCI, they are collapsed by default.
+
+[![ASClash settings for manual subnets, the GitHub subnet list, and source ports](docs/assets/asclash-bypass.png)](docs/assets/asclash-bypass.png)
+
+</details>
+
 ## Common tasks
 
 ### What traffic reaches Mihomo
