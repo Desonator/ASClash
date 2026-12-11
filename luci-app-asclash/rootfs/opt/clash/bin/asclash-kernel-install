@@ -11,8 +11,22 @@ LOG_FILE=/var/run/asclash-kernel-install.log
 CONFIG="$CLASH_DIR/config.yaml"
 LAST_CONFIG="$CLASH_DIR/.kernel-last-config.yaml"
 PENDING="$CLASH_DIR/bin/.kernel-pending"
+PREVIOUS_PENDING="$PENDING.previous"
 SOURCE_LOCK=/var/run/asclash-config-source.flock
 RULES_LOCK=/var/run/asclash-rules.flock
+
+recover_pending() {
+    [ -d "$PREVIOUS_PENDING" ] || return 0
+    if [ -d "$PENDING" ]; then
+        rm -rf "$PREVIOUS_PENDING"
+    else
+        mv "$PREVIOUS_PENDING" "$PENDING"
+    fi
+}
+
+open_pending() {
+    cd "$PENDING" 2>/dev/null || cd "$PREVIOUS_PENDING" 2>/dev/null
+}
 
 write_status() {
     local state="$1" detail="${2:-}" temp
@@ -52,7 +66,6 @@ validate_kernel_config() {
     else
         "$kernel" -d "$CLASH_DIR" -f "$runtime" -t || return 1
     fi
-    [ "$action" != start ] || return 0
     mkdir "$work/firewall" || return 1
     GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" read-firewall-config \
         "$work/firewall" "$CLASH_DIR/settings" "" /tmp/clash/direct-subnets.prepared < "$config"
@@ -118,6 +131,7 @@ install_kernel() {
         # If cleanup itself is interrupted, keep the backup on the router.
         trap '' HUP INT TERM
         if [ "$committed" = false ]; then
+            recover_pending || detail=rollback
             if [ "$replace_attempted" = true ]; then
                 if "$CLASH_INIT" running && { ! "$CLASH_INIT" stop || ! wait_for_stop; }; then
                     detail=rollback
@@ -243,11 +257,16 @@ install_kernel() {
         if [ -f "$work/previous-config" ] && validate_kernel_config "$work/kernel" "$work/previous-config"; then
             :
         else
+            detail=staging
             mkdir "$work/pending" || exit 1
             printf '%s %s\n' "$token" "$repo" > "$work/pending/source" || exit 1
             mv "$work/kernel" "$work/pending/kernel" || exit 1
-            rm -rf "$PENDING" && mv "$work/pending" "$PENDING" || exit 1
+            if [ -d "$PENDING" ]; then
+                mv "$PENDING" "$PREVIOUS_PENDING" || exit 1
+            fi
+            mv "$work/pending" "$PENDING" || exit 1
             deferred=true committed=true
+            recover_pending || logger -t asclash-kernel-install "Could not remove previous candidate: $PREVIOUS_PENDING"
             exit 0
         fi
     else
@@ -322,6 +341,7 @@ if [ "$action" = discard ] && [ "$#" -eq 2 ]; then
     printf '%s\n' "$2" | grep -Eq '^[a-zA-Z0-9-]{1,64}$' || exit 2
     exec 7>>"$LOCK_FILE" || exit 1
     flock -n 7 || exit 1
+    recover_pending || exit 1
     read -r candidate_token candidate_repo < "$PENDING/source" || exit 1
     [ "$candidate_token" = "$2" ] || exit 1
     rm -rf "$PENDING"
@@ -329,8 +349,8 @@ if [ "$action" = discard ] && [ "$#" -eq 2 ]; then
 fi
 if [ "$action" = pending ] && [ "$#" -eq 1 ]; then
     candidate_token= candidate_repo= has_backup=false
-    if [ -f "$PENDING/kernel" ]; then
-        read -r candidate_token candidate_repo < "$PENDING/source" || exit 1
+    if open_pending && [ -f kernel ]; then
+        read -r candidate_token candidate_repo < source || exit 1
     fi
     [ ! -f "$LAST_CONFIG" ] || has_backup=true
     printf '%s|%s|%s\n' "$candidate_token" "$candidate_repo" "$has_backup"
@@ -341,17 +361,17 @@ if [ "$action" = snapshot ] && [ "$#" -eq 1 ]; then
     exit $?
 fi
 if { [ "$action" = editor ] || [ "$action" = draft ]; } && [ "$#" -eq 2 ]; then
-    read -r candidate_token candidate_repo < "$PENDING/source" || exit 1
+    open_pending && read -r candidate_token candidate_repo < source || exit 1
     [ "$candidate_token" = "$2" ] || exit 1
-    if [ -f "$PENDING/draft-state" ]; then
+    if [ -f draft-state ]; then
         if [ "$action" = editor ]; then
-            cat "$PENDING/draft-state"
+            cat draft-state
         else
-            tail -n +2 "$PENDING/draft-state"
+            tail -n +2 draft-state
         fi
-    elif [ -f "$PENDING/draft.yaml" ]; then
+    elif [ -f draft.yaml ]; then
         if [ "$action" = editor ]; then printf 'legacy\n' || exit 1; fi
-        cat "$PENDING/draft.yaml"
+        cat draft.yaml
     fi
     exit $?
 fi
@@ -395,6 +415,7 @@ fi
 
 exec 7>>"$LOCK_FILE" || exit 1
 flock -n 7 || { printf '%s\n' 'Another kernel installation is running' >&2; exit 1; }
+recover_pending || exit 1
 find "${STATUS_FILE%/*}" -maxdepth 1 -type f -name "${STATUS_FILE##*/}-*" -mtime +0 -delete 2>/dev/null || :
 STATUS_FILE="$STATUS_FILE-$token"
 write_status queued || exit 1

@@ -10,7 +10,7 @@ printf 'current YAML\n' > "$work/clash/custom.yaml"
 ln -s custom.yaml "$work/clash/config.yaml"
 cat > "$work/clash/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
-[ "$1" = read-firewall-config ]
+[ "$1" = read-firewall-config ] && [ ! -e "$fixture/fail-firewall-validation" ]
 EOF
 chmod +x "$work/clash/lib/grouped-go/cidr-intersect"
 sed -e "s@/opt/clash@$work/clash@g" \
@@ -107,6 +107,19 @@ EOF
     rm "$work/no-space"
 fi
 
+rm "$work/running"
+touch "$work/fail-firewall-validation"
+run_job bad-firewall pending configuration
+[ "$(sh "$work/worker" pending)" = 'bad-firewall|MetaCubeX/mihomo|false' ]
+cmp "$work/old" "$target"
+[ "$(cat "$work/clash/config.yaml")" = 'current YAML' ]
+[ ! -e "$work/clash/.kernel-last-config.yaml" ]
+[ ! -e "$work/clash/bin/kernel-origin.json" ]
+[ ! -e "$work/running" ]
+[ ! -e "$work/calls" ]
+rm "$work/fail-firewall-validation"
+touch "$work/running"
+
 touch "$work/fail-validation"
 run_job bad-config pending configuration
 [ "$(sh "$work/worker" pending)" = 'bad-config|MetaCubeX/mihomo|false' ]
@@ -126,6 +139,28 @@ wait_job check-draft checked
 [ "$(cat "$work/clash/config.yaml")" = 'current YAML' ]
 [ ! -e "$work/calls" ]
 
+pending="$work/clash/bin/.kernel-pending"
+cp "$pending/draft-state" "$work/draft-before"
+REAL_MV=$(command -v mv)
+export REAL_MV
+cat > "$work/bin/mv" <<'EOF'
+#!/bin/sh
+case "$1:$2" in */.kernel-install.*/pending:*/.kernel-pending) exit 1 ;; esac
+exec "$REAL_MV" "$@"
+EOF
+chmod +x "$work/bin/mv"
+touch "$work/fail-validation"
+run_job rejected-replacement failed staging
+rm "$work/fail-validation" "$work/bin/mv"
+[ "$(sh "$work/worker" pending)" = 'bad-config|MetaCubeX/mihomo|false' ]
+cmp "$work/draft-before" "$pending/draft-state"
+[ ! -e "$pending.previous" ]
+
+# Simulate interruption after moving the old candidate aside.
+mv "$pending" "$pending.previous"
+[ "$(sh "$work/worker" pending)" = 'bad-config|MetaCubeX/mihomo|false' ]
+[ "$(sh "$work/worker" editor bad-config)" = "$(cat "$work/draft-before")" ]
+
 printf 'concurrent edit\n' > "$work/clash/custom.yaml"
 cp "$draft" "$work/clash/config.yaml.tmp-kernel-stale"
 sh "$work/worker" activate stale bad-config "$work/clash/config.yaml.tmp-kernel-stale" "$revision"
@@ -134,6 +169,8 @@ wait_job stale failed config-changed
 [ ! -e "$work/calls" ]
 [ ! -e "$work/clash/.kernel-last-config.yaml" ]
 [ "$(sh "$work/worker" editor bad-config)" = "$(printf '%s\nnew YAML' "$revision")" ]
+cmp "$work/draft-before" "$pending/draft-state"
+[ ! -e "$pending.previous" ]
 printf 'current YAML\n' > "$work/clash/custom.yaml"
 cp "$work/clash/custom.yaml" "$work/clash/other.yaml"
 ln -sfn other.yaml "$work/clash/config.yaml"
