@@ -95,6 +95,39 @@ async function checkRequestedListUpdate() {
     assert.equal(reads, 2);
 }
 
+async function checkFastManualRestart() {
+    const start = config.indexOf('async function restartService()');
+    const end = config.indexOf('function loadScript(', start);
+    assert.ok(start >= 0 && end > start);
+    const createRestart = new Function('view_asclash_utils', 'getServiceStatus', 'ui', 'E', '_',
+        'startStopButton', 'restartButton', config.slice(start, end) + '\nreturn restartService;');
+    const notifications = [];
+    const startStopButton = { disabled: false, textContent: 'Stop Service' };
+    const restartButton = { disabled: false };
+    let pid = 101;
+    let statusChecks = 0;
+    const restart = createRestart({
+        restartCoreWithLists: async timeout => {
+            assert.equal(timeout, 90000);
+            assert.equal(startStopButton.disabled, true);
+            assert.equal(restartButton.disabled, true);
+            pid = 202;
+            return { restarted: true, progress: { phase: 'applied' } };
+        }
+    }, async () => {
+        statusChecks++;
+        assert.equal(pid, 202);
+        return true;
+    }, { addNotification(_title, text) { notifications.push(text); } }, (_tag, text) => text,
+    text => text, startStopButton, restartButton);
+    await restart();
+    assert.equal(statusChecks, 1);
+    assert.equal(notifications.at(-1), 'Clash service restarted successfully.');
+    assert.equal(startStopButton.textContent, 'Stop Service');
+    assert.equal(startStopButton.disabled, false);
+    assert.equal(restartButton.disabled, false);
+}
+
 async function checkRequestedRestart() {
     const start = utils.indexOf('async function waitForRequestedListUpdate(');
     const end = utils.indexOf('async function watchListProgress(', start);
@@ -295,6 +328,7 @@ async function checkSettingsFormSnapshot() {
     await checkReload(async () => assert.fail('Reloaded a changed Fake-IP policy'), 'old', 'applied', 'warning', 3);
     await checkRequestedListUpdate();
     await checkRequestedRestart();
+    await checkFastManualRestart();
     await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
     await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
     await checkSettingsReadFailure();

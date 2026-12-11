@@ -83,24 +83,20 @@ async function restartService() {
     if (restartButton) restartButton.disabled = true;
     if (startStopButton) startStopButton.disabled = true;
     try {
-        const wasRunning = await getServiceStatus();
-        const progressBefore = await view_asclash_utils.getListProgress();
-        await view_asclash_utils.execDetached('/etc/init.d/clash restart');
         ui.addNotification(null, E('p', _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.')), 'info');
-        watchListProgress(progressBefore);
-
-        if (wasRunning && !await view_asclash_utils.waitForServiceStatus(getServiceStatus, false, 15000)) {
-            notifyRestartPending();
-            return;
-        }
-        const running = await view_asclash_utils.waitForServiceStatus(getServiceStatus, true, 90000);
-        if (!running) {
-            notifyRestartPending();
+        const { restarted, progress } = await view_asclash_utils.restartCoreWithLists(90000);
+        if (!restarted || !await getServiceStatus()) {
+            ui.addNotification(null, E('p', _('The Clash restart could not be confirmed. Check the system log.')), 'warning');
             return;
         }
 
         if (startStopButton) startStopButton.textContent = _('Stop Service');
-        ui.addNotification(null, E('p', _('Clash service restarted successfully.')), 'info');
+        if (progress?.phase === 'applied')
+            ui.addNotification(null, E('p', _('Clash service restarted successfully.')), 'info');
+        else if (progress?.phase === 'failed')
+            ui.addNotification(null, E('p', _('Clash restarted, but firewall list application failed. Check Diagnostics and the system log.')), 'warning');
+        else
+            ui.addNotification(null, E('p', _('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.')), 'warning');
     } catch (e) {
         ui.addNotification(null, E('p', _('Failed to restart Clash service: %s').format(e.message)), 'error');
     } finally {
