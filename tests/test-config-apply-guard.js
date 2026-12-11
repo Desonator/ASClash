@@ -139,7 +139,7 @@ async function checkManualActionsAreExclusive() {
     const sourceStart = config.indexOf('const run = action => async () =>');
     const sourceEnd = config.indexOf('const download =', sourceStart);
     const createActions = new Function('fs', 'view_asclash_utils', 'ui', 'E', '_', 'startStopButton', 'restartButton',
-        'validateAndStageConfig', 'editorButtons', `
+        'validateAndStageConfig', 'editorButtons', 'L', 'setTimeout', 'window', `
         ${config.slice(start, end)}
         const fakeIPBase = null, sourcePanel = { showEditorStatus() {} };
         updateConfigControls = () => { editorButtons.disabled = serviceActionInProgress; };
@@ -153,14 +153,16 @@ async function checkManualActionsAreExclusive() {
         return { toggleService, restartService, saveAndRestartCore, saveAndReloadConfig,
             activateLocal: run('manual'), activateRemote: run('remote') };
     `);
-    for (const { first, firstCommand, running } of [
+    for (const { first, firstCommand, running, slowResult } of [
         { first: 'toggleService', firstCommand: 'start', running: false },
         { first: 'toggleService', firstCommand: 'stop', running: true },
         { first: 'restartService', firstCommand: 'restart', running: true },
         { first: 'saveAndRestartCore', firstCommand: 'stage-full', running: true },
         { first: 'saveAndReloadConfig', firstCommand: 'stage-reload', running: true },
         { first: 'activateLocal', firstCommand: 'manual', running: true },
-        { first: 'activateRemote', firstCommand: 'remote', running: true }
+        { first: 'activateRemote', firstCommand: 'remote', running: true },
+        { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'done' },
+        { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'unknown' }
     ]) {
         const calls = [];
         let markDispatched;
@@ -177,8 +179,30 @@ async function checkManualActionsAreExclusive() {
         const restartButton = { disabled: false };
         const editorButtons = { disabled: false };
         let sourceWrites = 0;
-        const actions = createActions({ exec: async (_path, args) => {
+        let sourceToken;
+        let statusReads = 0;
+        let jobStatusReads = 0;
+        let reloads = 0;
+        const actions = createActions({ read: async path => {
+            assert.equal(path, '/tmp/asclash-config-source.status-' + sourceToken);
+            statusReads++;
+            return sourceToken + '|queued';
+        }, exec: async (_path, args) => {
             if (args[0] === 'source') {
+                if (slowResult) {
+                    if (args[1] === 'start') {
+                        sourceToken = args[2];
+                        calls.push(args[3]);
+                        return { code: 0, stdout: 'started' };
+                    }
+                    assert.deepEqual(args, ['source', 'job-status', sourceToken]);
+                    jobStatusReads++;
+                    if (jobStatusReads === 1) throw new Error('Transient RPC failure');
+                    if (jobStatusReads === 2) return { code: 0, stdout: sourceToken + '|queued' };
+                    markDispatched();
+                    await pending;
+                    return { code: 0, stdout: sourceToken + '|' + slowResult };
+                }
                 await dispatch(args[3]).catch(error => assert.equal(error.message, 'Injected service action failure'));
                 return { code: 1, stderr: 'Injected worker failure' };
             }
@@ -191,7 +215,9 @@ async function checkManualActionsAreExclusive() {
             restartCoreWithLists: () => dispatch('restart')
         }, { addNotification() {} }, (_tag, text) => text,
         text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text,
-        startStopButton, restartButton, scope => dispatch(scope === 'full' ? 'stage-full' : 'stage-reload'), editorButtons);
+        startStopButton, restartButton, scope => dispatch(scope === 'full' ? 'stage-full' : 'stage-reload'), editorButtons,
+        { resolveDefault: (promise, fallback) => promise.catch(() => fallback) }, resolve => resolve(),
+        { location: { reload() { reloads++; } } });
 
         const firstAction = actions[first]();
         await dispatched;
@@ -207,6 +233,9 @@ async function checkManualActionsAreExclusive() {
         }
         assert.deepEqual(calls, [firstCommand]);
         assert.equal(sourceWrites, first === 'activateLocal' || first === 'activateRemote' ? 1 : 0);
+        assert.equal(statusReads, slowResult ? 90 : 0);
+        assert.equal(jobStatusReads, slowResult ? 3 : 0);
+        assert.equal(reloads, slowResult === 'done' ? 1 : 0);
         assert.equal(startStopButton.disabled, false);
         assert.equal(restartButton.disabled, false);
         assert.equal(editorButtons.disabled, false);

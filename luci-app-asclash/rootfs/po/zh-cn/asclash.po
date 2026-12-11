@@ -2211,6 +2211,9 @@ msgstr "%s（当前不可用）"
 msgid "Changing the Fake-IP interception policy requires Save & Restart core."
 msgstr "更改 Fake-IP 拦截策略需要选择“保存并重启内核”。"
 
+msgid "Configuration activation is taking longer than expected. Waiting for the result…"
+msgstr "配置激活耗时超出预期，正在等待结果…"
+
 msgid "Previews a domain filter for whitelist and rule in the local editor. Automatic CIDR and AND interception lists require an explicit Fake-IP filter mode in YAML, including blacklist. Outside Fake-IP, ASClash applies the enabled LuCI features without automatic TCP/UDP interception. The switch applies immediately without restarting Clash."
 msgstr "在本地编辑器中预览 whitelist 和 rule 的域名过滤器。CIDR 和 AND 自动拦截列表要求在 YAML 中显式指定 Fake-IP 过滤模式，包括 blacklist。Fake-IP 未启用时，ASClash 仍应用在 LuCI 中启用的功能，但不会自动拦截 TCP/UDP。开关立即生效，无需重启 Clash。"
 

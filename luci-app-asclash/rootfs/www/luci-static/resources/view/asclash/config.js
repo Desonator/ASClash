@@ -421,18 +421,26 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             if (!acknowledged && result?.code != null && result.code !== 0)
                 throw new Error(String(result.stderr || result.stdout || '').trim() || _('Could not start the configuration source worker (exit %s).').format(result.code));
             stage = null;
-            let done = false;
-            for (let attempt = 0; attempt < 90; attempt++) {
-                const status = await L.resolveDefault(fs.read('/tmp/asclash-config-source.status-' + token), '');
+            const unknownResult = _('Configuration source result is unknown. Reload the page to check.');
+            for (let attempt = 0; ; attempt++) {
+                let status;
+                if (attempt < 90) {
+                    status = await L.resolveDefault(fs.read('/tmp/asclash-config-source.status-' + token), '');
+                } else {
+                    if (!activatesSource) throw new Error(unknownResult);
+                    if (attempt === 90)
+                        feedback.textContent = _('Configuration activation is taking longer than expected. Waiting for the result…');
+                    const reply = await L.resolveDefault(fs.exec(helper, ['source', 'job-status', token]), null);
+                    status = reply?.code === 0 ? (reply.stdout || '') : '';
+                }
                 const [job, outcome] = status.trim().split('|');
                 if (job === token && outcome !== 'queued') {
+                    if (outcome === 'unknown') throw new Error(unknownResult);
                     if (outcome !== 'done') throw new Error(outcome || _('Configuration source operation failed'));
-                    done = true;
                     break;
                 }
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }
-            if (!done) throw new Error(_('Configuration source result is unknown. Reload the page to check.'));
             if (activatesSource) {
                 feedback.dataset.tone = 'success';
                 feedback.textContent = _('Configuration applied. Refreshing status…');

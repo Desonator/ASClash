@@ -2345,6 +2345,9 @@ msgstr "Автоматически"
 msgid "Configuration source result is unknown. Reload the page to check."
 msgstr "Результат операции с источником неизвестен. Обновите страницу для проверки."
 
+msgid "Configuration activation is taking longer than expected. Waiting for the result…"
+msgstr "Активация конфигурации занимает больше времени, чем ожидалось. Ожидаем результат…"
+
 msgid "Last successful source update: %s"
 msgstr "Последнее успешное обновление из источника: %s"
 

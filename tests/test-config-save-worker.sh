@@ -9,6 +9,7 @@ mkdir -p "$work/lib/grouped-go"
 sed -e "s@/opt/clash@$work@g" \
     -e "s@/tmp/luci-indexcache@$work/luci-indexcache@g" \
     -e "s@/tmp/asclash-config-save.status@$work/status@g" \
+    -e "s@/tmp/asclash-config-source.status@$work/source-status@g" \
     -e "s@/var/run/asclash-config-source.flock@$work/source.flock@g" \
     -e "s@/var/run/asclash-rules.flock@$work/operation.flock@g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-config-save" > "$work/worker"
@@ -303,6 +304,13 @@ grep -Fxq source-busy "$work/error"
 [ "$(sh "$work/worker" source-url-enabled false)" = false ]
 grep -Fxq false "$work/.config-source-url-enabled"
 [ "$(sh "$work/worker" snapshot)" = "$settings_revision|$config_revision" ]
+
+printf '%s\n' 'slow|queued' > "$work/source-status-slow"
+[ "$(flock "$work/source.flock" sh "$work/worker" source job-status slow)" = 'slow|queued' ]
+[ "$(sh "$work/worker" source job-status slow)" = 'slow|unknown' ]
+[ "$(sh "$work/worker" source job-status missing)" = 'missing|unknown' ]
+printf '%s\n' 'slow|done' > "$work/source-status-slow"
+[ "$(flock "$work/source.flock" sh "$work/worker" source job-status slow)" = 'slow|done' ]
 
 printf '%s\n' 'Settings pair rollback, first save and stale revision guards passed.'
 

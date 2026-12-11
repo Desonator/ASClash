@@ -338,6 +338,27 @@ fi
 if [ "${1:-}" = source ]; then
     helper="$CLASH_DIR/lib/grouped-go/cidr-intersect"
     case "${2:-}" in
+        job-status)
+            [ "$#" -eq 3 ] || exit 2
+            token="$3"
+            case "$token" in ''|*[!0-9a-zA-Z-]*) exit 2 ;; esac
+            [ "${#token}" -le 64 ] || exit 2
+            status_file="/tmp/asclash-config-source.status-$token"
+            status=$(cat "$status_file" 2>/dev/null) || status=
+            case "$status" in "$token|queued"|'') ;; *) printf '%s\n' "$status"; exit 0 ;; esac
+            exec 8>>/var/run/asclash-config-source.flock || exit 1
+            if ! flock -n 8; then
+                printf '%s|queued\n' "$token"
+                exit 0
+            fi
+            # Re-read under the lock in case the worker just published its result.
+            status=$(cat "$status_file" 2>/dev/null) || status=
+            case "$status" in
+                "$token|queued"|'') printf '%s|unknown\n' "$token" ;;
+                *) printf '%s\n' "$status" ;;
+            esac
+            exit 0
+            ;;
         sync-cron)
             [ "$#" -eq 2 ] || exit 2
             sync_source_cron
