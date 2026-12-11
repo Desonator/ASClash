@@ -2931,3 +2931,15 @@ msgstr "Не удалось прочитать настройки веб-пан�
 
 msgid "Opening dashboard…"
 msgstr "Открывается веб-панель…"
+
+msgid "The working YAML changed. Download your draft, load the current configuration, and reapply your edits."
+msgstr "Рабочий YAML изменился. Скачайте черновик, загрузите текущую конфигурацию и повторно внесите правки."
+
+msgid "Replace the draft in this editor with the current configuration?"
+msgstr "Заменить черновик в редакторе текущей конфигурацией?"
+
+msgid "Load current configuration"
+msgstr "Загрузить текущую конфигурацию"
+
+msgid "Download your saved draft and load the current configuration before applying edits."
+msgstr "Перед применением правок скачайте сохранённый черновик и загрузите текущую конфигурацию."

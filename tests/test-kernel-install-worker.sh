@@ -113,17 +113,40 @@ run_job bad-config pending configuration
 cmp "$work/old" "$target"
 [ -e "$work/running" ] && [ ! -e "$work/calls" ]
 rm "$work/fail-validation"
+printf 'legacy draft\n' > "$work/clash/bin/.kernel-pending/draft.yaml"
+[ "$(sh "$work/worker" editor bad-config)" = "$(printf 'legacy\nlegacy draft')" ]
 draft="$work/clash/config.yaml.tmp-kernel-check-draft"
 printf 'new YAML\n' > "$draft"
-sh "$work/worker" check check-draft bad-config "$draft"
+snapshot=$(sh "$work/worker" snapshot)
+revision=$(printf '%s\n' "$snapshot" | head -n 1)
+[ "$(printf '%s\n' "$snapshot" | tail -n +2)" = 'current YAML' ]
+sh "$work/worker" check check-draft bad-config "$draft" "$revision"
 wait_job check-draft checked
-[ "$(sh "$work/worker" draft bad-config)" = 'new YAML' ]
+[ "$(sh "$work/worker" editor bad-config)" = "$(printf '%s\nnew YAML' "$revision")" ]
 [ "$(cat "$work/clash/config.yaml")" = 'current YAML' ]
 [ ! -e "$work/calls" ]
 
+printf 'concurrent edit\n' > "$work/clash/custom.yaml"
+cp "$draft" "$work/clash/config.yaml.tmp-kernel-stale"
+sh "$work/worker" activate stale bad-config "$work/clash/config.yaml.tmp-kernel-stale" "$revision"
+wait_job stale failed config-changed
+[ "$(cat "$work/clash/custom.yaml")" = 'concurrent edit' ]
+[ ! -e "$work/calls" ]
+[ ! -e "$work/clash/.kernel-last-config.yaml" ]
+[ "$(sh "$work/worker" editor bad-config)" = "$(printf '%s\nnew YAML' "$revision")" ]
+printf 'current YAML\n' > "$work/clash/custom.yaml"
+cp "$work/clash/custom.yaml" "$work/clash/other.yaml"
+ln -sfn other.yaml "$work/clash/config.yaml"
+mv "$work/clash/config.yaml.tmp-kernel-stale" "$work/clash/config.yaml.tmp-kernel-retargeted"
+sh "$work/worker" activate retargeted bad-config "$work/clash/config.yaml.tmp-kernel-retargeted" "$revision"
+wait_job retargeted failed config-changed
+[ ! -e "$work/calls" ]
+[ "$(cat "$work/clash/other.yaml")" = 'current YAML' ]
+ln -sfn custom.yaml "$work/clash/config.yaml"
+
 touch "$work/fail-start"
 mv "$draft" "$work/clash/config.yaml.tmp-kernel-bad-launch"
-sh "$work/worker" activate bad-launch bad-config "$work/clash/config.yaml.tmp-kernel-bad-launch"
+sh "$work/worker" activate bad-launch bad-config "$work/clash/config.yaml.tmp-kernel-bad-launch" "$revision"
 wait_job bad-launch failed start
 [ "$(readlink "$work/clash/config.yaml")" = custom.yaml ]
 [ "$(cat "$work/clash/custom.yaml")" = 'current YAML' ]
@@ -138,7 +161,7 @@ rm "$work/fail-start"
 
 : > "$work/calls"
 mv "$work/clash/config.yaml.tmp-kernel-bad-launch" "$work/clash/config.yaml.tmp-kernel-good-during-service"
-sh "$work/worker" activate good-during-service bad-config "$work/clash/config.yaml.tmp-kernel-good-during-service"
+sh "$work/worker" activate good-during-service bad-config "$work/clash/config.yaml.tmp-kernel-good-during-service" "$revision"
 wait_job good-during-service done
 [ "$(readlink "$work/clash/config.yaml")" = custom.yaml ]
 [ "$(cat "$work/clash/custom.yaml")" = 'new YAML' ]

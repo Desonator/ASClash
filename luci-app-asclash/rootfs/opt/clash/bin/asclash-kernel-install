@@ -67,6 +67,27 @@ config_destination() {
     printf '.'
 }
 
+config_revision() {
+    local digest
+    digest=$(sha256sum < "$2") || return 1
+    digest=$(printf '%s\000%s' "$1" "${digest%% *}" | sha256sum) || return 1
+    printf '%s\n' "${digest%% *}"
+}
+
+print_config_snapshot() (
+    local destination revision snapshot
+    exec 9>>"$RULES_LOCK" && flock -s 9 || exit 1
+    destination=$(config_destination) || exit 1
+    destination=${destination%.}
+    [ -f "$destination" ] || exit 1
+    snapshot=$(mktemp /tmp/asclash-kernel-snapshot.XXXXXX) || exit 1
+    trap 'rm -f "$snapshot"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cat "$destination" > "$snapshot" || exit 1
+    revision=$(config_revision "$destination" "$snapshot") || exit 1
+    printf '%s\n' "$revision" && cat "$snapshot"
+)
+
 replace_config() (
     local candidate="$1" expected="$2" stage
     stage=$(mktemp "${destination%/*}/.kernel-config.XXXXXX") || exit 1
@@ -147,10 +168,6 @@ install_kernel() {
             read -r candidate_token repo < "$PENDING/source" &&
             [ "$candidate_token" = "$expected_candidate" ] || exit 1
         cp "$draft" "$work/config" || exit 1
-        if [ "$action" = check ]; then
-            cp "$work/config" "$work/pending-draft" &&
-                mv -f "$work/pending-draft" "$PENDING/draft.yaml" || exit 1
-        fi
         ln "$PENDING/kernel" "$work/kernel" || exit 1
         if [ "$action" = activate ]; then
             exec 8>>"$SOURCE_LOCK" || exit 1
@@ -208,6 +225,18 @@ install_kernel() {
     destination=${destination%.}
     if [ -f "$CONFIG" ]; then
         cp -p "$destination" "$work/previous-config" || exit 1
+    fi
+    if [ "$action" != start ]; then
+        detail=config-changed
+        [ -f "$work/previous-config" ] &&
+            [ "$(config_revision "$destination" "$work/previous-config")" = "$expected_revision" ] &&
+            [ "$(config_destination)" = "$destination." ] &&
+            cmp -s "$work/previous-config" "$destination" || exit 1
+        if [ "$action" = check ]; then
+            detail=staging
+            { printf '%s\n' "$expected_revision" && cat "$work/config"; } > "$work/pending-draft" &&
+                mv -f "$work/pending-draft" "$PENDING/draft-state" || exit 1
+        fi
     fi
     detail=validation
     if [ "$action" = start ]; then
@@ -307,21 +336,37 @@ if [ "$action" = pending ] && [ "$#" -eq 1 ]; then
     printf '%s|%s|%s\n' "$candidate_token" "$candidate_repo" "$has_backup"
     exit 0
 fi
-if [ "$action" = draft ] && [ "$#" -eq 2 ]; then
-    read -r candidate_token candidate_repo < "$PENDING/source" || exit 1
-    [ "$candidate_token" = "$2" ] || exit 1
-    [ ! -f "$PENDING/draft.yaml" ] || cat "$PENDING/draft.yaml"
+if [ "$action" = snapshot ] && [ "$#" -eq 1 ]; then
+    print_config_snapshot
     exit $?
 fi
-[ "$#" -eq 4 ] || exit 2
+if { [ "$action" = editor ] || [ "$action" = draft ]; } && [ "$#" -eq 2 ]; then
+    read -r candidate_token candidate_repo < "$PENDING/source" || exit 1
+    [ "$candidate_token" = "$2" ] || exit 1
+    if [ -f "$PENDING/draft-state" ]; then
+        if [ "$action" = editor ]; then
+            cat "$PENDING/draft-state"
+        else
+            tail -n +2 "$PENDING/draft-state"
+        fi
+    elif [ -f "$PENDING/draft.yaml" ]; then
+        if [ "$action" = editor ]; then printf 'legacy\n' || exit 1; fi
+        cat "$PENDING/draft.yaml"
+    fi
+    exit $?
+fi
+[ "$#" -ge 2 ] || exit 2
 token="$2"
 case "$token" in *[!a-zA-Z0-9-]*) exit 2 ;; esac
 printf '%s\n' "$token" | grep -Eq '^[a-zA-Z0-9-]{1,64}$' || exit 2
 case "$action" in
-    start) repo="$3" url="$4" ;;
+    start) [ "$#" -eq 4 ] || exit 2; repo="$3" url="$4" ;;
     check|activate)
+        [ "$#" -eq 5 ] || exit 2
         expected_candidate="$3"
         draft="$4"
+        expected_revision="$5"
+        printf '%s\n' "$expected_revision" | grep -Eq '^[0-9a-f]{64}$' || exit 2
         case "$draft" in "$CONFIG".tmp-kernel-"$token") ;; *) exit 2 ;; esac
         [ -f "$draft" ] && [ ! -L "$draft" ] || exit 2
         ;;

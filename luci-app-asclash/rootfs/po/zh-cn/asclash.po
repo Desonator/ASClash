@@ -2189,3 +2189,15 @@ msgstr "自动刷新"
 
 msgid "Source for the next download"
 msgstr "下次下载来源"
+
+msgid "The working YAML changed. Download your draft, load the current configuration, and reapply your edits."
+msgstr "当前使用的 YAML 已更改。请下载草稿，加载当前配置，然后重新应用您的修改。"
+
+msgid "Replace the draft in this editor with the current configuration?"
+msgstr "要用当前配置替换此编辑器中的草稿吗？"
+
+msgid "Load current configuration"
+msgstr "加载当前配置"
+
+msgid "Download your saved draft and load the current configuration before applying edits."
+msgstr "应用修改前，请下载已保存的草稿并加载当前配置。"

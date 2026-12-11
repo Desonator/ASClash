@@ -181,6 +181,8 @@ async function runKernelJob(token, args) {
 					throw new Error(_('Activate the local configuration before applying a kernel candidate.'));
 				if (detail === 'source-busy')
 					throw new Error(_('Another source configuration operation is running. Please wait and try again.'));
+				if (detail === 'config-changed')
+					throw new Error(_('The working YAML changed. Download your draft, load the current configuration, and reapply your edits.'));
 				if (detail === 'validation' && args[0] !== 'start')
 					throw new Error(_('The candidate rejected this YAML. Check the system log.'));
 				throw new Error(_('Kernel installation failed. Stage: %s. Check the system log.').format(detail));
@@ -244,7 +246,19 @@ function createKernelCandidatePanel(onApplied) {
 	const panel = E('div', { style: 'margin-top:10px;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:4px;' },
 		[header, editorBlock, actions, status]);
 	panel.hidden = true;
-	let candidate = '', pending = '', selected = '', savedDraft = '';
+	let candidate = '', pending = '', selected = '', savedDraft = '', savedRevision = '', baseRevision = '';
+	function parseSnapshot(stdout) {
+		const separator = stdout.indexOf('\n');
+		if (separator < 0) return { revision: '', yaml: '' };
+		return { revision: stdout.slice(0, separator), yaml: stdout.slice(separator + 1) };
+	}
+	async function readSnapshot() {
+		const result = await fs.exec(helper, ['snapshot']);
+		const snapshot = parseSnapshot(result.stdout || '');
+		if (result.code !== 0 || !/^[0-9a-f]{64}$/.test(snapshot.revision))
+			throw new Error(_('Could not read the current configuration revisions.'));
+		return snapshot;
+	}
 	let busy = false, verified = null, refreshRevision = 0;
 	const exportDraft = E('button', { type: 'button', class: 'btn', click: () => {
 		downloadYaml(candidate ? editor.value : savedDraft, 'asclash-kernel-draft.yaml');
@@ -271,7 +285,7 @@ function createKernelCandidatePanel(onApplied) {
 	downloads.append(exportDraft, discard);
 	const run = action => async () => {
 		const yaml = editor.value;
-		if (busy || !candidate || !yaml.trim() || (action === 'activate' && yaml !== verified)) return;
+		if (busy || !candidate || !baseRevision || !yaml.trim() || (action === 'activate' && yaml !== verified)) return;
 		busy = true;
 		editor.disabled = true;
 		updateButtons();
@@ -281,7 +295,7 @@ function createKernelCandidatePanel(onApplied) {
 		if (action === 'check') verified = null;
 		try {
 			await view_asclash_utils.writeFile(stage, yaml);
-			const state = await runKernelJob(token, [action, token, candidate, stage]);
+			const state = await runKernelJob(token, [action, token, candidate, stage, baseRevision]);
 			if (state === 'checked') {
 				verified = yaml;
 				showStatus(_('Draft saved and validated. You can now switch kernels.'), 'success');
@@ -300,12 +314,35 @@ function createKernelCandidatePanel(onApplied) {
 	};
 	const check = E('button', { type: 'button', class: 'btn', click: run('check') }, _('Save and check draft'));
 	const activate = E('button', { type: 'button', class: 'btn', click: run('activate') }, _('Switch kernel and configuration'));
-	actions.append(check, activate);
+	const loadCurrent = E('button', { type: 'button', class: 'btn', click: async () => {
+		if (busy || !candidate ||
+		    !window.confirm(_('Replace the draft in this editor with the current configuration?'))) return;
+		busy = true;
+		editor.disabled = true;
+		updateButtons();
+		const token = candidate;
+		try {
+			const snapshot = await readSnapshot();
+			if (candidate !== token) return;
+			editor.value = snapshot.yaml;
+			baseRevision = snapshot.revision;
+			verified = null;
+			showStatus('');
+		} catch (error) {
+			showStatus(error.message || String(error), 'error');
+		} finally {
+			busy = false;
+			editor.disabled = false;
+			updateButtons();
+		}
+	} }, _('Load current configuration'));
+	actions.append(loadCurrent, check, activate);
 	function updateButtons() {
 		discard.disabled = busy || !pending;
 		exportDraft.disabled = busy || !(candidate ? editor.value : savedDraft).trim();
-		check.disabled = busy || !editor.value.trim();
-		const ready = verified !== null && editor.value === verified;
+		loadCurrent.disabled = busy || !candidate;
+		check.disabled = busy || !baseRevision || !editor.value.trim();
+		const ready = Boolean(baseRevision) && verified !== null && editor.value === verified;
 		activate.disabled = busy || !ready;
 		check.classList.toggle('cbi-button-action', !ready && !check.disabled);
 		activate.classList.toggle('cbi-button-action', ready && !activate.disabled);
@@ -327,10 +364,11 @@ function createKernelCandidatePanel(onApplied) {
 		current.style.display = token ? '' : 'none';
 		backup.style.display = token && hasBackup === 'true' ? '' : 'none';
 		if (pending !== pendingToken) {
-			const draft = pendingToken ? await fs.exec(helper, ['draft', pendingToken]) : null;
+			const draft = pendingToken ? await fs.exec(helper, ['editor', pendingToken]) : null;
 			if (revision !== refreshRevision) return;
+			if (draft && draft.code !== 0) return;
 			pending = pendingToken;
-			savedDraft = draft?.code === 0 ? draft.stdout || '' : '';
+			({ revision: savedRevision, yaml: savedDraft } = parseSnapshot(draft?.stdout || ''));
 			showStatus('');
 		}
 		if (pendingToken)
@@ -338,11 +376,17 @@ function createKernelCandidatePanel(onApplied) {
 				_('Prepared kernel update (%s)').format(pendingRepo);
 		if (candidate !== token) {
 			verified = null;
+			baseRevision = '';
 			if (token) {
 				showStatus('');
-				const yaml = savedDraft || await L.resolveDefault(fs.read(currentPath), '');
+				const snapshot = savedRevision ? { revision: savedRevision, yaml: savedDraft } : await readSnapshot();
 				if (revision !== refreshRevision) return;
-				editor.value = yaml;
+				editor.value = snapshot.yaml;
+				if (/^[0-9a-f]{64}$/.test(snapshot.revision)) {
+					baseRevision = snapshot.revision;
+				} else {
+					showStatus(_('Download your saved draft and load the current configuration before applying edits.'), 'error');
+				}
 			}
 			candidate = token;
 		}
