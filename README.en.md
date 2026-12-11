@@ -110,10 +110,10 @@ The FAQs are expanded for this screenshot. In LuCI, they are collapsed by defaul
 ### What traffic reaches Mihomo
 
 ```mermaid
-flowchart TD
-    A["Destination address: from DNS or entered directly as IPv4"] --> B{"Does ASClash intercept the connection?"}
-    B -->|Yes| C["Mihomo chooses the route"]
-    B -->|No| D["Normal OpenWrt routing, outside the core"]
+flowchart LR
+    A{"Intercepted by ASClash?"}
+    A -->|Yes| B["To Mihomo"]
+    A -->|No| C["Bypass the core"]
 ```
 
 `DIRECT` means the connection reached Mihomo and the core chose a direct route. Bypassed connections never reach the core and do not appear in its connection list.
