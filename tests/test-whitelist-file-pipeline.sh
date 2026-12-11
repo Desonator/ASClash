@@ -22,7 +22,7 @@ nft() {
     ' "$RULES_SCRIPT"
     printf '}\n'
 } > "$TEST_DIR/functions"
-for name in fakeip_whitelist_source_key stage_fakeip_whitelist_entries fakeip_whitelist_digest is_valid_ip is_valid_ipv4_cidr filter_auto_fakeip_entries; do
+for name in is_ipcidr_whitelist_mode fakeip_whitelist_source_key stage_fakeip_whitelist_entries fakeip_whitelist_digest is_valid_ip is_valid_ipv4_cidr filter_auto_fakeip_entries; do
     awk -v name="$name" '
         $0 ~ ("^" name "\\(\\) \\{") { active=1 }
         active { print }
@@ -47,11 +47,12 @@ done < "$TEST_DIR/auto-input" > "$TEST_DIR/auto-expected"
 filter_auto_fakeip_entries < "$TEST_DIR/auto-input" > "$TEST_DIR/auto-actual"
 cmp "$TEST_DIR/auto-expected" "$TEST_DIR/auto-actual"
 
-for fake_ip_filter_mode in whitelist rule; do
+for fake_ip_filter_mode in blacklist whitelist rule ""; do
     for count in 0 1 500 501 1201; do
         awk -v n="$count" 'BEGIN { for (i=0; i<n; i++) printf "10.%d.%d.0/24\n", int(i/256), i%256 }' > "$FAKEIP_WHITELIST_IPS_FILE"
         : > "$TEST_DIR/batch"
         populate
+        if [ -z "$fake_ip_filter_mode" ]; then [ ! -s "$TEST_DIR/batch" ]; continue; fi
         [ "$(wc -l < "$TEST_DIR/batch")" -eq $(((count + 499) / 500)) ]
         sed 's/^add element inet clash fakeip_whitelist { //; s/ }$//' "$TEST_DIR/batch" | tr ',' '\n' > "$TEST_DIR/actual"
         cmp "$FAKEIP_WHITELIST_IPS_FILE" "$TEST_DIR/actual"

@@ -10,6 +10,10 @@ export ASCLASH_PROVIDER_GO_HELPER
 "${GO_BIN:-go}" build -o "$ASCLASH_PROVIDER_GO_HELPER" "$root/luci-app-asclash/experimental/cidr-prepare.go"
 mkdir -p "$tmp/cache/parsed_provider_cache"
 cat > "$tmp/config.yaml" <<'EOF'
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-filter-mode: whitelist
 rule-providers:
   alpha:
     behavior: ipcidr
