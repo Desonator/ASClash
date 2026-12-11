@@ -30,7 +30,9 @@ rules() {
             fi
             return 1
             ;;
-        post-start-update:*) printf 'update=%s\n' "$2" ;;
+        post-start-update:*)
+            printf 'update=%s\n' "$2"
+            [ "$#" -lt 3 ] || printf 'token=%s\n' "$3" ;;
         *) return 2 ;;
     esac
 }
@@ -43,6 +45,14 @@ Firewall providers ready after 11s; starting list update
 update=ready
 EOF
 cmp "$work/expected" "$work/actual"
+
+CLK=0
+ASCLASH_RESTART_LIST_TOKEN=editor-request wait_for_firewall_providers "$$" > "$work/actual"
+printf 'token=editor-request\n' >> "$work/expected"
+cmp "$work/expected" "$work/actual"
+CLK=0
+if ASCLASH_RESTART_LIST_TOKEN=editor-request wait_for_firewall_providers '' > "$work/actual"; then exit 1; fi
+if grep -q '^update=' "$work/actual"; then exit 1; fi
 
 MODE=timeout
 CLK=0

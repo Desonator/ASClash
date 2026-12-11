@@ -670,6 +670,7 @@ provider_wait_uptime() {
 
 wait_for_firewall_providers() {
 	local started now elapsed attempt=0 pending previous="" outcome=timeout
+	local requested_pid="${1:-}"
 	started=$(provider_wait_uptime) || started=0
 	sleep 5
 	while [ "$attempt" -lt 30 ]; do
@@ -697,7 +698,12 @@ wait_for_firewall_providers() {
 	else
 		msg "Firewall provider wait timed out after ${elapsed}s: $previous; starting list update"
 	fi
-	"$CLASH_RULES" post-start-update "$outcome"
+	if [ -n "${ASCLASH_RESTART_LIST_TOKEN:-}" ]; then
+		[ -n "$requested_pid" ] && kill -0 "$requested_pid" 2>/dev/null || return 1
+		"$CLASH_RULES" post-start-update "$outcome" "$ASCLASH_RESTART_LIST_TOKEN"
+	else
+		"$CLASH_RULES" post-start-update "$outcome"
+	fi
 }
 
 wait_for_clash_runtime() {
@@ -729,10 +735,12 @@ wait_for_clash_runtime() {
 			;;
 	esac
 	CLASH_RULES_QUIET=1 "$CLASH_RULES" validate_policy || return 1
+	clash_runtime_pid="$pid"
 	msg "Policy routing verified: mode=${proxy_mode:-default}"
 }
 
 service_started() {
+	local clash_runtime_pid=""
 	# rc.common calls this after submitting the instance to procd.
 	[ "${clash_start_prepared:-false}" = true ] || return 1
 	if ! { wait_for_clash_runtime && activate_clash_dns &&
@@ -750,7 +758,7 @@ service_started() {
 	# Run detached so this callback never delays procd; the WAN hook/cron can retry
 	# later if a provider is still unavailable at timeout.
 	if [ -x "$CLASH_RULES" ]; then
-		wait_for_firewall_providers >/dev/null 2>&1 </dev/null &
+		wait_for_firewall_providers "$clash_runtime_pid" >/dev/null 2>&1 </dev/null &
 	fi
 }
 

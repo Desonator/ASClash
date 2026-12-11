@@ -5177,14 +5177,15 @@ run_periodic_update() {
 
 run_requested_update() {
     local token="$1" phase path tmp
-    case "$token" in ''|*[!a-z0-9-]*) return 2 ;; esac
+    shift
+    case "$token" in ''|*[!a-zA-Z0-9-]*) return 2 ;; esac
     [ "${#token}" -le 64 ] || return 2
     mkdir -p "${ASCLASH_LIST_PROGRESS_FILE%/*}" || return 1
     find "${ASCLASH_LIST_PROGRESS_FILE%/*}" -maxdepth 1 -type f \
         -name "${ASCLASH_LIST_PROGRESS_FILE##*/}.status-*" -mtime +0 -exec rm -f -- {} + 2>/dev/null
     path="$ASCLASH_LIST_PROGRESS_FILE.status-$token"
 
-    if ! run_periodic_update "$token"; then
+    if ! "$@" "$token"; then
         phase=failed
     elif [ "$ASCLASH_UPDATE_DEFERRED" = true ]; then
         phase=deferred
@@ -5519,7 +5520,7 @@ case "$1" in
     update)
         case "$#" in
             1) run_periodic_update ;;
-            2) run_requested_update "$2" ;;
+            2) run_requested_update "$2" run_periodic_update ;;
             *) exit 2 ;;
         esac
         exit $?
@@ -5531,7 +5532,11 @@ case "$1" in
     post-start-update)
         readiness="${2:-timeout}"
         case "$readiness" in ready|timeout) ;; *) readiness="timeout" ;; esac
-        run_update_cycle "post-start" "$readiness"
+        if [ "$#" -eq 3 ]; then
+            run_requested_update "$3" run_update_cycle post-start "$readiness"
+        else
+            run_update_cycle "post-start" "$readiness"
+        fi
         exit $?
         ;;
     update-ip-whitelist)

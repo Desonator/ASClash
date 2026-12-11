@@ -67,7 +67,7 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
 
 async function checkRequestedListUpdate() {
     const start = utils.indexOf('async function updateListsAfterReload(');
-    const end = utils.indexOf('\n}', start) + 2;
+    const end = utils.indexOf('async function restartCoreWithLists(', start);
     const createUpdater = new Function('execDetached', 'fs', 'L', 'setTimeout', `
         const LIST_PROGRESS_PATH = '/tmp/clash/asclash-list-progress';
         ${utils.slice(start, end)}
@@ -93,6 +93,61 @@ async function checkRequestedListUpdate() {
     }, { resolveDefault: promise => promise }, resolve => resolve());
     assert.deepEqual(await update(90000), { phase: 'deferred' });
     assert.equal(reads, 2);
+}
+
+async function checkRequestedRestart() {
+    const start = utils.indexOf('async function waitForRequestedListUpdate(');
+    const end = utils.indexOf('async function watchListProgress(', start);
+    const createRestart = new Function('fs', 'L', 'setTimeout', `
+        const CONFIG_SAVE_HELPER = '/opt/clash/bin/asclash-config-save';
+        const LIST_PROGRESS_PATH = '/tmp/clash/asclash-list-progress';
+        ${utils.slice(start, end)}
+        return restartCoreWithLists;
+    `);
+    const resolveDefault = { resolveDefault: (promise, fallback) => promise.catch(() => fallback) };
+    const rejected = createRestart({
+        exec: async () => ({ code: 1 }),
+        read: () => assert.fail('Polled after a rejected restart')
+    }, resolveDefault);
+    assert.deepEqual(await rejected(90000), { restarted: false });
+
+    let token;
+    let restartReads = 0;
+    let listReads = 0;
+    const restart = createRestart({
+        exec: async (_path, args) => {
+            token = args[1];
+            assert.deepEqual(args, ['restart-service', token, 'lists']);
+            throw new Error('Lost RPC reply after dispatch');
+        },
+        read: async path => {
+            if (path === '/tmp/asclash-config-save.status-' + token)
+                return ++restartReads === 1 ? 'other|done' : token + '|done';
+            assert.equal(path, '/tmp/clash/asclash-list-progress.status-' + token);
+            return ++listReads === 1 ? 'other|applied' : token + '|failed';
+        }
+    }, resolveDefault, resolve => resolve());
+    assert.deepEqual(await restart(90000), { restarted: true, progress: { phase: 'failed' } });
+    assert.equal(restartReads, 2);
+    assert.equal(listReads, 2);
+
+    const editorStart = config.indexOf('const saveAndRestartCore =');
+    const editorEnd = config.indexOf('const saveAndReloadConfig =', editorStart);
+    const tones = [];
+    const saveAndRestart = new Function('view_asclash_utils', 'validateAndStageConfig', 'sourcePanel', 'getServiceStatus', '_', `
+        let configApplyInProgress = false, editorBaseConfig, editorBaseRevision;
+        const configApplyButtons = [], fakeIPBase = null, startStopButton = null;
+        const updateEditStatus = () => {};
+        ${config.slice(editorStart, editorEnd)}
+        return saveAndRestartCore;
+    `)({
+        commitStagedConfig: async () => 'committed',
+        restartCoreWithLists: rejected
+    }, async () => ({ stagedPath: '/staged', value: 'new YAML' }),
+    { updateControls() {}, showEditorStatus(_message, tone) { tones.push(tone); } },
+    async () => assert.fail('Existing service state cannot confirm a rejected restart'), value => value);
+    await saveAndRestart();
+    assert.equal(tones.at(-1), 'warning');
 }
 
 async function checkRetargetedEditor() {
@@ -239,6 +294,7 @@ async function checkSettingsFormSnapshot() {
     await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'failed', 'warning');
     await checkReload(async () => assert.fail('Reloaded a changed Fake-IP policy'), 'old', 'applied', 'warning', 3);
     await checkRequestedListUpdate();
+    await checkRequestedRestart();
     await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
     await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
     await checkSettingsReadFailure();

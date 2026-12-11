@@ -311,6 +311,7 @@ cat > "$work/init-clash" <<'EOF'
 case "$1" in
     restart)
         flock -n "$work/operation.flock" true || exit 1
+        printf '%s\n' "${ASCLASH_RESTART_LIST_TOKEN:-}" > "$work/restart-list-token"
         [ ! -f "$work/restart-fails" ] ;;
     running) exit 0 ;;
     *) exit 2 ;;
@@ -321,6 +322,10 @@ touch "$work/restart-fails"
 [ "$(sh "$work/worker" restart-service first-restart)" = started ]
 flock "$work/operation.flock.restart" true
 grep -Fxq 'first-restart|failed' "$work/status-first-restart"
+[ ! -s "$work/restart-list-token" ] || [ -z "$(cat "$work/restart-list-token")" ]
+[ "$(sh "$work/worker" restart-service with-lists lists)" = started ]
+flock "$work/operation.flock.restart" true
+grep -Fxq 'with-lists' "$work/restart-list-token"
 rm "$work/restart-fails"
 [ "$(sh "$work/worker" restart-service second-restart)" = started ]
 flock "$work/operation.flock.restart" true

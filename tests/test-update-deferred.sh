@@ -129,8 +129,8 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
             *) return 2 ;;
         esac
     }
-    run_requested_update requested-a
-    if run_requested_update requested-b; then
+    run_requested_update requested-a run_periodic_update
+    if run_requested_update requested-b run_periodic_update; then
         exit 1
     fi
     [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-requested-a")" = 'requested-a|deferred' ]

@@ -782,24 +782,15 @@ return view.extend({
                 stagedConfig = await validateAndStageConfig('full');
                 if (stagedConfig === null) return;
 
-                phase = 'reading firewall-list progress';
-                const progressBefore = await view_asclash_utils.getListProgress();
-
                 phase = 'committing configuration';
                 editorBaseRevision = await view_asclash_utils.commitStagedConfig(stagedConfig.stagedPath, stagedConfig.previousRevision);
                 if (stagedConfig.prepared) editor.setValue(stagedConfig.value, -1);
                 editorBaseConfig = stagedConfig.value;
                 updateEditStatus(editorBaseConfig);
-                phase = 'dispatching service reload';
-                await view_asclash_utils.execDetached('/etc/init.d/clash reload');
-
+                phase = 'restarting service';
                 sourcePanel.showEditorStatus(_('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.'), 'pending');
-
-                const [serviceRunning, progress] = await Promise.all([
-                    view_asclash_utils.waitForServiceStatus(getServiceStatus, true),
-                    view_asclash_utils.waitForListProgress(progressBefore, 90000, 'post-start-')
-                ]);
-                const runningAfterUpdate = serviceRunning && await getServiceStatus();
+                const { restarted, progress } = await view_asclash_utils.restartCoreWithLists(90000);
+                const runningAfterUpdate = restarted && await getServiceStatus();
                 if (runningAfterUpdate && progress?.phase === 'applied') {
                     sourcePanel.showEditorStatus(_('Configuration applied. Clash is running and firewall lists are up to date.'), 'success');
                     if (startStopButton) startStopButton.textContent = _('Stop Service');

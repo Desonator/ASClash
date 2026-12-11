@@ -371,8 +371,10 @@ async function updateListsAfterReload(timeoutMs) {
     const launch = await execDetached('/opt/clash/bin/clash-rules update ' + token);
     if (launch.code !== 0)
         return { phase: 'failed' };
+    return waitForRequestedListUpdate(token, Date.now() + timeoutMs);
+}
 
-    const deadline = Date.now() + timeoutMs;
+async function waitForRequestedListUpdate(token, deadline) {
     while (Date.now() < deadline) {
         const status = await L.resolveDefault(fs.read(LIST_PROGRESS_PATH + '.status-' + token), '');
         const [job, phase] = status.trim().split('|');
@@ -381,6 +383,24 @@ async function updateListsAfterReload(timeoutMs) {
         await new Promise(resolve => setTimeout(resolve, 750));
     }
     return null;
+}
+
+async function restartCoreWithLists(timeoutMs) {
+    const token = Date.now() + '-' + Math.random().toString(36).slice(2);
+    const launch = await L.resolveDefault(fs.exec(CONFIG_SAVE_HELPER, ['restart-service', token, 'lists']), null);
+    if (launch && launch.code !== 0)
+        return { restarted: false };
+
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        const status = await L.resolveDefault(fs.read('/tmp/asclash-config-save.status-' + token), '');
+        if (status.trim() === token + '|done')
+            return { restarted: true, progress: await waitForRequestedListUpdate(token, deadline) };
+        if (status.trim() === token + '|failed')
+            break;
+        await new Promise(resolve => setTimeout(resolve, 750));
+    }
+    return { restarted: false };
 }
 
 async function watchListProgress(previous, onProgress, timeoutMs) {
@@ -564,6 +584,7 @@ return L.Class.extend({
     getListProgress: getListProgress,
     waitForListProgress: waitForListProgress,
     updateListsAfterReload: updateListsAfterReload,
+    restartCoreWithLists: restartCoreWithLists,
     watchListProgress: watchListProgress,
     monitorListProgress: monitorListProgress,
     SERVICE_POLL_TIMEOUT_MS: SERVICE_POLL_TIMEOUT_MS,

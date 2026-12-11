@@ -312,7 +312,7 @@ source_tick_due() {
 }
 
 if [ "${1:-}" = restart-service ]; then
-    [ "$#" -eq 2 ] || exit 2
+    case "$#:${3:-}" in 2:|3:lists) ;; *) exit 2 ;; esac
     token="$2"
     case "$token" in ''|*[!0-9a-zA-Z-]*) exit 2 ;; esac
     [ "${#token}" -le 64 ] || exit 2
@@ -322,6 +322,9 @@ if [ "${1:-}" = restart-service ]; then
     [ ! -e "$STATUS_FILE-$token" ] || exit 1
     queue_status "$STATUS_FILE" || exit 1
     (
+        ASCLASH_RESTART_LIST_TOKEN=
+        [ "${3:-}" != lists ] || ASCLASH_RESTART_LIST_TOKEN="$token"
+        export ASCLASH_RESTART_LIST_TOKEN
         if /etc/init.d/clash restart 7>&- && /etc/init.d/clash running 7>&-; then
             write_status done
         else
