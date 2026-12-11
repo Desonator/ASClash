@@ -2048,8 +2048,8 @@ msgstr "Подтвердить настройки"
 msgid "Flow offload"
 msgstr "Ускорение потоков"
 
-msgid "Uses OpenWrt firewall acceleration for forwarded traffic. Applying a mode changes the router-wide firewall setting."
-msgstr "Ускоряет пересылаемый трафик средствами OpenWrt. Применение меняет общую настройку firewall роутера."
+msgid "Flow offload accelerates forwarded traffic and changes the router-wide OpenWrt firewall setting. In ASClash, enable it only when using Fake-IP with an explicit fake-ip-filter-mode: blacklist, whitelist, or rule. In other modes, including Fake-IP without an explicit filter mode, choose Disabled so acceleration does not bypass ASClash interception rules."
+msgstr "Ускорение снижает нагрузку при пересылке трафика и меняет общую настройку файрвола OpenWrt. Включайте его только при Fake-IP с явно заданным fake-ip-filter-mode: blacklist, whitelist или rule. В остальных случаях, в том числе при Fake-IP без явного режима фильтра, выберите «Отключено», чтобы ускорение не обходило правила перехвата ASClash."
 
 msgid "Configured: %s · Active in firewall: %s"
 msgstr "Настроено: %s · В firewall: %s"

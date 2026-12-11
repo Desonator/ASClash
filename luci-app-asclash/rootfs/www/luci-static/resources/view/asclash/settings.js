@@ -1006,7 +1006,7 @@ function createFlowOffloadControls() {
                 E('p', {}, _('Check support validates the firewall and tests a flowtable without applying it. To confirm hardware acceleration, observe a forwarded connection after enabling it.')),
                 E('p', {}, _('Use OpenWrt settings leaves the firewall unchanged. After testing a new mode, confirm it within 45 seconds to save it.'))
             ])),
-        E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE }, _('Uses OpenWrt firewall acceleration for forwarded traffic. Applying a mode changes the router-wide firewall setting.')),
+        E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE }, _('Flow offload accelerates forwarded traffic and changes the router-wide OpenWrt firewall setting. In ASClash, enable it only when using Fake-IP with an explicit fake-ip-filter-mode: blacklist, whitelist, or rule. In other modes, including Fake-IP without an explicit filter mode, choose Disabled so acceleration does not bypass ASClash interception rules.')),
         E('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center' }, [mode, check, apply, confirm, preview]),
         result
     ]);
