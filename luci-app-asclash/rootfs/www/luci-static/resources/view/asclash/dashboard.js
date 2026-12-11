@@ -16,7 +16,12 @@ function dashboardUrl(config, routerHost) {
         const match = /^(\[[^\]]+\]|[^:]*):(\d+)$/.exec(address);
         if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535) continue;
         const host = ['', '0.0.0.0', '[::]'].includes(match[1]) ? routerHost : match[1];
-        const url = new URL(scheme + '//' + host + ':' + match[2] + '/ui/');
+        let url;
+        try {
+            url = new URL(scheme + '//' + host + ':' + match[2] + '/ui/');
+        } catch {
+            continue;
+        }
         if (/^(?:localhost\.?|127\.|\[::1\]|\[::ffff:7f[0-9a-f]{2}:)/i.test(url.hostname)) continue;
         return url.href;
     }

@@ -18,6 +18,8 @@ assert.equal(dashboardUrl(configFor('', '[::]:9443'), '[fd00::1]'), 'https://[fd
 assert.equal(dashboardUrl(configFor('[fd00::a]:8080'), 'router.lan'),
     'http://[fd00::a]:8080/ui/');
 assert.equal(dashboardUrl(configFor(':9191', '[::1]:9443'), 'router.lan'), 'http://router.lan:9191/ui/');
+assert.equal(dashboardUrl(configFor(':9191', '[fe80::1%br-lan]:9443'), 'router.lan'), 'http://router.lan:9191/ui/');
+assert.throws(() => dashboardUrl(configFor('', '[fe80::1%br-lan]:9443'), 'router.lan'), /browser-accessible/);
 for (const listener of ['127.0.0.2:9090', '[::1]:9090', '/tmp/mihomo.sock', '', ':70000']) {
     assert.throws(() => dashboardUrl(configFor(listener), 'router.lan'), /browser-accessible/);
 }

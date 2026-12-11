@@ -172,12 +172,22 @@ else
 fi
 UI_BACKUP="$$CLASH_DIR/.ui-upgrade"
 UI_SEED="$${IPKG_INSTROOT:-}/usr/share/asclash/default-ui"
+restore_ui() (
+	if [ -d "$$1" ] && [ ! -L "$$1" ] && [ -d "$$2" ] && [ ! -L "$$2" ]; then
+		for entry in "$$1"/* "$$1"/.[!.]* "$$1"/..?*; do
+			[ -e "$$entry" ] || [ -L "$$entry" ] || continue
+			restore_ui "$$entry" "$$2/$${entry##*/}" || exit 1
+		done
+	else
+		# Replace the entry itself, including any conflicting symlink.
+		rm -rf "$$2" && cp -a "$$1" "$$2"
+	fi
+)
 if [ -d "$$UI_BACKUP" ]; then
 	if [ ! -e "$$CLASH_DIR/ui" ] && [ ! -L "$$CLASH_DIR/ui" ]; then
 		mv "$$UI_BACKUP/ui" "$$CLASH_DIR/ui" || exit 1
-	elif [ -d "$$UI_BACKUP/ui" ] && [ ! -L "$$UI_BACKUP/ui" ] &&
-	     [ -d "$$CLASH_DIR/ui" ] && [ ! -L "$$CLASH_DIR/ui" ]; then
-		cp -an "$$UI_BACKUP/ui/." "$$CLASH_DIR/ui/" || exit 1
+	else
+		restore_ui "$$UI_BACKUP/ui" "$$CLASH_DIR/ui" || exit 1
 	fi
 	rm -rf "$$UI_BACKUP"
 elif [ "$$FIRST_INSTALL" = "1" ] && [ ! -e "$$CLASH_DIR/ui" ] && [ ! -L "$$CLASH_DIR/ui" ]; then
