@@ -81,6 +81,8 @@ Explicit interface mode processes selected interfaces. Exclusion mode processes 
 
 For Tun, ASClash sets `tun.device: clash-tun` and disables `auto-route`, `auto-redirect` and `auto-detect-interface` so the interface and policy routes follow the same policy. After changes to the proxy mode or listeners, save the configuration and restart the core. Reloading YAML through the API is suitable for changes the running core can apply without replacing listeners.
 
+When applying a Redir mode through LuCI, ASClash adds the `asclash-redir` TCP listener on `0.0.0.0:17893` and creates `listeners:` if needed. Leaving Redir removes the managed block between `ASCLASH:TCP-REDIRECT-BEGIN` and `ASCLASH:TCP-REDIRECT-END`. Custom listeners keep their header, even if ASClash originally created it. Redir accepts an existing block-style YAML list or an empty `listeners: []` list.
+
 </details>
 
 <details>
@@ -109,7 +111,9 @@ Set `AUTO_FAKEIP_WHITELIST="false"` in `/opt/clash/settings` to manage the uncon
 
 ASClash reads the DNS mode from `dns.enhanced-mode`. In `fake-ip` mode, the core issues addresses from the configured range according to `fake-ip-filter-mode` and the filter. In `blacklist`, filter entries exempt domains from Fake-IP. In `whitelist`, matching domains receive Fake-IP. In `rule`, the core evaluates the ordered list of Fake-IP and real-IP actions. `redir-host` and `normal` do not use these Fake-IP range matches.
 
-If a client already has a real IPv4 address, interception depends on an applicable firewall match such as a CIDR entry or grouped AND rule. nftables cannot recover the domain behind a real address from an arbitrary DNS response. Configure device and subnet bypass in ASClash. Use Mihomo's rule order for decisions that should apply to connections inside the core.
+In `rule` mode, put the intended `real-ip` exceptions before overlapping `fake-ip` rules and finish the list with a suitable `MATCH` action. `RULE-SET,geosite-ru,real-ip` covers the entries in the selected `geosite-ru` provider. Use a separate suffix rule such as `DOMAIN-SUFFIX,ru,real-ip` for a DNS exception based on the whole zone suffix.
+
+Three decisions apply to a request. The core's DNS chooses the address to return. nftables decides whether to intercept the connection to that address. Mihomo then applies `rules` to connections that reach the core. A real address can still match a CIDR or grouped AND rule. `DIRECT` in Connections identifies a direct outbound connection from the core after interception. To inspect an individual connection, correlate a fresh DNS response with the original destination in conntrack. The dashboard may show the core's outbound address.
 
 The observed selective interception badge uses LAN traffic. After startup, it needs new connections to make an observation. Check service and core availability separately and, if needed, make client requests to destinations with different routing policies.
 
@@ -143,7 +147,7 @@ WAN DNS provides a local address for reaching WAN resolvers. The same DNS servic
 
 When Mihomo DNS is active, the service points dnsmasq at its listener and restores the previous DNS settings on a full stop. **Forced DNS** redirects eligible client IPv4 TCP/UDP requests to router port 53. **Block DoT and DoQ** blocks TCP/UDP 853 for managed LAN clients except direct-access devices. This option leaves HTTPS-based DoH untouched. Android can report a connectivity failure if its Private DNS hostname is configured in strict mode.
 
-**WAN DNS** exposes a shared local listener at `127.0.0.1:1053` using WAN resolvers. The same DNS service is used for direct-access devices. To use it from Mihomo, explicitly add `udp://127.0.0.1:1053` to the appropriate DNS list in your YAML. The list you choose determines which queries it handles.
+**WAN DNS** exposes a shared local listener using WAN resolvers. The same DNS service is used for direct-access devices. To use it from Mihomo, explicitly add `udp://127.0.0.1:1053` to the appropriate DNS list in your YAML. Port `1053` is the default. You can set `DEVICE_BYPASS_DNS_PORT` in `/opt/clash/settings` and override the automatically selected resolvers with `DEVICE_BYPASS_DNS_UPSTREAM`.
 
 ASClash waits for Mihomo's DNS listener before pointing dnsmasq at it, and disables dnsmasq caching with `cachesize=0`. With Mihomo DNS disabled, the previous dnsmasq upstream is retained or restored. Redirection includes client requests to manually configured IPv4 resolvers on port 53. Router-originated queries and incoming WAN traffic are excluded.
 
@@ -155,14 +159,28 @@ For direct-access devices, the main dnsmasq instance still handles local names. 
 
 The Status tab shows the installed core, its version and the source selected for the next download. Choose official Mihomo, Prizrak-Core or a compatible custom repository. App updates match your router's package architecture and package manager. Core updates are available separately.
 
-The YAML editor validates the configuration with the installed core. You can save and reload the configuration through the API, or save and restart the core. This tab also provides service controls and a link to the Mihomo dashboard. On compatible cores, Status can display Smart group servers and weights.
+The YAML editor validates the configuration with the installed core. You can save and reload the configuration through the API, or save and restart the core. If a new core needs a different YAML configuration, LuCI lets you check a draft and switch the core and configuration together.
 
 <details>
 <summary>How updates are selected and configuration is applied</summary>
 
 - The app update check looks for a single compatible package in the latest stable release. It matches the release version, package extension and exact OpenWrt architecture. LuCI reports when there is no matching asset.
-- The source selected for the next download is stored separately from the identity of the installed core. A downloaded core must run on the router's architecture before it can replace the installed binary. Extra YAML fields and API features depend on the installed core.
-- The editor validates YAML with the installed binary first. API reload requires a running Mihomo instance and a local controller address. Use save and restart for listener, interception mode or Tun changes so firewall rules, routes and listeners can be reconciled together.
+- The selected source is stored in `MIHOMO_RELEASE_REPO`. ASClash checks the installed build's origin separately. The installer checks that the downloaded binary runs and validates the YAML and firewall configuration. If the current YAML fails validation, the installed core stays in place and LuCI shows the new candidate. If activation fails, the installer attempts to restore the previous binary, YAML and service state. YAML and API compatibility depends on the core.
+- A candidate draft is saved with the original revision of the working YAML. LuCI keeps unsaved text if you switch sources and return to the same candidate. If the working YAML changes, download the draft, load the current configuration and reapply your edits.
+- The editor validates YAML with the installed binary. Saving checks the original revision, including the resolved destination when `config.yaml` is a symbolic link. A save updates the link target. API reload requires a running core and a local controller. Use save and restart for listener, interception mode or Tun changes.
+
+</details>
+
+### Core dashboard
+
+Select **Open Dashboard** in Configuration to open the dashboard served by the core. Set its directory and download URL in YAML with `external-ui` and `external-ui-url`. On first installation, the package seeds `/opt/clash/ui` if the directory is absent.
+
+<details>
+<summary>How LuCI chooses the dashboard address</summary>
+
+The helper reads the active `config.yaml`. `external-ui` enables the dashboard, and `external-controller-tls` and `external-controller` supply HTTPS and HTTP addresses. LuCI builds a link to `/ui/` and prefers HTTPS. It considers HTTP from YAML if the HTTPS address is unsuitable for the browser, such as a loopback listener or a blocked port. For a listener on all interfaces, LuCI uses the hostname you used to open it. This choice happens before navigation. The browser checks network reachability and the certificate when it opens the page.
+
+The core handles downloads from `external-ui-url`. The sample configuration uses `./ui` and the Zashboard archive. Set your own directory and URL in YAML to use a different dashboard. Use a `secret` for controller access and restrict access to trusted networks.
 
 </details>
 
@@ -179,7 +197,7 @@ ASClash can run YAML you edit locally or a complete Mihomo configuration from an
 4. Select **Make configuration active** to apply the downloaded YAML. Applying it restarts Clash if the service is running. If application fails, ASClash attempts to restore the previous configuration.
 5. To edit the download, select **Copy to local editor**. To return to the manual profile, select **Local configuration** and make it active. Return to the local profile before disabling URL downloads.
 
-ASClash inserts its managed proxy-mode and Tun stack settings during YAML preparation. Validation checks the installed core and ASClash firewall requirements. The HTTPS source must return a complete YAML configuration supported by your core. The schedule can be saved separately for the active URL. Manual mode and switching to the local configuration remove the URL update job from cron. ASClash revalidates scheduled downloads, restarts a running Clash when the YAML changes, and shows the latest scheduled result in the source card. Identical YAML only updates the timestamp.
+ASClash inserts its managed proxy-mode and Tun stack settings during YAML preparation. Validation checks the installed core and ASClash firewall requirements. The HTTPS source must return a complete YAML configuration supported by your core. You can save the active URL's schedule separately. Manual mode and switching to the local configuration remove the ASClash URL update job and preserve user cron entries. ASClash revalidates scheduled downloads and the original revision, restarts a running Clash when the YAML changes, and shows the latest result in the source card. Identical YAML updates the timestamp without restarting if the working configuration stayed the same during the download.
 
 </details>
 
@@ -253,6 +271,17 @@ Remove secrets, subscription URLs and tokens before posting logs. For DNS issues
 
 </details>
 
+### Smart groups
+
+With a compatible core, enable the Smart weights display in Additional Settings to see group members and weights on Status. The Smart card supports manual refresh.
+
+<details>
+<summary>Where Smart group data comes from</summary>
+
+LuCI requests weights through the installed core's API. Support for `type: smart` comes from the core. LuCI hides the Smart card if the installed build lacks the weights API.
+
+</details>
+
 ### Flow offload
 
 Proxy settings let you keep OpenWrt's current offload policy or choose software or hardware acceleration. A support check helps screen out incompatible settings. Apply the setting on a trial basis, verify connectivity, and confirm it in LuCI. If you do not confirm the trial, the previous configuration is restored.
@@ -279,10 +308,11 @@ In Settings, proxy mode, Tun stack and flow offload share a card. Interfaces, DN
 | Provider files in RAM | Keeps rule sets and proxy providers in `tmpfs`. RAM contents need to be restored after a reboot. |
 | Smart group weights | Shows weights on Status when the installed core supports Smart groups. |
 | Download configuration from a URL | Adds the remote source selector to Configuration. |
+| Fake-IP assistant | Previews a filter in the local editor. In Rule mode it can route remaining domains to Mihomo via Fake-IP. |
 | Show the subscription device profile | Controls card visibility. Saved profile values and header delivery remain in effect. |
 | Show the Diagnostics tab | Controls whether Diagnostics is visible in the LuCI menu. |
 
-These four switches save immediately and show a brief confirmation. They take effect without Save Settings or a Clash restart.
+Smart weights visibility, subscription profile visibility, diagnostics visibility, URL downloads and Fake-IP assistant preferences save immediately. Use Save Settings for network policy changes.
 
 </details>
 
@@ -302,7 +332,7 @@ These four switches save immediately and show a brief confirmation. They take ef
 | Tab | What it does |
 | --- | --- |
 | **Status** | Manage the core and updates, check observed interception, and inspect applied CIDR lists and Smart group weights when the core exposes that API. |
-| **Configuration** | Edit local YAML, download and activate a URL configuration, manage the subscription device profile, and open the dashboard. |
+| **Configuration** | Control the service, edit local YAML, download and activate a URL configuration, manage the subscription device profile, and open the core dashboard. |
 | **Settings** | Select interfaces and a proxy mode, configure DNS and device/subnet bypass, and check flow offload. |
 | **Diagnostics** | Inspect core, DNS, firewall and routing status, check rule lists, and review processing times. |
 | **Log** | Read service and core messages and copy the visible log. |
@@ -323,9 +353,10 @@ Use this section to find configuration files, understand when the firewall is re
 | `/opt/clash/lst/` | Local lists and rule files. |
 | `/opt/clash/direct-subnets-cache.json` | Local copies of external subnet lists. |
 | `/opt/clash/bin/clash` | Installed core executable. |
+| `/opt/clash/bin/kernel-origin.json`, `/opt/clash/bin/.kernel-pending/` and `/opt/clash/.kernel-last-config.yaml` | Installed binary origin, pending candidate and draft, and a YAML backup from before the switch. |
 | `/tmp/clash/` | Generated sets, batches and reports for the running service. |
 
-LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published packages are built by the [GitHub Actions matrix](.github/workflows/build.yml). The repository includes Go tests and Shell checks in [`tests/`](tests/) for local changes.
+LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published packages are built by the [GitHub Actions matrix](.github/workflows/build.yml). The [developer README](luci-app-asclash/experimental/README.md) describes the Go helper. Check scenarios are available in [`tests/`](tests/).
 
 </details>
 
@@ -340,7 +371,7 @@ The complete `inet clash` policy and required `fw4` hooks are submitted in a sin
 
 A regular restart can keep the current firewall policy and dnsmasq when the configuration and live state pass reuse checks. A full `stop` restores DNS and removes ASClash rules. To force a full rebuild for one restart, use `ASCLASH_RESTART_REUSE=false /etc/init.d/clash restart`.
 
-The parser caches processed providers by content and parsing parameters. A valid empty result is distinct from a read or parse failure. Large lists and intermediate batches live in `/tmp/clash`. Temporary sets and live state are separate from user files under `/opt/clash`.
+The parsed-provider cache uses file contents and parsing parameters as its key. It holds up to 64 entries and 16 MiB. A valid empty result is distinct from a read or parse failure. Large lists and intermediate batches live in `/tmp/clash`. Temporary sets and live state are separate from user files under `/opt/clash`.
 
 </details>
 
@@ -348,7 +379,16 @@ The parser caches processed providers by content and parsing parameters. A valid
 
 **App updates:** check for an update on the Status tab and install it there, or download the matching IPK/APK from Releases. **Core updates:** on the same tab, select a source and download the matching core. The auto-installer can update both components in one run.
 
-Before upgrading, back up `/opt/clash/config.yaml`, `/opt/clash/settings` and custom lists in `/opt/clash/lst/`. The source selected in LuCI applies to the next core download. YAML validation uses the installed core. A custom fork needs a compatible binary and the APIs used by the features you enable.
+Before upgrading, back up `/opt/clash/config.yaml`, `/opt/clash/settings` and custom lists in `/opt/clash/lst/`. If your configuration or dashboard uses symbolic links, back up their targets too. For a custom core, check that a build is available for your architecture and that it supports the APIs you use.
+
+<details>
+<summary>What the package preserves during upgrades and retries</summary>
+
+The package retains the original `config.yaml` backup until installation completes, including a symbolic link if one is in use. It restores user files under `/opt/clash/ui`. When retrying an interrupted installation, it preserves differing versions of files. Look under `/opt/clash/.ui-upgrade-conflicts.*/` for conflict copies. Identical symbolic links share one copy.
+
+The package installs a standard `clash-rules update` cron job for background list refreshes. Scheduled URL configuration has its own job. Disabling the schedule or uninstalling removes the applicable ASClash entries and preserves user jobs.
+
+</details>
 
 <details>
 <summary>Moving to a different OpenWrt firmware</summary>

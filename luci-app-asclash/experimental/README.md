@@ -1,5 +1,57 @@
-# Grouped AND helpers
+# ASClash Go helper and inspection tools
 
-OpenWrt packages install the shared Go helper `cidr-intersect` for CIDR intersection, provider preparation, grouped artifact finalization and nft batch rendering. The helper also reads the firewall projection of the Mihomo configuration. If it cannot prepare a complete configuration snapshot, the firewall update stops before replacing the active rules.
+[English project README](../../README.en.md) · [Описание проекта на русском](../../README.md)
 
-The grouped-and inspection utilities can capture and verify grouped inputs and artifacts. The regression fixtures exercise capture under the operation lock, provider-cache verification and consistency checks. Apply and rollback are handled by clash-rules.
+OpenWrt packages build the Go code in this directory as `cidr-intersect` and install it under `/opt/clash/lib/grouped-go/`. ASClash invokes it for configuration, list preparation and validation. The `grouped-and-*.sh` scripts are inspection tools for development and regression fixtures.
+
+## Firewall input and provider lists
+
+The helper reads the firewall-relevant parts of the core's YAML, prepares IPv4 sets and renders grouped rules. The running policy stays in place when preparation fails.
+
+<details>
+<summary>How grouped AND inputs become nftables rules</summary>
+
+1. [cidr-prepare.go](cidr-prepare.go) reads the firewall projection and identifies inline CIDRs, matching rule providers and source-port bypass rules.
+2. [list-parser.go](list-parser.go) decodes provider input, including supported IP-CIDR MRS lists. Provider preparation distinguishes a successfully parsed empty list from a read or parse failure.
+3. Grouped AND intersects multiple IPv4 operands when required and associates the result with its protocol and destination-port conditions. The renderer can share a CIDR set across multiple conditions and merge adjacent intervals. Source CIDR counts remain available for reporting.
+4. [clash-rules](../rootfs/opt/clash/bin/clash-rules) handles the operation lock, decides whether to update sets or rebuild the policy, and applies the nftables transaction. The Go command returns data and generated rules to this caller.
+
+</details>
+
+## Configuration, DNS and LuCI
+
+The same executable supports URL profiles, Fake-IP previews, core identification, dashboard controller discovery and direct-subnet imports. Its commands are short-lived and run when invoked by the service or LuCI helpers.
+
+<details>
+<summary>Source files and responsibilities</summary>
+
+| Source | Responsibility |
+| --- | --- |
+| [config-source.go](config-source.go) | Fetches HTTPS YAML, prepares local or remote profiles and supplies subscription headers. It coordinates activation and scheduled updates with the configuration worker. Revisions include the resolved YAML target when a symbolic link is used. |
+| [meow-config.go](meow-config.go) | Identifies supported core variants and prepares compatible runtime configuration for Meow-rs. |
+| [fakeip-preview.go](fakeip-preview.go) | Builds Whitelist and Rule filter proposals for the LuCI editor. The editor applies accepted proposals through its normal save path. |
+| [dashboard.go](dashboard.go) | Reads dashboard enablement and HTTP/HTTPS controller addresses from the active YAML. LuCI chooses the browser URL. |
+| [cidr-prepare.go](cidr-prepare.go) and [list-parser.go](list-parser.go) | Prepare and report direct-subnet caches and sets. The command dispatcher also exposes core identification and the WAN DNS probe. |
+
+The OpenWrt entry points are [the init script](../rootfs/etc/init.d/clash), [the configuration worker](../rootfs/opt/clash/bin/asclash-config-save) and the other [packaged helpers](../rootfs/opt/clash/bin/). The [Makefile](../Makefile) builds the helper with the `listparser` tag and selects the target architecture.
+
+</details>
+
+## Grouped AND inspection
+
+The inspection scripts capture the inputs and outputs of the same rule generation so regressions can be reproduced with a fixture.
+
+<details>
+<summary>Capture, checksums and verification</summary>
+
+[grouped-and-short-lock.sh](grouped-and-short-lock.sh) drives the capture with a disposable development lock. [grouped-and-snapshot.sh](grouped-and-snapshot.sh) copies only files listed in the input manifest. It checks digests before and after the copy. [grouped-and-collect-input.sh](grouped-and-collect-input.sh) records the configuration, rule and provider evidence. The verification scripts check [snapshot consistency](grouped-and-verify-snapshot.sh), [provider-cache evidence](grouped-and-verify-provider-cache.sh) and [input evidence](grouped-and-verify-evidence.sh). Inspect captures for subscription URLs and credentials before sharing them.
+
+Run the Go suite from this directory on Linux:
+
+```sh
+go test -mod=readonly -tags listparser ./...
+```
+
+The repository also has tests for [transactional grouped refresh](../../tests/test-grouped-nft-refresh-transaction.sh), [provider outage](../../tests/test-grouped-provider-outage.sh), [configuration rollback](../../tests/test-config-save-worker.sh) and [dashboard startup](../../tests/test-dashboard-bootstrap.js). They exercise the callers as well as the data preparation code.
+
+</details>
