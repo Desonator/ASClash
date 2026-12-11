@@ -128,6 +128,47 @@ async function checkFastManualRestart() {
     assert.equal(restartButton.disabled, false);
 }
 
+async function checkStartBeforeEnable() {
+    const start = config.indexOf('async function runServiceAction(');
+    const end = config.indexOf('async function restartService()', start);
+    assert.ok(start >= 0 && end > start);
+    const createToggle = new Function('fs', 'view_asclash_utils', 'getServiceStatus', 'ui', 'E', '_',
+        'startStopButton', config.slice(start, end) + '\nreturn toggleService;');
+    for (const { startCode, running, enableCode, expected, tone } of [
+        { startCode: 1, expected: ['start'], tone: 'error' },
+        { startCode: 0, running: false, expected: ['start', 'wait'], tone: 'warning' },
+        { startCode: 0, running: true, enableCode: 0, expected: ['start', 'wait', 'enable'], tone: 'info' },
+        { startCode: 0, running: true, enableCode: 1, expected: ['start', 'wait', 'enable'], tone: 'error' }
+    ]) {
+        const calls = [];
+        const tones = [];
+        const button = { disabled: false, textContent: 'Start Service' };
+        const toggle = createToggle({
+            exec: async (path, [action]) => {
+                assert.equal(path, '/etc/init.d/clash');
+                calls.push(action);
+                return { code: action === 'start' ? startCode : enableCode };
+            }
+        }, {
+            getListProgress: async () => '',
+            monitorListProgress() {},
+            waitForServiceStatus: async (_read, target) => {
+                assert.equal(target, true);
+                calls.push('wait');
+                return running;
+            },
+            waitForListProgress: async () => ({ phase: 'applied' })
+        }, async () => false,
+        { addNotification(_title, _message, tone) { tones.push(tone); } }, (_tag, text) => text,
+        text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text, button);
+        await toggle();
+        assert.deepEqual(calls, expected);
+        assert.equal(tones.at(-1), tone);
+        assert.equal(button.disabled, false);
+        assert.equal(button.textContent, running ? 'Stop Service' : 'Start Service');
+    }
+}
+
 async function checkRequestedRestart() {
     const start = utils.indexOf('async function waitForRequestedListUpdate(');
     const end = utils.indexOf('async function watchListProgress(', start);
@@ -329,6 +370,7 @@ async function checkSettingsFormSnapshot() {
     await checkRequestedListUpdate();
     await checkRequestedRestart();
     await checkFastManualRestart();
+    await checkStartBeforeEnable();
     await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
     await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
     await checkSettingsReadFailure();

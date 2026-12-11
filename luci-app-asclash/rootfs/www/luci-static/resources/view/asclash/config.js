@@ -18,15 +18,10 @@ const getServiceStatus = function() {
     return view_asclash_utils.getClashRunning();
 };
 
-async function dispatchServiceActions(actions) {
-    const script = actions.map(function(action) {
-        return '/etc/init.d/clash ' + action;
-    }).join('; ');
-    try {
-        await view_asclash_utils.execDetached(script);
-    } catch (e) {
-        console.warn('Failed to dispatch clash service action:', e.message);
-    }
+async function runServiceAction(action) {
+    const result = await fs.exec('/etc/init.d/clash', [action]);
+    if (result.code !== 0)
+        throw new Error((result.stderr || result.stdout || '').trim() || 'exit ' + result.code);
 }
 
 function notifyRestartPending() {
@@ -46,26 +41,23 @@ async function toggleService() {
         const target = !running;
         const progressBefore = target ? await view_asclash_utils.getListProgress() : '';
         if (running) {
-            const result = await fs.exec('/etc/init.d/clash', ['stop']);
-            if (result.code !== 0)
-                throw new Error((result.stderr || result.stdout || '').trim() || 'exit ' + result.code);
+            await runServiceAction('stop');
         } else {
-            await dispatchServiceActions(['start', 'enable']);
             ui.addNotification(null, E('p', _('Clash is starting. Cached or currently available lists are applied first; provider-backed lists may be refreshed after the core starts.')), 'info');
+            await runServiceAction('start');
             watchListProgress(progressBefore);
         }
 
         if (await view_asclash_utils.waitForServiceStatus(getServiceStatus, target)) {
             if (target) {
+                if (startStopButton) startStopButton.textContent = _('Stop Service');
+                await runServiceAction('enable');
                 const progress = await view_asclash_utils.waitForListProgress(progressBefore, 90000);
                 if (!progress)
                     ui.addNotification(null, E('p', _('The service started, but list application could not be confirmed yet. Check Diagnostics and the system log.')), 'warning');
-                if (startStopButton) startStopButton.textContent = _('Stop Service');
             } else {
                 if (startStopButton) startStopButton.textContent = _('Start Service');
-                const result = await fs.exec('/etc/init.d/clash', ['disable']);
-                if (result.code !== 0)
-                    throw new Error((result.stderr || result.stdout || '').trim() || 'exit ' + result.code);
+                await runServiceAction('disable');
             }
         } else {
             if (!target)
