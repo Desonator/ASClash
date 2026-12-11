@@ -49,6 +49,10 @@ if [ "$1" = preview-fakeip-filter ]; then
     exit 0
 fi
 [ "$1" != read-source-port-bypass ] || exit 0
+if [ "$1" = fake-ip-policy ]; then
+    sed -n 's/^policy: //p'
+    exit 0
+fi
 [ "$#" -eq 5 ] && [ "$1" = read-firewall-config ] &&
     [ -d "$2" ] && [ "$3" = "$work/settings" ] || exit 2
 printf '%s\n' "$2" > "$work/snapshot"
@@ -204,7 +208,9 @@ flock "$work/operation.flock" sh "$work/reload" "$config_revision" || status=$?
 
 cat > "$work/bin/nft" <<'EOF'
 #!/bin/sh
-exit 0
+[ ! -e "$work/nft-fails" ] || exit 1
+[ ! -e "$work/no-policy-comment" ] || exit 0
+printf '\tcomment "asclash-fake-ip:%s"\n' "${TEST_LIVE_POLICY:-|}"
 EOF
 cat > "$work/bin/curl" <<'EOF'
 #!/bin/sh
@@ -247,6 +253,28 @@ sh "$work/reload" "$config_revision" || status=$?
 snapshot
 updated_revision=$(sh "$work/worker" commit-manual-config "$work/config.yaml.tmp-retargeted" "$config_revision")
 test "$(sh "$work/reload" "$updated_revision")" = "$(printf '\n204')"
+# Simulate a direct disk edit while the active nftables policy still has the old range.
+printf '%s\n' 'policy: 198.19.0.0/16|rule' > "$work/config.yaml"
+cp "$work/config.yaml" "$work/config.yaml.tmp-live-policy"
+rm -f "$work/reload-request"
+for scenario in changed absent unreadable; do
+    case "$scenario" in
+        absent) touch "$work/no-policy-comment" ;;
+        unreadable) rm "$work/no-policy-comment"; touch "$work/nft-fails" ;;
+    esac
+    status=0
+    TEST_LIVE_POLICY='198.18.0.0/16|rule' sh "$work/worker" check-reload-policy "$work/config.yaml.tmp-live-policy" || status=$?
+    [ "$status" -eq 3 ]
+    status=0
+    TEST_LIVE_POLICY='198.18.0.0/16|rule' sh "$work/reload" "$(sh "$work/worker" config-revision)" || status=$?
+    [ "$status" -eq 13 ] && [ ! -e "$work/reload-request" ]
+done
+rm "$work/nft-fails"
+TEST_LIVE_POLICY='198.19.0.0/16|rule' sh "$work/worker" check-reload-policy "$work/config.yaml.tmp-live-policy"
+test "$(TEST_LIVE_POLICY='198.19.0.0/16|rule' sh "$work/reload" "$(sh "$work/worker" config-revision)")" = "$(printf '\n204')"
+# Restore the ordinary fixture expectations for the existing stale-revision checks.
+printf '%s\n' 'retargeted editor config' > "$work/config.yaml"
+updated_revision=$(sh "$work/worker" config-revision)
 printf 'another config\n' > "$work/config.yaml.tmp-retargeted-rollback"
 test "$(sh "$work/worker" commit-config "$work/config.yaml.tmp-retargeted-rollback" "$updated_revision")" = "$config_revision"
 cmp "$work/custom/first.yaml" "$work/custom/second.yaml"

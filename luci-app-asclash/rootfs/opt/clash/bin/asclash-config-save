@@ -199,6 +199,24 @@ if [ "${1:-}" = preview-fakeip-filter ]; then
     exit $?
 fi
 
+# The full firewall apply tags CLASH_MARK with the active policy. Comparing
+# only two YAML files misses disk-only edits made while the old core is running.
+reload_policy_matches_live() {
+    local active chain
+    chain=$(nft -t list chain inet clash CLASH_MARK 2>/dev/null) || return 3
+    active=$(printf '%s\n' "$chain" |
+        sed -n 's/^[[:space:]]*comment "asclash-fake-ip:\([^"]*\)"[[:space:]]*;\{0,1\}[[:space:]]*$/\1/p')
+    [ "$active" = "${1:-|}" ] || return 3
+}
+
+# Called by asclash-reload, which already holds the source and rules locks.
+if [ "${1:-}" = verify-live-reload-policy ]; then
+    [ "$#" -eq 1 ] || exit 2
+    policy=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" fake-ip-policy < "$CONFIG_FILE") || exit 1
+    reload_policy_matches_live "$policy"
+    exit $?
+fi
+
 if [ "${1:-}" = validate-config ]; then
     [ "$#" -eq 3 ] || exit 2
     validate_config "$2" "$3"
@@ -611,6 +629,7 @@ case "${1:-}" in
         previous=$(GOMAXPROCS=1 GOGC=25 "$helper" fake-ip-policy < "$CONFIG_FILE") || exit 1
         candidate=$(GOMAXPROCS=1 GOGC=25 "$helper" fake-ip-policy < "$2") || exit 1
         [ "$previous" = "$candidate" ] || exit 3
+        reload_policy_matches_live "$candidate" || exit $?
         ;;
     commit-source-state)
         [ "$#" -eq 3 ] || exit 2

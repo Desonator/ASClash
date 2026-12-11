@@ -21,6 +21,10 @@ if [ "$#" -eq 1 ]; then
     [ "$revision" = "$1" ] || exit 12
 fi
 
+if ! /opt/clash/bin/asclash-config-save verify-live-reload-policy; then
+    printf '%s\n' 'Could not confirm that the active Fake-IP policy matches the configuration. Restart the service to apply it.' >&2
+    exit 13
+fi
 helper=/opt/clash/lib/grouped-go/cidr-intersect
 if ! active_chain=$(nft list chain inet clash CLASH_MARK 2>/dev/null); then
     printf '%s\n' 'Could not verify the active firewall. Restart the service to apply the configuration.' >&2
