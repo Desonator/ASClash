@@ -366,6 +366,23 @@ async function waitForListProgress(previous, timeoutMs, operationPrefix = "") {
     return null;
 }
 
+async function updateListsAfterReload(timeoutMs) {
+    const token = Date.now() + '-' + Math.random().toString(36).slice(2);
+    const launch = await execDetached('/opt/clash/bin/clash-rules update ' + token);
+    if (launch.code !== 0)
+        return { phase: 'failed' };
+
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        const status = await L.resolveDefault(fs.read(LIST_PROGRESS_PATH + '.status-' + token), '');
+        const [job, phase] = status.trim().split('|');
+        if (job === token && ['applied', 'failed', 'deferred'].includes(phase))
+            return { phase };
+        await new Promise(resolve => setTimeout(resolve, 750));
+    }
+    return null;
+}
+
 async function watchListProgress(previous, onProgress, timeoutMs) {
     const deadline = Date.now() + (timeoutMs || 120000);
     const baseline = String(previous || '').trim();
@@ -546,6 +563,7 @@ return L.Class.extend({
     waitForServiceStatus: waitForServiceStatus,
     getListProgress: getListProgress,
     waitForListProgress: waitForListProgress,
+    updateListsAfterReload: updateListsAfterReload,
     watchListProgress: watchListProgress,
     monitorListProgress: monitorListProgress,
     SERVICE_POLL_TIMEOUT_MS: SERVICE_POLL_TIMEOUT_MS,

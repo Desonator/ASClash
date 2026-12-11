@@ -910,9 +910,7 @@ return view.extend({
 
                 sourcePanel.showEditorStatus(_('Config reloaded; checking and updating generated firewall lists…'), 'pending');
                 try {
-                    const progressBefore = await view_asclash_utils.getListProgress();
-                    await view_asclash_utils.execDetached('/opt/clash/bin/clash-rules update');
-                    const progress = await view_asclash_utils.waitForListProgress(progressBefore, 90000, 'update-');
+                    const progress = await view_asclash_utils.updateListsAfterReload(90000);
                     if (progress?.phase === 'applied' && await getServiceStatus()) {
                         sourcePanel.showEditorStatus(_('Configuration applied. Clash is running, active connections were preserved, and firewall lists are up to date.'), 'success');
                     } else if (progress?.phase === 'applied') {

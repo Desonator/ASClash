@@ -50,9 +50,7 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
             commitStagedConfig: async (_path, revision) => { revisions.push(revision); disk = 'new'; return 'new-revision'; },
             writeConfigFileChecked: async (_path, previous, revision) => { revisions.push(revision); disk = previous; },
             discardStagedConfig: async () => { discarded = true; },
-            getListProgress: async () => 'before',
-            execDetached: async () => {},
-            waitForListProgress: async () => ({ phase: firewallPhase })
+            updateListsAfterReload: async () => ({ phase: firewallPhase })
         },
         async () => ({ value: 'new', previousConfig: 'old', previousRevision: 'old-revision', stagedPath: '/staged' }),
         async () => true,
@@ -65,6 +63,36 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
     assert.deepEqual(revisions, policyCode === 0 ? expectedRevisions : []);
     if (policyCode !== 0)
         assert.equal(discarded, true);
+}
+
+async function checkRequestedListUpdate() {
+    const start = utils.indexOf('async function updateListsAfterReload(');
+    const end = utils.indexOf('\n}', start) + 2;
+    const createUpdater = new Function('execDetached', 'fs', 'L', 'setTimeout', `
+        const LIST_PROGRESS_PATH = '/tmp/clash/asclash-list-progress';
+        ${utils.slice(start, end)}
+        return updateListsAfterReload;
+    `);
+    const launchFailed = createUpdater(async () => ({ code: 1 }), {
+        read: () => assert.fail('Polled after a failed launch')
+    });
+    assert.deepEqual(await launchFailed(90000), { phase: 'failed' });
+
+    let token;
+    let reads = 0;
+    const update = createUpdater(async command => {
+        const match = /^\/opt\/clash\/bin\/clash-rules update ([a-z0-9-]+)$/.exec(command);
+        assert.ok(match);
+        token = match[1];
+        return { code: 0 };
+    }, {
+        read: async statusPath => {
+            assert.equal(statusPath, '/tmp/clash/asclash-list-progress.status-' + token);
+            return ++reads === 1 ? 'other-update|applied' : token + '|deferred';
+        }
+    }, { resolveDefault: promise => promise }, resolve => resolve());
+    assert.deepEqual(await update(90000), { phase: 'deferred' });
+    assert.equal(reads, 2);
 }
 
 async function checkRetargetedEditor() {
@@ -210,6 +238,7 @@ async function checkSettingsFormSnapshot() {
     await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'applied', 'success');
     await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'failed', 'warning');
     await checkReload(async () => assert.fail('Reloaded a changed Fake-IP policy'), 'old', 'applied', 'warning', 3);
+    await checkRequestedListUpdate();
     await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
     await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
     await checkSettingsReadFailure();

@@ -9,6 +9,8 @@ trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 sed -n -e '/^update_rules() {/,/^}/p' \
     -e '/^is_ipcidr_whitelist_mode() {/,/^}/p' \
     -e '/^live_fake_ip_policy_matches() {/,/^}/p' \
+    -e '/^run_requested_update() {/,/^}/p' \
+    -e '/^run_update_cycle() {/,/^}/p' \
     -e '/^update_fakeip_whitelist_sets() {/,/^}/p' "$RULES_SCRIPT" |
     sed "s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/update-function.sh"
 
@@ -113,5 +115,25 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
         [ "$ASCLASH_FAKEIP_ISSUES" = '*||restart-required' ]
         [ ! -s "$TEST_DIR/unexpected-nft" ]
     done
+)
+(
+    . "$TEST_DIR/update-function.sh"
+    ASCLASH_LIST_PROGRESS_FILE="$TEST_DIR/asclash-list-progress"
+    ASCLASH_UPDATE_DEFERRED=false
+    acquire_update_lock() { return 1; }
+    run_update_cycle update ready
+    run_periodic_update() {
+        case "$1" in
+            requested-a) ASCLASH_UPDATE_DEFERRED=true ;;
+            requested-b) run_update_cycle update ready "$1" ;;
+            *) return 2 ;;
+        esac
+    }
+    run_requested_update requested-a
+    if run_requested_update requested-b; then
+        exit 1
+    fi
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-requested-a")" = 'requested-a|deferred' ]
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-requested-b")" = 'requested-b|failed' ]
 )
 printf '%s\n' 'Update deferral and incomplete provider recovery tests passed.'

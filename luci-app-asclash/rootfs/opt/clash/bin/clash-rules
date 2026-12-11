@@ -5053,6 +5053,7 @@ try_grouped_refresh_transaction() (
 
 run_update_cycle() {
     local trigger="$1" readiness="$2" old_grouped_digest new_grouped_digest applied_grouped_digest update_rc
+    local request_token="${3:-}"
     # Verify that the firewall rebuild uses the inputs prepared by this update.
     local grouped_rebuild_source_digest="" grouped_rebuild_artifact_digest=""
     local firewall_config_snapshot=""
@@ -5060,6 +5061,7 @@ run_update_cycle() {
     local grouped_refresh_whitelist_digest="" atomic_rc=2
     if ! acquire_update_lock; then
         [ "$trigger" != wan ] || return 75
+        [ -z "$request_token" ] || return 1
         return 0
     fi
     ASCLASH_OPERATION_LOCK_HELD="true"
@@ -5164,6 +5166,37 @@ run_update_cycle() {
         return 75
     fi
     return "$update_rc"
+}
+
+run_periodic_update() {
+    if ! refresh_direct_subnets periodic; then
+        warn "GitHub direct subnet refresh failed; keeping the previous list"
+    fi
+    run_update_cycle update ready "${1:-}"
+}
+
+run_requested_update() {
+    local token="$1" phase path tmp
+    case "$token" in ''|*[!a-z0-9-]*) return 2 ;; esac
+    [ "${#token}" -le 64 ] || return 2
+    mkdir -p "${ASCLASH_LIST_PROGRESS_FILE%/*}" || return 1
+    find "${ASCLASH_LIST_PROGRESS_FILE%/*}" -maxdepth 1 -type f \
+        -name "${ASCLASH_LIST_PROGRESS_FILE##*/}.status-*" -mtime +0 -exec rm -f -- {} + 2>/dev/null
+    path="$ASCLASH_LIST_PROGRESS_FILE.status-$token"
+
+    if ! run_periodic_update "$token"; then
+        phase=failed
+    elif [ "$ASCLASH_UPDATE_DEFERRED" = true ]; then
+        phase=deferred
+    else
+        phase=applied
+    fi
+    tmp=$(mktemp "$path.XXXXXX") || return 1
+    if ! printf '%s|%s\n' "$token" "$phase" > "$tmp" || ! mv -f "$tmp" "$path"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    [ "$phase" != failed ]
 }
 
 dns_upstream_status() {
@@ -5484,10 +5517,11 @@ case "$1" in
         confirm_start_dns_policy "${2:-}" "${3:-}"
         ;;
     update)
-        if ! refresh_direct_subnets periodic; then
-            warn "GitHub direct subnet refresh failed; keeping the previous list"
-        fi
-        run_update_cycle "update" "ready"
+        case "$#" in
+            1) run_periodic_update ;;
+            2) run_requested_update "$2" ;;
+            *) exit 2 ;;
+        esac
         exit $?
         ;;
     wan-update)
