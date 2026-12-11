@@ -1,6 +1,8 @@
 # ASClash for OpenWrt
 
-[Русский](README.md) · [Releases](https://github.com/Desonator/ASClash/releases) · [Report an issue](https://github.com/Desonator/ASClash/issues)
+[![Main branch CI](https://github.com/Desonator/ASClash/actions/workflows/build.yml/badge.svg?branch=main&event=push)](https://github.com/Desonator/ASClash/actions/workflows/build.yml)
+
+**[Download the latest stable release](https://github.com/Desonator/ASClash/releases/latest)** · [All releases](https://github.com/Desonator/ASClash/releases) · [Русский](README.md) · [Report an issue](https://github.com/Desonator/ASClash/issues)
 
 ASClash is a LuCI application for managing Mihomo and selectively intercepting IPv4 traffic. It configures the router's firewall, routing and DNS.
 
@@ -40,6 +42,9 @@ The script checks the firmware architecture against the package manager and sele
 3. In Settings, select your LAN interface and how TCP and UDP should be intercepted. Save the settings.
 4. Save the configuration and restart the core from the editor. Check the service and network mode in Diagnostics, then try the sites or apps you use from a LAN client.
 
+> [!TIP]
+> **First run:** verify connectivity from a LAN device. If you are choosing a mode, start with the [interception table](#what-traffic-reaches-mihomo).
+
 <details>
 <summary><strong>Manual installation and compatibility checks</strong></summary>
 
@@ -69,6 +74,37 @@ Check `DISTRIB_ARCH`, download the matching release asset, and copy it to `/tmp`
 Package dependencies include LuCI, firewall4, `kmod-nft-tproxy`, `kmod-tun`, `coreutils-base64` and `curl`. Availability of a core for your architecture depends on the selected repository. Check firmware builds outside the build matrix separately. A matching package extension alone does not establish compatibility.
 
 </details>
+
+## Common tasks
+
+### What traffic reaches Mihomo
+
+```mermaid
+flowchart TD
+    A["Destination address: from DNS or entered directly as IPv4"] --> B{"Does ASClash intercept the connection?"}
+    B -->|Yes| C["Mihomo chooses the route"]
+    B -->|No| D["Normal OpenWrt routing, outside the core"]
+```
+
+`DIRECT` means the connection reached Mihomo and the core chose a direct route. Bypassed connections never reach the core and do not appear in its connection list.
+
+| DNS settings in YAML | ASClash interception |
+| --- | --- |
+| `dns.enable: true` + `dns.enhanced-mode: fake-ip` + explicit `fake-ip-filter-mode` (`blacklist`, `whitelist`, or `rule`) | **Selective:** connections to Fake-IP destinations and to real IPv4 addresses that match CIDR or grouped AND interception rules. |
+| Other configurations, including `redir-host`, disabled core DNS, and Fake-IP without an explicit `fake-ip-filter-mode` | **General:** eligible forwarded IPv4 TCP/UDP traffic on managed interfaces. Mihomo decides how to route it. |
+
+Exceptions under Traffic that bypasses the core apply in both modes when their conditions match. With core DNS enabled, dnsmasq forwards requests to the core in both modes once the DNS listener is ready. The interception mode does not itself change the DNS path.
+
+### Common scenarios
+
+| Goal | Where to configure it and what to check |
+| --- | --- |
+| Proxy home network traffic | Select LAN and a proxy mode in Settings. After startup, check network mode in Diagnostics and observed traffic in Status. |
+| Give a phone or TV direct access | Create a permanent DHCP reservation in OpenWrt. Add the device under **DNS and device bypass**, save and apply the settings, then verify its DNS and connectivity. |
+| Exclude destination networks from interception | Under **Traffic that bypasses the core**, add IPv4 CIDRs or a GitHub list. After refresh, Status shows the downloaded list's CIDR count. |
+| Send one service from a shared network to Mihomo | Add a supported AND rule with a CIDR and a protocol or port condition to your YAML. After the refresh, check the source and conditions in the grouped AND table. |
+| Manage client DNS | Enable redirection to the router and, if needed, DoT/DoQ blocking in DNS settings. Test WAN DNS in Diagnostics when its listener is enabled. |
+| Reduce CPU load for direct flows | In selective Fake-IP mode, apply flow offload on a trial basis. Open a new connection from LAN and confirm only if it works as expected. In other modes, choose Disabled. |
 
 ## What the ASClash fork adds
 
@@ -387,28 +423,6 @@ Smart weights visibility, subscription profile visibility, diagnostics visibilit
 
 </details>
 
-## Common tasks
-
-### What traffic reaches Mihomo
-
-| DNS settings in YAML | ASClash interception |
-| --- | --- |
-| `dns.enable: true` + `dns.enhanced-mode: fake-ip` + explicit `fake-ip-filter-mode` (`blacklist`, `whitelist`, or `rule`) | **Selective:** connections to Fake-IP destinations and to real IPv4 addresses that match CIDR or grouped AND interception rules. |
-| Other configurations, including `redir-host`, disabled core DNS, and Fake-IP without an explicit `fake-ip-filter-mode` | **General:** eligible forwarded IPv4 TCP/UDP traffic on managed interfaces. Mihomo decides how to route it. |
-
-Exceptions under Traffic that bypasses the core apply in both modes when their conditions match. With core DNS enabled, dnsmasq forwards requests to the core in both modes once the DNS listener is ready. The interception mode does not itself change the DNS path.
-
-### Common scenarios
-
-| Goal | Where to configure it and what to check |
-| --- | --- |
-| Proxy home network traffic | Select LAN and a proxy mode in Settings. After startup, check network mode in Diagnostics and observed traffic in Status. |
-| Give a phone or TV direct access | Create a permanent DHCP reservation in OpenWrt. Add the device under **DNS and device bypass**, save and apply the settings, then verify its DNS and connectivity. |
-| Exclude destination networks from interception | Under **Traffic that bypasses the core**, add IPv4 CIDRs or a GitHub list. After refresh, Status shows the downloaded list's CIDR count. |
-| Send one service from a shared network to Mihomo | Add a supported AND rule with a CIDR and a protocol or port condition to your YAML. After the refresh, check the source and conditions in the grouped AND table. |
-| Manage client DNS | Enable redirection to the router and, if needed, DoT/DoQ blocking in DNS settings. Test WAN DNS in Diagnostics when its listener is enabled. |
-| Reduce CPU load for direct flows | In selective Fake-IP mode, apply flow offload on a trial basis. Open a new connection from LAN and confirm only if it works as expected. In other modes, choose Disabled. |
-
 ## LuCI guide
 
 | Tab | What it does |
@@ -492,3 +506,5 @@ If the new firmware includes a DNS proxy, check which service manages dnsmasq's 
 To uninstall, use `opkg remove luci-app-asclash` or `apk del luci-app-asclash`. The `/opt/clash` directory may retain user data after removal. Back it up before manual cleanup. If you enable Mihomo's external controller, set a `secret` and restrict access to trusted networks.
 
 ASClash is a fork of [SSClash by ZeroChaos](https://github.com/zerolabnet/SSClash), maintained by [Desonator](https://github.com/Desonator). Licensed under GNU GPL v2.
+
+[Back to top ↑](#asclash-for-openwrt)
