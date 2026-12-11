@@ -274,8 +274,8 @@ fi
 
 	[ -f "$$CRON_FILE" ] || touch "$$CRON_FILE"
 	CRON_CHANGED=0
-	if ! grep -Fq "/opt/clash/bin/clash-rules update" "$$CRON_FILE" 2>/dev/null; then
-		echo "$$CRON_LINE" >> "$$CRON_FILE"
+	if ! grep -Fxq "$$CRON_LINE" "$$CRON_FILE" 2>/dev/null; then
+		printf '%s\n' "$$CRON_LINE" >> "$$CRON_FILE" || exit 1
 		CRON_CHANGED=1
 	fi
 	[ "$$CRON_CHANGED" -eq 0 ] || /etc/init.d/cron restart >/dev/null 2>&1 || true

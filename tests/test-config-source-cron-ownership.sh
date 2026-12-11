@@ -70,4 +70,20 @@ cat "$work/expected" > "$cron"
 printf '%s\n' "$source_line" "* * * * * $source_job" "$rules_line" >> "$cron"
 sh "$work/postrm-cron"
 cmp "$work/expected" "$cron"
+
+# Install the stock firewall update job even when a comment names it.
+"$REAL_AWK" '/^define .*\/postinst$/ { postinst=1 }
+    postinst && /CRON_FILE="\/etc\/crontabs\/root"/ { cron=1 }
+    cron && /asclash-config-save source sync-cron/ { exit }
+    cron { gsub(/\$\$/, "$"); print }
+' "$root/luci-app-asclash/Makefile" |
+    sed -e "s|/etc/crontabs/root|$cron|" \
+        -e "s|/etc/init.d/cron|$work/bin/cron|" > "$work/postinst-cron"
+grep -q 'CRON_LINE=' "$work/postinst-cron"
+sh "$work/postinst-cron"
+printf '%s\n' "$rules_line" >> "$work/expected"
+cmp "$work/expected" "$cron"
+sh "$work/postinst-cron"
+cmp "$work/expected" "$cron"
+
 printf '%s\n' 'ASClash cron ownership, concurrent edit and guarded rollback tests passed.'
