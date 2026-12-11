@@ -27,7 +27,7 @@
                 "/tmp/clash/asclash-list-progress": [ "read" ],
                 "/tmp/clash/device-bypass.suspended": [ "read" ],
                 "/tmp/asclash-update.status": [ "read" ],
-                "/tmp/asclash-kernel-install.status": [ "read" ],
+                "/tmp/asclash-kernel-install.status-*": [ "read" ],
                 "/tmp/asclash-config-save.status": [ "read" ],
                 "/tmp/asclash-config-source.status": [ "read" ],
                 "/opt/clash/.config-source-url-draft.json": [ "read" ],

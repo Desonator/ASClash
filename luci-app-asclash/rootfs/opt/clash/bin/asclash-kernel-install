@@ -58,11 +58,32 @@ validate_kernel_config() {
         "$work/firewall" "$CLASH_DIR/settings" "" /tmp/clash/direct-subnets.prepared < "$config"
 }
 
+config_destination() {
+    if [ -L "$CONFIG" ]; then
+        readlink -fn "$CONFIG" || return 1
+    else
+        printf '%s' "$CONFIG"
+    fi
+    printf '.'
+}
+
+replace_config() (
+    local candidate="$1" expected="$2" stage
+    stage=$(mktemp "${destination%/*}/.kernel-config.XXXXXX") || exit 1
+    trap 'rm -f "$stage"' EXIT
+    cp -p "$work/previous-config" "$stage" &&
+        cat "$candidate" > "$stage" || exit 1
+    [ "$(config_destination)" = "$destination." ] &&
+        [ ! -L "$destination" ] && [ -f "$destination" ] &&
+        cmp -s "$expected" "$destination" || exit 3
+    mv -f "$stage" "$destination"
+)
+
 install_kernel() {
     local work target="$CLASH_DIR/bin/clash" was_running=false
     local stop_requested=false replace_attempted=false committed=false detail=download
     local config_replaced=false deferred=false checked=false
-    local origin="$CLASH_DIR/bin/kernel-origin.json" fingerprint
+    local origin="$CLASH_DIR/bin/kernel-origin.json" fingerprint destination result
 
     work=$(mktemp -d "$CLASH_DIR/bin/.kernel-install.XXXXXX") || {
         write_status failed staging
@@ -88,7 +109,11 @@ install_kernel() {
                 fi
             fi
             if [ "$config_replaced" = true ]; then
-                mv -f "$work/previous-config" "$CONFIG" || detail=rollback
+                if ! { exec 9>>"$RULES_LOCK"; } || ! flock 9 ||
+                   ! replace_config "$work/previous-config" "$work/config"; then
+                    detail=rollback
+                fi
+                exec 9>&-
             fi
             if [ "$detail" != rollback ] && [ "$was_running" = true ] &&
                [ "$stop_requested" = true ] && ! "$CLASH_INIT" running; then
@@ -179,8 +204,10 @@ install_kernel() {
     detail=binary
     "$work/kernel" -v || exit 1
     detail=backup
+    destination=$(config_destination) || exit 1
+    destination=${destination%.}
     if [ -f "$CONFIG" ]; then
-        cp "$CONFIG" "$work/previous-config" || exit 1
+        cp -p "$destination" "$work/previous-config" || exit 1
     fi
     detail=validation
     if [ "$action" = start ]; then
@@ -202,7 +229,8 @@ install_kernel() {
         fi
     fi
     if [ -f "$work/previous-config" ]; then
-        cmp -s "$work/previous-config" "$CONFIG" || { detail=config-changed; exit 1; }
+        [ "$(config_destination)" = "$destination." ] &&
+            cmp -s "$work/previous-config" "$CONFIG" || { detail=config-changed; exit 1; }
         cp "$work/previous-config" "$work/last-config" &&
             mv -f "$work/last-config" "$LAST_CONFIG" || exit 1
     fi
@@ -225,7 +253,8 @@ install_kernel() {
         "$CLASH_INIT" stop 8>&- && wait_for_stop || exit 1
     fi
 
-    if [ -f "$work/previous-config" ] && ! cmp -s "$work/previous-config" "$CONFIG"; then
+    if [ -f "$work/previous-config" ] &&
+       { [ "$(config_destination)" != "$destination." ] || ! cmp -s "$work/previous-config" "$CONFIG"; }; then
         detail=config-changed
         exit 1
     fi
@@ -238,11 +267,12 @@ install_kernel() {
     replace_attempted=true
     mv -f "$work/kernel" "$target" || exit 1
     if [ "$action" = activate ]; then
-        if [ ! -f "$work/previous-config" ] || ! cmp -s "$work/previous-config" "$CONFIG"; then
-            detail=config-changed
+        [ -f "$work/previous-config" ] || { detail=config-changed; exit 1; }
+        replace_config "$work/config" "$work/previous-config" || {
+            result=$?
+            [ "$result" -ne 3 ] || detail=config-changed
             exit 1
-        fi
-        mv -f "$work/config" "$CONFIG" || exit 1
+        }
         config_replaced=true
         exec 9>&-
     fi
@@ -320,6 +350,8 @@ fi
 
 exec 7>>"$LOCK_FILE" || exit 1
 flock -n 7 || { printf '%s\n' 'Another kernel installation is running' >&2; exit 1; }
+find "${STATUS_FILE%/*}" -maxdepth 1 -type f -name "${STATUS_FILE##*/}-*" -mtime +0 -delete 2>/dev/null || :
+STATUS_FILE="$STATUS_FILE-$token"
 write_status queued || exit 1
 : > "$LOG_FILE" || { write_status failed staging; exit 1; }
 ( install_kernel ) </dev/null >"$LOG_FILE" 2>&1 &

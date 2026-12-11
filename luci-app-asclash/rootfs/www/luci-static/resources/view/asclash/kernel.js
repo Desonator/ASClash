@@ -158,7 +158,7 @@ async function installKernel(url, sourceRepo) {
 
 async function runKernelJob(token, args) {
 	const helper = '/opt/clash/bin/asclash-kernel-install';
-	const statusPath = '/tmp/asclash-kernel-install.status';
+	const statusPath = '/tmp/asclash-kernel-install.status-' + token;
 
 	let start;
 	try {

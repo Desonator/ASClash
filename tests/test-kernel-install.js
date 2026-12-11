@@ -68,7 +68,10 @@ async function runInstall(state, loseStartResponse) {
 			if (loseStartResponse) throw new Error('RPC connection lost');
 			return { code: 0 };
 		},
-		read: async () => [state, token, 'start'].join('|')
+		read: async statusPath => {
+			assert.equal(statusPath, '/tmp/asclash-kernel-install.status-' + token);
+			return [state, token, 'start'].join('|');
+		}
 	};
 	const installKernel = factory(fsMock, { resolveDefault: (value, fallback) => value.catch(() => fallback) },
 		{ addNotification: () => {} }, (...args) => args, value => ({ format: () => value }));

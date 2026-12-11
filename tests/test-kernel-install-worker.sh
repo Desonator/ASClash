@@ -6,7 +6,8 @@ trap 'rm -rf "$work"' EXIT
 fixture="$work"
 export fixture
 mkdir -p "$work/clash/bin" "$work/clash/lib/grouped-go" "$work/bin"
-printf 'current YAML\n' > "$work/clash/config.yaml"
+printf 'current YAML\n' > "$work/clash/custom.yaml"
+ln -s custom.yaml "$work/clash/config.yaml"
 cat > "$work/clash/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
 [ "$1" = read-firewall-config ]
@@ -67,9 +68,9 @@ run_job() {
 
 wait_job() {
     local token="$1" expected="$2" i=0
-    while ! grep -Fxq "$expected|$token|${3:-}" "$work/install.status" 2>/dev/null; do
+    while ! grep -Fxq "$expected|$token|${3:-}" "$work/install.status-$token" 2>/dev/null; do
         i=$((i + 1))
-        if [ "$i" -gt 15 ]; then cat "$work/install.status" "$work/install.log"; return 1; fi
+        if [ "$i" -gt 15 ]; then cat "$work/install.status-$token" "$work/install.log"; return 1; fi
         sleep 1
     done
     flock "$work/install.flock" true
@@ -83,6 +84,7 @@ rm "$work/fail-download"
 
 touch "$work/bad-gzip"
 run_job bad-stream failed staging
+grep -Fxq 'failed|bad-download|download' "$work/install.status-bad-download"
 cmp "$work/old" "$target"
 [ -e "$work/running" ] && [ ! -e "$work/calls" ]
 rm "$work/bad-gzip"
@@ -123,6 +125,8 @@ touch "$work/fail-start"
 mv "$draft" "$work/clash/config.yaml.tmp-kernel-bad-launch"
 sh "$work/worker" activate bad-launch bad-config "$work/clash/config.yaml.tmp-kernel-bad-launch"
 wait_job bad-launch failed start
+[ "$(readlink "$work/clash/config.yaml")" = custom.yaml ]
+[ "$(cat "$work/clash/custom.yaml")" = 'current YAML' ]
 [ "$(cat "$work/clash/config.yaml")" = 'current YAML' ]
 [ "$(sh "$work/worker" pending)" = 'bad-config|MetaCubeX/mihomo|true' ]
 cmp "$work/old" "$target"
@@ -136,6 +140,8 @@ rm "$work/fail-start"
 mv "$work/clash/config.yaml.tmp-kernel-bad-launch" "$work/clash/config.yaml.tmp-kernel-good-during-service"
 sh "$work/worker" activate good-during-service bad-config "$work/clash/config.yaml.tmp-kernel-good-during-service"
 wait_job good-during-service done
+[ "$(readlink "$work/clash/config.yaml")" = custom.yaml ]
+[ "$(cat "$work/clash/custom.yaml")" = 'new YAML' ]
 cmp "$work/new" "$target"
 [ "$(cat "$work/clash/config.yaml")" = 'new YAML' ]
 [ "$(cat "$work/clash/.kernel-last-config.yaml")" = 'current YAML' ]
