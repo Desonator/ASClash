@@ -2060,16 +2060,16 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const saveError = _('Could not save the Fake-IP assistant settings.');
     const strategy = E('div', { style: 'margin-top:10px;padding-top:10px;border-top:1px solid ' + PANEL_BORDER + ';' }, [
         E('label', { for: captureRest.id, style: cardHeaderStyle }, [
-            captureRest, E('span', {}, '🔀 ' + _('Send remaining domains to Mihomo in rule mode'))
+            captureRest, E('span', {}, '🔀 ' + _('Route remaining domains through Mihomo (rule preview)'))
         ]),
         E('div', { style: cardDescStyle },
-            _('The reverse policy gives eligible DIRECT domains real IPs and sends remaining domains to Mihomo via Fake-IP.')),
+            _('An add-on for the Fake-IP assistant. It changes the proposed DNS filter only when you preview rule mode in the local editor. This switch does not change the active configuration.')),
         E('div', { style: cardDescStyle },
-            _('In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence.')),
+            _('The assistant proposes real-ip for eligible DIRECT domains and ends the filter with MATCH,fake-ip instead of MATCH,real-ip. Domains that did not match an earlier filter entry get a Fake-IP. Their connections reach Mihomo, which still chooses the route using rules.')),
         E('div', { style: cardDescStyle },
-            _('Connections made directly to an IPv4 address bypass DNS. ASClash sends them to Mihomo only when an interception rule matches. Add IP-CIDR entries or an IP-CIDR provider with a proxy rule in rules. Supported AND rules can narrow interception by transport or destination port.')),
+            _('In Configuration, preview the Fake-IP filter in rule mode, accept the result into the draft, then save the configuration. Restart the core if you change the Fake-IP interception mode.')),
         E('div', { style: cardDescStyle },
-            _('To bypass Mihomo by destination address, add IPv4 CIDRs manually or import a GitHub list under Subnets that bypass the core. These exclusions take precedence over IP-CIDR interception and apply to the entire subnet. AND, protocol and destination port conditions are unavailable here.'))
+            _('This option does not change IPv4 address interception. In selective mode, connections to real IPv4 addresses can still reach Mihomo through CIDR or AND rules, even without a DNS lookup. Manual and GitHub-imported bypass subnets take precedence.'))
     ]);
     strategy.hidden = !assistant.checked;
     const assistantFeedback = bindInstantPreference(assistant, 'fakeip-assistant', saveError, enabled => { strategy.hidden = !enabled; });
@@ -2079,7 +2079,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             assistant, E('span', {}, '🧩 ' + _('Fake-IP filter assistant'))
         ]),
         E('div', { style: cardDescStyle },
-            _('Previews a domain filter for whitelist and rule in the local editor. Automatic CIDR and AND interception lists require an explicit Fake-IP filter mode in YAML, including blacklist. Outside Fake-IP, ASClash applies the enabled LuCI features without automatic TCP/UDP interception. The switch applies immediately without restarting Clash.')),
+            _('Enables preview of a proposed domain filter for whitelist or rule in the local editor. You can review it before accepting it into the draft. Enabling the assistant does not change the running configuration.')),
         strategy,
         assistantFeedback,
         strategyFeedback

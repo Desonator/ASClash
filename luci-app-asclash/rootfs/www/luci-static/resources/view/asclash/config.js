@@ -1043,7 +1043,7 @@ return view.extend({
             'connection-rule': _('This rule cannot be represented in the DNS filter. It is evaluated for the connection.'),
             'classical-domain-only': _('Only domain matches from this classical provider are used at DNS time.'),
             'whitelist-direct-priority': _('DIRECT precedence is preserved by the core after interception.'),
-            'selective-proxy-fallback': _('The routing rules send unmatched traffic to the core. Enable the reverse policy in Rule to preserve that fallback.'),
+            'selective-proxy-fallback': _('The routing rules send unmatched traffic to the core. In the Fake-IP assistant, enable the rule option that routes remaining domains through Mihomo to preserve this fallback.'),
             'direct-deferred': _('An earlier connection rule may take precedence. The domain receives Fake-IP so Mihomo can decide.')
         };
         function finishFakeIPPreview(keep) {

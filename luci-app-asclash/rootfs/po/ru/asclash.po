@@ -2714,17 +2714,17 @@ msgstr "Подготовленное обновление ядра (%s)"
 msgid "Could not save the Fake-IP assistant settings."
 msgstr "Не удалось сохранить настройки помощника Fake-IP."
 
-msgid "Send remaining domains to Mihomo in rule mode"
-msgstr "Остальные домены направлять в Mihomo в режиме rule"
+msgid "Route remaining domains through Mihomo (rule preview)"
+msgstr "Остальные домены через Mihomo (предпросмотр rule)"
 
-msgid "The reverse policy gives eligible DIRECT domains real IPs and sends remaining domains to Mihomo via Fake-IP."
-msgstr "При обратной политике подходящие DIRECT-домены получают реальные IP, а остальные домены идут в Mihomo через Fake-IP."
+msgid "An add-on for the Fake-IP assistant. It changes the proposed DNS filter only when you preview rule mode in the local editor. This switch does not change the active configuration."
+msgstr "Дополнение к помощнику Fake-IP. Меняет предлагаемый DNS-фильтр только при предпросмотре в режиме rule в локальном редакторе. Сам переключатель не меняет действующую конфигурацию."
 
 msgid "Fake-IP filter assistant"
 msgstr "Помощник настройки Fake-IP"
 
-msgid "Previews a domain filter for whitelist and rule in the local editor. Automatic CIDR and AND interception lists require an explicit Fake-IP filter mode in YAML, including blacklist. Outside Fake-IP, ASClash applies the enabled LuCI features without automatic TCP/UDP interception. The switch applies immediately without restarting Clash."
-msgstr "Показывает в локальном редакторе предпросмотр доменного фильтра для whitelist и rule. Автоматические списки перехвата CIDR и AND требуют явно указанного в YAML режима фильтра Fake-IP, в том числе blacklist. Вне Fake-IP ASClash выполняет включённые функции LuCI без автоматического перехвата TCP/UDP. Переключатель действует сразу, без перезапуска Clash."
+msgid "Enables preview of a proposed domain filter for whitelist or rule in the local editor. You can review it before accepting it into the draft. Enabling the assistant does not change the running configuration."
+msgstr "Включает предпросмотр предлагаемого доменного фильтра для whitelist или rule в локальном редакторе. Результат можно проверить перед добавлением в черновик. Включение помощника не меняет действующую конфигурацию."
 
 msgid "Preview Fake-IP filter"
 msgstr "Предпросмотр Fake-IP-фильтра"
@@ -2752,8 +2752,8 @@ msgid "Could not generate the Fake-IP filter preview."
 msgstr "Не удалось подготовить предпросмотр Fake-IP-фильтра."
 
 
-msgid "To bypass Mihomo by destination address, add IPv4 CIDRs manually or import a GitHub list under Subnets that bypass the core. These exclusions take precedence over IP-CIDR interception and apply to the entire subnet. AND, protocol and destination port conditions are unavailable here."
-msgstr "Чтобы отправить IPv4-подсети мимо Mihomo, добавьте их вручную или импортируйте список с GitHub в разделе «Подсети мимо ядра». Исключения имеют приоритет над перехватом IP-CIDR и действуют на всю подсеть. Условия AND, протокол и порт назначения здесь задать нельзя."
+msgid "This option does not change IPv4 address interception. In selective mode, connections to real IPv4 addresses can still reach Mihomo through CIDR or AND rules, even without a DNS lookup. Manual and GitHub-imported bypass subnets take precedence."
+msgstr "Опция не меняет правила перехвата по IPv4-адресам. В выборочном режиме соединения к реальным IPv4 могут попасть в Mihomo по правилам CIDR или AND даже без DNS-запроса. Подсети из раздела «Подсети мимо ядра», добавленные вручную или с GitHub, имеют приоритет."
 
 
 
@@ -2762,8 +2762,8 @@ msgstr "Для предпросмотра в редакторе нужна се�
 
 
 
-msgid "Connections made directly to an IPv4 address bypass DNS. ASClash sends them to Mihomo only when an interception rule matches. Add IP-CIDR entries or an IP-CIDR provider with a proxy rule in rules. Supported AND rules can narrow interception by transport or destination port."
-msgstr "Подключения сразу по IPv4 обходят DNS. ASClash отправит их в Mihomo, только если сработает правило перехвата. Добавьте в rules записи IP-CIDR или правило на IP-CIDR-провайдер с выходом через прокси. В поддерживаемых правилах AND можно уточнить протокол или порт назначения."
+msgid "In Configuration, preview the Fake-IP filter in rule mode, accept the result into the draft, then save the configuration. Restart the core if you change the Fake-IP interception mode."
+msgstr "В разделе «Конфигурация» откройте предпросмотр Fake-IP-фильтра в режиме rule, примите результат в черновик и сохраните конфигурацию. Если меняете режим перехвата Fake-IP, сохраните с перезапуском ядра."
 
 msgid "This rule cannot be represented in the DNS filter. It is evaluated for the connection."
 msgstr "Это правило нельзя выразить в DNS-фильтре. Оно проверяется при обработке соединения."
@@ -2902,8 +2902,8 @@ msgstr "Расписание обновлений"
 msgid "Time when this page opened: %s"
 msgstr "Время при открытии страницы: %s"
 
-msgid "The routing rules send unmatched traffic to the core. Enable the reverse policy in Rule to preserve that fallback."
-msgstr "Правила маршрутизации отправляют остальной трафик в ядро. Чтобы сохранить такое поведение, включите обратную политику в режиме Rule."
+msgid "The routing rules send unmatched traffic to the core. In the Fake-IP assistant, enable the rule option that routes remaining domains through Mihomo to preserve this fallback."
+msgstr "По правилам маршрутизации трафик без совпадений идёт в ядро. Чтобы сохранить это поведение, включите в помощнике Fake-IP опцию «Остальные домены через Mihomo» для rule."
 
 msgid "An earlier connection rule may take precedence. The domain receives Fake-IP so Mihomo can decide."
 msgstr "Более раннее правило соединения может иметь приоритет. Домен получит Fake-IP, чтобы решение принял Mihomo."
@@ -3012,3 +3012,6 @@ msgstr "IPv4-трафик LAN с этих исходных портов идёт
 
 msgid "Add source ports"
 msgstr "Добавить порты"
+
+msgid "The assistant proposes real-ip for eligible DIRECT domains and ends the filter with MATCH,fake-ip instead of MATCH,real-ip. Domains that did not match an earlier filter entry get a Fake-IP. Their connections reach Mihomo, which still chooses the route using rules."
+msgstr "Помощник предлагает real-ip для подходящих DIRECT-доменов и ставит в конец фильтра MATCH,fake-ip вместо MATCH,real-ip. Домены, не совпавшие с предыдущими записями фильтра, получают Fake-IP. Соединения с ними попадают в Mihomo, а маршрут по-прежнему выбирается по rules."
