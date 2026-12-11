@@ -80,6 +80,46 @@ async function runInstall(state, loseStartResponse) {
 	assert.equal(calls[0][0], '/opt/clash/bin/asclash-kernel-install');
 }
 
+async function checkRestartButton() {
+	const start = source.indexOf("restartButton.addEventListener('click', async function()");
+	const end = source.indexOf('\n\treturn container;', start);
+	assert.ok(start >= 0 && end > start);
+	const bind = new Function('restartButton', 'view_asclash_utils', 'ui', 'E', '_', 'refresh',
+		source.slice(start, end));
+	const cases = [
+		{ restarted: false, running: true, phase: 'applied', tone: 'warning', checks: 0 },
+		{ restarted: true, running: true, phase: 'deferred', tone: 'warning', checks: 1 },
+		{ restarted: true, running: true, phase: 'failed', tone: 'warning', checks: 1 },
+		{ restarted: true, running: true, phase: null, tone: 'warning', checks: 1 },
+		{ restarted: true, running: false, phase: 'applied', tone: 'warning', checks: 1 },
+		{ restarted: true, running: true, phase: 'applied', tone: 'info', checks: 1 }
+	];
+	for (const test of cases) {
+		const notifications = [];
+		let runningChecks = 0;
+		let refreshes = 0;
+		const button = { disabled: false, addEventListener(_event, handler) { this.click = handler; } };
+		bind(button, {
+			restartCoreWithLists: async timeout => {
+				assert.equal(timeout, 90000);
+				assert.equal(button.disabled, true);
+				return { restarted: test.restarted, progress: test.phase ? { phase: test.phase } : null };
+			},
+			getClashRunning: async () => {
+				runningChecks++;
+				return test.running;
+			}
+		}, { addNotification(_title, text, tone) { notifications.push({ text, tone }); } },
+		(_tag, text) => text, text => text, async () => { refreshes++; });
+		await button.click();
+		assert.equal(notifications.at(-1).tone, test.tone);
+		assert.equal(notifications.some(({ text }) => text === 'Clash service restarted successfully.'), test.tone === 'info');
+		assert.equal(runningChecks, test.checks);
+		assert.equal(refreshes, test.tone === 'info' ? 1 : 0);
+		assert.equal(button.disabled, false);
+	}
+}
+
 async function checkDraftOnSourceSwitch() {
 	let editor;
 	let pendingToken = 'candidate-a';
@@ -292,6 +332,7 @@ async function checkRepositorySave() {
 	await runInstall('done', false);
 	await runInstall('done', true);
 	await assert.rejects(runInstall('failed', false), /Kernel installation failed/);
+	await checkRestartButton();
 
 	console.log('Kernel install status and lost RPC response tests passed.');
 })().catch(e => { console.error(e); process.exitCode = 1; });

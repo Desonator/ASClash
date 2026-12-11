@@ -567,23 +567,20 @@ function createKernelManagementSection(runtimeBadges) {
 	restartButton.addEventListener('click', async function() {
 		this.disabled = true;
 		try {
-			const progressBefore = await view_asclash_utils.getListProgress();
-			await view_asclash_utils.execDetached('/etc/init.d/clash restart');
 			ui.addNotification(null, E('p', _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.')), 'info');
-			view_asclash_utils.monitorListProgress(progressBefore);
-			const [restarted, progress] = await Promise.all([
-				view_asclash_utils.waitForServiceStatus(view_asclash_utils.getClashRunning, true),
-				view_asclash_utils.waitForListProgress(progressBefore, 90000)
-			]);
-			if (!restarted) {
-				ui.addNotification(null, E('p', _('Service is still restarting — it may take longer on a slow connection. Reload the page in a moment to check its status.')), 'warning');
+			const { restarted, progress } = await view_asclash_utils.restartCoreWithLists(90000);
+			if (!restarted || !await view_asclash_utils.getClashRunning()) {
+				ui.addNotification(null, E('p', _('The Clash restart could not be confirmed. Check the system log.')), 'warning');
 				return;
 			}
-			if (!progress) {
+			if (progress?.phase === 'failed') {
+				ui.addNotification(null, E('p', _('Clash restarted, but firewall list application failed. Check Diagnostics and the system log.')), 'warning');
+				return;
+			}
+			if (progress?.phase !== 'applied') {
 				ui.addNotification(null, E('p', _('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.')), 'warning');
 				return;
 			}
-			if (progress.phase === 'failed') return;
 			ui.addNotification(null, E('p', _('Clash service restarted successfully.')), 'info');
 			await refresh();
 		} catch (e) {
