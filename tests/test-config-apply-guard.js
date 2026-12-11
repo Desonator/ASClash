@@ -136,20 +136,31 @@ async function checkManualActionsAreExclusive() {
     const end = config.indexOf('function loadScript(', start);
     const editorStart = config.indexOf('const saveAndRestartCore =');
     const editorEnd = config.indexOf("if (installed.kind !== 'meow') configApplyButtons.push", editorStart);
+    const sourceStart = config.indexOf('const run = action => async () =>');
+    const sourceEnd = config.indexOf('const download =', sourceStart);
     const createActions = new Function('fs', 'view_asclash_utils', 'ui', 'E', '_', 'startStopButton', 'restartButton',
         'validateAndStageConfig', 'editorButtons', `
         ${config.slice(start, end)}
         const fakeIPBase = null, sourcePanel = { showEditorStatus() {} };
         updateConfigControls = () => { editorButtons.disabled = serviceActionInProgress; };
         ${config.slice(editorStart, editorEnd)}
-        return { toggleService, restartService, saveAndRestartCore, saveAndReloadConfig };
+        let busy = false;
+        const fields = {}, scheduleMode = { value: 'never' };
+        const activationStatus = { dataset: {} }, editorStatus = { dataset: {} };
+        const canApply = () => true, readManual = () => 'mode: rule', updateControls = updateConfigControls;
+        const helper = '/opt/clash/bin/asclash-config-save';
+        ${config.slice(sourceStart, sourceEnd)}
+        return { toggleService, restartService, saveAndRestartCore, saveAndReloadConfig,
+            activateLocal: run('manual'), activateRemote: run('remote') };
     `);
     for (const { first, firstCommand, running } of [
         { first: 'toggleService', firstCommand: 'start', running: false },
         { first: 'toggleService', firstCommand: 'stop', running: true },
         { first: 'restartService', firstCommand: 'restart', running: true },
         { first: 'saveAndRestartCore', firstCommand: 'stage-full', running: true },
-        { first: 'saveAndReloadConfig', firstCommand: 'stage-reload', running: true }
+        { first: 'saveAndReloadConfig', firstCommand: 'stage-reload', running: true },
+        { first: 'activateLocal', firstCommand: 'manual', running: true },
+        { first: 'activateRemote', firstCommand: 'remote', running: true }
     ]) {
         const calls = [];
         let markDispatched;
@@ -165,9 +176,18 @@ async function checkManualActionsAreExclusive() {
         const startStopButton = { disabled: false };
         const restartButton = { disabled: false };
         const editorButtons = { disabled: false };
-        const actions = createActions({ exec: async (_path, [command]) => dispatch(command) }, {
+        let sourceWrites = 0;
+        const actions = createActions({ exec: async (_path, args) => {
+            if (args[0] === 'source') {
+                await dispatch(args[3]).catch(error => assert.equal(error.message, 'Injected service action failure'));
+                return { code: 1, stderr: 'Injected worker failure' };
+            }
+            return dispatch(args[0]);
+        } }, {
             getClashRunning: async () => running,
             getListProgress: async () => '',
+            writeFile: async () => { sourceWrites++; },
+            discardStagedConfig: async () => {},
             restartCoreWithLists: () => dispatch('restart')
         }, { addNotification() {} }, (_tag, text) => text,
         text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text,
@@ -186,6 +206,7 @@ async function checkManualActionsAreExclusive() {
             await Promise.all([firstAction, ...competing]);
         }
         assert.deepEqual(calls, [firstCommand]);
+        assert.equal(sourceWrites, first === 'activateLocal' || first === 'activateRemote' ? 1 : 0);
         assert.equal(startStopButton.disabled, false);
         assert.equal(restartButton.disabled, false);
         assert.equal(editorButtons.disabled, false);

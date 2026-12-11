@@ -366,11 +366,13 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     } }, label));
     let busy = false;
     const run = action => async () => {
-        if (busy || !canApply(action)) return;
+        if (busy || serviceActionInProgress || !canApply(action)) return;
+        const activatesSource = action === 'manual' || action === 'remote';
         const feedback = action === 'remote-download' ? downloadStatus
             : (action === 'remote' || action === 'schedule' ? activationStatus : editorStatus);
         busy = true;
-        updateControls();
+        if (activatesSource) setServiceActionInProgress(true);
+        else updateControls();
         feedback.textContent = action === 'remote-download' ? _('Downloading and checking the URL configuration…')
             : action === 'schedule' ? _('Saving the update schedule…')
             : (action === 'manual-save' ? _('Checking and saving the local draft…')
@@ -431,7 +433,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }
             if (!done) throw new Error(_('Configuration source result is unknown. Reload the page to check.'));
-            if (action === 'manual' || action === 'remote') {
+            if (activatesSource) {
                 feedback.dataset.tone = 'success';
                 feedback.textContent = _('Configuration applied. Refreshing status…');
                 window.location.reload();
@@ -465,7 +467,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         } finally {
             if (stage) await view_asclash_utils.discardStagedConfig(stage);
             busy = false;
-            updateControls();
+            if (activatesSource) setServiceActionInProgress(false);
+            else updateControls();
         }
     };
     const download = E('button', { type: 'button', class: 'btn', click: run('remote-download') }, _('Download from URL'));
@@ -499,7 +502,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         saveSchedule.disabled = busy || !url || state.profile?.url !== url;
         save.disabled = busy || serviceActionInProgress || preview || !ready;
         activateLocal.disabled = busy || serviceActionInProgress || preview;
-        activateRemote.disabled = busy || !ready;
+        activateRemote.disabled = busy || serviceActionInProgress || !ready;
         copy.disabled = busy || (!ready && !(state.mode === 'remote' && state.profile?.url === url));
     }
     function updateVisibility() {
@@ -1192,7 +1195,6 @@ return view.extend({
         updateEditorTitle();
         const sourcePanel = createConfigSourcePanel(sourceState, pickMode, () => editor.getValue(),
                 url => !!remoteDraft?.yaml && remoteDraft.url === url, action => {
-                if (serviceActionInProgress) return false;
                 if (action === 'manual' || action === 'manual-save') return editor && manualBuffer !== null && fakeIPBase === null;
                 if (action === 'remote' && manualBuffer !== null &&
                     manualBuffer.trim() !== initialManual.trim()) {
