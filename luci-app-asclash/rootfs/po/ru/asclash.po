@@ -2943,3 +2943,6 @@ msgstr "Загрузить текущую конфигурацию"
 
 msgid "Download your saved draft and load the current configuration before applying edits."
 msgstr "Перед применением правок скачайте сохранённый черновик и загрузите текущую конфигурацию."
+
+msgid "%s (currently unavailable)"
+msgstr "%s (сейчас недоступен)"

@@ -2201,3 +2201,6 @@ msgstr "加载当前配置"
 
 msgid "Download your saved draft and load the current configuration before applying edits."
 msgstr "应用修改前，请下载已保存的草稿并加载当前配置。"
+
+msgid "%s (currently unavailable)"
+msgstr "%s（当前不可用）"

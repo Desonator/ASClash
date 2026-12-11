@@ -1293,7 +1293,8 @@ function createAutoDetectOptions(currentMode, autoDetectLan, autoDetectWan) {
     return container;
 }
 
-function createInterfaceSelector(interfaces, selectedInterfaces, currentMode) {
+function createInterfaceSelector(interfaces, selectedInterfaces, settings) {
+    const currentMode = settings.mode;
     const container = E('div', {
         'id': 'interface-selector',
         'class': 'cbi-section'
@@ -1321,7 +1322,15 @@ function createInterfaceSelector(interfaces, selectedInterfaces, currentMode) {
         'other': _('Other Interfaces')
     };
 
-    interfaces.forEach(function(iface) {
+    const entries = new Map(interfaces.map(iface => [iface.name, iface]));
+    for (const name of [...settings.includedInterfaces, ...settings.excludedInterfaces]) {
+        if (entries.has(name)) continue;
+        const entry = createInterfaceEntry(name);
+        entry.description = _('%s (currently unavailable)').format(name);
+        entries.set(name, entry);
+    }
+
+    entries.forEach(function(iface) {
         if (!groupedInterfaces[iface.category]) {
             groupedInterfaces[iface.category] = [];
         }
@@ -1347,83 +1356,81 @@ function createInterfaceSelector(interfaces, selectedInterfaces, currentMode) {
         }
     }
 
-    loadSettings().then(function(settings) {
-        const autoDetectEnabled = currentMode === 'explicit' ? settings.autoDetectLan : settings.autoDetectWan;
-        const detectedInterface = autoDetectEnabled
-            ? (currentMode === 'explicit' ? settings.detectedLan : settings.detectedWan)
-            : null;
+    const autoDetectEnabled = currentMode === 'explicit' ? settings.autoDetectLan : settings.autoDetectWan;
+    const detectedInterface = autoDetectEnabled
+        ? (currentMode === 'explicit' ? settings.detectedLan : settings.detectedWan)
+        : null;
 
-        Object.keys(groupedInterfaces).forEach(function(category) {
-            if (groupedInterfaces[category].length === 0) return;
+    Object.keys(groupedInterfaces).forEach(function(category) {
+        if (groupedInterfaces[category].length === 0) return;
 
-            const groupContainer = E('div', {
-                'class': 'cbi-section',
-                'style': 'margin-bottom: 5px; border: 1px solid ' + PANEL_BORDER + '; border-radius: 4px; padding: 0 8px 8px 8px; background-color: ' + PANEL_CARD_BG + '; color: ' + PANEL_TEXT + ';'
-            });
-
-            const groupTitle = E('h4', {
-                'style': 'color: ' + PANEL_TEXT + '; font-size: 13px;'
-            }, categoryNames[category] || category);
-
-            groupContainer.appendChild(groupTitle);
-
-            const interfaceGrid = E('div', {
-                'style': 'display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px;'
-            });
-            groupedInterfaces[category].forEach(function(iface) {
-                const isChecked = selectedInterfaces.includes(iface.name);
-
-                const checkbox = E('input', {
-                    'type': 'checkbox',
-                    'id': 'iface_' + iface.name,
-                    'value': iface.name,
-                    'style': 'position: absolute; left: 6px; top: 50%; transform: translateY(-50%); z-index: 2; margin: 0; vertical-align: middle;'
-                });
-
-                const label = E('label', {
-                    'for': 'iface_' + iface.name,
-                    'style': 'display: flex; align-items: center; padding: 6px 6px 6px 24px; border: 1px solid ' + PANEL_BORDER_ITEM + '; border-radius: 3px; cursor: pointer; background-color: ' + PANEL_ITEM_BG + '; color: ' + PANEL_TEXT + '; transition: all 0.15s ease; font-size: 13px; min-height: 32px; position: relative; line-height: 1.2;'
-                }, [
-                    E('span', { 'style': 'margin-right: 6px; font-size: 14px; flex-shrink: 0;' }, iface.icon),
-                    E('span', { 'style': 'font-weight: 500; flex-grow: 1;' }, iface.description)
-                ]);
-
-                const wrapper = E('div', { 'style': 'position: relative;' }, [checkbox, label]);
-
-                checkbox.checked = isChecked;
-                updateLabelStyle(checkbox, label, iface.name, detectedInterface);
-
-                if (iface.name === detectedInterface) {
-                    const autoIndicator = E('span', {
-                        'class': 'auto-indicator',
-                        'style': 'margin-left: 4px; font-size: 10px; color: #28a745; font-weight: bold;'
-                    }, '● ' + _('AUTO'));
-                    label.appendChild(autoIndicator);
-                }
-
-                checkbox.addEventListener('change', function() {
-                    updateLabelStyle(this, label, iface.name, detectedInterface);
-                });
-
-                label.addEventListener('mouseover', function() {
-                    if (iface.name === detectedInterface) {
-                        this.style.backgroundColor = PANEL_AUTO_BG;
-                    } else if (!checkbox.checked) {
-                        this.style.borderColor = '#0066cc';
-                        this.style.backgroundColor = PANEL_SEL_BG;
-                    }
-                });
-
-                label.addEventListener('mouseout', function() {
-                    updateLabelStyle(checkbox, label, iface.name, detectedInterface);
-                });
-
-                interfaceGrid.appendChild(wrapper);
-            });
-
-            groupContainer.appendChild(interfaceGrid);
-            mainContainer.appendChild(groupContainer);
+        const groupContainer = E('div', {
+            'class': 'cbi-section',
+            'style': 'margin-bottom: 5px; border: 1px solid ' + PANEL_BORDER + '; border-radius: 4px; padding: 0 8px 8px 8px; background-color: ' + PANEL_CARD_BG + '; color: ' + PANEL_TEXT + ';'
         });
+
+        const groupTitle = E('h4', {
+            'style': 'color: ' + PANEL_TEXT + '; font-size: 13px;'
+        }, categoryNames[category] || category);
+
+        groupContainer.appendChild(groupTitle);
+
+        const interfaceGrid = E('div', {
+            'style': 'display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px;'
+        });
+        groupedInterfaces[category].forEach(function(iface) {
+            const isChecked = selectedInterfaces.includes(iface.name);
+
+            const checkbox = E('input', {
+                'type': 'checkbox',
+                'id': 'iface_' + iface.name,
+                'value': iface.name,
+                'style': 'position: absolute; left: 6px; top: 50%; transform: translateY(-50%); z-index: 2; margin: 0; vertical-align: middle;'
+            });
+
+            const label = E('label', {
+                'for': 'iface_' + iface.name,
+                'style': 'display: flex; align-items: center; padding: 6px 6px 6px 24px; border: 1px solid ' + PANEL_BORDER_ITEM + '; border-radius: 3px; cursor: pointer; background-color: ' + PANEL_ITEM_BG + '; color: ' + PANEL_TEXT + '; transition: all 0.15s ease; font-size: 13px; min-height: 32px; position: relative; line-height: 1.2;'
+            }, [
+                E('span', { 'style': 'margin-right: 6px; font-size: 14px; flex-shrink: 0;' }, iface.icon),
+                E('span', { 'style': 'font-weight: 500; flex-grow: 1;' }, iface.description)
+            ]);
+
+            const wrapper = E('div', { 'style': 'position: relative;' }, [checkbox, label]);
+
+            checkbox.checked = isChecked;
+            updateLabelStyle(checkbox, label, iface.name, detectedInterface);
+
+            if (iface.name === detectedInterface) {
+                const autoIndicator = E('span', {
+                    'class': 'auto-indicator',
+                    'style': 'margin-left: 4px; font-size: 10px; color: #28a745; font-weight: bold;'
+                }, '● ' + _('AUTO'));
+                label.appendChild(autoIndicator);
+            }
+
+            checkbox.addEventListener('change', function() {
+                updateLabelStyle(this, label, iface.name, detectedInterface);
+            });
+
+            label.addEventListener('mouseover', function() {
+                if (iface.name === detectedInterface) {
+                    this.style.backgroundColor = PANEL_AUTO_BG;
+                } else if (!checkbox.checked) {
+                    this.style.borderColor = '#0066cc';
+                    this.style.backgroundColor = PANEL_SEL_BG;
+                }
+            });
+
+            label.addEventListener('mouseout', function() {
+                updateLabelStyle(checkbox, label, iface.name, detectedInterface);
+            });
+
+            interfaceGrid.appendChild(wrapper);
+        });
+
+        groupContainer.appendChild(interfaceGrid);
+        mainContainer.appendChild(groupContainer);
     });
 
     container.appendChild(mainContainer);
@@ -2124,7 +2131,7 @@ return view.extend({
         }
 
         const autoDetectOptions = createAutoDetectOptions(settings.mode, settings.autoDetectLan, settings.autoDetectWan);
-        const interfaceSelector = createInterfaceSelector(interfaces, selectedInterfaces, settings.mode);
+        const interfaceSelector = createInterfaceSelector(interfaces, selectedInterfaces, settings);
         const additionalSettings = createAdditionalSettings(
             settings.blockQuic,
             settings.forceDnsRedirect,

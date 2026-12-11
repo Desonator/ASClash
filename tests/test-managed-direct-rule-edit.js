@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const assert = require('node:assert/strict');
 const sourcePath = path.join(__dirname, '..', 'luci-app-asclash', 'rootfs', 'www', 'luci-static', 'resources', 'view', 'asclash', 'settings.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
 const transform = new Function('_', source.slice(source.indexOf('function updateRedirectListener('),
@@ -68,6 +69,42 @@ if (cleaned !== expected || helpers.removeLegacyDeviceDirectRules(cleaned) !== e
     throw new Error('Legacy cleanup changed manual rules or line endings');
 if (!source.includes("settings.deviceBypassIPs || []"))
     throw new Error('Device selection must use ASClash settings');
+
+function checkUnavailableInterfaceSelection() {
+    const checkboxes = [];
+    const labels = new Map();
+    const createElement = (tag, attrs, children) => {
+        const node = { ...attrs, style: {}, appendChild() {}, addEventListener() {} };
+        if (tag === 'input') checkboxes.push(node);
+        if (tag === 'label') labels.set(attrs.for, children[1]);
+        if (tag === 'span') node.textContent = children;
+        return node;
+    };
+    const ui = { E: createElement, _: value => value.includes('%s') ? { format: name => value.replace('%s', name) } : value };
+    for (const token of ['SETTINGS_HEADING_STYLE', 'SETTINGS_DESCRIPTION_STYLE', 'PANEL_BORDER', 'PANEL_CARD_BG',
+        'PANEL_TEXT', 'PANEL_BORDER_ITEM', 'PANEL_ITEM_BG', 'PANEL_AUTO_BG', 'PANEL_CHK_BG'])
+        ui[token] = '';
+    const { createInterfaceEntry, createInterfaceSelector } = new Function(...Object.keys(ui),
+        source.slice(source.indexOf('function createInterfaceEntry('), source.indexOf('async function detectLanBridge(')) +
+        source.slice(source.indexOf('function createInterfaceSelector('), source.indexOf('function settingsFaq(')) +
+        '\nreturn { createInterfaceEntry, createInterfaceSelector };')(...Object.values(ui));
+    const available = ['br-lan', 'wan'].map(createInterfaceEntry);
+    const settings = { includedInterfaces: ['br-lan', 'wg_backup'], excludedInterfaces: ['wan', 'wan_backup'] };
+    for (const [mode, selected] of [['explicit', settings.includedInterfaces], ['exclude', settings.excludedInterfaces]]) {
+        checkboxes.length = 0;
+        createInterfaceSelector(available, selected, { ...settings, mode });
+        assert.deepEqual(checkboxes.map(box => box.value).sort(), ['br-lan', 'wan', 'wan_backup', 'wg_backup']);
+        assert.deepEqual(checkboxes.filter(box => box.checked).map(box => box.value).sort(), [...selected].sort());
+        const missing = mode === 'explicit' ? 'wg_backup' : 'wan_backup';
+        assert.equal(labels.get('iface_' + missing).textContent, missing + ' (currently unavailable)');
+        const checkbox = checkboxes.find(box => box.value === missing);
+        assert.ok(!checkbox.disabled);
+        checkbox.checked = false;
+        assert.deepEqual(checkboxes.filter(box => box.checked).map(box => box.value), [selected[0]]);
+    }
+}
+
+checkUnavailableInterfaceSelection();
 
 (async () => {
 	const devices = await helpers.getPermanentDhcpDevices();
