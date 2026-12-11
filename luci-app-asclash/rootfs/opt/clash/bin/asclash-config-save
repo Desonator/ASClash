@@ -9,7 +9,7 @@ SETTINGS_FILE="$CLASH_DIR/settings"
 STATUS_FILE=/tmp/asclash-config-save.status
 LOCK_FILE=/var/run/asclash-rules.flock
 
-revision() {
+content_revision() {
     if [ ! -e "$1" ]; then
         printf 'missing\n'
         return 0
@@ -19,12 +19,52 @@ revision() {
     printf '%s\n' "${digest%% *}"
 }
 
+# Keep the path-and-digest encoding in sync with sourceConfigRevision in Go.
+linked_revision() {
+    local digest
+    digest=$(printf '%s\000%s' "$1" "$2" | sha256sum) || return 1
+    printf '%s\n' "${digest%% *}"
+}
+
+revision() {
+    local destination digest
+    if [ ! -L "$1" ]; then
+        content_revision "$1"
+        return $?
+    fi
+    destination=$(readlink -fn "$1" && printf '.') || return 1
+    destination=${destination%.}
+    digest=$(content_revision "$destination") || return 1
+    linked_revision "$destination" "$digest"
+}
+
 valid_stage() {
     case "$1" in "$2".tmp-*) ;; *) return 1 ;; esac
     local suffix="${1#"$2.tmp-"}"
     case "$suffix" in ''|*[!0-9a-zA-Z-]*) return 1 ;; esac
     [ -f "$1" ] && [ ! -L "$1" ]
 }
+
+commit_linked_config() (
+    local candidate="$1" expected="$2" destination="$3" current metadata stage
+    [ -n "$destination" ] && [ "$destination" != "$candidate" ] &&
+        { [ ! -e "$destination" ] || [ -f "$destination" ]; } || exit 1
+    stage=$(mktemp "${destination%/*}/.asclash-config.XXXXXX") || exit 1
+    trap 'rm -f "$stage"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cat "$candidate" > "$stage" || exit 1
+    if [ -f "$destination" ]; then
+        metadata=$(stat -c '%a %u:%g' "$destination") || exit 1
+        chown "${metadata#* }" "$stage" && chmod "${metadata%% *}" "$stage" || exit 1
+    fi
+    current=$(readlink -fn "$CONFIG_FILE" && printf '.') || exit 1
+    if [ ! -L "$CONFIG_FILE" ] || [ "${current%.}" != "$destination" ] ||
+       [ "$(revision "$CONFIG_FILE")" != "$expected" ]; then
+        printf '%s\n' 'Configuration changed after it was read' >&2
+        exit 3
+    fi
+    mv -f "$stage" "$destination"
+)
 
 validate_config() (
     local candidate="$1" scope="$2" snapshot config_kind safe_paths
@@ -64,13 +104,21 @@ write_status() {
     return 1
 }
 
+queue_status() {
+    # Keep results long enough for delayed LuCI clients without growing /tmp indefinitely.
+    find "${1%/*}" -maxdepth 1 -type f -name "${1##*/}-*" -mtime +0 \
+        -exec rm -f {} + 2>/dev/null || :
+    STATUS_FILE="$1-$token"
+    write_status queued
+}
+
 save_pair() (
-    local backup="" attempted=false committed=false result=failed
+    local backup="" config_destination="$CONFIG_FILE" linked=false applied=false committed=false result=failed status
     finish() {
         trap - EXIT
         trap '' HUP INT TERM
-        if [ "$attempted" = true ] && [ "$committed" = false ]; then
-            if [ ! "$backup" -ef "$CONFIG_FILE" ] && ! mv -f "$backup" "$CONFIG_FILE"; then
+        if [ "$applied" = true ] && [ "$committed" = false ]; then
+            if [ ! "$backup" -ef "$config_destination" ] && ! mv -f "$backup" "$config_destination"; then
                 result=rollback-failed
                 logger -t asclash-config-save "Could not restore config.yaml; backup retained at $backup"
             fi
@@ -107,17 +155,39 @@ save_pair() (
         result=done
         exit 0
     fi
-    backup=$(mktemp "$CLASH_DIR/.config-save.XXXXXX") || exit 1
-    rm -f "$backup" && { ln "$CONFIG_FILE" "$backup" 2>/dev/null || cp -p "$CONFIG_FILE" "$backup"; } || exit 1
+    if [ -L "$CONFIG_FILE" ]; then
+        linked=true
+        config_destination=$(readlink -fn "$CONFIG_FILE" && printf '.') || exit 1
+        config_destination=${config_destination%.}
+        [ -f "$config_destination" ] || exit 1
+    fi
+    backup=$(mktemp "${config_destination%/*}/.config-save.XXXXXX") || exit 1
+    rm -f "$backup" &&
+        { ln "$config_destination" "$backup" 2>/dev/null || cp -p "$config_destination" "$backup"; } || exit 1
     trap '' HUP INT TERM
-    attempted=true
-    mv -f "$config_stage" "$CONFIG_FILE" && mv -f "$settings_stage" "$SETTINGS_FILE" || exit 1
+    if [ "$linked" = true ]; then
+        commit_linked_config "$config_stage" "$expected_config" "$config_destination"
+        status=$?
+        if [ "$status" -ne 0 ]; then
+            [ "$status" -ne 3 ] || result=conflict
+            exit 1
+        fi
+    else
+        mv -f "$config_stage" "$CONFIG_FILE" || exit 1
+    fi
+    applied=true
+    mv -f "$settings_stage" "$SETTINGS_FILE" || exit 1
     committed=true
     result=done
 )
 
 # Validation writes only to the private snapshot and may take long enough to
 # overlap with a list update. The commit still checks the expected revision.
+if [ "${1:-}" = config-revision ]; then
+    [ "$#" -eq 1 ] || exit 2
+    revision "$CONFIG_FILE"
+    exit $?
+fi
 if [ "${1:-}" = preview-fakeip-filter ]; then
     [ "$#" -eq 4 ] || exit 2
     [ "$(cat "$CLASH_DIR/.luci-fakeip-assistant" 2>/dev/null)" = true ] || exit 2
@@ -264,8 +334,7 @@ if [ "${1:-}" = source ]; then
             esac
             exec 8>>/var/run/asclash-config-source.flock || exit 1
             flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 75; }
-            STATUS_FILE=/tmp/asclash-config-source.status
-            write_status queued || {
+            queue_status /tmp/asclash-config-source.status || {
                 printf '%s\n' 'Could not write configuration source job status' >&2
                 exit 1
             }
@@ -277,6 +346,7 @@ if [ "${1:-}" = source ]; then
                 write_status "${result:-Source configuration worker failed without a diagnostic}"
             ) </dev/null >/dev/null 2>&1 &
             printf '%s\n' started
+            exit 0
             ;;
         profile|status|manual-draft)
             [ "$#" -eq 2 ] || exit 2
@@ -361,6 +431,17 @@ case "${1:-}" in
         current_settings=$(revision "$SETTINGS_FILE") && current_config=$(revision "$CONFIG_FILE") || exit 1
         printf '%s|%s\n' "$current_settings" "$current_config"
         ;;
+    commit-source-state)
+        [ "$#" -eq 3 ] || exit 2
+        target="$CLASH_DIR/.config-source.json"
+        valid_stage "$2" "$target" || exit 2
+        current=$(revision "$CONFIG_FILE") || exit 1
+        if [ "$current" != "$3" ]; then
+            printf '%s\n' 'Configuration changed during source update' >&2
+            exit 3
+        fi
+        mv -f "$2" "$target"
+        ;;
     commit-config|commit-manual-config|commit-settings)
         [ "$#" -eq 3 ] || exit 2
         if [ "$1" = commit-settings ]; then target=$SETTINGS_FILE; else target=$CONFIG_FILE; fi
@@ -377,7 +458,16 @@ case "${1:-}" in
             printf '%s\n' 'Configuration changed after it was read' >&2
             exit 3
         fi
-        next=$(revision "$2") && mv -f "$2" "$target" || exit 1
+        next=$(revision "$2") || exit 1
+        if [ "$target" = "$CONFIG_FILE" ] && [ -L "$target" ]; then
+            destination=$(readlink -fn "$CONFIG_FILE" && printf '.') || exit 1
+            destination=${destination%.}
+            next=$(linked_revision "$destination" "$next") || exit 1
+            commit_linked_config "$2" "$3" "$destination" || exit $?
+            rm -f "$2" || :
+        else
+            mv -f "$2" "$target" || exit 1
+        fi
         printf '%s\n' "$next"
         ;;
     save-pair)
@@ -386,7 +476,7 @@ case "${1:-}" in
         case "$token" in ''|*[!a-zA-Z0-9-]*) exit 2 ;; esac
         [ "${#token}" -le 64 ] && valid_stage "$settings_stage" "$SETTINGS_FILE" &&
             { [ "$config_stage" = '-' ] || valid_stage "$config_stage" "$CONFIG_FILE"; } || exit 2
-        write_status queued || exit 1
+        queue_status "$STATUS_FILE" || exit 1
         save_pair </dev/null >/dev/null 2>&1 &
         printf '%s\n' started
         ;;

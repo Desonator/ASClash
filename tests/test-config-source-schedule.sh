@@ -12,6 +12,7 @@ sed -e "s|^CLASH_DIR=/opt/clash$|CLASH_DIR=$work/clash|" \
     -e "s|/etc/crontabs|$work/crontabs|g" \
     -e "s|/etc/init.d/cron|$work/bin/cron|g" \
     -e "s|/var/run/asclash-|$work/asclash-|g" \
+    -e "s|/tmp/asclash-config-source.status|$work/source.status|g" \
     -e "s|/tmp/asclash-source-daily-attempt|$work/attempt|g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-config-save" > "$work/worker"
 cat > "$work/bin/jsonfilter" <<'EOF'
@@ -120,5 +121,20 @@ before=$(wc -l < "$work/restarts")
 sh "$work/worker" source sync-cron
 [ "$(wc -l < "$work/restarts")" -eq "$((before + 1))" ]
 [ ! -e "$work/asclash-source-cron.retry" ]
+
+printf 'expired|done\n' > "$work/source.status-expired"
+touch -t 200001010000 "$work/source.status-expired"
+for token in first second; do
+    stage="$work/clash/settings.tmp-$token"
+    printf '{}\n' > "$stage"
+    reply=$(flock "$work/asclash-rules.flock" sh "$work/worker" source start "$token" remote-download "$stage")
+    [ "$reply" = started ]
+    flock "$work/asclash-config-source.flock" true
+    grep -Fxq "$token|done" "$work/source.status-$token"
+    [ ! -e "$stage" ]
+done
+grep -Fxq 'first|done' "$work/source.status-first"
+grep -Fxq 'second|done' "$work/source.status-second"
+[ ! -e "$work/source.status-expired" ]
 
 printf '%s\n' 'Config source cron scheduling, catch-up, retry, cleanup and rollback passed.'

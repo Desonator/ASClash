@@ -421,7 +421,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             stage = null;
             let done = false;
             for (let attempt = 0; attempt < 90; attempt++) {
-                const status = await L.resolveDefault(fs.read('/tmp/asclash-config-source.status'), '');
+                const status = await L.resolveDefault(fs.read('/tmp/asclash-config-source.status-' + token), '');
                 const [job, outcome] = status.trim().split('|');
                 if (job === token && outcome !== 'queued') {
                     if (outcome !== 'done') throw new Error(outcome || _('Configuration source operation failed'));
@@ -692,8 +692,14 @@ function replaceFakeIPPreviewFields(yaml, report) {
 
 return view.extend({
     load: async function() {
-        const [config, sourceState, profilePreference, fakeIPAssistant, fakeIPCaptureRest] = await Promise.all([
-            L.resolveDefault(fs.read('/opt/clash/config.yaml'), ''),
+        const [[config, configRevision], sourceState, profilePreference, fakeIPAssistant, fakeIPCaptureRest] = await Promise.all([
+            (async () => {
+                const revision = await view_asclash_utils.configRevision();
+                const content = await L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
+                if (revision !== await view_asclash_utils.configRevision())
+                    throw new Error(_('The configuration changed after this page was opened. Reload the page before saving.'));
+                return [content, revision];
+            })(),
             fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(result => {
                 if (result.code !== 0) throw new Error('Could not load configuration source state');
                 return JSON.parse(result.stdout);
@@ -706,15 +712,15 @@ return view.extend({
         sourceState.fakeIPAssistant = fakeIPAssistant.trim() === 'true';
         sourceState.fakeIPCaptureRest = fakeIPCaptureRest.trim() === 'true';
         if (!sourceState.urlEnabled && sourceState.mode !== 'remote')
-            return [config, sourceState, null, null];
+            return [config, sourceState, null, null, configRevision];
         const [manual, remoteDraft] = await Promise.all([
             L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'manual-draft']).then(result =>
                 result.code === 0 ? result.stdout : null), null),
             L.resolveDefault(fs.read('/opt/clash/.config-source-url-draft.json').then(JSON.parse), null)
         ]);
-        return [config, sourceState, manual, remoteDraft];
+        return [config, sourceState, manual, remoteDraft, configRevision];
     },
-    render: async function([config, sourceState, manual, remoteDraft]) {
+    render: async function([config, sourceState, manual, remoteDraft, configRevision]) {
         editor = null;
         configApplyButtons = [];
         let fakeIPBase = null, fakeIPRevision = 0;
@@ -725,6 +731,7 @@ return view.extend({
             remoteDraft = null;
         }
         let editorBaseConfig = config;
+        let editorBaseRevision = configRevision;
         let editorMode = sourceState.mode;
         let manualBuffer = manual ?? (remoteActive ? null : config);
         if (remoteDraft) sourceState.draft = remoteDraft;
@@ -748,7 +755,7 @@ return view.extend({
             try {
                 previousRevision = (await view_asclash_utils.configRevisions()).config;
                 previousConfig = await fs.read('/opt/clash/config.yaml');
-                if (previousConfig !== editorBaseConfig)
+                if (previousRevision !== editorBaseRevision || previousConfig !== editorBaseConfig)
                     throw new Error(_('The configuration changed after this page was opened. Reload the page before saving.'));
             } catch (e) {
                 throw new Error(_('Unable to save contents: %s').format('reading current config: ' + (e.message || String(e))));
@@ -779,7 +786,7 @@ return view.extend({
                 const progressBefore = await view_asclash_utils.getListProgress();
 
                 phase = 'committing configuration';
-                await view_asclash_utils.commitStagedConfig(stagedConfig.stagedPath, stagedConfig.previousRevision);
+                editorBaseRevision = await view_asclash_utils.commitStagedConfig(stagedConfig.stagedPath, stagedConfig.previousRevision);
                 if (stagedConfig.prepared) editor.setValue(stagedConfig.value, -1);
                 editorBaseConfig = stagedConfig.value;
                 updateEditStatus(editorBaseConfig);
@@ -837,6 +844,7 @@ return view.extend({
                 if (staged === null) return;
                 phase = 'committing configuration';
                 const newRevision = await view_asclash_utils.commitStagedConfig(staged.stagedPath, staged.previousRevision);
+                editorBaseRevision = newRevision;
                 if (staged.prepared) editor.setValue(staged.value, -1);
                 editorBaseConfig = staged.value;
                 updateEditStatus(editorBaseConfig);
@@ -870,7 +878,8 @@ return view.extend({
                 if (!reloadAcceptedByHttp) {
                     let rollbackMessage = '';
                     try {
-                        await view_asclash_utils.writeConfigFileChecked('/opt/clash/config.yaml', staged.previousConfig, newRevision);
+                        editorBaseRevision = await view_asclash_utils.writeConfigFileChecked(
+                            '/opt/clash/config.yaml', staged.previousConfig, newRevision);
                         editorBaseConfig = staged.previousConfig;
                         updateEditStatus(editorBaseConfig);
                         rollbackMessage = _('The previous configuration was restored on disk.');

@@ -39,6 +39,8 @@ if (!readFiles[dashboardAclPath + ' controllers']?.includes('exec') ||
     Object.keys(readFiles).some(key => key.startsWith(dashboardAclPath) && key !== dashboardAclPath + ' controllers') ||
     Object.keys(writeFiles).some(key => key.startsWith(dashboardAclPath)))
 	throw new Error('The dashboard helper must expose only read-only controller settings');
+if (!readFiles['/tmp/asclash-config-source.status-*']?.includes('read') || readFiles['/tmp/asclash-config-source.status'])
+	throw new Error('Source job results must be readable at token-specific paths');
 if (/reload-config|update-(?:proxy|rule)-provider|providers-(?:proxies|rules)/.test(apiSource))
 	throw new Error('Read-scope API helper contains a mutating endpoint');
 

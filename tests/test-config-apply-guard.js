@@ -34,7 +34,7 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
     const reloadStart = config.indexOf('const saveAndReloadConfig =');
     const reloadEnd = config.indexOf('\n        };', reloadStart) + '\n        };'.length;
     const reload = new Function('fs', 'view_asclash_utils', 'validateAndStageConfig', 'getServiceStatus', 'ui', 'E', '_', 'statuses',
-        `let configApplyInProgress = false; const configApplyButtons = []; let editorBaseConfig = 'old'; const fakeIPBase = null; const sourcePanel = { updateControls() {}, showEditorStatus(_message, tone) { statuses.push(tone); } };
+        `let configApplyInProgress = false; const configApplyButtons = []; let editorBaseConfig = 'old', editorBaseRevision = 'old-revision'; const fakeIPBase = null; const sourcePanel = { updateControls() {}, showEditorStatus(_message, tone) { statuses.push(tone); } };
         const updateEditStatus = () => {};
         ${config.slice(reloadStart, reloadEnd)}
         return saveAndReloadConfig;`)(
@@ -57,6 +57,22 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
     assert.deepEqual(revisions, expectedDisk === 'old' ? ['old-revision', 'new-revision'] : ['old-revision']);
 }
 
+async function checkRetargetedEditor() {
+    const start = config.indexOf('const validateAndStageConfig =');
+    const end = config.indexOf('const saveAndRestartCore =', start);
+    const validate = new Function('fs', 'view_asclash_utils', '_', `
+        const editor = { getValue: () => 'new YAML' };
+        const remoteActive = false, editorMode = 'manual';
+        const editorBaseConfig = 'same YAML', editorBaseRevision = 'old-target';
+        ${config.slice(start, end)}
+        return validateAndStageConfig;
+    `)(
+        { read: async () => 'same YAML' },
+        { configRevisions: async () => ({ config: 'new-target' }), stageValidatedConfig: () => assert.fail('Staged stale edit') },
+        value => value.includes('%s') ? { format: message => value.replace('%s', message) } : value);
+    await assert.rejects(validate(), /configuration changed after this page was opened/);
+}
+
 async function checkSavePairReply(reply) {
     let token;
     let cleaned = false;
@@ -65,7 +81,10 @@ async function checkSavePairReply(reply) {
         '\nreturn saveSettingsPair;')(
         {
             exec: async (_path, args) => { token = args[1]; return reply(); },
-            read: async () => token + '|done'
+            read: async path => {
+                assert.equal(path, '/tmp/asclash-config-save.status-' + token);
+                return token + '|done';
+            }
         },
         { resolveDefault: (promise, fallback) => promise.catch(() => fallback) },
         async () => {}, async () => { cleaned = true; }, text => text);
@@ -185,5 +204,6 @@ async function checkSettingsFormSnapshot() {
     await checkSettingsReadFailure();
     await checkSettingsKeepsCurrentReleaseSource();
     await checkSettingsFormSnapshot();
+    await checkRetargetedEditor();
     console.log('Config staging, reload rejection and lost RPC response checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

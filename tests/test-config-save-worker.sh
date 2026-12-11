@@ -19,6 +19,9 @@ cat > "$work/bin/mv" <<'EOF'
 if [ "${FAIL_SETTINGS_RENAME:-false}" = true ] && [ "$3" = "$work/settings" ]; then
     exit 1
 fi
+if [ "${FAIL_LINK_TARGET_RENAME:-false}" = true ] && [ "$3" = "$work/custom/user.yaml" ]; then
+    exit 1
+fi
 exec "$REAL_MV" "$@"
 EOF
 chmod +x "$work/bin/mv"
@@ -43,6 +46,7 @@ if [ "$1" = preview-fakeip-filter ]; then
     cat
     exit 0
 fi
+[ "$1" != read-source-port-bypass ] || exit 0
 [ "$#" -eq 5 ] && [ "$1" = read-firewall-config ] &&
     [ -d "$2" ] && [ "$3" = "$work/settings" ] || exit 2
 printf '%s\n' "$2" > "$work/snapshot"
@@ -95,9 +99,9 @@ run_job() {
     printf 'new config\n' > "$work/config.yaml.tmp-$token"
     sh "$work/worker" save-pair "$token" "$work/settings.tmp-$token" "$work/config.yaml.tmp-$token" \
         "$settings_revision" "$config_revision" > /dev/null
-    while ! grep -Fxq "$token|$expected" "$work/status" 2>/dev/null; do
+    while ! grep -Fxq "$token|$expected" "$work/status-$token" 2>/dev/null; do
         i=$((i + 1))
-        if [ "$i" -gt 10 ]; then cat "$work/status"; return 1; fi
+        if [ "$i" -gt 10 ]; then cat "$work/status-$token"; return 1; fi
         sleep 1
     done
     flock "$work/operation.flock" true
@@ -110,6 +114,14 @@ snapshot
 run_job first-save done
 grep -Fxq 'new config' "$work/config.yaml"
 grep -Fxq 'new mode' "$work/settings"
+printf 'expired|done\n' > "$work/status-expired"
+touch -t 200001010000 "$work/status-expired"
+snapshot
+run_job second-save done 'second mode'
+grep -Fxq 'first-save|done' "$work/status-first-save"
+grep -Fxq 'second-save|done' "$work/status-second-save"
+grep -Fxq 'second mode' "$work/settings"
+[ ! -e "$work/status-expired" ]
 
 printf 'old mode\n' > "$work/settings"
 printf 'old config\n' > "$work/config.yaml"
@@ -131,9 +143,54 @@ printf 'older config\n' > "$work/config.yaml.tmp-rollback"
 if sh "$work/worker" commit-config "$work/config.yaml.tmp-rollback" "$new_revision"; then exit 1; fi
 grep -Fxq 'another config' "$work/config.yaml"
 
+mkdir "$work/custom"
+mv "$work/config.yaml" "$work/custom/user.yaml"
+chmod 640 "$work/custom/user.yaml"
+ln -s custom/user.yaml "$work/config.yaml"
+snapshot
+printf 'linked editor config\n' > "$work/config.yaml.tmp-linked"
+exec 6<"$work/custom/user.yaml"
+if FAIL_LINK_TARGET_RENAME=true sh "$work/worker" commit-manual-config "$work/config.yaml.tmp-linked" "$config_revision"; then
+    exit 1
+fi
+test "$(readlink "$work/config.yaml")" = custom/user.yaml
+grep -Fxq 'another config' "$work/custom/user.yaml"
+test -z "$(find "$work/custom" -name '.asclash-config.*' -print)"
+linked_revision=$(sh "$work/worker" commit-manual-config "$work/config.yaml.tmp-linked" "$config_revision")
+test "$(readlink "$work/config.yaml")" = custom/user.yaml
+grep -Fxq 'linked editor config' "$work/config.yaml"
+test "$(stat -c %a "$work/custom/user.yaml")" = 640
+IFS= read -r previous_config <&6
+exec 6<&-
+test "$previous_config" = 'another config'
+printf 'another config\n' > "$work/config.yaml.tmp-linked-rollback"
+sh "$work/worker" commit-config "$work/config.yaml.tmp-linked-rollback" "$linked_revision" >/dev/null
+test "$(readlink "$work/config.yaml")" = custom/user.yaml
+grep -Fxq 'another config' "$work/custom/user.yaml"
+snapshot
+FAIL_LINK_TARGET_RENAME=true run_job linked-target-failure failed
+FAIL_SETTINGS_RENAME=true run_job linked-settings-failure failed
+test "$(readlink "$work/config.yaml")" = custom/user.yaml
+grep -Fxq 'another config' "$work/custom/user.yaml"
+grep -Fxq 'old mode' "$work/settings"
+test "$(stat -c %a "$work/custom/user.yaml")" = 640
+test -z "$(find "$work/custom" \( -name '.asclash-config.*' -o -name '.config-save.*' \) -print)"
+run_job linked-pair done
+test "$(readlink "$work/config.yaml")" = custom/user.yaml
+grep -Fxq 'new config' "$work/custom/user.yaml"
+grep -Fxq 'new mode' "$work/settings"
+test "$(stat -c %a "$work/custom/user.yaml")" = 640
+printf 'another config\n' > "$work/custom/user.yaml"
+printf 'old mode\n' > "$work/settings"
+rm "$work/config.yaml"
+mv "$work/custom/user.yaml" "$work/config.yaml"
+
 sed -e "s@/opt/clash@$work@g" \
     -e "s@/var/run/asclash-rules.flock@$work/operation.flock@g" \
+    -e "s@/tmp/clash/.meow-runtime.yaml@$work/meow-runtime.yaml@g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-reload" > "$work/reload"
+ln -s "$work/worker" "$work/bin/asclash-config-save"
+chmod +x "$work/worker"
 status=0
 sh "$work/reload" "$new_revision" || status=$?
 [ "$status" -eq 12 ]
@@ -141,6 +198,52 @@ snapshot
 status=0
 flock "$work/operation.flock" sh "$work/reload" "$config_revision" || status=$?
 [ "$status" -eq 11 ]
+
+cat > "$work/bin/nft" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cat > "$work/bin/curl" <<'EOF'
+#!/bin/sh
+printf '\n204'
+EOF
+chmod +x "$work/bin/nft" "$work/bin/curl"
+cat > "$work/lib/yaml-scalar.sh" <<'EOF'
+yaml_scalar() { [ "$1" != external-controller ] || printf ':9090\n'; }
+EOF
+mv "$work/config.yaml" "$work/custom/first.yaml"
+cp "$work/custom/first.yaml" "$work/custom/second.yaml"
+ln -s custom/first.yaml "$work/config.yaml"
+snapshot
+rm "$work/config.yaml"
+ln -s custom/second.yaml "$work/config.yaml"
+test "$(sh "$work/worker" config-revision)" != "$config_revision"
+cp "$work/settings" "$work/settings-before-retarget"
+run_job retargeted-pair conflict
+cmp "$work/settings-before-retarget" "$work/settings"
+cmp "$work/custom/first.yaml" "$work/custom/second.yaml"
+printf 'stale rollback\n' > "$work/config.yaml.tmp-stale-rollback"
+status=0
+sh "$work/worker" commit-config "$work/config.yaml.tmp-stale-rollback" "$config_revision" || status=$?
+[ "$status" -eq 3 ]
+cmp "$work/custom/first.yaml" "$work/custom/second.yaml"
+printf 'retargeted editor config\n' > "$work/config.yaml.tmp-retargeted"
+status=0
+sh "$work/worker" commit-manual-config "$work/config.yaml.tmp-retargeted" "$config_revision" || status=$?
+[ "$status" -eq 3 ]
+cmp "$work/custom/first.yaml" "$work/custom/second.yaml"
+status=0
+sh "$work/reload" "$config_revision" || status=$?
+[ "$status" -eq 12 ]
+snapshot
+updated_revision=$(sh "$work/worker" commit-manual-config "$work/config.yaml.tmp-retargeted" "$config_revision")
+test "$(sh "$work/reload" "$updated_revision")" = "$(printf '\n204')"
+printf 'another config\n' > "$work/config.yaml.tmp-retargeted-rollback"
+test "$(sh "$work/worker" commit-config "$work/config.yaml.tmp-retargeted-rollback" "$updated_revision")" = "$config_revision"
+cmp "$work/custom/first.yaml" "$work/custom/second.yaml"
+test "$(readlink "$work/config.yaml")" = custom/second.yaml
+rm "$work/config.yaml"
+mv "$work/custom/first.yaml" "$work/config.yaml"
 
 cat > "$work/bin/jsonfilter" <<'EOF'
 #!/bin/sh
@@ -178,7 +281,7 @@ if sh "$work/worker" smart-weights invalid; then exit 1; fi
 printf 'settings only\n' > "$work/settings.tmp-settings-only"
 sh "$work/worker" save-pair settings-only "$work/settings.tmp-settings-only" - "$settings_revision" "$config_revision" > /dev/null
 i=0
-while ! grep -Fxq 'settings-only|done' "$work/status"; do
+while ! grep -Fxq 'settings-only|done' "$work/status-settings-only"; do
     i=$((i + 1))
     [ "$i" -le 10 ] || exit 1
     sleep 1

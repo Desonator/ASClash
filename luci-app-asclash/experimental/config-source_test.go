@@ -4,14 +4,15 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -53,18 +54,166 @@ rules:
 	}
 }
 
+func sourceTestWorker(t *testing.T, dir string) (string, string) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("shell worker uses Linux path resolution")
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("shell worker requires sh")
+	}
+	workerData, err := os.ReadFile("../rootfs/opt/clash/bin/asclash-config-save")
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := filepath.Join(dir, "worker")
+	script := strings.ReplaceAll(string(workerData), "CLASH_DIR=/opt/clash", fmt.Sprintf("CLASH_DIR=%q", dir))
+	script = strings.ReplaceAll(script, "LOCK_FILE=/var/run/asclash-rules.flock", fmt.Sprintf("LOCK_FILE=%q", filepath.Join(dir, "rules.flock")))
+	if err := os.WriteFile(worker, []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return sh, worker
+}
+
+func TestSourceConfigRevisionMatchesShellWorker(t *testing.T) {
+	dir := t.TempDir()
+	sh, worker := sourceTestWorker(t, dir)
+	for _, name := range []string{"first.yaml", "second.yaml"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("mode: rule\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config := filepath.Join(dir, "config.yaml")
+	var previous string
+	for _, name := range []string{"first.yaml", "second.yaml"} {
+		if err := os.Symlink(name, config); err != nil {
+			t.Fatal(err)
+		}
+		data, target, err := readSourceConfig(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := exec.Command(sh, worker, "config-revision").CombinedOutput()
+		want := sourceConfigRevision(target, data)
+		if err != nil || strings.TrimSpace(string(got)) != want || want == previous {
+			t.Fatalf("revision for %s: shell %q, Go %q, previous %q, error %v", name, got, want, previous, err)
+		}
+		previous = want
+		if err := os.Remove(config); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSourceUnchangedRejectsRetargetedConfig(t *testing.T) {
+	dir := t.TempDir()
+	sh, worker := sourceTestWorker(t, dir)
+	config := filepath.Join(dir, "config.yaml")
+	state := filepath.Join(dir, ".config-source.json")
+	yaml := []byte("mode: rule\n")
+	for _, name := range []string{"first.yaml", "second.yaml"} {
+		if err := os.WriteFile(filepath.Join(dir, name), yaml, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("first.yaml", config); err != nil {
+		t.Fatal(err)
+	}
+	data, target, err := readSourceConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("second.yaml", config+".next"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(config+".next", config); err != nil {
+		t.Fatal(err)
+	}
+	run := func(name string, args ...string) error {
+		return exec.Command(sh, append([]string{name}, args...)...).Run()
+	}
+	if err := commitSourceState(worker, state, sourceConfigRevision(target, data),
+		configSourceState{Mode: "remote", Updated: 20}, run); !errors.Is(err, errSourceRevisionChanged) {
+		t.Fatalf("unchanged YAML after retargeting should conflict: %v", err)
+	}
+	if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale update should not write source state: %v", err)
+	}
+}
+
+func TestSourceUnchangedRejectsConfigChangeDuringDownload(t *testing.T) {
+	dir := t.TempDir()
+	sh, worker := sourceTestWorker(t, dir)
+	config := filepath.Join(dir, "config.yaml")
+	state := filepath.Join(dir, ".config-source.json")
+	oldYAML := []byte("mode: rule\n")
+	newYAML := []byte("mode: global\n")
+	const oldState = `{"mode":"remote","updated":10}`
+	if err := os.WriteFile(config, oldYAML, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state, []byte(oldState), 0600); err != nil {
+		t.Fatal(err)
+	}
+	current, target, err := readSourceConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialRevision := sourceConfigRevision(target, current)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(oldYAML[:5])
+		w.(http.Flusher).Flush()
+		if err := os.WriteFile(config, newYAML, 0600); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write(oldYAML[5:])
+	}))
+	defer server.Close()
+	candidate, err := fetchSourceYAML(configSourceProfile{URL: server.URL}, installedCoreStatus{}, server.Client())
+	if err != nil || !bytes.Equal(candidate, current) {
+		t.Fatalf("downloaded YAML should match the initial snapshot: %q, %v", candidate, err)
+	}
+	run := func(name string, args ...string) error {
+		return exec.Command(sh, append([]string{name}, args...)...).Run()
+	}
+	next := configSourceState{Mode: "remote", Updated: 20}
+	if err := commitSourceState(worker, state, initialRevision, next, run); !errors.Is(err, errSourceRevisionChanged) {
+		t.Fatalf("stale unchanged result was not rejected: %v", err)
+	}
+	if got, err := os.ReadFile(state); err != nil || string(got) != oldState {
+		t.Fatalf("source state after rejected update = %q, %v", got, err)
+	}
+	current, target, err = readSourceConfig(config)
+	if err != nil || !bytes.Equal(current, newYAML) {
+		t.Fatalf("new YAML was lost: %q, %v", current, err)
+	}
+	if err := commitSourceState(worker, state, sourceConfigRevision(target, current), next, run); err != nil {
+		t.Fatalf("current revision was rejected: %v", err)
+	}
+	var saved configSourceState
+	got, err := os.ReadFile(state)
+	if err != nil || json.Unmarshal(got, &saved) != nil || saved.Updated != next.Updated {
+		t.Fatalf("source state after successful update = %q, %v", got, err)
+	}
+}
+
 func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
 	for _, failure := range []string{"restart", "runtime", "state"} {
 		t.Run(failure, func(t *testing.T) {
 			dir := t.TempDir()
 			old, next := []byte("previous YAML"), []byte("replacement YAML")
 			config := filepath.Join(dir, "config.yaml")
+			target := filepath.Join(dir, "user.yaml")
 			stage := filepath.Join(dir, "config.yaml.tmp-source")
 			state := filepath.Join(dir, "state.json")
-			for name, data := range map[string][]byte{config: old, stage: next, state: []byte(`{"mode":"manual"}`)} {
+			for name, data := range map[string][]byte{target: old, stage: next, state: []byte(`{"mode":"manual"}`)} {
 				if err := os.WriteFile(name, data, 0600); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if err := os.Symlink("user.yaml", config); err != nil {
+				t.Fatal(err)
 			}
 			statePath := state
 			if failure == "state" {
@@ -73,11 +222,11 @@ func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
 			restarts := 0
 			run := func(name string, args ...string) error {
 				if name == "worker" {
-					current, err := os.ReadFile(config)
-					if err != nil || args[2] != fmt.Sprintf("%x", sha256.Sum256(current)) {
+					current, linkTarget, err := readSourceConfig(config)
+					if err != nil || args[2] != sourceConfigRevision(linkTarget, current) {
 						return errors.New("revision conflict")
 					}
-					return os.Rename(args[1], config)
+					return os.Rename(args[1], linkTarget)
 				}
 				if args[0] == "restart" {
 					restarts++
@@ -89,8 +238,8 @@ func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
 				}
 				return nil
 			}
-			err := commitSourceTransaction(dir, "worker", statePath, stage, fmt.Sprintf("%x", sha256.Sum256(old)),
-				old, next, configSourceState{Mode: "remote"}, run)
+			err := commitSourceTransaction(dir, "worker", statePath, stage, sourceConfigRevision(target, old),
+				sourceConfigRevision(target, next), old, configSourceState{Mode: "remote"}, run)
 			want := map[string]string{
 				"restart": "Clash restart failed",
 				"runtime": "Clash was not running after restart",
@@ -101,9 +250,63 @@ func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
 				t.Fatalf("rollback result: restarts=%d, %v", restarts, err)
 			}
 			got, _ := os.ReadFile(config)
+			link, _ := os.Readlink(config)
 			mode, _ := os.ReadFile(state)
-			if !bytes.Equal(got, old) || string(mode) != `{"mode":"manual"}` {
+			if link != "user.yaml" || !bytes.Equal(got, old) || string(mode) != `{"mode":"manual"}` {
 				t.Fatalf("rollback left config %q and state %q", got, mode)
+			}
+		})
+	}
+}
+
+func TestSourceTransactionRejectsConcurrentCommitBeforeRestart(t *testing.T) {
+	for _, competingSave := range []bool{false, true} {
+		t.Run(fmt.Sprintf("competing-save=%t", competingSave), func(t *testing.T) {
+			dir := t.TempDir()
+			sh, worker := sourceTestWorker(t, dir)
+			config := filepath.Join(dir, "config.yaml")
+			stage := config + ".tmp-source"
+			otherStage := config + ".tmp-other"
+			state := filepath.Join(dir, ".config-source.json")
+			old, candidate, other := []byte("mode: rule\n"), []byte("mode: direct\n"), []byte("mode: global\n")
+			const oldState = `{"mode":"manual"}`
+			for name, data := range map[string][]byte{
+				config: old, stage: candidate, otherStage: other, state: []byte(oldState),
+			} {
+				if err := os.WriteFile(name, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			nextRevision := sourceConfigRevision("", candidate)
+			restarts := 0
+			run := func(name string, args ...string) error {
+				if name == worker {
+					if err := exec.Command(sh, append([]string{name}, args...)...).Run(); err != nil {
+						return err
+					}
+					if competingSave && args[0] == "commit-config" && args[1] == stage {
+						return exec.Command(sh, worker, "commit-config", otherStage, nextRevision).Run()
+					}
+					return nil
+				}
+				if args[0] == "restart" {
+					restarts++
+				}
+				return nil
+			}
+			err := commitSourceTransaction(dir, worker, state, stage, sourceConfigRevision("", old),
+				nextRevision, old, configSourceState{Mode: "remote"}, run)
+			gotYAML, yamlErr := os.ReadFile(config)
+			gotState, stateErr := os.ReadFile(state)
+			if yamlErr != nil || stateErr != nil || restarts != 1 {
+				t.Fatalf("unexpected files or restarts: %v, %v, %d", yamlErr, stateErr, restarts)
+			}
+			if competingSave {
+				if !errors.Is(err, errSourceRevisionChanged) || !bytes.Equal(gotYAML, other) || string(gotState) != oldState {
+					t.Fatalf("conflict left YAML %q and state %q, error %v", gotYAML, gotState, err)
+				}
+			} else if err != nil || !bytes.Equal(gotYAML, candidate) || !strings.Contains(string(gotState), `"mode":"remote"`) {
+				t.Fatalf("success left YAML %q and state %q, error %v", gotYAML, gotState, err)
 			}
 		})
 	}

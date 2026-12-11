@@ -209,6 +209,14 @@ async function removeFile(path) {
 
 const CONFIG_SAVE_HELPER = '/opt/clash/bin/asclash-config-save';
 
+async function configRevision() {
+    const result = await fs.exec(CONFIG_SAVE_HELPER, ['config-revision']);
+    const revision = (result.stdout || '').trim();
+    if (result.code !== 0 || !/^(?:missing|[a-f0-9]{64})$/.test(revision))
+        throw new Error((result.stderr || '').trim() || _('Could not read the current configuration revisions.'));
+    return revision;
+}
+
 async function configRevisions() {
     const result = await fs.exec(CONFIG_SAVE_HELPER, ['snapshot']);
     const revisions = String(result.stdout || '').trim().split('|');
@@ -260,7 +268,7 @@ async function saveSettingsPair(content, configPath, revisions) {
         throw new Error((response.stderr || '').trim() || _('Could not start saving settings.'));
     }
     for (let attempt = 0; attempt < 20; attempt++) {
-        const status = await L.resolveDefault(fs.read('/tmp/asclash-config-save.status'), '');
+        const status = await L.resolveDefault(fs.read('/tmp/asclash-config-save.status-' + token), '');
         const [job, state] = status.trim().split('|');
         if (job === token) {
             if (state === 'done') return;
@@ -525,6 +533,7 @@ return L.Class.extend({
     bumpRpcTimeout: bumpRpcTimeout,
     execDetached: execDetached,
     writeFile: writeFile,
+    configRevision: configRevision,
     configRevisions: configRevisions,
     writeConfigFileChecked: writeConfigFileChecked,
     saveSettingsPair: saveSettingsPair,

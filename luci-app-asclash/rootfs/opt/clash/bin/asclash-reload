@@ -12,8 +12,8 @@ if [ -f /tmp/clash/.meow-runtime.yaml ]; then
     exit 13
 fi
 if [ "$#" -eq 1 ]; then
-    revision=$(sha256sum < "$CONFIG_FILE") || exit 1
-    [ "${revision%% *}" = "$1" ] || exit 12
+    revision=$(/opt/clash/bin/asclash-config-save config-revision) || exit 1
+    [ "$revision" = "$1" ] || exit 12
 fi
 
 helper=/opt/clash/lib/grouped-go/cidr-intersect

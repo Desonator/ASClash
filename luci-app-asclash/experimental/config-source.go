@@ -29,6 +29,8 @@ import (
 const configSourceDir = "/opt/clash"
 const configSourceLimit = 2 << 20
 
+var errSourceRevisionChanged = errors.New("configuration changed during source update")
+
 type configSourceProfile struct {
 	URL          string `json:"url"`
 	Hours        int    `json:"hours"`
@@ -940,11 +942,11 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 	worker := filepath.Join(configSourceDir, "bin/asclash-config-save")
 	manualPath := filepath.Join(configSourceDir, ".config-source-manual.yaml")
 	activePath := filepath.Join(configSourceDir, "config.yaml")
-	current, err := os.ReadFile(activePath)
+	current, linkTarget, err := readSourceConfig(activePath)
 	if err != nil {
 		return errors.New("could not read active configuration")
 	}
-	rev := fmt.Sprintf("%x", sha256.Sum256(current))
+	rev := sourceConfigRevision(linkTarget, current)
 	var candidate []byte
 	if action == "manual" || action == "manual-save" {
 		candidate, err = io.ReadAll(io.LimitReader(os.Stdin, maxListBytes+1))
@@ -1030,11 +1032,14 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		}
 	}
 	if bytes.Equal(current, candidate) {
-		attempt.Result = "unchanged"
-		err = writeSourceState(statePath, next)
+		err = commitSourceState(worker, statePath, rev, next, runSourceCommand)
+		if err == nil {
+			attempt.Result = "unchanged"
+		}
 	} else {
 		attempt.Result = "updated"
-		err = commitSourceTransaction(configSourceDir, worker, statePath, stage.Name(), rev, current, candidate, next, runSourceCommand)
+		err = commitSourceTransaction(configSourceDir, worker, statePath, stage.Name(), rev,
+			sourceConfigRevision(linkTarget, candidate), current, next, runSourceCommand)
 	}
 	if err == nil && (action == "manual" || action == "remote") {
 		_ = os.Remove(sourceAttemptFile)
@@ -1055,28 +1060,78 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 	return err
 }
 
-func commitSourceTransaction(dir, worker, statePath, stage, revision string, current, candidate []byte, next configSourceState,
+func readSourceConfig(name string) (data []byte, linkTarget string, err error) {
+	info, err := os.Lstat(name)
+	if err != nil {
+		return nil, "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		linkTarget, err = filepath.EvalSymlinks(name)
+		if err != nil {
+			return nil, "", err
+		}
+		name = linkTarget
+	}
+	data, err = os.ReadFile(name)
+	return data, linkTarget, err
+}
+
+// Keep this encoding in sync with linked_revision in asclash-config-save.
+func sourceConfigRevision(linkTarget string, data []byte) string {
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	if linkTarget != "" {
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(linkTarget+"\x00"+digest)))
+	}
+	return digest
+}
+
+func commitSourceState(worker, statePath, revision string, next configSourceState,
+	runCommand func(string, ...string) error) error {
+	stage, err := os.CreateTemp(filepath.Dir(statePath), filepath.Base(statePath)+".tmp-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(stage.Name())
+	writeErr := json.NewEncoder(stage).Encode(next)
+	if closeErr := stage.Close(); writeErr != nil || closeErr != nil {
+		return errors.New("could not stage configuration source state")
+	}
+	if err := runCommand(worker, "commit-source-state", stage.Name(), revision); err != nil {
+		if sourceRevisionConflict(err) {
+			return errSourceRevisionChanged
+		}
+		return fmt.Errorf("could not record configuration source state: %w", err)
+	}
+	return nil
+}
+
+func sourceRevisionConflict(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 3
+}
+
+func commitSourceTransaction(dir, worker, statePath, stage, revision, nextRev string, current []byte, next configSourceState,
 	runCommand func(string, ...string) error) error {
 	const service = "/etc/init.d/clash"
 	running := runCommand(service, "running") == nil
 	if err := runCommand(worker, "commit-config", stage, revision); err != nil {
 		return errors.New("configuration changed before applying source")
 	}
-	nextRev := fmt.Sprintf("%x", sha256.Sum256(candidate))
-	failure := "could not save configuration source state"
+	var failure string
 	if running {
 		switch {
 		case runCommand(service, "restart") != nil:
 			failure = "Clash restart failed"
 		case runCommand(service, "running") != nil:
 			failure = "Clash was not running after restart"
-		default:
-			if writeSourceState(statePath, next) == nil {
-				return nil
-			}
 		}
-	} else if writeSourceState(statePath, next) == nil {
-		return nil
+	}
+	if failure == "" {
+		err := commitSourceState(worker, statePath, nextRev, next, runCommand)
+		if err == nil || errors.Is(err, errSourceRevisionChanged) {
+			return err
+		}
+		failure = "could not save configuration source state"
 	}
 	restore, err := os.CreateTemp(dir, "config.yaml.tmp-restore-")
 	if err != nil {
@@ -1084,8 +1139,13 @@ func commitSourceTransaction(dir, worker, statePath, stage, revision string, cur
 	}
 	defer os.Remove(restore.Name())
 	_, writeErr := restore.Write(current)
-	if closeErr := restore.Close(); writeErr != nil || closeErr != nil ||
-		runCommand(worker, "commit-config", restore.Name(), nextRev) != nil {
+	if closeErr := restore.Close(); writeErr != nil || closeErr != nil {
+		return fmt.Errorf("source apply failed (%s); configuration rollback could not be completed", failure)
+	}
+	if err := runCommand(worker, "commit-config", restore.Name(), nextRev); err != nil {
+		if sourceRevisionConflict(err) {
+			return errSourceRevisionChanged
+		}
 		return fmt.Errorf("source apply failed (%s); configuration rollback could not be completed", failure)
 	}
 	if running && (runCommand(service, "restart") != nil || runCommand(service, "running") != nil) {
