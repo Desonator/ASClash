@@ -319,6 +319,14 @@ cat > "$work/init-clash" <<'EOF'
 case "$1" in
     restart)
         flock -n "$work/operation.flock" true || exit 1
+        # Init runs without the inherited descriptor, while the worker owns the lock.
+        [ ! -e /proc/self/fd/8 ] || exit 1
+        if [ -f "$work/settings.tmp-source-during-restart" ]; then
+            status=0
+            sh "$work/worker" source start during-restart manual "$work/settings.tmp-source-during-restart" || status=$?
+            printf '%s\n' "$status" > "$work/source-start-during-restart"
+            [ "$status" -eq 75 ] || exit 1
+        fi
         printf '%s\n' "${ASCLASH_RESTART_LIST_TOKEN:-}" > "$work/restart-list-token"
         [ ! -f "$work/restart-fails" ] ;;
     running) exit 0 ;;
@@ -326,16 +334,26 @@ case "$1" in
 esac
 EOF
 chmod +x "$work/init-clash"
+status=0
+flock "$work/source.flock" sh "$work/worker" restart-service blocked-restart > "$work/restart-reply" 2>&1 || status=$?
+[ "$status" -eq 75 ]
+[ ! -e "$work/status-blocked-restart" ]
+[ ! -e "$work/restart-list-token" ]
+
 touch "$work/restart-fails"
 [ "$(sh "$work/worker" restart-service first-restart)" = started ]
-flock "$work/operation.flock.restart" true
+flock "$work/source.flock" true
 grep -Fxq 'first-restart|failed' "$work/status-first-restart"
 [ ! -s "$work/restart-list-token" ] || [ -z "$(cat "$work/restart-list-token")" ]
 [ "$(sh "$work/worker" restart-service with-lists lists)" = started ]
-flock "$work/operation.flock.restart" true
+flock "$work/source.flock" true
 grep -Fxq 'with-lists' "$work/restart-list-token"
 rm "$work/restart-fails"
+: > "$work/settings.tmp-source-during-restart"
 [ "$(sh "$work/worker" restart-service second-restart)" = started ]
-flock "$work/operation.flock.restart" true
+flock "$work/source.flock" true
 grep -Fxq 'second-restart|done' "$work/status-second-restart"
 grep -Fxq 'first-restart|failed' "$work/status-first-restart"
+[ "$(cat "$work/source-start-during-restart")" = 75 ]
+[ ! -e "$work/source-status-during-restart" ]
+[ -f "$work/settings.tmp-source-during-restart" ]

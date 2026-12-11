@@ -8,6 +8,7 @@ CONFIG_FILE="$CLASH_DIR/config.yaml"
 SETTINGS_FILE="$CLASH_DIR/settings"
 STATUS_FILE=/tmp/asclash-config-save.status
 LOCK_FILE=/var/run/asclash-rules.flock
+SOURCE_LOCK_FILE=/var/run/asclash-config-source.flock
 
 content_revision() {
     if [ ! -e "$1" ]; then
@@ -131,7 +132,7 @@ save_pair() (
     trap finish EXIT
     trap 'exit 1' HUP INT TERM
     if [ ! -f "$CLASH_DIR/.config-source-url-enabled" ] && grep -qx 'CONFIG_SOURCE_URL_ENABLED=false' "$settings_stage"; then
-        exec 8>>/var/run/asclash-config-source.flock || exit 1
+        exec 8>>"$SOURCE_LOCK_FILE" || exit 1
         if ! flock -n 8; then
             result=source-busy
             exit 1
@@ -316,16 +317,16 @@ if [ "${1:-}" = restart-service ]; then
     token="$2"
     case "$token" in ''|*[!0-9a-zA-Z-]*) exit 2 ;; esac
     [ "${#token}" -le 64 ] || exit 2
-    # The init script acquires the rules lock itself.
-    exec 7>>"$LOCK_FILE.restart" || exit 1
-    flock -n 7 || exit 1
+    # Serialize with source jobs without holding the rules lock needed by init.
+    exec 8>>"$SOURCE_LOCK_FILE" || exit 1
+    flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 75; }
     [ ! -e "$STATUS_FILE-$token" ] || exit 1
     queue_status "$STATUS_FILE" || exit 1
     (
         ASCLASH_RESTART_LIST_TOKEN=
         [ "${3:-}" != lists ] || ASCLASH_RESTART_LIST_TOKEN="$token"
         export ASCLASH_RESTART_LIST_TOKEN
-        if /etc/init.d/clash restart 7>&- && /etc/init.d/clash running 7>&-; then
+        if /etc/init.d/clash restart 8>&- && /etc/init.d/clash running 8>&-; then
             write_status done
         else
             write_status failed
@@ -346,7 +347,7 @@ if [ "${1:-}" = source ]; then
             status_file="/tmp/asclash-config-source.status-$token"
             status=$(cat "$status_file" 2>/dev/null) || status=
             case "$status" in "$token|queued"|'') ;; *) printf '%s\n' "$status"; exit 0 ;; esac
-            exec 8>>/var/run/asclash-config-source.flock || exit 1
+            exec 8>>"$SOURCE_LOCK_FILE" || exit 1
             if ! flock -n 8; then
                 printf '%s|queued\n' "$token"
                 exit 0
@@ -377,7 +378,7 @@ if [ "${1:-}" = source ]; then
                     ;;
                 *) exit 2 ;;
             esac
-            exec 8>>/var/run/asclash-config-source.flock || exit 1
+            exec 8>>"$SOURCE_LOCK_FILE" || exit 1
             flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 75; }
             queue_status /tmp/asclash-config-source.status || {
                 printf '%s\n' 'Could not write configuration source job status' >&2
@@ -398,7 +399,7 @@ if [ "${1:-}" = source ]; then
             exec "$helper" config-source "$2"
             ;;
         check|remote|tick|profile-save|profile-prepare)
-            exec 8>>/var/run/asclash-config-source.flock || exit 1
+            exec 8>>"$SOURCE_LOCK_FILE" || exit 1
             flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 1; }
             case "$2" in
                 profile-prepare)
@@ -432,7 +433,7 @@ case "${1:-}" in
     source-url-enabled)
         [ "$#" -eq 2 ] || exit 2
         case "$2" in true|false) ;; *) exit 2 ;; esac
-        exec 8>>/var/run/asclash-config-source.flock || exit 1
+        exec 8>>"$SOURCE_LOCK_FILE" || exit 1
         flock -n 8 || { printf '%s\n' source-busy >&2; exit 75; }
         if [ "$2" = false ] && [ -e "$CLASH_DIR/.config-source.json" ]; then
             source_mode=$(jsonfilter -i "$CLASH_DIR/.config-source.json" -e '@.mode') || exit 1
