@@ -58,6 +58,33 @@ case " $* " in *" -t "*) [ ! -e "$fixture/fail-validation" ] ;; *) exit 0 ;; esa
 EOF
 chmod +x "$work/bin/curl" "$work/init"
 export PATH="$work/bin:$PATH"
+settings="$work/clash/settings"
+if sh "$work/worker" set-repository owner/repo; then exit 1; fi
+[ ! -e "$settings" ]
+ln -s custom-settings "$settings"
+printf '# settings\nPROXY_MODE=mixed\nMIHOMO_RELEASE_REPO=owner/old\nEXTRA=keep\nMIHOMO_RELEASE_REPO=owner/duplicate\n' > "$work/clash/custom-settings"
+(
+    flock -n 9
+    if sh "$work/worker" set-repository owner/repo; then exit 1; fi
+    printf 'WAN_DNS_ENABLED=true\n' >> "$settings"
+) 9>>"$work/rules.flock"
+sh "$work/worker" set-repository owner/repo
+[ "$(readlink "$settings")" = custom-settings ]
+printf '# settings\nPROXY_MODE=mixed\nMIHOMO_RELEASE_REPO=owner/repo\nEXTRA=keep\nWAN_DNS_ENABLED=true\n' > "$work/settings-expected"
+cmp "$work/settings-expected" "$settings"
+
+cat > "$work/bin/awk" <<'EOF'
+#!/bin/sh
+printf '%s\n' partial
+exit 1
+EOF
+chmod +x "$work/bin/awk"
+if sh "$work/worker" set-repository owner/failed; then exit 1; fi
+cmp "$work/settings-expected" "$settings"
+rm "$work/bin/awk"
+if sh "$work/worker" set-repository "$(printf 'owner/repo\nEXTRA=changed')"; then exit 1; fi
+cmp "$work/settings-expected" "$settings"
+
 printf 'old kernel\n' > "$work/old"
 target="$work/clash/bin/clash"
 cp "$work/old" "$target"

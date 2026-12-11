@@ -228,11 +228,26 @@ async function checkDownloadOnSourceSwitch() {
 	assert.equal(download.disabled, false);
 }
 
+async function checkRepositorySave() {
+	const calls = [];
+	let reply = { code: 0 };
+	const save = new Function('fs', '_', 'REPO_PATTERN',
+		source.slice(source.indexOf('async function saveRepository('), source.indexOf('function normalizeVersion(')) +
+		'\nreturn saveRepository;')({
+		exec: async (...args) => { calls.push(args); return reply; }
+	}, value => value, /^[\w.-]+\/[\w.-]+$/);
+	await save(officialRepo);
+	assert.deepEqual(calls, [['/opt/clash/bin/asclash-kernel-install', ['set-repository', officialRepo]]]);
+	reply = { code: 1, stderr: 'settings unavailable\n' };
+	await assert.rejects(save(alternativeRepo), /settings unavailable/);
+}
+
 (async () => {
 	await checkKernelIdentity();
 	await checkDraftOnSourceSwitch();
 	await checkStaleReleaseRefresh();
 	await checkDownloadOnSourceSwitch();
+	await checkRepositorySave();
 	const utilsSource = fs.readFileSync(path.join(path.dirname(sourcePath), 'utils.js'), 'utf8');
 	const selector = utilsSource.slice(utilsSource.indexOf('async function detectMihomoArchitecture()'),
 		utilsSource.indexOf('return L.Class.extend('));

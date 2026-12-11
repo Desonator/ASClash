@@ -24,10 +24,8 @@ async function latestRelease(repo) {
 
 async function saveRepository(repo) {
 	if (!REPO_PATTERN.test(repo)) throw new Error(_('Invalid GitHub repository. Use owner/repository format.'));
-	const current = await L.resolveDefault(fs.read('/opt/clash/settings'), '');
-	const lines = current.split(/\r?\n/).filter(line => !/^MIHOMO_RELEASE_REPO=/.test(line));
-	lines.push(`MIHOMO_RELEASE_REPO=${repo}`);
-	await fs.write('/opt/clash/settings', lines.filter((line, index, all) => line || index < all.length - 1).join('\n') + '\n');
+	const result = await fs.exec('/opt/clash/bin/asclash-kernel-install', ['set-repository', repo]);
+	if (result.code !== 0) throw new Error((result.stderr || '').trim() || _('unknown error'));
 }
 
 function normalizeVersion(value) {

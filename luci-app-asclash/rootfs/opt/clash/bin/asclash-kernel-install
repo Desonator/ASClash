@@ -15,6 +15,34 @@ PREVIOUS_PENDING="$PENDING.previous"
 SOURCE_LOCK=/var/run/asclash-config-source.flock
 RULES_LOCK=/var/run/asclash-rules.flock
 
+valid_repository() {
+    case "$1" in *[!a-zA-Z0-9_./-]*) return 1 ;; esac
+    printf '%s\n' "$1" | grep -Eq '^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$'
+}
+
+set_repository() (
+    local settings stage
+    valid_repository "$1" || exit 2
+    exec 9>>"$RULES_LOCK" || exit 1
+    flock -n 9 || { printf '%s\n' 'Another ASClash operation is running' >&2; exit 1; }
+    settings=$(readlink -fn "$CLASH_DIR/settings" && printf '.') || exit 1
+    settings=${settings%.}
+    [ -f "$settings" ] || exit 1
+    stage=$(mktemp "${settings%/*}/.kernel-settings.XXXXXX") || exit 1
+    trap 'rm -f "$stage"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cp -p "$settings" "$stage" || exit 1
+    awk -v repo="$1" '
+        /^MIHOMO_RELEASE_REPO=/ {
+            if (!found++) print "MIHOMO_RELEASE_REPO=" repo
+            next
+        }
+        { print }
+        END { if (!found) print "MIHOMO_RELEASE_REPO=" repo }
+    ' "$settings" > "$stage" || exit 1
+    mv -f "$stage" "$settings"
+)
+
 recover_pending() {
     [ -d "$PREVIOUS_PENDING" ] || return 0
     if [ -d "$PENDING" ]; then
@@ -335,6 +363,10 @@ install_kernel() {
 }
 
 action="${1:-}"
+if [ "$action" = set-repository ] && [ "$#" -eq 2 ]; then
+    set_repository "$2"
+    exit $?
+fi
 if [ "$action" = discard ] && [ "$#" -eq 2 ]; then
     printf '%s\n' "$2" | grep -Eq '^[a-zA-Z0-9-]{1,64}$' || exit 2
     exec 7>>"$LOCK_FILE" || exit 1
@@ -391,9 +423,8 @@ case "$action" in
     *) exit 2 ;;
 esac
 if [ "$action" = start ]; then
-case "$repo" in *[!a-zA-Z0-9_./-]*) exit 2 ;; esac
+valid_repository "$repo" || exit 2
 case "$url" in *[!a-zA-Z0-9_./:+-]*) exit 2 ;; esac
-printf '%s\n' "$repo" | grep -Eq '^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$' || exit 2
 case "$url" in
     "https://github.com/$repo/releases/download/"*.gz) ;;
     *) exit 2 ;;
