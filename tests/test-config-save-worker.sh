@@ -13,6 +13,7 @@ sed -e "s@/opt/clash@$work@g" \
     -e "s@/var/run/asclash-rules.flock@$work/operation.flock@g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-config-save" > "$work/worker"
 REAL_MV=$(command -v mv)
+sed -i "s@/etc/init.d/clash@$work/init-clash@g" "$work/worker"
 export REAL_MV
 cat > "$work/bin/mv" <<'EOF'
 #!/bin/sh
@@ -304,3 +305,24 @@ grep -Fxq false "$work/.config-source-url-enabled"
 [ "$(sh "$work/worker" snapshot)" = "$settings_revision|$config_revision" ]
 
 printf '%s\n' 'Settings pair rollback, first save and stale revision guards passed.'
+
+cat > "$work/init-clash" <<'EOF'
+#!/bin/sh
+case "$1" in
+    restart)
+        flock -n "$work/operation.flock" true || exit 1
+        [ ! -f "$work/restart-fails" ] ;;
+    running) exit 0 ;;
+    *) exit 2 ;;
+esac
+EOF
+chmod +x "$work/init-clash"
+touch "$work/restart-fails"
+[ "$(sh "$work/worker" restart-service first-restart)" = started ]
+flock "$work/operation.flock.restart" true
+grep -Fxq 'first-restart|failed' "$work/status-first-restart"
+rm "$work/restart-fails"
+[ "$(sh "$work/worker" restart-service second-restart)" = started ]
+flock "$work/operation.flock.restart" true
+grep -Fxq 'second-restart|done' "$work/status-second-restart"
+grep -Fxq 'first-restart|failed' "$work/status-first-restart"

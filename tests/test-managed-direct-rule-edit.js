@@ -144,7 +144,66 @@ function checkRapidInterfaceModeSwitch() {
 
 checkRapidInterfaceModeSwitch();
 
+async function checkSettingsRestart() {
+    const scope = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+    const notifications = [];
+    const checked = [{ value: 'wan' }];
+    let pending = true;
+    let token;
+    let readStatus;
+    const mocks = {
+        fs: {
+            exec: async (command, [action, job]) => {
+                assert.equal(command, '/opt/clash/bin/asclash-config-save');
+                assert.equal(action, 'restart-service');
+                token = job;
+                throw new Error('RPC reply lost');
+            },
+            read: async file => {
+                assert.equal(file, '/tmp/asclash-config-save.status-' + token);
+                return readStatus();
+            }
+        },
+        L: { resolveDefault: (promise, fallback) => promise.catch(() => fallback) },
+        setTimeout: resolve => resolve(),
+        _: value => value.includes('%s') ? { format: detail => value.replace('%s', detail) } : value,
+        E: (_tag, attrs) => attrs,
+        ui: { addNotification: (_target, text) => notifications.push(text) },
+        showSaveFeedback: () => { pending = false; },
+        detectLanBridge: async () => 'br-lan', detectWanInterface: async () => 'wan',
+        modeSelector: { querySelector: () => ({ value: 'exclude' }) },
+        autoDetectOptions: { querySelector: () => ({ checked: false }) },
+        interfaceSelector: { querySelectorAll: selector => {
+            assert.equal(selector, 'input[type="checkbox"]:checked');
+            return checked;
+        } },
+        updateCurrentStatus: (_mode, _lan, _wan, selected) => { assert.deepEqual(selected, ['wan-backup']); }
+    };
+    const restart = new Function(...Object.keys(mocks),
+        scope('async function restartSettingsService(', '// SECTION: Network interface helpers') +
+        'let restartPending = true, detectedLanBridge, detectedWanInterface;\n' +
+        scope('        const restartButton =', '        const buttonContainer =') +
+        '\nreturn restartButton;')(...Object.values(mocks));
+
+    let reads = 0;
+    readStatus = () => ++reads === 1 ? 'another-restart|done' : token + '|failed';
+    await restart.click();
+    assert.equal(reads, 2);
+    assert.equal(pending, true);
+    assert.match(notifications.at(-1), /Failed to restart/);
+
+    readStatus = () => {
+        checked[0].value = 'wan-backup';
+        return token + '|done';
+    };
+    await restart.click();
+    assert.equal(pending, false);
+    assert.deepEqual(checked, [{ value: 'wan-backup' }]);
+    assert.equal(notifications.at(-1), 'Clash service restarted successfully.');
+}
+
 (async () => {
+	await checkSettingsRestart();
 	const devices = await helpers.getPermanentDhcpDevices();
 	if (devices.length !== 1 || devices[0].ip !== '192.168.1.110')
 		throw new Error('DHCP host parsing included an ignored or invalid reservation');

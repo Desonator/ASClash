@@ -9,8 +9,21 @@
 
 view_asclash_utils.bumpRpcTimeout();
 
-function watchListProgress(previous) {
-	view_asclash_utils.monitorListProgress(previous);
+async function restartSettingsService() {
+    const token = Date.now() + '-' + Math.random().toString(36).slice(2);
+    // The RPC reply can be lost after the worker accepts the request.
+    const response = await L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['restart-service', token]), null);
+    if (response && response.code !== 0)
+        throw new Error((response.stderr || '').trim() || _('The Clash restart could not be confirmed. Check the system log.'));
+
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline) {
+        const status = await L.resolveDefault(fs.read('/tmp/asclash-config-save.status-' + token), '');
+        if (status.trim() === token + '|done') return;
+        if (status.trim() === token + '|failed') break;
+        await new Promise(resolve => setTimeout(resolve, 750));
+    }
+    throw new Error(_('The Clash restart could not be confirmed. Check the system log.'));
 }
 
 // =============================================================================
@@ -2259,37 +2272,14 @@ return view.extend({
             'click': async function() {
                 restartButton.disabled = true;
                 try {
-                    const progressBefore = await view_asclash_utils.getListProgress();
-                    try {
-                        await view_asclash_utils.execDetached('/etc/init.d/clash restart');
-                    } catch (e) {}
-
                     ui.addNotification(null, E('p', _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.')), 'info');
-                    watchListProgress(progressBefore);
-
-                    const [serviceRunning, progress] = await Promise.all([
-                        view_asclash_utils.waitForServiceStatus(view_asclash_utils.getClashRunning, true),
-                        view_asclash_utils.waitForListProgress(progressBefore, 90000)
-                    ]);
-                    if (!serviceRunning) {
-                        ui.addNotification(null, E('p',
-                            _('Service is still restarting — it may take longer on a slow connection. Reload the page in a moment to check its status.')
-                        ), 'warning');
-                        return;
-                    }
-
-                    if (!progress) {
-                        ui.addNotification(null, E('p', _('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.')), 'warning');
-                        return;
-                    }
-                    if (progress.phase === 'failed') return;
+                    await restartSettingsService();
                     if (restartPending) {
                         restartPending = false;
                         showSaveFeedback(_('Clash service restarted successfully.'));
                     }
 
                     ui.addNotification(null, E('p', _('Clash service restarted successfully.')), 'info');
-                    const saved = await loadSettings();
                     try {
                         detectedLanBridge = await detectLanBridge();
                         detectedWanInterface = await detectWanInterface();
@@ -2300,9 +2290,8 @@ return view.extend({
                     const currentMode = modeSelector.querySelector('input[name="interface_mode"]:checked').value;
                     const currentAutoDetectLan = autoDetectOptions.querySelector('#auto_detect_lan').checked;
                     const currentAutoDetectWan = autoDetectOptions.querySelector('#auto_detect_wan').checked;
-                    const savedInterfaces = updateInterfaceCheckboxes(interfaceSelector, currentMode, saved,
-                        currentMode === 'explicit' ? currentAutoDetectLan : currentAutoDetectWan);
-                    updateCurrentStatus(currentMode, currentAutoDetectLan, currentAutoDetectWan, savedInterfaces, detectedLanBridge, detectedWanInterface);
+                    const selected = Array.from(interfaceSelector.querySelectorAll('input[type="checkbox"]:checked'), checkbox => checkbox.value);
+                    updateCurrentStatus(currentMode, currentAutoDetectLan, currentAutoDetectWan, selected, detectedLanBridge, detectedWanInterface);
                 } catch (e) {
                     ui.addNotification(null, E('p', _('Failed to restart Clash service: %s').format(e.message)), 'error');
                 } finally {
