@@ -81,6 +81,19 @@ Package dependencies include LuCI, firewall4, `kmod-nft-tproxy`, `kmod-tun`, `co
 
 </details>
 
+### ASClash in LuCI
+
+<details>
+<summary><strong>Screenshot: Status tab</strong></summary>
+
+<br>
+
+[![ASClash Status tab showing service and core state, and IP-CIDR lists with and without AND conditions](docs/assets/asclash-status.png)](docs/assets/asclash-status.png)
+
+The screenshot shows the service and core state, interception mode, and the applied IP-CIDR lists.
+
+</details>
+
 ## Common tasks
 
 ### What traffic reaches Mihomo

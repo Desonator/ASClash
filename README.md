@@ -81,6 +81,19 @@ apk --print-arch         # OpenWrt 25.12
 
 </details>
 
+### ASClash в LuCI
+
+<details>
+<summary><strong>Скриншот: вкладка «Статус»</strong></summary>
+
+<br>
+
+[![Вкладка «Статус» ASClash: состояние службы и ядра, списки CIDR с условиями и без них](docs/assets/asclash-status.png)](docs/assets/asclash-status.png)
+
+На снимке видны состояние службы и ядра, режим перехвата и применённые списки IP-CIDR.
+
+</details>
+
 ## Сценарии настройки
 
 ### Какой трафик попадёт в Mihomo
