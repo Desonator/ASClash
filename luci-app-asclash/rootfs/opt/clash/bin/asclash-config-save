@@ -132,11 +132,6 @@ save_pair() (
     trap finish EXIT
     trap 'exit 1' HUP INT TERM
     if [ ! -f "$CLASH_DIR/.config-source-url-enabled" ] && grep -qx 'CONFIG_SOURCE_URL_ENABLED=false' "$settings_stage"; then
-        exec 8>>"$SOURCE_LOCK_FILE" || exit 1
-        if ! flock -n 8; then
-            result=source-busy
-            exit 1
-        fi
         if [ -e "$CLASH_DIR/.config-source.json" ]; then
             source_mode=$(jsonfilter -i "$CLASH_DIR/.config-source.json" -e '@.mode') || exit 1
             if [ "$source_mode" = remote ]; then
@@ -347,6 +342,86 @@ if [ "${1:-}" = service-state ]; then
     exit 1
 fi
 
+wait_for_clash_service_state() {
+    local attempt
+    for attempt in 1 2 3 4 5 6; do
+        [ "$(read_clash_service_state)" = "$1" ] && return 0
+        [ "$attempt" -eq 6 ] || sleep 1
+    done
+    return 1
+}
+
+# Keep the source lock through commit, restart and any rollback. Individual
+# writes still use the rules lock and a revision check; init takes its own lock.
+apply_config_restart() (
+    local candidate="$1" expected="$2" previous="" result=failed
+    local previous_state next state rc
+    finish() {
+        trap - EXIT
+        rm -f "$candidate"
+        [ -z "$previous" ] || [ "$result" = rollback-failed ] || rm -f "$previous"
+        write_status "$result" || :
+    }
+    trap finish EXIT
+    trap '' HUP INT TERM
+    if [ -e "$CLASH_DIR/.config-source.json" ]; then
+        state=$(jsonfilter -i "$CLASH_DIR/.config-source.json" -e '@.mode') || exit 1
+        if [ "$state" != manual ]; then result=source-active; exit 1; fi
+    fi
+    if [ ! -f "$CONFIG_FILE" ] || [ "$(revision "$CONFIG_FILE")" != "$expected" ]; then
+        result=conflict
+        exit 1
+    fi
+    validate_config "$candidate" full 8>&- || { result=invalid; exit 1; }
+    previous_state=$(read_clash_service_state 8>&-) || exit 1
+    previous=$(mktemp "$CONFIG_FILE.tmp-rollback-XXXXXX") || exit 1
+    cp -pL "$CONFIG_FILE" "$previous" || exit 1
+    next=$(ASCLASH_COMMIT_WAIT=10 sh "$0" commit-config "$candidate" "$expected" 8>&-)
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        [ "$rc" -ne 3 ] || result=conflict
+        exit 1
+    fi
+    if ASCLASH_RESTART_LIST_TOKEN="$token" /etc/init.d/clash restart 8>&- &&
+       wait_for_clash_service_state running 8>&-; then
+        result="done|$next"
+        exit 0
+    fi
+    if ! ASCLASH_COMMIT_WAIT=10 sh "$0" commit-config "$previous" "$next" 8>&- >/dev/null; then
+        result=rollback-failed
+        logger -t asclash-config-save "Configuration rollback failed; previous YAML retained at $previous"
+        exit 1
+    fi
+    result=rolled-back
+    if [ "$previous_state" = running ]; then
+        if ! ASCLASH_RESTART_LIST_TOKEN= /etc/init.d/clash restart 8>&- ||
+           ! wait_for_clash_service_state running 8>&-; then
+            result=rollback-service-failed
+        fi
+    else
+        state=$(read_clash_service_state 8>&-) || state=unknown
+        if [ "$state" != stopped ] &&
+           { ! /etc/init.d/clash stop 8>&- || ! wait_for_clash_service_state stopped 8>&-; }; then
+            result=rollback-service-failed
+        fi
+    fi
+    exit 1
+)
+
+if [ "${1:-}" = apply-config-restart ]; then
+    [ "$#" -eq 4 ] && valid_stage "$3" "$CONFIG_FILE" || exit 2
+    token="$2"
+    case "$token" in ''|*[!0-9a-zA-Z-]*) exit 2 ;; esac
+    [ "${#token}" -le 64 ] || exit 2
+    exec 8>>"$SOURCE_LOCK_FILE" || exit 1
+    flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 75; }
+    [ ! -e "$STATUS_FILE-$token" ] || exit 1
+    queue_status "$STATUS_FILE" || exit 1
+    apply_config_restart "$3" "$4" </dev/null >/dev/null 2>&1 &
+    printf '%s\n' started
+    exit 0
+fi
+
 if [ "${1:-}" = restart-service ]; then
     case "$#:${3:-}" in 2:|3:lists) ;; *) exit 2 ;; esac
     token="$2"
@@ -461,8 +536,26 @@ if [ "${1:-}" = source ]; then
     esac
 fi
 
+# UI writes must not interrupt a source or apply worker. Acquire these in
+# source-then-rules order; internal commit-config uses just the rules lock.
+case "${1:-}" in
+    commit-manual-config|commit-settings|save-pair)
+        exec 8>>"$SOURCE_LOCK_FILE" || exit 1
+        flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 75; }
+        ;;
+esac
 exec 7>>"$LOCK_FILE" || exit 1
-flock -n 7 || { printf '%s\n' 'Another ASClash operation is running' >&2; exit 1; }
+if [ "${1:-}:${ASCLASH_COMMIT_WAIT:-}" = commit-config:10 ]; then
+    # Allow the apply worker to wait briefly for an in-flight firewall update.
+    remaining=10
+    until flock -n 7; do
+        [ "$remaining" -gt 0 ] || exit 1
+        remaining=$((remaining - 1))
+        sleep 1
+    done
+else
+    flock -n 7 || { printf '%s\n' 'Another ASClash operation is running' >&2; exit 1; }
+fi
 
 case "${1:-}" in
     source-url-enabled)

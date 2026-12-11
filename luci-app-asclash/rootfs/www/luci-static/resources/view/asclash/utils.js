@@ -237,7 +237,7 @@ async function writeConfigFileChecked(path, content, revision) {
     const tempPath = path + '.tmp-' + Date.now() + '-' + Math.random().toString(36).slice(2);
     try {
         await writeFile(tempPath, content);
-        const action = path === '/opt/clash/settings' ? 'commit-settings' : 'commit-config';
+        const action = path === '/opt/clash/settings' ? 'commit-settings' : 'commit-manual-config';
         return await commitConfigFile(action, tempPath, revision);
     } finally {
         await removeFile(tempPath);
@@ -401,6 +401,30 @@ async function restartCoreWithLists(timeoutMs) {
         await new Promise(resolve => setTimeout(resolve, 750));
     }
     return { restarted: false };
+}
+
+async function applyStagedConfigWithRestart(tempPath, revision, timeoutMs) {
+    const token = Date.now() + '-' + Math.random().toString(36).slice(2);
+    const launch = await L.resolveDefault(fs.exec(CONFIG_SAVE_HELPER,
+        ['apply-config-restart', token, tempPath, revision]), null);
+    if (launch && launch.code !== 0) {
+        await discardStagedConfig(tempPath);
+        return { state: launch.code === 75 ? 'source-busy' : 'failed' };
+    }
+    // A lost RPC reply is not proof the worker failed to start. Do not
+    // remove its input or retry while the result is still unknown.
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        const status = await L.resolveDefault(fs.read('/tmp/asclash-config-save.status-' + token), '');
+        const [job, state, next] = status.trim().split('|');
+        if (job === token && state && state !== 'queued') {
+            if (state === 'done' && /^[a-f0-9]{64}$/.test(next || ''))
+                return { state, revision: next, progress: await waitForRequestedListUpdate(token, deadline) };
+            return { state: state === 'done' ? 'unknown' : state };
+        }
+        await new Promise(resolve => setTimeout(resolve, 750));
+    }
+    return { state: 'unknown' };
 }
 
 async function watchListProgress(previous, onProgress, timeoutMs) {
@@ -585,6 +609,7 @@ return L.Class.extend({
     waitForListProgress: waitForListProgress,
     updateListsAfterReload: updateListsAfterReload,
     restartCoreWithLists: restartCoreWithLists,
+    applyStagedConfigWithRestart: applyStagedConfigWithRestart,
     watchListProgress: watchListProgress,
     monitorListProgress: monitorListProgress,
     SERVICE_POLL_TIMEOUT_MS: SERVICE_POLL_TIMEOUT_MS,

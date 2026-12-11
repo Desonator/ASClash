@@ -321,6 +321,36 @@ async function checkRequestedRestart() {
     assert.equal(restartReads, 2);
     assert.equal(listReads, 2);
 
+    const applyStart = utils.indexOf('async function applyStagedConfigWithRestart(');
+    const applyEnd = utils.indexOf('async function watchListProgress(', applyStart);
+    const createApply = new Function('fs', 'L', 'discardStagedConfig', 'waitForRequestedListUpdate', 'setTimeout',
+        `const CONFIG_SAVE_HELPER = '/opt/clash/bin/asclash-config-save'; ${utils.slice(applyStart, applyEnd)}
+        return applyStagedConfigWithRestart;`);
+    let removed = '';
+    const busy = createApply({
+        exec: async () => ({ code: 75 }),
+        read: () => assert.fail('Polled for a rejected launch')
+    }, resolveDefault, async file => { removed = file; });
+    assert.deepEqual(await busy('/stage', 'old', 1000), { state: 'source-busy' });
+    assert.equal(removed, '/stage');
+
+    const nextRevision = 'a'.repeat(64);
+    let reads = 0;
+    const apply = createApply({
+        exec: async (_path, args) => {
+            token = args[1];
+            assert.deepEqual(args, ['apply-config-restart', token, '/stage', 'old']);
+            throw new Error('Lost apply reply');
+        },
+        read: async file => {
+            assert.equal(file, '/tmp/asclash-config-save.status-' + token);
+            return ++reads === 1 ? 'other|done' : token + '|done|' + nextRevision;
+        }
+    }, resolveDefault, () => assert.fail('Removed a job input after lost RPC'),
+    async job => { assert.equal(job, token); return { phase: 'applied' }; }, resolve => resolve());
+    assert.deepEqual(await apply('/stage', 'old', 1000),
+        { state: 'done', revision: nextRevision, progress: { phase: 'applied' } });
+
     const editorStart = config.indexOf('const saveAndRestartCore =');
     const editorEnd = config.indexOf('const saveAndReloadConfig =', editorStart);
     const tones = [];
@@ -332,9 +362,12 @@ async function checkRequestedRestart() {
         ${config.slice(editorStart, editorEnd)}
         return saveAndRestartCore;
     `)({
-        commitStagedConfig: async () => 'committed',
-        restartCoreWithLists: rejected
-    }, async () => ({ stagedPath: '/staged', value: 'new YAML' }),
+        commitStagedConfig: () => assert.fail('The browser must not write active YAML before restart'),
+        applyStagedConfigWithRestart: async (...args) => {
+            assert.deepEqual(args, ['/staged', 'old-revision', 90000]);
+            return { state: 'rolled-back' };
+        }
+    }, async () => ({ stagedPath: '/staged', previousRevision: 'old-revision', value: 'new YAML' }),
     { updateControls() {}, showEditorStatus(_message, tone) { tones.push(tone); } },
     async () => assert.fail('Existing service state cannot confirm a rejected restart'), value => value);
     await saveAndRestart();

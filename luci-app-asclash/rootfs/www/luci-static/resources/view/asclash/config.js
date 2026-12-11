@@ -775,15 +775,31 @@ return view.extend({
                 stagedConfig = await validateAndStageConfig('full');
                 if (stagedConfig === null) return;
 
-                phase = 'committing configuration';
-                editorBaseRevision = await view_asclash_utils.commitStagedConfig(stagedConfig.stagedPath, stagedConfig.previousRevision);
-                if (stagedConfig.prepared) editor.setValue(stagedConfig.value, -1);
-                editorBaseConfig = stagedConfig.value;
+                phase = 'applying configuration and restarting service';
+                const submitted = stagedConfig;
+                stagedConfig = null; // the worker owns the staged file once submitted
+                const { state, revision, progress } = await view_asclash_utils.applyStagedConfigWithRestart(
+                    submitted.stagedPath, submitted.previousRevision, 90000);
+                if (state !== 'done') {
+                    const messages = {
+                        'source-busy': _('Another source configuration operation is running. Please wait and try again.'),
+                        'source-active': _('Remote configuration is active'),
+                        'conflict': _('Settings or configuration changed. Reload the page and retry.'),
+                        'invalid': _('The configuration did not pass the final validation. The previous configuration was retained.'),
+                        'rolled-back': _('Restart failed. The previous configuration and service state were restored.'),
+                        'rollback-service-failed': _('The previous configuration was restored, but the service state could not be restored. Check the system log.'),
+                        'rollback-failed': _('Could not restore the previous configuration. Check the system log.'),
+                        'failed': _('Could not save the configuration file.'),
+                        'unknown': _('The result of applying the configuration is unknown. Reload the page to check before retrying.')
+                    };
+                    sourcePanel.showEditorStatus(messages[state] || messages.unknown, 'warning');
+                    return;
+                }
+                editorBaseRevision = revision;
+                if (submitted.prepared) editor.setValue(submitted.value, -1);
+                editorBaseConfig = submitted.value;
                 updateEditStatus(editorBaseConfig);
-                phase = 'restarting service';
-                sourcePanel.showEditorStatus(_('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.'), 'pending');
-                const { restarted, progress } = await view_asclash_utils.restartCoreWithLists(90000);
-                const runningAfterUpdate = restarted && await getServiceStatus();
+                const runningAfterUpdate = await getServiceStatus();
                 if (runningAfterUpdate && progress?.phase === 'applied') {
                     sourcePanel.showEditorStatus(_('Configuration applied. Clash is running and firewall lists are up to date.'), 'success');
                     if (startStopButton) startStopButton.textContent = _('Stop Service');

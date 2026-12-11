@@ -427,3 +427,82 @@ printf '%s\n' '{}' > "$work/service-status"
 [ "$(sh "$work/worker" service-state stop)" = stopped ]
 printf '%s\n' stop disable > "$work/expected"
 cmp "$work/expected" "$work/service-actions"
+
+# Exercise the real transaction with a mocked init/procd and sandboxed files.
+cat > "$work/init-clash" <<'MOCK'
+#!/bin/sh
+[ ! -e /proc/self/fd/8 ] || exit 2
+case "$1" in
+    restart)
+        if flock -n "$work/source.flock" true; then exit 2; fi
+        printf '%s:%s\n' "${ASCLASH_RESTART_LIST_TOKEN:-rollback}" "$(cat "$work/config.yaml")" >> "$work/apply-actions"
+        if [ -f "$work/concurrent-change" ] && [ -n "${ASCLASH_RESTART_LIST_TOKEN:-}" ]; then
+            printf '%s\n' external > "$work/config.yaml"
+            exit 1
+        fi
+        if grep -Fxq broken "$work/config.yaml" || [ -f "$work/always-broken" ]; then
+            printf '%s\n' '{}' > "$work/service-status"
+            exit 1
+        fi
+        printf '%s\n' '{"clash":{"instances":{"instance":{"running":true}}}}' > "$work/service-status"
+        ;;
+    stop) printf '%s\n' '{}' > "$work/service-status" ;;
+    *) exit 2 ;;
+esac
+MOCK
+chmod +x "$work/init-clash"
+rm -f "$work/config.yaml" "$work/.config-source.json"
+printf '%s\n' old > "$work/config.yaml"
+printf '%s\n' '{"clash":{"instances":{"instance":{"running":true}}}}' > "$work/service-status"
+stage="$work/config.yaml.tmp-apply"
+apply_job() {
+    printf '%s\n' "$2" > "$stage"
+    [ "$(sh "$work/worker" apply-config-restart "$1" "$stage" "$3")" = started ]
+    flock "$work/source.flock" true
+    cat "$work/status-$1"
+}
+old=$(sh "$work/worker" config-revision)
+printf '%s\n' good > "$stage"
+status=0
+flock "$work/source.flock" sh "$work/worker" apply-config-restart blocked-apply "$stage" "$old" || status=$?
+[ "$status" -eq 75 ] && [ "$(cat "$work/config.yaml")" = old ] && [ -f "$stage" ]
+[ ! -e "$work/status-blocked-apply" ]
+for action in commit-manual-config commit-settings save-pair; do
+    status=0
+    flock "$work/source.flock" sh "$work/worker" "$action" "$stage" "$old" || status=$?
+    [ "$status" -eq 75 ]
+done
+[ "$(apply_job stale-edit good stale)" = 'stale-edit|conflict' ]
+[ "$(apply_job invalid-edit reject-core "$old")" = 'invalid-edit|invalid' ]
+[ ! -e "$work/apply-actions" ]
+[ "$(apply_job apply-good good "$old")" = "apply-good|done|$(sh "$work/worker" config-revision)" ]
+[ "$(cat "$work/config.yaml")" = good ]
+good=$(sh "$work/worker" config-revision)
+[ "$(apply_job apply-broken broken "$good")" = 'apply-broken|rolled-back' ]
+[ "$(cat "$work/config.yaml")" = good ]
+printf '%s\n' 'apply-good:good' 'apply-broken:broken' 'rollback:good' > "$work/expected"
+cmp "$work/expected" "$work/apply-actions"
+# A stopped core must remain stopped if the attempted start fails.
+printf '%s\n' '{}' > "$work/service-status"
+[ "$(apply_job apply-stopped broken "$good")" = 'apply-stopped|rolled-back' ]
+[ "$(cat "$work/service-status")" = '{}' ]
+# A successful disk rollback does not imply service recovery.
+printf '%s\n' '{"clash":{"instances":{"instance":{"running":true}}}}' > "$work/service-status"
+touch "$work/always-broken"
+[ "$(apply_job apply-service-fails broken "$good")" = 'apply-service-fails|rollback-service-failed' ]
+[ "$(cat "$work/config.yaml")" = good ]
+rm "$work/always-broken"
+# Do not overwrite an intervening edit, and keep the backup for recovery.
+touch "$work/concurrent-change"
+[ "$(apply_job apply-interrupted broken "$good")" = 'apply-interrupted|rollback-failed' ]
+[ "$(cat "$work/config.yaml")" = external ]
+[ "$(cat "$work"/config.yaml.tmp-rollback-*)" = good ]
+rm "$work/concurrent-change" "$work/config.yaml"
+printf '%s\n' linked-old > "$work/linked.yaml"
+chmod 640 "$work/linked.yaml"
+ln -s "$work/linked.yaml" "$work/config.yaml"
+linked=$(sh "$work/worker" config-revision)
+[ "$(apply_job apply-linked broken "$linked")" = 'apply-linked|rolled-back' ]
+[ -L "$work/config.yaml" ] && [ "$(cat "$work/linked.yaml")" = linked-old ]
+[ "$(stat -c %a "$work/linked.yaml")" = 640 ]
+printf '%s\n' 'Atomic restart, rollback and source lock checks passed.'
