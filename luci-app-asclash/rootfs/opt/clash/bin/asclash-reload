@@ -4,6 +4,11 @@
 # read-scope diagnostics helper so read-only ACL users cannot trigger reloads.
 CONFIG_FILE="/opt/clash/config.yaml"
 [ "$#" -le 1 ] || exit 2
+exec 8>>/var/run/asclash-config-source.flock || exit 14
+flock -n 8 || {
+    printf '%s\n' 'Another source configuration operation is running. Please wait and try again.' >&2
+    exit 14
+}
 exec 7>>/var/run/asclash-rules.flock || exit 11
 flock -n 7 || exit 11
 [ -r "$CONFIG_FILE" ] || exit 1

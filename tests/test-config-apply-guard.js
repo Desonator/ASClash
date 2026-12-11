@@ -480,6 +480,8 @@ async function checkSettingsFormSnapshot() {
     await checkReload(async () => ({ code: 10, stdout: '\n000' }), 'new');
     await checkReload(async () => ({ code: 0, stdout: '\n500' }), 'new');
     await checkReload(async () => ({ code: 0, stdout: '\n400' }), 'old');
+    await checkReload(async () => ({ code: 11, stdout: '' }), 'old');
+    await checkReload(async () => ({ code: 14, stdout: '' }), 'old');
     await checkReload(async () => ({ code: 12, stdout: '' }), 'new');
     await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'applied', 'success');
     await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'failed', 'warning');

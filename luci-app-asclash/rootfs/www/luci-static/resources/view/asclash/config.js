@@ -858,7 +858,7 @@ return view.extend({
                 }
                 const reloadAcceptedByHttp = httpCode === '204' || httpCode === '200';
                 const reloadRejected = /^4\d\d$/.test(httpCode) ||
-                    (!httpCode && [1, 2, 3, 4, 5, 13].includes(res.code));
+                    (!httpCode && [1, 2, 3, 4, 5, 11, 13, 14].includes(res.code));
                 if (!reloadAcceptedByHttp && !reloadRejected) {
                     notifyUnknownReload();
                     return;
@@ -876,7 +876,9 @@ return view.extend({
                         rollbackMessage = _('The previous configuration could not be restored: %s').format(rollbackError.message || String(rollbackError));
                     }
                     let detail = [res.stderr, responseBody].filter(Boolean).join('\n').trim();
-                    if (res.code === 4)
+                    if (res.code === 14)
+                        detail = _('Another source configuration operation is running. Please wait and try again.');
+                    else if (res.code === 4)
                         detail += ' ' + _('The API controller must use a loopback address for safe local reload.');
                     else if (res.code === 5)
                         detail += ' ' + _('The configured API secret contains unsupported line breaks.');

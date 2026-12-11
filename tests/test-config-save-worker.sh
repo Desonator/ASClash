@@ -189,6 +189,7 @@ mv "$work/custom/user.yaml" "$work/config.yaml"
 
 sed -e "s@/opt/clash@$work@g" \
     -e "s@/var/run/asclash-rules.flock@$work/operation.flock@g" \
+    -e "s@/var/run/asclash-config-source.flock@$work/source.flock@g" \
     -e "s@/tmp/clash/.meow-runtime.yaml@$work/meow-runtime.yaml@g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-reload" > "$work/reload"
 ln -s "$work/worker" "$work/bin/asclash-config-save"
@@ -207,12 +208,18 @@ exit 0
 EOF
 cat > "$work/bin/curl" <<'EOF'
 #!/bin/sh
+touch "$work/reload-request"
 printf '\n204'
 EOF
 chmod +x "$work/bin/nft" "$work/bin/curl"
 cat > "$work/lib/yaml-scalar.sh" <<'EOF'
 yaml_scalar() { [ "$1" != external-controller ] || printf ':9090\n'; }
 EOF
+status=0
+flock "$work/source.flock" sh "$work/reload" "$config_revision" > "$work/reload-reply" 2>&1 || status=$?
+[ "$status" -eq 14 ]
+[ ! -e "$work/reload-request" ]
+[ "$(flock -n "$work/operation.flock" true; printf '%s' "$?")" = 0 ]
 mv "$work/config.yaml" "$work/custom/first.yaml"
 cp "$work/custom/first.yaml" "$work/custom/second.yaml"
 ln -s custom/first.yaml "$work/config.yaml"
