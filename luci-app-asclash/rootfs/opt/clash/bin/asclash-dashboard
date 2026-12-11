@@ -1,22 +1,3 @@
 #!/bin/sh
-case "$#:${1:-}" in
-	1:controllers) ;;
-	1:status|1:preferences|1:removable)
-		exec 8>>/var/run/asclash-dashboard.flock || exit 1
-		flock -s 8 || exit 1
-		;;
-	1:sync-preferences)
-		exec 8>>/var/run/asclash-dashboard.flock || exit 1
-		flock 8 || exit 1
-		;;
-	1:default|1:fork|1:remove|2:select)
-		exec 8>>/var/run/asclash-dashboard.flock || exit 1
-		flock -n 8 || { printf '%s\n' 'Another dashboard operation is running' >&2; exit 1; }
-		;;
-	*) exit 2 ;;
-esac
-if [ "$1" = remove ]; then
-	exec 7>>/var/run/asclash-rules.flock || exit 1
-	flock -sn 7 || { printf '%s\n' 'Another ASClash operation is running' >&2; exit 1; }
-fi
-exec /opt/clash/lib/grouped-go/cidr-intersect dashboard "$@"
+[ "$#" -eq 1 ] && [ "$1" = controllers ] || exit 2
+exec /opt/clash/lib/grouped-go/cidr-intersect dashboard controllers

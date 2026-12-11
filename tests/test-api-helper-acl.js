@@ -11,6 +11,7 @@ const apiSource = fs.readFileSync(path.join(root, 'luci-app-asclash', 'rootfs', 
 const makefile = fs.readFileSync(path.join(root, 'luci-app-asclash', 'Makefile'), 'utf8');
 const updateAclPath = '/opt/clash/bin/asclash-update';
 const offloadAclPath = '/opt/clash/bin/asclash-offload';
+const dashboardAclPath = '/opt/clash/bin/asclash-dashboard';
 
 if (!readFiles['/opt/clash/bin/asclash-api']?.includes('exec'))
 	throw new Error('Read-only API helper is not executable for diagnostics');
@@ -34,6 +35,10 @@ if (!readFiles[offloadAclPath + ' status']?.includes('exec') ||
     !writeFiles[offloadAclPath + ' apply *']?.includes('exec') ||
     !writeFiles[offloadAclPath + ' confirm']?.includes('exec'))
 	throw new Error('Flow offload status or write actions have incorrect ACLs');
+if (!readFiles[dashboardAclPath + ' controllers']?.includes('exec') ||
+    Object.keys(readFiles).some(key => key.startsWith(dashboardAclPath) && key !== dashboardAclPath + ' controllers') ||
+    Object.keys(writeFiles).some(key => key.startsWith(dashboardAclPath)))
+	throw new Error('The dashboard helper must expose only read-only controller settings');
 if (/reload-config|update-(?:proxy|rule)-provider|providers-(?:proxies|rules)/.test(apiSource))
 	throw new Error('Read-scope API helper contains a mutating endpoint');
 

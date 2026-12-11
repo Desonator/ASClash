@@ -2920,74 +2920,14 @@ msgstr "Последняя успешная проверка или актива
 msgid "Last scheduled check: %s"
 msgstr "Последняя проверка по расписанию: %s"
 
-msgid "The dashboard launch URL must use HTTP or HTTPS."
-msgstr "URL для запуска панели должен использовать HTTP или HTTPS."
-
 msgid "The dashboard is disabled in the active configuration."
 msgstr "В активной конфигурации панель отключена."
 
 msgid "The active controller has no browser-accessible HTTP or HTTPS listener."
 msgstr "У активного контроллера нет доступного браузеру адреса HTTP или HTTPS."
 
-msgid "Dashboard settings"
-msgstr "Настройки веб-панели"
-
-msgid "Leave the launch URL empty to open the dashboard served by the active core. This setting does not change the dashboard archive URL."
-msgstr "Оставьте поле пустым, чтобы открыть панель активного ядра. Эта настройка не меняет URL архива панели."
-
-msgid "Dashboard launch URL"
-msgstr "URL для запуска панели"
-
 msgid "Dashboard operation failed."
-msgstr "Не удалось изменить настройки веб-панели."
-
-msgid "Updating dashboard selection…"
-msgstr "Применяется выбор веб-панели…"
-
-msgid "Use core dashboard or custom URL"
-msgstr "Использовать панель ядра или свой URL"
-
-msgid "Use Desonator Zashboard"
-msgstr "Использовать Zashboard от Desonator"
-
-msgid "Selecting Desonator Zashboard installs the verified release next to the current dashboard."
-msgstr "При выборе Zashboard от Desonator проверенная сборка устанавливается рядом с текущей панелью."
-
-msgid "Desonator Zashboard is selected."
-msgstr "Выбран Zashboard от Desonator."
+msgstr "Не удалось прочитать настройки веб-панели."
 
 msgid "Opening dashboard…"
 msgstr "Открывается веб-панель…"
-
-msgid "Desonator Zashboard"
-msgstr "Zashboard от Desonator"
-
-msgid "Custom dashboard URL"
-msgstr "Панель по своему URL"
-
-msgid "Core dashboard"
-msgstr "Панель ядра"
-
-msgid "Active dashboard"
-msgstr "Активная панель"
-
-msgid "Use this dashboard"
-msgstr "Использовать эту панель"
-
-msgid "Dashboard selection saved."
-msgstr "Выбор панели сохранён."
-
-msgid "Leave the URL empty to use the dashboard served by the core."
-msgstr "Оставьте URL пустым, чтобы использовать панель ядра."
-
-msgid "Installs the verified build alongside the current dashboard."
-msgstr "Проверенная сборка устанавливается рядом с текущей панелью."
-
-msgid "Loading dashboard settings…"
-msgstr "Загружаются настройки веб-панели…"
-
-msgid "Remove downloaded Zashboard"
-msgstr "Удалить скачанный Zashboard"
-
-msgid "Downloaded Zashboard removed."
-msgstr "Скачанный Zashboard удалён."

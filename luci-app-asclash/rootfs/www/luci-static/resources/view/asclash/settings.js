@@ -6,7 +6,6 @@
 'require network';
 'require uci';
 'require view.asclash.utils';
-'require view.asclash.dashboard as dashboard';
 
 view_asclash_utils.bumpRpcTimeout();
 
@@ -1962,16 +1961,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             _('Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash.')),
         diagnosticsFeedback
     ]));
-    const panel = dashboard.dashboardSettings(cardDescStyle, PANEL_BORDER);
-    const panelCard = settingsDisclosure(_('Dashboard settings'), [panel.content], cardHeaderStyle);
-    panelCard.style.margin = '0';
-    settingsContainer.appendChild(panelCard);
     const advanced = settingsDisclosure(_('Additional Settings'), [settingsContainer]);
-    const reloadDashboard = () => {
-        if (advanced.open && panelCard.open) panel.load();
-    };
-    panelCard.addEventListener('toggle', reloadDashboard);
-    advanced.addEventListener('toggle', reloadDashboard);
     return { dns, advanced };
 }
 
