@@ -61,6 +61,9 @@ nft 'add set inet clash proxy_servers { type ipv4_addr; flags interval; auto-mer
 nft 'add element inet clash proxy_servers { 192.0.2.10, 192.0.2.20 }'
 printf '%s\n' 192.0.2.10 192.0.2.20 > "$PROXY_SERVERS_APPLIED_FILE"
 
+update_rules
+[ ! -e "$SUBSCRIPTION_CACHE_FILE" ]
+printf '%s\n' '198.18.0.0/15|blacklist' > "$firewall_config_snapshot/fake-ip"
 if FAIL_COMMIT=true update_rules; then
     echo 'Injected nft commit failure was ignored' >&2
     exit 1

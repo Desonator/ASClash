@@ -89,7 +89,7 @@ When applying a Redir mode through LuCI, ASClash adds the `asclash-redir` TCP li
 <summary>How ASClash builds CIDR lists</summary>
 
 - For Tun modes, ASClash manages `clash-tun` and its routes. Mihomo's automatic routing and redirection for that interface are disabled. Redir accepts intercepted TCP connections on a local router listener. Tproxy preserves the original destination.
-- Fake-IP and real IPv4 addresses can reach the core via different paths. In `whitelist` and `rule` modes, ASClash extends interception with eligible CIDRs from inline rules and providers. Manual entries outside `AUTO-BEGIN` / `AUTO-END` in `/opt/clash/lst/fakeip-whitelist-ipcidr.txt` are preserved.
+- In `blacklist`, `whitelist` and `rule` modes, ASClash extends interception with eligible CIDRs from `rules` and providers. Manual entries outside `AUTO-BEGIN` / `AUTO-END` in `/opt/clash/lst/fakeip-whitelist-ipcidr.txt` are preserved.
 - Grouped AND supports IPv4 destinations from `IP-CIDR` or `RULE-SET` with `NETWORK`, `DST-PORT`, or both. Multiple CIDR operands intersect. This parser skips interception rules with `SRC-IP-CIDR`, `SRC-PORT`, or a final action of `DIRECT`, `REJECT`, `REJECT-DROP` or `PASS`.
 
 Example `rules` excerpt with protocol-only and destination-port-only conditions. Replace `VPN` with your proxy group name.
@@ -109,11 +109,25 @@ Set `AUTO_FAKEIP_WHITELIST="false"` in `/opt/clash/settings` to manage the uncon
 <details>
 <summary>Fake-IP, real addresses and bypass precedence</summary>
 
-ASClash reads the DNS mode from `dns.enhanced-mode`. In `fake-ip` mode, the core issues addresses from the configured range according to `fake-ip-filter-mode` and the filter. In `blacklist`, filter entries exempt domains from Fake-IP. In `whitelist`, matching domains receive Fake-IP. In `rule`, the core evaluates the ordered list of Fake-IP and real-IP actions. `redir-host` and `normal` do not use these Fake-IP range matches.
+Selective interception and CIDR/AND list generation require `dns.enable: true`, `dns.enhanced-mode: fake-ip`, and an explicit `fake-ip-filter-mode: blacklist`, `whitelist`, or `rule`. When the key is omitted, Mihomo defaults to `blacklist` for DNS while ASClash leaves automatic interception and CIDR/AND lists inactive. If clients use Mihomo DNS, set the mode explicitly so ASClash can intercept connections to the returned Fake-IP addresses.
+
+| `fake-ip-filter-mode` | What Mihomo DNS returns |
+| --- | --- |
+| `blacklist` | Domains in the filter receive real addresses. Other domains receive Fake-IP. |
+| `whitelist` | Domains in the filter receive Fake-IP. Other domains receive real addresses. |
+| `rule` | The first matching rule, read from top to bottom, selects `fake-ip` or `real-ip`. A final `MATCH,fake-ip` or `MATCH,real-ip` sets the answer for unmatched domains. |
+
+In `blacklist`, the CIDR interception list comes from supported entries under `rules` and the providers they reference. Domain exclusions in `fake-ip-filter` only determine the DNS answer. In `whitelist` and `rule`, the list builder also considers supported provider references in filter entries that assign Fake-IP.
+
+With `redir-host`, `normal` or the core's DNS disabled, ASClash leaves automatic TCP/UDP interception and CIDR/AND interception lists inactive. Features explicitly enabled in LuCI, such as DNS redirection, QUIC blocking, and device or subnet bypass, still apply. CIDR import for bypass works independently. Apply a Fake-IP mode change with a service restart.
 
 In `rule` mode, put the intended `real-ip` exceptions before overlapping `fake-ip` rules and finish the list with a suitable `MATCH` action. `RULE-SET,geosite-ru,real-ip` covers the entries in the selected `geosite-ru` provider. Use a separate suffix rule such as `DOMAIN-SUFFIX,ru,real-ip` for a DNS exception based on the whole zone suffix.
 
-Three decisions apply to a request. The core's DNS chooses the address to return. nftables decides whether to intercept the connection to that address. Mihomo then applies `rules` to connections that reach the core. A real address can still match a CIDR or grouped AND rule. `DIRECT` in Connections identifies a direct outbound connection from the core after interception. To inspect an individual connection, correlate a fresh DNS response with the original destination in conntrack. The dashboard may show the core's outbound address.
+Three decisions apply to a request. The core's DNS chooses the address to return. nftables decides whether to intercept the connection to that address. Mihomo then applies `rules` to connections that reach the core.
+
+**In all three modes, connections to Fake-IP and real IPv4 addresses that match an active CIDR interception rule go to Mihomo.** For grouped AND rules, the transport and destination port conditions must also match when specified. This applies to real DNS answers, including `MATCH,real-ip`, and connections made directly by IPv4. Real addresses with no interception match bypass the core. **Subnets that bypass the core** take precedence.
+
+`DIRECT` in Connections identifies a direct outbound connection from the core after interception. To inspect an individual connection, correlate a fresh DNS response with the original destination in conntrack. The dashboard may show the core's outbound address.
 
 The observed selective interception badge uses LAN traffic. After startup, it needs new connections to make an observation. Check service and core availability separately and, if needed, make client requests to destinations with different routing policies.
 

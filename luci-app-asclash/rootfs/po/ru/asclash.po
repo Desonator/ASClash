@@ -2714,8 +2714,8 @@ msgstr "При обратной политике подходящие DIRECT-д�
 msgid "Fake-IP filter assistant"
 msgstr "Помощник настройки Fake-IP"
 
-msgid "Previews a domain filter for whitelist and rule in the local editor. ASClash already parses supported IPv4 CIDR rules for firewall interception in both modes, including combinations with transport or destination port. The switch applies immediately without restarting Clash."
-msgstr "Показывает в локальном редакторе предпросмотр доменного фильтра для whitelist и rule. В обоих режимах ASClash уже разбирает поддерживаемые правила IPv4 CIDR для перехвата в firewall, включая сочетания с протоколом или портом назначения. Переключатель действует сразу, без перезапуска Clash."
+msgid "Previews a domain filter for whitelist and rule in the local editor. Automatic CIDR and AND interception lists require an explicit Fake-IP filter mode in YAML, including blacklist. Outside Fake-IP, ASClash applies the enabled LuCI features without automatic TCP/UDP interception. The switch applies immediately without restarting Clash."
+msgstr "Показывает в локальном редакторе предпросмотр доменного фильтра для whitelist и rule. Автоматические списки перехвата CIDR и AND требуют явно указанного в YAML режима фильтра Fake-IP, в том числе blacklist. Вне Fake-IP ASClash выполняет включённые функции LuCI без автоматического перехвата TCP/UDP. Переключатель действует сразу, без перезапуска Clash."
 
 msgid "Preview Fake-IP filter"
 msgstr "Предпросмотр Fake-IP-фильтра"
@@ -2946,3 +2946,6 @@ msgstr "Перед применением правок скачайте сохр
 
 msgid "%s (currently unavailable)"
 msgstr "%s (сейчас недоступен)"
+
+msgid "In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence."
+msgstr "В режимах Fake-IP blacklist, whitelist и rule ASClash передаёт соединение в Mihomo, если адрес назначения совпал с действующим правилом перехвата по CIDR, даже когда DNS вернул реальный IP. Для сгруппированных правил AND должны также совпасть указанные условия по протоколу и порту назначения. Дальнейший маршрут выбирает Mihomo. Подсети мимо ядра имеют приоритет."

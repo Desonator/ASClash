@@ -45,6 +45,9 @@ assert(mode(`dns: # router DNS
   enable: true
   enhanced-mode: "fake-ip"
   fake-ip-filter-mode: 'rule' # selective fake IP`));
+assert(mode('dns:\n  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-filter-mode: blacklist'));
+assert(!mode('dns:\n  enable: true\n  enhanced-mode: fake-ip'));
+assert(!mode('dns:\n  enable: true\n  enhanced-mode: redir-host\n  fake-ip-filter-mode: blacklist'));
 assert(!mode(`dns:
   enable: false
   enhanced-mode: fake-ip

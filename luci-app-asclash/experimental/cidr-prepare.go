@@ -729,6 +729,10 @@ var (
 
 func (c *firewallConfig) deriveRules() {
 	c.PlainCIDRs, c.GroupedRules = []string{}, []string{}
+	if c.FilterMode == "" {
+		c.ProxyProviders, c.AutoProviders, c.GroupedDiagnostics = []string{}, []string{}, []string{}
+		return
+	}
 	counts := map[string]int{}
 	samples := map[string]string{}
 	for _, rule := range c.firewallRules {
@@ -1555,9 +1559,6 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 		if !firewallCIDR.MatchString(ipRange) {
 			return result, fmt.Errorf("invalid dns.fake-ip-range: %q", ipRange)
 		}
-		if filter == "" {
-			filter = "blacklist"
-		}
 		result.FakeIPRange, result.FilterMode = ipRange, filter
 	}
 	return result, nil
@@ -1606,11 +1607,14 @@ func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 		providers = append(providers, strings.Join([]string{p.Name, p.Behavior, p.Type, p.Path}, "|"))
 	}
 	var fakeIP []string
-	if config.FakeIPRange != "" {
+	var groupedInputs, sourcePortBypass []string
+	if config.FilterMode != "" {
 		fakeIP = []string{config.FakeIPRange + "|" + config.FilterMode}
+		groupedInputs = config.groupedInputs
+		sourcePortBypass = config.sourcePortBypassRows()
 	}
 	var groupedInputBytes int
-	for _, line := range config.groupedInputs {
+	for _, line := range groupedInputs {
 		groupedInputBytes += len(line) + 1
 	}
 	for name, rows := range map[string][]string{
@@ -1618,9 +1622,9 @@ func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 		"auto-providers": config.AutoProviders, "plain-cidrs": config.PlainCIDRs,
 		"subscription-providers": subscriptions,
 		"proxy-servers":          config.proxyServers,
-		"grouped-inputs":         config.groupedInputs, "grouped-rules": config.GroupedRules,
+		"grouped-inputs":         groupedInputs, "grouped-rules": config.GroupedRules,
 		"grouped-diagnostics": config.GroupedDiagnostics,
-		"source-port-bypass":  config.sourcePortBypassRows(),
+		"source-port-bypass":  sourcePortBypass,
 	} {
 		// Omit oversized evidence. The parsed rules remain usable, but the
 		// Shell capture path will mark the evidence as incomplete.

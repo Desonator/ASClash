@@ -45,8 +45,8 @@ DETECTED_LAN=""
 DETECTED_WAN=""
 INCLUDED_INTERFACES=""
 EXCLUDED_INTERFACES=""
-# Populated in start() when fake-ip-filter-mode: whitelist or rule is detected
-FAKE_IP_FILTER_MODE="blacklist"
+# Empty when the active DNS configuration does not use Fake-IP.
+FAKE_IP_FILTER_MODE=""
 FAKEIP_WHITELIST_IPS_FILE="/tmp/clash/fakeip_whitelist_ips"
 # Auto-generate the fakeip whitelist IP-CIDR list from IP-CIDR entries found in
 # rule-providers that are referenced by rules with a non-DIRECT action. Set to
@@ -137,12 +137,12 @@ nft() {
     return "$rc"
 }
 
-# Helper: returns 0 if the current fake-ip-filter-mode is one of the modes that
-# leaves part of the traffic on real IPs (whitelist or rule). In both cases
-# /opt/clash/lst/fakeip-whitelist-ipcidr.txt is honored by the firewall to
-# mark traffic to specific real IPs for proxying.
+# The firewall snapshot provides a filter mode only when Fake-IP DNS is active.
 is_ipcidr_whitelist_mode() {
-    [ "$FAKE_IP_FILTER_MODE" = "whitelist" ] || [ "$FAKE_IP_FILTER_MODE" = "rule" ]
+    case "${1-${FAKE_IP_FILTER_MODE:-}}" in
+        blacklist|whitelist|rule) return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 acquire_update_lock() {
@@ -2726,25 +2726,20 @@ apply_nft_server_exclusions_mangle() {
     msg "Proxy server IPs excluded from proxy in mangle via nft set"
 }
 
-# For nftables - apply fake-ip or global marking in mangle chain
+# For nftables - mark Fake-IP and matching real IPv4 destinations.
 # TPROXY/TUN: both TCP and UDP get mark 0x0001
 # MIXED:      TCP gets 0x0001 (TPROXY → table 100 → lo), UDP gets 0x0003 (TUN → table 101 → clash-tun)
 apply_nft_marking_mangle() {
     local fake_ip_range="$1"
+    [ -n "$fake_ip_range" ] || return 0
     # In MIXED mode UDP uses a separate mark so it can be routed to a different table
     local udp_mark="$MARK_TPROXY"
     case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) udp_mark="$MARK_TUN_UDP" ;; esac
 
-    if [ -n "$fake_ip_range" ]; then
-        nft add rule inet clash CLASH_MARK ip daddr "$fake_ip_range" meta l4proto tcp counter meta mark set "$MARK_TPROXY"
-        nft add rule inet clash CLASH_MARK ip daddr "$fake_ip_range" meta l4proto udp counter meta mark set "$udp_mark"
-        msg "DEBUG: Marking applied only for fake-ip range: $fake_ip_range (UDP mark: $udp_mark)"
-    else
-        nft add rule inet clash CLASH_MARK meta l4proto tcp counter meta mark set "$MARK_TPROXY"
-        nft add rule inet clash CLASH_MARK meta l4proto udp counter meta mark set "$udp_mark"
-        msg "DEBUG: Marking applied for all traffic (UDP mark: $udp_mark)"
-    fi
-    # Additionally mark traffic to fakeip whitelist IP-CIDR entries (whitelist/rule modes)
+    nft add rule inet clash CLASH_MARK ip daddr "$fake_ip_range" meta l4proto tcp counter meta mark set "$MARK_TPROXY"
+    nft add rule inet clash CLASH_MARK ip daddr "$fake_ip_range" meta l4proto udp counter meta mark set "$udp_mark"
+    msg "DEBUG: Marking applied for fake-ip range: $fake_ip_range (UDP mark: $udp_mark)"
+    # Additionally mark destinations in the active Fake-IP CIDR list.
     if is_ipcidr_whitelist_mode && [ -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
         nft add rule inet clash CLASH_MARK ip daddr @fakeip_whitelist meta l4proto tcp counter meta mark set "$MARK_TPROXY"
         nft add rule inet clash CLASH_MARK ip daddr @fakeip_whitelist meta l4proto udp counter meta mark set "$udp_mark"
@@ -3158,7 +3153,7 @@ apply_nft_output_rules() {
 
         # Additionally mark locally generated traffic to fakeip whitelist
         # IP-CIDR entries before root bypass.
-        if { [ "$fake_ip_filter_mode" = "whitelist" ] || [ "$fake_ip_filter_mode" = "rule" ]; } && [ -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
+        if is_ipcidr_whitelist_mode "$fake_ip_filter_mode" && [ -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
             nft add rule inet clash output ip daddr @fakeip_whitelist meta mark 0 meta l4proto tcp counter meta mark set "$MARK_TPROXY"
             nft add rule inet clash output ip daddr @fakeip_whitelist meta l4proto udp counter meta mark set "$output_udp_mark"
             msg "DEBUG: OUTPUT: Marking also applied for fakeip whitelist IP-CIDR nft set"
@@ -3169,12 +3164,6 @@ apply_nft_output_rules() {
     # to fake-ip addresses keep their routing mark while ordinary root traffic
     # still bypasses the proxy.
     apply_nft_clash_exclusions_output
-
-    if [ -z "$fake_ip_range" ]; then
-        nft add rule inet clash output meta mark 0 meta l4proto tcp meta mark set "$MARK_TPROXY"
-        nft add rule inet clash output meta mark 0 meta l4proto udp meta mark set "$output_udp_mark"
-        msg "DEBUG: OUTPUT: Marking applied for all traffic"
-    fi
 
     msg "DEBUG: Output chain rules applied"
 }
@@ -3389,15 +3378,11 @@ build_nft_rules() {
 
     # The snapshot contains only leading DIRECT rules with NETWORK and SRC-PORT.
     local bypass_ports="${firewall_config_snapshot:-}/source-port-bypass"
-    if [ -n "${firewall_config_snapshot:-}" ] && [ -s "$bypass_ports" ]; then
+    if [ -n "$fake_ip_range" ] && [ -n "${firewall_config_snapshot:-}" ] && [ -s "$bypass_ports" ]; then
         local lan protocol port
         if lan=$(device_bypass_lan); then
             while IFS='|' read -r protocol port; do
-                if [ -n "$fake_ip_range" ]; then
-                    nft add rule inet clash CLASH_MARK iifname "$lan" ip daddr != "$fake_ip_range" "$protocol" sport "$port" counter return comment "asclash-sport-$protocol-$port" || return 1
-                else
-                    nft add rule inet clash CLASH_MARK iifname "$lan" meta nfproto ipv4 "$protocol" sport "$port" counter return comment "asclash-sport-$protocol-$port" || return 1
-                fi
+                nft add rule inet clash CLASH_MARK iifname "$lan" ip daddr != "$fake_ip_range" "$protocol" sport "$port" counter return comment "asclash-sport-$protocol-$port" || return 1
             done < "$bypass_ports"
         else
             warn "DIRECT source-port bypass skipped: could not identify the LAN interface"
@@ -3422,7 +3407,7 @@ build_nft_rules() {
 
     # Create nft set for fakeip whitelist IP-CIDR entries (always created so rules can reference it)
     nft add set inet clash fakeip_whitelist '{ type ipv4_addr; flags interval; auto-merge; }'
-    if { [ "$fake_ip_filter_mode" = "whitelist" ] || [ "$fake_ip_filter_mode" = "rule" ]; } && [ -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
+    if is_ipcidr_whitelist_mode "$fake_ip_filter_mode" && [ -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
         awk '
             BEGIN { count=0; line="" }
             {
@@ -3475,7 +3460,7 @@ build_nft_rules() {
 
     # Apply grouped provider/port rules after service, reserved-network and
     # proxy-server exclusions so those returns always take precedence.
-    if [ "$fake_ip_filter_mode" = "whitelist" ] || [ "$fake_ip_filter_mode" = "rule" ]; then
+    if is_ipcidr_whitelist_mode "$fake_ip_filter_mode"; then
         nft add chain inet clash CLASH_GROUPED
         nft add rule inet clash CLASH_MARK jump CLASH_GROUPED
         grouped_use_regular_chain=true apply_grouped_port_nft_rules || return 1
@@ -3513,12 +3498,15 @@ update_rules() {
 
     # Also refresh the auto-generated fakeip whitelist on this same cron cycle
     # (runs every 30 minutes by default). update_fakeip_whitelist_sets is a
-    # no-op when the current fake-ip-filter-mode is neither whitelist nor rule.
+    # skips generation when the active DNS configuration does not use Fake-IP.
     update_fakeip_whitelist_sets || {
         msg "ERROR: Failed to refresh fakeip whitelist/grouped rules"
         return 1
     }
     [ "$ASCLASH_UPDATE_DEFERRED" != "true" ] || return 0
+    if [ -n "${firewall_config_snapshot:-}" ] && [ ! -s "$firewall_config_snapshot/fake-ip" ]; then
+        return 0
+    fi
 
     # This function updates the cache and returns 0 on success
     cache_subscription_ips
@@ -3681,7 +3669,7 @@ teardown_routing_rules() {
 # untouched. If the file does not yet contain markers, the auto block is
 # appended; if it is already present, its body is replaced.
 # Skipped entirely when AUTO_FAKEIP_WHITELIST is not "true" or when the current
-# fake-ip-filter-mode is neither whitelist nor rule.
+# the active DNS configuration does not use Fake-IP.
 refresh_fakeip_whitelist_file() {
     profile_run plain_list refresh_fakeip_whitelist_file_impl
 }
@@ -3967,7 +3955,7 @@ update_fakeip_whitelist_sets() {
     fi
     load_all_settings_once
 
-    local fake_ip_config fake_ip_range fake_ip_filter_mode
+    local fake_ip_config fake_ip_range="" fake_ip_filter_mode=""
     fake_ip_config=$(profile_run config_parse extract_fake_ip_config) || {
         ASCLASH_FAKEIP_STATE="failed"
         ASCLASH_GROUPED_STATE="failed"
@@ -3980,11 +3968,11 @@ update_fakeip_whitelist_sets() {
         fake_ip_filter_mode="${fake_ip_config#*|}"
     fi
 
-    if [ "$fake_ip_filter_mode" != "whitelist" ] && [ "$fake_ip_filter_mode" != "rule" ]; then
+    if ! is_ipcidr_whitelist_mode "$fake_ip_filter_mode"; then
         ASCLASH_FAKEIP_STATE="disabled"
         ASCLASH_FAKEIP_ISSUES=""
         ASCLASH_GROUPED_STATE="disabled"
-        msg "fake-ip-filter-mode is '${fake_ip_filter_mode:-blacklist}', not 'whitelist'/'rule' — clearing fakeip sets if they exist"
+        msg "Fake-IP DNS inactive; clearing the derived CIDR set if present"
         set_list_progress "applying"
         if nft -t list set inet clash fakeip_whitelist >/dev/null 2>&1; then
             if ! nft flush set inet clash fakeip_whitelist 2>/dev/null; then
@@ -4415,17 +4403,7 @@ apply_firewall_policy() {
         return 1
     fi
 
-    local server_ips fake_ip_config fake_ip_range fake_ip_filter_mode
-    if [ "$reason" = update ]; then
-        server_ips=$(profile_run firewall_server_ips extract_server_ips strict) || {
-            warn "Proxy server addresses are incomplete; keeping the active firewall policy"
-            set_list_progress "failed"
-            return 1
-        }
-    else
-        server_ips=$(profile_run firewall_server_ips extract_server_ips) || return 1
-    fi
-    server_ips=$(printf '%s\n' "$server_ips" | LC_ALL=C sort -u) || return 1
+    local server_ips="" fake_ip_config fake_ip_range="" fake_ip_filter_mode=""
     fake_ip_config=$(profile_run config_parse extract_fake_ip_config) || {
         warn "Refusing to apply firewall rules because Fake-IP settings could not be parsed"
         set_list_progress "failed"
@@ -4436,14 +4414,22 @@ apply_firewall_policy() {
     if [ -n "$fake_ip_config" ]; then
         fake_ip_range="${fake_ip_config%|*}"
         fake_ip_filter_mode="${fake_ip_config#*|}"
+        if [ "$reason" = update ]; then
+            server_ips=$(profile_run firewall_server_ips extract_server_ips strict) || {
+                warn "Proxy server addresses are incomplete; keeping the active firewall policy"
+                set_list_progress "failed"
+                return 1
+            }
+        else
+            server_ips=$(profile_run firewall_server_ips extract_server_ips) || return 1
+        fi
+        server_ips=$(printf '%s\n' "$server_ips" | LC_ALL=C sort -u) || return 1
     fi
 
     # Expose filter mode globally so helper functions (apply_nft_marking_mangle etc.) can read it
-    FAKE_IP_FILTER_MODE="${fake_ip_filter_mode:-blacklist}"
+    FAKE_IP_FILTER_MODE="$fake_ip_filter_mode"
 
-    # Pre-load fakeip whitelist IP-CIDR entries when in whitelist or rule mode
-    # (both modes leave part of the traffic on real IPs and need firewall-level
-    # marking for services — see is_ipcidr_whitelist_mode()).
+    # Pre-load real IPv4 interception lists whenever Fake-IP DNS is active.
     if is_ipcidr_whitelist_mode; then
         # The core has not started yet, so tmpfs-backed rule-provider files may
         # be absent by design. Keep the last generated block and defer noisy
@@ -4475,7 +4461,7 @@ apply_firewall_policy() {
 
     if [ -n "$server_ips" ]; then
         msg "DEBUG: Extracted server IPs: $(echo "$server_ips" | tr '\n' ' ')"
-    else
+    elif [ -n "$fake_ip_range" ]; then
         msg "WARNING: No server IPs extracted from config"
     fi
 
@@ -4573,17 +4559,15 @@ UCI_EOF
     if [ "$ASCLASH_LIST_CYCLE_ACTIVE" != "true" ]; then
         write_list_diagnostics || warn "Could not save startup timing diagnostics"
     fi
-    if grouped_atomic_refresh_enabled &&
+    if is_ipcidr_whitelist_mode && grouped_atomic_refresh_enabled &&
        [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = true ] &&
        [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != true ]; then
-        if is_ipcidr_whitelist_mode; then
-            local applied_whitelist
-            if applied_whitelist=$(fakeip_whitelist_digest) && [ -n "$applied_whitelist" ]; then
-                printf '%s\n' "$applied_whitelist" > "$FAKEIP_WHITELIST_DIGEST_FILE" ||
-                    rm -f "$FAKEIP_WHITELIST_DIGEST_FILE"
-            else
+        local applied_whitelist
+        if applied_whitelist=$(fakeip_whitelist_digest) && [ -n "$applied_whitelist" ]; then
+            printf '%s\n' "$applied_whitelist" > "$FAKEIP_WHITELIST_DIGEST_FILE" ||
                 rm -f "$FAKEIP_WHITELIST_DIGEST_FILE"
-            fi
+        else
+            rm -f "$FAKEIP_WHITELIST_DIGEST_FILE"
         fi
         remember_grouped_refresh_policy
     fi
@@ -5082,7 +5066,8 @@ run_update_cycle() {
         [ "$ASCLASH_FAKEIP_STATE" = "checking" ] && ASCLASH_FAKEIP_STATE="error"
         [ "$ASCLASH_GROUPED_STATE" = "checking" ] && ASCLASH_GROUPED_STATE="error"
     fi
-    if [ "$update_rc" -eq 0 ] && [ "$ASCLASH_UPDATE_DEFERRED" != "true" ] && [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = "true" ]; then
+    if [ "$update_rc" -eq 0 ] && [ "$ASCLASH_UPDATE_DEFERRED" != "true" ] &&
+       [ "${ASCLASH_GROUPED_STATE:-}" != "disabled" ] && [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = "true" ]; then
         new_grouped_digest=""
         [ -f "$GROUPED_FAKEIP_DIGEST_FILE" ] && new_grouped_digest=$(cat "$GROUPED_FAKEIP_DIGEST_FILE" 2>/dev/null)
         applied_grouped_digest=$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" 2>/dev/null) || applied_grouped_digest=""

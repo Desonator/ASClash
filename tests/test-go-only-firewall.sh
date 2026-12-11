@@ -17,7 +17,7 @@ x-anchors:
   dns: &fake_dns
     enable: true
     enhanced-mode: fake-ip
-    fake-ip-filter-mode: whitelist
+    fake-ip-filter-mode: blacklist
 dns: *fake_dns
 rule-providers:
   alpha:
@@ -65,7 +65,7 @@ printf '%s\n' baseline > "$GROUPED_FAKEIP_DIGEST_FILE"
 cp "$GROUPED_FAKEIP_DIGEST_FILE" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
 
 verify_projection() {
-    [ "$(extract_fake_ip_config)" = '198.18.0.0/15|whitelist' ] &&
+    [ "$(extract_fake_ip_config)" = '198.18.0.0/15|blacklist' ] &&
         [ "$(extract_proxy_ip_cidr_rules)" = '192.0.2.1/32' ] &&
         [ "$(extract_grouped_port_rules '')" = 'RULE-SET:alpha|tcp||PROXY
 RULE-SET:beta|*|443|PROXY' ]
@@ -84,7 +84,7 @@ firewall_provider_content_rows() { printf '%s\n' "$2"; }
 fakeip_whitelist_source_key() { printf '%s\n' source-key; }
 hash() { [ "$1" = nft ]; }
 refresh_fakeip_whitelist_file() {
-    [ "$FAKE_IP_FILTER_MODE" = whitelist ] || return 1
+    [ "$FAKE_IP_FILTER_MODE" = blacklist ] || return 1
     FAKEIP_REFRESH_ISSUES= FAKEIP_REFRESH_FALLBACK=false FAKEIP_REFRESH_STATE=manual
 }
 stage_fakeip_whitelist_entries() { extract_proxy_ip_cidr_rules > "$FAKEIP_WHITELIST_IPS_FILE"; }

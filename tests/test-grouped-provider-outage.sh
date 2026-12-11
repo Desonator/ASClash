@@ -44,7 +44,8 @@ run cold
 assert_partial cold
 run changed-mode tun
 assert_partial changed-mode
-printf '%s\n' 'rules:' '  - AND,((RULE-SET,tcp),(NETWORK,tcp),(DST-PORT,443)),VPN' \
+printf '%s\n' 'dns: {enable: true, enhanced-mode: fake-ip, fake-ip-filter-mode: blacklist}' \
+    'rules:' '  - AND,((RULE-SET,tcp),(NETWORK,tcp),(DST-PORT,443)),VPN' \
     '  - AND,((RULE-SET,udp),(NETWORK,udp),(DST-PORT,50000)),VPN' > "$work/config.yaml"
 TEST_GROUPED_CONFIG="$work/config.yaml" run changed-config
 assert_partial changed-config

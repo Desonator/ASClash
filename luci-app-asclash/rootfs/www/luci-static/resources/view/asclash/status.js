@@ -570,7 +570,7 @@ function detectFakeIpWhitelistMode(configContent) {
     }
 
     return dns.enable === 'true' && dns['enhanced-mode'] === 'fake-ip' &&
-        ['whitelist', 'rule'].includes(dns['fake-ip-filter-mode']);
+        ['blacklist', 'whitelist', 'rule'].includes(dns['fake-ip-filter-mode']);
 }
 
 function readStatusCidrFile(path, fallback) {
@@ -722,7 +722,7 @@ return view.extend({
                     E('div', { 'class': 'asclash-faq-content' }, [
                         E('p', {}, _('The table reports CIDR entries by provider. Its counts describe the list contents; packet counters and network checks are available in Diagnostics.')),
                         E('p', { 'class': 'cbi-section-descr', 'style': 'margin-bottom: 10px;' },
-                            _('In Fake-IP whitelist and rule modes, nftables marks traffic to these IPv4 destinations for interception even when DNS returns real addresses.')
+                            _('In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence.')
                         ),
                         E('p', { 'class': 'cbi-section-descr', 'style': 'margin-bottom: 10px;' },
                             _('This block is generated automatically from IP-CIDR entries in providers referenced by non-DIRECT rules. It is refreshed on service start and every clash-rules update (every 30 minutes) only when the configuration or provider data changes.')
@@ -815,6 +815,7 @@ return view.extend({
                     E('summary', {}, _('FAQ')),
                     E('div', { 'class': 'asclash-faq-content' }, [
                         E('p', {}, _('Grouped rules match a destination CIDR and at least one additional condition. With NETWORK only, all destination ports of the selected protocol match. With DST-PORT only, the specified ports match both TCP and UDP. When both are specified, both must match.')),
+                        E('p', {}, _('In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence.')),
                         E('p', { 'class': 'cbi-section-descr' }, _('A packet must match the destination subnet and every condition shown in the row. A row may specify a transport, destination ports, or both.')),
                         E('p', { 'class': 'cbi-section-descr' }, _('This block is generated from IP-CIDR entries in AND rules, specified directly or through providers referenced by non-DIRECT rules. Entries are loaded into separate nftables IPv4 sets; port ranges and transport are preserved instead of expanding into IP/port pairs. It is refreshed on service start and every clash-rules update (every 30 minutes) only when the configuration, rules or provider data changes.'))
                     ])

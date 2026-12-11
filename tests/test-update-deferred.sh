@@ -7,6 +7,7 @@ TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
 sed -n -e '/^update_rules() {/,/^}/p' \
+    -e '/^is_ipcidr_whitelist_mode() {/,/^}/p' \
     -e '/^update_fakeip_whitelist_sets() {/,/^}/p' "$RULES_SCRIPT" |
     sed "s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/update-function.sh"
 

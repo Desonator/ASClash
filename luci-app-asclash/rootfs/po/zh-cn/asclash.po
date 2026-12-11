@@ -2204,3 +2204,9 @@ msgstr "应用修改前，请下载已保存的草稿并加载当前配置。"
 
 msgid "%s (currently unavailable)"
 msgstr "%s（当前不可用）"
+
+msgid "Previews a domain filter for whitelist and rule in the local editor. Automatic CIDR and AND interception lists require an explicit Fake-IP filter mode in YAML, including blacklist. Outside Fake-IP, ASClash applies the enabled LuCI features without automatic TCP/UDP interception. The switch applies immediately without restarting Clash."
+msgstr "在本地编辑器中预览 whitelist 和 rule 的域名过滤器。CIDR 和 AND 自动拦截列表要求在 YAML 中显式指定 Fake-IP 过滤模式，包括 blacklist。Fake-IP 未启用时，ASClash 仍应用在 LuCI 中启用的功能，但不会自动拦截 TCP/UDP。开关立即生效，无需重启 Clash。"
+
+msgid "In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence."
+msgstr "在 Fake-IP 的 blacklist、whitelist 和 rule 模式下，即使 DNS 返回真实 IP，只要目标地址命中生效的 CIDR 拦截规则，ASClash 就会将连接交给 Mihomo。对于分组 AND 规则，还需匹配已指定的传输协议和目标端口。之后由 Mihomo 决定如何路由该连接。绕过内核的子网优先。"

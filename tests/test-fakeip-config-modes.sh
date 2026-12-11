@@ -28,16 +28,24 @@ dns:
   enhanced-mode: "$mode"
   fake-ip-range: "198.18.0.0/15"
   fake-ip-filter-mode: "$filter_mode"
+rules:
+  - IP-CIDR,203.0.113.0/24,PROXY
+  - AND,((IP-CIDR,192.0.2.0/24),(NETWORK,tcp),(DST-PORT,443)),PROXY
 EOF
 		actual=$(check_fake_ip "$TEST_DIR/config.yaml")
 		case "$mode" in
 			fake-ip)
+				grep -Fxq '203.0.113.0/24' "$TEST_DIR/plain-cidrs"
+				grep -Fxq 'IP-CIDR:192.0.2.0/24|tcp|443|PROXY' "$TEST_DIR/grouped-rules"
 				[ "$actual" = "198.18.0.0/15|$filter_mode" ] || {
 					printf 'Unexpected fake-ip parse result for %s/%s: %s\n' "$mode" "$filter_mode" "$actual" >&2
 					exit 1
 				}
 				;;
 			redir-host|normal)
+				[ ! -s "$TEST_DIR/plain-cidrs" ]
+				[ ! -s "$TEST_DIR/grouped-rules" ]
+				[ ! -s "$TEST_DIR/grouped-inputs" ]
 				[ -z "$actual" ] || {
 					printf 'Expected no fake-ip policy for %s/%s, got: %s\n' "$mode" "$filter_mode" "$actual" >&2
 					exit 1
@@ -46,6 +54,46 @@ EOF
 		esac
 	done
 done
+
+(
+	eval "$(extract_function is_ipcidr_whitelist_mode)"
+	eval "$(extract_function apply_nft_marking_mangle)"
+	eval "$(extract_function apply_nft_output_rules)"
+	nft() { printf '%s\n' "$*"; }
+	msg() { :; }
+	apply_nft_interface_exclusion_output() { :; }
+	apply_nft_clash_exclusions_output() { :; }
+	FAKEIP_WHITELIST_IPS_FILE="$TEST_DIR/cidrs"
+	printf '%s\n' '203.0.113.0/24' > "$FAKEIP_WHITELIST_IPS_FILE"
+	PROXY_MODE=mixed MARK_TPROXY=1 MARK_TUN_UDP=3 MARK_CLASH_ROUTING=2 RESERVED_NETWORKS=
+	for FAKE_IP_FILTER_MODE in blacklist whitelist rule; do
+		apply_nft_marking_mangle 198.18.0.0/15 > "$TEST_DIR/mangle"
+		apply_nft_output_rules '' '' "$FAKE_IP_FILTER_MODE" 198.18.0.0/15 > "$TEST_DIR/output"
+		grep -Fq 'ip daddr 198.18.0.0/15 meta l4proto tcp' "$TEST_DIR/mangle"
+		grep -Fq 'ip daddr @fakeip_whitelist meta l4proto udp' "$TEST_DIR/mangle"
+		grep -Fq 'ip daddr @fakeip_whitelist meta mark 0 meta l4proto tcp' "$TEST_DIR/output"
+	done
+	FAKE_IP_FILTER_MODE=
+	apply_nft_marking_mangle '' > "$TEST_DIR/mangle"
+	apply_nft_output_rules '' '' '' '' > "$TEST_DIR/output"
+	[ ! -s "$TEST_DIR/mangle" ]
+	if grep -Fq 'meta mark set' "$TEST_DIR/output"; then exit 1; fi
+	grep -Fq 'ip daddr @direct_subnets return' "$TEST_DIR/output"
+)
+
+cat > "$TEST_DIR/config.yaml" <<'EOF'
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  # fake-ip-filter-mode: blacklist
+rules:
+  - IP-CIDR,203.0.113.0/24,PROXY
+  - AND,((IP-CIDR,192.0.2.0/24),(NETWORK,tcp),(DST-PORT,443)),PROXY
+EOF
+[ -z "$(check_fake_ip "$TEST_DIR/config.yaml")" ]
+[ ! -s "$TEST_DIR/plain-cidrs" ]
+[ ! -s "$TEST_DIR/grouped-rules" ]
+[ ! -s "$TEST_DIR/grouped-inputs" ]
 
 cat > "$TEST_DIR/config.yaml" <<'EOF'
 dns:

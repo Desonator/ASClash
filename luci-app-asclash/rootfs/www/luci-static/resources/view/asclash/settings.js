@@ -1956,6 +1956,8 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         E('div', { style: cardDescStyle },
             _('The reverse policy gives eligible DIRECT domains real IPs and sends remaining domains to Mihomo via Fake-IP.')),
         E('div', { style: cardDescStyle },
+            _('In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence.')),
+        E('div', { style: cardDescStyle },
             _('Connections made directly to an IPv4 address bypass DNS. ASClash sends them to Mihomo only when an interception rule matches. Add IP-CIDR entries or an IP-CIDR provider with a proxy rule in rules. Supported AND rules can narrow interception by transport or destination port.')),
         E('div', { style: cardDescStyle },
             _('To bypass Mihomo by destination address, add IPv4 CIDRs manually or import a GitHub list under Subnets that bypass the core. These exclusions take precedence over IP-CIDR interception and apply to the entire subnet. AND, protocol and destination port conditions are unavailable here.'))
@@ -1968,7 +1970,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             assistant, E('span', {}, '🧩 ' + _('Fake-IP filter assistant'))
         ]),
         E('div', { style: cardDescStyle },
-            _('Previews a domain filter for whitelist and rule in the local editor. ASClash already parses supported IPv4 CIDR rules for firewall interception in both modes, including combinations with transport or destination port. The switch applies immediately without restarting Clash.')),
+            _('Previews a domain filter for whitelist and rule in the local editor. Automatic CIDR and AND interception lists require an explicit Fake-IP filter mode in YAML, including blacklist. Outside Fake-IP, ASClash applies the enabled LuCI features without automatic TCP/UDP interception. The switch applies immediately without restarting Clash.')),
         strategy,
         assistantFeedback,
         strategyFeedback

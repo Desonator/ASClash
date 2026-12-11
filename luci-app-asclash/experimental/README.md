@@ -6,7 +6,7 @@ OpenWrt packages build the Go code in this directory as `cidr-intersect` and ins
 
 ## Firewall input and provider lists
 
-The helper reads the firewall-relevant parts of the core's YAML, prepares IPv4 sets and renders grouped rules. The running policy stays in place when preparation fails.
+The helper reads the firewall-relevant parts of the core's YAML and prepares IPv4 interception data when Fake-IP DNS is active and the configuration explicitly selects `blacklist`, `whitelist` or `rule`. Otherwise the firewall snapshot omits the derived interception lists. Direct-subnet bypass preparation has its own input and still runs. The running policy stays in place when preparation fails.
 
 <details>
 <summary>How grouped AND inputs become nftables rules</summary>

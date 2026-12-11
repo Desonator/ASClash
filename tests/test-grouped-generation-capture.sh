@@ -168,7 +168,7 @@ echo 'Grouped renderer snapshot tests passed.'
 run="$tmp/renderer-sources"
 mkdir "$run"
 decoded='AND,((RULE-SET,top),(NETWORK,tcp),(DST-PORT,443)),VPN'
-printf 'rules:\n  - %s # comment\n' "$decoded" > "$tmp/grouped-config.yaml"
+printf 'dns: {enable: true, enhanced-mode: fake-ip, fake-ip-filter-mode: blacklist}\nrules:\n  - %s # comment\n' "$decoded" > "$tmp/grouped-config.yaml"
 TEST_GROUPED_CONFIG="$tmp/grouped-config.yaml" TEST_APPLY_GROUPED=1 TEST_CAPTURE_SOURCES=1 TEST_PROXY_RULE_SET_NAMES=voice ASCLASH_CAPTURE_GROUPED_RENDERER=false \
     sh "$harness" "$rules_script" "$tmp/providers" "$tmp/rules" "$tmp/manifest" "$run"
 set -- "$run/runtime"/grouped-shadow.*

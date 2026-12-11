@@ -98,5 +98,11 @@ readiness
 AUTO_FAKEIP_WHITELIST=true
 GROUPED_FAKEIP_PORT_RULES_ENABLED=true
 config blacklist
+blocked 'missing rule provider in blacklist mode'
+printf '%s\n' data > "$work/nested.txt"
+rm "$work/auto-colon.txt" "$work/auto-comma.txt"
+readiness
+rm "$work/nested.txt" "$work/top.txt"
+sed -i 's/enhanced-mode: fake-ip/enhanced-mode: redir-host/' "$CONFIG_FILE"
 readiness
 echo 'Rule-provider readiness tests passed.'

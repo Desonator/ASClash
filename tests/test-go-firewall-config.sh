@@ -266,6 +266,7 @@ x-anchors:
     path: ./default.yaml
     interval: 86400
     proxy: VPN
+dns: {enable: true, enhanced-mode: fake-ip, fake-ip-filter-mode: blacklist}
 rule-providers:
   alpha:
     path: ./alpha.txt
