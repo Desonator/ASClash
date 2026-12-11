@@ -35,7 +35,11 @@ for (const browser of [chromium, chrome]) {
 assert.equal(dashboardUrl(configFor(':9090', ':4190'), 'router.lan', firefox),
     'http://router.lan:9090/ui/');
 assert.throws(() => dashboardUrl(configFor('', ':4190'), 'router.lan', firefox), /browser-accessible/);
-for (const listener of ['127.0.0.2:9090', '[::1]:9090', '/tmp/mihomo.sock', '', ':70000']) {
+assert.equal(dashboardUrl(configFor('localhost-router.lan:9090'), 'router.lan'),
+    'http://localhost-router.lan:9090/ui/');
+assert.equal(dashboardUrl(configFor('127.example.lan:9090'), 'router.lan'), 'http://127.example.lan:9090/ui/');
+for (const listener of ['localhost:9090', 'LOCALHOST.:9090', '127.0.0.2:9090', '[::1]:9090',
+    '[::ffff:127.0.0.2]:9090', '/tmp/mihomo.sock', '', ':70000']) {
     assert.throws(() => dashboardUrl(configFor(listener), 'router.lan'), /browser-accessible/);
 }
 assert.throws(() => dashboardUrl({ enabled: false, controller: ':9090' }, 'router.lan'), /disabled/);

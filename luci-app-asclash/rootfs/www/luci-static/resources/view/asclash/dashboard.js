@@ -37,7 +37,7 @@ function dashboardUrl(config, routerHost, browser = globalThis.navigator) {
         } catch {
             continue;
         }
-        if (/^(?:localhost\.?|127\.|\[::1\]|\[::ffff:7f[0-9a-f]{2}:)/i.test(url.hostname)) continue;
+        if (/^(?:localhost\.?$|127(?:\.\d{1,3}){3}$|\[::1\]$|\[::ffff:7f[0-9a-f]{2}:)/i.test(url.hostname)) continue;
         return url.href;
     }
     throw new Error(_('The active controller has no browser-accessible HTTP or HTTPS listener.'));
