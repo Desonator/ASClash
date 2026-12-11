@@ -133,9 +133,10 @@ async function checkDraftOnSourceSwitch() {
 	assert.equal(activate.disabled, true);
 }
 
-async function checkStaleReleaseRefresh() {
-	const oldRepo = 'MetaCubeX/mihomo';
-	const newRepo = 'legiz-ru/Prizrak-Core';
+const officialRepo = 'MetaCubeX/mihomo';
+const alternativeRepo = 'legiz-ru/Prizrak-Core';
+
+async function openKernelSection({ latestRelease, detectArchitecture = async () => 'arm64', installKernel }) {
 	const elements = new Map();
 	const createElement = (tag, _attributes, children) => {
 		const element = {
@@ -150,23 +151,22 @@ async function checkStaleReleaseRefresh() {
 		if (typeof children === 'string') elements.set(children, element);
 		return element;
 	};
-	let finishOld;
-	const oldRelease = new Promise(resolve => { finishOld = resolve; });
 	const dependencies = {
 		E: createElement,
 		_: value => value.includes('%s') ? { format: text => value.replace('%s', text) } : value,
 		view_asclash_utils: {
 			isLightTheme: () => true,
-			detectMihomoArchitecture: async () => 'arm64',
-			findMihomoReleaseAsset: release => release?.compatible
+			detectMihomoArchitecture: detectArchitecture,
+			findMihomoReleaseAsset: release => release?.compatible ? { browser_download_url: release.url } : null
 		},
 		coreIdentity: { coreIcon: () => '' },
 		createKernelCandidatePanel: () => ({ panel: {}, refresh: async () => {} }),
 		setTimeout: () => {}, setInterval: () => {},
-		OFFICIAL_REPO: oldRepo, PRIZRAK_REPO: newRepo, PAUSED_REPO: 'paused/repo', REPO_PATTERN: /\//,
+		OFFICIAL_REPO: officialRepo, PRIZRAK_REPO: alternativeRepo, PAUSED_REPO: 'paused/repo', REPO_PATTERN: /\//,
 		installedStatus: async () => ({ installed: false }),
-		latestRelease: repo => repo === oldRepo ? oldRelease : Promise.resolve({ repo, compatible: false }),
-		readRepository: async () => oldRepo,
+		latestRelease,
+		installKernel,
+		readRepository: async () => officialRepo,
 		saveRepository: async () => {},
 		ui: { addNotification() {} }
 	};
@@ -174,6 +174,15 @@ async function checkStaleReleaseRefresh() {
 		source.slice(end, source.lastIndexOf('return L.Class.extend(')) + '\nreturn createKernelManagementSection;');
 	makeSection(...Object.values(dependencies))({ append() {} });
 	await new Promise(setImmediate);
+	return elements;
+}
+
+async function checkStaleReleaseRefresh() {
+	let finishOld;
+	const oldRelease = new Promise(resolve => { finishOld = resolve; });
+	const elements = await openKernelSection({
+		latestRelease: repo => repo === officialRepo ? oldRelease : Promise.resolve({ repo, compatible: false })
+	});
 	elements.get('source').value = 'prizrak';
 	await elements.get('Save release source').click();
 	const status = elements.get('Checking kernel status...');
@@ -181,16 +190,49 @@ async function checkStaleReleaseRefresh() {
 	assert.match(JSON.stringify(status.children), /No compatible kernel binary/);
 	assert.equal(download.disabled, true);
 
-	finishOld({ repo: oldRepo, version: 'old-version', compatible: true });
+	finishOld({ repo: officialRepo, version: 'old-version', compatible: true });
 	await new Promise(setImmediate);
 	assert.match(JSON.stringify(status.children), /No compatible kernel binary/);
 	assert.equal(download.disabled, true);
+}
+
+async function checkDownloadOnSourceSwitch() {
+	let finishArchitecture;
+	const slowDetection = new Promise(resolve => { finishArchitecture = resolve; });
+	let delayDetection = false;
+	const installed = [];
+	const elements = await openKernelSection({
+		latestRelease: async repo => ({ repo, compatible: true, url: 'https://github.com/' + repo + '/releases/download/v1/core.gz' }),
+		detectArchitecture: () => {
+			if (!delayDetection) return Promise.resolve('arm64');
+			delayDetection = false;
+			return slowDetection;
+		},
+		installKernel: async (url, repo) => { installed.push({ url, repo }); }
+	});
+	const download = elements.get('Download Latest Kernel');
+	assert.equal(download.disabled, false);
+	delayDetection = true;
+	const job = download.click();
+	elements.get('source').value = 'prizrak';
+	await elements.get('Save release source').click();
+	assert.equal(download.disabled, true);
+	assert.equal(download.textContent, 'Downloading...');
+	await download.click();
+	finishArchitecture('arm64');
+	await job;
+	assert.deepEqual(installed, [{
+		url: 'https://github.com/' + officialRepo + '/releases/download/v1/core.gz',
+		repo: officialRepo
+	}]);
+	assert.equal(download.disabled, false);
 }
 
 (async () => {
 	await checkKernelIdentity();
 	await checkDraftOnSourceSwitch();
 	await checkStaleReleaseRefresh();
+	await checkDownloadOnSourceSwitch();
 	const utilsSource = fs.readFileSync(path.join(path.dirname(sourcePath), 'utils.js'), 'utf8');
 	const selector = utilsSource.slice(utilsSource.indexOf('async function detectMihomoArchitecture()'),
 		utilsSource.indexOf('return L.Class.extend('));

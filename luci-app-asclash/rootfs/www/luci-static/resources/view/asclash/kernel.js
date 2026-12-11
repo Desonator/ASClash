@@ -463,13 +463,14 @@ function createKernelManagementSection(runtimeBadges) {
 
 	let repo = OFFICIAL_REPO;
 	let refreshRevision = 0;
+	let downloading = false;
 	async function refresh() {
 		const revision = ++refreshRevision;
 		const selectedRepo = repo;
 		refreshRuntimeState();
 		candidatePanel.refresh(selectedRepo).catch(() => {});
 		downloadButton.disabled = true;
-		downloadButton.textContent = _('Checking...');
+		if (!downloading) downloadButton.textContent = _('Checking...');
 		try {
 			const [installed, arch, release] = await Promise.all([
 				installedStatus(), view_asclash_utils.detectMihomoArchitecture(), latestRelease(selectedRepo).catch(() => null)
@@ -496,19 +497,21 @@ function createKernelManagementSection(runtimeBadges) {
 					`🚀 ${_('Latest Available')}: ${release.version}`,
 					...(upToDate ? [separator(), `✨ ${_('Kernel is up to date')}`] : [])
 				]));
-				downloadButton.textContent = installed.installed ? (upToDate ? _('Reinstall Kernel') : _('Download Update')) : _('Download Latest Kernel');
-				downloadButton.disabled = false;
+				if (!downloading) {
+					downloadButton.textContent = installed.installed ? (upToDate ? _('Reinstall Kernel') : _('Download Update')) : _('Download Latest Kernel');
+					downloadButton.disabled = false;
+				}
 			} else {
 				rows.push(E('div', { style: 'margin-top:5px;color:#dc3545' },
 					selectedRepo.toLowerCase() === PAUSED_REPO ? _('Meow-rs downloads are paused. Select and save another source.')
 						: release ? _('No compatible kernel binary in the latest release.') : _('Failed to check latest version')));
-				downloadButton.textContent = _('Download Latest Kernel');
+				if (!downloading) downloadButton.textContent = _('Download Latest Kernel');
 			}
 			statusContent.replaceChildren(...rows);
 		} catch (e) {
 			if (revision !== refreshRevision) return;
 			statusContent.textContent = _('Failed to check kernel status: %s').format(e.message);
-			downloadButton.textContent = _('Download Latest Kernel');
+			if (!downloading) downloadButton.textContent = _('Download Latest Kernel');
 		}
 	}
 	readRepository().then(value => {
@@ -544,17 +547,23 @@ function createKernelManagementSection(runtimeBadges) {
 		} finally { saveButton.disabled = false; }
 	});
 	downloadButton.addEventListener('click', async () => {
+		if (downloading) return;
+		const selectedRepo = repo;
+		downloading = true;
 		downloadButton.disabled = true;
 		downloadButton.textContent = _('Downloading...');
 		try {
 			const arch = await view_asclash_utils.detectMihomoArchitecture();
-			const release = await latestRelease(repo);
+			const release = await latestRelease(selectedRepo);
 			const asset = view_asclash_utils.findMihomoReleaseAsset(release, arch);
-			if (!asset) throw new Error(_('No compatible binary found for architecture %s in %s').format(arch, repo));
+			if (!asset) throw new Error(_('No compatible binary found for architecture %s in %s').format(arch, selectedRepo));
 			await installKernel(asset.browser_download_url, release.repo);
 		} catch (e) {
 			ui.addNotification(null, E('p', _('Download failed: %s').format(e.message)), 'error');
-		} finally { await refresh(); }
+		} finally {
+			downloading = false;
+			await refresh();
+		}
 	});
 	refreshButton.addEventListener('click', () => refresh());
 	restartButton.addEventListener('click', async function() {
