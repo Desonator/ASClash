@@ -1895,6 +1895,9 @@ msgstr "Не удалось получить состояние службы Cla
 msgid "Could not confirm that Clash stopped. Check the system log."
 msgstr "Не удалось подтвердить остановку Clash. Проверьте системный журнал."
 
+msgid "Could not confirm that Clash started. Check the system log."
+msgstr "Не удалось подтвердить запуск Clash. Проверьте системный журнал."
+
 msgid "Could not change the Clash service state: %s"
 msgstr "Не удалось изменить состояние службы Clash: %s"
 

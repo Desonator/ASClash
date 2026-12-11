@@ -1878,6 +1878,9 @@ msgstr "无法读取 Clash 服务状态。"
 msgid "Could not confirm that Clash stopped. Check the system log."
 msgstr "无法确认 Clash 已停止。请检查系统日志。"
 
+msgid "Could not confirm that Clash started. Check the system log."
+msgstr "无法确认 Clash 已启动。请检查系统日志。"
+
 msgid "Could not change the Clash service state: %s"
 msgstr "无法更改 Clash 服务状态：%s"
 

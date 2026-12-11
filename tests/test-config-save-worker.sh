@@ -249,6 +249,14 @@ mv "$work/custom/first.yaml" "$work/config.yaml"
 
 cat > "$work/bin/jsonfilter" <<'EOF'
 #!/bin/sh
+if [ "$1" = -s ]; then
+    case "$4:$2" in
+        '@:'\{*\}) printf '%s\n' "$2" ;;
+        '@.clash.instances.*.running:'*'"running":true'*) printf '%s\n' true ;;
+        *) exit 1 ;;
+    esac
+    exit
+fi
 sed -n 's/^{"mode":"\([^"]*\)"}$/\1/p' "$2"
 EOF
 chmod +x "$work/bin/jsonfilter"
@@ -317,6 +325,11 @@ printf '%s\n' 'Settings pair rollback, first save and stale revision guards pass
 cat > "$work/init-clash" <<'EOF'
 #!/bin/sh
 case "$1" in
+    start|stop|enable|disable)
+        [ ! -e /proc/self/fd/8 ] || exit 2
+        if flock -n "$work/source.flock" true; then exit 2; fi
+        printf '%s\n' "$1" >> "$work/service-actions"
+        [ ! -f "$work/fail-$1" ] ;;
     restart)
         flock -n "$work/operation.flock" true || exit 1
         # Init runs without the inherited descriptor, while the worker owns the lock.
@@ -357,3 +370,53 @@ grep -Fxq 'first-restart|failed' "$work/status-first-restart"
 [ "$(cat "$work/source-start-during-restart")" = 75 ]
 [ ! -e "$work/source-status-during-restart" ]
 [ -f "$work/settings.tmp-source-during-restart" ]
+
+cat > "$work/bin/ubus" <<'EOF'
+#!/bin/sh
+if [ -f "$work/ubus-fails" ]; then exit 1; fi
+if [ -f "$work/ubus-transient" ]; then
+    rm "$work/ubus-transient"
+    exit 1
+fi
+cat "$work/service-status"
+EOF
+cat > "$work/bin/sleep" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$work/bin/ubus" "$work/bin/sleep"
+
+for action in start stop; do
+    status=0
+    flock "$work/source.flock" sh "$work/worker" service-state "$action" 2>"$work/error" || status=$?
+    [ "$status" -eq 75 ]
+done
+[ ! -e "$work/service-actions" ]
+
+printf '%s\n' '{"clash":{"instances":{"instance":{"running":true}}}}' > "$work/service-status"
+touch "$work/fail-start"
+if sh "$work/worker" service-state start; then exit 1; fi
+grep -Fxq start "$work/service-actions"
+[ "$(wc -l < "$work/service-actions")" -eq 1 ]
+rm "$work/fail-start"
+: > "$work/service-actions"
+[ "$(sh "$work/worker" service-state start)" = running ]
+printf '%s\n' start enable > "$work/expected"
+cmp "$work/expected" "$work/service-actions"
+
+: > "$work/service-actions"
+touch "$work/ubus-fails"
+status=0
+sh "$work/worker" service-state stop >"$work/stop-result" || status=$?
+[ "$status" -eq 1 ]
+grep -Fxq unconfirmed "$work/stop-result"
+printf '%s\n' stop > "$work/expected"
+cmp "$work/expected" "$work/service-actions"
+
+: > "$work/service-actions"
+rm "$work/ubus-fails"
+touch "$work/ubus-transient"
+printf '%s\n' '{}' > "$work/service-status"
+[ "$(sh "$work/worker" service-state stop)" = stopped ]
+printf '%s\n' stop disable > "$work/expected"
+cmp "$work/expected" "$work/service-actions"

@@ -28,15 +28,15 @@ const getServiceStatus = function(fallback) {
 };
 
 async function runServiceAction(action) {
-    const result = await fs.exec('/etc/init.d/clash', [action]);
+    const result = await fs.exec('/opt/clash/bin/asclash-config-save', ['service-state', action]);
+    const state = (result.stdout || '').trim();
+    if (startStopButton && (state === 'running' || state === 'stopped'))
+        startStopButton.textContent = state === 'running' ? _('Stop Service') : _('Start Service');
+    if (state === 'unconfirmed')
+        throw new Error(action === 'start' ? _('Could not confirm that Clash started. Check the system log.')
+            : _('Could not confirm that Clash stopped. Check the system log.'));
     if (result.code !== 0)
         throw new Error((result.stderr || result.stdout || '').trim() || 'exit ' + result.code);
-}
-
-function notifyRestartPending() {
-    ui.addNotification(null, E('p',
-        _('Service is still restarting — it may take longer on a slow connection. Reload the page in a moment to check its status.')
-    ), 'warning');
 }
 
 function watchListProgress(previous) {
@@ -47,35 +47,19 @@ async function toggleService() {
     if (serviceActionInProgress) return;
     setServiceActionInProgress(true);
     try {
-        const readServiceState = () => getServiceStatus(null);
-        const running = await readServiceState();
+        const running = await getServiceStatus(null);
         if (running === null)
             throw new Error(_('Could not read the Clash service status.'));
-        const target = !running;
-        const progressBefore = target ? await view_asclash_utils.getListProgress() : '';
         if (running) {
             await runServiceAction('stop');
         } else {
+            const progressBefore = await view_asclash_utils.getListProgress();
             ui.addNotification(null, E('p', _('Clash is starting. Cached or currently available lists are applied first; provider-backed lists may be refreshed after the core starts.')), 'info');
             await runServiceAction('start');
             watchListProgress(progressBefore);
-        }
-
-        if (await view_asclash_utils.waitForServiceStatus(readServiceState, target)) {
-            if (target) {
-                if (startStopButton) startStopButton.textContent = _('Stop Service');
-                await runServiceAction('enable');
-                const progress = await view_asclash_utils.waitForListProgress(progressBefore, 90000);
-                if (!progress)
-                    ui.addNotification(null, E('p', _('The service started, but list application could not be confirmed yet. Check Diagnostics and the system log.')), 'warning');
-            } else {
-                if (startStopButton) startStopButton.textContent = _('Start Service');
-                await runServiceAction('disable');
-            }
-        } else {
-            if (!target)
-                throw new Error(_('Could not confirm that Clash stopped. Check the system log.'));
-            notifyRestartPending();
+            const progress = await view_asclash_utils.waitForListProgress(progressBefore, 90000);
+            if (!progress)
+                ui.addNotification(null, E('p', _('The service started, but list application could not be confirmed yet. Check Diagnostics and the system log.')), 'warning');
         }
     } catch (e) {
         ui.addNotification(null, E('p', _('Could not change the Clash service state: %s').format(e.message)), 'error');

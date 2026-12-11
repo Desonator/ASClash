@@ -206,7 +206,8 @@ async function checkManualActionsAreExclusive() {
                 await dispatch(args[3]).catch(error => assert.equal(error.message, 'Injected service action failure'));
                 return { code: 1, stderr: 'Injected worker failure' };
             }
-            return dispatch(args[0]);
+            assert.deepEqual(args, ['service-state', args[1]]);
+            return dispatch(args[1]);
         } }, {
             getClashRunning: async () => running,
             getListProgress: async () => '',
@@ -242,90 +243,45 @@ async function checkManualActionsAreExclusive() {
     }
 }
 
-async function checkStartBeforeEnable() {
+async function checkServiceStateTransaction() {
     const start = config.indexOf('async function runServiceAction(');
     const end = config.indexOf('async function restartService()', start);
     assert.ok(start >= 0 && end > start);
     const createToggle = new Function('fs', 'view_asclash_utils', 'getServiceStatus', 'ui', 'E', '_',
         'startStopButton', 'restartButton', serviceActionGuard + config.slice(start, end) + '\nreturn toggleService;');
-    for (const { startCode, running, enableCode, expected, tone } of [
-        { startCode: 1, expected: ['start'], tone: 'error' },
-        { startCode: 0, running: false, expected: ['start', 'wait'], tone: 'warning' },
-        { startCode: 0, running: true, enableCode: 0, expected: ['start', 'wait', 'enable'], tone: 'info' },
-        { startCode: 0, running: true, enableCode: 1, expected: ['start', 'wait', 'enable'], tone: 'error' }
+    for (const { running, code, status, label, tone } of [
+        { running: null, label: 'Start Service', tone: 'error' },
+        { running: false, code: 75, label: 'Start Service', tone: 'error' },
+        { running: false, code: 1, status: 'unconfirmed', label: 'Start Service', tone: 'error' },
+        { running: false, code: 0, status: 'running', label: 'Stop Service', tone: 'info' },
+        { running: false, code: 1, status: 'running', label: 'Stop Service', tone: 'error' },
+        { running: true, code: 0, status: 'stopped', label: 'Start Service' },
+        { running: true, code: 1, status: 'unconfirmed', label: 'Stop Service', tone: 'error' }
     ]) {
         const calls = [];
         const tones = [];
-        const button = { disabled: false, textContent: 'Start Service' };
+        const button = { disabled: false, textContent: running ? 'Stop Service' : 'Start Service' };
         const toggle = createToggle({
-            exec: async (path, [action]) => {
-                assert.equal(path, '/etc/init.d/clash');
-                calls.push(action);
-                return { code: action === 'start' ? startCode : enableCode };
+            exec: async (path, args) => {
+                assert.equal(path, '/opt/clash/bin/asclash-config-save');
+                calls.push(args);
+                return { code, stdout: status };
             }
         }, {
             getListProgress: async () => '',
             monitorListProgress() {},
-            waitForServiceStatus: async (_read, target) => {
-                assert.equal(target, true);
-                calls.push('wait');
-                return running;
-            },
             waitForListProgress: async () => ({ phase: 'applied' })
-        }, async () => false,
+        }, async fallback => {
+            assert.equal(fallback, null);
+            return running;
+        },
         { addNotification(_title, _message, tone) { tones.push(tone); } }, (_tag, text) => text,
         text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text, button, null);
         await toggle();
-        assert.deepEqual(calls, expected);
+        assert.deepEqual(calls, running === null ? [] : [['service-state', running ? 'stop' : 'start']]);
         assert.equal(tones.at(-1), tone);
         assert.equal(button.disabled, false);
-        assert.equal(button.textContent, running ? 'Stop Service' : 'Start Service');
-    }
-}
-
-async function checkStopRequiresKnownStatus() {
-    const start = config.indexOf('const getServiceStatus =');
-    const end = config.indexOf('async function restartService()', start);
-    const pollStart = utils.indexOf('async function getClashRunning(');
-    const pollEnd = utils.indexOf('async function getListProgress(', pollStart);
-    const createToggle = new Function('fs', 'callServiceList', 'ui', 'E', '_', 'startStopButton', 'restartButton', 'Date', 'setTimeout', `
-        const SERVICE_POLL_TIMEOUT_MS = 1000, SERVICE_POLL_INTERVAL_MS = 500;
-        ${utils.slice(pollStart, pollEnd)}
-        const view_asclash_utils = { getClashRunning, waitForServiceStatus };
-        ${serviceActionGuard}
-        ${config.slice(start, end)}
-        return toggleService;
-    `);
-    for (const { samples, expected, tone } of [
-        { samples: [null], expected: [], tone: 'error' },
-        { samples: [true, null, true], expected: ['stop'], tone: 'error' },
-        { samples: [true, null, false], expected: ['stop', 'disable'], tone: undefined }
-    ]) {
-        let now = 0;
-        let reads = 0;
-        const calls = [];
-        const tones = [];
-        const button = { disabled: false, textContent: 'Stop Service' };
-        const toggle = createToggle({
-            exec: async (_path, [action]) => {
-                calls.push(action);
-                return { code: 0 };
-            }
-        }, async () => {
-            const running = samples[reads++];
-            assert.notEqual(running, undefined);
-            if (running === null)
-                throw new Error('Transient ubus failure');
-            return running ? { clash: { instances: { instance: { running } } } } : {};
-        }, { addNotification(_title, _message, tone) { tones.push(tone); } },
-        (_tag, text) => text, text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text,
-        button, null, { now: () => now }, (resolve, delay) => { now += delay; resolve(); });
-        await toggle();
-        assert.deepEqual(calls, expected);
-        assert.equal(reads, samples.length);
-        assert.equal(tones.at(-1), tone);
-        assert.equal(button.textContent, expected.includes('disable') ? 'Start Service' : 'Stop Service');
-        assert.equal(button.disabled, false);
+        assert.equal(button.textContent, label);
     }
 }
 
@@ -532,8 +488,7 @@ async function checkSettingsFormSnapshot() {
     await checkRequestedRestart();
     await checkFastManualRestart();
     await checkManualActionsAreExclusive();
-    await checkStartBeforeEnable();
-    await checkStopRequiresKnownStatus();
+    await checkServiceStateTransaction();
     await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
     await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
     await checkSettingsReadFailure();

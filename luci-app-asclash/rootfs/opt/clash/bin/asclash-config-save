@@ -312,6 +312,41 @@ source_tick_due() {
     printf '%s\n' "$epoch" > "$attempt_file"
 }
 
+read_clash_service_state() {
+    local reply instances
+    reply=$(ubus call service list '{"name":"clash"}') || return 1
+    jsonfilter -s "$reply" -e '@' >/dev/null || return 1
+    instances=$(jsonfilter -s "$reply" -e '@.clash.instances.*.running') || instances=
+    if printf '%s\n' "$instances" | grep -Fxq true; then
+        printf '%s\n' running
+    else
+        printf '%s\n' stopped
+    fi
+}
+
+if [ "${1:-}" = service-state ]; then
+    [ "$#" -eq 2 ] || exit 2
+    case "$2" in
+        start) target=running; boot_action=enable ;;
+        stop) target=stopped; boot_action=disable ;;
+        *) exit 2 ;;
+    esac
+    exec 8>>"$SOURCE_LOCK_FILE" || exit 1
+    flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 75; }
+
+    /etc/init.d/clash "$2" 8>&- >&2 || exit $?
+    for attempt in 1 2 3 4 5 6 7 8 9 10 11; do
+        if state=$(read_clash_service_state) && [ "$state" = "$target" ]; then
+            printf '%s\n' "$state"
+            /etc/init.d/clash "$boot_action" 8>&- >&2
+            exit $?
+        fi
+        [ "$attempt" -eq 11 ] || sleep 1
+    done
+    printf '%s\n' unconfirmed
+    exit 1
+fi
+
 if [ "${1:-}" = restart-service ]; then
     case "$#:${3:-}" in 2:|3:lists) ;; *) exit 2 ;; esac
     token="$2"
