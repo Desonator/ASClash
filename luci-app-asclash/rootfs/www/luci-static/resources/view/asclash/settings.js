@@ -360,9 +360,9 @@ async function detectCurrentProxyMode() {
 
 const DEFAULT_DIRECT_SUBNETS = '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10';
 
-async function loadSettings() {
+async function loadSettings(content) {
     try {
-        const content = await L.resolveDefault(fs.read('/opt/clash/settings'), '');
+        content ??= await L.resolveDefault(fs.read('/opt/clash/settings'), '');
         const settings = {
             mode: 'exclude',
             proxyMode: '',
@@ -383,8 +383,7 @@ async function loadSettings() {
             enableHwid: false,
             hwidUserAgent: 'ASClash',
             deviceBypassIPs: [],
-            hwidDeviceOS: 'OpenWrt',
-            mihomoReleaseRepo: 'MetaCubeX/mihomo'
+            hwidDeviceOS: 'OpenWrt'
         };
 
         content.split('\n').forEach(line => {
@@ -431,10 +430,6 @@ async function loadSettings() {
                 case 'DEVICE_BYPASS_IPS':
                     settings.deviceBypassIPs = [...new Set(value.split(',').map(normalizeDhcpIPv4).filter(Boolean))];
                     break;
-                case 'MIHOMO_RELEASE_REPO':
-                    if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value))
-                        settings.mihomoReleaseRepo = value;
-                    break;
             }
         });
 
@@ -460,9 +455,26 @@ async function loadSettings() {
             enableHwid: false,
             hwidUserAgent: 'ASClash',
             deviceBypassIPs: [],
-            hwidDeviceOS: 'OpenWrt',
-            mihomoReleaseRepo: 'MetaCubeX/mihomo'
+            hwidDeviceOS: 'OpenWrt'
         };
+    }
+}
+
+async function readSettingsSnapshot(revisions = null) {
+    revisions ??= await view_asclash_utils.configRevisions();
+    const content = revisions.settings === 'missing' ? '' : await fs.read('/opt/clash/settings');
+    const current = await view_asclash_utils.configRevisions();
+    if (current.settings !== revisions.settings)
+        throw new Error(_('Settings or configuration changed. Reload the page and retry.'));
+    return { content, revisions: current };
+}
+
+async function loadSettingsForm() {
+    try {
+        const { content, revisions } = await readSettingsSnapshot();
+        return { settings: await loadSettings(content), settingsRevision: revisions.settings };
+    } catch (error) {
+        return { error: error.message || _('Could not read the current configuration revisions.') };
     }
 }
 
@@ -628,8 +640,12 @@ async function loadInterfacesByMode(mode, currentSettings) {
     }
 }
 
-async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, mihomoReleaseRepo, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl) {
+async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, settingsRevision) {
     try {
+        const current = await view_asclash_utils.configRevisions();
+        if (current.settings !== settingsRevision)
+            throw new Error(_('Settings or configuration changed. Reload the page and retry.'));
+        const { content: previousSettings, revisions } = await readSettingsSnapshot(current);
         const [lan, wan] = await Promise.all([
             autoDetectLan ? detectLanBridge() : null,
             autoDetectWan ? detectWanInterface() : null
@@ -667,19 +683,16 @@ EXCLUDED_INTERFACES=${excludedInterfaces.join(',')}
 ENABLE_HWID=${enableHwid}
 HWID_USER_AGENT=${hwidUserAgent}
 HWID_DEVICE_OS=${hwidDeviceOS}
-MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
 `;
 
-        const revisions = await view_asclash_utils.configRevisions();
-        const previousSettings = revisions.settings === 'missing' ? '' : await fs.read('/opt/clash/settings');
-        const preservedBypassKeys = previousSettings.split(/\r?\n/).filter(line =>
-            /^(?:CONFIG_SOURCE_URL_ENABLED|SHOW_SMART_WEIGHTS|DEVICE_BYPASS_DNS_(?:PORT|UPSTREAM))=/.test(line) ||
+        const preservedSettings = previousSettings.split(/\r?\n/).filter(line =>
+            /^(?:CONFIG_SOURCE_URL_ENABLED|SHOW_SMART_WEIGHTS|MIHOMO_RELEASE_REPO|DEVICE_BYPASS_DNS_(?:PORT|UPSTREAM))=/.test(line) ||
             (!Array.isArray(managedDirectIPs) && /^DEVICE_BYPASS_IPS=/.test(line)));
         if (Array.isArray(managedDirectIPs)) {
             const addresses = [...new Set(managedDirectIPs.map(normalizeDhcpIPv4).filter(Boolean))];
-            preservedBypassKeys.push(`DEVICE_BYPASS_IPS=${addresses.join(',')}`);
+            preservedSettings.push(`DEVICE_BYPASS_IPS=${addresses.join(',')}`);
         }
-        if (preservedBypassKeys.length) settingsContent += preservedBypassKeys.join('\n') + '\n';
+        if (preservedSettings.length) settingsContent += preservedSettings.join('\n') + '\n';
         const configContent = await fs.read('/opt/clash/config.yaml');
         if (!configContent.trim()) throw new Error(_('The current configuration is empty.'));
         let updatedConfig = transformProxyMode(configContent, proxyMode, tunStack);
@@ -707,11 +720,14 @@ MIHOMO_RELEASE_REPO=${mihomoReleaseRepo || 'MetaCubeX/mihomo'}
             configPath = configStage.path;
         }
         await view_asclash_utils.saveSettingsPair(settingsContent, configPath, revisions);
+        // Only adopt a revision that still represents the payload we saved.
+        const saved = await readSettingsSnapshot().catch(() => null);
         const runtimeKeys = /^(?:INTERFACE_MODE|PROXY_MODE|TUN_STACK|AUTO_DETECT_LAN|AUTO_DETECT_WAN|BLOCK_QUIC|FORCE_DNS_REDIRECT|BLOCK_ENCRYPTED_DNS|DIRECT_SUBNETS(?:_URL)?|WAN_DNS_ENABLED|USE_TMPFS_RULES|DETECTED_LAN|DETECTED_WAN|INCLUDED_INTERFACES|EXCLUDED_INTERFACES|ENABLE_HWID|HWID_USER_AGENT|HWID_DEVICE_OS|DEVICE_BYPASS_IPS)=/;
         const runtimeValues = content => content.split(/\r?\n/).map(line => line.trim())
             .filter(line => runtimeKeys.test(line)).sort().join('\n');
         return {
             changed: true,
+            settingsRevision: saved?.content === settingsContent ? saved.revisions.settings : settingsRevision,
             needsRestart: updatedConfig !== configContent || runtimeValues(previousSettings) !== runtimeValues(settingsContent)
         };
     } catch (e) {
@@ -1460,7 +1476,7 @@ function isValidDirectSubnet(entry) {
     return rest.length === 0 && !!normalizeDhcpIPv4(address) && /^(?:[1-9]|[12][0-9]|3[0-2])$/.test(bits);
 }
 
-function createDirectSubnetsSection(value, savedUrl) {
+function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
     let subnets = [...new Set(value.split(/[\s,]+/).filter(Boolean))];
     const list = E('div', { role: 'list', style: 'flex-wrap:wrap;gap:6px;min-width:0;' });
     const empty = E('div', { class: 'cbi-section-descr' }, _('No manual subnets added.'));
@@ -1635,8 +1651,9 @@ function createDirectSubnetsSection(value, savedUrl) {
         updateButton();
         try {
             const path = '/opt/clash/settings';
-            const revisions = await view_asclash_utils.configRevisions();
-            const settings = revisions.settings === 'missing' ? '' : await fs.read(path);
+            const { content: settings, revisions } = await readSettingsSnapshot();
+            if (revisions.settings !== settingsBaseline.revision)
+                throw new Error(_('Settings or configuration changed. Reload the page and retry.'));
             const lines = settings.split(/\r?\n/);
             const sourcesKey = 'DIRECT_SUBNETS_URL=';
             const saved = (lines.filter(line => line.startsWith(sourcesKey)).at(-1) || '').slice(sourcesKey.length).trim();
@@ -1644,7 +1661,7 @@ function createDirectSubnetsSection(value, savedUrl) {
                 throw new Error(_('Settings or configuration changed. Reload the page and retry.'));
             const retained = lines.filter(line => !line.startsWith(sourcesKey)).join('\n');
             const separator = retained && !retained.endsWith('\n') ? '\n' : '';
-            await view_asclash_utils.writeConfigFileChecked(path,
+            settingsBaseline.revision = await view_asclash_utils.writeConfigFileChecked(path,
                 retained + separator + sourcesKey + requested + '\n', revisions.settings);
             currentUrl = requested;
             sources = requested.split(' ');
@@ -2041,7 +2058,7 @@ return view.extend({
     load: function() {
         return Promise.all([
             getNetworkInterfaces(),
-            loadSettings(),
+            loadSettingsForm(),
             L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(reply =>
                 reply.stdout ? JSON.parse(reply.stdout) : null), null),
             L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['diagnostics-tab']).then(reply => {
@@ -2056,7 +2073,10 @@ return view.extend({
     },
 
     render: async function(data) {
-        const [interfaces, settings, sourceState, diagnosticsVisible, smartWeightsPreference = '', profilePreference = '', fakeIPAssistant = '', fakeIPCaptureRest = ''] = data;
+        const [interfaces, form, sourceState, diagnosticsVisible, smartWeightsPreference = '', profilePreference = '', fakeIPAssistant = '', fakeIPCaptureRest = ''] = data;
+        if (form.error) return E('div', { class: 'alert-message error', role: 'alert' }, form.error);
+        const { settings, settingsRevision } = form;
+        const settingsBaseline = { revision: settingsRevision };
 
         const light = view_asclash_utils.isLightTheme();
         if (!light) {
@@ -2119,7 +2139,7 @@ return view.extend({
             fakeIPAssistant.trim() === 'true',
             fakeIPCaptureRest.trim() === 'true'
         );
-        const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets, settings.directSubnetsUrl);
+        const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets, settings.directSubnetsUrl, settingsBaseline);
         const deviceDirectSection = createDeviceDirectSection(
             dhcpDevices ?? [],
             settings.deviceBypassIPs || [],
@@ -2248,15 +2268,16 @@ return view.extend({
                         settings.enableHwid,
                         settings.hwidUserAgent,
                         settings.hwidDeviceOS,
-                        settings.mihomoReleaseRepo,
                         managedDirectIPs,
                         dns.querySelector('#wan_dns_enabled').checked,
                         dns.querySelector('#block_encrypted_dns').checked,
                         directSubnets.join(','),
-                        directSubnetsUrl
+                        directSubnetsUrl,
+                        settingsBaseline.revision
                     );
 
                     if (success) {
+                        if (success.settingsRevision) settingsBaseline.revision = success.settingsRevision;
                         restartPending ||= success.needsRestart;
                         showSaveFeedback(success.changed ? _('Settings saved.') : _('No settings or configuration changes to save.'));
                         directSubnetsSection.saved(directSubnetsUrl);

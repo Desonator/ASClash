@@ -66,7 +66,7 @@ const cleaned = helpers.removeLegacyDeviceDirectRules(config);
 const expected = ['mode: global', 'rules:', manual, '  - MATCH,Proxy', ''].join('\r\n');
 if (cleaned !== expected || helpers.removeLegacyDeviceDirectRules(cleaned) !== expected)
     throw new Error('Legacy cleanup changed manual rules or line endings');
-if (!source.includes("settings.deviceBypassIPs || []") || !source.includes("preservedBypassKeys.push(`DEVICE_BYPASS_IPS="))
+if (!source.includes("settings.deviceBypassIPs || []"))
     throw new Error('Device selection must use ASClash settings');
 
 (async () => {

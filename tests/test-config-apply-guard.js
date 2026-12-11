@@ -73,23 +73,103 @@ async function checkSavePairReply(reply) {
     assert.equal(cleaned, false);
 }
 
-async function checkSettingsReadFailure() {
+function createSettingsForm(read, helpers, notifications = []) {
     const settings = fs.readFileSync(path.join(path.dirname(configPath), 'settings.js'), 'utf8');
-    let staged = false;
-    const save = new Function('fs', 'view_asclash_utils', 'ui', 'E', '_',
+    return new Function('fs', 'view_asclash_utils', 'ui', 'E', '_',
+        'transformProxyMode', 'normalizeDhcpIPv4', 'removeLegacyDeviceDirectRules',
+        settings.slice(settings.indexOf('const DEFAULT_DIRECT_SUBNETS'), settings.indexOf('function normalizeDhcpIPv4(')) +
         settings.slice(settings.indexOf('async function saveSettings('), settings.indexOf('// SECTION: System detection')) +
-        '\nreturn saveSettings;')(
-        { read: async path => {
-            if (path.endsWith('config.yaml')) throw new Error('RPC read failed');
-            return 'previous settings';
-        } },
-        { configRevisions: async () => ({ settings: 'previous-settings', config: 'previous-config' }),
-            stageValidatedConfig: async () => { staged = true; } },
-        { addNotification() {} }, () => {}, value => ({ format: () => value }));
+        '\nreturn { loadSettingsForm, saveSettings };')(
+        { read }, helpers, { addNotification: (_target, message) => notifications.push(message) },
+        (_tag, attrs, text) => text ?? attrs,
+        value => value.includes('%s') ? { format: text => value.replace('%s', text) } : value,
+        yaml => yaml, ip => ip, yaml => yaml);
+}
 
-    assert.equal(await save('explicit', 'mixed', 'system', false, false, false, false, false, false,
-        [], false, '', '', 'MetaCubeX/mihomo', undefined, false), false);
+const settingsArgs = ['explicit', 'mixed', 'system', false, false, false, false, false,
+    [], false, '', '', undefined, false, false, '', ''];
+
+async function checkSettingsReadFailure() {
+    let staged = false;
+    let readConfig = false;
+    const { saveSettings } = createSettingsForm(path => {
+        if (path.endsWith('config.yaml')) {
+            readConfig = true;
+            throw new Error('RPC read failed');
+        }
+        return 'previous settings';
+    }, {
+        configRevisions: async () => ({ settings: 'previous-settings', config: 'previous-config' }),
+        stageValidatedConfig: async () => { staged = true; }
+    });
+
+    assert.equal(await saveSettings(...settingsArgs, 'previous-settings'), false);
+    assert.equal(readConfig, true);
     assert.equal(staged, false);
+}
+
+async function checkSettingsKeepsCurrentReleaseSource() {
+    for (const repositoryLine of ['MIHOMO_RELEASE_REPO=legiz-ru/Prizrak-Core\n', '']) {
+        let written;
+        const revisions = { settings: 'current-settings', config: 'current-config' };
+        const { saveSettings } = createSettingsForm(async path => path.endsWith('config.yaml') ? 'mode: rule\n' : repositoryLine, {
+            configRevisions: async () => revisions,
+            saveSettingsPair: async (content, configStage, expected) => {
+                assert.equal(configStage, null);
+                assert.equal(expected, revisions);
+                written = content;
+            }
+        });
+        const args = settingsArgs.slice();
+        args[12] = ['192.168.1.110'];
+        assert.equal((await saveSettings(...args, revisions.settings)).changed, true);
+        assert.equal(written.split('\n').filter(line => line.startsWith('MIHOMO_RELEASE_REPO='))
+            .map(line => line + '\n').join(''), repositoryLine);
+        assert.match(written, /^DEVICE_BYPASS_IPS=192\.168\.1\.110$/m);
+    }
+}
+
+async function checkSettingsFormSnapshot() {
+    let content = 'PROXY_MODE=mixed\n';
+    let revision = 'first';
+    let failRead = false;
+    let afterRead;
+    const notifications = [];
+    const { loadSettingsForm, saveSettings } = createSettingsForm(async path => {
+        if (path.endsWith('config.yaml')) return 'mode: rule\n';
+        if (failRead) throw new Error('RPC read failed');
+        const snapshot = content;
+        afterRead?.();
+        return snapshot;
+    }, {
+        configRevisions: async () => ({ settings: revision, config: 'current-config' }),
+        saveSettingsPair: async (payload, _stage, expected) => {
+            assert.equal(expected.settings, revision);
+            content = payload;
+            revision = 'saved';
+        }
+    }, notifications);
+
+    const form = await loadSettingsForm();
+    assert.equal(form.settings.proxyMode, 'mixed');
+    assert.equal(form.settingsRevision, 'first');
+
+    content = 'PROXY_MODE=tun\n';
+    revision = 'second';
+    assert.equal(await saveSettings(...settingsArgs, form.settingsRevision), false);
+    assert.equal(content, 'PROXY_MODE=tun\n');
+    assert.match(notifications.at(-1), /Reload the page/);
+
+    failRead = true;
+    assert.deepEqual(await loadSettingsForm(), { error: 'RPC read failed' });
+    failRead = false;
+    afterRead = () => { revision = 'third'; };
+    assert.match((await loadSettingsForm()).error, /Reload the page/);
+    afterRead = null;
+    const refreshed = await loadSettingsForm();
+    const saved = await saveSettings(...settingsArgs, refreshed.settingsRevision);
+    assert.equal(saved.settingsRevision, 'saved');
+    assert.equal((await saveSettings(...settingsArgs, saved.settingsRevision)).changed, false);
 }
 
 (async () => {
@@ -103,5 +183,7 @@ async function checkSettingsReadFailure() {
     await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
     await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
     await checkSettingsReadFailure();
+    await checkSettingsKeepsCurrentReleaseSource();
+    await checkSettingsFormSnapshot();
     console.log('Config staging, reload rejection and lost RPC response checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
