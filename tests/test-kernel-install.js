@@ -80,8 +80,62 @@ async function runInstall(state, loseStartResponse) {
 	assert.equal(calls[0][0], '/opt/clash/bin/asclash-kernel-install');
 }
 
+async function checkDraftOnSourceSwitch() {
+	let editor;
+	let pendingToken = 'candidate-a';
+	let storedYaml = 'mode: rule\n';
+	const revision = 'a'.repeat(64);
+	const repo = 'MetaCubeX/mihomo';
+	const buttons = new Map();
+	const jobs = [];
+	const createElement = (tag, attributes, label) => {
+		const element = { style: {}, value: '', click: attributes?.click, append() {},
+			addEventListener() {}, classList: { toggle() {} } };
+		if (tag === 'textarea') editor = element;
+		if (tag === 'button') buttons.set(label, element);
+		return element;
+	};
+	const fsMock = {
+		exec: async (_command, args) => {
+			if (args[0] === 'pending') return { code: 0, stdout: `${pendingToken}|${repo}|false` };
+			assert.deepEqual(args, ['editor', pendingToken]);
+			return { code: 0, stdout: revision + '\n' + storedYaml };
+		}
+	};
+	const makePanel = new Function('fs', 'E', '_', 'view_asclash_utils', 'runKernelJob', 'PAUSED_REPO',
+		source.slice(source.indexOf('function createKernelCandidatePanel('), end) +
+		'\nreturn createKernelCandidatePanel();');
+	const translate = value => value.includes('%s') ? { format: text => value.replace('%s', text) } : value;
+	const panel = makePanel(fsMock, createElement, translate,
+		{ isLightTheme: () => true, writeFile: async () => {}, discardStagedConfig: async () => {} },
+		async (_token, args) => { jobs.push(args); return 'checked'; }, 'paused/repo');
+	const check = buttons.get('Save and check draft');
+	const activate = buttons.get('Switch kernel and configuration');
+
+	await panel.refresh(repo);
+	editor.value = 'mode: global\n';
+	await panel.refresh('other/repo');
+	await panel.refresh(repo);
+	assert.equal(editor.value, 'mode: global\n');
+	await check.click();
+	assert.equal(jobs[0][2], pendingToken);
+	assert.equal(jobs[0][4], revision);
+	assert.equal(activate.disabled, false);
+	await panel.refresh('other/repo');
+	await panel.refresh(repo);
+	assert.equal(activate.disabled, false);
+	assert.equal(editor.value, 'mode: global\n');
+
+	pendingToken = 'candidate-b';
+	storedYaml = 'mode: direct\n';
+	await panel.refresh(repo);
+	assert.equal(editor.value, storedYaml);
+	assert.equal(activate.disabled, true);
+}
+
 (async () => {
 	await checkKernelIdentity();
+	await checkDraftOnSourceSwitch();
 	const utilsSource = fs.readFileSync(path.join(path.dirname(sourcePath), 'utils.js'), 'utf8');
 	const selector = utilsSource.slice(utilsSource.indexOf('async function detectMihomoArchitecture()'),
 		utilsSource.indexOf('return L.Class.extend('));

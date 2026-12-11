@@ -286,6 +286,8 @@ function createKernelCandidatePanel(onApplied) {
 	const run = action => async () => {
 		const yaml = editor.value;
 		if (busy || !candidate || !baseRevision || !yaml.trim() || (action === 'activate' && yaml !== verified)) return;
+		const jobCandidate = candidate;
+		const jobRevision = baseRevision;
 		busy = true;
 		editor.disabled = true;
 		updateButtons();
@@ -295,8 +297,8 @@ function createKernelCandidatePanel(onApplied) {
 		if (action === 'check') verified = null;
 		try {
 			await view_asclash_utils.writeFile(stage, yaml);
-			const state = await runKernelJob(token, [action, token, candidate, stage, baseRevision]);
-			if (state === 'checked') {
+			const state = await runKernelJob(token, [action, token, jobCandidate, stage, jobRevision]);
+			if (state === 'checked' && candidate === jobCandidate) {
 				verified = yaml;
 				showStatus(_('Draft saved and validated. You can now switch kernels.'), 'success');
 			} else if (state === 'done') {
@@ -369,24 +371,22 @@ function createKernelCandidatePanel(onApplied) {
 			if (draft && draft.code !== 0) return;
 			pending = pendingToken;
 			({ revision: savedRevision, yaml: savedDraft } = parseSnapshot(draft?.stdout || ''));
+			candidate = '';
+			verified = null;
+			baseRevision = '';
 			showStatus('');
 		}
 		if (pendingToken)
 			heading.textContent = token ? _('Kernel downloaded · configuration required (%s)').format(repo) :
 				_('Prepared kernel update (%s)').format(pendingRepo);
-		if (candidate !== token) {
-			verified = null;
-			baseRevision = '';
-			if (token) {
-				showStatus('');
-				const snapshot = savedRevision ? { revision: savedRevision, yaml: savedDraft } : await readSnapshot();
-				if (revision !== refreshRevision) return;
-				editor.value = snapshot.yaml;
-				if (/^[0-9a-f]{64}$/.test(snapshot.revision)) {
-					baseRevision = snapshot.revision;
-				} else {
-					showStatus(_('Download your saved draft and load the current configuration before applying edits.'), 'error');
-				}
+		if (token && candidate !== token) {
+			const snapshot = savedRevision ? { revision: savedRevision, yaml: savedDraft } : await readSnapshot();
+			if (revision !== refreshRevision) return;
+			editor.value = snapshot.yaml;
+			if (/^[0-9a-f]{64}$/.test(snapshot.revision)) {
+				baseRevision = snapshot.revision;
+			} else {
+				showStatus(_('Download your saved draft and load the current configuration before applying edits.'), 'error');
 			}
 			candidate = token;
 		}
