@@ -201,11 +201,16 @@ fi
 
 # The full firewall apply tags CLASH_MARK with the active policy. Comparing
 # only two YAML files misses disk-only edits made while the old core is running.
-reload_policy_matches_live() {
-    local active chain
+read_live_fake_ip_policy() {
+    local chain
     chain=$(nft -t list chain inet clash CLASH_MARK 2>/dev/null) || return 3
-    active=$(printf '%s\n' "$chain" |
-        sed -n 's/^[[:space:]]*comment "asclash-fake-ip:\([^"]*\)"[[:space:]]*;\{0,1\}[[:space:]]*$/\1/p')
+    printf '%s\n' "$chain" |
+        sed -n 's/^[[:space:]]*comment "asclash-fake-ip:\([^"]*\)"[[:space:]]*;\{0,1\}[[:space:]]*$/\1/p'
+}
+
+reload_policy_matches_live() {
+    local active
+    active=$(read_live_fake_ip_policy) || return 3
     [ "$active" = "${1:-|}" ] || return 3
 }
 
@@ -373,7 +378,7 @@ wait_for_clash_service_state() {
 # writes still use the rules lock and a revision check; init takes its own lock.
 apply_config_restart() (
     local candidate="$1" expected="$2" previous="" result=failed
-    local previous_state next state rc
+    local previous_state next state rc list_mode=unknown
     finish() {
         trap - EXIT
         rm -f "$candidate"
@@ -402,7 +407,13 @@ apply_config_restart() (
     fi
     if ASCLASH_RESTART_LIST_TOKEN="$token" /etc/init.d/clash restart 8>&- &&
        wait_for_clash_service_state running 8>&-; then
-        result="done|$next"
+        # Report service readiness separately from the detached list refresh.
+        # Use the installed policy, not a browser guess based on YAML spelling.
+        case "$(read_live_fake_ip_policy)" in
+            '|') list_mode=none ;;
+            ?*'|blacklist'|?*'|whitelist'|?*'|rule') list_mode=selective ;;
+        esac
+        result="done|$next|$list_mode"
         exit 0
     fi
     if ! ASCLASH_COMMIT_WAIT=10 sh "$0" commit-config "$previous" "$next" 8>&- >/dev/null; then

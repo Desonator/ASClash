@@ -416,10 +416,15 @@ async function applyStagedConfigWithRestart(tempPath, revision, timeoutMs) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
         const status = await L.resolveDefault(fs.read('/tmp/asclash-config-save.status-' + token), '');
-        const [job, state, next] = status.trim().split('|');
+        const [job, state, next, listMode] = status.trim().split('|');
         if (job === token && state && state !== 'queued') {
-            if (state === 'done' && /^[a-f0-9]{64}$/.test(next || ''))
-                return { state, revision: next, progress: await waitForRequestedListUpdate(token, deadline) };
+            if (state === 'done' && /^[a-f0-9]{64}$/.test(next || '')) {
+                return {
+                    state,
+                    revision: next,
+                    waitForLists: listMode === 'none' ? null : () => waitForRequestedListUpdate(token, deadline)
+                };
+            }
             return { state: state === 'done' ? 'unknown' : state };
         }
         await new Promise(resolve => setTimeout(resolve, 750));

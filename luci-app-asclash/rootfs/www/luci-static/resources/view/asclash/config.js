@@ -298,11 +298,18 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     }
     const activationStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status' });
     const editorStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status' });
+    const editorListStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status' });
     const previewStatus = E('div', { hidden: '', class: 'asclash-apply-status asclash-preview-status', 'data-tone': 'warning' }, previewControls);
     function showEditorStatus(message, tone) {
         editorStatus.textContent = message;
         editorStatus.dataset.tone = tone;
         editorStatus.hidden = !message;
+        showEditorListStatus('', 'pending');
+    }
+    function showEditorListStatus(message, tone) {
+        editorListStatus.textContent = message;
+        editorListStatus.dataset.tone = tone;
+        editorListStatus.hidden = !message;
     }
     const fields = {};
     const rows = [
@@ -535,7 +542,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     ]);
     const localActions = E('div', { style: 'text-align:center;' }, [
         E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [...(urlEnabled && additionalLocalButtons.length === 0 ? [save, activateLocal] : additionalLocalButtons)]),
-        previewStatus, editorStatus
+        previewStatus, editorStatus, editorListStatus
     ]);
     fields.url.addEventListener('input', updateControls);
     updateVisibility();
@@ -606,7 +613,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         body
     ]);
     const actions = E('div', { style: 'margin:10px 0;' }, [remoteActions, localActions]);
-    return { source, actions, updateControls, showEditorStatus };
+    return { source, actions, updateControls, showEditorStatus, showEditorListStatus };
 }
 
 function compareFakeIPEntries(current, proposed) {
@@ -778,7 +785,7 @@ return view.extend({
                 phase = 'applying configuration and restarting service';
                 const submitted = stagedConfig;
                 stagedConfig = null; // the worker owns the staged file once submitted
-                const { state, revision, progress } = await view_asclash_utils.applyStagedConfigWithRestart(
+                const { state, revision, waitForLists } = await view_asclash_utils.applyStagedConfigWithRestart(
                     submitted.stagedPath, submitted.previousRevision, 90000);
                 if (state !== 'done') {
                     const messages = {
@@ -799,16 +806,23 @@ return view.extend({
                 if (submitted.prepared) editor.setValue(submitted.value, -1);
                 editorBaseConfig = submitted.value;
                 updateEditStatus(editorBaseConfig);
-                const runningAfterUpdate = await getServiceStatus();
-                if (runningAfterUpdate && progress?.phase === 'applied') {
-                    sourcePanel.showEditorStatus(_('Configuration applied. Clash is running and firewall lists are up to date.'), 'success');
-                    if (startStopButton) startStopButton.textContent = _('Stop Service');
-                } else if (!runningAfterUpdate) {
+                if (!(await getServiceStatus())) {
                     sourcePanel.showEditorStatus(_('The Clash restart could not be confirmed. Check the system log.'), 'warning');
+                    return;
+                }
+                sourcePanel.showEditorStatus(_('Configuration applied. Clash is running.'), 'success');
+                if (startStopButton) startStopButton.textContent = _('Stop Service');
+                if (!waitForLists) return;
+
+                sourcePanel.showEditorListStatus(_('Checking generated firewall lists in the background…'), 'pending');
+                let progress = null;
+                try { progress = await waitForLists(); } catch (_e) { /* no confirmed list result */ }
+                if (progress?.phase === 'applied') {
+                    sourcePanel.showEditorListStatus(_('Firewall list check completed.'), 'success');
                 } else if (progress?.phase === 'failed') {
-                    sourcePanel.showEditorStatus(_('Clash restarted, but firewall list application failed. Check Diagnostics and the system log.'), 'warning');
+                    sourcePanel.showEditorListStatus(_('Clash restarted, but firewall list application failed. Check Diagnostics and the system log.'), 'warning');
                 } else {
-                    sourcePanel.showEditorStatus(_('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.'), 'warning');
+                    sourcePanel.showEditorListStatus(_('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.'), 'warning');
                 }
             } catch(e) {
                 if (stagedConfig && stagedConfig.stagedPath)

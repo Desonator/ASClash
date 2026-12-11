@@ -503,7 +503,7 @@ done
 [ "$(apply_job stale-edit good stale)" = 'stale-edit|conflict' ]
 [ "$(apply_job invalid-edit reject-core "$old")" = 'invalid-edit|invalid' ]
 [ ! -e "$work/apply-actions" ]
-[ "$(apply_job apply-good good "$old")" = "apply-good|done|$(sh "$work/worker" config-revision)" ]
+[ "$(apply_job apply-good good "$old")" = "apply-good|done|$(sh "$work/worker" config-revision)|none" ]
 [ "$(cat "$work/config.yaml")" = good ]
 good=$(sh "$work/worker" config-revision)
 [ "$(apply_job apply-broken broken "$good")" = 'apply-broken|rolled-back' ]
@@ -533,4 +533,12 @@ linked=$(sh "$work/worker" config-revision)
 [ "$(apply_job apply-linked broken "$linked")" = 'apply-linked|rolled-back' ]
 [ -L "$work/config.yaml" ] && [ "$(cat "$work/linked.yaml")" = linked-old ]
 [ "$(stat -c %a "$work/linked.yaml")" = 640 ]
+# Use the installed policy to decide whether the editor should wait on lists.
+expected=$(sh "$work/worker" config-revision)
+actual=$(TEST_LIVE_POLICY='198.18.0.0/15|rule' apply_job apply-selective good "$expected")
+[ "$actual" = "apply-selective|done|$(sh "$work/worker" config-revision)|selective" ]
+touch "$work/nft-fails"
+expected=$(sh "$work/worker" config-revision)
+actual=$(apply_job apply-unreadable good "$expected")
+[ "$actual" = "apply-unreadable|done|$(sh "$work/worker" config-revision)|unknown" ]
 printf '%s\n' 'Atomic restart, rollback and source lock checks passed.'

@@ -2842,8 +2842,14 @@ msgstr "Конфигурация загружена, но применить с�
 msgid "Configuration reloaded. Firewall list application could not be confirmed yet."
 msgstr "Конфигурация загружена. Применение списков файрвола пока не подтверждено."
 
-msgid "Configuration applied. Clash is running and firewall lists are up to date."
-msgstr "Конфигурация применена. Clash работает, списки файрвола обновлены."
+msgid "Configuration applied. Clash is running."
+msgstr "Конфигурация применена. Clash работает."
+
+msgid "Checking generated firewall lists in the background…"
+msgstr "Проверка списков файрвола в фоне…"
+
+msgid "Firewall list check completed."
+msgstr "Проверка списков файрвола завершена."
 
 msgid "Clash restarted, but firewall list application failed. Check Diagnostics and the system log."
 msgstr "Clash перезапустился, но применить списки файрвола не удалось. Проверьте диагностику и системный журнал."

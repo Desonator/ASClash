@@ -348,8 +348,18 @@ async function checkRequestedRestart() {
         }
     }, resolveDefault, () => assert.fail('Removed a job input after lost RPC'),
     async job => { assert.equal(job, token); return { phase: 'applied' }; }, resolve => resolve());
-    assert.deepEqual(await apply('/stage', 'old', 1000),
-        { state: 'done', revision: nextRevision, progress: { phase: 'applied' } });
+    const ready = await apply('/stage', 'old', 1000);
+    assert.equal(ready.state, 'done');
+    assert.equal(ready.revision, nextRevision);
+    assert.deepEqual(await ready.waitForLists(), { phase: 'applied' });
+
+    const noLists = createApply({
+        exec: async (_path, args) => { token = args[1]; return { code: 0 }; },
+        read: async () => token + '|done|' + nextRevision + '|none'
+    }, resolveDefault, () => assert.fail('Unexpected cleanup'),
+    () => assert.fail('General interception should not wait for generated lists'), resolve => resolve());
+    assert.deepEqual(await noLists('/stage', 'old', 1000),
+        { state: 'done', revision: nextRevision, waitForLists: null });
 
     const editorStart = config.indexOf('const saveAndRestartCore =');
     const editorEnd = config.indexOf('const saveAndReloadConfig =', editorStart);
@@ -372,6 +382,51 @@ async function checkRequestedRestart() {
     async () => assert.fail('Existing service state cannot confirm a rejected restart'), value => value);
     await saveAndRestart();
     assert.equal(tones.at(-1), 'warning');
+
+    async function checkEditorOrder(selective, completion) {
+        const events = [];
+        let resolved, began;
+        const waitingForLists = new Promise(resolve => { began = resolve; });
+        const listResult = new Promise(resolve => { resolved = resolve; });
+        const action = new Function('view_asclash_utils', 'validateAndStageConfig', 'sourcePanel', 'getServiceStatus', '_', `
+            ${serviceActionGuard}
+            let editorBaseConfig, editorBaseRevision;
+            const fakeIPBase = null, startStopButton = null, restartButton = null;
+            const updateEditStatus = () => {};
+            ${config.slice(editorStart, editorEnd)}
+            return saveAndRestartCore;
+        `)({
+            applyStagedConfigWithRestart: async () => ({
+                state: 'done', revision: nextRevision,
+                waitForLists: selective ? () => { began(); return listResult; } : null
+            })
+        }, async () => ({ stagedPath: '/staged', previousRevision: 'old', value: 'new YAML' }), {
+            updateControls() {},
+            showEditorStatus(message, tone) { events.push(['core', tone, message]); },
+            showEditorListStatus(message, tone) { events.push(['lists', tone, message]); }
+        }, async () => true, value => value);
+
+        const task = action();
+        if (selective) {
+            await waitingForLists;
+            assert.deepEqual(events.map(e => e.slice(0, 2)),
+                [['core', 'pending'], ['core', 'success'], ['lists', 'pending']]);
+            resolved(completion);
+        }
+        await task;
+        assert.match(events[1][2], /Configuration applied.*Clash is running/);
+        assert.doesNotMatch(events[1][2], /lists/i);
+        if (selective) {
+            assert.deepEqual(events.at(-1).slice(0, 2),
+                ['lists', completion?.phase === 'applied' ? 'success' : 'warning']);
+        } else {
+            assert.deepEqual(events.map(e => e.slice(0, 2)), [['core', 'pending'], ['core', 'success']]);
+        }
+    }
+    await checkEditorOrder(false);
+    await checkEditorOrder(true, { phase: 'applied' });
+    await checkEditorOrder(true, { phase: 'failed' });
+    await checkEditorOrder(true, null);
 }
 
 async function checkRetargetedEditor() {
