@@ -573,31 +573,32 @@ start_service() {
 }
 
 stop_service() {
-	local status=0 registration
+	local registration
 	msg "Stopping Clash service..."
 
-	if [ "${keep_firewall:-false}" != true ] && ! remove_firewall_rules; then
-		msg "ERROR: Firewall cleanup failed; leaving Clash running"
-		# rc.common calls procd_kill even when stop_service returns an error.
+	# If dnsmasq still points at Clash, taking down the core would strand DNS.
+	# rc.common ignores a nonzero return from this hook and calls procd_kill:
+	# exit the init action itself before it can do so.
+	if [ "${keep_dns:-false}" != true ] && ! restore_dnsmasq; then
+		msg "ERROR: DNS could not be restored; leaving Clash running"
 		exit 1
 	fi
-	stop_device_bypass_dns || status=1
-	[ "${keep_dns:-false}" = true ] || restore_dnsmasq || status=1
-
-	if [ "$status" -eq 0 ]; then
-		msg "Clash firewall and DNS cleanup complete"
-	else
-		msg "WARNING: Clash firewall or DNS cleanup incomplete"
+	if [ "${keep_firewall:-false}" != true ] && ! remove_firewall_rules; then
+		msg "ERROR: Firewall cleanup failed; leaving Clash running"
+		exit 1
 	fi
+	if ! stop_device_bypass_dns; then
+		msg "ERROR: Separate DNS could not be stopped; leaving Clash running"
+		exit 1
+	fi
+	msg "Clash firewall and DNS cleanup complete"
 
-	# rc.common unconditionally deletes the procd service after this hook.
-	# End an explicit stop here if procd confirms it is already absent.
+	# Avoid a spurious procd delete error on an explicit stop of an absent service.
 	if [ "${action:-}" = stop ] && [ "$#" -eq 0 ] &&
 	   registration=$(ubus call service list '{"name":"clash"}' 2>/dev/null) &&
 	   [ "$(printf '%s\n' "$registration" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')" = '{}' ]; then
-		exit "$status"
+		exit 0
 	fi
-	return "$status"
 }
 
 wait_for_clash_stop() {

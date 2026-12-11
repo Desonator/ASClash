@@ -99,12 +99,36 @@ status=0
     action=stop
     remove_firewall_rules() { return 1; }
     stop_device_bypass_dns() { record unexpected-bypass-stop; }
-    restore_dnsmasq() { record unexpected-dns-restore; }
+    restore_dnsmasq() { record restored-before-firewall-failure; }
     stop_service
     record unexpected-procd-kill
 ) || status=$?
 [ "$status" -eq 1 ]
 if grep -q '^unexpected-' "$work/calls"; then exit 1; fi
+
+# rc.common calls procd_kill even after a nonzero return from stop_service.
+# On DNS restore failure the init action must exit before removing anything.
+(
+    : > "$work/calls"
+    restore_dnsmasq() { record dns-restore-failed; return 1; }
+    remove_firewall_rules() { record unexpected-firewall-stop; }
+    stop_device_bypass_dns() { record unexpected-bypass-stop; }
+    rc_common_stop() { stop_service; record unexpected-procd-kill; }
+    rc_common_stop
+) && exit 1
+[ "$(cat "$work/calls")" = dns-restore-failed ]
+
+(
+    : > "$work/calls"
+    restore_dnsmasq() { record dns-restored; }
+    remove_firewall_rules() { record firewall-stopped; }
+    stop_device_bypass_dns() { record bypass-stopped; }
+    ubus() { printf '%s\n' '{"clash":{"instances":{}}}'; }
+    rc_common_stop() { stop_service; record core-stopped; }
+    rc_common_stop
+    printf '%s\n' dns-restored firewall-stopped bypass-stopped core-stopped > "$work/expected"
+    cmp "$work/expected" "$work/calls"
+)
 
 (
     eval "$(sed -n '/^validate_restart_config() (/,/^)/p' "$script")"
