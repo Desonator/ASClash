@@ -572,6 +572,22 @@ start_service() {
 	clash_start_prepared=true
 }
 
+abort_restart_tun_guard() {
+	[ "${restart_guard_held:-false}" = true ] || return 0
+	if ! "$CLASH_RULES" restart-reuse-tun-guard abort; then
+		msg "ERROR: Could not remove temporary TUN restart guard"
+		return 1
+	fi
+	restart_guard_held=false
+}
+
+abort_clash_stop() {
+	msg "$1"
+	abort_restart_tun_guard || :
+	# rc.common calls procd_kill even if stop_service returns an error.
+	exit 1
+}
+
 stop_service() {
 	local registration
 	msg "Stopping Clash service..."
@@ -580,16 +596,13 @@ stop_service() {
 	# rc.common ignores a nonzero return from this hook and calls procd_kill:
 	# exit the init action itself before it can do so.
 	if [ "${keep_dns:-false}" != true ] && ! restore_dnsmasq; then
-		msg "ERROR: DNS could not be restored; leaving Clash running"
-		exit 1
+		abort_clash_stop "ERROR: DNS could not be restored; leaving Clash running"
 	fi
 	if [ "${keep_firewall:-false}" != true ] && ! remove_firewall_rules; then
-		msg "ERROR: Firewall cleanup failed; leaving Clash running"
-		exit 1
+		abort_clash_stop "ERROR: Firewall cleanup failed; leaving Clash running"
 	fi
 	if ! stop_device_bypass_dns; then
-		msg "ERROR: Separate DNS could not be stopped; leaving Clash running"
-		exit 1
+		abort_clash_stop "ERROR: Separate DNS could not be stopped; leaving Clash running"
 	fi
 	msg "Clash firewall and DNS cleanup complete"
 
@@ -632,7 +645,7 @@ validate_restart_config() (
 )
 
 restart() {
-	local keep_dns=false keep_firewall=false reuse_requested=false target stop_rc=0
+	local keep_dns=false keep_firewall=false reuse_requested=false restart_guard_held=false target stop_rc=0
 	if ! validate_restart_config; then
 		msg "ERROR: Core configuration check failed; keeping the current Clash service"
 		return 1
@@ -649,19 +662,19 @@ restart() {
 		   "$CLASH_RULES" restart-reuse-tun-guard hold; then
 			keep_firewall=true
 			reuse_requested=true
+			restart_guard_held=true
 		fi
 	fi
 	trap '' TERM
 	stop "$@" || stop_rc=$?
 	trap - TERM
 	if ! wait_for_clash_stop; then
-		if [ "$keep_firewall" = true ]; then
-			"$CLASH_RULES" restart-reuse-tun-guard release || :
-		fi
+		abort_restart_tun_guard || :
 		msg "ERROR: Previous Clash instance did not stop cleanly; aborting restart"
 		return 1
 	fi
 	if [ "$stop_rc" -ne 0 ]; then
+		abort_restart_tun_guard || :
 		keep_dns=false keep_firewall=false stop_service || :
 		msg "ERROR: Previous Clash stop failed; aborting restart"
 		return 1
@@ -673,8 +686,8 @@ restart() {
 		msg "WARNING: Firewall reuse restart failed, retrying with full application"
 		keep_firewall=false
 		if service_running; then
-			stop || return 1
-			wait_for_clash_stop || return 1
+			stop || { abort_restart_tun_guard || :; return 1; }
+			wait_for_clash_stop || { abort_restart_tun_guard || :; return 1; }
 		else
 			stop_service || return 1
 		fi

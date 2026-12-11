@@ -6,6 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sed -n -e '/^activate_clash_dns() {/,/^}/p' -e '/^restart() {/,/^}/p' \
     -e '/^wait_for_clash_stop() {/,/^}/p' \
+    -e '/^abort_restart_tun_guard() {/,/^}/p' -e '/^abort_clash_stop() {/,/^}/p' \
     -e '/^stop_service() {/,/^}/p' -e '/^validate_clash_config() {/,/^}/p' -e '/^start_service() {/,/^}/p' \
     -e '/^wait_for_clash_runtime() {/,/^}/p' -e '/^service_started() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
@@ -182,6 +183,28 @@ exit 1
 EOF
 chmod +x "$work/clash-rules"
 CLASH_RULES="$work/clash-rules"
+(
+    : > "$work/calls"
+    running=true
+    CLASH_RULES=mock_rules
+    mock_rules() {
+        case "$*" in
+            'restart-reuse-tun-guard hold') record guard-held ;;
+            'restart-reuse-tun-guard abort') record guard-aborted ;;
+            'check-firewall-config'|restart-reuse-eligible) : ;;
+            *) return 1 ;;
+        esac
+    }
+    # restart checks that the rules command is executable.
+    cd "$work"
+    touch mock_rules
+    chmod +x mock_rules
+    stop_device_bypass_dns() { record bypass-failed; return 1; }
+    stop() { stop_service; record unexpected-procd-kill; }
+    matching=true restart
+) && exit 1
+printf '%s\n' guard-held bypass-failed guard-aborted > "$work/expected"
+cmp "$work/expected" "$work/calls"
 (
     : > "$work/calls"
     stop() { record unexpected-stop; }

@@ -4951,6 +4951,19 @@ restart_reuse_tun_guard() {
             validate_policy_routing_state &&
                 ip route replace unreachable default table "$table" metric 42760
             ;;
+        abort)
+            # Only remove the temporary guard. Unlike release after a
+            # successful start, abort must work even with degraded routing.
+            local routes
+            ip route del unreachable default table "$table" metric 42760 2>/dev/null && return 0
+            routes=$(ip route show table "$table" 2>/dev/null) || return 1
+            printf '%s\n' "$routes" | awk '
+                $1 == "unreachable" && $2 == "default" {
+                    for (i=3; i<NF; i++) if ($i == "metric" && $(i+1) == 42760) found=1
+                }
+                END { exit found }
+            '
+            ;;
         release)
             validate_policy_routing_state &&
                 ip route del unreachable default table "$table" metric 42760 || return 1
