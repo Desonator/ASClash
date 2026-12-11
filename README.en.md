@@ -1,5 +1,11 @@
 # ASClash for OpenWrt
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/asclash-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/asclash-light.svg">
+  <img src="docs/assets/asclash-light.svg" alt="" width="1120" height="196">
+</picture>
+
 [![Main branch CI](https://github.com/Desonator/ASClash/actions/workflows/build.yml/badge.svg?branch=main&event=push)](https://github.com/Desonator/ASClash/actions/workflows/build.yml)
 
 **[Download the latest stable release](https://github.com/Desonator/ASClash/releases/latest)** · [All releases](https://github.com/Desonator/ASClash/releases) · [Русский](README.md) · [Report an issue](https://github.com/Desonator/ASClash/issues)
