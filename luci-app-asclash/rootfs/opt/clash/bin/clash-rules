@@ -70,6 +70,7 @@ readonly CLASH_RULES_UPDATE_LOCK="/var/run/asclash-rules.flock"
 ASCLASH_OPERATION_LOCK_HELD="false"
 readonly ASCLASH_LIST_PROGRESS_FILE="/tmp/clash/asclash-list-progress"
 readonly ASCLASH_LIST_DIAGNOSTICS_FILE="/tmp/clash/asclash-list-diagnostics.txt"
+readonly ASCLASH_STARTUP_DIAGNOSTICS_FILE="/tmp/clash/asclash-startup-diagnostics.txt"
 ASCLASH_PROGRESS_ID=""
 ASCLASH_LIST_CYCLE_ID=""
 ASCLASH_LIST_CYCLE_PHASE="unknown"
@@ -177,7 +178,13 @@ with_operation_lock() {
         "$operation" "$@"
         return $?
     fi
-    if ! acquire_update_lock 30; then
+    local lock_rc=0
+    if [ "${startup_profile:-false}" = true ]; then
+        profile_run firewall_lock_wait acquire_update_lock 30 || lock_rc=$?
+    else
+        acquire_update_lock 30 || lock_rc=$?
+    fi
+    if [ "$lock_rc" -ne 0 ]; then
         warn "Could not acquire the ASClash rules operation lock"
         return 1
     fi
@@ -256,23 +263,27 @@ profile_run() {
     return "$profile_rc"
 }
 
+summarize_profile() {
+    if [ -f "$ASCLASH_PROFILE_FILE" ]; then
+        awk -F'|' '
+            $1 == "timing" { total[$2]+=$3; calls[$2]++; if ($4 != 0) errors[$2]++ }
+            $1 == "cache" { cache[$2 FS $3]++ }
+            $1 == "subscription" { subscription[$2]=$3 FS $4 }
+            END {
+                for (stage in total) print "timing|" stage "|" total[stage] "|" calls[stage] "|" (errors[stage]+0)
+                for (key in cache) print "cache|" key "|" cache[key]
+                for (key in subscription) print "subscription|" key "|" subscription[key]
+            }
+        ' "$ASCLASH_PROFILE_FILE"
+    fi
+}
+
 write_list_diagnostics() {
     local tmp_file="${ASCLASH_LIST_DIAGNOSTICS_FILE}.$$" provider path reason
     mkdir -p "$(dirname "$ASCLASH_LIST_DIAGNOSTICS_FILE")" 2>/dev/null || return 1
     {
         printf 'cycle|%s|%s|%s\n' "$ASCLASH_LIST_CYCLE_PHASE" "$ASCLASH_LIST_CYCLE_TIME" "$ASCLASH_LIST_CYCLE_TRIGGER"
-        if [ -f "$ASCLASH_PROFILE_FILE" ]; then
-            awk -F'|' '
-                $1 == "timing" { total[$2]+=$3; calls[$2]++; if ($4 != 0) errors[$2]++ }
-                $1 == "cache" { cache[$2 FS $3]++ }
-                $1 == "subscription" { subscription[$2]=$3 FS $4 }
-                END {
-                    for (stage in total) print "timing|" stage "|" total[stage] "|" calls[stage] "|" (errors[stage]+0)
-                    for (key in cache) print "cache|" key "|" cache[key]
-                    for (key in subscription) print "subscription|" key "|" subscription[key]
-                }
-            ' "$ASCLASH_PROFILE_FILE"
-        fi
+        summarize_profile
         printf 'fakeip|%s|%s\n' "$ASCLASH_FAKEIP_STATE" "$ASCLASH_FAKEIP_FALLBACK"
         printf '%s\n' "$ASCLASH_FAKEIP_ISSUES" | while IFS='|' read -r provider path reason; do
             [ -n "$provider$path$reason" ] || continue
@@ -296,9 +307,12 @@ write_list_diagnostics() {
 }
 
 begin_list_diagnostics() {
-    ASCLASH_PROFILE_FILE="/tmp/clash/asclash-profile"
-    mkdir -p /tmp/clash
-    : > "$ASCLASH_PROFILE_FILE"
+    # Keep the startup profile already collecting lock and YAML parsing times.
+    if [ "${startup_profile:-false}" != true ] || [ "${3:-startup}" != service-start ]; then
+        ASCLASH_PROFILE_FILE="/tmp/clash/asclash-profile"
+        mkdir -p /tmp/clash
+        : > "$ASCLASH_PROFILE_FILE"
+    fi
     ASCLASH_LIST_CYCLE_ID="${2:-cycle-$$}"
     ASCLASH_LIST_CYCLE_PHASE="$1"
     ASCLASH_LIST_CYCLE_TRIGGER="${3:-startup}"
@@ -4622,8 +4636,39 @@ stop_unlocked() {
     msg "DEBUG: Clash rules script stopped successfully (all routing rules cleaned up)"
 }
 
+publish_startup_profile() {
+    local status="$1" timestamp tmp_file
+    timestamp=$(date +%s 2>/dev/null) || timestamp=0
+    tmp_file=$(mktemp "${ASCLASH_STARTUP_DIAGNOSTICS_FILE}.XXXXXX") || return 1
+    if ! {
+        printf 'cycle|%s|%s|service-start\n' "$status" "$timestamp" &&
+        summarize_profile
+    } > "$tmp_file" || ! mv -f "$tmp_file" "$ASCLASH_STARTUP_DIAGNOSTICS_FILE"; then
+        rm -f "$tmp_file"
+        return 1
+    fi
+}
+
 start() {
-    with_operation_lock start_unlocked
+    # A list update can rebuild the table itself; do not replace the service
+    # startup report with that update or touch its profiling stream.
+    if [ "$ASCLASH_LIST_CYCLE_ACTIVE" = true ] || [ "$ASCLASH_OPERATION_LOCK_HELD" = true ]; then
+        with_operation_lock start_unlocked
+        return $?
+    fi
+
+    local startup_profile=false ASCLASH_PROFILE_FILE="" rc=0 status=complete
+    if ! mkdir -p /tmp/clash || ! ASCLASH_PROFILE_FILE=$(mktemp /tmp/clash/.asclash-startup-profile.XXXXXX); then
+        warn "Could not prepare startup timing diagnostics"
+        with_operation_lock start_unlocked
+        return $?
+    fi
+    startup_profile=true
+    profile_run firewall_start_total with_operation_lock start_unlocked || rc=$?
+    [ "$rc" -eq 0 ] || status=failed
+    publish_startup_profile "$status" || warn "Could not save separate startup timing diagnostics"
+    rm -f "$ASCLASH_PROFILE_FILE"
+    return "$rc"
 }
 
 stop() {
