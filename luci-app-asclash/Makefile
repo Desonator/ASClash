@@ -291,13 +291,34 @@ define Package/$(PKG_NAME)/postrm
 [ "$${PKG_UPGRADE:-}" != "1" ] || exit 0
 [ "$${1:-}" != "upgrade" ] || exit 0
 [ -n "$$IPKG_INSTROOT" ] || {
-	# Clean up cron job for clash-rules update, if present
+	# Remove the exact cron entries emitted by ASClash releases.
 	CRON_FILE="/etc/crontabs/root"
-	if [ -f "$$CRON_FILE" ]; then
-		sed -i '\|/opt/clash/bin/clash-rules update|d' "$$CRON_FILE" 2>/dev/null || true
-		sed -i '\|/opt/clash/bin/asclash-config-save source tick|d' "$$CRON_FILE" 2>/dev/null || true
-		/etc/init.d/cron restart >/dev/null 2>&1 || true
-	fi
+	(
+		exec 9>>/var/run/asclash-source-cron.flock || exit 1
+		flock 9 || exit 1
+		[ -f "$$CRON_FILE" ] || exit 0
+		CRON_SNAPSHOT=""
+		CRON_STAGE=""
+		trap 'rm -f "$$CRON_SNAPSHOT" "$$CRON_STAGE"' EXIT
+		CRON_SNAPSHOT="$$(mktemp "$$CRON_FILE.asclash-prev.XXXXXX")" || exit 1
+		CRON_STAGE="$$(mktemp "$$CRON_FILE.asclash.XXXXXX")" || exit 1
+		cp -p "$$CRON_FILE" "$$CRON_SNAPSHOT" || exit 1
+		awk '
+			BEGIN {
+				source_job = "/opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1"
+				daily = "* * * * * " source_job
+				interval = "*/15 * * * * " source_job
+				marker = " # ASCLASH:CONFIG-SOURCE"
+				rules = "*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1"
+			}
+			$$0 != rules && $$0 != daily && $$0 != interval &&
+			$$0 != daily marker && $$0 != interval marker
+		' "$$CRON_SNAPSHOT" > "$$CRON_STAGE" || exit 1
+		cmp -s "$$CRON_STAGE" "$$CRON_SNAPSHOT" && exit 0
+		cmp -s "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
+		mv -f "$$CRON_STAGE" "$$CRON_FILE" || exit 1
+		/etc/init.d/cron restart >/dev/null 2>&1
+	) || true
 
 	rm -f /opt/clash/ruleset
 	rm -f /opt/clash/.dns_backup

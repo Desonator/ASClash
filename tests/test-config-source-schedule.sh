@@ -49,7 +49,12 @@ chmod +x "$work/bin/"* "$work/clash/lib/grouped-go/cidr-intersect"
 cron="$work/crontabs/root"
 state="$work/clash/.config-source.json"
 job='/opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1'
-printf '# %s\n5 * * * * /example-other-job\n' "$job" > "$work/other"
+managed_job="$job # ASCLASH:CONFIG-SOURCE"
+{
+    printf '# %s\n5 * * * * /example-other-job\n' "$job"
+    printf '5 4 * * * /usr/bin/flock -n /tmp/custom-source.lock %s\n' "$job"
+    printf '10 4 * * * %s\n' "$job"
+} > "$work/other"
 cat "$work/other" > "$cron"
 printf '*/15 * * * * %s\n' "$job" >> "$cron"
 sh "$work/worker" source sync-cron
@@ -59,11 +64,12 @@ sh "$work/worker" source sync-cron
 
 printf 'remote\n24\n\n0\n' > "$state"
 sh "$work/worker" source sync-cron
-grep -Fxq "*/15 * * * * $job" "$cron"
+grep -Fxq "*/15 * * * * $managed_job" "$cron"
 printf 'remote\n0\n04:30\n0\n' > "$state"
 sh "$work/worker" source sync-cron
-grep -Fxq "* * * * * $job" "$cron"
-[ "$(wc -l < "$cron")" -eq 3 ]
+grep -Fxq "* * * * * $managed_job" "$cron"
+[ "$(wc -l < "$cron")" -eq 5 ]
+grep -Fxq "5 4 * * * /usr/bin/flock -n /tmp/custom-source.lock $job" "$cron"
 
 export NOW='2026-12-08 04:29' LAST_DAY='2026-12-07 04:30' NOW_EPOCH=2000
 sh "$work/worker" source tick
@@ -92,7 +98,7 @@ printf 'remote\n24\n\n0\n' > "$state"
 if sh "$work/worker" source sync-cron; then exit 1; fi
 cmp "$work/other" "$cron"
 sh "$work/worker" source sync-cron
-grep -Fxq "*/15 * * * * $job" "$cron"
+grep -Fxq "*/15 * * * * $managed_job" "$cron"
 
 # A failed first installation must not leave a cron file that looks applied.
 rm -f "$cron"
@@ -100,18 +106,19 @@ rm -f "$cron"
 if sh "$work/worker" source sync-cron; then exit 1; fi
 [ ! -e "$cron" ]
 sh "$work/worker" source sync-cron
-grep -Fxq "*/15 * * * * $job" "$cron"
+grep -Fxq "*/15 * * * * $managed_job" "$cron"
 
 # When both restart attempts fail, retry even if the old file already matches.
 : > "$work/fail-cron-once"
 : > "$work/fail-cron-twice"
 printf 'remote\n0\n04:30\n0\n' > "$state"
 if sh "$work/worker" source sync-cron; then exit 1; fi
-grep -Fxq "*/15 * * * * $job" "$cron"
+grep -Fxq "*/15 * * * * $managed_job" "$cron"
 [ -f "$work/asclash-source-cron.retry" ]
 printf 'remote\n24\n\n0\n' > "$state"
 before=$(wc -l < "$work/restarts")
 sh "$work/worker" source sync-cron
 [ "$(wc -l < "$work/restarts")" -eq "$((before + 1))" ]
 [ ! -e "$work/asclash-source-cron.retry" ]
+
 printf '%s\n' 'Config source cron scheduling, catch-up, retry, cleanup and rollback passed.'
