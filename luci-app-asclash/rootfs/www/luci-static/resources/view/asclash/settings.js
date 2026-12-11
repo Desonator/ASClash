@@ -623,21 +623,11 @@ function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
     };
 }
 
-async function loadInterfacesByMode(mode, currentSettings) {
-    try {
-        const settings = currentSettings ?? await loadSettings();
-        const manualList = mode === 'explicit' ? settings.includedInterfaces : settings.excludedInterfaces;
-        const detectedInterface = mode === 'explicit' ? settings.detectedLan : settings.detectedWan;
-
-        const allInterfaces = [...manualList];
-        if (detectedInterface && !allInterfaces.includes(detectedInterface)) {
-            allInterfaces.push(detectedInterface);
-        }
-
-        return allInterfaces;
-    } catch (e) {
-        return [];
-    }
+function interfacesForMode(mode, settings, autoDetectEnabled) {
+    const manualList = mode === 'explicit' ? settings.includedInterfaces : settings.excludedInterfaces;
+    const detectedInterface = mode === 'explicit' ? settings.detectedLan : settings.detectedWan;
+    return autoDetectEnabled && detectedInterface && !manualList.includes(detectedInterface)
+        ? [...manualList, detectedInterface] : manualList;
 }
 
 async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, settingsRevision) {
@@ -728,6 +718,7 @@ HWID_DEVICE_OS=${hwidDeviceOS}
         return {
             changed: true,
             settingsRevision: saved?.content === settingsContent ? saved.revisions.settings : settingsRevision,
+            interfaceSettings: { includedInterfaces, excludedInterfaces, detectedLan, detectedWan },
             needsRestart: updatedConfig !== configContent || runtimeValues(previousSettings) !== runtimeValues(settingsContent)
         };
     } catch (e) {
@@ -1989,76 +1980,25 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     return { dns, advanced };
 }
 
-async function updateInterfaceCheckboxes(newMode) {
-    try {
-        const settings = await loadSettings();
-        const detectedInterface = newMode === 'explicit' ? settings.detectedLan : settings.detectedWan;
-        const autoDetectEnabled = newMode === 'explicit' ? settings.autoDetectLan : settings.autoDetectWan;
-
-        const selectedInterfaces = await loadInterfacesByMode(newMode);
-        const checkboxes = document.querySelectorAll('#interface-selector input[type="checkbox"]');
-
-        checkboxes.forEach(function(cb) {
-            cb.checked = false;
-            const label = cb.nextElementSibling;
-            label.style.borderColor = PANEL_BORDER_ITEM;
-            label.style.backgroundColor = PANEL_ITEM_BG;
-            label.style.color = PANEL_TEXT;
-
-            const autoIndicator = label.querySelector('.auto-indicator');
-            if (autoIndicator) {
-                autoIndicator.remove();
-            }
-        });
-
-        selectedInterfaces.forEach(function(ifaceName) {
-            const checkbox = document.getElementById('iface_' + ifaceName);
-            if (checkbox) {
-                checkbox.checked = true;
-                const label = checkbox.nextElementSibling;
-
-                if (autoDetectEnabled && ifaceName === detectedInterface) {
-                    label.style.borderColor = '#28a745';
-                    label.style.backgroundColor = PANEL_AUTO_BG;
-                    label.style.color = PANEL_TEXT;
-
-                    const autoIndicator = E('span', {
-                        'class': 'auto-indicator',
-                        'style': 'margin-left: 4px; font-size: 10px; color: #28a745; font-weight: bold;'
-                    }, '● ' + _('AUTO'));
-                    label.appendChild(autoIndicator);
-                } else {
-                    label.style.borderColor = '#0066cc';
-                    label.style.backgroundColor = PANEL_CHK_BG;
-                    label.style.color = PANEL_TEXT;
-                }
-            }
-        });
-
-        return selectedInterfaces;
-    } catch (e) {
-        console.error(_('Failed to update interface checkboxes:'), e);
-        return [];
-    }
-}
-
-async function updateAutoDetectSettings(newMode) {
-    try {
-        const settings = await loadSettings();
-
-        const lanCheckbox = document.getElementById('auto_detect_lan');
-        const wanCheckbox = document.getElementById('auto_detect_wan');
-        const quicCheckbox = document.getElementById('block_quic');
-
-        if (lanCheckbox) lanCheckbox.checked = settings.autoDetectLan;
-        if (wanCheckbox) wanCheckbox.checked = settings.autoDetectWan;
-        if (quicCheckbox) quicCheckbox.checked = settings.blockQuic;
-
-        return settings;
-    } catch (e) {
-        console.error(_('Failed to update auto detect settings:'), e);
-        return { autoDetectLan: true, autoDetectWan: true, blockQuic: true };
-    }
+function updateInterfaceCheckboxes(selector, mode, settings, autoDetectEnabled) {
+    const detectedInterface = mode === 'explicit' ? settings.detectedLan : settings.detectedWan;
+    const selected = interfacesForMode(mode, settings, autoDetectEnabled);
+    selector.querySelectorAll('input[type="checkbox"]').forEach(checkbox => {
+        checkbox.checked = selected.includes(checkbox.value);
+        const label = checkbox.nextElementSibling;
+        const automatic = autoDetectEnabled && checkbox.value === detectedInterface;
+        label.style.borderColor = automatic ? '#28a745' : checkbox.checked ? '#0066cc' : PANEL_BORDER_ITEM;
+        label.style.backgroundColor = automatic ? PANEL_AUTO_BG : checkbox.checked ? PANEL_CHK_BG : PANEL_ITEM_BG;
+        label.style.color = PANEL_TEXT;
+        label.querySelector('.auto-indicator')?.remove();
+        if (automatic) {
+            label.appendChild(E('span', {
+                'class': 'auto-indicator',
+                'style': 'margin-left: 4px; font-size: 10px; color: #28a745; font-weight: bold;'
+            }, '● ' + _('AUTO')));
+        }
+    });
+    return selected;
 }
 
 return view.extend({
@@ -2103,8 +2043,9 @@ return view.extend({
             PANEL_STATUS_TEXT_GREEN = '#75b798';
         }
 
-        const [selectedInterfaces, lan, wan, currentProxyMode, dhcpDevices] = await Promise.all([
-            loadInterfacesByMode(settings.mode, settings),
+        const selectedInterfaces = interfacesForMode(settings.mode, settings,
+            settings.mode === 'explicit' ? settings.autoDetectLan : settings.autoDetectWan);
+        const [lan, wan, currentProxyMode, dhcpDevices] = await Promise.all([
             L.resolveDefault(detectLanBridge(), null),
             L.resolveDefault(detectWanInterface(), null),
             settings.proxyMode || detectCurrentProxyMode(),
@@ -2154,11 +2095,10 @@ return view.extend({
         );
         const modeRadios = modeSelector.querySelectorAll('input[name="interface_mode"]');
         modeRadios.forEach(radio => {
-            radio.addEventListener('change', async function() {
+            radio.addEventListener('change', function() {
                 const newMode = this.value;
                 const lanContainer = document.getElementById('auto-detect-lan-container');
                 const wanContainer = document.getElementById('auto-detect-wan-container');
-                const interfaceSelector = document.getElementById('interface-selector');
 
                 if (newMode === 'explicit') {
                     lanContainer.style.display = 'block';
@@ -2178,10 +2118,10 @@ return view.extend({
                     desc.textContent = _('Traffic from these interfaces will bypass the proxy (direct routing).');
                 }
 
-                const newSelectedInterfaces = await updateInterfaceCheckboxes(newMode);
-                const updatedSettings = await updateAutoDetectSettings(newMode);
-
-                updateCurrentStatus(newMode, updatedSettings.autoDetectLan, updatedSettings.autoDetectWan, newSelectedInterfaces, detectedLanBridge, detectedWanInterface);
+                const autoLan = autoDetectOptions.querySelector('#auto_detect_lan').checked;
+                const autoWan = autoDetectOptions.querySelector('#auto_detect_wan').checked;
+                const selected = updateInterfaceCheckboxes(interfaceSelector, newMode, settings, newMode === 'explicit' ? autoLan : autoWan);
+                updateCurrentStatus(newMode, autoLan, autoWan, selected, detectedLanBridge, detectedWanInterface);
             });
         });
 
@@ -2216,7 +2156,28 @@ return view.extend({
                     const blockQuic = advanced.querySelector('#block_quic').checked;
                     const forceDnsRedirect = dns.querySelector('#force_dns_redirect').checked;
                     const useTmpfsRules = advanced.querySelector('#use_tmpfs_rules')?.checked ?? true;
+                    const wanDnsEnabled = dns.querySelector('#wan_dns_enabled').checked;
+                    const blockEncryptedDns = dns.querySelector('#block_encrypted_dns').checked;
+                    const settingsRevision = settingsBaseline.revision;
+                    const selected = Array.from(interfaceSelector.querySelectorAll('input[type="checkbox"]:checked'), checkbox => checkbox.value);
                     const selectedDirectDevices = deviceDirectSection.getSelectedDevices();
+
+                    const subnetsInput = directSubnetsSection.input;
+                    const directSubnetsUrl = directSubnetsSection.requestedUrl();
+                    if (directSubnetsUrl.split(/\s+/).filter(Boolean).length > 4 ||
+                        !directSubnetsUrl.split(/\s+/).every(isGithubSubnetListUrl)) {
+                        ui.addNotification(null, E('p', _('Enter a public GitHub file URL.')), 'error');
+                        directSubnetsSection.url.focus();
+                        return;
+                    }
+                    const directSubnets = directSubnetsSection.getSubnets();
+                    if (directSubnets === null) return;
+                    if (directSubnets.some(entry => !isValidDirectSubnet(entry))) {
+                        ui.addNotification(null, E('p', _('Enter valid IPv4 subnets with prefix lengths from 1 to 32.')), 'error');
+                        subnetsInput.focus();
+                        return;
+                    }
+
                     let managedDirectIPs = null;
                     if (Array.isArray(selectedDirectDevices)) {
                         try {
@@ -2240,28 +2201,6 @@ return view.extend({
                         }
                     }
 
-                    const selected = [];
-                    const checkboxes = interfaceSelector.querySelectorAll('input[type="checkbox"]:checked');
-                    checkboxes.forEach(function(cb) {
-                        selected.push(cb.value);
-                    });
-
-                    const subnetsInput = directSubnetsSection.input;
-                    const directSubnetsUrl = directSubnetsSection.requestedUrl();
-                    if (directSubnetsUrl.split(/\s+/).filter(Boolean).length > 4 ||
-                        !directSubnetsUrl.split(/\s+/).every(isGithubSubnetListUrl)) {
-                        ui.addNotification(null, E('p', _('Enter a public GitHub file URL.')), 'error');
-                        directSubnetsSection.url.focus();
-                        return;
-                    }
-                    const directSubnets = directSubnetsSection.getSubnets();
-                    if (directSubnets === null) return;
-                    if (directSubnets.some(entry => !isValidDirectSubnet(entry))) {
-                        ui.addNotification(null, E('p', _('Enter valid IPv4 subnets with prefix lengths from 1 to 32.')), 'error');
-                        subnetsInput.focus();
-                        return;
-                    }
-
                     const success = await saveSettings(
                         mode,
                         savedProxyMode,
@@ -2276,19 +2215,21 @@ return view.extend({
                         settings.hwidUserAgent,
                         settings.hwidDeviceOS,
                         managedDirectIPs,
-                        dns.querySelector('#wan_dns_enabled').checked,
-                        dns.querySelector('#block_encrypted_dns').checked,
+                        wanDnsEnabled,
+                        blockEncryptedDns,
                         directSubnets.join(','),
                         directSubnetsUrl,
-                        settingsBaseline.revision
+                        settingsRevision
                     );
 
                     if (success) {
                         if (success.settingsRevision) settingsBaseline.revision = success.settingsRevision;
+                        Object.assign(settings, success.interfaceSettings);
                         restartPending ||= success.needsRestart;
                         showSaveFeedback(success.changed ? _('Settings saved.') : _('No settings or configuration changes to save.'));
                         directSubnetsSection.saved(directSubnetsUrl);
-                        updateCurrentStatus(mode, autoDetectLan, autoDetectWan, selected, detectedLanBridge, detectedWanInterface);
+                        if (modeSelector.querySelector('input[name="interface_mode"]:checked').value === mode)
+                            updateCurrentStatus(mode, autoDetectLan, autoDetectWan, selected, detectedLanBridge, detectedWanInterface);
                     }
                 } finally {
                     saveButton.disabled = false;
@@ -2348,73 +2289,7 @@ return view.extend({
                     }
 
                     ui.addNotification(null, E('p', _('Clash service restarted successfully.')), 'info');
-                    const currentMode = modeSelector.querySelector('input[name="interface_mode"]:checked').value;
-                    const currentAutoDetectLan = autoDetectOptions.querySelector('#auto_detect_lan').checked;
-                    const currentAutoDetectWan = autoDetectOptions.querySelector('#auto_detect_wan').checked;
-
-                    const savedInterfaces = await loadInterfacesByMode(currentMode);
-
-                    const checkboxes = interfaceSelector.querySelectorAll('input[type="checkbox"]');
-                    checkboxes.forEach(function(cb) {
-                        cb.checked = savedInterfaces.includes(cb.value);
-                        const label = cb.nextElementSibling;
-                        if (cb.checked) {
-                            label.style.borderColor = '#0066cc';
-                            label.style.backgroundColor = PANEL_CHK_BG;
-                            label.style.color = PANEL_TEXT;
-                        } else {
-                            label.style.borderColor = PANEL_BORDER_ITEM;
-                            label.style.backgroundColor = PANEL_ITEM_BG;
-                            label.style.color = PANEL_TEXT;
-                        }
-                    });
-
-                    const autoDetectEnabled = currentMode === 'explicit' ? currentAutoDetectLan : currentAutoDetectWan;
-
-                    try {
-                        const settings = await loadSettings();
-                        const detectedInterface = currentMode === 'explicit' ? settings.detectedLan : settings.detectedWan;
-
-                        if (detectedInterface && autoDetectEnabled) {
-                            const detectedCheckbox = document.getElementById('iface_' + detectedInterface);
-                            if (detectedCheckbox) {
-                                const detectedLabel = detectedCheckbox.nextElementSibling;
-                                detectedLabel.style.borderColor = '#28a745';
-                                detectedLabel.style.backgroundColor = PANEL_AUTO_BG;
-                                detectedLabel.style.color = PANEL_TEXT;
-
-                                const existingIndicator = detectedLabel.querySelector('.auto-indicator');
-                                if (!existingIndicator) {
-                                    const autoIndicator = E('span', {
-                                        'class': 'auto-indicator',
-                                        'style': 'margin-left: 4px; font-size: 10px; color: #28a745; font-weight: bold;'
-                                    }, '● ' + _('AUTO'));
-                                    detectedLabel.appendChild(autoIndicator);
-                                }
-                            }
-                        } else if (detectedInterface && !autoDetectEnabled) {
-                            const detectedCheckbox = document.getElementById('iface_' + detectedInterface);
-                            if (detectedCheckbox) {
-                                const detectedLabel = detectedCheckbox.nextElementSibling;
-                                const existingIndicator = detectedLabel.querySelector('.auto-indicator');
-                                if (existingIndicator) {
-                                    existingIndicator.remove();
-                                }
-                                if (detectedCheckbox.checked) {
-                                    detectedLabel.style.borderColor = '#0066cc';
-                                    detectedLabel.style.backgroundColor = PANEL_CHK_BG;
-                                    detectedLabel.style.color = PANEL_TEXT;
-                                } else {
-                                    detectedLabel.style.borderColor = PANEL_BORDER_ITEM;
-                                    detectedLabel.style.backgroundColor = PANEL_ITEM_BG;
-                                    detectedLabel.style.color = PANEL_TEXT;
-                                }
-                            }
-                        }
-                    } catch (e) {
-                        console.error('Failed to reapply auto-detected styles:', e);
-                    }
-
+                    const saved = await loadSettings();
                     try {
                         detectedLanBridge = await detectLanBridge();
                         detectedWanInterface = await detectWanInterface();
@@ -2422,6 +2297,11 @@ return view.extend({
                         console.error(_('Failed to re-detect interfaces:'), e);
                     }
 
+                    const currentMode = modeSelector.querySelector('input[name="interface_mode"]:checked').value;
+                    const currentAutoDetectLan = autoDetectOptions.querySelector('#auto_detect_lan').checked;
+                    const currentAutoDetectWan = autoDetectOptions.querySelector('#auto_detect_wan').checked;
+                    const savedInterfaces = updateInterfaceCheckboxes(interfaceSelector, currentMode, saved,
+                        currentMode === 'explicit' ? currentAutoDetectLan : currentAutoDetectWan);
                     updateCurrentStatus(currentMode, currentAutoDetectLan, currentAutoDetectWan, savedInterfaces, detectedLanBridge, detectedWanInterface);
                 } catch (e) {
                     ui.addNotification(null, E('p', _('Failed to restart Clash service: %s').format(e.message)), 'error');

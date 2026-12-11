@@ -46,7 +46,7 @@ for (const mode of ['tproxy', 'mixed', 'redirect_tproxy', 'redirect_tun', 'tun']
         throw new Error(`Invalid managed proxy-mode markers for ${mode}`);
 }
 const start = source.indexOf('function normalizeDhcpIPv4(');
-const end = source.indexOf('\nasync function loadInterfacesByMode', start);
+const end = source.indexOf('\nfunction interfacesForMode', start);
 if (start < 0 || end < 0) throw new Error('Could not locate device-direct helpers');
 
 const mockUci = {
@@ -105,6 +105,44 @@ function checkUnavailableInterfaceSelection() {
 }
 
 checkUnavailableInterfaceSelection();
+
+function checkRapidInterfaceModeSwitch() {
+    const radios = ['explicit', 'exclude'].map(value => ({
+        value, addEventListener(_name, handler) { this.change = handler; }
+    }));
+    const boxes = ['br-lan', 'wan-backup'].map(value => ({
+        value, checked: false,
+        nextElementSibling: { style: {}, querySelector: () => null, appendChild() {} }
+    }));
+    const captions = { h3: {}, '.cbi-section-descr': {} };
+    const containers = { 'auto-detect-lan-container': { style: {} }, 'auto-detect-wan-container': { style: {} } };
+    const autoDetect = { '#auto_detect_lan': { checked: true }, '#auto_detect_wan': { checked: false } };
+    const settings = { includedInterfaces: ['br-lan'], excludedInterfaces: ['wan-backup'], detectedWan: 'wan' };
+    const statuses = [];
+    const dependencies = {
+        document: { getElementById: id => containers[id] },
+        modeSelector: { querySelectorAll: () => radios },
+        interfaceSelector: { querySelectorAll: () => boxes, querySelector: key => captions[key] },
+        autoDetectOptions: { querySelector: key => autoDetect[key] },
+        settings, detectedLanBridge: '', detectedWanInterface: 'wan',
+        updateCurrentStatus: (mode, lan, wan, selected) => statuses.push({ mode, lan, wan, selected }),
+        _: value => value, PANEL_BORDER_ITEM: '', PANEL_AUTO_BG: '', PANEL_CHK_BG: '', PANEL_ITEM_BG: '', PANEL_TEXT: ''
+    };
+    const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+    new Function(...Object.keys(dependencies),
+        section('function interfacesForMode(', 'async function saveSettings(') +
+        section('function updateInterfaceCheckboxes(', 'return view.extend(') +
+        section('        const modeRadios =', '        let restartPending ='))(...Object.values(dependencies));
+
+    radios[0].change();
+    assert.deepEqual(boxes.filter(box => box.checked).map(box => box.value), ['br-lan']);
+    radios[1].change();
+    assert.deepEqual(boxes.filter(box => box.checked).map(box => box.value), ['wan-backup']);
+    assert.deepEqual(statuses.at(-1), { mode: 'exclude', lan: true, wan: false, selected: ['wan-backup'] });
+    assert.equal(containers['auto-detect-wan-container'].style.display, 'block');
+}
+
+checkRapidInterfaceModeSwitch();
 
 (async () => {
 	const devices = await helpers.getPermanentDhcpDevices();
