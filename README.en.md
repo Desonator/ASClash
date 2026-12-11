@@ -133,17 +133,17 @@ The observed selective interception badge uses LAN traffic. After startup, it ne
 
 </details>
 
-### Direct access for devices and subnets
+### Direct access for devices and traffic that bypasses the core
 
 Give a phone, TV or other device with a permanent DHCP reservation direct access from LuCI. Its IPv4 traffic on the managed LAN bypasses Mihomo and uses a separate DNS path. The device can then use ordinary OpenWrt routing.
 
-For destination-based bypass, edit the built-in service subnets and add multiple public IPv4 CIDR lists from GitHub. Update or remove each source separately and download a copy of the cached list. If a refresh fails, ASClash uses the last successful copy. A bypass destination takes precedence when it overlaps an interception list.
+Under Settings → Traffic that bypasses the core, add **Subnets** manually or use the **GitHub subnet list**. Both sources define destination-based exceptions and work in every ASClash DNS mode. Bypass takes precedence over overlapping interception rules. If a GitHub source fails to refresh, ASClash keeps the last successful copy.
 
 <details>
 <summary>Bypass precedence, caching and scope</summary>
 
-- **Subnets that bypass the core** are excluded before interception lists are evaluated. The default service subnets include RFC 1918, `169.254.0.0/16` and `100.64.0.0/10`. You can edit or reset them. You can also add multiple public GitHub sources in IPv4 CIDR text/YAML or IP-CIDR MRS format. Domain MRS files are unsuitable. A failed refresh keeps the last successful copy. If a subnet overlaps an interception list, bypass takes precedence.
-- **Source ports.** Add ports such as `6881` under LuCI Settings → Traffic that bypasses the core and choose TCP, UDP, or both. Matching LAN IPv4 traffic to real addresses bypasses the core in every DNS mode; Fake-IP traffic still reaches the core. Save settings and restart the service. Migrate any legacy YAML `SRC-PORT` bypass rules to LuCI: YAML rules are now handled only by the core.
+- **Subnets** are excluded before interception lists are evaluated. The defaults cover special-use ranges: RFC 1918, `169.254.0.0/16` and `100.64.0.0/10`. You can edit or reset the list. Removing a range may make traffic to that range eligible for interception again. You can also add multiple public GitHub sources in IPv4 CIDR text/YAML or IP-CIDR MRS format. Domain MRS files are unsuitable. A failed refresh keeps the last successful copy. If a subnet overlaps an interception list, bypass takes precedence.
+- **Source ports.** Under Settings → Traffic that bypasses the core → Source ports, add a port and choose TCP, UDP, or both. For example, `6881` with UDP selected bypasses the core for managed IPv4 traffic **from UDP source port 6881** to real addresses. The destination port is not checked. Fake-IP destinations still go through the core. Traffic using other ports or protocols does not match this exception, so it does not cover an entire torrent client. Save settings and restart Clash. If you previously used YAML `SRC-PORT` rules for bypass, move the relevant ports to LuCI: YAML rules are now handled only by the core.
 - **Direct access for devices** uses permanent DHCP reservations selected in LuCI. Selected IPv4 devices on the detected LAN bypass Mihomo and use a separate DNS path. A `DIRECT` rule in YAML takes effect inside Mihomo if the connection reaches the core.
 
 Public GitHub file links include `blob`, `raw` and supported GitHub links through jsDelivr. ASClash reads IP-CIDR MRS with its built-in Go decoder. Each source has its own cached copy. Status shows the imported source lists, while the built-in service subnets are edited in Settings.
@@ -298,7 +298,7 @@ LuCI requests weights through the installed core's API. Support for `type: smart
 
 ### Flow offload
 
-Proxy settings let you keep OpenWrt's current offload policy or choose software or hardware acceleration. A support check helps screen out incompatible settings. Apply the setting on a trial basis, verify connectivity, and confirm it in LuCI. If you do not confirm the trial, the previous configuration is restored.
+Flow offload changes the router-wide OpenWrt firewall setting. Enable software or hardware offload only with `dns.enable: true`, `dns.enhanced-mode: fake-ip`, and an explicit `fake-ip-filter-mode` of `blacklist`, `whitelist`, or `rule`. In other modes, including Fake-IP without an explicit `fake-ip-filter-mode`, choose **Disabled** so offloaded flows do not bypass ASClash interception rules.
 
 <details>
 <summary>What trial application checks</summary>
@@ -311,7 +311,7 @@ You have 45 seconds to confirm a trial. Check a fresh connection after changing 
 
 ### Advanced settings
 
-In Settings, proxy mode, Tun stack and flow offload share a card. Interfaces, DNS and device bypass, subnets that bypass the core, and additional settings follow below. After **Save Settings**, LuCI shows a result. It prompts you to restart Clash when service settings or its YAML changed.
+In Settings, proxy mode, Tun stack and flow offload share a card. Interfaces, DNS and device bypass, Traffic that bypasses the core, and additional settings follow below. After **Save Settings**, LuCI shows a result. It prompts you to restart Clash when service settings or its YAML changed.
 
 <details>
 <summary>When to use advanced settings</summary>
@@ -332,6 +332,17 @@ Smart weights visibility, subscription profile visibility, diagnostics visibilit
 
 ## Common tasks
 
+### What traffic reaches Mihomo
+
+| DNS settings in YAML | ASClash interception |
+| --- | --- |
+| `dns.enable: true` + `dns.enhanced-mode: fake-ip` + explicit `fake-ip-filter-mode` (`blacklist`, `whitelist`, or `rule`) | **Selective:** connections to Fake-IP destinations and to real IPv4 addresses that match CIDR or grouped AND interception rules. |
+| Other configurations, including `redir-host`, disabled core DNS, and Fake-IP without an explicit `fake-ip-filter-mode` | **General:** eligible forwarded IPv4 TCP/UDP traffic on managed interfaces. Mihomo decides how to route it. |
+
+Exceptions under Traffic that bypasses the core apply in both modes when their conditions match. With core DNS enabled, dnsmasq forwards requests to the core in both modes once the DNS listener is ready. The interception mode does not itself change the DNS path.
+
+### Common scenarios
+
 | Goal | Where to configure it and what to check |
 | --- | --- |
 | Proxy home network traffic | Select LAN and a proxy mode in Settings. After startup, check network mode in Diagnostics and observed traffic in Status. |
@@ -339,7 +350,7 @@ Smart weights visibility, subscription profile visibility, diagnostics visibilit
 | Exclude destination networks from interception | Under **Traffic that bypasses the core**, add IPv4 CIDRs or a GitHub list. After refresh, Status shows the downloaded list's CIDR count. |
 | Send one service from a shared network to Mihomo | Add a supported AND rule with a CIDR and a protocol or port condition to your YAML. After the refresh, check the source and conditions in the grouped AND table. |
 | Manage client DNS | Enable redirection to the router and, if needed, DoT/DoQ blocking in DNS settings. Test WAN DNS in Diagnostics when its listener is enabled. |
-| Reduce CPU load for direct flows | Trial a flow offload setting, open a new connection from LAN, and confirm the change once connectivity works as expected. |
+| Reduce CPU load for direct flows | In selective Fake-IP mode, apply flow offload on a trial basis. Open a new connection from LAN and confirm only if it works as expected. In other modes, choose Disabled. |
 
 ## LuCI guide
 
@@ -347,7 +358,7 @@ Smart weights visibility, subscription profile visibility, diagnostics visibilit
 | --- | --- |
 | **Status** | Manage the core and updates, check observed interception, and inspect applied CIDR lists and Smart group weights when the core exposes that API. |
 | **Configuration** | Control the service, edit local YAML, download and activate a URL configuration, manage the subscription device profile, and open the core dashboard. |
-| **Settings** | Select interfaces and a proxy mode, configure DNS and device/subnet bypass, and check flow offload. |
+| **Settings** | Select interfaces and a proxy mode, configure DNS and device bypass and traffic bypass (subnets and source ports), and check flow offload. |
 | **Diagnostics** | Inspect core, DNS, firewall and routing status, check rule lists, and review processing times. |
 | **Log** | Read service and core messages and copy the visible log. |
 
