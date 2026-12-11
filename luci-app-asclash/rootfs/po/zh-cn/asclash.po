@@ -1872,8 +1872,11 @@ msgstr "强制 DNS 计数器显示 TCP/UDP 53 端口防火墙规则统计的流�
 msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use Test WAN DNS to check whether the listener can resolve a name."
 msgstr "环回地址属于本地 WAN DNS 监听器。上游列表显示监听器将查询转发到哪里。使用“测试 WAN DNS”检查该监听器能否解析域名。"
 
-msgid "Clash is still running after the stop request."
-msgstr "发出停止请求后 Clash 服务仍在运行。"
+msgid "Could not read the Clash service status."
+msgstr "无法读取 Clash 服务状态。"
+
+msgid "Could not confirm that Clash stopped. Check the system log."
+msgstr "无法确认 Clash 已停止。请检查系统日志。"
 
 msgid "Could not change the Clash service state: %s"
 msgstr "无法更改 Clash 服务状态：%s"

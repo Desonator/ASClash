@@ -1889,8 +1889,11 @@ msgstr "Счётчики принудительного DNS показывают
 msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use Test WAN DNS to check whether the listener can resolve a name."
 msgstr "Адрес loopback относится к локальному слушателю DNS через WAN. Список вышестоящих серверов показывает, куда слушатель передаёт запросы. Кнопка «Проверить DNS через WAN» проверяет, может ли слушатель разрешить имя."
 
-msgid "Clash is still running after the stop request."
-msgstr "Служба Clash осталась запущенной после команды остановки."
+msgid "Could not read the Clash service status."
+msgstr "Не удалось получить состояние службы Clash."
+
+msgid "Could not confirm that Clash stopped. Check the system log."
+msgstr "Не удалось подтвердить остановку Clash. Проверьте системный журнал."
 
 msgid "Could not change the Clash service state: %s"
 msgstr "Не удалось изменить состояние службы Clash: %s"

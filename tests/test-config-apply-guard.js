@@ -169,6 +169,51 @@ async function checkStartBeforeEnable() {
     }
 }
 
+async function checkStopRequiresKnownStatus() {
+    const start = config.indexOf('const getServiceStatus =');
+    const end = config.indexOf('async function restartService()', start);
+    const pollStart = utils.indexOf('async function getClashRunning(');
+    const pollEnd = utils.indexOf('async function getListProgress(', pollStart);
+    const createToggle = new Function('fs', 'callServiceList', 'ui', 'E', '_', 'startStopButton', 'Date', 'setTimeout', `
+        const SERVICE_POLL_TIMEOUT_MS = 1000, SERVICE_POLL_INTERVAL_MS = 500;
+        ${utils.slice(pollStart, pollEnd)}
+        const view_asclash_utils = { getClashRunning, waitForServiceStatus };
+        ${config.slice(start, end)}
+        return toggleService;
+    `);
+    for (const { samples, expected, tone } of [
+        { samples: [null], expected: [], tone: 'error' },
+        { samples: [true, null, true], expected: ['stop'], tone: 'error' },
+        { samples: [true, null, false], expected: ['stop', 'disable'], tone: undefined }
+    ]) {
+        let now = 0;
+        let reads = 0;
+        const calls = [];
+        const tones = [];
+        const button = { disabled: false, textContent: 'Stop Service' };
+        const toggle = createToggle({
+            exec: async (_path, [action]) => {
+                calls.push(action);
+                return { code: 0 };
+            }
+        }, async () => {
+            const running = samples[reads++];
+            assert.notEqual(running, undefined);
+            if (running === null)
+                throw new Error('Transient ubus failure');
+            return running ? { clash: { instances: { instance: { running } } } } : {};
+        }, { addNotification(_title, _message, tone) { tones.push(tone); } },
+        (_tag, text) => text, text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text,
+        button, { now: () => now }, (resolve, delay) => { now += delay; resolve(); });
+        await toggle();
+        assert.deepEqual(calls, expected);
+        assert.equal(reads, samples.length);
+        assert.equal(tones.at(-1), tone);
+        assert.equal(button.textContent, expected.includes('disable') ? 'Start Service' : 'Stop Service');
+        assert.equal(button.disabled, false);
+    }
+}
+
 async function checkRequestedRestart() {
     const start = utils.indexOf('async function waitForRequestedListUpdate(');
     const end = utils.indexOf('async function watchListProgress(', start);
@@ -371,6 +416,7 @@ async function checkSettingsFormSnapshot() {
     await checkRequestedRestart();
     await checkFastManualRestart();
     await checkStartBeforeEnable();
+    await checkStopRequiresKnownStatus();
     await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
     await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
     await checkSettingsReadFailure();

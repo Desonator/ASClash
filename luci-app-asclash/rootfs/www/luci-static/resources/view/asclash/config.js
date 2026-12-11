@@ -14,8 +14,8 @@ let configApplyInProgress = false;
 
 view_asclash_utils.bumpRpcTimeout();
 
-const getServiceStatus = function() {
-    return view_asclash_utils.getClashRunning();
+const getServiceStatus = function(fallback) {
+    return view_asclash_utils.getClashRunning(fallback);
 };
 
 async function runServiceAction(action) {
@@ -37,7 +37,10 @@ function watchListProgress(previous) {
 async function toggleService() {
     if (startStopButton) startStopButton.disabled = true;
     try {
-        const running = await getServiceStatus();
+        const readServiceState = () => getServiceStatus(null);
+        const running = await readServiceState();
+        if (running === null)
+            throw new Error(_('Could not read the Clash service status.'));
         const target = !running;
         const progressBefore = target ? await view_asclash_utils.getListProgress() : '';
         if (running) {
@@ -48,7 +51,7 @@ async function toggleService() {
             watchListProgress(progressBefore);
         }
 
-        if (await view_asclash_utils.waitForServiceStatus(getServiceStatus, target)) {
+        if (await view_asclash_utils.waitForServiceStatus(readServiceState, target)) {
             if (target) {
                 if (startStopButton) startStopButton.textContent = _('Stop Service');
                 await runServiceAction('enable');
@@ -61,7 +64,7 @@ async function toggleService() {
             }
         } else {
             if (!target)
-                throw new Error(_('Clash is still running after the stop request.'));
+                throw new Error(_('Could not confirm that Clash stopped. Check the system log.'));
             notifyRestartPending();
         }
     } catch (e) {
