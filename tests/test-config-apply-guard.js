@@ -27,8 +27,9 @@ if (!utils.includes("let phase = 'writing temporary config';") ||
     !utils.includes('detail: phase +'))
     throw new Error('Staging errors do not identify whether writing or core validation failed');
 
-async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expectedTone = 'warning') {
+async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expectedTone = 'warning', policyCode = 0) {
     let disk = 'old';
+    let discarded = false;
     const revisions = [];
     const statuses = [];
     const reloadStart = config.indexOf('const saveAndReloadConfig =');
@@ -38,11 +39,17 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
         const updateEditStatus = () => {};
         ${config.slice(reloadStart, reloadEnd)}
         return saveAndReloadConfig;`)(
-        { exec: reply },
+        { exec: async (path, args) => {
+            if (path.endsWith('/asclash-config-save')) {
+                assert.deepEqual(args, ['check-reload-policy', '/staged']);
+                return { code: policyCode };
+            }
+            return reply();
+        } },
         {
             commitStagedConfig: async (_path, revision) => { revisions.push(revision); disk = 'new'; return 'new-revision'; },
             writeConfigFileChecked: async (_path, previous, revision) => { revisions.push(revision); disk = previous; },
-            discardStagedConfig: async () => {},
+            discardStagedConfig: async () => { discarded = true; },
             getListProgress: async () => 'before',
             execDetached: async () => {},
             waitForListProgress: async () => ({ phase: firewallPhase })
@@ -54,7 +61,10 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
     assert.equal(statuses[0], 'pending');
     assert.equal(statuses.at(-1), expectedTone);
     assert.equal(disk, expectedDisk);
-    assert.deepEqual(revisions, expectedDisk === 'old' ? ['old-revision', 'new-revision'] : ['old-revision']);
+    const expectedRevisions = expectedDisk === 'old' ? ['old-revision', 'new-revision'] : ['old-revision'];
+    assert.deepEqual(revisions, policyCode === 0 ? expectedRevisions : []);
+    if (policyCode !== 0)
+        assert.equal(discarded, true);
 }
 
 async function checkRetargetedEditor() {
@@ -199,6 +209,7 @@ async function checkSettingsFormSnapshot() {
     await checkReload(async () => ({ code: 12, stdout: '' }), 'new');
     await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'applied', 'success');
     await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'failed', 'warning');
+    await checkReload(async () => assert.fail('Reloaded a changed Fake-IP policy'), 'old', 'applied', 'warning', 3);
     await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
     await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
     await checkSettingsReadFailure();

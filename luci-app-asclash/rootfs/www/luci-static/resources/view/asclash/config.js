@@ -842,6 +842,15 @@ return view.extend({
 
                 staged = await validateAndStageConfig();
                 if (staged === null) return;
+                phase = 'checking Fake-IP policy';
+                const policy = await fs.exec('/opt/clash/bin/asclash-config-save', ['check-reload-policy', staged.stagedPath]);
+                if (policy.code === 3) {
+                    await view_asclash_utils.discardStagedConfig(staged.stagedPath);
+                    sourcePanel.showEditorStatus(_('Changing the Fake-IP interception policy requires Save & Restart core.'), 'warning');
+                    return;
+                }
+                if (policy.code !== 0)
+                    throw new Error((policy.stderr || '').trim() || _('Could not read the current configuration revisions.'));
                 phase = 'committing configuration';
                 const newRevision = await view_asclash_utils.commitStagedConfig(staged.stagedPath, staged.previousRevision);
                 editorBaseRevision = newRevision;

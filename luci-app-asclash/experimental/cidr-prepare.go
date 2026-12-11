@@ -1597,6 +1597,13 @@ func stripConfigComment(line string) string {
 	return line
 }
 
+func (c firewallConfig) fakeIPPolicy() string {
+	if c.FilterMode == "" {
+		return ""
+	}
+	return c.FakeIPRange + "|" + c.FilterMode
+}
+
 func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 	subscriptions, err := config.subscriptionRows()
 	if err != nil {
@@ -1608,8 +1615,8 @@ func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 	}
 	var fakeIP []string
 	var groupedInputs, sourcePortBypass []string
-	if config.FilterMode != "" {
-		fakeIP = []string{config.FakeIPRange + "|" + config.FilterMode}
+	if policy := config.fakeIPPolicy(); policy != "" {
+		fakeIP = []string{policy}
 		groupedInputs = config.groupedInputs
 		sourcePortBypass = config.sourcePortBypassRows()
 	}
@@ -2691,6 +2698,14 @@ func run(args []string) error {
 			}
 		}
 		return nil
+	}
+	if len(args) == 1 && args[0] == "fake-ip-policy" {
+		config, err := readFirewallConfig(os.Stdin)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, config.fakeIPPolicy())
+		return err
 	}
 	if len(args) >= 1 && len(args) <= 5 && args[0] == "read-firewall-config" {
 		config, err := readFirewallConfig(os.Stdin)

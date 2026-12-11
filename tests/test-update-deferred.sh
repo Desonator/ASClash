@@ -8,6 +8,7 @@ trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
 sed -n -e '/^update_rules() {/,/^}/p' \
     -e '/^is_ipcidr_whitelist_mode() {/,/^}/p' \
+    -e '/^live_fake_ip_policy_matches() {/,/^}/p' \
     -e '/^update_fakeip_whitelist_sets() {/,/^}/p' "$RULES_SCRIPT" |
     sed "s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/update-function.sh"
 
@@ -50,10 +51,19 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     printf '%s\n' previous > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
     printf '%s\n' previous-plain > "$FAKEIP_WHITELIST_DIGEST_FILE"
     hash() { :; }
-    nft() { case "$*" in '-t list table inet clash'|'-t list set inet clash proxy_servers') return 0 ;; esac; return 1; }
+    nft() {
+        case "$*" in
+            '-t list table inet clash'|'-t list set inet clash proxy_servers') return 0 ;;
+            '-t list chain inet clash CLASH_MARK')
+                printf '%s\n' 'comment "asclash-fake-ip:198.18.0.0/15|whitelist"'
+                return ;;
+        esac
+        printf '%s\n' "$*" >> "$TEST_DIR/unexpected-nft"
+        return 1
+    }
     msg() { :; }
     warn() { :; }
-    set_list_progress() { :; }
+    set_list_progress() { progress="$1"; }
     load_all_settings_once() { :; }
     profile_run() { shift; "$@"; }
     extract_fake_ip_config() { printf '%s\n' '198.18.0.0/15|whitelist'; }
@@ -91,5 +101,17 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     update_rules
     [ "$ASCLASH_UPDATE_DEFERRED" = false ]
     [ "$grouped_refresh_whitelist_digest" = new-plain ]
+
+    extract_fake_ip_config() { printf '%s' "$policy"; }
+    for policy in '' '198.18.0.0/15|blacklist' '198.19.0.0/16|whitelist'; do
+        : > "$TEST_DIR/unexpected-nft"
+        if update_rules; then
+            printf 'Refreshed rules despite changed Fake-IP policy (%s)\n' "$policy" >&2
+            exit 1
+        fi
+        [ "$progress" = failed ]
+        [ "$ASCLASH_FAKEIP_ISSUES" = '*||restart-required' ]
+        [ ! -s "$TEST_DIR/unexpected-nft" ]
+    done
 )
 printf '%s\n' 'Update deferral and incomplete provider recovery tests passed.'

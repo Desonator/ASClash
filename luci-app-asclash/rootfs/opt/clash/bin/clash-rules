@@ -937,6 +937,12 @@ extract_fake_ip_config() {
     cat "$firewall_config_snapshot/fake-ip"
 }
 
+live_fake_ip_policy_matches() {
+    local chain
+    chain=$(nft -t list chain inet clash CLASH_MARK) || return 1
+    printf '%s\n' "$chain" | grep -Fq "comment \"asclash-fake-ip:$1\""
+}
+
 # =============================================================================
 # SECTION: Rule-providers — parsing and IP-CIDR auto-extraction
 # =============================================================================
@@ -3358,7 +3364,7 @@ build_nft_rules() {
     nft add chain inet clash mangle '{ type filter hook prerouting priority -150; policy accept; }'
     nft add chain inet clash proxy '{ type filter hook prerouting priority -100; policy accept; }'
     nft add chain inet clash output '{ type route hook output priority mangle; policy accept; }'
-    nft add chain inet clash CLASH_MARK
+    nft add chain inet clash CLASH_MARK "{ comment \"asclash-fake-ip:${fake_ip_range}|${fake_ip_filter_mode}\"; }" || return 1
     apply_nft_encrypted_dns_block || return 1
     nft add set inet clash direct_subnets '{ type ipv4_addr; flags interval; auto-merge; }' || return 1
     if [ -n "${firewall_config_snapshot:-}" ]; then
@@ -3966,6 +3972,16 @@ update_fakeip_whitelist_sets() {
     if [ -n "$fake_ip_config" ]; then
         fake_ip_range="${fake_ip_config%|*}"
         fake_ip_filter_mode="${fake_ip_config#*|}"
+    fi
+
+    # Compare the config with the live policy before touching either CIDR set.
+    if ! live_fake_ip_policy_matches "$fake_ip_range|$fake_ip_filter_mode"; then
+        ASCLASH_FAKEIP_STATE="error"
+        ASCLASH_GROUPED_STATE="error"
+        ASCLASH_FAKEIP_ISSUES="*||restart-required"
+        set_list_progress "failed"
+        warn "Fake-IP settings differ from the active firewall policy; restart Clash to apply the configuration"
+        return 1
     fi
 
     if ! is_ipcidr_whitelist_mode "$fake_ip_filter_mode"; then
@@ -4819,7 +4835,8 @@ changed_firewall_policy_components() {
 }
 
 capture_restart_reuse_sources() {
-    local mode selected providers base rows key
+    local mode selected providers base rows key policy
+    policy=$(extract_fake_ip_config) && live_fake_ip_policy_matches "${policy:-|}" || return 1
     mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") || return 1
     case "$mode" in tproxy|tun|mixed|redirect_tun|redirect_tproxy) ;; *) return 1 ;; esac
     selected=$(sed -n 's/^DEVICE_BYPASS_IPS=//p' "$SETTINGS_FILE" | tail -n 1)

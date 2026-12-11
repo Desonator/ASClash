@@ -36,7 +36,7 @@ YAML
 
 for fn in prepare_firewall_config_snapshot with_firewall_config_snapshot start_unlocked restart_unlocked \
     restart_firewall_unlocked run_update_cycle rule_provider_files_ready is_ipcidr_whitelist_mode \
-    extract_fake_ip_config extract_rule_providers extract_proxy_rule_set_names get_fakeip_whitelist_provider_names \
+    extract_fake_ip_config live_fake_ip_policy_matches extract_rule_providers extract_proxy_rule_set_names get_fakeip_whitelist_provider_names \
     extract_grouped_port_rules select_rule_provider_rows grouped_rule_set_operands \
     extract_proxy_ip_cidr_rules capture_restart_reuse_sources update_fakeip_whitelist_sets; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
@@ -91,6 +91,10 @@ stage_fakeip_whitelist_entries() { extract_proxy_ip_cidr_rules > "$FAKEIP_WHITEL
 generate_grouped_port_sources() { verify_projection; }
 fakeip_whitelist_digest() { sha256sum < "$FAKEIP_WHITELIST_IPS_FILE" | cut -d' ' -f1; }
 nft() {
+    if [ "$*" = '-t list chain inet clash CLASH_MARK' ]; then
+        printf '%s\n' 'comment "asclash-fake-ip:198.18.0.0/15|blacklist"'
+        return
+    fi
     case "$1" in
         -t) [ "$*" = '-t list set inet clash fakeip_whitelist' ] ;;
         -f) cp "$2" "$work/plain-applied" ;;

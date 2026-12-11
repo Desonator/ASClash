@@ -2947,5 +2947,8 @@ msgstr "Перед применением правок скачайте сохр
 msgid "%s (currently unavailable)"
 msgstr "%s (сейчас недоступен)"
 
+msgid "Changing the Fake-IP interception policy requires Save & Restart core."
+msgstr "Чтобы изменить политику перехвата Fake-IP, выберите «Сохранить и перезапустить ядро»."
+
 msgid "In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence."
 msgstr "В режимах Fake-IP blacklist, whitelist и rule ASClash передаёт соединение в Mihomo, если адрес назначения совпал с действующим правилом перехвата по CIDR, даже когда DNS вернул реальный IP. Для сгруппированных правил AND должны также совпасть указанные условия по протоколу и порту назначения. Дальнейший маршрут выбирает Mihomo. Подсети мимо ядра имеют приоритет."
