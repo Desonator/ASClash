@@ -6,13 +6,12 @@ TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 FAKEIP_WHITELIST_IPS_FILE="$TEST_DIR/whitelist"
 FAKEIP_WHITELIST_FILE="$TEST_DIR/source"
+nft_rebuild_batch="$TEST_DIR/batch"
 msg() { :; }
 profile_run() { shift; "$@"; }
-nft() {
-    if [ "$*" = '-f -' ]; then cat > "$TEST_DIR/batch"; fi
-}
+nft() { :; }
 # Exercise the actual production batching block with a large file, preserving
-# batch boundaries and every input CIDR for both supported filter modes.
+# batch boundaries and every input CIDR for all supported filter modes.
 {
     printf 'populate() {\n'
     awk '
@@ -50,11 +49,11 @@ cmp "$TEST_DIR/auto-expected" "$TEST_DIR/auto-actual"
 for fake_ip_filter_mode in blacklist whitelist rule ""; do
     for count in 0 1 500 501 1201; do
         awk -v n="$count" 'BEGIN { for (i=0; i<n; i++) printf "10.%d.%d.0/24\n", int(i/256), i%256 }' > "$FAKEIP_WHITELIST_IPS_FILE"
-        : > "$TEST_DIR/batch"
+        : > "$nft_rebuild_batch"
         populate
-        if [ -z "$fake_ip_filter_mode" ]; then [ ! -s "$TEST_DIR/batch" ]; continue; fi
-        [ "$(wc -l < "$TEST_DIR/batch")" -eq $(((count + 499) / 500)) ]
-        sed 's/^add element inet clash fakeip_whitelist { //; s/ }$//' "$TEST_DIR/batch" | tr ',' '\n' > "$TEST_DIR/actual"
+        if [ -z "$fake_ip_filter_mode" ]; then [ ! -s "$nft_rebuild_batch" ]; continue; fi
+        [ "$(wc -l < "$nft_rebuild_batch")" -eq $(((count + 499) / 500)) ]
+        sed 's/^add element inet clash fakeip_whitelist { //; s/ }$//' "$nft_rebuild_batch" | tr ',' '\n' > "$TEST_DIR/actual"
         cmp "$FAKEIP_WHITELIST_IPS_FILE" "$TEST_DIR/actual"
     done
 done
