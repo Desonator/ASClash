@@ -57,6 +57,20 @@ chmod +x "$helper"
 profile_run() { shift; "$@"; }
 run_grouped_renderer_stage() { "$@"; }
 ASCLASH_OPERATION_LOCK_HELD=true
+check_flow_payload() {
+    local payload="$1" expected="$2" digest
+    shift 2
+    printf '%s\n' "$payload" > "$w/flow.yaml"
+    digest=$(sha256sum < "$w/flow.yaml")
+    "$helper" "$@" sha256sum "${digest%% *}" < "$w/flow.yaml" > "$w/flow-result"
+    printf '%s\n' "$expected" | cmp - "$w/flow-result"
+}
+check_flow_payload 'payload: [192.0.2.0/24]' '192.0.2.0/24' extract-ipcidr
+check_flow_payload 'payload: [192.0.2.0/24]' '192.0.2.0/24' prepare-verified-provider ipcidr
+check_flow_payload 'payload: ["IP-CIDR,192.0.2.0/24,no-resolve"]' '192.0.2.0/24' extract-classical
+check_flow_payload 'payload: ["IP-CIDR,192.0.2.0/24,no-resolve"]' '192.0.2.0/24' prepare-verified-provider classical
+check_flow_payload 'payload: ["AND,((IP-CIDR,192.0.2.0/24),(NETWORK,tcp),(DST-PORT,443))"]' \
+    '192.0.2.0/24|tcp|443' prepare-verified-classical-and
 for behavior in ipcidr classical; do
     case "$behavior" in
         ipcidr) printf '%s\n' '192.0.2.0/24' > "$w/racing.txt" ;;

@@ -85,6 +85,24 @@ func runListParser(args []string) error {
 			return runProviderAuto(os.Stdin, os.Stdout, args[0])
 		}
 	}
+	if len(args) == 3 {
+		command := args[0]
+		switch command {
+		case "prepare-verified-classical-and":
+			command = "prepare-classical-and"
+		case "extract-ipcidr", "extract-classical":
+		default:
+			command = ""
+		}
+		if command != "" {
+			return verifyProviderStream(os.Stdin, args[1], args[2], func(input io.Reader) error {
+				return runProviderAuto(input, os.Stdout, command)
+			})
+		}
+	}
+	if len(args) == 4 && args[0] == "prepare-verified-provider" {
+		return prepareVerifiedProvider(os.Stdin, os.Stdout, args[1], args[2], args[3], providerInput)
+	}
 	if args[0] != "parse-list" {
 		return run(args)
 	}

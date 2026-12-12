@@ -8,7 +8,7 @@ fail() { printf 'generation digest: %s\n' "$1" >&2; exit 2; }
 rules_script=$1 CONFIG_FILE=$2 FAKEIP_WHITELIST_FILE=$3 max_groups=$4 max_cidrs=$5
 [ -r "$rules_script" ] && [ -r "$CONFIG_FILE" ] && [ -r "$FAKEIP_WHITELIST_FILE" ] || fail 'input is unreadable'
 case "$max_groups:$max_cidrs" in *[!0-9:]*|:*|*:) fail 'invalid limits' ;; esac
-grep -Fq 'generator=9\n' "$rules_script" || fail 'unsupported generator version'
+grep -Fq 'generator=10\n' "$rules_script" || fail 'unsupported generator version'
 # The provider-parser generation is part of the runtime cache key. Read it
 # from the supplied rules script so a parser upgrade also invalidates evidence.
 parser_generation=$(sed -n "s/.*grouped_digest=\$(printf '\(provider-parser=[0-9][0-9]*\)\\\\n%b\\\\n'.*/\1/p" "$rules_script")
@@ -51,7 +51,7 @@ if command -v grouped_digest_provider_rows >/dev/null 2>&1; then
     digest_providers=$(grouped_digest_provider_rows "$referenced_providers" "$required_top") || fail 'cannot select digest providers'
 fi
 base_dir=$(dirname "$CONFIG_FILE")
-digest_input=$(printf 'generator=9\n%s\n%s\n%s\nlimits=%s|%s\n' "$CONFIG_FILE" "$rules" "$classical_candidates" "$max_groups" "$max_cidrs")
+digest_input=$(printf 'generator=10\n%s\n%s\n%s\nlimits=%s|%s\n' "$CONFIG_FILE" "$rules" "$classical_candidates" "$max_groups" "$max_cidrs")
 auto_digest=$(awk '/^#[[:space:]]*AUTO-BEGIN/ { active=1; next } /^#[[:space:]]*AUTO-END/ { active=0; next } active && $0 !~ /^#/ && NF { print }' "$FAKEIP_WHITELIST_FILE" | md5sum) || fail 'cannot hash AUTO'
 digest_input="$digest_input\nauto=${auto_digest%% *}"
 while IFS='|' read -r provider behavior kind path; do

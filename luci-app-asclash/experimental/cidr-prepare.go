@@ -127,7 +127,7 @@ func verifyProviderStream(input io.Reader, algorithm, expected string, parse fun
 	return nil
 }
 
-func prepareVerifiedProvider(input io.Reader, output io.Writer, behavior, algorithm, expected string) error {
+func prepareVerifiedProvider(input io.Reader, output io.Writer, behavior, algorithm, expected string, project func(io.Reader) (io.Reader, error)) error {
 	scan := scanProvider
 	switch behavior {
 	case "ipcidr":
@@ -138,6 +138,13 @@ func prepareVerifiedProvider(input io.Reader, output io.Writer, behavior, algori
 	}
 	return prepareProvider(input, output, func(input io.Reader, emit func(string) error) error {
 		return verifyProviderStream(input, algorithm, expected, func(verified io.Reader) error {
+			if project != nil {
+				rows, err := project(verified)
+				if err != nil {
+					return err
+				}
+				verified = rows
+			}
 			return scan(verified, emit)
 		})
 	})
@@ -3387,7 +3394,7 @@ func run(args []string) error {
 		return prepare(os.Stdin, os.Stdout)
 	}
 	if len(args) == 4 && args[0] == "prepare-verified-provider" {
-		return prepareVerifiedProvider(os.Stdin, os.Stdout, args[1], args[2], args[3])
+		return prepareVerifiedProvider(os.Stdin, os.Stdout, args[1], args[2], args[3], nil)
 	}
 	if len(args) == 1 && args[0] == "prepare-classical" {
 		return prepareProvider(os.Stdin, os.Stdout, scanClassicalProvider)

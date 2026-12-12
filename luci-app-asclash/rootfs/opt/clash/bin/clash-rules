@@ -1244,7 +1244,7 @@ generate_grouped_port_sources_impl() {
     base_dir="$(get_providers_base_dir)"
     local digest_input grouped_digest saved_digest scan_started
     scan_started=$(profile_now_ms)
-    digest_input=$(printf 'generator=9\n%s\n%s\n%s\nlimits=%s|%s\n' \
+    digest_input=$(printf 'generator=10\n%s\n%s\n%s\nlimits=%s|%s\n' \
         "$CONFIG_FILE" "$rules" "$classical_candidates" \
         "$GROUPED_FAKEIP_MAX_GROUPS" "$GROUPED_FAKEIP_MAX_CIDRS")
     # Grouped sources subtract the unconditional AUTO block. Its contents are
@@ -1946,9 +1946,9 @@ parsed_provider_cache() {
     digest=${digest%% *}
     local cache_version=v3
     [ "$format" = mrs ] || cache_version=v5
-    [ "$kind" != nested ] || cache_version=v6
-    if [ "$format:$kind" = text:ipv4 ] || [ "$kind" = endpoints ]; then
-        cache_version=v6
+    [ "$kind" != endpoints ] || cache_version=v6
+    if [ "$format:$kind" = text:ipv4 ] || [ "$kind" = nested ]; then
+        cache_version=v7
     fi
     key=$(printf '%s\n' "$digest|$behavior|$kind|$format|$cache_version" | "$hash") || return 2
     key=${key%% *}
@@ -3794,7 +3794,7 @@ refresh_fakeip_whitelist_file_impl() {
     hashed_provider_rows=$(firewall_provider_content_rows "$_fp_base_dir" "$provider_rows" plain) || return 1
     _fp_current_digest=$(
         {
-            printf 'generator=5\nmode=%s\nselected=%s\ninline-ipcidr=%s\n' \
+            printf 'generator=6\nmode=%s\nselected=%s\ninline-ipcidr=%s\n' \
                 "$FAKE_IP_FILTER_MODE" "$_fp_selected" "$_fp_inline"
             while IFS= read -r _hashed_line; do
                 _provider_line=${_hashed_line#*|}

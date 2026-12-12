@@ -14,7 +14,7 @@ cp "$tmp/provider.yaml" "$tmp/original.yaml"
 printf '%s\n' '192.0.2.0/24' '10.0.0.0/8' 'invalid' '192.0.2.0/24' > "$tmp/raw"
 printf '%s\n' '10.0.0.0/8' '192.0.2.0/24' > "$tmp/normalized"
 digest=$(sha256sum "$tmp/provider.yaml"); digest=${digest%% *}
-key=$(printf '%s\n' "$digest|classical|ipv4|text|v6" | sha256sum); key=${key%% *}
+key=$(printf '%s\n' "$digest|classical|ipv4|text|v7" | sha256sum); key=${key%% *}
 cp "$tmp/raw" "$tmp/parsed/$key.parsed"
 sh "$verify" "$rules" "$tmp/provider.yaml" classical "$tmp/normalized" "$tmp/parsed" >/dev/null
 mv "$tmp/parsed/$key.parsed" "$tmp/saved.parsed"

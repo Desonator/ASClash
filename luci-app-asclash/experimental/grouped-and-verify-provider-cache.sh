@@ -13,7 +13,7 @@ grep -Fq 'local cache_version=v3' "$rules" &&
 hash=sha256sum
 command -v "$hash" >/dev/null 2>&1 || hash=md5sum
 source_before=$("$hash" "$source") || fail 'cannot hash source'; source_before=${source_before%% *}
-format=text cache_version=v6
+format=text cache_version=v7
 case "$source" in *.mrs) format=mrs cache_version=v3 ;; esac
 key=$(printf '%s\n' "$source_before|$behavior|ipv4|$format|$cache_version" | "$hash") || fail 'cannot derive key'; key=${key%% *}
 parsed="$parsed_dir/$key.parsed"
