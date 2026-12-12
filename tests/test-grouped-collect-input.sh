@@ -47,6 +47,17 @@ cp "$tmp/evidence/input.json" "$tmp/original-input.json"
 printf ' ' >> "$tmp/evidence/input.json"
 if sh "$exp/grouped-and-verify-evidence.sh" "$rules" "$tmp/config.yaml" "$tmp/whitelist" "$tmp/cache" 32 150000 "$tmp/evidence" >/dev/null 2>&1; then exit 1; fi
 cp "$tmp/original-input.json" "$tmp/evidence/input.json"
+cp "$tmp/evidence/input.md5" "$tmp/original-input.md5"
+sed 's/203\.0\.113\.0\/24/198.51.100.0\/24/' "$tmp/original-input.json" > "$tmp/evidence/input.json"
+grep -Fq '198.51.100.0/24' "$tmp/evidence/input.json"
+md5sum "$tmp/evidence/input.json" | awk '{print $1}' > "$tmp/evidence/input.md5"
+if sh "$exp/grouped-and-verify-evidence.sh" "$rules" "$tmp/config.yaml" "$tmp/whitelist" "$tmp/cache" 32 150000 "$tmp/evidence" > "$tmp/verify.log" 2>&1; then
+    echo 'Accepted different nested provider rules with a matching input checksum' >&2
+    exit 1
+fi
+grep -Fq 'captured input differs from sources' "$tmp/verify.log"
+cp "$tmp/original-input.json" "$tmp/evidence/input.json"
+cp "$tmp/original-input.md5" "$tmp/evidence/input.md5"
 printf '%s\n' '198.51.100.0/24' > "$tmp/evidence/provider-1.cidr"
 if sh "$exp/grouped-and-verify-evidence.sh" "$rules" "$tmp/config.yaml" "$tmp/whitelist" "$tmp/cache" 32 150000 "$tmp/evidence" >/dev/null 2>&1; then exit 1; fi
 rm "$tmp/cache/fakeip_provider_${key}.cidr"
