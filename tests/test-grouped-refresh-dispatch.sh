@@ -39,10 +39,19 @@ capture_grouped_refresh_policy() { printf '%s  ./routes\n' "${TEST_POLICY:-befor
 remember_grouped_refresh_policy() { capture_grouped_refresh_policy > "$GROUPED_REFRESH_POLICY_FILE"; }
 warn() { :; }
 msg() { printf '%s\n' "$*" >> "$work/messages"; }
+mv() {
+    for destination do :; done
+    if [ "$destination" = "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]; then
+        [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] || exit 3
+    fi
+    command mv "$@"
+}
 nft() {
     [ "$1" = -f ] || return 1
+    [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] || exit 2
     cp "$2" "$work/submitted"
-    [ "${TEST_REJECT:-0}" -eq 0 ]
+    [ "${TEST_REJECT:-0}" -eq 0 ] || return 1
+    return "${TEST_NFT_RC:-0}"
 }
 
 rc=0
@@ -56,6 +65,11 @@ TEST_REJECT=1 try_grouped_refresh_transaction new-plain new || rc=$?
 cmp "$work/previous" "$work/fakeip_port_groups.nft"
 [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
 [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = old-plain ]
+rc=0
+TEST_NFT_RC=143 try_grouped_refresh_transaction new-plain new || rc=$?
+[ "$rc" -eq 1 ]
+[ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
+[ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
 try_grouped_refresh_transaction new-plain new
 [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = new ]
 [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]

@@ -5117,16 +5117,33 @@ try_grouped_refresh_transaction() (
         components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
         fallback "policy-changed (${components:-unknown})"
     fi
-    if ! profile_run grouped_nft_atomic nft -f "$stage/transaction"; then
-        warn "Atomic Fake-IP policy refresh failed; previous policy remains active"
+    # Without the whitelist confirmation the next cycle must reconcile the
+    # policy, even if both desired digests revert after an interrupted commit.
+    if [ -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] &&
+       ! mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$stage/previous-whitelist"; then
+        warn "Could not invalidate the Fake-IP policy confirmation"
+        exit 1
+    fi
+    local submit_rc=0
+    profile_run grouped_nft_atomic nft -f "$stage/transaction" || submit_rc=$?
+    if [ "$submit_rc" -ne 0 ]; then
+        if [ "$submit_rc" -gt 128 ]; then
+            warn "Atomic Fake-IP nft submission was interrupted; active policy is unconfirmed"
+        else
+            if [ -f "$stage/previous-whitelist" ] &&
+               ! mv -f "$stage/previous-whitelist" "$FAKEIP_WHITELIST_DIGEST_FILE"; then
+                warn "Could not restore the previous Fake-IP whitelist confirmation"
+            fi
+            warn "Atomic Fake-IP policy refresh failed; previous policy remains active"
+        fi
         exit 1
     fi
     rm -f "$GROUPED_REFRESH_POLICY_FILE"
     if ! mv -f "$stage/next" "$batch" ||
        ! mv -f "$stage/checksum" "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE" ||
        ! mv -f "$stage/digest" "$GROUPED_FAKEIP_BATCH_DIGEST_FILE" ||
-       ! mv -f "$stage/whitelist" "$FAKEIP_WHITELIST_DIGEST_FILE" ||
-       ! mv -f "$stage/applied" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"; then
+       ! mv -f "$stage/applied" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ||
+       ! mv -f "$stage/whitelist" "$FAKEIP_WHITELIST_DIGEST_FILE"; then
         rm -f "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" "$FAKEIP_WHITELIST_DIGEST_FILE"
         warn "Fake-IP policy committed but confirmation files could not be saved"
         exit 1
