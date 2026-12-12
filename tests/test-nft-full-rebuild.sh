@@ -36,6 +36,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     get_wan_interface() { printf "pppoe-wan\n"; }
     uci() { printf "53\n"; }
     MODE=explicit GROUPED_FAKEIP_PORT_RULES_ENABLED=true GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
+    FAKE_IP_FILTER_MODE=whitelist
     FORCE_DNS_REDIRECT=true REDIRECT_PORT=17893 TPROXY_PORT=7894 BLOCK_QUIC=true
     printf "set_0123456789ab|tcp|443|proxy\n" > "$w/state/fakeip_port_groups"
     printf "203.0.113.0/24\n" > "$w/state/fakeip_port_group_set_0123456789ab.cidr"
@@ -47,6 +48,11 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     repair_forward_rules
     ! command nft list table inet fw4 | grep -q asclash-fwd
     apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    # A provider can populate the initially empty set without a full rebuild.
+    [ ! -s "$FAKEIP_WHITELIST_IPS_FILE" ]
+    for chain in CLASH_MARK output; do
+        [ "$(command nft list chain inet clash "$chain" | grep -c "@fakeip_whitelist")" -eq 2 ]
+    done
     [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     rm -rf "$NFT_REBUILD_PENDING"
