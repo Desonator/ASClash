@@ -4,6 +4,28 @@ set -u
 fail() { printf 'snapshot verify: %s\n' "$1" >&2; exit 2; }
 [ "$#" -eq 1 ] || { echo 'Usage: sh grouped-and-verify-snapshot.sh DIRECTORY' >&2; exit 64; }
 dir=$1
+checksums="$dir/checksums"
+[ -f "$checksums" ] && [ ! -L "$checksums" ] && [ -s "$checksums" ] || fail 'snapshot checksums missing or empty'
+awk -F'|' 'seen[$1]++ { exit 1 }' "$checksums" || fail 'duplicate snapshot checksum entry'
+declared=0
+while IFS='|' read -r name checksum source || [ -n "${name:-}${checksum:-}${source:-}" ]; do
+    case "$name" in ''|*[!a-zA-Z0-9_.@-]*|.|..|checksums) fail 'invalid snapshot checksum name' ;; esac
+    case "$source" in /*) ;; *) fail 'invalid snapshot checksum source' ;; esac
+    [ "${#checksum}" -eq 32 ] || fail 'invalid snapshot checksum'
+    case "$checksum" in *[!0123456789abcdef]*) fail 'invalid snapshot checksum' ;; esac
+    file="$dir/$name"
+    [ -f "$file" ] && [ ! -L "$file" ] || fail "snapshot artifact missing or invalid: $name"
+    actual=$(md5sum < "$file") || fail "cannot hash snapshot artifact: $name"
+    [ "${actual%% *}" = "$checksum" ] || fail "snapshot checksum differs: $name"
+    declared=$((declared + 1))
+done < "$checksums"
+present=0
+for file in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+    [ "${file##*/}" != checksums ] || continue
+    [ -e "$file" ] || [ -L "$file" ] || continue
+    present=$((present + 1))
+done
+[ "$declared" -eq "$present" ] || fail 'snapshot contains an unlisted artifact'
 for name in metadata batch digest applied-digest batch-checksum; do
     [ -s "$dir/$name" ] || fail 'required artifact missing or empty'
 done
