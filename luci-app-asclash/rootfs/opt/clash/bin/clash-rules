@@ -782,13 +782,8 @@ get_providers_base_dir() {
 }
 
 extract_subscription_url_servers() {
-    awk '
-        /^(vless|vmess|ss|trojan):\/\// && sub(/.*@/, "") && sub(/[:?].*/, "") && length($0) {
-            print
-            found = 1
-        }
-        END { if (!found) exit 1 }
-    ' "$@"
+    GOMAXPROCS=1 GOGC=25 profile_run config_parse "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
+        read-proxy-url-servers
 }
 
 # Function to extract servers from a subscription file (base64 encoded, YAML or plain text with direct proxy URLs)
@@ -813,7 +808,7 @@ extract_servers_from_subscription() {
     # Check if file contains direct proxy URLs
     elif grep -qE '^(vless|vmess|ss|trojan)://' "$file_path"; then
         msg "Processing file with direct proxy URLs: $file_path"
-        extract_subscription_url_servers "$file_path"
+        extract_subscription_url_servers < "$file_path"
     else
         msg "Processing YAML file with proxies structure: $file_path"
         GOMAXPROCS=1 GOGC=25 profile_run config_parse "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \

@@ -45,10 +45,14 @@ cmp "$TEST_DIR/providers-expected" "$TEST_DIR/providers-actual"
 sed -n -e '/^decode_base64() {/,/^}/p' -e '/^extract_subscription_url_servers() {/,/^}/p' \
     -e '/^extract_servers_from_subscription() {/,/^}/p' "$RULES_SCRIPT" > "$TEST_DIR/parser"
 . "$TEST_DIR/parser"
+ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/cidr-intersect"
 printf '%s\n' 'vless://token@one.example:443' 'vmess://token@two.example?param' \
     'ss://token@three.example:443' 'trojan://token@four.example:443' \
+    'vless://token@host.example:443?redirect=https://a@ignored.example:1234' \
+    'trojan://token@fragment.example:443#label@ignored.example:4321' \
+    'vless://token@[2001:db8::1]:443' 'ss://token@[::ffff:192.0.2.5]:443' \
     'vless://token@:443' 'unsupported://token@ignored.example:443' > "$TEST_DIR/urls"
-printf '%s\n' one.example two.example three.example four.example > "$TEST_DIR/urls-expected"
+printf '%s\n' one.example two.example three.example four.example host.example fragment.example 192.0.2.5 > "$TEST_DIR/urls-expected"
 extract_servers_from_subscription "$TEST_DIR/urls" > "$TEST_DIR/urls-actual"
 cmp "$TEST_DIR/urls-expected" "$TEST_DIR/urls-actual"
 { base64 "$TEST_DIR/urls" | tr -d '\n'; printf '\n\n'; } > "$TEST_DIR/urls-encoded"
@@ -60,7 +64,12 @@ if extract_servers_from_subscription "$TEST_DIR/urls-invalid" > "$TEST_DIR/urls-
 printf '%s\n' 'vless://token@:443' > "$TEST_DIR/urls-no-host"
 if extract_servers_from_subscription "$TEST_DIR/urls-no-host" > "$TEST_DIR/urls-actual"; then exit 1; fi
 [ ! -s "$TEST_DIR/urls-actual" ]
-ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/cidr-intersect"
+printf '%s\n' 'vless://token@[2001:db8::1]:443' > "$TEST_DIR/urls-v6"
+extract_servers_from_subscription "$TEST_DIR/urls-v6" > "$TEST_DIR/urls-actual"
+[ ! -s "$TEST_DIR/urls-actual" ]
+cat "$TEST_DIR/urls-v6" "$TEST_DIR/urls-no-host" > "$TEST_DIR/urls-incomplete"
+if extract_servers_from_subscription "$TEST_DIR/urls-incomplete" > "$TEST_DIR/urls-actual"; then exit 1; fi
+[ ! -s "$TEST_DIR/urls-actual" ]
 cat > "$TEST_DIR/yaml-subscription" <<'YAML'
 x-server: &server quoted.example
 proxies: # subscription

@@ -1665,6 +1665,55 @@ func ipv4FirewallProxyServer(server string) string {
 	return ""
 }
 
+func readProxyURLServers(input io.Reader, output io.Writer) error {
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 16*1024), 1024*1024)
+	valid, skipped, written := 0, 0, 0
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		scheme, _, _ := strings.Cut(line, "://")
+		switch scheme {
+		case "vless", "vmess", "ss", "trojan":
+		default:
+			skipped++
+			continue
+		}
+		endpoint, err := url.Parse(line)
+		if err != nil || endpoint.User == nil || endpoint.Hostname() == "" {
+			skipped++
+			continue
+		}
+		host := endpoint.Hostname()
+		if strings.HasPrefix(endpoint.Host, "[") {
+			address, err := netip.ParseAddr(host)
+			if err != nil || !address.Is6() {
+				skipped++
+				continue
+			}
+		} else if strings.ContainsRune(host, ':') {
+			skipped++
+			continue
+		}
+		valid++
+		if host = ipv4FirewallProxyServer(host); host != "" {
+			if _, err := fmt.Fprintln(output, host); err != nil {
+				return err
+			}
+			written++
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if valid == 0 || (written == 0 && skipped > 0) {
+		return fmt.Errorf("subscription has no confirmed IPv4 or IPv6 proxy endpoints")
+	}
+	return nil
+}
+
 func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 	subscriptions, err := config.subscriptionRows()
 	if err != nil {
@@ -2700,6 +2749,13 @@ func run(args []string) error {
 			if _, err := fmt.Fprintln(writer, server); err != nil {
 				return err
 			}
+		}
+		return writer.Flush()
+	}
+	if len(args) == 1 && args[0] == "read-proxy-url-servers" {
+		writer := bufio.NewWriter(os.Stdout)
+		if err := readProxyURLServers(os.Stdin, writer); err != nil {
+			return err
 		}
 		return writer.Flush()
 	}
