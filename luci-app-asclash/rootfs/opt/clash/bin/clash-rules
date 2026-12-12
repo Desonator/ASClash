@@ -2187,6 +2187,7 @@ filter_auto_fakeip_entries() {
 }
 
 generate_fakeip_whitelist_auto() {
+	local summary_file="${1:-$FAKEIP_WHITELIST_SUMMARY_FILE}"
 	AUTO_FAKEIP_SOURCES=""
 	AUTO_FAKEIP_INCOMPLETE="false"
 	AUTO_FAKEIP_ISSUES=""
@@ -2195,9 +2196,8 @@ generate_fakeip_whitelist_auto() {
 	proxy_sets=$(get_fakeip_whitelist_provider_names) || return 1
 	inline_cidrs=$(extract_proxy_ip_cidr_rules) || return 1
 	if [ -z "$proxy_sets" ] && [ -z "$inline_cidrs" ]; then
-		mkdir -p "$(dirname "$FAKEIP_WHITELIST_SUMMARY_FILE")" 2>/dev/null
-		printf 'entries|0\n' > "$FAKEIP_WHITELIST_SUMMARY_FILE"
-		return 0
+		mkdir -p "$(dirname "$summary_file")" && printf 'entries|0\n' > "$summary_file"
+		return $?
 	fi
 
     local providers
@@ -2288,15 +2288,16 @@ EOF
         AUTO_FAKEIP_ISSUES=$(cat "$tmp_incomplete")
     fi
 
-    mkdir -p "$(dirname "$FAKEIP_WHITELIST_SUMMARY_FILE")" 2>/dev/null
-    {
-        printf 'entries|%s\n' "$(wc -l < "$tmp_sorted" | xargs)"
+    local summary_rc=0
+    mkdir -p "$(dirname "$summary_file")" && {
+        printf 'entries|%s\n' "$(wc -l < "$tmp_sorted" | xargs)" &&
         sort -u "$tmp_counts" 2>/dev/null | while IFS='|' read -r _source_count_name _source_count; do
             [ -n "$_source_count_name" ] && printf 'provider|%s|%s\n' "$_source_count_name" "$_source_count"
         done
-    } > "$FAKEIP_WHITELIST_SUMMARY_FILE"
+    } > "$summary_file" || summary_rc=$?
 
     rm -f "$tmp_out" "$tmp_sorted" "$tmp_sources" "$tmp_incomplete" "$tmp_counts"
+    return "$summary_rc"
 }
 
 # Function to extract server IPs from config.yaml (with subscription support)
@@ -3681,6 +3682,14 @@ refresh_fakeip_whitelist_file() {
     profile_run plain_list refresh_fakeip_whitelist_file_impl
 }
 
+publish_fakeip_list_file() {
+    local source="$1" destination="$2" staged="$2.tmp.$$"
+    if ! cp "$source" "$staged" || ! mv -f "$staged" "$destination"; then
+        rm -f "$staged"
+        return 1
+    fi
+}
+
 refresh_fakeip_whitelist_file_impl() {
 	FAKEIP_REFRESH_STATE="ready"
 	FAKEIP_REFRESH_FALLBACK="false"
@@ -3793,19 +3802,11 @@ EOF
     # command substitution. The latter would fork a subshell and discard
     # AUTO_FAKEIP_SOURCES, breaking the # Sources: header and log lines.
     [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'cache|plain_list|miss\n' >> "$ASCLASH_PROFILE_FILE"
-    local tmp_auto summary_backup
-    summary_backup="/tmp/clash/fakeip_whitelist_summary_backup.$$"
+    local tmp_auto summary_candidate
+    summary_candidate="/tmp/clash/fakeip_whitelist_summary_new.$$"
     tmp_auto="/tmp/clash/clash_autowl_stdout.$$"
-    mkdir -p /tmp/clash
-    if [ -f "$FAKEIP_WHITELIST_SUMMARY_FILE" ]; then
-        cp -p "$FAKEIP_WHITELIST_SUMMARY_FILE" "$summary_backup" 2>/dev/null || rm -f "$summary_backup"
-    fi
-    : > "$tmp_auto"
-    if ! generate_fakeip_whitelist_auto > "$tmp_auto"; then
-        rm -f "$tmp_auto" "$_fp_issues_file"
-        if [ -f "$summary_backup" ]; then
-            mv -f "$summary_backup" "$FAKEIP_WHITELIST_SUMMARY_FILE"
-        fi
+    if ! generate_fakeip_whitelist_auto "$summary_candidate" > "$tmp_auto"; then
+        rm -f "$tmp_auto" "$_fp_issues_file" "$summary_candidate"
         FAKEIP_REFRESH_STATE="error"
         return 1
     fi
@@ -3814,11 +3815,6 @@ EOF
     rm -f "$_fp_issues_file"
 
     if [ "$AUTO_FAKEIP_INCOMPLETE" = "true" ] && [ "${existing_auto_count:-0}" -gt 0 ]; then
-        if [ -f "$summary_backup" ]; then
-            mv -f "$summary_backup" "$FAKEIP_WHITELIST_SUMMARY_FILE"
-        else
-            rm -f "$FAKEIP_WHITELIST_SUMMARY_FILE"
-        fi
         if [ "$AUTO_FAKEIP_DEFER_MISSING" = "true" ] && [ "$_fp_only_missing" = "true" ]; then
             msg "Rule-provider files are pending during core startup; preserving cached Fake-IP block ($existing_auto_count entries)"
         else
@@ -3826,10 +3822,9 @@ EOF
         fi
         FAKEIP_REFRESH_STATE="fallback"
         FAKEIP_REFRESH_FALLBACK="true"
-        rm -f "$tmp_auto"
+        rm -f "$tmp_auto" "$summary_candidate"
         return 0
     fi
-    rm -f "$summary_backup"
 
     [ "$AUTO_FAKEIP_INCOMPLETE" = "true" ] && FAKEIP_REFRESH_STATE="partial"
 
@@ -3855,7 +3850,7 @@ EOF
     # whitelist on overlay every run when content ends up unchanged (cmp below).
     mkdir -p /tmp/clash 2>/dev/null
     local tmp_file="/tmp/clash/fakeip_whitelist_new.$$"
-    {
+    if ! {
         if [ -n "$manual_content" ]; then
             printf '%s\n\n' "$manual_content"
         fi
@@ -3872,24 +3867,42 @@ EOF
         else
             printf '# Sources: (none — no matching rule-providers contained IPv4 CIDRs)\n'
         fi
-        if [ -s "$tmp_auto" ]; then
-            cat "$tmp_auto"
-        fi
-        printf '%s\n' "$FAKEIP_AUTO_END"
-    } > "$tmp_file"
+        { [ ! -s "$tmp_auto" ] || cat "$tmp_auto"; } &&
+            printf '%s\n' "$FAKEIP_AUTO_END"
+    } > "$tmp_file"; then
+        rm -f "$tmp_auto" "$tmp_file" "$summary_candidate"
+        FAKEIP_REFRESH_STATE="error"
+        return 1
+    fi
     rm -f "$tmp_auto"
 
     # Skip the rewrite when the file content is byte-identical to what we would
     # produce — avoids spurious mtime churn on every start/update.
-    if [ -f "$FAKEIP_WHITELIST_FILE" ] && cmp -s "$tmp_file" "$FAKEIP_WHITELIST_FILE"; then
-        rm -f "$tmp_file"
-        printf '%s\n' "$_fp_current_digest" > "$_fp_digest_file"
+    local unchanged=false
+    if cmp -s "$tmp_file" "$FAKEIP_WHITELIST_FILE"; then
+        unchanged=true
+    elif ! publish_fakeip_list_file "$tmp_file" "$FAKEIP_WHITELIST_FILE"; then
+        rm -f "$tmp_file" "$summary_candidate"
+        FAKEIP_REFRESH_STATE="error"
+        warn "Could not publish the generated Fake-IP whitelist"
+        return 1
+    fi
+    rm -f "$tmp_file"
+    if { ! cmp -s "$summary_candidate" "$FAKEIP_WHITELIST_SUMMARY_FILE" &&
+         ! publish_fakeip_list_file "$summary_candidate" "$FAKEIP_WHITELIST_SUMMARY_FILE"; } ||
+       ! printf '%s\n' "$_fp_current_digest" > "${_fp_digest_file}.tmp.$$" ||
+       ! mv -f "${_fp_digest_file}.tmp.$$" "$_fp_digest_file"; then
+        rm -f "$summary_candidate" "${_fp_digest_file}.tmp.$$"
+        FAKEIP_REFRESH_STATE="error"
+        warn "Could not confirm the generated Fake-IP whitelist"
+        return 1
+    fi
+    rm -f "$summary_candidate"
+    if [ "$unchanged" = true ]; then
         msg "DEBUG: Auto fakeip whitelist unchanged ($count entries)"
         return 0
     fi
 
-    mv "$tmp_file" "$FAKEIP_WHITELIST_FILE"
-    printf '%s\n' "$_fp_current_digest" > "$_fp_digest_file"
     if [ -n "$AUTO_FAKEIP_SOURCES" ]; then
         msg "Auto fakeip whitelist refreshed: $count IPv4 CIDR entries from rule-providers [$AUTO_FAKEIP_SOURCES]"
     elif [ "$AUTO_FAKEIP_DEFER_MISSING" = "true" ] && [ "$AUTO_FAKEIP_INCOMPLETE" = "true" ] && [ "$_fp_only_missing" = "true" ]; then

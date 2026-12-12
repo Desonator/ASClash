@@ -11,8 +11,10 @@ sed -n -e '/^update_rules() {/,/^}/p' \
     -e '/^live_fake_ip_policy_matches() {/,/^}/p' \
     -e '/^run_requested_update() {/,/^}/p' \
     -e '/^run_update_cycle() {/,/^}/p' \
+    -e '/^publish_fakeip_list_file() {/,/^}/p' \
+    -e '/^refresh_fakeip_whitelist_file_impl() {/,/^}/p' \
     -e '/^update_fakeip_whitelist_sets() {/,/^}/p' "$RULES_SCRIPT" |
-    sed "s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/update-function.sh"
+    sed "s@/tmp/clash@$TEST_DIR@g; s@/opt/clash/lst@$TEST_DIR/lst@g" > "$TEST_DIR/update-function.sh"
 
 cat > "$TEST_DIR/test.sh" <<'EOF'
 #!/bin/sh
@@ -176,5 +178,53 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     fi
     [ "$checked:$locked" = true:false ]
     [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-stale-core")" = 'stale-core|failed' ]
+)
+(
+    . "$TEST_DIR/update-function.sh"
+    AUTO_FAKEIP_WHITELIST=true
+    FAKE_IP_FILTER_MODE=whitelist
+    FAKEIP_AUTO_BEGIN='# AUTO-BEGIN'
+    FAKEIP_AUTO_END='# AUTO-END'
+    FAKEIP_WHITELIST_FILE="$TEST_DIR/lst/whitelist.txt"
+    FAKEIP_WHITELIST_SUMMARY_FILE="$TEST_DIR/lst/summary.txt"
+    ASCLASH_PROFILE_FILE=""
+    source_digest="$TEST_DIR/lst/mrs_cache/.whitelist_src_digest"
+    mkdir -p "${source_digest%/*}"
+    printf '%s\n' '# AUTO-BEGIN' 192.0.2.0/24 '# AUTO-END' > "$FAKEIP_WHITELIST_FILE"
+    printf '%s\n' 'entries|1' 'provider|old|1' > "$FAKEIP_WHITELIST_SUMMARY_FILE"
+    printf '%s\n' old > "$source_digest"
+    cp "$FAKEIP_WHITELIST_FILE" "$TEST_DIR/old-whitelist"
+    cp "$FAKEIP_WHITELIST_SUMMARY_FILE" "$TEST_DIR/old-summary"
+    msg() { :; }
+    warn() { :; }
+    profile_now_ms() { printf '%s\n' 0; }
+    profile_run() { shift; "$@"; }
+    get_providers_base_dir() { printf '%s\n' "$TEST_DIR"; }
+    get_fakeip_whitelist_provider_names() { :; }
+    extract_proxy_ip_cidr_rules() { printf '%s\n' 198.51.100.0/24; }
+    extract_rule_providers() { :; }
+    select_rule_provider_rows() { :; }
+    firewall_provider_content_rows() { :; }
+    generate_fakeip_whitelist_auto() {
+        AUTO_FAKEIP_INCOMPLETE=false AUTO_FAKEIP_ISSUES="" AUTO_FAKEIP_SOURCES=inline
+        printf '%s\n' 'entries|1' 'provider|inline|1' > "${1:-$FAKEIP_WHITELIST_SUMMARY_FILE}"
+        printf '%s\n' 198.51.100.0/24
+    }
+    mv() {
+        for destination do :; done
+        [ "$destination" != "${reject_destination:-}" ] || return 1
+        command mv "$@"
+    }
+    if reject_destination="$FAKEIP_WHITELIST_FILE" refresh_fakeip_whitelist_file_impl; then exit 1; fi
+    [ "$FAKEIP_REFRESH_STATE" = error ]
+    cmp "$TEST_DIR/old-whitelist" "$FAKEIP_WHITELIST_FILE"
+    cmp "$TEST_DIR/old-summary" "$FAKEIP_WHITELIST_SUMMARY_FILE"
+    [ "$(cat "$source_digest")" = old ]
+    if reject_destination="$FAKEIP_WHITELIST_SUMMARY_FILE" refresh_fakeip_whitelist_file_impl; then exit 1; fi
+    [ "$(cat "$source_digest")" = old ]
+    refresh_fakeip_whitelist_file_impl
+    grep -Fxq '198.51.100.0/24' "$FAKEIP_WHITELIST_FILE"
+    grep -Fxq 'provider|inline|1' "$FAKEIP_WHITELIST_SUMMARY_FILE"
+    [ "$(cat "$source_digest")" != old ]
 )
 printf '%s\n' 'Update deferral and incomplete provider recovery tests passed.'
