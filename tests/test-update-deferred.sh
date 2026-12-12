@@ -144,6 +144,25 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
         [ "$ASCLASH_FAKEIP_ISSUES" = '*||restart-required' ]
         [ ! -s "$TEST_DIR/unexpected-nft" ]
     done
+
+    policy='198.18.0.0/15|whitelist'
+    GROUPED_FAKEIP_PORT_RULES_ENABLED=false
+    FAKEIP_WHITELIST_IPS_FILE="$TEST_DIR/whitelist-ips"
+    printf '%s\n' '192.0.2.0/24' > "$FAKEIP_WHITELIST_IPS_FILE"
+    printf '%s\n' previous-plain > "$FAKEIP_WHITELIST_DIGEST_FILE"
+    nft() {
+        case "$*" in
+            '-t list chain inet clash CLASH_MARK')
+                printf '%s\n' 'comment "asclash-fake-ip:198.18.0.0/15|whitelist"' ;;
+            '-t list set inet clash fakeip_whitelist') return 0 ;;
+            *) printf '%s\n' "$*" >> "$TEST_DIR/unexpected-nft"; return 1 ;;
+        esac
+    }
+    awk() { return 1; }
+    if update_fakeip_whitelist_sets; then exit 1; fi
+    [ "$progress" = failed ]
+    [ ! -s "$TEST_DIR/unexpected-nft" ]
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = previous-plain ]
 )
 (
     . "$TEST_DIR/update-function.sh"
