@@ -500,6 +500,7 @@ type nftIPv4Set struct {
 	Table  string            `json:"table"`
 	Name   string            `json:"name"`
 	Type   json.RawMessage   `json:"type"`
+	Flags  []string          `json:"flags"`
 	Size   uint32            `json:"size"`
 	Elem   []json.RawMessage `json:"elem"`
 }
@@ -589,6 +590,9 @@ func verifyNftIPv4Ranges(sets map[string]nftIPv4Set, expected []ipv4Range, name 
 	}
 	if set.Size != 0 {
 		return fmt.Errorf("live %s set has an unexpected size limit: %d", name, set.Size)
+	}
+	if len(set.Flags) != 1 || set.Flags[0] != "interval" {
+		return fmt.Errorf("live %s set must have only the interval flag, got %v", name, set.Flags)
 	}
 	actual := make([]ipv4Range, 0, len(set.Elem))
 	for _, elem := range set.Elem {

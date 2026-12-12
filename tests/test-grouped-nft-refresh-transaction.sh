@@ -136,6 +136,25 @@ unshare -Urn sh -eu -c '
     cmp "$w/full" "$w/incremental"
 
     "$nft" delete set inet clash fakeip_whitelist
+    "$nft" "add set inet clash fakeip_whitelist { type ipv4_addr; flags interval,constant; auto-merge; }"
+    "$nft" "add element inet clash fakeip_whitelist { 192.0.2.0/25 }"
+    "$nft" add chain inet clash constant_test
+    "$nft" add rule inet clash constant_test ip daddr @fakeip_whitelist return
+    if "$nft" flush set inet clash fakeip_whitelist 2> "$w/flush-error"; then
+        echo "Unexpectedly flushed a bound constant set" >&2
+        exit 1
+    fi
+    "$nft" -j -s list table inet clash > "$w/constant-table"
+    if "$w/helper" verify-fakeip-whitelist "$w/new-whitelist" < "$w/constant-table" 2> "$w/verify-error"; then
+        echo "Accepted matching whitelist with the constant flag" >&2
+        exit 1
+    fi
+    grep -Fq "live fakeip_whitelist set must have only the interval flag" "$w/verify-error"
+    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" < "$w/constant-table" 2> "$w/verify-error"; then exit 1; fi
+    grep -Fq "live fakeip_whitelist set must have only the interval flag" "$w/verify-error"
+    "$nft" delete chain inet clash constant_test
+
+    "$nft" delete set inet clash fakeip_whitelist
     "$nft" "add set inet clash fakeip_whitelist { type ipv4_addr; flags interval; size 1; }"
     "$nft" "add element inet clash fakeip_whitelist { 192.0.2.0/25 }"
     "$nft" -j -s list table inet clash > "$w/limited-table"

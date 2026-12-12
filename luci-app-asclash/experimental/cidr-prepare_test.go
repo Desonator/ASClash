@@ -24,7 +24,7 @@ func TestVerifyProxyServerSetPrefix(t *testing.T) {
 	if err := os.WriteFile(path, []byte("192.0.2.0\n192.0.2.1\n192.0.2.2\n192.0.2.3\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	input := `{"nftables":[{"set":{"family":"inet","table":"clash","name":"proxy_servers","type":"ipv4_addr","elem":[{"prefix":{"addr":"192.0.2.0","len":30}}]}}]}`
+	input := `{"nftables":[{"set":{"family":"inet","table":"clash","name":"proxy_servers","type":"ipv4_addr","flags":["interval"],"elem":[{"prefix":{"addr":"192.0.2.0","len":30}}]}}]}`
 	if err := verifyNftIPv4Set(strings.NewReader(input), path, "proxy_servers"); err != nil {
 		t.Fatal(err)
 	}
