@@ -7,6 +7,9 @@ trap 'rm -rf "$work"' EXIT
 sed -n -e '/^extract_server_ips() {/,/^}/p' -e '/^proxy_servers_live_digest() (/,/^)/p' -e '/^update_rules() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
     sed "s@/tmp/clash@$work@g" > "$work/functions"
+sed -n -e '/^extract_subscription_ips() {/,/^}/p' -e '/^cache_subscription_ips() {/,/^}/p' \
+    -e '/^extract_proxy_providers() {/,/^}/p' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
+    sed "s@/tmp/clash@$work@g" > "$work/subscription-functions"
 
 unshare -Urn sh -eu -s "$work" "${NFT_BIN:-nft}" <<'EOF'
 work=$1
@@ -145,5 +148,45 @@ STATIC_IPV6_ONLY=true update_rules
 [ "$ASCLASH_UPDATE_DEFERRED" = false ]
 [ -f "$PROXY_SERVERS_APPLIED_FILE" ] && [ -z "$(cat "$PROXY_SERVERS_APPLIED_FILE")" ]
 if nft list set inet clash proxy_servers | grep -q 192.0.2.21; then exit 1; fi
+
+# Run the real subscription cache and firewall refresh with rotating DNS.
+. "$work/subscription-functions"
+ASCLASH_PROFILE_FILE=""
+get_providers_base_dir() { printf '%s\n' "$work"; }
+profile_now_ms() { printf '0\n'; }
+extract_servers_from_subscription() { cat "$1"; }
+printf '%s\n' 'shared|./shared|0' > "$firewall_config_snapshot/subscription-providers"
+printf '%s\n' shared.example six.example > "$work/shared"
+printf '%s\n' shared.example six.example > "$firewall_config_snapshot/proxy-servers"
+resolve_domain() {
+    printf '%s\n' "$1" >> "$work/lookups"
+    case "$1" in
+        six.example) return 0 ;;
+        shared.example)
+            if [ "$(grep -Fxc shared.example "$work/lookups")" -gt 1 ]; then
+                printf '192.0.2.99\n'
+            else
+                printf '192.0.2.%s\n' "$TEST_FIRST_IP" 42
+            fi
+            [ "${FAIL_DNS:-false}" = false ]
+            ;;
+        *) return 1 ;;
+    esac
+}
+for TEST_FIRST_IP in 40 41; do
+    : > "$work/lookups"
+    update_rules
+    printf '%s\n' shared.example six.example | cmp - "$work/lookups"
+    printf '192.0.2.%s\n' "$TEST_FIRST_IP" 42 | cmp - "$SUBSCRIPTION_CACHE_FILE"
+    cmp "$SUBSCRIPTION_CACHE_FILE" "$PROXY_SERVERS_APPLIED_FILE"
+    nft list set inet clash proxy_servers | grep -q "192.0.2.$TEST_FIRST_IP"
+    if nft list set inet clash proxy_servers | grep -Fq 192.0.2.99; then exit 1; fi
+done
+: > "$work/lookups"
+FAIL_DNS=true update_rules
+[ "$ASCLASH_UPDATE_DEFERRED" = true ]
+printf '%s\n' shared.example six.example | cmp - "$work/lookups"
+printf '%s\n' 192.0.2.41 192.0.2.42 | cmp - "$SUBSCRIPTION_CACHE_FILE"
+cmp "$SUBSCRIPTION_CACHE_FILE" "$PROXY_SERVERS_APPLIED_FILE"
 EOF
 printf '%s\n' 'Proxy server commit retry and incomplete static DNS checks passed.'

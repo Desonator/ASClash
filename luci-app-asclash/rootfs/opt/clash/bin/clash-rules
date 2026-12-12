@@ -827,6 +827,8 @@ EOF
         printf 'subscription|servers|%s|%s\n' "$candidate_count" "$unique_count" >> "$ASCLASH_PROFILE_FILE"
     }
     dns_start=$(profile_now_ms)
+    local newline='
+'
     while IFS= read -r server; do
         [ -n "$server" ] || continue
         if is_valid_ip "$server"; then
@@ -835,6 +837,13 @@ EOF
             domains_total=$((domains_total + 1))
             if resolved_ips=$(resolve_domain "$server"); then
                 [ -z "$resolved_ips" ] || printf '%s\n' "$resolved_ips"
+                case "${proxy_dns_static:-}" in
+                    *"$newline$server$newline"*)
+                        if [ "${server#*|}" = "$server" ]; then
+                            proxy_dns_answers="${proxy_dns_answers:-}$newline|$server|$resolved_ips$newline|"
+                        fi
+                        ;;
+                esac
             else
                 domains_failed=$((domains_failed + 1))
                 msg "WARNING: Could not resolve subscription server: $server"
@@ -2292,6 +2301,8 @@ EOF
 # Function to extract server IPs from config.yaml (with subscription support)
 extract_server_ips() {
     local strict="${1:-}" failed=false server resolved_ips
+    local memo_separator='
+|'
     if [ ! -f "$CONFIG_FILE" ]; then
         msg "ERROR: Config file not found: $CONFIG_FILE"
         return 1
@@ -2354,13 +2365,20 @@ $subscription_servers"
                 # It's already an IP address
                 echo "$server"
             else
-                # It's a domain name, resolve it
-                if resolved_ips=$(resolve_domain "$server"); then
-                    [ -z "$resolved_ips" ] || printf '%s\n' "$resolved_ips"
-                else
-                    msg "WARNING: Could not resolve domain: $server"
-                    failed=true
-                fi
+                case "${proxy_dns_answers:-}" in
+                    *"$memo_separator$server|"*)
+                        resolved_ips=${proxy_dns_answers#*"$memo_separator$server|"}
+                        resolved_ips=${resolved_ips%%"$memo_separator"*}
+                        ;;
+                    *)
+                        if ! resolved_ips=$(resolve_domain "$server"); then
+                            msg "WARNING: Could not resolve domain: $server"
+                            failed=true
+                            continue
+                        fi
+                        ;;
+                esac
+                [ -z "$resolved_ips" ] || printf '%s\n' "$resolved_ips"
             fi
         done <<EOF
 $all_servers
@@ -3527,7 +3545,14 @@ update_rules() {
         return 0
     fi
 
-    # This function updates the cache and returns 0 on success
+    # Reuse subscription answers only for names also read from proxies in this cycle.
+    local proxy_dns_static="" proxy_dns_answers=""
+    if [ -n "${firewall_config_snapshot:-}" ] && [ -s "$firewall_config_snapshot/proxy-servers" ]; then
+        proxy_dns_static=$(cat "$firewall_config_snapshot/proxy-servers") || return 1
+        proxy_dns_static="
+$proxy_dns_static
+"
+    fi
     cache_subscription_ips
     if [ $? -ne 0 ]; then
         msg "ERROR: Failed to update subscription cache. Aborting update."
