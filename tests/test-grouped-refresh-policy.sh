@@ -23,7 +23,7 @@ GROUPED_REFRESH_POLICY_FILE="$work/recorded-policy"
 printf 'config\n' > "$CONFIG_FILE"
 printf 'settings\n' > "$SETTINGS_FILE"
 printf 'resolver\n' > "$SUBSCRIPTION_CACHE_FILE"
-uci() { printf '%s\n' "$*"; }
+uci() { printf '%s%s\n' "$*" "${UCI_SUFFIX:-}"; }
 ip() {
     [ "${FAIL_IP:-0}" -eq 0 ] || return 1
     printf '%s %s\n' "$*" "${ROUTE_REVISION:-1}"
@@ -36,7 +36,7 @@ nft() {
             [ "${MISSING_JUMP:-0}" -eq 1 ] || printf ' jump CLASH_GROUPED\n'
             printf 'ruleset %s\n}\n' "${NFT_REVISION:-1}"
             ;;
-        '-s -t list table inet fw4') printf 'fw4\n' ;;
+        '-s -t list table inet fw4') printf 'fw4%s\n' "${FW4_SUFFIX:-}" ;;
         '-j -s list table inet clash') printf '{"nftables":[{"revision":%s}]}\n' "${NFT_REVISION:-1}" ;;
         *) return 1 ;;
     esac
@@ -51,10 +51,15 @@ capture_grouped_refresh_policy > "$work/current"
 cmp "$work/baseline" "$work/current"
 remember_grouped_refresh_policy
 cmp "$work/baseline" "$GROUPED_REFRESH_POLICY_FILE"
-nft -j -s list table inet clash > "$work/verified-clash"
-NFT_REVISION=2 remember_grouped_refresh_policy "$work/verified-clash"
-cmp "$work/baseline" "$GROUPED_REFRESH_POLICY_FILE"
-NFT_REVISION=2 check_restart_reuse_shadow | grep -Fq 'full apply (live policy changed: clash)'
+NFT_REVISION=2 nft -j -s list table inet clash > "$work/verified-clash"
+NFT_REVISION=2 capture_grouped_refresh_policy > "$work/expected"
+NFT_REVISION=3 ROUTE_REVISION=2 UCI_SUFFIX=changed FW4_SUFFIX=changed \
+    remember_grouped_refresh_policy "$work/verified-clash" "$work/baseline"
+cmp "$work/expected" "$GROUPED_REFRESH_POLICY_FILE"
+NFT_REVISION=2 check_restart_reuse_shadow true >/dev/null
+NFT_REVISION=2 ROUTE_REVISION=2 UCI_SUFFIX=changed FW4_SUFFIX=changed \
+    check_restart_reuse_shadow | grep -Fq 'full apply (live policy changed: addresses,dhcp,firewall,fw4,links,network,routes,rules)'
+remember_grouped_refresh_policy
 check_restart_reuse_shadow | grep -Fq 'candidate (sources and live policy match)'
 check_restart_reuse_shadow true >/dev/null
 if TEST_REUSE_SOURCES=changed check_restart_reuse_shadow true >/dev/null; then exit 1; fi

@@ -39,6 +39,7 @@ capture_grouped_refresh_policy() { printf '%s  ./routes\n' "${TEST_POLICY:-befor
 remember_grouped_refresh_policy() {
     if [ "$#" -gt 0 ]; then
         cmp "$1" "$work/verified-policy" || return 1
+        grep -Fxq 'before  ./routes' "$2" || return 1
         : > "$work/recorded-verified-policy"
     fi
     capture_grouped_refresh_policy > "$GROUPED_REFRESH_POLICY_FILE"
