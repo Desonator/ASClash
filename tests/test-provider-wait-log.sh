@@ -10,11 +10,14 @@ awk '/^wait_for_firewall_providers\(\) \{/ { active=1 } active { print } active 
 CLK=0
 MODE=ready
 CLASH_RULES=rules
-CLASH_BIN=mihomo
-CLASH_DIR=/opt/clash
 provider_wait_uptime() { printf '%s\n' "$CLK"; }
 sleep() { CLK=$((CLK + $1)); }
 msg() { printf '%s\n' "$*"; }
+kill() {
+    [ "$1:$2" = '-0:123' ] &&
+        { [ "$MODE" != replaced ] || [ "$CLK" -lt 7 ]; } &&
+        [ "$MODE" != stopped ]
+}
 pgrep() { [ "$MODE" != stopped ]; }
 rules() {
     case "$1:$2" in
@@ -37,7 +40,7 @@ rules() {
     esac
 }
 
-wait_for_firewall_providers > "$work/actual"
+wait_for_firewall_providers 123 > "$work/actual"
 cat > "$work/expected" <<'EOF'
 Firewall providers pending after 5s: cloudfront(missing) as-stormwall@eu(empty)
 Firewall providers pending after 9s: cloudfront(missing)
@@ -47,7 +50,7 @@ EOF
 cmp "$work/expected" "$work/actual"
 
 CLK=0
-ASCLASH_RESTART_LIST_TOKEN=editor-request wait_for_firewall_providers "$$" > "$work/actual"
+ASCLASH_RESTART_LIST_TOKEN=editor-request wait_for_firewall_providers 123 > "$work/actual"
 printf 'token=editor-request\n' >> "$work/expected"
 cmp "$work/expected" "$work/actual"
 CLK=0
@@ -56,7 +59,7 @@ if grep -q '^update=' "$work/actual"; then exit 1; fi
 
 MODE=timeout
 CLK=0
-wait_for_firewall_providers > "$work/actual"
+wait_for_firewall_providers 123 > "$work/actual"
 cat > "$work/expected" <<'EOF'
 Firewall providers pending after 5s: status unavailable
 Firewall provider wait timed out after 65s: status unavailable; starting list update
@@ -65,6 +68,12 @@ EOF
 cmp "$work/expected" "$work/actual"
 
 MODE=stopped
-wait_for_firewall_providers > "$work/actual"
+if wait_for_firewall_providers 123 > "$work/actual"; then exit 1; fi
 [ ! -s "$work/actual" ]
+
+MODE=replaced
+CLK=0
+if wait_for_firewall_providers 123 > "$work/actual"; then exit 1; fi
+[ "$CLK" -eq 7 ]
+if grep -q '^update=' "$work/actual"; then exit 1; fi
 echo 'Provider wait logging tests passed.'

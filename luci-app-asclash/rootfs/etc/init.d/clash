@@ -710,10 +710,11 @@ provider_wait_uptime() {
 wait_for_firewall_providers() {
 	local started now elapsed attempt=0 pending previous="" outcome=timeout
 	local requested_pid="${1:-}"
+	[ -n "$requested_pid" ] || return 1
 	started=$(provider_wait_uptime) || started=0
 	sleep 5
 	while [ "$attempt" -lt 30 ]; do
-		pgrep -f "$CLASH_BIN -d $CLASH_DIR" >/dev/null 2>&1 || return 0
+		kill -0 "$requested_pid" 2>/dev/null || return 1
 		if pending=$("$CLASH_RULES" rule-providers-ready --report 2>/dev/null); then
 			outcome=ready
 			break
@@ -729,7 +730,7 @@ wait_for_firewall_providers() {
 		sleep 2
 		attempt=$((attempt + 1))
 	done
-	pgrep -f "$CLASH_BIN -d $CLASH_DIR" >/dev/null 2>&1 || return 0
+	kill -0 "$requested_pid" 2>/dev/null || return 1
 	now=$(provider_wait_uptime) || now=$started
 	elapsed=$((now - started))
 	if [ "$outcome" = ready ]; then
@@ -738,7 +739,6 @@ wait_for_firewall_providers() {
 		msg "Firewall provider wait timed out after ${elapsed}s: $previous; starting list update"
 	fi
 	if [ -n "${ASCLASH_RESTART_LIST_TOKEN:-}" ]; then
-		[ -n "$requested_pid" ] && kill -0 "$requested_pid" 2>/dev/null || return 1
 		"$CLASH_RULES" post-start-update "$outcome" "$ASCLASH_RESTART_LIST_TOKEN"
 	else
 		"$CLASH_RULES" post-start-update "$outcome"
