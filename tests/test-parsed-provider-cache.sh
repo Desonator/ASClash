@@ -93,8 +93,10 @@ parse "$TEST_DIR/a/same.mrs" > /dev/null
 ASCLASH_OPERATION_LOCK_HELD=true
 # Nested parses preserve the existing intersection semantics.
 printf '%s\n' '- AND,((IP-CIDR,10.0.0.0/24),(IP-CIDR,10.0.0.128/25),(NETWORK,tcp),(DST-PORT,443))' > "$TEST_DIR/nested.yaml"
-before=$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)
-(
+reject_substituted_provider() (
+    local provider="$1" before
+    shift
+    before=$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)
     profile_run() {
         local stage="$1" rc=0
         shift
@@ -102,22 +104,37 @@ before=$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l
             "$@"
             return $?
         fi
-        mv "$TEST_DIR/nested.yaml" "$TEST_DIR/nested-original.yaml"
-        sed 's/10\.0\.0\./10.1.0./g' "$TEST_DIR/nested-original.yaml" > "$TEST_DIR/nested.yaml"
+        mv "$provider" "$provider.original"
+        sed 's/10\.0\.0\./10.1.0./g' "$provider.original" > "$provider"
         "$@" || rc=$?
-        mv -f "$TEST_DIR/nested-original.yaml" "$TEST_DIR/nested.yaml"
+        mv -f "$provider.original" "$provider"
         return "$rc"
     }
-    if extract_classical_and_ipcidr_entries "$TEST_DIR/nested.yaml" > "$TEST_DIR/result"; then
-        echo 'Nested provider cache accepted a substituted file' >&2
+    if "$@" > "$TEST_DIR/result"; then
+        echo "Provider cache accepted a substituted file: $provider" >&2
         exit 1
     fi
+    [ ! -s "$TEST_DIR/result" ]
+    [ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$before" ]
 )
-[ ! -s "$TEST_DIR/result" ]
-[ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$before" ]
+before=$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)
+reject_substituted_provider "$TEST_DIR/nested.yaml" extract_classical_and_ipcidr_entries "$TEST_DIR/nested.yaml"
 [ "$(extract_classical_and_ipcidr_entries "$TEST_DIR/nested.yaml")" = '10.0.0.128/25|tcp|443' ]
 [ "$(extract_classical_and_ipcidr_entries "$TEST_DIR/nested.yaml")" = '10.0.0.128/25|tcp|443' ]
 [ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$((before + 1))" ]
+printf '%s\n' '10.0.0.2/32' '10.0.0.1/32' '10.0.0.2/32' > "$TEST_DIR/ipv4-expected"
+for behavior in ipcidr classical; do
+    provider="$TEST_DIR/racing-$behavior.txt"
+    case "$behavior" in
+        ipcidr) cp "$TEST_DIR/ipv4-expected" "$provider" ;;
+        classical) sed 's/^/IP-CIDR,/' "$TEST_DIR/ipv4-expected" > "$provider" ;;
+    esac
+    reject_substituted_provider "$provider" parse "$provider" "$behavior"
+    parse "$provider" "$behavior" > "$TEST_DIR/result"
+    cmp "$TEST_DIR/ipv4-expected" "$TEST_DIR/result"
+    parse "$provider" "$behavior" > "$TEST_DIR/result"
+    cmp "$TEST_DIR/ipv4-expected" "$TEST_DIR/result"
+done
 # Source replacement during conversion must publish neither cache nor output.
 printf '%s\n' mutate > "$TEST_DIR/mutate.mrs"
 before=$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)

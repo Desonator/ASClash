@@ -1946,6 +1946,9 @@ parsed_provider_cache() {
     local cache_version=v2
     [ "$format" = mrs ] || cache_version=v5
     [ "$kind" != nested ] || cache_version=v6
+    if [ "$format:$kind" = text:ipv4 ]; then
+        cache_version=v6
+    fi
     key=$(printf '%s\n' "$digest|$behavior|$kind|$format|$cache_version" | "$hash") || return 2
     key=${key%% *}
     [ ! -L "$dir" ] || return 2
@@ -2105,7 +2108,12 @@ extract_ipv4_cidr_from_rule_provider_file() {
 
     local parse_rc=0 subcommand=extract-ipcidr
     [ "$behavior" != classical ] || subcommand=extract-classical
-    prepare_grouped_ipcidr_file "$parse_file" "provider_extract_${behavior}_go" "$subcommand" || parse_rc=$?
+    if [ "$parse_file" = "$file" ] && [ -n "${5:-}" ]; then
+        set -- "$subcommand" "$4" "$5"
+    else
+        set -- "$subcommand"
+    fi
+    prepare_grouped_ipcidr_file "$parse_file" "provider_extract_${behavior}_go" "$@" || parse_rc=$?
     [ -z "${cache_file:-}" ] || rm -f "$cache_file"
     return "$parse_rc"
 }

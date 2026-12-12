@@ -3392,11 +3392,17 @@ func run(args []string) error {
 			return prepareClassicalAND(input, os.Stdout)
 		})
 	}
-	if len(args) == 1 && args[0] == "extract-ipcidr" {
-		return extractProvider(os.Stdin, os.Stdout, scanProvider)
-	}
-	if len(args) == 1 && args[0] == "extract-classical" {
-		return extractProvider(os.Stdin, os.Stdout, scanClassicalProvider)
+	if (len(args) == 1 || len(args) == 3) && (args[0] == "extract-ipcidr" || args[0] == "extract-classical") {
+		scan := scanProvider
+		if args[0] == "extract-classical" {
+			scan = scanClassicalProvider
+		}
+		if len(args) == 3 {
+			return verifyProviderStream(os.Stdin, args[1], args[2], func(input io.Reader) error {
+				return extractProvider(input, os.Stdout, scan)
+			})
+		}
+		return extractProvider(os.Stdin, os.Stdout, scan)
 	}
 	if len(args) == 1 && (args[0] == "filter-cidr" || args[0] == "filter-cidr-unique") {
 		return filterProvider(os.Stdin, os.Stdout, args[0] == "filter-cidr-unique")
