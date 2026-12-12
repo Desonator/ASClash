@@ -283,11 +283,19 @@ jobs:
             fi
           } > release_notes.md
 
+      - name: Pin release tag to the build commit
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          BUILD_COMMIT: ${{ github.sha }}
+        run: sh tools/ensure-release-tag.sh "$RELEASE_TAG" "$BUILD_COMMIT"
+
       - name: Create release and upload packages
         uses: softprops/action-gh-release@v2
         with:
           files: release_files/*
           tag_name: ${{ inputs.release-tag }}
+          target_commitish: ${{ github.sha }}
           body_path: release_notes.md
           draft: false
           prerelease: false
