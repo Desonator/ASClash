@@ -131,6 +131,7 @@ fi
     acquire_update_lock() { :; }
     release_update_lock() { :; }
     grouped_atomic_refresh_enabled() { :; }
+    capture_restart_reuse_provider_rows() { printf '%s\n' fixture; }
     begin_list_diagnostics() { :; }
     set_list_progress() { :; }
     prepare_firewall_config_snapshot() { :; }

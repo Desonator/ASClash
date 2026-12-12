@@ -4493,6 +4493,7 @@ collect_firewall_server_ips() {
 
 apply_firewall_policy() {
     local reason="$1"
+    local restart_reuse_provider_evidence="${restart_reuse_provider_evidence:-}"
     rm -f "$GROUPED_REFRESH_POLICY_FILE"
     if [ "$reason" = startup ]; then
         msg "DEBUG: Starting Clash rules script"
@@ -4560,6 +4561,11 @@ apply_firewall_policy() {
 
     # Pre-load real IPv4 interception lists whenever Fake-IP DNS is active.
     if is_ipcidr_whitelist_mode; then
+        if [ "$reason" = startup ] && grouped_atomic_refresh_enabled &&
+           [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = true ] &&
+           [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != true ]; then
+            restart_reuse_provider_evidence=$(capture_restart_reuse_provider_rows) || restart_reuse_provider_evidence=""
+        fi
         # The core has not started yet, so tmpfs-backed rule-provider files may
         # be absent by design. Keep the last generated block and defer noisy
         # per-provider missing-file messages until the post-start readiness check.
@@ -4995,8 +5001,15 @@ changed_firewall_policy_components() {
     ' "$1" "$2"
 }
 
+capture_restart_reuse_provider_rows() {
+    local providers base rows
+    providers=$(extract_rule_providers) && base=$(get_providers_base_dir) || return 1
+    rows=$(firewall_provider_content_rows "$base" "$providers" plain true) || return 1
+    printf 'providers-v2\n%s\n' "$rows"
+}
+
 capture_restart_reuse_sources() {
-    local mode selected providers base rows key policy
+    local mode selected rows key policy
     policy=$(extract_fake_ip_config) && live_fake_ip_policy_matches "${policy:-|}" || return 1
     mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") || return 1
     case "$mode" in tproxy|tun|mixed|redirect_tun|redirect_tproxy) ;; *) return 1 ;; esac
@@ -5004,8 +5017,10 @@ capture_restart_reuse_sources() {
     case "$selected" in ''|'""'|"''") ;; *) return 1 ;; esac
     [ ! -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ] &&
         cmp -s "$GROUPED_FAKEIP_DIGEST_FILE" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" || return 1
-    providers=$(extract_rule_providers) && base=$(get_providers_base_dir) || return 1
-    rows=$(firewall_provider_content_rows "$base" "$providers" plain true) || return 1
+    rows=$(capture_restart_reuse_provider_rows) || return 1
+    if [ "$#" -gt 0 ]; then
+        [ "$rows" = "$1" ] || return 1
+    fi
     key=$(fakeip_whitelist_source_key) || return 1
     [ "$key" = "$(cat "${FAKEIP_WHITELIST_IPS_FILE}.source-key" 2>/dev/null)" ] || return 1
     printf 'whitelist|%s\n%s\n' "$key" "$rows"
@@ -5031,7 +5046,7 @@ remember_grouped_refresh_policy() {
     if ! capture_grouped_refresh_policy "$@" > "$stage" ||
        ! mv -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"; then
         rm -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"
-    elif capture_restart_reuse_sources > "$stage"; then
+    elif capture_restart_reuse_sources "${restart_reuse_provider_evidence:-}" > "$stage"; then
         mv -f "$stage" "$sources" || rm -f "$stage"
     else
         rm -f "$stage"
@@ -5258,6 +5273,7 @@ run_update_cycle() {
     local proxy_servers_cycle_snapshot="" proxy_servers_cycle_ips=""
     local grouped_refresh_defer_whitelist=false
     local grouped_refresh_whitelist_digest="" atomic_rc=2
+    local restart_reuse_provider_evidence=""
     if ! acquire_update_lock; then
         [ "$trigger" != wan ] || return 75
         [ -z "$request_token" ] || return 1
@@ -5287,6 +5303,11 @@ run_update_cycle() {
     update_rc=0
     prepare_firewall_config_snapshot || update_rc=$?
     if [ "$update_rc" -eq 0 ]; then
+        if [ "$grouped_refresh_defer_whitelist" = true ] &&
+           [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = true ] &&
+           [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != true ]; then
+            restart_reuse_provider_evidence=$(capture_restart_reuse_provider_rows) || restart_reuse_provider_evidence=""
+        fi
         if [ "$trigger" = whitelist-update ]; then
             update_fakeip_whitelist_sets || update_rc=$?
         else

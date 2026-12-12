@@ -38,7 +38,8 @@ for fn in prepare_firewall_config_snapshot with_firewall_config_snapshot start_u
     restart_firewall_unlocked run_update_cycle rule_provider_files_ready is_ipcidr_whitelist_mode \
     extract_fake_ip_config live_fake_ip_policy_matches extract_rule_providers extract_proxy_rule_set_names get_fakeip_whitelist_provider_names \
     extract_grouped_port_rules select_rule_provider_rows grouped_rule_set_operands \
-    extract_proxy_ip_cidr_rules capture_restart_reuse_sources update_fakeip_whitelist_sets; do
+    extract_proxy_ip_cidr_rules capture_restart_reuse_sources capture_restart_reuse_provider_rows \
+    firewall_provider_content_rows grouped_provider_hashes attach_grouped_provider_hashes update_fakeip_whitelist_sets; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done | sed "s@/tmp/clash@$work/runtime@g; s@/opt/clash/lib/grouped-go/cidr-intersect@$helper@g" > "$work/functions"
 . "$work/functions"
@@ -80,7 +81,6 @@ begin_list_diagnostics() { ASCLASH_FAKEIP_STATE=checking; ASCLASH_GROUPED_STATE=
 set_list_progress() { :; }
 finalize_grouped_list_diagnostics() { :; }
 write_list_diagnostics() { :; }
-firewall_provider_content_rows() { printf '%s\n' "$2"; }
 fakeip_whitelist_source_key() { printf '%s\n' source-key; }
 hash() { [ "$1" = nft ]; }
 refresh_fakeip_whitelist_file() {
@@ -110,8 +110,18 @@ grep -Fxq 'add element inet clash fakeip_whitelist { 192.0.2.1/32 }' "$work/plai
 cp "$work/plain-applied" "$work/plain-before"
 with_firewall_config_snapshot quiet rule_provider_files_ready --report
 with_firewall_config_snapshot quiet capture_restart_reuse_sources > "$work/reuse"
-grep -qx 'alpha|ipcidr|file|./alpha.txt' "$work/reuse"
-grep -qx 'beta|ipcidr|file|./beta.txt' "$work/reuse"
+grep -Eq '^[0-9a-f]{32}\|alpha\|ipcidr\|file\|\./alpha\.txt$' "$work/reuse"
+grep -Eq '^[0-9a-f]{32}\|beta\|ipcidr\|file\|\./beta\.txt$' "$work/reuse"
+provider_evidence=$(printf 'providers-v2\n'; grep -E '^[0-9a-f]{32}\|' "$work/reuse")
+with_firewall_config_snapshot quiet capture_restart_reuse_sources "$provider_evidence" > "$work/reuse-verified"
+cmp "$work/reuse" "$work/reuse-verified"
+printf '%s\n' 198.51.100.0/25 > "$work/providers/alpha.txt"
+if with_firewall_config_snapshot quiet capture_restart_reuse_sources "$provider_evidence" > "$work/reuse-changed"; then
+    echo 'Restart reuse accepted a provider changed after generation' >&2
+    exit 1
+fi
+[ ! -s "$work/reuse-changed" ]
+printf '%s\n' 198.51.100.0/24 > "$work/providers/alpha.txt"
 
 # Run the real grouped generator and capture path using the production Go snapshot.
 TEST_USE_GO_SNAPSHOT=1 TEST_GROUPED_CONFIG="$work/config" TEST_CAPTURE_SOURCES=1 \
