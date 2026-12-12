@@ -48,13 +48,16 @@ mv() {
 }
 nft() {
     if [ "$*" = '-j -s list table inet clash' ]; then
-        plain=192.0.2.0/25 grouped=192.0.2.128/25
+        plain=192.0.2.0/25 grouped=192.0.2.128/25 port=443 mark=1
         [ "${TEST_DRIFT:-false}" != true ] || plain=192.0.2.0/24
         [ "${TEST_GROUPED_DRIFT:-false}" != true ] || grouped=192.0.2.0/24
+        [ "${TEST_PORT_DRIFT:-false}" != true ] || port=444
+        [ "${TEST_ACTION_DRIFT:-false}" != true ] || mark=3
         printf '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","elem":["%s"]}},{"set":{"family":"inet","table":"clash","name":"fp_0123456789ab","type":"ipv4_addr","elem":["%s"]}}' "$plain" "$grouped"
         if [ "${TEST_MISSING_JUMP:-false}" != true ]; then
             printf '%s' ',{"rule":{"family":"inet","table":"clash","chain":"CLASH_MARK","expr":[{"jump":{"target":"CLASH_GROUPED"}}]}}'
         fi
+        printf ',{"rule":{"family":"inet","table":"clash","chain":"CLASH_GROUPED","expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"@fp_0123456789ab"}},{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":%s}},{"counter":{"packets":4,"bytes":200}},{"mangle":{"key":{"meta":{"key":"mark"}},"value":%s}}]}}' "$port" "$mark"
         printf ']}\n'
         return 0
     fi
@@ -81,7 +84,7 @@ TEST_NFT_RC=143 try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 1 ]
 [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
 [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
-for drift in TEST_DRIFT TEST_GROUPED_DRIFT TEST_MISSING_JUMP; do
+for drift in TEST_DRIFT TEST_GROUPED_DRIFT TEST_MISSING_JUMP TEST_PORT_DRIFT TEST_ACTION_DRIFT; do
     rc=0
     (export "$drift=true"; try_grouped_refresh_transaction new-plain new) || rc=$?
     [ "$rc" -eq 1 ]

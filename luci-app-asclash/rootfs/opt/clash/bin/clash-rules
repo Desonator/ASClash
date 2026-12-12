@@ -5211,8 +5211,8 @@ try_grouped_refresh_transaction() (
     fi
     rm -f "$GROUPED_REFRESH_POLICY_FILE"
     if ! nft -j -s list table inet clash > "$stage/live-policy" ||
-       ! GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-ipv4-sets "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" < "$stage/live-policy"; then
-        warn "Fake-IP policy submitted but live IPv4 sets could not be confirmed"
+       ! GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-policy "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" < "$stage/live-policy"; then
+        warn "Fake-IP policy submitted but live sets and rules could not be confirmed"
         exit 1
     fi
     if ! mv -f "$stage/next" "$batch" ||

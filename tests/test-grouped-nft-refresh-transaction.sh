@@ -21,9 +21,10 @@ add set inet clash fp_0123456789ab { type ipv4_addr; flags interval; auto-merge;
 add element inet clash fp_0123456789ab { 192.0.2.0/25 }
 add set inet clash fp_abcdef012345 { type ipv4_addr; flags interval; auto-merge; }
 add element inet clash fp_abcdef012345 { 198.51.100.0/24 }
-add rule inet clash CLASH_MARK ip daddr @fp_0123456789ab tcp dport 443 counter meta mark set 0x0001
+add rule inet clash CLASH_MARK ip daddr @fp_0123456789ab tcp dport { 443, 8000-8010 } counter meta mark set 0x0001
 add rule inet clash CLASH_MARK ip daddr @fp_abcdef012345 udp dport 53 counter reject
 add rule inet clash CLASH_MARK ip daddr @fp_000000000000 tcp dport 8443 counter reject
+add rule inet clash CLASH_MARK ip daddr @fp_000000000000 meta l4proto udp counter meta mark set 0x0003
 EOF
 sed -e 's@192.0.2.0/25@192.0.2.128/25@g' -e '/fp_abcdef012345/d' "$work/old" > "$work/new"
 : > "$work/empty"
@@ -73,19 +74,39 @@ unshare -Urn sh -eu -c '
     "$nft" "add set inet clash audit_concat { type ipv4_addr . inet_service; }"
     "$nft" -j -s list table inet clash > "$w/live-table"
     "$nft" delete set inet clash audit_concat
-    "$w/helper" verify-grouped-ipv4-sets "$w/new" "$w/new-whitelist" < "$w/live-table"
-    "$nft" insert rule inet clash CLASH_MARK ip daddr 192.0.2.1 jump CLASH_GROUPED comment duplicate-jump
-    "$nft" -j -s list table inet clash > "$w/duplicate-jump"
-    if "$w/helper" verify-grouped-ipv4-sets "$w/new" "$w/new-whitelist" < "$w/duplicate-jump" 2>/dev/null; then
-        echo "A duplicate grouped jump was accepted" >&2
-        exit 1
-    fi
-    handle=$("$nft" -a list chain inet clash CLASH_MARK | awk "/duplicate-jump/ {print \$NF}")
-    "$nft" delete rule inet clash CLASH_MARK handle "$handle"
-    if "$w/helper" verify-grouped-ipv4-sets "$w/old" "$w/new-whitelist" < "$w/live-table" 2>/dev/null; then
+    "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" < "$w/live-table"
+    for verdict in jump goto; do
+        "$nft" insert rule inet clash CLASH_MARK ip daddr 192.0.2.1 "$verdict" CLASH_GROUPED comment duplicate-jump
+        "$nft" -j -s list table inet clash > "$w/duplicate-jump"
+        if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" < "$w/duplicate-jump" 2>/dev/null; then
+            echo "An extra grouped $verdict was accepted" >&2
+            exit 1
+        fi
+        handle=$("$nft" -a list chain inet clash CLASH_MARK | awk "/duplicate-jump/ {print \$NF}")
+        "$nft" delete rule inet clash CLASH_MARK handle "$handle"
+    done
+    if "$w/helper" verify-grouped-policy "$w/old" "$w/new-whitelist" < "$w/live-table" 2>/dev/null; then
         echo "Old grouped sets were accepted as the live sets" >&2
         exit 1
     fi
+    sed -n "s/^add rule inet clash CLASH_MARK /add rule inet clash CLASH_GROUPED /p" "$w/new" > "$w/grouped-rules"
+    for drift in protocol port action order; do
+        "$nft" flush chain inet clash CLASH_GROUPED
+        case "$drift" in
+            protocol) sed "s/meta l4proto udp/meta l4proto tcp/" "$w/grouped-rules" ;;
+            port) sed "s/443, 8000/444, 8000/" "$w/grouped-rules" ;;
+            action) sed "s/meta mark set 0x0001/meta mark set 0x0003/" "$w/grouped-rules" ;;
+            order) tac "$w/grouped-rules" ;;
+        esac > "$w/modified-rules"
+        "$nft" -f "$w/modified-rules"
+        "$nft" -j -s list table inet clash > "$w/modified-table"
+        if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" < "$w/modified-table" 2>/dev/null; then
+            echo "Modified grouped $drift was accepted" >&2
+            exit 1
+        fi
+    done
+    "$nft" flush chain inet clash CLASH_GROUPED
+    "$nft" -f "$w/grouped-rules"
     grep -Fq "192.0.2.128/25" "$w/incremental"
     if grep -Fq "fp_abcdef012345" "$w/incremental"; then exit 1; fi
     "$nft" -f "$w/clear"

@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -453,8 +454,9 @@ func mergeIPv4Ranges(ranges []ipv4Range) []ipv4Range {
 
 type nftClashSnapshot struct {
 	sets                     map[string][]json.RawMessage
-	groupedJumps             int
+	groupedTransitions       int
 	unconditionalGroupedJump bool
+	groupedRules             [][]json.RawMessage
 }
 
 func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
@@ -468,14 +470,10 @@ func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 				Elem   []json.RawMessage `json:"elem"`
 			} `json:"set"`
 			Rule *struct {
-				Family string `json:"family"`
-				Table  string `json:"table"`
-				Chain  string `json:"chain"`
-				Expr   []struct {
-					Jump *struct {
-						Target string `json:"target"`
-					} `json:"jump"`
-				} `json:"expr"`
+				Family string            `json:"family"`
+				Table  string            `json:"table"`
+				Chain  string            `json:"chain"`
+				Expr   []json.RawMessage `json:"expr"`
 			} `json:"rule"`
 		} `json:"nftables"`
 	}
@@ -492,13 +490,32 @@ func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 			snapshot.sets[set.Name] = set.Elem
 		}
 		rule := entry.Rule
-		if rule == nil || rule.Family != "inet" || rule.Table != "clash" || rule.Chain != "CLASH_MARK" {
+		if rule == nil || rule.Family != "inet" || rule.Table != "clash" {
 			continue
 		}
-		for _, expression := range rule.Expr {
-			if expression.Jump != nil && expression.Jump.Target == "CLASH_GROUPED" {
-				snapshot.groupedJumps++
-				snapshot.unconditionalGroupedJump = len(rule.Expr) == 1
+		switch rule.Chain {
+		case "CLASH_GROUPED":
+			snapshot.groupedRules = append(snapshot.groupedRules, rule.Expr)
+		case "CLASH_MARK":
+			for _, raw := range rule.Expr {
+				var expression struct {
+					Jump *struct {
+						Target string `json:"target"`
+					} `json:"jump"`
+					Goto *struct {
+						Target string `json:"target"`
+					} `json:"goto"`
+				}
+				if err := json.Unmarshal(raw, &expression); err != nil {
+					return nftClashSnapshot{}, err
+				}
+				if expression.Jump != nil && expression.Jump.Target == "CLASH_GROUPED" {
+					snapshot.groupedTransitions++
+					snapshot.unconditionalGroupedJump = len(rule.Expr) == 1
+				}
+				if expression.Goto != nil && expression.Goto.Target == "CLASH_GROUPED" {
+					snapshot.groupedTransitions++
+				}
 			}
 		}
 	}
@@ -2113,7 +2130,145 @@ func readGroupedBatch(input io.Reader) (map[string][]string, []string, error) {
 	return sets, rules, scanner.Err()
 }
 
-func verifyGroupedIPv4Sets(input io.Reader, batchPath, whitelistPath string) error {
+func groupedPortIntervals(value any) ([][2]uint16, bool) {
+	items := []any{value}
+	if object, ok := value.(map[string]any); ok && len(object) == 1 {
+		if set, ok := object["set"].([]any); ok {
+			items = set
+		}
+	}
+	ports := make([][2]uint16, 0, len(items))
+	port := func(value any) (uint16, bool) {
+		n, ok := value.(float64)
+		if !ok || n < 0 || n > 65535 || n != float64(uint16(n)) {
+			return 0, false
+		}
+		return uint16(n), true
+	}
+	for _, item := range items {
+		if p, ok := port(item); ok {
+			ports = append(ports, [2]uint16{p, p})
+			continue
+		}
+		object, _ := item.(map[string]any)
+		span, _ := object["range"].([]any)
+		if len(object) != 1 || len(span) != 2 {
+			return nil, false
+		}
+		first, startOK := port(span[0])
+		last, endOK := port(span[1])
+		if !startOK || !endOK || first > last {
+			return nil, false
+		}
+		ports = append(ports, [2]uint16{first, last})
+	}
+	slices.SortFunc(ports, func(a, b [2]uint16) int { return cmp.Compare(a[0], b[0]) })
+	merged := ports[:0]
+	for _, p := range ports {
+		if len(merged) == 0 || uint32(p[0]) > uint32(merged[len(merged)-1][1])+1 {
+			merged = append(merged, p)
+		} else {
+			tail := &merged[len(merged)-1]
+			tail[1] = max(tail[1], p[1])
+		}
+	}
+	return merged, len(merged) != 0
+}
+
+func verifyGroupedRule(rule string, raw []json.RawMessage) error {
+	if len(raw) != 4 {
+		return fmt.Errorf("unexpected expression count")
+	}
+	body, prefixOK := strings.CutPrefix(rule, "add rule inet clash CLASH_GROUPED ip daddr ")
+	set, tail, setOK := strings.Cut(body, " ")
+	test, action, actionOK := strings.Cut(tail, " counter ")
+	if !prefixOK || !setOK || !actionOK || !groupedSetName.MatchString(strings.TrimPrefix(set, "@")) || !strings.HasPrefix(set, "@") {
+		return fmt.Errorf("invalid generated rule")
+	}
+	record := func(kind, name, field string) map[string]any {
+		return map[string]any{kind: map[string]any{name: field}}
+	}
+	payload := func(protocol, field string) map[string]any {
+		return map[string]any{"payload": map[string]any{"protocol": protocol, "field": field}}
+	}
+	match := func(left map[string]any, right any) map[string]any {
+		return map[string]any{"match": map[string]any{"op": "==", "left": left, "right": right}}
+	}
+	actual := make([]map[string]any, len(raw))
+	for i, expression := range raw {
+		if err := json.Unmarshal(expression, &actual[i]); err != nil {
+			return err
+		}
+	}
+	expected := []map[string]any{match(payload("ip", "daddr"), set), nil, {"counter": nil}, nil}
+	if protocol, found := strings.CutPrefix(test, "meta l4proto "); found && (protocol == "tcp" || protocol == "udp") {
+		expected[1] = match(record("meta", "key", "l4proto"), protocol)
+		// Some nft versions print the numeric protocol identifier.
+		if live, ok := actual[1]["match"].(map[string]any); ok {
+			switch live["right"] {
+			case float64(6):
+				live["right"] = "tcp"
+			case float64(17):
+				live["right"] = "udp"
+			}
+		}
+	} else {
+		protocol, ports, found := strings.Cut(test, " dport ")
+		if !found || (protocol != "tcp" && protocol != "udp") {
+			return fmt.Errorf("invalid generated protocol or port condition")
+		}
+		var items []any
+		for _, value := range strings.Split(strings.Trim(ports, "{} "), ",") {
+			first, last, ranged := strings.Cut(strings.TrimSpace(value), "-")
+			start, err := strconv.ParseUint(strings.TrimSpace(first), 10, 16)
+			if err != nil {
+				return err
+			}
+			if ranged {
+				end, err := strconv.ParseUint(strings.TrimSpace(last), 10, 16)
+				if err != nil {
+					return err
+				}
+				items = append(items, map[string]any{"range": []any{float64(start), float64(end)}})
+			} else {
+				items = append(items, float64(start))
+			}
+		}
+		wanted, valid := groupedPortIntervals(map[string]any{"set": items})
+		live, matched := actual[1]["match"].(map[string]any)
+		if !valid || !matched {
+			return fmt.Errorf("invalid port condition")
+		}
+		have, valid := groupedPortIntervals(live["right"])
+		if !valid {
+			return fmt.Errorf("invalid live port condition")
+		}
+		live["right"] = have
+		expected[1] = match(payload(protocol, "dport"), wanted)
+	}
+	if _, ok := actual[2]["counter"]; ok {
+		actual[2]["counter"] = nil
+	}
+	if action == "reject" {
+		expected[3] = map[string]any{"reject": nil}
+		if reflect.DeepEqual(actual[3]["reject"], map[string]any{"type": "icmp", "expr": "port-unreachable"}) {
+			actual[3]["reject"] = nil
+		}
+	} else {
+		mark, found := strings.CutPrefix(action, "meta mark set ")
+		number, err := strconv.ParseUint(mark, 0, 32)
+		if !found || err != nil {
+			return fmt.Errorf("invalid generated action")
+		}
+		expected[3] = map[string]any{"mangle": map[string]any{"key": record("meta", "key", "mark"), "value": float64(number)}}
+	}
+	if !reflect.DeepEqual(actual, expected) {
+		return fmt.Errorf("expressions differ from the generated rule")
+	}
+	return nil
+}
+
+func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath string) error {
 	expectedWhitelist, err := readRanges(whitelistPath)
 	if err != nil {
 		return err
@@ -2123,7 +2278,7 @@ func verifyGroupedIPv4Sets(input io.Reader, batchPath, whitelistPath string) err
 		return err
 	}
 	defer batch.Close()
-	expectedSets, _, err := readGroupedBatch(batch)
+	expectedSets, expectedRules, err := readGroupedBatch(batch)
 	if err != nil {
 		return err
 	}
@@ -2131,8 +2286,16 @@ func verifyGroupedIPv4Sets(input io.Reader, batchPath, whitelistPath string) err
 	if err != nil {
 		return err
 	}
-	if live.groupedJumps != 1 || !live.unconditionalGroupedJump {
+	if live.groupedTransitions != 1 || !live.unconditionalGroupedJump {
 		return fmt.Errorf("live CLASH_MARK must jump unconditionally to CLASH_GROUPED exactly once")
+	}
+	if len(live.groupedRules) != len(expectedRules) {
+		return fmt.Errorf("live CLASH_GROUPED rule count differs from the generated batch")
+	}
+	for i, rule := range expectedRules {
+		if err := verifyGroupedRule(rule, live.groupedRules[i]); err != nil {
+			return fmt.Errorf("live CLASH_GROUPED rule %d: %w", i+1, err)
+		}
 	}
 	liveSets := live.sets
 	if err := verifyNftIPv4Ranges(liveSets, expectedWhitelist, "fakeip_whitelist"); err != nil {
@@ -3119,8 +3282,8 @@ func run(args []string) error {
 	if len(args) == 2 && args[0] == "verify-fakeip-whitelist" {
 		return verifyNftIPv4Set(os.Stdin, args[1], "fakeip_whitelist")
 	}
-	if len(args) == 3 && args[0] == "verify-grouped-ipv4-sets" {
-		return verifyGroupedIPv4Sets(os.Stdin, args[1], args[2])
+	if len(args) == 3 && args[0] == "verify-grouped-policy" {
+		return verifyGroupedPolicy(os.Stdin, args[1], args[2])
 	}
 	if len(args) == 3 && args[0] == "proxy-dns-ipv4" {
 		resolver := &net.Resolver{PreferGo: true, StrictErrors: true}
