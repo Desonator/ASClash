@@ -5145,6 +5145,16 @@ run_update_cycle() {
         [ -z "$request_token" ] || return 1
         return 0
     fi
+    # The launching core can stop between the readiness probe and this lock.
+    if [ "$trigger" = post-start ] && [ -n "${ASCLASH_POST_START_PID:-}" ]; then
+        case "$ASCLASH_POST_START_PID" in
+            0*|*[!0-9]*) release_update_lock; return 1 ;;
+        esac
+        if ! kill -0 "$ASCLASH_POST_START_PID" 2>/dev/null; then
+            release_update_lock
+            return 1
+        fi
+    fi
     ASCLASH_OPERATION_LOCK_HELD="true"
     if grouped_atomic_refresh_enabled; then
         grouped_refresh_defer_whitelist=true

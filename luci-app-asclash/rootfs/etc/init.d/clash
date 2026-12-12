@@ -739,9 +739,9 @@ wait_for_firewall_providers() {
 		msg "Firewall provider wait timed out after ${elapsed}s: $previous; starting list update"
 	fi
 	if [ -n "${ASCLASH_RESTART_LIST_TOKEN:-}" ]; then
-		"$CLASH_RULES" post-start-update "$outcome" "$ASCLASH_RESTART_LIST_TOKEN"
+		ASCLASH_POST_START_PID="$requested_pid" "$CLASH_RULES" post-start-update "$outcome" "$ASCLASH_RESTART_LIST_TOKEN"
 	else
-		"$CLASH_RULES" post-start-update "$outcome"
+		ASCLASH_POST_START_PID="$requested_pid" "$CLASH_RULES" post-start-update "$outcome"
 	fi
 }
 

@@ -135,5 +135,19 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     fi
     [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-requested-a")" = 'requested-a|deferred' ]
     [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-requested-b")" = 'requested-b|failed' ]
+
+    acquire_update_lock() { locked=true; }
+    release_update_lock() { locked=false; }
+    kill() {
+        [ "$locked:$1:$2" = true:-0:123 ] || exit 2
+        checked=true
+        return 1
+    }
+    grouped_atomic_refresh_enabled() { exit 3; }
+    if ASCLASH_POST_START_PID=123 run_requested_update stale-core run_update_cycle post-start ready; then
+        exit 1
+    fi
+    [ "$checked:$locked" = true:false ]
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-stale-core")" = 'stale-core|failed' ]
 )
 printf '%s\n' 'Update deferral and incomplete provider recovery tests passed.'

@@ -34,6 +34,7 @@ rules() {
             return 1
             ;;
         post-start-update:*)
+            [ "${ASCLASH_POST_START_PID:-}" = 123 ] || return 1
             printf 'update=%s\n' "$2"
             [ "$#" -lt 3 ] || printf 'token=%s\n' "$3" ;;
         *) return 2 ;;
