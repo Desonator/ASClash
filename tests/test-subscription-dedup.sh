@@ -82,6 +82,27 @@ extract_servers_from_subscription "$TEST_DIR/urls-v6" > "$TEST_DIR/urls-actual"
 cat "$TEST_DIR/urls-v6" "$TEST_DIR/urls-no-host" > "$TEST_DIR/urls-incomplete"
 if extract_servers_from_subscription "$TEST_DIR/urls-incomplete" > "$TEST_DIR/urls-actual"; then exit 1; fi
 [ ! -s "$TEST_DIR/urls-actual" ]
+encoded_url() {
+    printf '%s://' "$1"
+    printf '%s' "$2" | base64 | tr -d '\n'
+    printf '#note@ignored.example:9\n'
+}
+{
+    encoded_url vmess '{"add":"vmess.example","port":"443","host":"ignored.example"}'
+    encoded_url vmess '{"add":"192.0.2.6","port":443}'
+    encoded_url ss 'aes-128-gcm:synthetic@password@ss.example:8388'
+    encoded_url ss 'aes-128-gcm:synthetic@[::ffff:192.0.2.7]:8388'
+    encoded_url ss 'aes-128-gcm:synthetic@2001:db8::1:8388'
+} > "$TEST_DIR/inner-urls"
+printf '%s\n' vmess.example 192.0.2.6 ss.example 192.0.2.7 > "$TEST_DIR/inner-expected"
+extract_servers_from_subscription "$TEST_DIR/inner-urls" > "$TEST_DIR/urls-actual"
+cmp "$TEST_DIR/inner-expected" "$TEST_DIR/urls-actual"
+base64 "$TEST_DIR/inner-urls" | sed 'y|+/|-_|' | tr -d '=' > "$TEST_DIR/inner-wrapped"
+extract_servers_from_subscription "$TEST_DIR/inner-wrapped" > "$TEST_DIR/urls-actual"
+cmp "$TEST_DIR/inner-expected" "$TEST_DIR/urls-actual"
+encoded_url vmess '{"add":"[2001:db8::2]","port":443}' > "$TEST_DIR/inner-v6"
+extract_servers_from_subscription "$TEST_DIR/inner-v6" > "$TEST_DIR/urls-actual"
+[ ! -s "$TEST_DIR/urls-actual" ]
 cat > "$TEST_DIR/yaml-subscription" <<'YAML'
 x-server: &server quoted.example
 proxies: # subscription
@@ -181,7 +202,15 @@ cp "$TEST_DIR/yaml-empty" "$TEST_DIR/first"
     awk 'BEGIN { for (i=0; i<1500; i++) printf "vless://x@node-%d.example:443\n", i }' | base64
     printf '!\n'
 } > "$TEST_DIR/urls-damaged-tail"
-for damaged in urls-no-host urls-damaged-tail; do
+{
+    cat "$TEST_DIR/inner-urls"
+    encoded_url vmess '{"add":"failed.example","port":65536}'
+} > "$TEST_DIR/urls-damaged-vmess"
+{
+    cat "$TEST_DIR/inner-urls"
+    encoded_url ss 'aes-128-gcm:synthetic@failed.example:0'
+} > "$TEST_DIR/urls-damaged-ss"
+for damaged in urls-no-host urls-damaged-tail urls-damaged-vmess urls-damaged-ss; do
     cp "$TEST_DIR/$damaged" "$TEST_DIR/second"
     ASCLASH_UPDATE_DEFERRED=false
     : > "$TEST_DIR/lookups"

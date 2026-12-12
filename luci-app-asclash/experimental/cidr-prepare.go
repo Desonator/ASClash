@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Preserve accepted zero padding and bare IPv4 addresses for byte parity.
@@ -1667,6 +1668,69 @@ func ipv4FirewallProxyServer(server string) string {
 	return ""
 }
 
+func encodedProxyURLHost(scheme, payload string) string {
+	encoding := base64.StdEncoding
+	if strings.ContainsAny(payload, "-_") {
+		encoding = base64.URLEncoding
+	}
+	if !strings.HasSuffix(payload, "=") {
+		encoding = encoding.WithPadding(base64.NoPadding)
+	}
+	decoded, err := encoding.Strict().DecodeString(payload)
+	if err != nil {
+		return ""
+	}
+	var host, port string
+	if scheme == "vmess" {
+		var config struct {
+			Address string          `json:"add"`
+			Port    json.RawMessage `json:"port"`
+		}
+		if json.Unmarshal(decoded, &config) != nil {
+			return ""
+		}
+		host, port = config.Address, string(config.Port)
+		if strings.HasPrefix(port, "\"") && json.Unmarshal(config.Port, &port) != nil {
+			return ""
+		}
+	} else {
+		text := string(decoded)
+		at := strings.LastIndexByte(text, '@')
+		if at < 0 {
+			return ""
+		}
+		method, password, ok := strings.Cut(text[:at], ":")
+		if !ok || method == "" || password == "" {
+			return ""
+		}
+		address := text[at+1:]
+		colon := strings.LastIndexByte(address, ':')
+		if colon < 0 {
+			return ""
+		}
+		host, port = address[:colon], address[colon+1:]
+	}
+	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+		return ""
+	}
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+		address, err := netip.ParseAddr(host)
+		if err != nil || !address.Is6() {
+			return ""
+		}
+	}
+	if address, err := netip.ParseAddr(host); err == nil {
+		return address.String()
+	}
+	if host == "" || strings.ContainsAny(host, ":@/?#[]\\") || strings.IndexFunc(host, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) >= 0 {
+		return ""
+	}
+	return host
+}
+
 func readProxyURLServers(input io.Reader, output io.Writer) error {
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 16*1024), 1024*1024)
@@ -1676,28 +1740,39 @@ func readProxyURLServers(input io.Reader, output io.Writer) error {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		scheme, _, _ := strings.Cut(line, "://")
+		scheme, payload, _ := strings.Cut(line, "://")
 		switch scheme {
 		case "vless", "vmess", "ss", "trojan":
 		default:
 			skipped++
 			continue
 		}
-		endpoint, err := url.Parse(line)
-		if err != nil || endpoint.User == nil || endpoint.Hostname() == "" {
-			skipped++
-			continue
+		if suffix := strings.IndexAny(payload, "?#"); suffix >= 0 {
+			payload = payload[:suffix]
 		}
-		host := endpoint.Hostname()
-		if strings.HasPrefix(endpoint.Host, "[") {
-			address, err := netip.ParseAddr(host)
-			if err != nil || !address.Is6() {
+		var host string
+		if (scheme == "vmess" || scheme == "ss") && !strings.ContainsRune(payload, '@') {
+			host = encodedProxyURLHost(scheme, payload)
+			if host == "" {
+				return fmt.Errorf("invalid encoded %s endpoint in subscription", scheme)
+			}
+		} else {
+			endpoint, err := url.Parse(line)
+			if err != nil || endpoint.User == nil || endpoint.Hostname() == "" {
 				skipped++
 				continue
 			}
-		} else if strings.ContainsRune(host, ':') {
-			skipped++
-			continue
+			host = endpoint.Hostname()
+			if strings.HasPrefix(endpoint.Host, "[") {
+				address, err := netip.ParseAddr(host)
+				if err != nil || !address.Is6() {
+					skipped++
+					continue
+				}
+			} else if strings.ContainsRune(host, ':') {
+				skipped++
+				continue
+			}
 		}
 		valid++
 		if host = ipv4FirewallProxyServer(host); host != "" {
