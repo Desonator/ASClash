@@ -11,6 +11,10 @@ sed '/^case "$1" in$/,$d' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rul
 cat > "$work/bin/nft" <<'EOF'
 #!/bin/sh
 if [ "$1" = -f ] && [ "${2##*/}" = transaction ]; then
+    if [ "${INTERRUPT_AFTER_COMMIT:-false}" = true ]; then
+        "$REAL_NFT" "$@" || exit $?
+        exit 143
+    fi
     if [ "${FAIL_NFT_COMMIT:-false}" = true ] ||
        { [ -n "${FAIL_NFT_COMMIT_ONCE:-}" ] && [ ! -e "$FAIL_NFT_COMMIT_ONCE" ] &&
          touch "$FAIL_NFT_COMMIT_ONCE"; }; then
@@ -99,6 +103,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     command nft -s list table inet clash > "$w/before"
     command nft -s list table inet fw4 > "$w/fw4-before"
     printf "replacement\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
+    printf "original-plain\n" > "$FAKEIP_WHITELIST_DIGEST_FILE"
     PROXY_MODE=redirect_tproxy
     if FAIL_NFT_COMMIT=true apply_nft_rules_impl "" 198.18.0.0/15 whitelist; then
         echo "invalid transaction unexpectedly committed" >&2; exit 1
@@ -108,7 +113,9 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     cmp "$w/before" "$w/after"
     cmp "$w/fw4-before" "$w/fw4-after"
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = original-plain ]
     apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
     command nft list chain inet clash tcp_redirect_prerouting | grep -q "redirect to :17893"
     command nft list chain inet clash CLASH_GROUPED | grep -q "@fp_0123456789ab"
     ! command nft list table inet fw4 | grep -q asclash-fwd
@@ -191,6 +198,15 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     if command nft list chain inet clash CLASH_GROUPED | grep -q "ip daddr @fp_"; then
         echo "old grouped rules survived an empty rebuild" >&2
         exit 1
+    fi
+    printf "previous-plain\n" > "$FAKEIP_WHITELIST_DIGEST_FILE"
+    PROXY_MODE=tproxy
+    if INTERRUPT_AFTER_COMMIT=true apply_nft_rules_impl "" 198.18.0.0/15 whitelist; then
+        echo "Interrupted transaction was reported as confirmed" >&2; exit 1
+    fi
+    [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
+    if command nft list chain inet clash tcp_redirect_prerouting >/dev/null 2>&1; then
+        echo "Simulated interruption did not commit the replacement" >&2; exit 1
     fi
 ' sh "$work"
 echo 'Full nftables rebuild commits rules and fw4 hooks together, and preserves live state on failure.'

@@ -3259,7 +3259,7 @@ apply_nft_rules_impl() {
     local server_ips="$1"
     local fake_ip_range="$2"
     local fake_ip_filter_mode="$3"
-    local nft_rebuild_dir nft_rebuild_batch file
+    local nft_rebuild_dir nft_rebuild_batch file commit_rc=0
     local device_bypass_sources="" device_bypass_interface=""
     if [ ! -e /tmp/clash/device-bypass.suspended ] && ! prepare_device_bypass; then
         warn "Device bypass requires an independent TCP/UDP DNS listener and a known LAN interface"
@@ -3305,12 +3305,23 @@ apply_nft_rules_impl() {
             # Commit fw4 hook changes with inet clash; nft validates the
             # complete transaction and leaves the active tables on failure.
             if build_nft_rules "$server_ips" "$fake_ip_range" "$fake_ip_filter_mode" &&
-               [ ! -e "$nft_failure_file" ] &&
-               profile_run firewall_nft_commit command nft -f "$nft_rebuild_batch"; then
-                NFT_FAILURE_TRACKER=""
-                NFT_REBUILD_PENDING="$nft_rebuild_dir"
-                msg "DEBUG: nftables rules applied successfully"
-                return 0
+               [ ! -e "$nft_failure_file" ]; then
+                if [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] ||
+                   mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$nft_rebuild_dir/previous-whitelist"; then
+                    profile_run firewall_nft_commit command nft -f "$nft_rebuild_batch" || commit_rc=$?
+                    if [ "$commit_rc" -eq 0 ]; then
+                        NFT_FAILURE_TRACKER=""
+                        NFT_REBUILD_PENDING="$nft_rebuild_dir"
+                        msg "DEBUG: nftables rules applied successfully"
+                        return 0
+                    fi
+                    if [ "$commit_rc" -le 128 ] && [ -f "$nft_rebuild_dir/previous-whitelist" ] &&
+                       ! mv -f "$nft_rebuild_dir/previous-whitelist" "$FAKEIP_WHITELIST_DIGEST_FILE"; then
+                        warn "Could not restore the previous Fake-IP whitelist confirmation"
+                    fi
+                else
+                    warn "Could not invalidate the Fake-IP policy confirmation"
+                fi
             fi
         fi
         rm -rf "$nft_rebuild_dir"
@@ -3319,7 +3330,11 @@ apply_nft_rules_impl() {
     rm -f "$previous_snapshot" "$previous_snapshot.routes"
     NFT_PREVIOUS_TABLE_SNAPSHOT=""
     NFT_PREVIOUS_TUN_FORWARD="false"
-    warn "The replacement nftables batch failed; the active ruleset was preserved"
+    if [ "$commit_rc" -gt 128 ]; then
+        warn "Replacement nftables submission was interrupted; active rules are unconfirmed"
+    else
+        warn "The replacement nftables batch failed; the active ruleset was preserved"
+    fi
     return 1
 }
 
@@ -4624,10 +4639,13 @@ UCI_EOF
     if is_ipcidr_whitelist_mode && grouped_atomic_refresh_enabled &&
        [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = true ] &&
        [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != true ]; then
-        local applied_whitelist
+        local applied_whitelist digest_tmp="${FAKEIP_WHITELIST_DIGEST_FILE}.tmp.$$"
         if applied_whitelist=$(fakeip_whitelist_digest) && [ -n "$applied_whitelist" ]; then
-            printf '%s\n' "$applied_whitelist" > "$FAKEIP_WHITELIST_DIGEST_FILE" ||
-                rm -f "$FAKEIP_WHITELIST_DIGEST_FILE"
+            if ! printf '%s\n' "$applied_whitelist" > "$digest_tmp" ||
+               ! mv -f "$digest_tmp" "$FAKEIP_WHITELIST_DIGEST_FILE"; then
+                rm -f "$digest_tmp" "$FAKEIP_WHITELIST_DIGEST_FILE"
+                warn "Could not confirm the rebuilt Fake-IP whitelist"
+            fi
         else
             rm -f "$FAKEIP_WHITELIST_DIGEST_FILE"
         fi
