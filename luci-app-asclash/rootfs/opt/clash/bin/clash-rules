@@ -4027,16 +4027,19 @@ update_fakeip_whitelist_sets() {
         ASCLASH_GROUPED_STATE="disabled"
     elif [ -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ]; then
         ASCLASH_GROUPED_STATE="partial"
-        if [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != "true" ] &&
-           [ -s "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]; then
-            ASCLASH_UPDATE_DEFERRED="true"
-            warn "Grouped providers are incomplete; keeping the active Fake-IP firewall policy"
-            return 0
-        fi
     elif [ -s /tmp/clash/fakeip_port_groups ]; then
         ASCLASH_GROUPED_STATE="generated"
     else
         ASCLASH_GROUPED_STATE="empty"
+    fi
+    if [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = "true" ] &&
+       [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != "true" ] &&
+       { [ -s "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ] || [ -s "$FAKEIP_WHITELIST_DIGEST_FILE" ]; } &&
+       { [ "$ASCLASH_GROUPED_STATE" = "partial" ] ||
+         [ "$FAKEIP_REFRESH_STATE" = "fallback" ] || [ "$FAKEIP_REFRESH_STATE" = "partial" ]; }; then
+        ASCLASH_UPDATE_DEFERRED="true"
+        warn "Rule providers are incomplete; keeping the active Fake-IP firewall policy"
+        return 0
     fi
 
     # Skip nft flush+repopulate when the normalized CIDR list matches what
@@ -4463,9 +4466,10 @@ apply_firewall_policy() {
         if [ "$reason" = update ] &&
            [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = "true" ] &&
            [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != "true" ] &&
-           [ -s "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ] &&
-           [ -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ]; then
-            warn "Grouped providers became incomplete during firewall rebuild; keeping the active policy"
+           { [ -s "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ] || [ -s "$FAKEIP_WHITELIST_DIGEST_FILE" ]; } &&
+           { [ -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ] ||
+             [ "$FAKEIP_REFRESH_STATE" = "fallback" ] || [ "$FAKEIP_REFRESH_STATE" = "partial" ]; }; then
+            warn "Rule providers became incomplete during firewall rebuild; keeping the active policy"
             set_list_progress "failed"
             return 1
         fi

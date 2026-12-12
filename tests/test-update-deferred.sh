@@ -72,7 +72,7 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     refresh_fakeip_whitelist_file() {
         FAKEIP_REFRESH_ISSUES=""
         FAKEIP_REFRESH_FALLBACK=false
-        FAKEIP_REFRESH_STATE=generated
+        FAKEIP_REFRESH_STATE="${plain_state:-generated}"
     }
     stage_fakeip_whitelist_entries() { :; }
     fakeip_whitelist_digest() { printf '%s\n' new-plain; }
@@ -98,7 +98,34 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     [ -e "$TEST_DIR/cache-refreshed" ]
 
     grouped_refresh_whitelist_digest=""
+    ASCLASH_UPDATE_DEFERRED=false
     rm "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
+    rm "$TEST_DIR/cache-refreshed"
+    printf '%s\n' 'provider-a|/missing|missing' > "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
+    update_rules
+    [ "$ASCLASH_UPDATE_DEFERRED" = true ]
+    [ ! -e "$TEST_DIR/cache-refreshed" ]
+    [ -z "$grouped_refresh_whitelist_digest" ]
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = previous-plain ]
+
+    ASCLASH_UPDATE_DEFERRED=false
+    rm "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
+    plain_state=fallback
+    update_rules
+    [ "$ASCLASH_UPDATE_DEFERRED" = true ]
+    [ ! -e "$TEST_DIR/cache-refreshed" ]
+    [ -z "$grouped_refresh_whitelist_digest" ]
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = previous-plain ]
+
+    ASCLASH_UPDATE_DEFERRED=false
+    plain_state=generated
+    update_rules
+    [ "$ASCLASH_UPDATE_DEFERRED" = false ]
+    [ "$grouped_refresh_whitelist_digest" = new-plain ]
+    [ -e "$TEST_DIR/cache-refreshed" ]
+
+    grouped_refresh_whitelist_digest=""
+    rm "$FAKEIP_WHITELIST_DIGEST_FILE"
     printf '%s\n' 'provider-a|/missing|missing' > "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
     update_rules
     [ "$ASCLASH_UPDATE_DEFERRED" = false ]
