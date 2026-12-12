@@ -19,6 +19,21 @@ import (
 	"time"
 )
 
+func TestVerifyProxyServerSetPrefix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "expected")
+	if err := os.WriteFile(path, []byte("192.0.2.0\n192.0.2.1\n192.0.2.2\n192.0.2.3\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	input := `{"nftables":[{"set":{"family":"inet","table":"clash","name":"proxy_servers","type":"ipv4_addr","elem":[{"prefix":{"addr":"192.0.2.0","len":30}}]}}]}`
+	if err := verifyProxyServerSet(strings.NewReader(input), path); err != nil {
+		t.Fatal(err)
+	}
+	wider := strings.Replace(input, `"len":30`, `"len":29`, 1)
+	if err := verifyProxyServerSet(strings.NewReader(wider), path); err == nil {
+		t.Fatal("accepted a wider live prefix")
+	}
+}
+
 func TestLookupProxyDNSIPv4(t *testing.T) {
 	noAddress := &net.DNSError{IsNotFound: true}
 	timeout := &net.DNSError{IsTimeout: true, IsTemporary: true}

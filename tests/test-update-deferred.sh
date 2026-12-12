@@ -60,7 +60,7 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     hash() { :; }
     nft() {
         case "$*" in
-            '-t list table inet clash'|'-t list set inet clash proxy_servers'|'-s list set inet clash proxy_servers') return 0 ;;
+            '-t list table inet clash'|'-t list set inet clash proxy_servers'|'-j -s list set inet clash proxy_servers') return 0 ;;
             '-t list chain inet clash CLASH_MARK')
                 printf '%s\n' 'comment "asclash-fake-ip:198.18.0.0/15|whitelist"'
                 return ;;

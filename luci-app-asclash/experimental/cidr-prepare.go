@@ -434,6 +434,10 @@ func readRanges(path string) ([]ipv4Range, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
+	return mergeIPv4Ranges(ranges), nil
+}
+
+func mergeIPv4Ranges(ranges []ipv4Range) []ipv4Range {
 	slices.SortFunc(ranges, func(a, b ipv4Range) int { return cmp.Compare(a.first, b.first) })
 	merged := ranges[:0]
 	for _, next := range ranges {
@@ -444,7 +448,74 @@ func readRanges(path string) ([]ipv4Range, error) {
 			tail.last = max(tail.last, next.last)
 		}
 	}
-	return merged, nil
+	return merged
+}
+
+func verifyProxyServerSet(input io.Reader, expectedPath string) error {
+	expected, err := readRanges(expectedPath)
+	if err != nil {
+		return err
+	}
+	var response struct {
+		NFTables []struct {
+			Set *struct {
+				Family string            `json:"family"`
+				Table  string            `json:"table"`
+				Name   string            `json:"name"`
+				Type   string            `json:"type"`
+				Elem   []json.RawMessage `json:"elem"`
+			} `json:"set"`
+		} `json:"nftables"`
+	}
+	if err := json.NewDecoder(input).Decode(&response); err != nil {
+		return err
+	}
+	for _, entry := range response.NFTables {
+		set := entry.Set
+		if set == nil || set.Family != "inet" || set.Table != "clash" || set.Name != "proxy_servers" || set.Type != "ipv4_addr" {
+			continue
+		}
+		actual := make([]ipv4Range, 0, len(set.Elem))
+		for _, elem := range set.Elem {
+			var address string
+			if json.Unmarshal(elem, &address) == nil {
+				if interval, ok := parseCanonicalIPv4Range(address); ok {
+					actual = append(actual, interval)
+					continue
+				}
+			}
+			var pair struct {
+				Range  []string `json:"range"`
+				Prefix *struct {
+					Address string `json:"addr"`
+					Length  int    `json:"len"`
+				} `json:"prefix"`
+			}
+			if json.Unmarshal(elem, &pair) != nil {
+				return fmt.Errorf("invalid element in live proxy_servers set")
+			}
+			if len(pair.Range) == 2 {
+				first, okFirst := parseCanonicalIPv4Range(pair.Range[0])
+				last, okLast := parseCanonicalIPv4Range(pair.Range[1])
+				if okFirst && okLast && first.first == first.last && last.first == last.last && first.first <= last.last {
+					actual = append(actual, ipv4Range{first.first, last.last})
+					continue
+				}
+			}
+			if pair.Prefix != nil {
+				if interval, ok := parseCanonicalIPv4Range(fmt.Sprintf("%s/%d", pair.Prefix.Address, pair.Prefix.Length)); ok {
+					actual = append(actual, interval)
+					continue
+				}
+			}
+			return fmt.Errorf("unsupported element in live proxy_servers set")
+		}
+		if !slices.Equal(mergeIPv4Ranges(actual), expected) {
+			return fmt.Errorf("live proxy_servers set differs from the requested addresses")
+		}
+		return nil
+	}
+	return fmt.Errorf("live proxy_servers set is missing")
 }
 
 func parseCanonicalIPv4Range(line string) (ipv4Range, bool) {
@@ -2940,6 +3011,9 @@ func run(args []string) error {
 			return err
 		}
 		return writer.Flush()
+	}
+	if len(args) == 2 && args[0] == "verify-proxy-server-set" {
+		return verifyProxyServerSet(os.Stdin, args[1])
 	}
 	if len(args) == 3 && args[0] == "proxy-dns-ipv4" {
 		resolver := &net.Resolver{PreferGo: true, StrictErrors: true}

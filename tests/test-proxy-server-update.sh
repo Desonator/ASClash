@@ -3,6 +3,7 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+"${GO_BIN:-go}" build -o "$work/helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
 
 sed -n -e '/^extract_server_ips() {/,/^}/p' -e '/^collect_firewall_server_ips() {/,/^}/p' \
     -e '/^proxy_servers_live_digest() (/,/^)/p' -e '/^update_rules() {/,/^}/p' \
@@ -24,6 +25,7 @@ printf '%s\n' 'example|./example.yaml|0' > "$firewall_config_snapshot/subscripti
 SUBSCRIPTION_CACHE_FILE="$work/subscription"
 PROXY_SERVERS_APPLIED_FILE="$work/applied"
 ASCLASH_UPDATE_DEFERRED=false
+ASCLASH_PROVIDER_GO_HELPER="$work/helper"
 cat > "$CONFIG_FILE" <<'YAML'
 proxies:
   - name: static
@@ -57,6 +59,9 @@ nft() {
         return 1
     elif [ "${FAIL_COMMIT:-false}" = true ] && [ "$1" = -f ]; then
         { cat "$2"; printf '%s\n' 'delete chain inet clash invalid_chain'; } | command "$real_nft" -f -
+    elif [ "$1" = -f ] && [ "${DRIFT_AFTER_COMMIT:-false}" = true ]; then
+        command "$real_nft" "$@" &&
+            command "$real_nft" 'add element inet clash proxy_servers { 192.0.2.99 }'
     else
         command "$real_nft" "$@"
     fi
@@ -145,10 +150,18 @@ STATIC_IP=192.0.2.21 update_rules
 printf '%s\n' 192.0.2.21 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
 nft list set inet clash proxy_servers | grep -q 192.0.2.21
 if nft list set inet clash proxy_servers | grep -q 192.0.2.20; then exit 1; fi
+if DRIFT_AFTER_COMMIT=true STATIC_IP=192.0.2.22 update_rules; then
+    echo 'Concurrent modification of committed proxy set was confirmed' >&2
+    exit 1
+fi
+[ ! -e "$PROXY_SERVERS_APPLIED_FILE" ]
+STATIC_IP=192.0.2.22 update_rules
+printf '%s\n' 192.0.2.22 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
+if nft list set inet clash proxy_servers | grep -Fq 192.0.2.99; then exit 1; fi
 STATIC_IPV6_ONLY=true update_rules
 [ "$ASCLASH_UPDATE_DEFERRED" = false ]
 [ -f "$PROXY_SERVERS_APPLIED_FILE" ] && [ -z "$(cat "$PROXY_SERVERS_APPLIED_FILE")" ]
-if nft list set inet clash proxy_servers | grep -q 192.0.2.21; then exit 1; fi
+if nft list set inet clash proxy_servers | grep -q 192.0.2.22; then exit 1; fi
 
 # Run the real subscription cache and firewall refresh with rotating DNS.
 . "$work/subscription-functions"

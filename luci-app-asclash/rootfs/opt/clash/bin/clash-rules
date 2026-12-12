@@ -3513,7 +3513,11 @@ proxy_servers_live_digest() (
     snapshot=$(mktemp /tmp/clash/.proxy-servers.XXXXXX) || exit 1
     trap 'rm -f "$snapshot"' EXIT
     trap 'exit 1' HUP INT TERM
-    nft -s list set inet clash proxy_servers > "$snapshot" || exit 1
+    nft -j -s list set inet clash proxy_servers > "$snapshot" || exit 1
+    if [ "$#" -gt 0 ]; then
+        GOMAXPROCS=1 GOGC=25 "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
+            verify-proxy-server-set "$1" < "$snapshot" || exit 1
+    fi
     digest=$(sha256sum < "$snapshot") || exit 1
     printf '%s\n' "${digest%% *}"
 )
@@ -3613,10 +3617,10 @@ $proxy_dns_static
     fi
     if nft -f "$nft_batch"; then
         rm -f "$nft_batch"
-        if ! live_digest=$(proxy_servers_live_digest) ||
+        if ! { [ -z "$unique_ips" ] || printf '%s\n' "$unique_ips"; } > "$PROXY_SERVERS_APPLIED_FILE.tmp.$$" ||
+           ! live_digest=$(proxy_servers_live_digest "$PROXY_SERVERS_APPLIED_FILE.tmp.$$") ||
            ! printf '%s\n' "$live_digest" > "$live_digest_file.tmp.$$" ||
            ! mv -f "$live_digest_file.tmp.$$" "$live_digest_file" ||
-           ! printf '%s\n' "$unique_ips" > "$PROXY_SERVERS_APPLIED_FILE.tmp.$$" ||
            ! mv -f "$PROXY_SERVERS_APPLIED_FILE.tmp.$$" "$PROXY_SERVERS_APPLIED_FILE"; then
             rm -f "$live_digest_file.tmp.$$" "$PROXY_SERVERS_APPLIED_FILE.tmp.$$"
             warn "Proxy server set applied but confirmation could not be saved"
