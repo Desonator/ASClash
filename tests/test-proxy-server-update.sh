@@ -4,7 +4,7 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-sed -n -e '/^extract_server_ips() {/,/^}/p' -e '/^update_rules() {/,/^}/p' \
+sed -n -e '/^extract_server_ips() {/,/^}/p' -e '/^proxy_servers_live_digest() (/,/^)/p' -e '/^update_rules() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
     sed "s@/tmp/clash@$work@g" > "$work/functions"
 
@@ -45,7 +45,7 @@ resolve_domain() {
     [ "$1" = static.example ] || return 1
     printf '%s\n' "$1" >> "$work/lookups"
     [ "${FAIL_DNS:-false}" = false ] || return 1
-    printf '%s\n' 192.0.2.20
+    printf '%s\n' "${STATIC_IP:-192.0.2.20}"
 }
 nft() {
     if [ "${FAIL_CHECK:-false}" = true ] && [ "$1" = -c ]; then
@@ -113,6 +113,15 @@ printf '%s\n' 192.0.2.11 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
 # An unchanged complete list must not submit another transaction.
 FAIL_COMMIT=true update_rules
 
+# The recorded IPs match the desired list, but the active set was reset.
+nft flush set inet clash proxy_servers
+nft 'add element inet clash proxy_servers { 192.0.2.99 }'
+update_rules
+nft list set inet clash proxy_servers | grep -q 192.0.2.11
+nft list set inet clash proxy_servers | grep -q 192.0.2.20
+if nft list set inet clash proxy_servers | grep -q 192.0.2.99; then exit 1; fi
+FAIL_COMMIT=true update_rules
+
 mv "$firewall_config_snapshot/subscription-providers" "$work/providers"
 ASCLASH_UPDATE_DEFERRED=false
 update_rules
@@ -125,5 +134,11 @@ ASCLASH_UPDATE_DEFERRED=false
 update_rules
 [ "$ASCLASH_UPDATE_DEFERRED" = false ]
 printf '%s\n' 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
+
+# A DNS change replaces the old exclusion without a firewall restart.
+STATIC_IP=192.0.2.21 update_rules
+printf '%s\n' 192.0.2.21 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
+nft list set inet clash proxy_servers | grep -q 192.0.2.21
+if nft list set inet clash proxy_servers | grep -q 192.0.2.20; then exit 1; fi
 EOF
 printf '%s\n' 'Proxy server commit retry and incomplete static DNS checks passed.'

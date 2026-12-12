@@ -3501,6 +3501,16 @@ build_nft_rules() {
 # SECTION: Rule update — refresh subscription cache and rebuild firewall rules
 # =============================================================================
 
+proxy_servers_live_digest() (
+    local snapshot digest
+    snapshot=$(mktemp /tmp/clash/.proxy-servers.XXXXXX) || exit 1
+    trap 'rm -f "$snapshot"' EXIT
+    trap 'exit 1' HUP INT TERM
+    nft -s list set inet clash proxy_servers > "$snapshot" || exit 1
+    digest=$(sha256sum < "$snapshot") || exit 1
+    printf '%s\n' "${digest%% *}"
+)
+
 update_rules() {
     msg "DEBUG: Intelligently updating subscription IPs..."
     if ! hash nft 2>/dev/null; then
@@ -3541,11 +3551,8 @@ update_rules() {
     # IPs. The set also contains static `proxies:` servers and must retain
     # them after a subscription-cache change. Apply flush+populate as one
     # nft transaction so a failed add leaves the previous set intact.
-    if ! nft -t list set inet clash proxy_servers >/dev/null 2>&1; then
-        warn "nftables proxy_servers set is missing; refusing to apply subscription IP changes"
-        return 1
-    fi
-    local all_server_ips unique_ips nft_batch applied_ips
+    local all_server_ips unique_ips nft_batch applied_ips live_digest
+    local live_digest_file="${PROXY_SERVERS_APPLIED_FILE}.nft-digest"
     if ! all_server_ips=$(extract_server_ips strict); then
         warn "Proxy server addresses are incomplete; keeping the active proxy_servers set"
         ASCLASH_UPDATE_DEFERRED="true"
@@ -3553,9 +3560,16 @@ update_rules() {
     fi
     unique_ips=$(printf '%s\n' "$all_server_ips" | LC_ALL=C sort -u) || return 1
     if applied_ips=$(cat "$PROXY_SERVERS_APPLIED_FILE" 2>/dev/null) &&
-       [ "$unique_ips" = "$applied_ips" ]; then
+       [ "$unique_ips" = "$applied_ips" ] &&
+       [ -s "$live_digest_file" ] &&
+       live_digest=$(proxy_servers_live_digest) &&
+       [ "$live_digest" = "$(cat "$live_digest_file")" ]; then
         msg "DEBUG: Applied proxy server IPs unchanged"
         return 0
+    fi
+    if ! nft -t list set inet clash proxy_servers >/dev/null 2>&1; then
+        warn "nftables proxy_servers set is missing; refusing to apply subscription IP changes"
+        return 1
     fi
     msg "Updating nftables proxy_servers set..."
     nft_batch="/tmp/clash/proxy_servers_update.$$"
@@ -3583,9 +3597,12 @@ update_rules() {
     fi
     if nft -f "$nft_batch"; then
         rm -f "$nft_batch"
-        if ! printf '%s\n' "$unique_ips" > "$PROXY_SERVERS_APPLIED_FILE.tmp.$$" ||
+        if ! live_digest=$(proxy_servers_live_digest) ||
+           ! printf '%s\n' "$live_digest" > "$live_digest_file.tmp.$$" ||
+           ! mv -f "$live_digest_file.tmp.$$" "$live_digest_file" ||
+           ! printf '%s\n' "$unique_ips" > "$PROXY_SERVERS_APPLIED_FILE.tmp.$$" ||
            ! mv -f "$PROXY_SERVERS_APPLIED_FILE.tmp.$$" "$PROXY_SERVERS_APPLIED_FILE"; then
-            rm -f "$PROXY_SERVERS_APPLIED_FILE.tmp.$$"
+            rm -f "$live_digest_file.tmp.$$" "$PROXY_SERVERS_APPLIED_FILE.tmp.$$"
             warn "Proxy server set applied but confirmation could not be saved"
             return 1
         fi
