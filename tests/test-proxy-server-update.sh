@@ -45,6 +45,7 @@ resolve_domain() {
     [ "$1" = static.example ] || return 1
     printf '%s\n' "$1" >> "$work/lookups"
     [ "${FAIL_DNS:-false}" = false ] || return 1
+    [ "${STATIC_IPV6_ONLY:-false}" = false ] || return 0
     printf '%s\n' "${STATIC_IP:-192.0.2.20}"
 }
 nft() {
@@ -140,5 +141,9 @@ STATIC_IP=192.0.2.21 update_rules
 printf '%s\n' 192.0.2.21 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
 nft list set inet clash proxy_servers | grep -q 192.0.2.21
 if nft list set inet clash proxy_servers | grep -q 192.0.2.20; then exit 1; fi
+STATIC_IPV6_ONLY=true update_rules
+[ "$ASCLASH_UPDATE_DEFERRED" = false ]
+[ -f "$PROXY_SERVERS_APPLIED_FILE" ] && [ -z "$(cat "$PROXY_SERVERS_APPLIED_FILE")" ]
+if nft list set inet clash proxy_servers | grep -q 192.0.2.21; then exit 1; fi
 EOF
 printf '%s\n' 'Proxy server commit retry and incomplete static DNS checks passed.'

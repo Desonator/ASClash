@@ -38,6 +38,7 @@ sed -n -e '/^parse_proxy_dns_ipv4() {/,/^}/p' -e '/^resolve_domain() {/,/^}/p' \
 . "$work/resolve"
 has_network_route() { return 0; }
 DOMAIN_RESOLVE_TIMEOUT=2
+ASCLASH_PROVIDER_GO_HELPER=proxy-dns-test
 nslookup() { :; }
 getent() { :; }
 run_with_timeout() {
@@ -54,6 +55,11 @@ run_with_timeout() {
         getent:synthetic) printf '%s\n' '198.19.1.66 example.test' '198.19.1.130 example.test' ;;
         nslookup:only-synthetic) printf '%s\n' 'Name: example.test' 'Address: 198.19.1.127' ;;
         getent:only-synthetic) printf '%s\n' '198.19.1.64 example.test' ;;
+        nslookup:aaaa|nslookup:aaaa-timeout)
+            printf '%s\n' 'Name: example.test' 'Address: 2001:db8::1' ;;
+        proxy-dns-test:aaaa|proxy-dns-test:aaaa-timeout)
+            [ "$2:$3:$4" = 'proxy-dns-ipv4:example.test:198.19.1.64/26' ] || return 1
+            [ "$LOOKUP_MODE" = aaaa ] || return 124 ;;
         nslookup:timeout)
             printf '%s\n' 'Name: example.test' 'Address: 192.0.2.2'
             return 124
@@ -64,11 +70,17 @@ run_with_timeout() {
     esac
 }
 [ "$(LOOKUP_MODE=ok resolve_domain example.test)" = '192.0.2.1' ]
-[ -z "$(LOOKUP_MODE=timeout resolve_domain example.test)" ]
+if LOOKUP_MODE=timeout resolve_domain example.test > "$work/timeout-lookup"; then exit 1; fi
+[ ! -s "$work/timeout-lookup" ]
 [ "$(LOOKUP_MODE=fallback resolve_domain example.test)" = '192.0.2.3' ]
 firewall_config_snapshot="$work/snapshot"
 mkdir "$firewall_config_snapshot"
 printf '%s\n' '198.19.1.64/26|blacklist' > "$firewall_config_snapshot/fake-ip"
 [ "$(LOOKUP_MODE=synthetic resolve_domain example.test)" = '198.19.1.130' ]
-[ -z "$(LOOKUP_MODE=only-synthetic resolve_domain example.test)" ]
+if LOOKUP_MODE=only-synthetic resolve_domain example.test > "$work/fake-lookup"; then exit 1; fi
+[ ! -s "$work/fake-lookup" ]
+LOOKUP_MODE=aaaa resolve_domain example.test > "$work/aaaa-lookup"
+[ ! -s "$work/aaaa-lookup" ]
+if LOOKUP_MODE=aaaa-timeout resolve_domain example.test > "$work/aaaa-timeout"; then exit 1; fi
+[ ! -s "$work/aaaa-timeout" ]
 echo 'Subscription DNS rejects partial output and ignores resolver metadata.'

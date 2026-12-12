@@ -3,11 +3,13 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/md5"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,6 +18,50 @@ import (
 	"testing"
 	"time"
 )
+
+func TestLookupProxyDNSIPv4(t *testing.T) {
+	noAddress := &net.DNSError{IsNotFound: true}
+	timeout := &net.DNSError{IsTimeout: true, IsTemporary: true}
+	ipv6 := []netip.Addr{netip.MustParseAddr("2001:db8::1")}
+	fake := netip.MustParseAddr("198.18.0.1")
+	real := netip.MustParseAddr("192.0.2.1")
+	for _, tc := range []struct {
+		name           string
+		a, aaaa        []netip.Addr
+		aErr, aaaaErr  error
+		want           []netip.Addr
+		wantAAAA, fail bool
+	}{
+		{name: "real IPv4", a: []netip.Addr{fake, real}, want: []netip.Addr{real}},
+		{name: "fake IPv4 only", a: []netip.Addr{fake}, fail: true},
+		{name: "AAAA only", aErr: noAddress, aaaa: ipv6, wantAAAA: true},
+		{name: "A timeout", aErr: timeout, aaaa: ipv6, fail: true},
+		{name: "no records", aErr: noAddress, aaaaErr: noAddress, wantAAAA: true, fail: true},
+		{name: "AAAA timeout", aErr: noAddress, aaaaErr: timeout, wantAAAA: true, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calledAAAA := false
+			result, err := lookupProxyDNSIPv4(context.Background(), func(_ context.Context, family, name string) ([]netip.Addr, error) {
+				if name != "proxy.example" {
+					t.Fatalf("unexpected name: %s", name)
+				}
+				switch family {
+				case "ip4":
+					return tc.a, tc.aErr
+				case "ip6":
+					calledAAAA = true
+					return tc.aaaa, tc.aaaaErr
+				default:
+					t.Fatalf("unexpected address family: %s", family)
+					return nil, nil
+				}
+			}, "proxy.example", "198.18.0.0/15")
+			if (err != nil) != tc.fail || !reflect.DeepEqual(result, tc.want) || calledAAAA != tc.wantAAAA {
+				t.Fatalf("addresses=%v, err=%v, AAAA queried=%v", result, err, calledAAAA)
+			}
+		})
+	}
+}
 
 func TestCoreIdentity(t *testing.T) {
 	for _, test := range []struct{ banner, repo, kind, version string }{

@@ -90,7 +90,12 @@ extract_servers_from_subscription() {
     [ "${FAIL_PROVIDER:-}" != "$1" ]
 }
 is_valid_ip() { case "$1" in 192.0.2.*) return 0;; *) return 1;; esac; }
-resolve_domain() { printf '%s\n' "$1" >> "$TEST_DIR/lookups"; printf '192.0.2.50\n'; [ "$1" != fail.example ]; }
+resolve_domain() {
+    printf '%s\n' "$1" >> "$TEST_DIR/lookups"
+    [ "$1" != ipv6-only.example ] || return 0
+    printf '192.0.2.50\n'
+    [ "$1" != fail.example ]
+}
 printf 'same.example\n192.0.2.1\nsame.example\n' > "$TEST_DIR/first"
 printf 'same.example\nother.example\n' > "$TEST_DIR/second"
 extract_subscription_ips > "$TEST_DIR/result"
@@ -140,6 +145,13 @@ grep -q '^192.0.2.1$' "$SUBSCRIPTION_CACHE_FILE"
 grep -q '^192.0.2.50$' "$SUBSCRIPTION_CACHE_FILE"
 [ -d "$SUBSCRIPTION_LOCK_FILE" ]
 cp "$SUBSCRIPTION_CACHE_FILE" "$TEST_DIR/cache-before"
+printf '%s\n' ipv6-only.example > "$TEST_DIR/first"
+printf '%s\n' ipv6-only.example > "$TEST_DIR/second"
+ASCLASH_UPDATE_DEFERRED=false
+cache_subscription_ips
+[ "$ASCLASH_UPDATE_DEFERRED" = false ]
+[ -f "$SUBSCRIPTION_CACHE_FILE" ] && [ ! -s "$SUBSCRIPTION_CACHE_FILE" ]
+cp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
 . "$TEST_DIR/parser"
 cp "$TEST_DIR/yaml-empty" "$TEST_DIR/first"
 cp "$TEST_DIR/urls-no-host" "$TEST_DIR/second"

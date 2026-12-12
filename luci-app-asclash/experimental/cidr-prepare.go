@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -1817,6 +1818,45 @@ func probeWANDNS(port string) error {
 	return nil
 }
 
+func lookupProxyDNSIPv4(ctx context.Context, lookup func(context.Context, string, string) ([]netip.Addr, error), domain, fakeRange string) ([]netip.Addr, error) {
+	var fakePrefix netip.Prefix
+	if fakeRange != "" {
+		var err error
+		fakePrefix, err = netip.ParsePrefix(fakeRange)
+		if err != nil {
+			return nil, err
+		}
+	}
+	addresses, err := lookup(ctx, "ip4", domain)
+	if err == nil {
+		var real []netip.Addr
+		for _, address := range addresses {
+			address = address.Unmap()
+			if address.Is4() && !fakePrefix.Contains(address) {
+				real = append(real, address)
+			}
+		}
+		if len(real) == 0 {
+			return nil, fmt.Errorf("A lookup returned no usable IPv4 addresses")
+		}
+		return real, nil
+	}
+	var dnsErr *net.DNSError
+	if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound || dnsErr.IsTimeout || dnsErr.IsTemporary {
+		return nil, err
+	}
+	addresses, err = lookup(ctx, "ip6", domain)
+	if err != nil {
+		return nil, err
+	}
+	for _, address := range addresses {
+		if address.Is6() && !address.Is4In6() {
+			return nil, nil
+		}
+	}
+	return nil, fmt.Errorf("AAAA lookup returned no IPv6 addresses")
+}
+
 // subscriptionEncoding checks the outer format without buffering a base64 line.
 // selectProviderRows preserves the manifest's first match in selected order.
 func selectProviderRows(manifest, selected io.Reader, output io.Writer, selectedOrder bool) error {
@@ -2639,6 +2679,19 @@ func run(args []string) error {
 			}
 		}
 		return writer.Flush()
+	}
+	if len(args) == 3 && args[0] == "proxy-dns-ipv4" {
+		resolver := &net.Resolver{PreferGo: true, StrictErrors: true}
+		addresses, err := lookupProxyDNSIPv4(context.Background(), resolver.LookupNetIP, args[1], args[2])
+		if err != nil {
+			return err
+		}
+		for _, address := range addresses {
+			if _, err := fmt.Fprintln(os.Stdout, address); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if len(args) == 2 && args[0] == "wan-dns-probe" {
 		return probeWANDNS(args[1])

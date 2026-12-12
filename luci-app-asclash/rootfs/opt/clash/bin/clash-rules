@@ -660,9 +660,15 @@ parse_proxy_dns_ipv4() {
             return ((octets[1]*256 + octets[2])*256 + octets[3])*256 + octets[4]
         }
         function emit(address) {
-            if (address !~ ipv4 || seen[address]++) return
+            if (address !~ ipv4) {
+                # Recheck possible AAAA-only results with typed DNS lookups.
+                if (address ~ /:/ && address ~ /^[[:xdigit:].:]+$/) ipv6_hint = 1
+                return
+            }
+            if (seen[address]++) return
             if (block_size && int(address_number(address)/block_size) == subnet) return
             print address
+            emitted = 1
         }
         BEGIN {
             octet = "(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)"
@@ -679,30 +685,47 @@ parse_proxy_dns_ipv4() {
             sub(/^Address([[:space:]]+[0-9]+)?:[[:space:]]+/, "")
             emit($1)
         }
+        END { if (!emitted && ipv6_hint) exit 2 }
     '
 }
 
 # Resolve proxy endpoints without treating a synthetic DNS address as a server IP.
 resolve_domain() {
-    local domain="$1" response resolved_ips="" fake_range="" filter_mode
+    local domain="$1" response resolved_ips fake_range="" filter_mode
+    local lookup parsed_rc ipv6_hint=false
     # WAN hotplug refreshes the cache when a default route becomes available.
     if ! has_network_route; then
         msg "Skipping DNS resolve for '$domain' (no default route, WAN down)"
-        return 0
+        return 1
     fi
     if [ -n "${firewall_config_snapshot:-}" ] && [ -s "$firewall_config_snapshot/fake-ip" ]; then
         IFS='|' read -r fake_range filter_mode < "$firewall_config_snapshot/fake-ip" || return 1
     fi
 
     # Discard partial answers from failed or timed-out resolver commands.
-    if command -v nslookup >/dev/null 2>&1 &&
-       response=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" nslookup "$domain"); then
-        resolved_ips=$(printf '%s\n' "$response" | parse_proxy_dns_ipv4 nslookup "$fake_range") || return 1
-    fi
-    if [ -z "$resolved_ips" ] && command -v getent >/dev/null 2>&1 &&
-       response=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" getent hosts "$domain"); then
-        resolved_ips=$(printf '%s\n' "$response" | parse_proxy_dns_ipv4 getent "$fake_range") || return 1
-    fi
+    for lookup in nslookup getent; do
+        command -v "$lookup" >/dev/null 2>&1 || continue
+        case "$lookup" in
+            nslookup) set -- nslookup "$domain" ;;
+            getent) set -- getent hosts "$domain" ;;
+        esac
+        response=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" "$@") || continue
+        parsed_rc=0
+        resolved_ips=$(printf '%s\n' "$response" | parse_proxy_dns_ipv4 "$lookup" "$fake_range") || parsed_rc=$?
+        if [ "$parsed_rc" -eq 2 ]; then
+            ipv6_hint=true
+        elif [ "$parsed_rc" -ne 0 ]; then
+            return 1
+        elif [ -n "$resolved_ips" ]; then
+            printf '%s\n' "$resolved_ips"
+            return $?
+        fi
+    done
+    [ "$ipv6_hint" = true ] || return 1
+    # Buffer the bounded subprocess result so a timed-out lookup publishes no addresses.
+    resolved_ips=$(GOMAXPROCS=1 GOGC=25 run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" \
+        "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
+        proxy-dns-ipv4 "$domain" "$fake_range") || return 1
     [ -z "$resolved_ips" ] || printf '%s\n' "$resolved_ips"
 }
 
@@ -872,8 +895,8 @@ EOF
             printf '%s\n' "$server"
         else
             domains_total=$((domains_total + 1))
-            if resolved_ips=$(resolve_domain "$server") && [ -n "$resolved_ips" ]; then
-                printf '%s\n' "$resolved_ips"
+            if resolved_ips=$(resolve_domain "$server"); then
+                [ -z "$resolved_ips" ] || printf '%s\n' "$resolved_ips"
             else
                 domains_failed=$((domains_failed + 1))
                 msg "WARNING: Could not resolve subscription server: $server"
@@ -2389,8 +2412,8 @@ $subscription_servers"
                 echo "$server"
             else
                 # It's a domain name, resolve it
-                if resolved_ips=$(resolve_domain "$server") && [ -n "$resolved_ips" ]; then
-                    echo "$resolved_ips"
+                if resolved_ips=$(resolve_domain "$server"); then
+                    [ -z "$resolved_ips" ] || printf '%s\n' "$resolved_ips"
                 else
                     msg "WARNING: Could not resolve domain: $server"
                     failed=true
