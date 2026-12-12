@@ -4,7 +4,8 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-sed -n -e '/^extract_server_ips() {/,/^}/p' -e '/^proxy_servers_live_digest() (/,/^)/p' -e '/^update_rules() {/,/^}/p' \
+sed -n -e '/^extract_server_ips() {/,/^}/p' -e '/^collect_firewall_server_ips() {/,/^}/p' \
+    -e '/^proxy_servers_live_digest() (/,/^)/p' -e '/^update_rules() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
     sed "s@/tmp/clash@$work@g" > "$work/functions"
 sed -n -e '/^extract_subscription_ips() {/,/^}/p' -e '/^cache_subscription_ips() {/,/^}/p' \
@@ -182,6 +183,20 @@ for TEST_FIRST_IP in 40 41; do
     nft list set inet clash proxy_servers | grep -q "192.0.2.$TEST_FIRST_IP"
     if nft list set inet clash proxy_servers | grep -Fq 192.0.2.99; then exit 1; fi
 done
+: > "$work/lookups"
+profile_run() { shift; "$@"; }
+FAIL_DNS=true collect_firewall_server_ips update > "$work/rebuild-ips"
+cmp "$PROXY_SERVERS_APPLIED_FILE" "$work/rebuild-ips"
+[ ! -s "$work/lookups" ]
+(
+    firewall_config_snapshot="$work/replaced-snapshot"
+    mkdir "$firewall_config_snapshot"
+    : > "$firewall_config_snapshot/subscription-providers"
+    printf '%s\n' shared.example > "$firewall_config_snapshot/proxy-servers"
+    TEST_FIRST_IP=45 collect_firewall_server_ips update > "$work/rebuild-ips"
+    printf '%s\n' 192.0.2.42 192.0.2.45 | cmp - "$work/rebuild-ips"
+    printf '%s\n' shared.example | cmp - "$work/lookups"
+)
 : > "$work/lookups"
 FAIL_DNS=true update_rules
 [ "$ASCLASH_UPDATE_DEFERRED" = true ]

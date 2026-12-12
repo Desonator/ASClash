@@ -3573,6 +3573,8 @@ $proxy_dns_static
         return 0
     fi
     unique_ips=$(printf '%s\n' "$all_server_ips" | LC_ALL=C sort -u) || return 1
+    proxy_servers_cycle_snapshot="${firewall_config_snapshot:-}"
+    proxy_servers_cycle_ips="$unique_ips"
     if applied_ips=$(cat "$PROXY_SERVERS_APPLIED_FILE" 2>/dev/null) &&
        [ "$unique_ips" = "$applied_ips" ] &&
        [ -s "$live_digest_file" ] &&
@@ -4471,6 +4473,20 @@ apply_firewall_policy_with_capture() {
     return "$rc"
 }
 
+collect_firewall_server_ips() {
+    local reason="$1" ips strict=""
+    if [ "$reason" = update ]; then
+        if [ -n "${proxy_servers_cycle_snapshot:-}" ] &&
+           [ "$proxy_servers_cycle_snapshot" = "${firewall_config_snapshot:-}" ]; then
+            printf '%s\n' "$proxy_servers_cycle_ips"
+            return $?
+        fi
+        strict=strict
+    fi
+    ips=$(profile_run firewall_server_ips extract_server_ips "$strict") || return 1
+    printf '%s\n' "$ips" | LC_ALL=C sort -u
+}
+
 apply_firewall_policy() {
     local reason="$1"
     rm -f "$GROUPED_REFRESH_POLICY_FILE"
@@ -4526,16 +4542,13 @@ apply_firewall_policy() {
     if [ -n "$fake_ip_config" ]; then
         fake_ip_range="${fake_ip_config%|*}"
         fake_ip_filter_mode="${fake_ip_config#*|}"
-        if [ "$reason" = update ]; then
-            server_ips=$(profile_run firewall_server_ips extract_server_ips strict) || {
+        if ! server_ips=$(collect_firewall_server_ips "$reason"); then
+            if [ "$reason" = update ]; then
                 warn "Proxy server addresses are incomplete; keeping the active firewall policy"
                 set_list_progress "failed"
-                return 1
-            }
-        else
-            server_ips=$(profile_run firewall_server_ips extract_server_ips) || return 1
+            fi
+            return 1
         fi
-        server_ips=$(printf '%s\n' "$server_ips" | LC_ALL=C sort -u) || return 1
     fi
 
     # Expose filter mode globally so helper functions (apply_nft_marking_mangle etc.) can read it
@@ -5218,6 +5231,7 @@ run_update_cycle() {
     # Verify that the firewall rebuild uses the inputs prepared by this update.
     local grouped_rebuild_source_digest="" grouped_rebuild_artifact_digest=""
     local firewall_config_snapshot=""
+    local proxy_servers_cycle_snapshot="" proxy_servers_cycle_ips=""
     local grouped_refresh_defer_whitelist=false
     local grouped_refresh_whitelist_digest="" atomic_rc=2
     if ! acquire_update_lock; then
