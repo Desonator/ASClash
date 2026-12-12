@@ -62,6 +62,11 @@ nft() {
     elif [ "$1" = -f ] && [ "${DRIFT_AFTER_COMMIT:-false}" = true ]; then
         command "$real_nft" "$@" &&
             command "$real_nft" 'add element inet clash proxy_servers { 192.0.2.99 }'
+    elif [ "$1" = -f ] && [ "${INTERRUPT_AFTER_COMMIT:-false}" = true ]; then
+        command "$real_nft" "$@" || return $?
+        return 143
+    elif [ "$1" = -j ] && [ "${FAIL_READBACK:-false}" = true ]; then
+        return 1
     else
         command "$real_nft" "$@"
     fi
@@ -158,10 +163,33 @@ fi
 STATIC_IP=192.0.2.22 update_rules
 printf '%s\n' 192.0.2.22 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
 if nft list set inet clash proxy_servers | grep -Fq 192.0.2.99; then exit 1; fi
+
+mv() {
+    for destination do :; done
+    if [ "${FAIL_CONFIRM_WRITE:-false}" = true ] && [ "$destination" = "$PROXY_SERVERS_APPLIED_FILE" ]; then
+        return 1
+    fi
+    command mv "$@"
+}
+retry_ip=22
+for fault in INTERRUPT_AFTER_COMMIT FAIL_READBACK FAIL_CONFIRM_WRITE; do
+    retry_ip=$((retry_ip + 1))
+    if (
+        export "$fault=true" STATIC_IP="192.0.2.$retry_ip"
+        update_rules
+    ); then
+        echo "Unconfirmed proxy set accepted after $fault" >&2
+        exit 1
+    fi
+    [ ! -e "$PROXY_SERVERS_APPLIED_FILE" ]
+    nft list set inet clash proxy_servers | grep -Fq "192.0.2.$retry_ip"
+    STATIC_IP="192.0.2.$retry_ip" update_rules
+    printf '192.0.2.%s\n' "$retry_ip" | cmp - "$PROXY_SERVERS_APPLIED_FILE"
+done
 STATIC_IPV6_ONLY=true update_rules
 [ "$ASCLASH_UPDATE_DEFERRED" = false ]
 [ -f "$PROXY_SERVERS_APPLIED_FILE" ] && [ -z "$(cat "$PROXY_SERVERS_APPLIED_FILE")" ]
-if nft list set inet clash proxy_servers | grep -q 192.0.2.22; then exit 1; fi
+if nft list set inet clash proxy_servers | grep -Fq "192.0.2.$retry_ip"; then exit 1; fi
 
 # Run the real subscription cache and firewall refresh with rotating DNS.
 . "$work/subscription-functions"
