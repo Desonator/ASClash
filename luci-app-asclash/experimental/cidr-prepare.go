@@ -108,7 +108,7 @@ func prepare(input io.Reader, output io.Writer) error {
 	return prepareProvider(input, output, scanProvider)
 }
 
-func prepareVerifiedProvider(input io.Reader, output io.Writer, behavior, algorithm, expected string) error {
+func verifyProviderStream(input io.Reader, algorithm, expected string, parse func(io.Reader) error) error {
 	var digest hash.Hash
 	switch algorithm {
 	case "sha256sum":
@@ -118,6 +118,16 @@ func prepareVerifiedProvider(input io.Reader, output io.Writer, behavior, algori
 	default:
 		return fmt.Errorf("unsupported provider checksum algorithm %q", algorithm)
 	}
+	if err := parse(io.TeeReader(input, digest)); err != nil {
+		return err
+	}
+	if fmt.Sprintf("%x", digest.Sum(nil)) != expected {
+		return errors.New("provider content changed before or during parsing")
+	}
+	return nil
+}
+
+func prepareVerifiedProvider(input io.Reader, output io.Writer, behavior, algorithm, expected string) error {
 	scan := scanProvider
 	switch behavior {
 	case "ipcidr":
@@ -127,13 +137,9 @@ func prepareVerifiedProvider(input io.Reader, output io.Writer, behavior, algori
 		return fmt.Errorf("unsupported provider behavior %q", behavior)
 	}
 	return prepareProvider(input, output, func(input io.Reader, emit func(string) error) error {
-		if err := scan(io.TeeReader(input, digest), emit); err != nil {
-			return err
-		}
-		if fmt.Sprintf("%x", digest.Sum(nil)) != expected {
-			return errors.New("provider content changed before or during parsing")
-		}
-		return nil
+		return verifyProviderStream(input, algorithm, expected, func(verified io.Reader) error {
+			return scan(verified, emit)
+		})
 	})
 }
 
@@ -3380,6 +3386,11 @@ func run(args []string) error {
 	}
 	if len(args) == 1 && args[0] == "prepare-classical-and" {
 		return prepareClassicalAND(os.Stdin, os.Stdout)
+	}
+	if len(args) == 3 && args[0] == "prepare-verified-classical-and" {
+		return verifyProviderStream(os.Stdin, args[1], args[2], func(input io.Reader) error {
+			return prepareClassicalAND(input, os.Stdout)
+		})
 	}
 	if len(args) == 1 && args[0] == "extract-ipcidr" {
 		return extractProvider(os.Stdin, os.Stdout, scanProvider)

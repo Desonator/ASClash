@@ -19,6 +19,7 @@ extract_function() {
 "${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect.real" "$SCRIPT_DIR/../luci-app-asclash/experimental/cidr-prepare.go"
 . "$TEST_DIR/functions"
 ASCLASH_PROFILE_FILE=""
+warn() { printf '%s\n' "$*" >&2; }
 mkdir -p "$TEST_DIR/a" "$TEST_DIR/b" "$TEST_DIR/runtime"
 # Stub native MRS decoding so failures and source replacement are deterministic.
 # All text extraction still runs through the real Go helper.
@@ -92,7 +93,31 @@ parse "$TEST_DIR/a/same.mrs" > /dev/null
 ASCLASH_OPERATION_LOCK_HELD=true
 # Nested parses preserve the existing intersection semantics.
 printf '%s\n' '- AND,((IP-CIDR,10.0.0.0/24),(IP-CIDR,10.0.0.128/25),(NETWORK,tcp),(DST-PORT,443))' > "$TEST_DIR/nested.yaml"
+before=$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)
+(
+    profile_run() {
+        local stage="$1" rc=0
+        shift
+        if [ "$stage" != provider_parse_text ]; then
+            "$@"
+            return $?
+        fi
+        mv "$TEST_DIR/nested.yaml" "$TEST_DIR/nested-original.yaml"
+        sed 's/10\.0\.0\./10.1.0./g' "$TEST_DIR/nested-original.yaml" > "$TEST_DIR/nested.yaml"
+        "$@" || rc=$?
+        mv -f "$TEST_DIR/nested-original.yaml" "$TEST_DIR/nested.yaml"
+        return "$rc"
+    }
+    if extract_classical_and_ipcidr_entries "$TEST_DIR/nested.yaml" > "$TEST_DIR/result"; then
+        echo 'Nested provider cache accepted a substituted file' >&2
+        exit 1
+    fi
+)
+[ ! -s "$TEST_DIR/result" ]
+[ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$before" ]
 [ "$(extract_classical_and_ipcidr_entries "$TEST_DIR/nested.yaml")" = '10.0.0.128/25|tcp|443' ]
+[ "$(extract_classical_and_ipcidr_entries "$TEST_DIR/nested.yaml")" = '10.0.0.128/25|tcp|443' ]
+[ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$((before + 1))" ]
 # Source replacement during conversion must publish neither cache nor output.
 printf '%s\n' mutate > "$TEST_DIR/mutate.mrs"
 before=$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)
