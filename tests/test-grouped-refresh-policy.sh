@@ -37,6 +37,7 @@ nft() {
             printf 'ruleset %s\n}\n' "${NFT_REVISION:-1}"
             ;;
         '-s -t list table inet fw4') printf 'fw4\n' ;;
+        '-j -s list table inet clash') printf '{"nftables":[{"revision":%s}]}\n' "${NFT_REVISION:-1}" ;;
         *) return 1 ;;
     esac
 }
@@ -50,6 +51,10 @@ capture_grouped_refresh_policy > "$work/current"
 cmp "$work/baseline" "$work/current"
 remember_grouped_refresh_policy
 cmp "$work/baseline" "$GROUPED_REFRESH_POLICY_FILE"
+nft -j -s list table inet clash > "$work/verified-clash"
+NFT_REVISION=2 remember_grouped_refresh_policy "$work/verified-clash"
+cmp "$work/baseline" "$GROUPED_REFRESH_POLICY_FILE"
+NFT_REVISION=2 check_restart_reuse_shadow | grep -Fq 'full apply (live policy changed: clash)'
 check_restart_reuse_shadow | grep -Fq 'candidate (sources and live policy match)'
 check_restart_reuse_shadow true >/dev/null
 if TEST_REUSE_SOURCES=changed check_restart_reuse_shadow true >/dev/null; then exit 1; fi

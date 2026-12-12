@@ -36,7 +36,13 @@ cp "$work/fakeip_port_groups.nft" "$work/previous"
 profile_run() { shift; "$@"; }
 render_grouped_port_nft_batch() { sed 's@192.0.2.0/25@192.0.2.128/25@' "$work/previous" > "$1"; }
 capture_grouped_refresh_policy() { printf '%s  ./routes\n' "${TEST_POLICY:-before}"; }
-remember_grouped_refresh_policy() { capture_grouped_refresh_policy > "$GROUPED_REFRESH_POLICY_FILE"; }
+remember_grouped_refresh_policy() {
+    if [ "$#" -gt 0 ]; then
+        cmp "$1" "$work/verified-policy" || return 1
+        : > "$work/recorded-verified-policy"
+    fi
+    capture_grouped_refresh_policy > "$GROUPED_REFRESH_POLICY_FILE"
+}
 warn() { :; }
 msg() { printf '%s\n' "$*" >> "$work/messages"; }
 mv() {
@@ -102,7 +108,9 @@ for drift in TEST_DRIFT TEST_GROUPED_DRIFT TEST_MISSING_JUMP TEST_PORT_DRIFT TES
     cmp "$work/previous" "$work/fakeip_port_groups.nft"
     remember_grouped_refresh_policy
 done
+nft -j -s list table inet clash > "$work/verified-policy"
 try_grouped_refresh_transaction new-plain new
+[ -e "$work/recorded-verified-policy" ]
 [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = new ]
 [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]
 grep -Fq 'flush set inet clash fakeip_whitelist' "$work/submitted"

@@ -4900,7 +4900,7 @@ prepare_firewall_config_snapshot() {
 # reload or changes made by another program.
 capture_grouped_refresh_policy() (
     [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = true ] || exit 1
-    local stage
+    local verified_clash="${1:-}" stage
     stage=$(mktemp -d /tmp/clash/.grouped-policy.XXXXXX) || exit 1
     trap 'rm -rf "$stage"' 0
     trap 'exit 1' HUP INT TERM
@@ -4917,14 +4917,20 @@ capture_grouped_refresh_policy() (
         ip -o -4 addr show > "$stage/addresses" &&
         ip -4 rule show > "$stage/rules" &&
         ip -4 route show table all > "$stage/routes" &&
-        nft -s list table inet clash > "$stage/clash" &&
         nft -s -t list table inet fw4 > "$stage/fw4" || exit 1
-    awk '
+    if [ -n "$verified_clash" ]; then
+        cp "$verified_clash" "$stage/clash" || exit 1
+    else
+        nft -s list table inet clash > "$stage/clash-text" || exit 1
+        awk '
         $1 == "chain" { chain=$2; if (chain == "CLASH_GROUPED") grouped=1 }
         $1 == "}" { chain="" }
         chain == "CLASH_MARK" && $1 == "jump" && $2 == "CLASH_GROUPED" { jumps++ }
         END { exit !(grouped && jumps == 1) }
-    ' "$stage/clash" || exit 1
+        ' "$stage/clash-text" || exit 1
+        rm -f "$stage/clash-text" || exit 1
+        nft -j -s list table inet clash > "$stage/clash" || exit 1
+    fi
     cmp -s "$CONFIG_FILE" "$stage/config" && cmp -s "$SETTINGS_FILE" "$stage/settings" || exit 1
     local mode table
     mode=$(sed -n 's/^PROXY_MODE=//p' "$stage/settings") || exit 1
@@ -5015,7 +5021,7 @@ remember_grouped_refresh_policy() {
     local stage sources="${GROUPED_REFRESH_POLICY_FILE}.sources"
     stage=$(mktemp /tmp/clash/.grouped-policy-record.XXXXXX) || return 0
     rm -f "$sources"
-    if ! capture_grouped_refresh_policy > "$stage" ||
+    if ! capture_grouped_refresh_policy "$@" > "$stage" ||
        ! mv -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"; then
         rm -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"
     elif capture_restart_reuse_sources > "$stage"; then
@@ -5232,7 +5238,7 @@ try_grouped_refresh_transaction() (
     else
         rm -f "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied"
     fi
-    remember_grouped_refresh_policy
+    remember_grouped_refresh_policy "$stage/live-policy"
     msg "Atomically refreshed whitelist and grouped firewall rules"
 )
 
