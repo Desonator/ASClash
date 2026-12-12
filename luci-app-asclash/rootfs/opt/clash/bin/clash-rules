@@ -737,14 +737,12 @@ get_providers_base_dir() {
 }
 
 extract_subscription_url_servers() {
-    sed -nE '
-        /^(vless|vmess|ss|trojan):\/\// {
-            s/.*@([^:?]*)[:?].*/\1/
-            t host
-            b
-            :host
-            /./p
+    awk '
+        /^(vless|vmess|ss|trojan):\/\// && sub(/.*@/, "") && sub(/[:?].*/, "") && length($0) {
+            print
+            found = 1
         }
+        END { if (!found) exit 1 }
     ' "$@"
 }
 
@@ -924,14 +922,9 @@ cache_subscription_ips() {
         ASCLASH_UPDATE_DEFERRED="true"
     elif ! LC_ALL=C sort -u "$raw_ips" > "$cached_ips"; then
         cache_rc=1
-    elif [ -s "$cached_ips" ]; then
-        if mv -f "$cached_ips" "$SUBSCRIPTION_CACHE_FILE"; then
-            msg "Subscription IPs cached successfully"
-        else
-            cache_rc=1
-        fi
+    elif mv -f "$cached_ips" "$SUBSCRIPTION_CACHE_FILE"; then
+        msg "Subscription IPs cached successfully"
     else
-        msg "WARNING: No subscription IPs extracted; preserving previous IP cache"
         cache_rc=1
     fi
     rm -f "$raw_ips" "$cached_ips"

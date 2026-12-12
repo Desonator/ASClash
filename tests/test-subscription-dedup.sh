@@ -57,6 +57,9 @@ cmp "$TEST_DIR/urls-expected" "$TEST_DIR/urls-actual"
 printf '%051d=invalid\n' 0 > "$TEST_DIR/urls-invalid"
 if extract_servers_from_subscription "$TEST_DIR/urls-invalid" > "$TEST_DIR/urls-actual"; then exit 1; fi
 [ ! -s "$TEST_DIR/urls-actual" ]
+printf '%s\n' 'vless://token@:443' > "$TEST_DIR/urls-no-host"
+if extract_servers_from_subscription "$TEST_DIR/urls-no-host" > "$TEST_DIR/urls-actual"; then exit 1; fi
+[ ! -s "$TEST_DIR/urls-actual" ]
 ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/cidr-intersect"
 cat > "$TEST_DIR/yaml-subscription" <<'YAML'
 x-server: &server quoted.example
@@ -134,6 +137,19 @@ grep -q '^192.0.2.1$' "$SUBSCRIPTION_CACHE_FILE"
 grep -q '^192.0.2.50$' "$SUBSCRIPTION_CACHE_FILE"
 [ ! -e "$SUBSCRIPTION_LOCK_FILE" ]
 cp "$SUBSCRIPTION_CACHE_FILE" "$TEST_DIR/cache-before"
+. "$TEST_DIR/parser"
+cp "$TEST_DIR/yaml-empty" "$TEST_DIR/first"
+cp "$TEST_DIR/urls-no-host" "$TEST_DIR/second"
+ASCLASH_UPDATE_DEFERRED=false
+cache_subscription_ips
+[ "$ASCLASH_UPDATE_DEFERRED" = true ]
+cmp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
+cp "$TEST_DIR/yaml-empty" "$TEST_DIR/second"
+ASCLASH_UPDATE_DEFERRED=false
+cache_subscription_ips
+[ "$ASCLASH_UPDATE_DEFERRED" = false ]
+[ -f "$SUBSCRIPTION_CACHE_FILE" ] && [ ! -s "$SUBSCRIPTION_CACHE_FILE" ]
+cp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
 rm "$firewall_config_snapshot/subscription-providers"
 if cache_subscription_ips; then exit 1; fi
 cmp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
