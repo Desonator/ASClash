@@ -33,7 +33,8 @@ echo 'DNS command timeout tests passed.'
 
 # BusyBox can print the resolver address and valid-looking partial answers.
 # Only successful lookups may contribute IPv4 addresses to the cache.
-sed -n '/^resolve_domain() {/,/^}/p' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/resolve"
+sed -n -e '/^parse_proxy_dns_ipv4() {/,/^}/p' -e '/^resolve_domain() {/,/^}/p' \
+    "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/resolve"
 . "$work/resolve"
 has_network_route() { return 0; }
 DOMAIN_RESOLVE_TIMEOUT=2
@@ -46,6 +47,13 @@ run_with_timeout() {
             printf '%s\n' 'Server: resolver' 'Address: 192.0.2.53' 'Name: example.test' \
                 'Address: 192.0.2.1' 'Address: 2001:db8::1' 'Address: 192.0.2.1' 'Address: 999.0.2.1'
             ;;
+        nslookup:synthetic)
+            printf '%s\n' 'Server: resolver' 'Address 1: 192.0.2.53' 'Address 2: 192.0.2.54' \
+                'Name: example.test' 'Address: 198.19.1.65'
+            ;;
+        getent:synthetic) printf '%s\n' '198.19.1.66 example.test' '198.19.1.130 example.test' ;;
+        nslookup:only-synthetic) printf '%s\n' 'Name: example.test' 'Address: 198.19.1.127' ;;
+        getent:only-synthetic) printf '%s\n' '198.19.1.64 example.test' ;;
         nslookup:timeout)
             printf '%s\n' 'Name: example.test' 'Address: 192.0.2.2'
             return 124
@@ -58,4 +66,9 @@ run_with_timeout() {
 [ "$(LOOKUP_MODE=ok resolve_domain example.test)" = '192.0.2.1' ]
 [ -z "$(LOOKUP_MODE=timeout resolve_domain example.test)" ]
 [ "$(LOOKUP_MODE=fallback resolve_domain example.test)" = '192.0.2.3' ]
+firewall_config_snapshot="$work/snapshot"
+mkdir "$firewall_config_snapshot"
+printf '%s\n' '198.19.1.64/26|blacklist' > "$firewall_config_snapshot/fake-ip"
+[ "$(LOOKUP_MODE=synthetic resolve_domain example.test)" = '198.19.1.130' ]
+[ -z "$(LOOKUP_MODE=only-synthetic resolve_domain example.test)" ]
 echo 'Subscription DNS rejects partial output and ignores resolver metadata.'

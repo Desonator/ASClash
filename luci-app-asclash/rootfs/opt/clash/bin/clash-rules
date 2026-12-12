@@ -653,32 +653,55 @@ run_with_timeout() (
     exit "$rc"
 )
 
-# Function to resolve domain name to IP addresses
+parse_proxy_dns_ipv4() {
+    awk -v format="$1" -v fake_range="$2" '
+        function address_number(address, octets) {
+            split(address, octets, /[.]/)
+            return ((octets[1]*256 + octets[2])*256 + octets[3])*256 + octets[4]
+        }
+        function emit(address) {
+            if (address !~ ipv4 || seen[address]++) return
+            if (block_size && int(address_number(address)/block_size) == subnet) return
+            print address
+        }
+        BEGIN {
+            octet = "(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)"
+            ipv4 = "^" octet "[.]" octet "[.]" octet "[.]" octet "$"
+            if (split(fake_range, range, "/") == 2) {
+                block_size = 2 ^ (32 - range[2])
+                subnet = int(address_number(range[1])/block_size)
+            }
+        }
+        format == "getent" { emit($1); next }
+        /^Server:/ { answers = 0; next }
+        /^Name:|^Non-authoritative answer:/ { answers = 1; next }
+        answers && /^Address([[:space:]]+[0-9]+)?:[[:space:]]+/ {
+            sub(/^Address([[:space:]]+[0-9]+)?:[[:space:]]+/, "")
+            emit($1)
+        }
+    '
+}
+
+# Resolve proxy endpoints without treating a synthetic DNS address as a server IP.
 resolve_domain() {
-    local domain="$1" response resolved_ips="" ipv4
-    ipv4='^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)[.]){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$'
+    local domain="$1" response resolved_ips="" fake_range="" filter_mode
     # WAN hotplug refreshes the cache when a default route becomes available.
     if ! has_network_route; then
         msg "Skipping DNS resolve for '$domain' (no default route, WAN down)"
         return 0
     fi
+    if [ -n "${firewall_config_snapshot:-}" ] && [ -s "$firewall_config_snapshot/fake-ip" ]; then
+        IFS='|' read -r fake_range filter_mode < "$firewall_config_snapshot/fake-ip" || return 1
+    fi
 
     # Discard partial answers from failed or timed-out resolver commands.
     if command -v nslookup >/dev/null 2>&1 &&
        response=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" nslookup "$domain"); then
-        resolved_ips=$(printf '%s\n' "$response" | awk -v ipv4="$ipv4" '
-            /^Server:/ { resolver = 1; next }
-            /^Name:|^Non-authoritative answer:/ { resolver = 0; next }
-            /^Address([[:space:]]+[0-9]+)?:[[:space:]]+/ {
-                if (resolver) { resolver = 0; next }
-                sub(/^Address([[:space:]]+[0-9]+)?:[[:space:]]+/, "")
-                if ($1 ~ ipv4 && !seen[$1]++) print $1
-            }
-        ')
+        resolved_ips=$(printf '%s\n' "$response" | parse_proxy_dns_ipv4 nslookup "$fake_range") || return 1
     fi
     if [ -z "$resolved_ips" ] && command -v getent >/dev/null 2>&1 &&
        response=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" getent hosts "$domain"); then
-        resolved_ips=$(printf '%s\n' "$response" | awk -v ipv4="$ipv4" '$1 ~ ipv4 && !seen[$1]++ {print $1}')
+        resolved_ips=$(printf '%s\n' "$response" | parse_proxy_dns_ipv4 getent "$fake_range") || return 1
     fi
     [ -z "$resolved_ips" ] || printf '%s\n' "$resolved_ips"
 }
