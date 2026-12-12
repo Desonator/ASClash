@@ -3876,6 +3876,14 @@ EOF
     fi
     rm -f "$tmp_auto"
 
+    # A previous key must not validate a new list if publication is interrupted.
+    if ! rm -f "$_fp_digest_file"; then
+        rm -f "$tmp_file" "$summary_candidate"
+        FAKEIP_REFRESH_STATE="error"
+        warn "Could not invalidate the previous Fake-IP source digest"
+        return 1
+    fi
+
     # Skip the rewrite when the file content is byte-identical to what we would
     # produce — avoids spurious mtime churn on every start/update.
     local unchanged=false

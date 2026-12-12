@@ -219,9 +219,10 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     [ "$FAKEIP_REFRESH_STATE" = error ]
     cmp "$TEST_DIR/old-whitelist" "$FAKEIP_WHITELIST_FILE"
     cmp "$TEST_DIR/old-summary" "$FAKEIP_WHITELIST_SUMMARY_FILE"
-    [ "$(cat "$source_digest")" = old ]
+    [ ! -e "$source_digest" ]
+    printf '%s\n' old > "$source_digest"
     if reject_destination="$FAKEIP_WHITELIST_SUMMARY_FILE" refresh_fakeip_whitelist_file_impl; then exit 1; fi
-    [ "$(cat "$source_digest")" = old ]
+    [ ! -e "$source_digest" ]
     refresh_fakeip_whitelist_file_impl
     grep -Fxq '198.51.100.0/24' "$FAKEIP_WHITELIST_FILE"
     grep -Fxq 'provider|inline|1' "$FAKEIP_WHITELIST_SUMMARY_FILE"
