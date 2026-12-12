@@ -155,14 +155,32 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
             '-t list chain inet clash CLASH_MARK')
                 printf '%s\n' 'comment "asclash-fake-ip:198.18.0.0/15|whitelist"' ;;
             '-t list set inet clash fakeip_whitelist') return 0 ;;
+            "-f $TEST_DIR/"*)
+                [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] || exit 2
+                printf 'submit\n' >> "$TEST_DIR/plain-submissions"
+                return "${plain_submit_rc:-0}" ;;
             *) printf '%s\n' "$*" >> "$TEST_DIR/unexpected-nft"; return 1 ;;
         esac
     }
-    awk() { return 1; }
+    awk() {
+        [ "${fail_awk:-false}" = false ] || return 1
+        command awk "$@"
+    }
+    fail_awk=true
     if update_fakeip_whitelist_sets; then exit 1; fi
     [ "$progress" = failed ]
     [ ! -s "$TEST_DIR/unexpected-nft" ]
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = previous-plain ]
+    [ ! -e "$TEST_DIR/plain-submissions" ]
+
+    fail_awk=false
+    plain_submit_rc=143
+    if update_fakeip_whitelist_sets; then exit 1; fi
+    [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
+    plain_submit_rc=0
+    update_fakeip_whitelist_sets
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]
+    [ "$(wc -l < "$TEST_DIR/plain-submissions")" -eq 2 ]
 )
 (
     . "$TEST_DIR/update-function.sh"

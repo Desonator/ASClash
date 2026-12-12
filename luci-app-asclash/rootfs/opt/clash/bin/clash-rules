@@ -4118,6 +4118,12 @@ update_fakeip_whitelist_sets() {
                 warn "Could not prepare the Fake-IP whitelist nft batch"
                 return 1
             fi
+            if ! rm -f "$FAKEIP_WHITELIST_DIGEST_FILE"; then
+                rm -f "$nft_batch"
+                ASCLASH_FAKEIP_STATE="error"
+                set_list_progress "failed"
+                return 1
+            fi
             if profile_run plain_nft nft -f "$nft_batch"; then
                 rm -f "$nft_batch"
                 if [ -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
@@ -4126,13 +4132,21 @@ update_fakeip_whitelist_sets() {
                     msg "Fakeip whitelist file is empty, nft set cleared"
                 fi
             else
+                local submit_rc=$?
                 rm -f "$nft_batch"
-                msg "ERROR: Failed to update nft fakeip_whitelist set; keeping previous set contents"
+                if [ "$submit_rc" -gt 128 ]; then
+                    warn "Fake-IP whitelist nft submission was interrupted; active set contents are unconfirmed"
+                else
+                    warn "Failed to update nft fakeip_whitelist set; previous set contents were preserved"
+                fi
                 ASCLASH_FAKEIP_STATE="error"
                 set_list_progress "failed"
                 return 1
             fi
-            if ! printf '%s\n' "$current_digest" > "$FAKEIP_WHITELIST_DIGEST_FILE"; then
+            local digest_tmp="${FAKEIP_WHITELIST_DIGEST_FILE}.tmp.$$"
+            if ! printf '%s\n' "$current_digest" > "$digest_tmp" ||
+               ! mv -f "$digest_tmp" "$FAKEIP_WHITELIST_DIGEST_FILE"; then
+                rm -f "$digest_tmp"
                 ASCLASH_FAKEIP_STATE="error"
                 set_list_progress "failed"
                 return 1
