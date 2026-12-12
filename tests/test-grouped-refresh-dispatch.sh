@@ -47,6 +47,14 @@ mv() {
     command mv "$@"
 }
 nft() {
+    if [ "$*" = '-j -s list set inet clash fakeip_whitelist' ]; then
+        if [ "${TEST_DRIFT:-false}" = true ]; then
+            printf '%s\n' '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","elem":["192.0.2.0/24"]}}]}'
+        else
+            printf '%s\n' '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","elem":["192.0.2.0/25"]}}]}'
+        fi
+        return 0
+    fi
     [ "$1" = -f ] || return 1
     [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] || exit 2
     cp "$2" "$work/submitted"
@@ -70,6 +78,14 @@ TEST_NFT_RC=143 try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 1 ]
 [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
 [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
+rc=0
+TEST_DRIFT=true try_grouped_refresh_transaction new-plain new || rc=$?
+[ "$rc" -eq 1 ]
+[ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
+[ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
+[ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
+cmp "$work/previous" "$work/fakeip_port_groups.nft"
+remember_grouped_refresh_policy
 try_grouped_refresh_transaction new-plain new
 [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = new ]
 [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]

@@ -64,6 +64,12 @@ unshare -Urn sh -eu -c '
     "$nft" list chain inet clash CLASH_MARK > "$w/parent"
     "$nft" list table inet clash > "$w/incremental"
     "$nft" list set inet clash fakeip_whitelist | grep -Fq "192.0.2.0/25"
+    "$nft" -j -s list set inet clash fakeip_whitelist > "$w/live-whitelist"
+    "$w/helper" verify-fakeip-whitelist "$w/new-whitelist" < "$w/live-whitelist"
+    if "$w/helper" verify-fakeip-whitelist "$w/old-whitelist" < "$w/live-whitelist" 2>/dev/null; then
+        echo "Old CIDRs were accepted as the live whitelist" >&2
+        exit 1
+    fi
     grep -Fq "192.0.2.128/25" "$w/incremental"
     if grep -Fq "fp_abcdef012345" "$w/incremental"; then exit 1; fi
     "$nft" -f "$w/clear"

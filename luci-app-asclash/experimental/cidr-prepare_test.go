@@ -25,11 +25,11 @@ func TestVerifyProxyServerSetPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := `{"nftables":[{"set":{"family":"inet","table":"clash","name":"proxy_servers","type":"ipv4_addr","elem":[{"prefix":{"addr":"192.0.2.0","len":30}}]}}]}`
-	if err := verifyProxyServerSet(strings.NewReader(input), path); err != nil {
+	if err := verifyNftIPv4Set(strings.NewReader(input), path, "proxy_servers"); err != nil {
 		t.Fatal(err)
 	}
 	wider := strings.Replace(input, `"len":30`, `"len":29`, 1)
-	if err := verifyProxyServerSet(strings.NewReader(wider), path); err == nil {
+	if err := verifyNftIPv4Set(strings.NewReader(wider), path, "proxy_servers"); err == nil {
 		t.Fatal("accepted a wider live prefix")
 	}
 }

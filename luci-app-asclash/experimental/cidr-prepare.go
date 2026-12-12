@@ -451,7 +451,7 @@ func mergeIPv4Ranges(ranges []ipv4Range) []ipv4Range {
 	return merged
 }
 
-func verifyProxyServerSet(input io.Reader, expectedPath string) error {
+func verifyNftIPv4Set(input io.Reader, expectedPath, name string) error {
 	expected, err := readRanges(expectedPath)
 	if err != nil {
 		return err
@@ -472,7 +472,7 @@ func verifyProxyServerSet(input io.Reader, expectedPath string) error {
 	}
 	for _, entry := range response.NFTables {
 		set := entry.Set
-		if set == nil || set.Family != "inet" || set.Table != "clash" || set.Name != "proxy_servers" || set.Type != "ipv4_addr" {
+		if set == nil || set.Family != "inet" || set.Table != "clash" || set.Name != name || set.Type != "ipv4_addr" {
 			continue
 		}
 		actual := make([]ipv4Range, 0, len(set.Elem))
@@ -492,7 +492,7 @@ func verifyProxyServerSet(input io.Reader, expectedPath string) error {
 				} `json:"prefix"`
 			}
 			if json.Unmarshal(elem, &pair) != nil {
-				return fmt.Errorf("invalid element in live proxy_servers set")
+				return fmt.Errorf("invalid element in live %s set", name)
 			}
 			if len(pair.Range) == 2 {
 				first, okFirst := parseCanonicalIPv4Range(pair.Range[0])
@@ -508,14 +508,14 @@ func verifyProxyServerSet(input io.Reader, expectedPath string) error {
 					continue
 				}
 			}
-			return fmt.Errorf("unsupported element in live proxy_servers set")
+			return fmt.Errorf("unsupported element in live %s set", name)
 		}
 		if !slices.Equal(mergeIPv4Ranges(actual), expected) {
-			return fmt.Errorf("live proxy_servers set differs from the requested addresses")
+			return fmt.Errorf("live %s set differs from the requested addresses", name)
 		}
 		return nil
 	}
-	return fmt.Errorf("live proxy_servers set is missing")
+	return fmt.Errorf("live %s set is missing", name)
 }
 
 func parseCanonicalIPv4Range(line string) (ipv4Range, bool) {
@@ -3013,7 +3013,10 @@ func run(args []string) error {
 		return writer.Flush()
 	}
 	if len(args) == 2 && args[0] == "verify-proxy-server-set" {
-		return verifyProxyServerSet(os.Stdin, args[1])
+		return verifyNftIPv4Set(os.Stdin, args[1], "proxy_servers")
+	}
+	if len(args) == 2 && args[0] == "verify-fakeip-whitelist" {
+		return verifyNftIPv4Set(os.Stdin, args[1], "fakeip_whitelist")
 	}
 	if len(args) == 3 && args[0] == "proxy-dns-ipv4" {
 		resolver := &net.Resolver{PreferGo: true, StrictErrors: true}
