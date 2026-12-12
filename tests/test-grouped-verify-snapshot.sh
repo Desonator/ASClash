@@ -19,7 +19,8 @@ cp "$d/metadata" "$d/fakeip_port_groups"
 md5sum "$d/batch" | awk '{print $1}' > "$d/batch-checksum"
 printf 'example-digest\n' > "$d/digest"
 cp "$d/digest" "$d/applied-digest"
-for name in metadata batch digest applied-digest batch-checksum "fakeip_port_group_set_${digest}.cidr"; do
+printf 'mixed|0x0001|0x0003\n' > "$d/routing"
+for name in metadata batch digest applied-digest batch-checksum routing "fakeip_port_group_set_${digest}.cidr"; do
     printf '%s|%s\n' "$name" "$d/$name"
 done > "$work/manifest"
 sh "$root/luci-app-asclash/experimental/grouped-and-snapshot.sh" "$work/manifest" "$work/snapshot" "$work/lock" >/dev/null
@@ -36,6 +37,22 @@ fi
 grep -Fq 'batch rules differ from snapshot metadata or CIDRs' "$work/verify.log"
 cp "$work/original-batch" "$d/batch"
 md5sum "$d/batch" | awk '{print $1}' > "$d/batch-checksum"
+"$ASCLASH_PROVIDER_GO_HELPER" render-grouped "$d" 0x0009 0x0003 > "$d/batch"
+md5sum "$d/batch" | awk '{print $1}' > "$d/batch-checksum"
+sh "$root/luci-app-asclash/experimental/grouped-and-snapshot.sh" "$work/manifest" "$work/wrong-mark" "$work/lock" >/dev/null
+if sh "$script" "$work/wrong-mark" > "$work/verify.log" 2>&1; then
+    echo 'Accepted a batch whose TCP mark differs from the captured routing context' >&2
+    exit 1
+fi
+grep -Fq 'batch rules differ from snapshot metadata or CIDRs' "$work/verify.log"
+for mode in tproxy tun mixed redirect_tun redirect_tproxy; do
+    case "$mode" in tproxy|tun) udp_mark=0x0001 ;; *) udp_mark=0x0003 ;; esac
+    printf '%s|0x0001|0x0003\n' "$mode" > "$d/routing"
+    "$ASCLASH_PROVIDER_GO_HELPER" render-grouped "$d" 0x0001 "$udp_mark" > "$d/batch"
+    md5sum "$d/batch" | awk '{print $1}' > "$d/batch-checksum"
+    sh "$root/luci-app-asclash/experimental/grouped-and-snapshot.sh" "$work/manifest" "$work/$mode" "$work/lock" >/dev/null
+    sh "$script" "$work/$mode" >/dev/null
+done
 d="$work/snapshot"
 sh "$script" "$d" >/dev/null
 sed 's/|443|/|8443|/' "$work/source/metadata" > "$d/metadata"

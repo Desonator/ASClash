@@ -39,6 +39,13 @@ sh "$exp/grouped-and-collect-input.sh" "$rules" "$tmp/config.yaml" "$tmp/whiteli
 python3 -c 'import json,sys; x=json.load(open(sys.argv[1])); assert len(x["rules"])==1 and x["provider_cidrs"]["alpha"]==["192.0.2.0/24"] and x["auto_cidrs"]==["10.0.0.0/24"] and len(x["nested_provider_rules"]["nested"])==1' "$tmp/input.json"
 ASCLASH_SHADOW_EVIDENCE_DIR="$tmp/evidence" sh "$exp/grouped-and-collect-input.sh" "$rules" "$tmp/config.yaml" "$tmp/whitelist" "$tmp/cache" 32 150000 "$tmp/evidence/input.json" > /dev/null
 sh "$exp/grouped-and-verify-evidence.sh" "$rules" "$tmp/config.yaml" "$tmp/whitelist" "$tmp/cache" 32 150000 "$tmp/evidence" > /dev/null
+printf 'PROXY_MODE=tun\nPROXY_MODE=redirect_tproxy\n' > "$tmp/settings"
+printf 'digest|%s\n' "$tmp/evidence/generation" > "$tmp/capture-manifest"
+sh "$exp/grouped-and-short-lock.sh" "$tmp/capture-lock" 5 sh "$exp/grouped-and-capture-under-lock.sh" \
+    "$tmp/capture-manifest" "$tmp/capture" "$tmp/capture-lock" "$rules" "$tmp/config.yaml" "$tmp/whitelist" "$tmp/cache" 32 150000 "$tmp/settings" > /dev/null
+grep -Fxq 'redirect_tproxy|0x0001|0x0003' "$tmp/capture/artifacts/routing"
+routing_checksum=$(md5sum < "$tmp/capture/artifacts/routing")
+grep -Fq "routing|${routing_checksum%% *}|" "$tmp/capture/artifacts/checksums"
 cp "$tmp/evidence/providers" "$tmp/original-providers"
 : > "$tmp/evidence/providers"
 if sh "$exp/grouped-and-verify-evidence.sh" "$rules" "$tmp/config.yaml" "$tmp/whitelist" "$tmp/cache" 32 150000 "$tmp/evidence" >/dev/null 2>&1; then exit 1; fi

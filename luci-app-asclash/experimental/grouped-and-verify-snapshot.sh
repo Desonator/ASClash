@@ -27,7 +27,7 @@ for file in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
     present=$((present + 1))
 done
 [ "$declared" -eq "$present" ] || fail 'snapshot contains an unlisted artifact'
-for name in metadata batch digest applied-digest batch-checksum; do
+for name in metadata batch digest applied-digest batch-checksum routing; do
     [ -s "$dir/$name" ] || fail 'required artifact missing or empty'
 done
 source_digest=$(cat "$dir/digest") || fail 'cannot read source digest'
@@ -53,18 +53,15 @@ for file in "$dir"/fakeip_port_group_set_*.cidr; do
 done
 helper=${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}
 [ -x "$helper" ] || fail 'Go grouped renderer missing'
-# The snapshot carries no routing settings. Recover each protocol's mark
-# from the batch, requiring a single numeric mark for that protocol.
-marks=$(awk '
-    $1 == "add" && $2 == "rule" && $(NF-3) == "meta" && $(NF-2) == "mark" && $(NF-1) == "set" {
-        protocol = ($9 == "meta" ? $11 : $9)
-        if ((protocol != "tcp" && protocol != "udp") || $NF !~ /^(0[xX][0-9a-fA-F]+|[0-9]+)$/ ||
-            (protocol in mark && mark[protocol] != $NF)) exit 1
-        mark[protocol] = $NF
-    }
-    END { print ("tcp" in mark ? mark["tcp"] : "0x0"), ("udp" in mark ? mark["udp"] : "0x0") }
-' "$dir/batch") || fail 'invalid or inconsistent batch marks'
-set -- $marks
+[ "$(awk 'END { print NR }' "$dir/routing")" -eq 1 ] || fail 'invalid routing context'
+IFS='|' read -r mode tcp_mark tun_udp_mark extra < "$dir/routing" || fail 'cannot read routing context'
+[ -z "$extra" ] || fail 'invalid routing context'
+[ "$(printf '%s\n' "$tcp_mark" "$tun_udp_mark" | grep -Ec '^0x[0-9a-fA-F]{1,8}$')" -eq 2 ] || fail 'invalid routing mark'
+case "$mode" in
+    mixed|redirect_tun|redirect_tproxy) udp_mark=$tun_udp_mark ;;
+    tproxy|tun) udp_mark=$tcp_mark ;;
+    *) fail 'invalid proxy mode' ;;
+esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/asclash-verify-snapshot.XXXXXX") || fail 'cannot create temporary directory'
 trap 'rm -rf "$work"' 0
 trap 'exit 1' HUP INT TERM
@@ -73,6 +70,6 @@ for file in "$dir"/fakeip_port_group_set_*.cidr; do
     [ -e "$file" ] || continue
     cp "$file" "$work/" || fail 'cannot stage grouped CIDRs'
 done
-"$helper" render-grouped "$work" "$1" "$2" > "$work/batch" || fail 'cannot render snapshot metadata'
+"$helper" render-grouped "$work" "$tcp_mark" "$udp_mark" > "$work/batch" || fail 'cannot render snapshot metadata'
 cmp -s "$work/batch" "$dir/batch" || fail 'batch rules differ from snapshot metadata or CIDRs'
 printf '%s\n' 'snapshot verify: artifacts agree'
