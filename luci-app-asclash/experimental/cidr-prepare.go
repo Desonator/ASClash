@@ -457,6 +457,7 @@ type nftClashSnapshot struct {
 	groupedTransitions       int
 	unconditionalGroupedJump bool
 	groupedRules             [][]json.RawMessage
+	markRules                [][]json.RawMessage
 }
 
 func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
@@ -497,6 +498,7 @@ func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 		case "CLASH_GROUPED":
 			snapshot.groupedRules = append(snapshot.groupedRules, rule.Expr)
 		case "CLASH_MARK":
+			snapshot.markRules = append(snapshot.markRules, rule.Expr)
 			for _, raw := range rule.Expr {
 				var expression struct {
 					Jump *struct {
@@ -2268,7 +2270,7 @@ func verifyGroupedRule(rule string, raw []json.RawMessage) error {
 	return nil
 }
 
-func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath string) error {
+func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath, previousMarkPath string) error {
 	expectedWhitelist, err := readRanges(whitelistPath)
 	if err != nil {
 		return err
@@ -2288,6 +2290,21 @@ func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath string) error
 	}
 	if live.groupedTransitions != 1 || !live.unconditionalGroupedJump {
 		return fmt.Errorf("live CLASH_MARK must jump unconditionally to CLASH_GROUPED exactly once")
+	}
+	if previousMarkPath != "" {
+		previous, err := os.Open(previousMarkPath)
+		if err != nil {
+			return err
+		}
+		defer previous.Close()
+		before, err := readNftClashSnapshot(previous)
+		if err != nil {
+			return err
+		}
+		// Both nft snapshots are stateless and contain ordered expressions without rule handles.
+		if !reflect.DeepEqual(before.markRules, live.markRules) {
+			return fmt.Errorf("live CLASH_MARK rules changed during grouped refresh")
+		}
 	}
 	if len(live.groupedRules) != len(expectedRules) {
 		return fmt.Errorf("live CLASH_GROUPED rule count differs from the generated batch")
@@ -3282,8 +3299,12 @@ func run(args []string) error {
 	if len(args) == 2 && args[0] == "verify-fakeip-whitelist" {
 		return verifyNftIPv4Set(os.Stdin, args[1], "fakeip_whitelist")
 	}
-	if len(args) == 3 && args[0] == "verify-grouped-policy" {
-		return verifyGroupedPolicy(os.Stdin, args[1], args[2])
+	if (len(args) == 3 || len(args) == 4) && args[0] == "verify-grouped-policy" {
+		previousMark := ""
+		if len(args) == 4 {
+			previousMark = args[3]
+		}
+		return verifyGroupedPolicy(os.Stdin, args[1], args[2], previousMark)
 	}
 	if len(args) == 3 && args[0] == "proxy-dns-ipv4" {
 		resolver := &net.Resolver{PreferGo: true, StrictErrors: true}

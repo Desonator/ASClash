@@ -54,6 +54,7 @@ unshare -Urn sh -eu -c '
     nft=$2
     "$nft" -f "$w/initial"
     "$nft" -f "$w/seed"
+    "$nft" -j -s list chain inet clash CLASH_MARK > "$w/parent-before.json"
     "$nft" -a list table inet clash > "$w/before"
     if "$nft" -f "$w/rejected" 2>"$w/error"; then
         echo "invalid transaction unexpectedly succeeded" >&2
@@ -74,7 +75,17 @@ unshare -Urn sh -eu -c '
     "$nft" "add set inet clash audit_concat { type ipv4_addr . inet_service; }"
     "$nft" -j -s list table inet clash > "$w/live-table"
     "$nft" delete set inet clash audit_concat
-    "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" < "$w/live-table"
+    "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/parent-before.json" < "$w/live-table"
+    handle=$("$nft" -a list chain inet clash CLASH_MARK | awk "/jump CLASH_GROUPED/ {print \$NF}")
+    "$nft" delete rule inet clash CLASH_MARK handle "$handle"
+    "$nft" insert rule inet clash CLASH_MARK jump CLASH_GROUPED
+    "$nft" -j -s list table inet clash > "$w/moved-jump"
+    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/parent-before.json" < "$w/moved-jump" 2>/dev/null; then
+        echo "Grouped jump moved ahead of bypass was accepted" >&2
+        exit 1
+    fi
+    "$nft" flush chain inet clash CLASH_MARK
+    grep "^add rule inet clash CLASH_MARK " "$w/initial" | "$nft" -f -
     for verdict in jump goto; do
         "$nft" insert rule inet clash CLASH_MARK ip daddr 192.0.2.1 "$verdict" CLASH_GROUPED comment duplicate-jump
         "$nft" -j -s list table inet clash > "$w/duplicate-jump"

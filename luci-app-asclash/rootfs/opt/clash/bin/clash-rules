@@ -5182,6 +5182,8 @@ try_grouped_refresh_transaction() (
     printf '%s\n' "${checksum%% *}" > "$stage/digest" &&
         printf '%s\n' "$source_digest" > "$stage/applied" &&
         printf '%s\n' "$whitelist_digest" > "$stage/whitelist" || fallback staging-failed
+    # The transaction replaces CLASH_GROUPED, leaving the parent chain ordered as before.
+    nft -j -s list chain inet clash CLASH_MARK > "$stage/mark-before" || fallback live-parent-unavailable
     capture_grouped_refresh_policy > "$stage/current" || fallback live-policy-unavailable
     if ! cmp -s "$stage/current" "$GROUPED_REFRESH_POLICY_FILE"; then
         local components
@@ -5211,7 +5213,7 @@ try_grouped_refresh_transaction() (
     fi
     rm -f "$GROUPED_REFRESH_POLICY_FILE"
     if ! nft -j -s list table inet clash > "$stage/live-policy" ||
-       ! GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-policy "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" < "$stage/live-policy"; then
+       ! GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-policy "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" "$stage/mark-before" < "$stage/live-policy"; then
         warn "Fake-IP policy submitted but live sets and rules could not be confirmed"
         exit 1
     fi
