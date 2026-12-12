@@ -15,7 +15,6 @@ SETTINGS_FILE="/opt/clash/settings"
 readonly SUBSCRIPTION_CACHE_FILE="/tmp/clash/clash_subscription_ips.cache"
 readonly PROXY_SERVERS_APPLIED_FILE="/tmp/clash/proxy_servers.applied"
 # Lock file to prevent concurrent access to cache
-readonly SUBSCRIPTION_LOCK_FILE="/tmp/clash/clash_subscription.lock"
 # Per-lookup DNS timeout (seconds). Bounds every name resolution so a dead
 # resolver can never freeze startup or the cron/hotplug update path.
 readonly DOMAIN_RESOLVE_TIMEOUT=2
@@ -867,7 +866,7 @@ EOF
     [ "$domains_failed" -eq 0 ]
 }
 
-# Function to create subscription IP cache with locking
+# update_rules calls this under the firewall operation lock.
 cache_subscription_ips() {
     # Check if we have any proxy-providers first
     local providers_info
@@ -887,32 +886,6 @@ cache_subscription_ips() {
         return 0
     fi
 
-    local lock_timeout=30
-    local lock_acquired=0
-
-    # Try to acquire lock
-    local lock_start=$(date +%s)
-    while [ $lock_acquired -eq 0 ]; do
-        if mkdir "$SUBSCRIPTION_LOCK_FILE" 2>/dev/null; then
-            lock_acquired=1
-            break
-        fi
-
-        local current_time=$(date +%s)
-        if [ $((current_time - lock_start)) -gt $lock_timeout ]; then
-            msg "WARNING: Subscription lock timed out after ${lock_timeout}s, assuming stale lock"
-            # Attempt to remove the stale lock so future invocations are not blocked.
-            if rmdir "$SUBSCRIPTION_LOCK_FILE" 2>/dev/null; then
-                msg "Stale subscription lock removed successfully"
-            else
-                msg "WARNING: Could not remove stale lock at $SUBSCRIPTION_LOCK_FILE — manual cleanup may be required"
-            fi
-            return 1
-        fi
-
-        sleep 1
-    done
-
     # Create cache (store unique, sorted IPs for consistency and nicer logging)
     local cached_ips raw_ips cache_rc=0
     raw_ips="${SUBSCRIPTION_CACHE_FILE}.raw.$$"
@@ -929,8 +902,6 @@ cache_subscription_ips() {
     fi
     rm -f "$raw_ips" "$cached_ips"
 
-    # Release lock
-    rmdir "$SUBSCRIPTION_LOCK_FILE" 2>/dev/null
     return "$cache_rc"
 }
 

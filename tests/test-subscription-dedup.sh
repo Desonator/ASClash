@@ -125,7 +125,10 @@ for failure in unreadable empty missing; do
     grep -q '^subscription|provider_errors|1|0$' "$TEST_DIR/profile"
 done
 SUBSCRIPTION_CACHE_FILE="$TEST_DIR/cache"
-SUBSCRIPTION_LOCK_FILE="$TEST_DIR/lock"
+# Simulate an interrupted refresh left by an older package.
+SUBSCRIPTION_LOCK_FILE="$TEST_DIR/clash_subscription.lock"
+mkdir "$SUBSCRIPTION_LOCK_FILE"
+sleep() { echo 'Subscription refresh waited on the legacy lock' >&2; exit 1; }
 printf '192.0.2.77\n' > "$SUBSCRIPTION_CACHE_FILE"
 ASCLASH_UPDATE_DEFERRED=false
 cache_subscription_ips
@@ -135,7 +138,7 @@ printf 'same.example\n' > "$TEST_DIR/second"
 cache_subscription_ips
 grep -q '^192.0.2.1$' "$SUBSCRIPTION_CACHE_FILE"
 grep -q '^192.0.2.50$' "$SUBSCRIPTION_CACHE_FILE"
-[ ! -e "$SUBSCRIPTION_LOCK_FILE" ]
+[ -d "$SUBSCRIPTION_LOCK_FILE" ]
 cp "$SUBSCRIPTION_CACHE_FILE" "$TEST_DIR/cache-before"
 . "$TEST_DIR/parser"
 cp "$TEST_DIR/yaml-empty" "$TEST_DIR/first"
@@ -153,7 +156,7 @@ cp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
 rm "$firewall_config_snapshot/subscription-providers"
 if cache_subscription_ips; then exit 1; fi
 cmp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
-[ ! -e "$SUBSCRIPTION_LOCK_FILE" ]
+[ -d "$SUBSCRIPTION_LOCK_FILE" ]
 printf '%s\n' 'proxy-providers: {}' > "$CONFIG_FILE"
 "$TEST_DIR/cidr-intersect" read-firewall-config "$TEST_DIR/snapshot" < "$CONFIG_FILE"
 cache_subscription_ips
