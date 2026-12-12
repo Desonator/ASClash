@@ -48,7 +48,9 @@ resolve_domain() {
     printf '%s\n' 192.0.2.20
 }
 nft() {
-    if [ "${FAIL_COMMIT:-false}" = true ] && [ "$1" = -f ]; then
+    if [ "${FAIL_CHECK:-false}" = true ] && [ "$1" = -c ]; then
+        return 1
+    elif [ "${FAIL_COMMIT:-false}" = true ] && [ "$1" = -f ]; then
         { cat "$2"; printf '%s\n' 'delete chain inet clash invalid_chain'; } | command "$real_nft" -f -
     else
         command "$real_nft" "$@"
@@ -64,6 +66,13 @@ printf '%s\n' 192.0.2.10 192.0.2.20 > "$PROXY_SERVERS_APPLIED_FILE"
 update_rules
 [ ! -e "$SUBSCRIPTION_CACHE_FILE" ]
 printf '%s\n' '198.18.0.0/15|blacklist' > "$firewall_config_snapshot/fake-ip"
+if FAIL_CHECK=true update_rules; then
+    echo 'Injected nft preflight failure was ignored' >&2
+    exit 1
+fi
+printf '%s\n' 192.0.2.10 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
+nft list set inet clash proxy_servers | grep -q 192.0.2.10
+
 if FAIL_COMMIT=true update_rules; then
     echo 'Injected nft commit failure was ignored' >&2
     exit 1

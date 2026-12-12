@@ -3558,10 +3558,9 @@ update_rules() {
         return 0
     fi
     msg "Updating nftables proxy_servers set..."
-    rm -f "$PROXY_SERVERS_APPLIED_FILE" || return 1
     nft_batch="/tmp/clash/proxy_servers_update.$$"
     {
-        printf 'flush set inet clash proxy_servers\n'
+        printf 'flush set inet clash proxy_servers\n' &&
         if [ -n "$unique_ips" ]; then
             printf '%s\n' "$unique_ips" | awk '
                 BEGIN { count=0; line="" }
@@ -3578,7 +3577,11 @@ update_rules() {
             '
         fi
     } > "$nft_batch" || { rm -f "$nft_batch"; return 1; }
-    if nft -c -f "$nft_batch" && nft -f "$nft_batch"; then
+    if ! nft -c -f "$nft_batch" || ! rm -f "$PROXY_SERVERS_APPLIED_FILE"; then
+        rm -f "$nft_batch"
+        return 1
+    fi
+    if nft -f "$nft_batch"; then
         rm -f "$nft_batch"
         if ! printf '%s\n' "$unique_ips" > "$PROXY_SERVERS_APPLIED_FILE.tmp.$$" ||
            ! mv -f "$PROXY_SERVERS_APPLIED_FILE.tmp.$$" "$PROXY_SERVERS_APPLIED_FILE"; then
@@ -3588,8 +3591,13 @@ update_rules() {
         fi
         msg "Updated proxy_servers set with $(printf '%s\n' "$unique_ips" | grep -c . | xargs) current server IPs."
     else
+        local submit_rc=$?
         rm -f "$nft_batch"
-        msg "ERROR: Failed to update proxy_servers set; previous entries were preserved"
+        if [ "$submit_rc" -gt 128 ]; then
+            warn "Proxy server nft submission was interrupted; active set contents are unconfirmed"
+        else
+            warn "Failed to update proxy_servers set; previous entries were preserved"
+        fi
         return 1
     fi
 }
