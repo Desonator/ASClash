@@ -134,5 +134,35 @@ unshare -Urn sh -eu -c '
     grouped_use_regular_chain=true run_grouped_nft_batch apply "$w/new"
     "$nft" list table inet clash > "$w/full"
     cmp "$w/full" "$w/incremental"
+
+    "$nft" delete set inet clash fakeip_whitelist
+    "$nft" "add set inet clash fakeip_whitelist { type ipv4_addr; flags interval; size 1; }"
+    "$nft" "add element inet clash fakeip_whitelist { 192.0.2.0/25 }"
+    "$nft" -j -s list table inet clash > "$w/limited-table"
+    if "$w/helper" verify-fakeip-whitelist "$w/new-whitelist" < "$w/limited-table" 2> "$w/verify-error"; then
+        echo "Accepted matching whitelist with a size limit" >&2
+        exit 1
+    fi
+    grep -Fq "live fakeip_whitelist set has an unexpected size limit: 1" "$w/verify-error"
+    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" < "$w/limited-table" 2> "$w/verify-error"; then exit 1; fi
+    grep -Fq "live fakeip_whitelist set has an unexpected size limit: 1" "$w/verify-error"
+    "$nft" delete set inet clash fakeip_whitelist
+    "$nft" "add set inet clash fakeip_whitelist { type ipv4_addr; flags interval; auto-merge; }"
+    "$nft" "add element inet clash fakeip_whitelist { 192.0.2.0/25 }"
+
+    "$nft" "add set inet clash proxy_servers { type ipv4_addr; flags interval; size 1; }"
+    "$nft" "add element inet clash proxy_servers { 192.0.2.0/25 }"
+    "$nft" -j -s list set inet clash proxy_servers > "$w/limited-proxy"
+    if "$w/helper" verify-proxy-server-set "$w/new-whitelist" < "$w/limited-proxy" 2> "$w/verify-error"; then exit 1; fi
+    grep -Fq "live proxy_servers set has an unexpected size limit: 1" "$w/verify-error"
+
+    "$nft" flush chain inet clash CLASH_GROUPED
+    "$nft" delete set inet clash fp_0123456789ab
+    "$nft" "add set inet clash fp_0123456789ab { type ipv4_addr; flags interval; size 1; }"
+    "$nft" "add element inet clash fp_0123456789ab { 192.0.2.128/25 }"
+    "$nft" -f "$w/grouped-rules"
+    "$nft" -j -s list table inet clash > "$w/limited-grouped"
+    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" < "$w/limited-grouped" 2> "$w/verify-error"; then exit 1; fi
+    grep -Fq "live fp_0123456789ab set has an unexpected size limit: 1" "$w/verify-error"
 ' sh "$work" "${NFT_BIN:-nft}"
 echo 'Grouped nft replacement, removal, rollback and rebuild parity passed.'

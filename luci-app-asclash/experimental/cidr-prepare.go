@@ -495,8 +495,17 @@ func mergeIPv4Ranges(ranges []ipv4Range) []ipv4Range {
 	return merged
 }
 
+type nftIPv4Set struct {
+	Family string            `json:"family"`
+	Table  string            `json:"table"`
+	Name   string            `json:"name"`
+	Type   json.RawMessage   `json:"type"`
+	Size   uint32            `json:"size"`
+	Elem   []json.RawMessage `json:"elem"`
+}
+
 type nftClashSnapshot struct {
-	sets                     map[string][]json.RawMessage
+	sets                     map[string]nftIPv4Set
 	groupedTransitions       int
 	unconditionalGroupedJump bool
 	groupedRules             [][]json.RawMessage
@@ -506,13 +515,7 @@ type nftClashSnapshot struct {
 func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 	var response struct {
 		NFTables []struct {
-			Set *struct {
-				Family string            `json:"family"`
-				Table  string            `json:"table"`
-				Name   string            `json:"name"`
-				Type   json.RawMessage   `json:"type"`
-				Elem   []json.RawMessage `json:"elem"`
-			} `json:"set"`
+			Set  *nftIPv4Set `json:"set"`
 			Rule *struct {
 				Family string            `json:"family"`
 				Table  string            `json:"table"`
@@ -524,14 +527,14 @@ func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 	if err := json.NewDecoder(input).Decode(&response); err != nil {
 		return nftClashSnapshot{}, err
 	}
-	snapshot := nftClashSnapshot{sets: make(map[string][]json.RawMessage)}
+	snapshot := nftClashSnapshot{sets: make(map[string]nftIPv4Set)}
 	for _, entry := range response.NFTables {
 		set := entry.Set
 		if set != nil && set.Family == "inet" && set.Table == "clash" && string(set.Type) == `"ipv4_addr"` {
 			if _, exists := snapshot.sets[set.Name]; exists {
 				return nftClashSnapshot{}, fmt.Errorf("duplicate live nft set %s", set.Name)
 			}
-			snapshot.sets[set.Name] = set.Elem
+			snapshot.sets[set.Name] = *set
 		}
 		rule := entry.Rule
 		if rule == nil || rule.Family != "inet" || rule.Table != "clash" {
@@ -579,13 +582,16 @@ func verifyNftIPv4Set(input io.Reader, expectedPath, name string) error {
 	return verifyNftIPv4Ranges(snapshot.sets, expected, name)
 }
 
-func verifyNftIPv4Ranges(sets map[string][]json.RawMessage, expected []ipv4Range, name string) error {
-	elements, exists := sets[name]
+func verifyNftIPv4Ranges(sets map[string]nftIPv4Set, expected []ipv4Range, name string) error {
+	set, exists := sets[name]
 	if !exists {
 		return fmt.Errorf("live %s set is missing", name)
 	}
-	actual := make([]ipv4Range, 0, len(elements))
-	for _, elem := range elements {
+	if set.Size != 0 {
+		return fmt.Errorf("live %s set has an unexpected size limit: %d", name, set.Size)
+	}
+	actual := make([]ipv4Range, 0, len(set.Elem))
+	for _, elem := range set.Elem {
 		var address string
 		if json.Unmarshal(elem, &address) == nil {
 			if interval, ok := parseCanonicalIPv4Range(address); ok {
