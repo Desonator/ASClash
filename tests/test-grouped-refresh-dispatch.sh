@@ -66,7 +66,7 @@ nft() {
         [ "${TEST_GROUPED_DRIFT:-false}" != true ] || grouped=192.0.2.0/24
         [ "${TEST_PORT_DRIFT:-false}" != true ] || port=444
         [ "${TEST_ACTION_DRIFT:-false}" != true ] || mark=3
-        printf '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","flags":["interval"],"elem":["%s"]}},{"set":{"family":"inet","table":"clash","name":"fp_0123456789ab","type":"ipv4_addr","flags":["interval"],"elem":["%s"]}}' "$plain" "$grouped"
+        printf '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","flags":["interval"],"auto-merge":true,"elem":["%s"]}},{"set":{"family":"inet","table":"clash","name":"fp_0123456789ab","type":"ipv4_addr","flags":["interval"],"auto-merge":true,"elem":["%s"]}}' "$plain" "$grouped"
         case "${TEST_MOVED_JUMP:-false}:${TEST_MISSING_JUMP:-false}" in
             true:*) printf ',%s,%s' "$jump" "$direct" ;;
             false:true) printf ',%s' "$direct" ;;

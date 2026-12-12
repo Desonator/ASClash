@@ -136,6 +136,30 @@ unshare -Urn sh -eu -c '
     cmp "$w/full" "$w/incremental"
 
     "$nft" delete set inet clash fakeip_whitelist
+    "$nft" "add set inet clash fakeip_whitelist { type ipv4_addr; flags interval; }"
+    "$nft" "add element inet clash fakeip_whitelist { 192.0.2.0/25 }"
+    if "$nft" "add element inet clash fakeip_whitelist { 192.0.2.64-192.0.2.191 }" 2> "$w/overlap-error"; then exit 1; fi
+    "$nft" -j -s list set inet clash fakeip_whitelist > "$w/no-merge"
+    if "$w/helper" verify-fakeip-whitelist "$w/new-whitelist" < "$w/no-merge" 2> "$w/verify-error"; then
+        echo "Accepted matching whitelist without auto-merge" >&2
+        exit 1
+    fi
+    grep -Fq "live fakeip_whitelist set does not confirm auto-merge" "$w/verify-error"
+    "$nft" delete set inet clash fakeip_whitelist
+    "$nft" "add set inet clash fakeip_whitelist { type ipv4_addr; flags interval; auto-merge; }"
+    "$nft" "add element inet clash fakeip_whitelist { 192.0.2.0/25 }"
+
+    "$nft" -j -s list table inet clash | sed "s/\"auto-merge\":[[:space:]]*true,[[:space:]]*//g" > "$w/legacy-table"
+    "$nft" -a -s -t list table inet clash > "$w/legacy-text"
+    "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/parent-before.json" "$w/legacy-text" < "$w/legacy-table"
+    sed "s/# handle [0-9][0-9]*/# handle 999999/g" "$w/legacy-text" > "$w/wrong-handles"
+    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/parent-before.json" "$w/wrong-handles" < "$w/legacy-table" 2> "$w/verify-error"; then
+        echo "Accepted auto-merge evidence for a different set handle" >&2
+        exit 1
+    fi
+    grep -Fq "live fakeip_whitelist set does not confirm auto-merge" "$w/verify-error"
+
+    "$nft" delete set inet clash fakeip_whitelist
     "$nft" "add set inet clash fakeip_whitelist { type ipv4_addr; flags interval,constant; auto-merge; }"
     "$nft" "add element inet clash fakeip_whitelist { 192.0.2.0/25 }"
     "$nft" add chain inet clash constant_test

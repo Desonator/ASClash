@@ -3528,14 +3528,18 @@ build_nft_rules() {
 # =============================================================================
 
 proxy_servers_live_digest() (
-    local snapshot digest
+    local snapshot digest text_snapshot=""
     snapshot=$(mktemp /tmp/clash/.proxy-servers.XXXXXX) || exit 1
-    trap 'rm -f "$snapshot"' EXIT
+    trap 'rm -f "$snapshot" "$snapshot.text"' EXIT
     trap 'exit 1' HUP INT TERM
     nft -j -s list set inet clash proxy_servers > "$snapshot" || exit 1
     if [ "$#" -gt 0 ]; then
+        if ! grep -Eq '"auto-merge"[[:space:]]*:' "$snapshot"; then
+            text_snapshot="$snapshot.text"
+            nft -a -s -t list set inet clash proxy_servers > "$text_snapshot" || exit 1
+        fi
         GOMAXPROCS=1 GOGC=25 "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
-            verify-proxy-server-set "$1" < "$snapshot" || exit 1
+            verify-proxy-server-set "$1" "$text_snapshot" < "$snapshot" || exit 1
     fi
     digest=$(sha256sum < "$snapshot") || exit 1
     printf '%s\n' "${digest%% *}"
@@ -5259,8 +5263,19 @@ try_grouped_refresh_transaction() (
         exit 1
     fi
     rm -f "$GROUPED_REFRESH_POLICY_FILE"
-    if ! nft -j -s list table inet clash > "$stage/live-policy" ||
-       ! GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-policy "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" "$stage/mark-before" < "$stage/live-policy"; then
+    local text_snapshot=""
+    if ! nft -j -s list table inet clash > "$stage/live-policy"; then
+        warn "Fake-IP policy submitted but live sets and rules could not be read"
+        exit 1
+    fi
+    if ! grep -Eq '"auto-merge"[[:space:]]*:' "$stage/live-policy"; then
+        text_snapshot="$stage/live-policy.text"
+        if ! nft -a -s -t list table inet clash > "$text_snapshot"; then
+            warn "Fake-IP policy submitted but live set options could not be read"
+            exit 1
+        fi
+    fi
+    if ! GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-policy "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" "$stage/mark-before" "$text_snapshot" < "$stage/live-policy"; then
         warn "Fake-IP policy submitted but live sets and rules could not be confirmed"
         exit 1
     fi
