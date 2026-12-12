@@ -70,6 +70,14 @@ unshare -Urn sh -eu -c '
         echo "Old CIDRs were accepted as the live whitelist" >&2
         exit 1
     fi
+    "$nft" "add set inet clash audit_concat { type ipv4_addr . inet_service; }"
+    "$nft" -j -s list table inet clash > "$w/live-table"
+    "$nft" delete set inet clash audit_concat
+    "$w/helper" verify-grouped-ipv4-sets "$w/new" "$w/new-whitelist" < "$w/live-table"
+    if "$w/helper" verify-grouped-ipv4-sets "$w/old" "$w/new-whitelist" < "$w/live-table" 2>/dev/null; then
+        echo "Old grouped sets were accepted as the live sets" >&2
+        exit 1
+    fi
     grep -Fq "192.0.2.128/25" "$w/incremental"
     if grep -Fq "fp_abcdef012345" "$w/incremental"; then exit 1; fi
     "$nft" -f "$w/clear"

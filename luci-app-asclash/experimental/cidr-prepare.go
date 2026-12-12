@@ -451,71 +451,90 @@ func mergeIPv4Ranges(ranges []ipv4Range) []ipv4Range {
 	return merged
 }
 
-func verifyNftIPv4Set(input io.Reader, expectedPath, name string) error {
-	expected, err := readRanges(expectedPath)
-	if err != nil {
-		return err
-	}
+func readNftIPv4Sets(input io.Reader) (map[string][]json.RawMessage, error) {
 	var response struct {
 		NFTables []struct {
 			Set *struct {
 				Family string            `json:"family"`
 				Table  string            `json:"table"`
 				Name   string            `json:"name"`
-				Type   string            `json:"type"`
+				Type   json.RawMessage   `json:"type"`
 				Elem   []json.RawMessage `json:"elem"`
 			} `json:"set"`
 		} `json:"nftables"`
 	}
 	if err := json.NewDecoder(input).Decode(&response); err != nil {
-		return err
+		return nil, err
 	}
+	sets := make(map[string][]json.RawMessage)
 	for _, entry := range response.NFTables {
 		set := entry.Set
-		if set == nil || set.Family != "inet" || set.Table != "clash" || set.Name != name || set.Type != "ipv4_addr" {
-			continue
+		if set != nil && set.Family == "inet" && set.Table == "clash" && string(set.Type) == `"ipv4_addr"` {
+			if _, exists := sets[set.Name]; exists {
+				return nil, fmt.Errorf("duplicate live nft set %s", set.Name)
+			}
+			sets[set.Name] = set.Elem
 		}
-		actual := make([]ipv4Range, 0, len(set.Elem))
-		for _, elem := range set.Elem {
-			var address string
-			if json.Unmarshal(elem, &address) == nil {
-				if interval, ok := parseCanonicalIPv4Range(address); ok {
-					actual = append(actual, interval)
-					continue
-				}
-			}
-			var pair struct {
-				Range  []string `json:"range"`
-				Prefix *struct {
-					Address string `json:"addr"`
-					Length  int    `json:"len"`
-				} `json:"prefix"`
-			}
-			if json.Unmarshal(elem, &pair) != nil {
-				return fmt.Errorf("invalid element in live %s set", name)
-			}
-			if len(pair.Range) == 2 {
-				first, okFirst := parseCanonicalIPv4Range(pair.Range[0])
-				last, okLast := parseCanonicalIPv4Range(pair.Range[1])
-				if okFirst && okLast && first.first == first.last && last.first == last.last && first.first <= last.last {
-					actual = append(actual, ipv4Range{first.first, last.last})
-					continue
-				}
-			}
-			if pair.Prefix != nil {
-				if interval, ok := parseCanonicalIPv4Range(fmt.Sprintf("%s/%d", pair.Prefix.Address, pair.Prefix.Length)); ok {
-					actual = append(actual, interval)
-					continue
-				}
-			}
-			return fmt.Errorf("unsupported element in live %s set", name)
-		}
-		if !slices.Equal(mergeIPv4Ranges(actual), expected) {
-			return fmt.Errorf("live %s set differs from the requested addresses", name)
-		}
-		return nil
 	}
-	return fmt.Errorf("live %s set is missing", name)
+	return sets, nil
+}
+
+func verifyNftIPv4Set(input io.Reader, expectedPath, name string) error {
+	expected, err := readRanges(expectedPath)
+	if err != nil {
+		return err
+	}
+	sets, err := readNftIPv4Sets(input)
+	if err != nil {
+		return err
+	}
+	return verifyNftIPv4Ranges(sets, expected, name)
+}
+
+func verifyNftIPv4Ranges(sets map[string][]json.RawMessage, expected []ipv4Range, name string) error {
+	elements, exists := sets[name]
+	if !exists {
+		return fmt.Errorf("live %s set is missing", name)
+	}
+	actual := make([]ipv4Range, 0, len(elements))
+	for _, elem := range elements {
+		var address string
+		if json.Unmarshal(elem, &address) == nil {
+			if interval, ok := parseCanonicalIPv4Range(address); ok {
+				actual = append(actual, interval)
+				continue
+			}
+		}
+		var pair struct {
+			Range  []string `json:"range"`
+			Prefix *struct {
+				Address string `json:"addr"`
+				Length  int    `json:"len"`
+			} `json:"prefix"`
+		}
+		if json.Unmarshal(elem, &pair) != nil {
+			return fmt.Errorf("invalid element in live %s set", name)
+		}
+		if len(pair.Range) == 2 {
+			first, okFirst := parseCanonicalIPv4Range(pair.Range[0])
+			last, okLast := parseCanonicalIPv4Range(pair.Range[1])
+			if okFirst && okLast && first.first == first.last && last.first == last.last && first.first <= last.last {
+				actual = append(actual, ipv4Range{first.first, last.last})
+				continue
+			}
+		}
+		if pair.Prefix != nil {
+			if interval, ok := parseCanonicalIPv4Range(fmt.Sprintf("%s/%d", pair.Prefix.Address, pair.Prefix.Length)); ok {
+				actual = append(actual, interval)
+				continue
+			}
+		}
+		return fmt.Errorf("unsupported element in live %s set", name)
+	}
+	if !slices.Equal(mergeIPv4Ranges(actual), expected) {
+		return fmt.Errorf("live %s set differs from the requested addresses", name)
+	}
+	return nil
 }
 
 func parseCanonicalIPv4Range(line string) (ipv4Range, bool) {
@@ -2031,48 +2050,100 @@ func groupedRefreshBatch(previous, next io.Reader, output io.Writer) error {
 	return fakeIPRefreshBatch(previous, next, nil, output)
 }
 
-func fakeIPRefreshBatch(previous, next, whitelist io.Reader, output io.Writer) error {
-	read := func(input io.Reader) (map[string][]string, []string, error) {
-		sets := make(map[string][]string)
-		var rules []string
-		scanner := bufio.NewScanner(input)
-		scanner.Buffer(make([]byte, 4096), 1024*1024)
-		for scanner.Scan() {
-			line := scanner.Text()
-			fields := strings.Fields(line)
-			if len(fields) == 0 {
-				continue
-			}
-			if len(fields) < 6 || fields[0] != "add" || fields[2] != "inet" || fields[3] != "clash" {
-				return nil, nil, fmt.Errorf("unexpected grouped batch command")
-			}
-			switch fields[1] {
-			case "set", "element":
-				if !groupedSetName.MatchString(fields[4]) {
-					return nil, nil, fmt.Errorf("unexpected grouped set name")
-				}
-				name := fields[4]
-				_, declared := sets[name]
-				if declared != (fields[1] == "element") {
-					return nil, nil, fmt.Errorf("duplicate grouped set or element before declaration")
-				}
-				sets[name] = append(sets[name], line)
-			case "rule":
-				if !strings.HasPrefix(line, "add rule inet clash CLASH_MARK ip daddr @fp_") {
-					return nil, nil, fmt.Errorf("unexpected grouped batch rule")
-				}
-				rules = append(rules, strings.Replace(line, " CLASH_MARK ", " CLASH_GROUPED ", 1))
-			default:
-				return nil, nil, fmt.Errorf("unexpected grouped batch operation")
-			}
+func readGroupedBatch(input io.Reader) (map[string][]string, []string, error) {
+	sets := make(map[string][]string)
+	var rules []string
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 4096), 1024*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
 		}
-		return sets, rules, scanner.Err()
+		if len(fields) < 6 || fields[0] != "add" || fields[2] != "inet" || fields[3] != "clash" {
+			return nil, nil, fmt.Errorf("unexpected grouped batch command")
+		}
+		switch fields[1] {
+		case "set", "element":
+			if !groupedSetName.MatchString(fields[4]) {
+				return nil, nil, fmt.Errorf("unexpected grouped set name")
+			}
+			name := fields[4]
+			_, declared := sets[name]
+			if declared != (fields[1] == "element") {
+				return nil, nil, fmt.Errorf("duplicate grouped set or element before declaration")
+			}
+			sets[name] = append(sets[name], line)
+		case "rule":
+			if !strings.HasPrefix(line, "add rule inet clash CLASH_MARK ip daddr @fp_") {
+				return nil, nil, fmt.Errorf("unexpected grouped batch rule")
+			}
+			rules = append(rules, strings.Replace(line, " CLASH_MARK ", " CLASH_GROUPED ", 1))
+		default:
+			return nil, nil, fmt.Errorf("unexpected grouped batch operation")
+		}
 	}
-	sets, _, err := read(previous)
+	return sets, rules, scanner.Err()
+}
+
+func verifyGroupedIPv4Sets(input io.Reader, batchPath, whitelistPath string) error {
+	expectedWhitelist, err := readRanges(whitelistPath)
 	if err != nil {
 		return err
 	}
-	nextSets, rules, err := read(next)
+	batch, err := os.Open(batchPath)
+	if err != nil {
+		return err
+	}
+	defer batch.Close()
+	expectedSets, _, err := readGroupedBatch(batch)
+	if err != nil {
+		return err
+	}
+	liveSets, err := readNftIPv4Sets(input)
+	if err != nil {
+		return err
+	}
+	if err := verifyNftIPv4Ranges(liveSets, expectedWhitelist, "fakeip_whitelist"); err != nil {
+		return err
+	}
+	for name, commands := range expectedSets {
+		var expected []ipv4Range
+		for _, command := range commands[1:] {
+			_, body, found := strings.Cut(command, "{")
+			body, closed := strings.CutSuffix(strings.TrimSpace(body), "}")
+			if !found || !closed {
+				return fmt.Errorf("invalid IPv4 elements in generated set %s", name)
+			}
+			for _, item := range strings.Split(body, ",") {
+				item = strings.TrimSpace(item)
+				if interval, ok := parseCanonicalIPv4Range(item); ok {
+					expected = append(expected, interval)
+					continue
+				}
+				first, last, found := strings.Cut(item, "-")
+				left, okLeft := parseCanonicalIPv4Range(strings.TrimSpace(first))
+				right, okRight := parseCanonicalIPv4Range(strings.TrimSpace(last))
+				if !found || !okLeft || !okRight || left.first != left.last || right.first != right.last || left.first > right.last {
+					return fmt.Errorf("invalid IPv4 interval in generated set %s", name)
+				}
+				expected = append(expected, ipv4Range{left.first, right.last})
+			}
+		}
+		if err := verifyNftIPv4Ranges(liveSets, mergeIPv4Ranges(expected), name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func fakeIPRefreshBatch(previous, next, whitelist io.Reader, output io.Writer) error {
+	sets, _, err := readGroupedBatch(previous)
+	if err != nil {
+		return err
+	}
+	nextSets, rules, err := readGroupedBatch(next)
 	if err != nil {
 		return err
 	}
@@ -3017,6 +3088,9 @@ func run(args []string) error {
 	}
 	if len(args) == 2 && args[0] == "verify-fakeip-whitelist" {
 		return verifyNftIPv4Set(os.Stdin, args[1], "fakeip_whitelist")
+	}
+	if len(args) == 3 && args[0] == "verify-grouped-ipv4-sets" {
+		return verifyGroupedIPv4Sets(os.Stdin, args[1], args[2])
 	}
 	if len(args) == 3 && args[0] == "proxy-dns-ipv4" {
 		resolver := &net.Resolver{PreferGo: true, StrictErrors: true}

@@ -5210,9 +5210,9 @@ try_grouped_refresh_transaction() (
         exit 1
     fi
     rm -f "$GROUPED_REFRESH_POLICY_FILE"
-    if ! nft -j -s list set inet clash fakeip_whitelist > "$stage/live-whitelist" ||
-       ! GOMAXPROCS=1 GOGC=25 "$helper" verify-fakeip-whitelist "$FAKEIP_WHITELIST_IPS_FILE" < "$stage/live-whitelist"; then
-        warn "Fake-IP policy submitted but live whitelist could not be confirmed"
+    if ! nft -j -s list table inet clash > "$stage/live-policy" ||
+       ! GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-ipv4-sets "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" < "$stage/live-policy"; then
+        warn "Fake-IP policy submitted but live IPv4 sets could not be confirmed"
         exit 1
     fi
     if ! mv -f "$stage/next" "$batch" ||
