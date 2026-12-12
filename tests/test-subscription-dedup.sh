@@ -42,7 +42,9 @@ firewall_config_snapshot="$TEST_DIR/snapshot"
 "$TEST_DIR/cidr-intersect" read-firewall-config "$TEST_DIR/snapshot" < "$CONFIG_FILE"
 extract_proxy_providers > "$TEST_DIR/providers-actual"
 cmp "$TEST_DIR/providers-expected" "$TEST_DIR/providers-actual"
-sed -n '/^extract_servers_from_subscription() {/,/^}/p' "$RULES_SCRIPT" > "$TEST_DIR/parser"
+sed -n -e '/^extract_servers_from_subscription() {/,/^}/p' \
+    -e '/^parsed_provider_cache() {/,/^}/p' "$RULES_SCRIPT" |
+    sed "s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/parser"
 . "$TEST_DIR/parser"
 ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/cidr-intersect"
 printf '%s\n' 'vless://token@one.example:443' 'vmess://token@two.example?param' \
@@ -137,7 +139,7 @@ is_valid_ip() { case "$1" in 192.0.2.*) return 0;; *) return 1;; esac; }
 resolve_domain() {
     printf '%s\n' "$1" >> "$TEST_DIR/lookups"
     [ "$1" != ipv6-only.example ] || return 0
-    printf '192.0.2.50\n'
+    printf '%s\n' "${RESOLVED_TEST_IP:-192.0.2.50}"
     [ "$1" != fail.example ]
 }
 printf 'same.example\n192.0.2.1\nsame.example\n' > "$TEST_DIR/first"
@@ -197,6 +199,27 @@ cache_subscription_ips
 [ -f "$SUBSCRIPTION_CACHE_FILE" ] && [ ! -s "$SUBSCRIPTION_CACHE_FILE" ]
 cp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
 . "$TEST_DIR/parser"
+ASCLASH_OPERATION_LOCK_HELD=true
+printf '%s\n' 'ss://x@cache.example:443' > "$TEST_DIR/first"
+cp "$TEST_DIR/first" "$TEST_DIR/second"
+: > "$TEST_DIR/profile"
+cache_subscription_ips
+grep -Fxq 'cache|provider|miss' "$TEST_DIR/profile"
+grep -Fxq 'cache|provider|hit' "$TEST_DIR/profile"
+grep -Fxq 192.0.2.50 "$SUBSCRIPTION_CACHE_FILE"
+: > "$TEST_DIR/profile"
+: > "$TEST_DIR/lookups"
+RESOLVED_TEST_IP=192.0.2.51 cache_subscription_ips
+[ "$(grep -Fxc 'cache|provider|hit' "$TEST_DIR/profile")" -eq 2 ]
+[ "$(cat "$TEST_DIR/lookups")" = cache.example ]
+[ "$(cat "$SUBSCRIPTION_CACHE_FILE")" = 192.0.2.51 ]
+printf '%s\n' 'ss://x@other.example:443' > "$TEST_DIR/second"
+: > "$TEST_DIR/profile"
+: > "$TEST_DIR/lookups"
+cache_subscription_ips
+grep -Fxq 'cache|provider|miss' "$TEST_DIR/profile"
+printf '%s\n' cache.example other.example | cmp - "$TEST_DIR/lookups"
+cp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
 cp "$TEST_DIR/yaml-empty" "$TEST_DIR/first"
 {
     awk 'BEGIN { for (i=0; i<1500; i++) printf "vless://x@node-%d.example:443\n", i }' | base64

@@ -751,6 +751,10 @@ get_providers_base_dir() {
 extract_servers_from_subscription() {
     local file_path="$1"
     [ -f "$file_path" ] || return 1
+    if [ "${2:-}" != uncached ]; then
+        parsed_provider_cache "$file_path" proxy endpoints
+        return $?
+    fi
     GOMAXPROCS=1 GOGC=25 profile_run config_parse "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
         read-proxy-subscription-servers < "$file_path"
 }
@@ -1911,13 +1915,17 @@ apply_grouped_port_nft_rules_impl() {
 parsed_provider_cache() {
     local file="$1" behavior="$2" kind="$3"
     local dir="/tmp/clash/parsed_provider_cache" digest key entry work rc format=text hash=sha256sum
-    [ -f "$file" ] || return 0
+    if [ ! -f "$file" ]; then
+        [ "$kind" != endpoints ]
+        return $?
+    fi
     case "$file" in *.mrs) format=mrs ;; esac
     if [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" != "true" ]; then
         [ -z "${ASCLASH_PROFILE_FILE:-}" ] || printf 'cache|provider|miss\n' >> "$ASCLASH_PROFILE_FILE"
         case "$kind" in
             ipv4) profile_run "provider_parse_$format" extract_ipv4_cidr_from_rule_provider_file "$file" "$behavior" uncached ;;
             nested) profile_run "provider_parse_$format" extract_classical_and_ipcidr_entries "$file" uncached ;;
+            endpoints) extract_servers_from_subscription "$file" uncached ;;
         esac
         return $?
     fi
@@ -1941,6 +1949,7 @@ parsed_provider_cache() {
     case "$kind" in
         ipv4) profile_run "provider_parse_$format" extract_ipv4_cidr_from_rule_provider_file "$file" "$behavior" uncached "$hash" "$digest" > "$work" ;;
         nested) profile_run "provider_parse_$format" extract_classical_and_ipcidr_entries "$file" uncached > "$work" ;;
+        endpoints) extract_servers_from_subscription "$file" uncached > "$work" ;;
         *) rm -f "$work"; return 2 ;;
     esac
     rc=$?
