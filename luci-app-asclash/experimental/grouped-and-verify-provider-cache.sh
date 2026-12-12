@@ -1,6 +1,6 @@
 #!/bin/sh
-# Verify normalized and parsed caches against the current source. For MRS the
-# current content-keyed converted text is also required and treated as trusted.
+# Verify normalized and parsed caches against the current source, including
+# the saved conversion for MRS providers.
 set -u
 umask 077
 fail() { printf 'provider cache verify: %s\n' "$1" >&2; exit 2; }
@@ -41,7 +41,12 @@ parse_before=$("$hash" "$parse_source") || fail 'cannot hash parse source'; pars
 filter_valid_provider_entries < "$parsed" > "$work/filtered" || fail 'cannot filter parsed cache'
 LC_ALL=C sort -u "$work/filtered" > "$work/normalized" || fail 'cannot sort parsed cache'
 cmp -s "$work/normalized" "$normalized" || fail 'normalized cache differs from content-keyed parsed cache'
-"$helper" "extract-$behavior" < "$parse_source" > "$work/reparsed" || fail 'cannot reparse provider text'
+if [ "$format" = mrs ]; then
+    "$helper" parse-list mrs "$behavior" "$source" "$work/converted" "$hash" "$source_before" ||
+        fail 'cannot decode MRS source'
+    cmp -s "$work/converted" "$parse_source" || fail 'saved MRS conversion differs from source'
+fi
+"$helper" "extract-$behavior" "$hash" "$parse_before" < "$parse_source" > "$work/reparsed" || fail 'cannot reparse provider text'
 filter_valid_provider_entries < "$work/reparsed" > "$work/reparsed-filtered" || fail 'cannot filter reparsed provider'
 LC_ALL=C sort -u "$work/reparsed-filtered" > "$work/reparsed-normalized" || fail 'cannot sort reparsed provider'
 cmp -s "$work/reparsed-normalized" "$normalized" || fail 'parsed cache differs from provider text'
