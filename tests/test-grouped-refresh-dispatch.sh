@@ -112,5 +112,22 @@ fi
     [ "$ASCLASH_GROUPED_STATE" = error ]
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
     [ "$(cat "$work/rebuilds")" = update ]
+
+    hash() { :; }
+    update_rules() { exit 2; }
+    update_fakeip_whitelist_sets() {
+        [ "$grouped_refresh_defer_whitelist" = true ] || exit 3
+        grouped_refresh_whitelist_digest=next-plain
+        printf '%s\n' next > "$GROUPED_FAKEIP_DIGEST_FILE"
+    }
+    # Both digests must survive a rejected batch, including on this entry point.
+    if TEST_REJECT=1 run_update_cycle whitelist-update ready; then exit 1; fi
+    [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]
+    run_update_cycle whitelist-update ready
+    [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = next ]
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = next-plain ]
+    grep -Fq 'flush set inet clash fakeip_whitelist' "$work/submitted"
+    grep -Fq 'flush chain inet clash CLASH_GROUPED' "$work/submitted"
 )
 echo 'Grouped refresh dispatch, rollback and confirmation tests passed.'

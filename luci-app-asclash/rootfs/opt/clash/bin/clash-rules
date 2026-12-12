@@ -5162,7 +5162,11 @@ run_update_cycle() {
     update_rc=0
     prepare_firewall_config_snapshot || update_rc=$?
     if [ "$update_rc" -eq 0 ]; then
-        update_rules || update_rc=$?
+        if [ "$trigger" = whitelist-update ]; then
+            update_fakeip_whitelist_sets || update_rc=$?
+        else
+            update_rules || update_rc=$?
+        fi
     fi
     if [ "$update_rc" -ne 0 ]; then
         set_list_progress "failed"
@@ -5624,35 +5628,8 @@ case "$1" in
         exit $?
         ;;
     update-ip-whitelist)
-        hash nft 2>/dev/null || {
-            warn "Cannot update Fake-IP firewall sets without nftables/firewall4"
-            exit 1
-        }
-        acquire_update_lock || exit 0
-        ASCLASH_OPERATION_LOCK_HELD="true"
-        ASCLASH_PROGRESS_ID="whitelist-$$"
-        ASCLASH_LIST_CYCLE_ACTIVE="true"
-        begin_list_diagnostics "checking" "whitelist-$$" "whitelist-update"
-        set_list_progress "building"
-        update_rc=0
-        with_firewall_config_snapshot report update_fakeip_whitelist_sets || update_rc=$?
-        if [ "$update_rc" -eq 0 ]; then
-            finalize_grouped_list_diagnostics || update_rc=$?
-        fi
-        if [ "$update_rc" -eq 0 ]; then
-            set_list_progress "applied"
-            ASCLASH_LIST_CYCLE_PHASE="complete"
-        else
-            set_list_progress "failed"
-            ASCLASH_LIST_CYCLE_PHASE="failed"
-        fi
-        ASCLASH_LIST_CYCLE_TIME=$(date +%s 2>/dev/null)
-        case "$ASCLASH_LIST_CYCLE_TIME" in ''|*[!0-9]*) ASCLASH_LIST_CYCLE_TIME=0 ;; esac
-        write_list_diagnostics || warn "Could not save the last rule-list diagnostics report"
-        ASCLASH_LIST_CYCLE_ACTIVE="false"
-        ASCLASH_OPERATION_LOCK_HELD="false"
-        release_update_lock
-        exit "$update_rc"
+        run_update_cycle whitelist-update ready
+        exit $?
         ;;
     rule-providers-ready)
         with_firewall_config_snapshot quiet rule_provider_files_ready "${2:-}"
