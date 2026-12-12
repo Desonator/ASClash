@@ -1446,6 +1446,10 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 						if server == "" || strings.ContainsAny(server, space) {
 							return result, firewallFlowError{"proxies"}
 						}
+						server = ipv4FirewallProxyServer(server)
+						if server == "" {
+							continue
+						}
 						// A short scalar in a long YAML line would keep the whole line alive.
 						if len(source) > 4*len(server) {
 							server = strings.Clone(server)
@@ -1640,6 +1644,25 @@ func (c firewallConfig) fakeIPPolicy() string {
 		return ""
 	}
 	return c.FakeIPRange + "|" + c.FilterMode
+}
+
+func ipv4FirewallProxyServer(server string) string {
+	if !strings.ContainsRune(server, ':') {
+		return server
+	}
+	host := server
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	address, err := netip.ParseAddr(host)
+	if err != nil {
+		return server
+	}
+	address = address.Unmap()
+	if address.Is4() {
+		return address.String()
+	}
+	return ""
 }
 
 func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {

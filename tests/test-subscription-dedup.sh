@@ -70,8 +70,10 @@ proxies: # subscription
       server: not-a-proxy.example
   - {name: second, server: 'flow.example'}
   - {name: placeholder, server: 0.0.0.0}
+  - {name: ipv6, server: '[2001:db8::2]'}
+  - {name: mapped, server: '::ffff:192.0.2.3'}
 YAML
-printf '%s\n' quoted.example flow.example > "$TEST_DIR/yaml-expected"
+printf '%s\n' quoted.example flow.example 192.0.2.3 > "$TEST_DIR/yaml-expected"
 extract_servers_from_subscription "$TEST_DIR/yaml-subscription" > "$TEST_DIR/yaml-actual"
 cmp "$TEST_DIR/yaml-expected" "$TEST_DIR/yaml-actual"
 printf '%s\n' 'proxies: [{server: *missing}]' > "$TEST_DIR/yaml-invalid"

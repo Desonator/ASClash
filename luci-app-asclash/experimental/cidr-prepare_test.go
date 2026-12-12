@@ -533,6 +533,7 @@ func TestReadStaticProxyServers(t *testing.T) {
 		"proxies: [{name: proxy, server: 'static.example', ws-opts: {server: ignored.example}}]\n",
 		"proxies:\n  - {name: proxy, server: \"static.example\"} # comment\n",
 		"x-proxies: &entries\n  - name: proxy\n    server: static.example\nproxies: *entries\n",
+		"proxies:\n  - {server: '2001:db8::1'}\n  - {server: '[2001:db8::2]'}\n  - {server: static.example}\n",
 	} {
 		cfg, err := readFirewallConfig(strings.NewReader(input))
 		if err != nil || strings.Join(cfg.proxyServers, ",") != "static.example" {
@@ -541,6 +542,23 @@ func TestReadStaticProxyServers(t *testing.T) {
 	}
 	if _, err := readFirewallConfig(strings.NewReader("proxies: [{server: *missing}]\n")); err == nil {
 		t.Fatal("unresolved server alias accepted")
+	}
+	for _, tc := range []struct{ input, want string }{
+		{"proxies: [{server: '::ffff:192.0.2.3'}]", "192.0.2.3\n"},
+		{"proxies: [{server: '2001:db8::1'}]", ""},
+	} {
+		cfg, err := readFirewallConfig(strings.NewReader(tc.input))
+		if err != nil || cfg.proxyServers == nil {
+			t.Fatalf("read %q: got %v, error %v", tc.input, cfg.proxyServers, err)
+		}
+		dir := t.TempDir()
+		if err := writeFirewallConfigSnapshot(cfg, dir); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "proxy-servers"))
+		if err != nil || string(got) != tc.want {
+			t.Fatalf("proxy-servers for %q: got %q, error %v", tc.input, got, err)
+		}
 	}
 }
 
