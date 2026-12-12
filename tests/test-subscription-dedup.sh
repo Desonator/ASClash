@@ -42,8 +42,7 @@ firewall_config_snapshot="$TEST_DIR/snapshot"
 "$TEST_DIR/cidr-intersect" read-firewall-config "$TEST_DIR/snapshot" < "$CONFIG_FILE"
 extract_proxy_providers > "$TEST_DIR/providers-actual"
 cmp "$TEST_DIR/providers-expected" "$TEST_DIR/providers-actual"
-sed -n -e '/^decode_base64() {/,/^}/p' -e '/^extract_subscription_url_servers() {/,/^}/p' \
-    -e '/^extract_servers_from_subscription() {/,/^}/p' "$RULES_SCRIPT" > "$TEST_DIR/parser"
+sed -n '/^extract_servers_from_subscription() {/,/^}/p' "$RULES_SCRIPT" > "$TEST_DIR/parser"
 . "$TEST_DIR/parser"
 ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/cidr-intersect"
 printf '%s\n' 'vless://token@one.example:443' 'vmess://token@two.example?param' \
@@ -58,6 +57,19 @@ cmp "$TEST_DIR/urls-expected" "$TEST_DIR/urls-actual"
 { base64 "$TEST_DIR/urls" | tr -d '\n'; printf '\n\n'; } > "$TEST_DIR/urls-encoded"
 extract_servers_from_subscription "$TEST_DIR/urls-encoded" > "$TEST_DIR/urls-actual"
 cmp "$TEST_DIR/urls-expected" "$TEST_DIR/urls-actual"
+base64 "$TEST_DIR/urls" | sed 's/$/  /' > "$TEST_DIR/urls-wrapped"
+extract_servers_from_subscription "$TEST_DIR/urls-wrapped" > "$TEST_DIR/urls-actual"
+cmp "$TEST_DIR/urls-expected" "$TEST_DIR/urls-actual"
+printf '%s' 'ss://x@a:1' | base64 > "$TEST_DIR/urls-short"
+extract_servers_from_subscription "$TEST_DIR/urls-short" > "$TEST_DIR/urls-actual"
+printf 'a\n' | cmp - "$TEST_DIR/urls-actual"
+printf '%s' 'ss://x@url-safe.example:1#???' | base64 | tr -d '=\n' | sed 'y|+/|-_|' > "$TEST_DIR/urls-safe"
+grep -q '[-_]' "$TEST_DIR/urls-safe"
+extract_servers_from_subscription "$TEST_DIR/urls-safe" > "$TEST_DIR/urls-actual"
+printf 'url-safe.example\n' | cmp - "$TEST_DIR/urls-actual"
+{ cat "$TEST_DIR/urls-short"; printf 'dGVzdA==\n'; } > "$TEST_DIR/urls-after-padding"
+if extract_servers_from_subscription "$TEST_DIR/urls-after-padding" > "$TEST_DIR/urls-actual"; then exit 1; fi
+[ ! -s "$TEST_DIR/urls-actual" ]
 printf '%051d=invalid\n' 0 > "$TEST_DIR/urls-invalid"
 if extract_servers_from_subscription "$TEST_DIR/urls-invalid" > "$TEST_DIR/urls-actual"; then exit 1; fi
 [ ! -s "$TEST_DIR/urls-actual" ]
@@ -165,11 +177,19 @@ cache_subscription_ips
 cp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
 . "$TEST_DIR/parser"
 cp "$TEST_DIR/yaml-empty" "$TEST_DIR/first"
-cp "$TEST_DIR/urls-no-host" "$TEST_DIR/second"
-ASCLASH_UPDATE_DEFERRED=false
-cache_subscription_ips
-[ "$ASCLASH_UPDATE_DEFERRED" = true ]
-cmp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
+{
+    awk 'BEGIN { for (i=0; i<1500; i++) printf "vless://x@node-%d.example:443\n", i }' | base64
+    printf '!\n'
+} > "$TEST_DIR/urls-damaged-tail"
+for damaged in urls-no-host urls-damaged-tail; do
+    cp "$TEST_DIR/$damaged" "$TEST_DIR/second"
+    ASCLASH_UPDATE_DEFERRED=false
+    : > "$TEST_DIR/lookups"
+    cache_subscription_ips
+    [ "$ASCLASH_UPDATE_DEFERRED" = true ]
+    [ ! -s "$TEST_DIR/lookups" ]
+    cmp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
+done
 cp "$TEST_DIR/yaml-empty" "$TEST_DIR/second"
 ASCLASH_UPDATE_DEFERRED=false
 cache_subscription_ips

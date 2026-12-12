@@ -4,10 +4,12 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/md5"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -1670,7 +1672,7 @@ func readProxyURLServers(input io.Reader, output io.Writer) error {
 	scanner.Buffer(make([]byte, 16*1024), 1024*1024)
 	valid, skipped, written := 0, 0, 0
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), "\ufeff"))
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -1712,6 +1714,123 @@ func readProxyURLServers(input io.Reader, output io.Writer) error {
 		return fmt.Errorf("subscription has no confirmed IPv4 or IPv6 proxy endpoints")
 	}
 	return nil
+}
+
+func readProxyYAMLServers(input io.Reader, output io.Writer) error {
+	config, err := readFirewallConfig(input)
+	if err != nil {
+		return err
+	}
+	if config.proxyServers == nil {
+		return fmt.Errorf("subscription has no proxies section")
+	}
+	for _, server := range config.proxyServers {
+		if server != "0.0.0.0" {
+			if _, err := fmt.Fprintln(output, server); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func subscriptionBase64Character(b byte) bool {
+	return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' ||
+		b == '+' || b == '/' || b == '-' || b == '_' || b == '='
+}
+
+type proxySubscriptionBase64 struct {
+	input      *bufio.Reader
+	remainder  int
+	sawPadding bool
+}
+
+// Normalize wrapped, URL-safe and unpadded input for the standard streaming decoder.
+func (r *proxySubscriptionBase64) Read(p []byte) (int, error) {
+	n := 0
+	for n < len(p) {
+		b, err := r.input.ReadByte()
+		if err != nil {
+			if err == io.EOF && !r.sawPadding && r.remainder >= 2 {
+				for n < len(p) && r.remainder != 0 {
+					p[n] = '='
+					n++
+					r.remainder = (r.remainder + 1) % 4
+				}
+				if r.remainder != 0 {
+					return n, nil
+				}
+			}
+			return n, err
+		}
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '-':
+			b = '+'
+		case '_':
+			b = '/'
+		}
+		if !subscriptionBase64Character(b) || (r.sawPadding && b != '=') {
+			return n, fmt.Errorf("invalid Base64 proxy subscription")
+		}
+		r.sawPadding = r.sawPadding || b == '='
+		p[n] = b
+		n++
+		r.remainder = (r.remainder + 1) % 4
+	}
+	return n, nil
+}
+
+func readProxySubscriptionServers(input io.Reader, output io.Writer) error {
+	reader := bufio.NewReaderSize(input, 4096)
+	if prefix, err := reader.Peek(3); err == nil && bytes.Equal(prefix, []byte("\ufeff")) {
+		_, _ = reader.Discard(3)
+	}
+	for {
+		next, err := reader.Peek(1)
+		if err == io.EOF {
+			return fmt.Errorf("empty proxy subscription")
+		}
+		if err != nil {
+			return err
+		}
+		switch next[0] {
+		case ' ', '\t', '\r', '\n':
+			_, _ = reader.Discard(1)
+		case '#':
+			for {
+				_, err := reader.ReadSlice('\n')
+				if err != bufio.ErrBufferFull {
+					if err != nil && err != io.EOF {
+						return err
+					}
+					break
+				}
+			}
+		default:
+			prefix, err := reader.Peek(reader.Size())
+			if err != nil && err != io.EOF {
+				return err
+			}
+			first, _, _ := bytes.Cut(prefix, []byte("\n"))
+			if scheme, _, found := bytes.Cut(first, []byte("://")); found &&
+				len(scheme) != 0 && bytes.IndexAny(scheme, " \t:\r") < 0 {
+				return readProxyURLServers(reader, output)
+			}
+			first = bytes.TrimSpace(first)
+			if bytes.Equal(first, []byte("---")) {
+				return readProxyYAMLServers(reader, output)
+			}
+			for _, b := range first {
+				if b != ' ' && b != '\t' && !subscriptionBase64Character(b) {
+					return readProxyYAMLServers(reader, output)
+				}
+			}
+			decoded := base64.NewDecoder(base64.StdEncoding.Strict(), &proxySubscriptionBase64{input: reader})
+			return readProxyURLServers(decoded, output)
+		}
+	}
 }
 
 func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
@@ -2734,27 +2853,15 @@ func run(args []string) error {
 		return selectProviderRows(manifest, os.Stdin, os.Stdout, args[2] == "selected")
 	}
 	if len(args) == 1 && args[0] == "read-proxy-servers" {
-		config, err := readFirewallConfig(os.Stdin)
-		if err != nil {
-			return err
-		}
-		if config.proxyServers == nil {
-			return fmt.Errorf("subscription has no proxies section")
-		}
 		writer := bufio.NewWriter(os.Stdout)
-		for _, server := range config.proxyServers {
-			if server == "0.0.0.0" {
-				continue
-			}
-			if _, err := fmt.Fprintln(writer, server); err != nil {
-				return err
-			}
+		if err := readProxyYAMLServers(os.Stdin, writer); err != nil {
+			return err
 		}
 		return writer.Flush()
 	}
-	if len(args) == 1 && args[0] == "read-proxy-url-servers" {
+	if len(args) == 1 && args[0] == "read-proxy-subscription-servers" {
 		writer := bufio.NewWriter(os.Stdout)
-		if err := readProxyURLServers(os.Stdin, writer); err != nil {
+		if err := readProxySubscriptionServers(os.Stdin, writer); err != nil {
 			return err
 		}
 		return writer.Flush()
