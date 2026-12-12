@@ -226,5 +226,22 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     if command nft list chain inet clash tcp_redirect_prerouting >/dev/null 2>&1; then
         echo "Simulated interruption did not commit the replacement" >&2; exit 1
     fi
+    FAKE_IP_FILTER_MODE=blacklist
+    apply_nft_rules_impl "" 198.18.0.0/15 blacklist
+    command nft list chain inet clash CLASH_MARK | grep -Fq "ip daddr @proxy_servers return"
+    command nft list chain inet clash output | grep -Fq "ip saddr @proxy_servers return"
+    command nft list chain inet clash output | grep -Fq "ip daddr @proxy_servers return"
+    ip link add audit-out type veth peer name audit-out-peer
+    ip addr add 198.18.0.1/24 dev audit-out
+    ip link set audit-out up
+    ip link set audit-out-peer up
+    command nft add chain inet clash audit_output "{ type filter hook output priority -140; policy accept; }"
+    command nft add rule inet clash audit_output ip daddr 198.18.0.2 udp dport 55300 meta mark "$MARK_TPROXY" counter comment intercepted
+    command nft add rule inet clash audit_output ip daddr 198.18.0.2 udp dport 55300 meta mark 0 counter comment bypassed
+    printf x | nc -u -w 1 198.18.0.2 55300 >/dev/null 2>&1 || :
+    command nft list chain inet clash audit_output | grep -Eq "counter packets [1-9][0-9]* .*comment \"intercepted\""
+    command nft add element inet clash proxy_servers "{ 198.18.0.2 }"
+    printf x | nc -u -w 1 198.18.0.2 55300 >/dev/null 2>&1 || :
+    command nft list chain inet clash audit_output | grep -Eq "counter packets [1-9][0-9]* .*comment \"bypassed\""
 ' sh "$work"
 echo 'Full nftables rebuild commits rules and fw4 hooks together, and preserves live state on failure.'

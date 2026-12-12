@@ -70,14 +70,14 @@ done
 	PROXY_MODE=mixed MARK_TPROXY=1 MARK_TUN_UDP=3 MARK_CLASH_ROUTING=2 RESERVED_NETWORKS=
 	for FAKE_IP_FILTER_MODE in blacklist whitelist rule; do
 		apply_nft_marking_mangle 198.18.0.0/15 > "$TEST_DIR/mangle"
-		apply_nft_output_rules '' '' "$FAKE_IP_FILTER_MODE" 198.18.0.0/15 > "$TEST_DIR/output"
+		apply_nft_output_rules '' "$FAKE_IP_FILTER_MODE" 198.18.0.0/15 > "$TEST_DIR/output"
 		grep -Fq 'ip daddr 198.18.0.0/15 meta l4proto tcp' "$TEST_DIR/mangle"
 		grep -Fq 'ip daddr @fakeip_whitelist meta l4proto udp' "$TEST_DIR/mangle"
 		grep -Fq 'ip daddr @fakeip_whitelist meta mark 0 meta l4proto tcp' "$TEST_DIR/output"
 	done
 	FAKE_IP_FILTER_MODE=
 	apply_nft_marking_mangle '' > "$TEST_DIR/mangle"
-	apply_nft_output_rules '' '' '' '' > "$TEST_DIR/output"
+	apply_nft_output_rules '' '' '' > "$TEST_DIR/output"
 	grep -Fq 'meta nfproto ipv4 iifname "pppoe-wan" return' "$TEST_DIR/mangle"
 	grep -Fq 'meta nfproto ipv4 iifname "lo" return' "$TEST_DIR/mangle"
 	grep -Fq 'meta nfproto ipv4 iifname "clash-tun" return' "$TEST_DIR/mangle"
