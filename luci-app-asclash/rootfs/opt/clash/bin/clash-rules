@@ -1727,10 +1727,12 @@ prepare_grouped_text_ipcidr() {
             extract_ipv4_cidr_from_rule_provider_file "$1" ipcidr uncached "$hash" "$before" grouped-go || return 1
             ;;
         classical:*)
-            prepare_grouped_ipcidr_file "$1" grouped_provider_prepare_classical_go prepare-classical || return 1
+            prepare_grouped_ipcidr_file "$1" grouped_provider_prepare_classical_go \
+                prepare-verified-provider "$2" "$hash" "${before%% *}" || return 1
             ;;
         *)
-            prepare_grouped_ipcidr_file "$1" grouped_provider_prepare_go || return 1
+            prepare_grouped_ipcidr_file "$1" grouped_provider_prepare_go \
+                prepare-verified-provider "$2" "$hash" "${before%% *}" || return 1
             ;;
     esac
     after=$("$hash" < "$1") || return 1

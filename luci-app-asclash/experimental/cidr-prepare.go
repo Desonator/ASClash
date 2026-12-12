@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"maps"
 	"math/bits"
@@ -105,6 +106,35 @@ func scanClassicalProvider(input io.Reader, emit func(string) error) error {
 
 func prepare(input io.Reader, output io.Writer) error {
 	return prepareProvider(input, output, scanProvider)
+}
+
+func prepareVerifiedProvider(input io.Reader, output io.Writer, behavior, algorithm, expected string) error {
+	var digest hash.Hash
+	switch algorithm {
+	case "sha256sum":
+		digest = sha256.New()
+	case "md5sum":
+		digest = md5.New()
+	default:
+		return fmt.Errorf("unsupported provider checksum algorithm %q", algorithm)
+	}
+	scan := scanProvider
+	switch behavior {
+	case "ipcidr":
+	case "classical":
+		scan = scanClassicalProvider
+	default:
+		return fmt.Errorf("unsupported provider behavior %q", behavior)
+	}
+	return prepareProvider(input, output, func(input io.Reader, emit func(string) error) error {
+		if err := scan(io.TeeReader(input, digest), emit); err != nil {
+			return err
+		}
+		if fmt.Sprintf("%x", digest.Sum(nil)) != expected {
+			return errors.New("provider content changed before or during parsing")
+		}
+		return nil
+	})
 }
 
 func prepareProvider(input io.Reader, output io.Writer, scan func(io.Reader, func(string) error) error) error {
@@ -3341,6 +3371,9 @@ func run(args []string) error {
 	}
 	if len(args) == 0 {
 		return prepare(os.Stdin, os.Stdout)
+	}
+	if len(args) == 4 && args[0] == "prepare-verified-provider" {
+		return prepareVerifiedProvider(os.Stdin, os.Stdout, args[1], args[2], args[3])
 	}
 	if len(args) == 1 && args[0] == "prepare-classical" {
 		return prepareProvider(os.Stdin, os.Stdout, scanClassicalProvider)

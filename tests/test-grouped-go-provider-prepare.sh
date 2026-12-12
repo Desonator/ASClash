@@ -22,7 +22,7 @@ printf '192.0.2.128/25\n' > "$w/providers/plain.txt"
 mv "$helper" "$helper.real"
 cat > "$helper" <<'EOF'
 #!/bin/sh
-if [ "$#" -eq 0 ]; then echo partial; exit 3; fi
+if [ "$#" -eq 0 ] || [ "$1:$2" = prepare-verified-provider:ipcidr ]; then echo partial; exit 3; fi
 exec "$0.real" "$@"
 EOF
 chmod +x "$helper"
@@ -57,6 +57,31 @@ chmod +x "$helper"
 profile_run() { shift; "$@"; }
 run_grouped_renderer_stage() { "$@"; }
 ASCLASH_OPERATION_LOCK_HELD=true
+for behavior in ipcidr classical; do
+    case "$behavior" in
+        ipcidr) printf '%s\n' '192.0.2.0/24' > "$w/racing.txt" ;;
+        classical) printf '%s\n' 'IP-CIDR,192.0.2.0/24,no-resolve' > "$w/racing.txt" ;;
+    esac
+    sed 's/192\.0\.2/203.0.113/' "$w/racing.txt" > "$w/replacement.txt"
+    prepare_grouped_text_ipcidr "$w/racing.txt" "$behavior" > "$w/out"
+    grep -qx '192.0.2.0/24' "$w/out"
+    (
+        profile_run() {
+            shift
+            mv "$w/racing.txt" "$w/original.txt"
+            cp "$w/replacement.txt" "$w/racing.txt"
+            local rc=0
+            "$@" || rc=$?
+            mv -f "$w/original.txt" "$w/racing.txt"
+            return "$rc"
+        }
+        if prepare_grouped_text_ipcidr "$w/racing.txt" "$behavior" > "$w/out"; then
+            echo "Accepted substituted $behavior provider" >&2
+            exit 1
+        fi
+        [ ! -s "$w/out" ]
+    )
+done
 printf '%s' 'KLUv/SA+BQEAeE1SUwEBAAAAAP//wAAC/wYAMwkYijAgwVJghYABFAE=' | base64 -d > "$w/provider.mrs"
 prepare_grouped_text_ipcidr "$w/provider.mrs" ipcidr > "$w/cold"
 prepare_grouped_text_ipcidr "$w/provider.mrs" ipcidr > "$w/warm"
