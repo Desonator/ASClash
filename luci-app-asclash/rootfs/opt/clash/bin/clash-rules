@@ -1944,7 +1944,7 @@ parsed_provider_cache() {
     command -v sha256sum >/dev/null 2>&1 || hash=md5sum
     digest=$(profile_run provider_hash "$hash" "$file" 2>/dev/null) || return 2
     digest=${digest%% *}
-    local cache_version=v2
+    local cache_version=v3
     [ "$format" = mrs ] || cache_version=v5
     [ "$kind" != nested ] || cache_version=v6
     if [ "$format:$kind" = text:ipv4 ] || [ "$kind" = endpoints ]; then
@@ -2037,7 +2037,7 @@ extract_ipv4_cidr_from_rule_provider_file() {
             fi
             # The locked parsed-provider cache already hashed these bytes.
             # Both conversion and parsed-cache publication still recheck them.
-            conversion_key="v1_${behavior}_${conversion_digest%% *}"
+            conversion_key="v2_${behavior}_${conversion_digest%% *}"
             conversion_entry="$conversion_dir/$conversion_key.txt"
             if [ -f "$conversion_entry" ] && [ ! -L "$conversion_entry" ]; then
                 parse_file="$conversion_entry"
@@ -2046,12 +2046,14 @@ extract_ipv4_cidr_from_rule_provider_file() {
                 if [ "${6:-}" = grouped-go ]; then
                     grouped_output=$(mktemp /tmp/clash/provider_mrs_grouped.XXXXXX) || { rm -f "$cache_file"; return 2; }
                     if ! GOMAXPROCS=1 profile_run provider_mrs_fused_go \
-                        /opt/clash/lib/grouped-go/cidr-intersect prepare-grouped-mrs "$file" "$cache_file" > "$grouped_output"; then
+                        /opt/clash/lib/grouped-go/cidr-intersect prepare-grouped-mrs "$file" "$cache_file" \
+                        "$conversion_hash" "${conversion_digest%% *}" > "$grouped_output"; then
                         rm -f "$cache_file" "$grouped_output"
                         return 2
                     fi
                 elif ! GOMAXPROCS=1 profile_run provider_mrs_decode_go \
-                    /opt/clash/lib/grouped-go/cidr-intersect parse-list mrs ipcidr "$file" "$cache_file"; then
+                    /opt/clash/lib/grouped-go/cidr-intersect parse-list mrs ipcidr "$file" "$cache_file" \
+                    "$conversion_hash" "${conversion_digest%% *}"; then
                     rm -f "$cache_file"
                     return 2
                 fi
@@ -2060,7 +2062,7 @@ extract_ipv4_cidr_from_rule_provider_file() {
                     rm -f "$cache_file" ${grouped_output:+"$grouped_output"}
                     return 2
                 }
-                if [ "v1_${behavior}_${after_conversion%% *}" != "$conversion_key" ]; then
+                if [ "${after_conversion%% *}" != "${conversion_digest%% *}" ]; then
                     rm -f "$cache_file" ${grouped_output:+"$grouped_output"}
                     return 2
                 fi
@@ -2069,12 +2071,12 @@ extract_ipv4_cidr_from_rule_provider_file() {
                     local staged old conversion_count=1 conversion_bytes
                     conversion_bytes=$(wc -c < "$cache_file")
                     if [ "$conversion_bytes" -le 16777216 ]; then
-                        for old in "$conversion_dir"/v1_*.txt; do
+                        for old in "$conversion_dir"/v[12]_*.txt; do
                             [ -f "$old" ] && [ ! -L "$old" ] || continue
                             conversion_count=$((conversion_count + 1))
                             conversion_bytes=$((conversion_bytes + $(wc -c < "$old")))
                         done
-                        for old in "$conversion_dir"/v1_*.txt; do
+                        for old in "$conversion_dir"/v[12]_*.txt; do
                             [ "$conversion_count" -le 64 ] && [ "$conversion_bytes" -le 16777216 ] && break
                             [ -f "$old" ] && [ ! -L "$old" ] || continue
                             conversion_count=$((conversion_count - 1))

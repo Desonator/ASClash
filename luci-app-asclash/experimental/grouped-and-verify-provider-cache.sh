@@ -8,19 +8,20 @@ fail() { printf 'provider cache verify: %s\n' "$1" >&2; exit 2; }
 rules=$1 source=$2 behavior=$3 normalized=$4 parsed_dir=$5
 [ -r "$rules" ] && [ -s "$source" ] && [ -r "$source" ] && [ -r "$normalized" ] || fail 'source or cache unreadable'
 case "$behavior" in classical|ipcidr) ;; *) fail 'unsupported behavior' ;; esac
-grep -Fq 'local cache_version=v2' "$rules" &&
+grep -Fq 'local cache_version=v3' "$rules" &&
     grep -Fq 'digest|$behavior|$kind|$format|$cache_version' "$rules" || fail 'unsupported parsed-cache key format'
 hash=sha256sum
 command -v "$hash" >/dev/null 2>&1 || hash=md5sum
 source_before=$("$hash" "$source") || fail 'cannot hash source'; source_before=${source_before%% *}
-format=text; case "$source" in *.mrs) format=mrs ;; esac
-key=$(printf '%s\n' "$source_before|$behavior|ipv4|$format|v2" | "$hash") || fail 'cannot derive key'; key=${key%% *}
+format=text cache_version=v6
+case "$source" in *.mrs) format=mrs cache_version=v3 ;; esac
+key=$(printf '%s\n' "$source_before|$behavior|ipv4|$format|$cache_version" | "$hash") || fail 'cannot derive key'; key=${key%% *}
 parsed="$parsed_dir/$key.parsed"
 [ -f "$parsed" ] && [ ! -L "$parsed" ] && [ -r "$parsed" ] || fail 'content-keyed parsed cache missing'
 parse_source=$source
 if [ "$format" = mrs ]; then
     conversion_dir=${ASCLASH_MRS_CACHE_DIR:-/opt/clash/lst/mrs_cache}
-    parse_source="$conversion_dir/v1_${behavior}_${source_before}.txt"
+    parse_source="$conversion_dir/v2_${behavior}_${source_before}.txt"
     [ -f "$parse_source" ] && [ ! -L "$parse_source" ] && [ -r "$parse_source" ] || fail 'content-keyed MRS conversion missing'
 fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/asclash-provider-check.XXXXXX") || fail 'cannot create temporary directory'

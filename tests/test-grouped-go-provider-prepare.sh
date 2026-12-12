@@ -83,6 +83,38 @@ for behavior in ipcidr classical; do
     )
 done
 printf '%s' 'KLUv/SA+BQEAeE1SUwEBAAAAAP//wAAC/wYAMwkYijAgwVJghYABFAE=' | base64 -d > "$w/provider.mrs"
+printf '%s' 'KLUv/SA+8QEATVJTAQEAAAAAAAAAAQAAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAAAAP//ywBxAAAAAAAAAAAAAAD//8sAcf8=' |
+    base64 -d > "$w/replacement.mrs"
+cp "$w/provider.mrs" "$w/racing.mrs"
+for stage in provider_mrs_decode_go provider_mrs_fused_go; do
+    (
+        profile_run() {
+            local current_stage="$1" status=0
+            shift
+            if [ "$current_stage" != "$stage" ]; then
+                "$@"
+                return $?
+            fi
+            mv "$w/racing.mrs" "$w/original.mrs"
+            cp "$w/replacement.mrs" "$w/racing.mrs"
+            "$@" || status=$?
+            mv -f "$w/original.mrs" "$w/racing.mrs"
+            return "$status"
+        }
+        parse_racing_mrs() {
+            case "$stage" in
+                provider_mrs_decode_go) extract_ipv4_cidr_from_rule_provider_file "$w/racing.mrs" ipcidr uncached ;;
+                provider_mrs_fused_go) prepare_grouped_text_ipcidr "$w/racing.mrs" ipcidr ;;
+            esac
+        }
+        if parse_racing_mrs > "$w/out"; then
+            echo "Accepted substituted MRS provider via $stage" >&2
+            exit 1
+        fi
+        [ ! -s "$w/out" ]
+        [ -z "$(find "$w/mrs-cache" -type f -print)" ]
+    )
+done
 prepare_grouped_text_ipcidr "$w/provider.mrs" ipcidr > "$w/cold"
 prepare_grouped_text_ipcidr "$w/provider.mrs" ipcidr > "$w/warm"
 cmp "$w/cold" "$w/warm"

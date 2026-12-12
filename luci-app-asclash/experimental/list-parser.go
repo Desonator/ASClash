@@ -61,13 +61,18 @@ func runListParser(args []string) error {
 	if len(args) == 3 && args[0] == "prepare-direct-mrs-cache" {
 		return writeDirectMRSCache(args[1], args[2], os.Stdin, os.Stdout)
 	}
-	if len(args) == 3 && args[0] == "prepare-grouped-mrs" {
+	if (len(args) == 3 || len(args) == 5) && args[0] == "prepare-grouped-mrs" {
 		input, err := os.Open(args[1])
 		if err != nil {
 			return err
 		}
 		defer input.Close()
 		return writeListFile(args[2], func(cache *os.File) error {
+			if len(args) == 5 {
+				return verifyProviderStream(input, args[3], args[4], func(verified io.Reader) error {
+					return prepareGroupedMRS(verified, cache, os.Stdout)
+				})
+			}
 			return prepareGroupedMRS(input, cache, os.Stdout)
 		})
 	}
@@ -83,8 +88,8 @@ func runListParser(args []string) error {
 	if args[0] != "parse-list" {
 		return run(args)
 	}
-	if len(args) != 5 {
-		return errors.New("usage: parse-list text|yaml|mrs ipcidr|classical|grouped|direct INPUT OUTPUT")
+	if len(args) != 5 && !(len(args) == 7 && args[1] == "mrs") {
+		return errors.New("usage: parse-list text|yaml|mrs ipcidr|classical|grouped|direct INPUT OUTPUT [HASH DIGEST]")
 	}
 	input, err := os.Open(args[3])
 	if err != nil {
@@ -93,6 +98,11 @@ func runListParser(args []string) error {
 	defer input.Close()
 
 	return writeListFile(args[4], func(output *os.File) error {
+		if len(args) == 7 {
+			return verifyProviderStream(input, args[5], args[6], func(verified io.Reader) error {
+				return parseList(verified, output, args[1], args[2])
+			})
+		}
 		return parseList(input, output, args[1], args[2])
 	})
 }
