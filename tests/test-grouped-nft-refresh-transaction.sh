@@ -74,6 +74,14 @@ unshare -Urn sh -eu -c '
     "$nft" -j -s list table inet clash > "$w/live-table"
     "$nft" delete set inet clash audit_concat
     "$w/helper" verify-grouped-ipv4-sets "$w/new" "$w/new-whitelist" < "$w/live-table"
+    "$nft" insert rule inet clash CLASH_MARK ip daddr 192.0.2.1 jump CLASH_GROUPED comment duplicate-jump
+    "$nft" -j -s list table inet clash > "$w/duplicate-jump"
+    if "$w/helper" verify-grouped-ipv4-sets "$w/new" "$w/new-whitelist" < "$w/duplicate-jump" 2>/dev/null; then
+        echo "A duplicate grouped jump was accepted" >&2
+        exit 1
+    fi
+    handle=$("$nft" -a list chain inet clash CLASH_MARK | awk "/duplicate-jump/ {print \$NF}")
+    "$nft" delete rule inet clash CLASH_MARK handle "$handle"
     if "$w/helper" verify-grouped-ipv4-sets "$w/old" "$w/new-whitelist" < "$w/live-table" 2>/dev/null; then
         echo "Old grouped sets were accepted as the live sets" >&2
         exit 1

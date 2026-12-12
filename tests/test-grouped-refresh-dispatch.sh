@@ -51,7 +51,11 @@ nft() {
         plain=192.0.2.0/25 grouped=192.0.2.128/25
         [ "${TEST_DRIFT:-false}" != true ] || plain=192.0.2.0/24
         [ "${TEST_GROUPED_DRIFT:-false}" != true ] || grouped=192.0.2.0/24
-        printf '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","elem":["%s"]}},{"set":{"family":"inet","table":"clash","name":"fp_0123456789ab","type":"ipv4_addr","elem":["%s"]}}]}\n' "$plain" "$grouped"
+        printf '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","elem":["%s"]}},{"set":{"family":"inet","table":"clash","name":"fp_0123456789ab","type":"ipv4_addr","elem":["%s"]}}' "$plain" "$grouped"
+        if [ "${TEST_MISSING_JUMP:-false}" != true ]; then
+            printf '%s' ',{"rule":{"family":"inet","table":"clash","chain":"CLASH_MARK","expr":[{"jump":{"target":"CLASH_GROUPED"}}]}}'
+        fi
+        printf ']}\n'
         return 0
     fi
     [ "$1" = -f ] || return 1
@@ -77,7 +81,7 @@ TEST_NFT_RC=143 try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 1 ]
 [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
 [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
-for drift in TEST_DRIFT TEST_GROUPED_DRIFT; do
+for drift in TEST_DRIFT TEST_GROUPED_DRIFT TEST_MISSING_JUMP; do
     rc=0
     (export "$drift=true"; try_grouped_refresh_transaction new-plain new) || rc=$?
     [ "$rc" -eq 1 ]

@@ -451,7 +451,13 @@ func mergeIPv4Ranges(ranges []ipv4Range) []ipv4Range {
 	return merged
 }
 
-func readNftIPv4Sets(input io.Reader) (map[string][]json.RawMessage, error) {
+type nftClashSnapshot struct {
+	sets                     map[string][]json.RawMessage
+	groupedJumps             int
+	unconditionalGroupedJump bool
+}
+
+func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 	var response struct {
 		NFTables []struct {
 			Set *struct {
@@ -461,22 +467,42 @@ func readNftIPv4Sets(input io.Reader) (map[string][]json.RawMessage, error) {
 				Type   json.RawMessage   `json:"type"`
 				Elem   []json.RawMessage `json:"elem"`
 			} `json:"set"`
+			Rule *struct {
+				Family string `json:"family"`
+				Table  string `json:"table"`
+				Chain  string `json:"chain"`
+				Expr   []struct {
+					Jump *struct {
+						Target string `json:"target"`
+					} `json:"jump"`
+				} `json:"expr"`
+			} `json:"rule"`
 		} `json:"nftables"`
 	}
 	if err := json.NewDecoder(input).Decode(&response); err != nil {
-		return nil, err
+		return nftClashSnapshot{}, err
 	}
-	sets := make(map[string][]json.RawMessage)
+	snapshot := nftClashSnapshot{sets: make(map[string][]json.RawMessage)}
 	for _, entry := range response.NFTables {
 		set := entry.Set
 		if set != nil && set.Family == "inet" && set.Table == "clash" && string(set.Type) == `"ipv4_addr"` {
-			if _, exists := sets[set.Name]; exists {
-				return nil, fmt.Errorf("duplicate live nft set %s", set.Name)
+			if _, exists := snapshot.sets[set.Name]; exists {
+				return nftClashSnapshot{}, fmt.Errorf("duplicate live nft set %s", set.Name)
 			}
-			sets[set.Name] = set.Elem
+			snapshot.sets[set.Name] = set.Elem
+		}
+		rule := entry.Rule
+		if rule == nil || rule.Family != "inet" || rule.Table != "clash" || rule.Chain != "CLASH_MARK" {
+			continue
+		}
+		for _, expression := range rule.Expr {
+			if expression.Jump != nil && expression.Jump.Target == "CLASH_GROUPED" {
+				snapshot.groupedJumps++
+				snapshot.unconditionalGroupedJump = len(rule.Expr) == 1
+			}
 		}
 	}
-	return sets, nil
+	return snapshot, nil
 }
 
 func verifyNftIPv4Set(input io.Reader, expectedPath, name string) error {
@@ -484,11 +510,11 @@ func verifyNftIPv4Set(input io.Reader, expectedPath, name string) error {
 	if err != nil {
 		return err
 	}
-	sets, err := readNftIPv4Sets(input)
+	snapshot, err := readNftClashSnapshot(input)
 	if err != nil {
 		return err
 	}
-	return verifyNftIPv4Ranges(sets, expected, name)
+	return verifyNftIPv4Ranges(snapshot.sets, expected, name)
 }
 
 func verifyNftIPv4Ranges(sets map[string][]json.RawMessage, expected []ipv4Range, name string) error {
@@ -2101,10 +2127,14 @@ func verifyGroupedIPv4Sets(input io.Reader, batchPath, whitelistPath string) err
 	if err != nil {
 		return err
 	}
-	liveSets, err := readNftIPv4Sets(input)
+	live, err := readNftClashSnapshot(input)
 	if err != nil {
 		return err
 	}
+	if live.groupedJumps != 1 || !live.unconditionalGroupedJump {
+		return fmt.Errorf("live CLASH_MARK must jump unconditionally to CLASH_GROUPED exactly once")
+	}
+	liveSets := live.sets
 	if err := verifyNftIPv4Ranges(liveSets, expectedWhitelist, "fakeip_whitelist"); err != nil {
 		return err
 	}
