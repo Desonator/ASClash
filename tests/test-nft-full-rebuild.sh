@@ -186,6 +186,24 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     fi
     command nft -s list table inet clash > "$w/direct-after"
     cmp "$w/direct-before" "$w/direct-after"
+    printf "192.0.2.0/24\n" > "$FAKEIP_WHITELIST_IPS_FILE"
+    if (
+        awk() {
+            for file do :; done
+            if [ "$file" = "$FAKEIP_WHITELIST_IPS_FILE" ]; then
+                printf "%s\n" "add element inet clash fakeip_whitelist { 192.0.2.0/24 }"
+                return 1
+            fi
+            command awk "$@"
+        }
+        apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    ); then
+        echo "Partial Fake-IP CIDR batch was accepted" >&2
+        exit 1
+    fi
+    command nft -s list table inet clash > "$w/plain-after"
+    cmp "$w/direct-before" "$w/plain-after"
+    rm -f "$FAKEIP_WHITELIST_IPS_FILE"
     ip -4 rule add pref 777 fwmark 0x3 lookup 101
     ip -4 rule add pref 1001 fwmark 0x3/0xff lookup 101
     if policy_rule_exists 0x3 101 1001; then echo "foreign policy rule accepted" >&2; exit 1; fi
