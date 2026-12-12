@@ -755,8 +755,9 @@ extract_servers_from_subscription() {
         parsed_provider_cache "$file_path" proxy endpoints
         return $?
     fi
+    shift 2
     GOMAXPROCS=1 GOGC=25 profile_run config_parse "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
-        read-proxy-subscription-servers < "$file_path"
+        read-proxy-subscription-servers "$@" < "$file_path"
 }
 
 # Function to extract IP addresses from all subscription files
@@ -1946,7 +1947,7 @@ parsed_provider_cache() {
     local cache_version=v2
     [ "$format" = mrs ] || cache_version=v5
     [ "$kind" != nested ] || cache_version=v6
-    if [ "$format:$kind" = text:ipv4 ]; then
+    if [ "$format:$kind" = text:ipv4 ] || [ "$kind" = endpoints ]; then
         cache_version=v6
     fi
     key=$(printf '%s\n' "$digest|$behavior|$kind|$format|$cache_version" | "$hash") || return 2
@@ -1964,7 +1965,7 @@ parsed_provider_cache() {
     case "$kind" in
         ipv4) profile_run "provider_parse_$format" extract_ipv4_cidr_from_rule_provider_file "$file" "$behavior" uncached "$hash" "$digest" > "$work" ;;
         nested) profile_run "provider_parse_$format" extract_classical_and_ipcidr_entries "$file" uncached "$hash" "$digest" > "$work" ;;
-        endpoints) extract_servers_from_subscription "$file" uncached > "$work" ;;
+        endpoints) extract_servers_from_subscription "$file" uncached "$hash" "$digest" > "$work" ;;
         *) rm -f "$work"; return 2 ;;
     esac
     rc=$?

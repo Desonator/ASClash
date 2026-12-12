@@ -200,6 +200,36 @@ cache_subscription_ips
 cp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
 . "$TEST_DIR/parser"
 ASCLASH_OPERATION_LOCK_HELD=true
+(
+    eval "$(sed -n '/^extract_servers_from_subscription() {/,/^}/p' "$RULES_SCRIPT" |
+        sed '1s/^extract_servers_from_subscription/read_subscription/')"
+    subscription="$TEST_DIR/racing-subscription"
+    printf '%s\n' 'ss://x@original.example:443' > "$subscription"
+    extract_servers_from_subscription() {
+        if [ "${2:-}" != uncached ]; then
+            read_subscription "$@"
+            return $?
+        fi
+        local status=0
+        mv "$1" "$1.original"
+        printf '%s\n' 'ss://x@replacement.example:443' > "$1"
+        read_subscription "$@" || status=$?
+        mv -f "$1.original" "$1"
+        return "$status"
+    }
+    if extract_servers_from_subscription "$subscription" > "$TEST_DIR/racing-result"; then
+        echo 'Subscription cache accepted a substituted file' >&2
+        exit 1
+    fi
+    [ ! -s "$TEST_DIR/racing-result" ]
+    [ "$(find "$TEST_DIR/parsed_provider_cache" -type f | wc -l)" -eq 0 ]
+    . "$TEST_DIR/parser"
+    [ "$(extract_servers_from_subscription "$subscription")" = original.example ]
+    [ "$(extract_servers_from_subscription "$subscription")" = original.example ]
+    [ "$(extract_servers_from_subscription "$TEST_DIR/urls-safe")" = url-safe.example ]
+    extract_servers_from_subscription "$TEST_DIR/yaml-subscription" > "$TEST_DIR/racing-result"
+    cmp "$TEST_DIR/yaml-expected" "$TEST_DIR/racing-result"
+)
 printf '%s\n' 'ss://x@cache.example:443' > "$TEST_DIR/first"
 cp "$TEST_DIR/first" "$TEST_DIR/second"
 : > "$TEST_DIR/profile"

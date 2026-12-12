@@ -3322,8 +3322,16 @@ func run(args []string) error {
 		}
 		return writer.Flush()
 	}
-	if len(args) == 1 && args[0] == "read-proxy-subscription-servers" {
+	if (len(args) == 1 || len(args) == 3) && args[0] == "read-proxy-subscription-servers" {
 		writer := bufio.NewWriter(os.Stdout)
+		if len(args) == 3 {
+			if err := verifyProviderStream(os.Stdin, args[1], args[2], func(input io.Reader) error {
+				return readProxySubscriptionServers(input, writer)
+			}); err != nil {
+				return err
+			}
+			return writer.Flush()
+		}
 		if err := readProxySubscriptionServers(os.Stdin, writer); err != nil {
 			return err
 		}
