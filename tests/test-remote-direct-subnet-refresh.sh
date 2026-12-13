@@ -7,6 +7,7 @@ mock_root=$work
 DIRECT_SUBNETS_PENDING_FILE="$work/pending"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 sed -n -e '/^direct_subnet_elements() {/,/^}/p' -e '/^publish_direct_subnets() {/,/^}/p' \
+    -e '/^verify_live_direct_subnets() {/,/^}/p' \
     -e '/^direct_subnets_refresh_timestamp() {/,/^}/p' "$rules" |
     sed -e "s@/opt/clash/direct-subnets-cache.json@$work/cache@" \
         -e "s@/tmp/clash/direct-subnets.updated@$work/updated@" \
@@ -28,7 +29,12 @@ case "$1" in
         fi
         ;;
     verify-direct-subnet-set)
-        read -r subnet < "$2" && grep -Fxq "{\"auto-merge\":true,\"elem\":[\"$subnet\"]}"
+        read -r subnet < "$2" || exit 1
+        if [ -n "$3" ]; then
+            grep -Fxq 'auto-merge' "$3" && grep -Fxq "{\"elem\":[\"$subnet\"]}"
+        else
+            grep -Fxq "{\"auto-merge\":true,\"elem\":[\"$subnet\"]}"
+        fi
         ;;
 esac
 EOF
@@ -49,6 +55,7 @@ nft() {
             return 0
             ;;
         "-t list set inet clash direct_subnets") [ "${missing_set:-0}" = 0 ]; return $? ;;
+        "-a -s -t list set inet clash direct_subnets") printf '%s\n' 'auto-merge'; return 0 ;;
         "-j -s list set inet clash direct_subnets")
             if [ -n "${expected_during_readback:-}" ]; then
                 grep -Fxq "$expected_during_readback" "$mock_root/cache" || return 1
@@ -56,7 +63,11 @@ nft() {
             if [ "${drift_after_apply:-0}" = 1 ]; then
                 printf '%s\n' '{"auto-merge":true,"elem":["192.0.2.0/24","203.0.113.0/24"]}'
             elif grep -Fq '198.51.100.0/24' "$mock_root/applied"; then
-                printf '%s\n' '{"auto-merge":true,"elem":["198.51.100.0/24"]}'
+                if [ "${legacy_readback:-0}" = 1 ]; then
+                    printf '%s\n' '{"elem":["198.51.100.0/24"]}'
+                else
+                    printf '%s\n' '{"auto-merge":true,"elem":["198.51.100.0/24"]}'
+                fi
             else
                 printf '%s\n' '{"auto-merge":true,"elem":["192.0.2.0/24"]}'
             fi
@@ -123,6 +134,12 @@ if drift_after_apply=1 publish_direct_subnets "$source" "$work/cache" "$work/sta
 reject_publish=1 expected_during_readback=cached publish_direct_subnets "$source" "$work/cache" "$work/stage" recover
 grep -Fxq 'add element inet clash direct_subnets { 198.51.100.0/24 }' "$work/applied"
 grep -Fxq cached "$work/cache"
+[ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
+: > "$DIRECT_SUBNETS_PENDING_FILE"
+reject_check=1 reject_apply=1 publish_direct_subnets "$source" "$work/cache" "$work/stage" recover
+[ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
+: > "$DIRECT_SUBNETS_PENDING_FILE"
+legacy_readback=1 reject_check=1 reject_apply=1 publish_direct_subnets "$source" "$work/cache" "$work/stage" recover
 [ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
 
 # An interrupted first refresh must leave the public cache absent.

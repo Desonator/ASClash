@@ -5610,10 +5610,31 @@ direct_subnet_source() {
     sed -n 's/^DIRECT_SUBNETS_URL=//p' "$SETTINGS_FILE" | tail -n 1
 }
 
+verify_live_direct_subnets() {
+    local work="$1" helper="$2" text_snapshot=""
+    if ! nft -j -s list set inet clash direct_subnets > "$work/live"; then
+        warn "Could not read the live DIRECT subnet set"
+        return 1
+    fi
+    if ! grep -Eq '"auto-merge"[[:space:]]*:' "$work/live"; then
+        text_snapshot="$work/live.text"
+        if ! nft -a -s -t list set inet clash direct_subnets > "$text_snapshot" ||
+           ! nft -j -s list set inet clash direct_subnets > "$work/live.after" ||
+           ! cmp -s "$work/live" "$work/live.after"; then
+            warn "Could not confirm a stable DIRECT subnet set"
+            return 1
+        fi
+    fi
+    if ! GOMAXPROCS=1 GOGC=25 "$helper" verify-direct-subnet-set "$work/direct-subnets" "$text_snapshot" < "$work/live"; then
+        warn "Live DIRECT subnet set did not match the expected set"
+        return 1
+    fi
+}
+
 publish_direct_subnets() {
     local source="$1" candidate="$2" work="$3" mode="${4:-}"
     local cache="/opt/clash/direct-subnets-cache.json" helper="/opt/clash/lib/grouped-go/cidr-intersect"
-    local active=false tables failure="" text_snapshot=""
+    local active=false apply=false tables
     [ "$(direct_subnet_source)" = "$source" ] || return 1
     [ ! -d "$cache" ] || { warn "DIRECT subnet cache path is a directory"; return 1; }
     if [ "$mode" != ready ]; then
@@ -5626,41 +5647,27 @@ publish_direct_subnets() {
     fi
     if printf '%s\n' "$tables" | grep -Fxq "table inet clash"; then
         nft -t list set inet clash direct_subnets >/dev/null 2>&1 || return 1
-        if [ "$mode" != ready ]; then
-            {
-                printf '%s\n' 'flush set inet clash direct_subnets' &&
-                direct_subnet_elements "$work/direct-subnets"
-            } > "$work/batch" || return 1
-        fi
-        nft -c -f "$work/batch" || return 1
         active=true
+        if [ "$mode" != recover ] || ! verify_live_direct_subnets "$work" "$helper" >/dev/null 2>&1; then
+            if [ "$mode" != ready ]; then
+                {
+                    printf '%s\n' 'flush set inet clash direct_subnets' &&
+                    direct_subnet_elements "$work/direct-subnets"
+                } > "$work/batch" || return 1
+            fi
+            nft -c -f "$work/batch" || return 1
+            apply=true
+        fi
     fi
     cmp -s "$SETTINGS_FILE" "$work/settings" && cmp -s "$CONFIG_FILE" "$work/config" || return 1
-    if [ "$active" = true ]; then
+    if [ "$apply" = true ]; then
         # An interrupted apply must bypass the next periodic freshness check.
         : > "$DIRECT_SUBNETS_PENDING_FILE" || return 1
         if ! nft -f "$work/batch"; then
-            failure="DIRECT subnet transaction failed; the previous firewall set remains active"
-        elif ! nft -j -s list set inet clash direct_subnets > "$work/live"; then
-            failure="Could not read the applied DIRECT subnet set"
-        else
-            if ! grep -Eq '"auto-merge"[[:space:]]*:' "$work/live"; then
-                text_snapshot="$work/live.text"
-                if ! nft -a -s -t list set inet clash direct_subnets > "$text_snapshot" ||
-                   ! nft -j -s list set inet clash direct_subnets > "$work/live.after" ||
-                   ! cmp -s "$work/live" "$work/live.after"; then
-                    failure="Could not confirm a stable DIRECT subnet set"
-                fi
-            fi
-            if [ -z "$failure" ] &&
-               ! GOMAXPROCS=1 GOGC=25 "$helper" verify-direct-subnet-set "$work/direct-subnets" "$text_snapshot" < "$work/live"; then
-                failure="Applied DIRECT subnet set did not match the candidate"
-            fi
+            warn "DIRECT subnet transaction failed; the previous firewall set remains active"
+            return 1
         fi
-    fi
-    if [ -n "$failure" ]; then
-        warn "$failure"
-        return 1
+        verify_live_direct_subnets "$work" "$helper" || return 1
     fi
     if [ "$mode" != recover ] && ! mv -f "$candidate" "$cache"; then
         if [ "$active" = true ]; then
@@ -5672,7 +5679,7 @@ publish_direct_subnets() {
     fi
     rm -f "$DIRECT_SUBNETS_PENDING_FILE" || warn "Could not clear the pending DIRECT subnet refresh"
     if [ "$mode" = recover ]; then
-        [ "$active" != true ] || msg "DIRECT subnet set recovered from saved configuration"
+        [ "$apply" != true ] || msg "DIRECT subnet set recovered from saved configuration"
     elif [ "$active" = true ]; then
         msg "DIRECT subnet cache updated and applied to firewall"
     else
