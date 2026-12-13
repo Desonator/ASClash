@@ -70,6 +70,21 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     rm -rf "$NFT_REBUILD_PENDING"
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
     verify_unchanged_grouped_policy
+    (
+        # Keep the grouped chain and sets intact, but move its jump ahead of bypass.
+        jump_handle=$(command nft -a list chain inet clash CLASH_MARK |
+            sed -n "/jump CLASH_GROUPED/s/.*# handle //p")
+        command nft delete rule inet clash CLASH_MARK handle "$jump_handle"
+        command nft insert rule inet clash CLASH_MARK jump CLASH_GROUPED
+        if verify_unchanged_grouped_policy; then
+            echo "Accepted a grouped jump moved ahead of bypass rules" >&2
+            exit 1
+        fi
+    )
+    # Restore the canonical parent chain for subsequent checks.
+    apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+    rm -rf "$NFT_REBUILD_PENDING"
     command nft add element inet clash fp_0123456789ab "{ 192.0.2.99 }"
     if verify_unchanged_grouped_policy; then exit 1; fi
     command nft delete element inet clash fp_0123456789ab "{ 192.0.2.99 }"
