@@ -149,8 +149,9 @@ grep -Fq 'PUT /providers/proxies/Subscription failed (HTTP 401)' "$work/messages
 grep -Fq 'Local firewall and subscription update failed (exit 1)' "$work/messages"
 rm -f "$work/http" "$work/local" "$work/messages"
 LOCAL_FIXTURE=persistent DROP_ROUTE_DURING_RETRY=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
-[ "$(grep -Fc 'PUT /providers/proxies/Subscription' "$work/http")" -eq 1 ]
-[ "$(cat "$work/local")" = wan-update ]
+printf '%s\n' 'GET /providers/proxies' 'PUT /providers/proxies/Subscription' | cmp - "$work/http"
+[ ! -e "$work/local" ]
+grep -Fq 'Stopping the provider update because the uplink changed' "$work/messages"
 [ -e "$work/route-missing" ]
 rm -f "$work/route-missing"
 
@@ -246,11 +247,11 @@ wait "$old_update"
 [ "$reconnect_recorded" = true ]
 [ "$provider_gets_before_release" -eq 1 ]
 for n in 1 2 3 4 5; do
-    [ "$(grep -Fxc wan-update "$work/local")" -lt 2 ] || break
+    if [ -f "$work/local" ] && grep -Fxq wan-update "$work/local"; then break; fi
     /bin/sleep 1
 done
-cat "$work/expected" "$work/expected" | cmp - "$work/http"
-[ "$(grep -Fxc wan-update "$work/local")" -eq 2 ]
+{ printf '%s\n' 'GET /providers/proxies'; cat "$work/expected"; } | cmp - "$work/http"
+[ "$(cat "$work/local")" = wan-update ]
 [ ! -e "$work/reconnect" ]
 
 printf '%s\n' 'external-controller: 192.0.2.10:9090' > "$work/config.yaml"

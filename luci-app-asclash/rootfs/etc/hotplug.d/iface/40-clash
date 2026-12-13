@@ -172,8 +172,17 @@ prepare_provider_api() {
     fi
 }
 
+stop_if_wan_changed() {
+    if { [ "$INTERFACE" != wan ] || [ ! -f "$reconnect_wan" ]; } && has_uplink_route; then
+        return 0
+    fi
+    msg "Stopping the provider update because the uplink changed"
+    exit 0
+}
+
 api_request() {
     local method="$1" path="$2" output="$3" timeout="$4" status rc=0
+    stop_if_wan_changed
     status=$(curl -s --noproxy '*' --path-as-is --connect-timeout 2 --max-time "$timeout" \
         $CURL_TLS_OPTION --config "$AUTH_CONFIG" -X "$method" \
         -o "$output" -w '%{http_code}' "${API}${path}" 2>/dev/null) || rc=$?
@@ -203,8 +212,9 @@ update_http_providers() {
         api_request PUT "/providers/$kind/$name" /dev/null 15 || rc=$?
         if [ "$kind" = proxies ] && [ "$rc" -eq 75 ] && [ "$retry_available" -eq 1 ]; then
             retry_available=0
+            stop_if_wan_changed
             sleep 3
-            if has_uplink_route && pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1; then
+            if pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1; then
                 msg "Retrying the proxy provider update after a temporary failure"
                 rc=0
                 api_request PUT "/providers/$kind/$name" /dev/null 15 || rc=$?
@@ -232,11 +242,14 @@ fi
 
 # Reconcile the local lists even if a remote provider failed. The cache
 # layer can retain its previous snapshot when an input is unavailable.
+stop_if_wan_changed
 update_result=0
 /opt/clash/bin/clash-rules wan-update >/dev/null 2>&1 || update_result=$?
 if [ "$update_result" -eq 75 ]; then
+    stop_if_wan_changed
     sleep 5
-    if has_uplink_route && pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1; then
+    stop_if_wan_changed
+    if pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1; then
         msg "Retrying the deferred local WAN update"
         update_result=0
         /opt/clash/bin/clash-rules wan-update >/dev/null 2>&1 || update_result=$?
