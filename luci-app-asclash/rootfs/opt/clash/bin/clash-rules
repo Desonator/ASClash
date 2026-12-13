@@ -5020,7 +5020,7 @@ prepare_firewall_config_snapshot() {
 # reload or changes made by another program.
 capture_grouped_refresh_policy() (
     [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = true ] || exit 1
-    local verified_clash="${1:-}" previous_policy="${2:-}" stage
+    local verified_clash="${1:-}" previous_policy="${2:-}" clash_snapshot="${3:-}" stage
     if [ -n "$verified_clash" ]; then
         # The grouped transaction only changes the clash table.
         local checksum
@@ -5092,7 +5092,10 @@ capture_grouped_refresh_policy() (
     (
         cd "$stage" || exit 1
         LC_ALL=C sha256sum ./*
-    )
+    ) || exit 1
+    if [ -n "$clash_snapshot" ]; then
+        mv -f "$stage/clash" "$clash_snapshot" || exit 1
+    fi
 )
 
 grouped_atomic_refresh_enabled() {
@@ -5325,9 +5328,8 @@ try_grouped_refresh_transaction() (
     printf '%s\n' "${checksum%% *}" > "$stage/digest" &&
         printf '%s\n' "$source_digest" > "$stage/applied" &&
         printf '%s\n' "$whitelist_digest" > "$stage/whitelist" || fallback staging-failed
-    # The transaction replaces CLASH_GROUPED, leaving the parent chain ordered as before.
-    nft -j -s list chain inet clash CLASH_MARK > "$stage/mark-before" || fallback live-parent-unavailable
-    capture_grouped_refresh_policy > "$stage/current" || fallback live-policy-unavailable
+    # Keep the same snapshot that is hashed for the pre-commit policy comparison.
+    capture_grouped_refresh_policy "" "" "$stage/clash-before" > "$stage/current" || fallback live-policy-unavailable
     if ! cmp -s "$stage/current" "$GROUPED_REFRESH_POLICY_FILE"; then
         local components
         components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
@@ -5369,7 +5371,7 @@ try_grouped_refresh_transaction() (
         fi
         text_snapshot="$stage/live-policy.text"
     fi
-    if ! GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-policy "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" "$stage/mark-before" "$text_snapshot" < "$stage/live-policy"; then
+    if ! GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-policy "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" "$stage/clash-before" "$text_snapshot" < "$stage/live-policy"; then
         warn "Fake-IP policy submitted but live sets and rules could not be confirmed"
         exit 1
     fi

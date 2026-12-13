@@ -35,7 +35,12 @@ md5sum "$work/fakeip_port_groups.nft" | cut -d' ' -f1 > "$GROUPED_FAKEIP_BATCH_C
 cp "$work/fakeip_port_groups.nft" "$work/previous"
 profile_run() { shift; "$@"; }
 render_grouped_port_nft_batch() { sed 's@192.0.2.0/25@192.0.2.128/25@' "$work/previous" > "$1"; }
-capture_grouped_refresh_policy() { printf '%s  ./routes\n' "${TEST_POLICY:-before}"; }
+capture_grouped_refresh_policy() {
+    if [ -n "${3:-}" ]; then
+        TEST_MOVED_JUMP=false TEST_MISSING_JUMP=false nft -j -s list table inet clash > "$3" || return 1
+    fi
+    printf '%s  ./routes\n' "${TEST_POLICY:-before}"
+}
 remember_grouped_refresh_policy() {
     if [ "$#" -gt 0 ]; then
         cmp "$1" "$work/verified-policy" || return 1
@@ -75,6 +80,11 @@ nft() {
             false:true) printf ',%s' "$direct" ;;
             *) printf ',%s,%s' "$direct" "$jump" ;;
         esac
+        for chain in mangle output device_bypass; do
+            verdict=return
+            [ ! -f "$work/drift-$chain" ] || verdict=drop
+            printf ',{"rule":{"family":"inet","table":"clash","chain":"%s","expr":[{"%s":null}]}}' "$chain" "$verdict"
+        done
         printf ',{"rule":{"family":"inet","table":"clash","chain":"CLASH_GROUPED","expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"@fp_0123456789ab"}},{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":%s}},{"counter":{"packets":4,"bytes":200}},{"mangle":{"key":{"meta":{"key":"mark"}},"value":%s}}]}}' "$port" "$mark"
         printf ']}\n'
         return 0
@@ -88,6 +98,7 @@ nft() {
     [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] || exit 2
     cp "$2" "$work/submitted"
     [ "${TEST_REJECT:-0}" -eq 0 ] || return 1
+    [ -z "${TEST_BYPASS_DRIFT:-}" ] || : > "$work/drift-$TEST_BYPASS_DRIFT"
     return "${TEST_NFT_RC:-0}"
 }
 
@@ -115,6 +126,17 @@ for drift in TEST_DRIFT TEST_GROUPED_DRIFT TEST_MISSING_JUMP TEST_PORT_DRIFT TES
     [ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
     cmp "$work/previous" "$work/fakeip_port_groups.nft"
+    remember_grouped_refresh_policy
+done
+for chain in mangle output device_bypass; do
+    if TEST_BYPASS_DRIFT="$chain" try_grouped_refresh_transaction new-plain new; then
+        echo "Confirmed atomic refresh after $chain changed" >&2
+        exit 1
+    fi
+    [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
+    [ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
+    [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
+    rm "$work/drift-$chain"
     remember_grouped_refresh_policy
 done
 if TEST_MIXED_AUTO_MERGE=true TEST_TEXT_HANDLE=99 try_grouped_refresh_transaction new-plain new; then

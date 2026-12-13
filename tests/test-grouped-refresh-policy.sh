@@ -49,6 +49,10 @@ msg() { printf '%s\n' "$*"; }
 capture_grouped_refresh_policy > "$work/baseline"
 capture_grouped_refresh_policy > "$work/current"
 cmp "$work/baseline" "$work/current"
+capture_grouped_refresh_policy "" "" "$work/clash-before" > "$work/current"
+cmp "$work/baseline" "$work/current"
+checksum=$(sha256sum < "$work/clash-before")
+[ "${checksum%% *}" = "$(awk '$2=="./clash" {print $1}' "$work/current")" ]
 remember_grouped_refresh_policy
 cmp "$work/baseline" "$GROUPED_REFRESH_POLICY_FILE"
 NFT_REVISION=2 nft -j -s list table inet clash > "$work/verified-clash"
