@@ -212,9 +212,14 @@ async function checkDirectSourceAliases() {
 
 async function checkDirectStatusPolling() {
     const source = 'https://raw.githubusercontent.com/example/lists/main/direct.txt';
-    let callback, reads = 0, rebuilds = 0, inode = 1, count = '7', unavailable = false;
+    let callback, reads = 0, rebuilds = 0, firewallRebuilds = 0, inode = 1, count = '7', unavailable = false;
     let configUnavailable = false;
     let settings = 'DIRECT_SUBNETS_URL=' + source;
+    const makeCard = (count, open) => {
+        const faq = { open };
+        return { count, querySelector() { return faq; } };
+    };
+    let card = makeCard(count, true);
     const context = {
         root: { isConnected: true },
         document: { hidden: false },
@@ -237,7 +242,12 @@ async function checkDirectStatusPolling() {
         L: { resolveDefault(promise, fallback) { return promise.catch(() => fallback); } },
         view_asclash_utils: { githubSubnetListKey: value => value },
         window: { location: { reload() { assert.fail('DIRECT refresh must not reload the page'); } } },
-        firewallContainer: { querySelectorAll() { return []; }, replaceChildren() { rebuilds++; } },
+        directContainer: {
+            querySelector() { return card?.querySelector() ?? null; },
+            replaceChildren(next = null) { card = next; rebuilds++; }
+        },
+        buildDirectStatusCard() { return context.directStatus.rows.length ? makeCard(context.directStatus.total, false) : null; },
+        firewallContainer: { querySelectorAll() { return []; }, replaceChildren() { firewallRebuilds++; } },
         buildFirewallSections() { return []; },
         setInterval(fn) { callback = fn; return 1; },
         clearInterval() {}
@@ -256,6 +266,9 @@ async function checkDirectStatusPolling() {
     await callback();
     assert.strictEqual(reads, 2, 'An unsuccessful query must be retried');
     assert.strictEqual(context.directStatus.total, '9');
+    assert.strictEqual(firewallRebuilds, 0, 'DIRECT changes must leave other firewall cards in place');
+    assert.strictEqual(card.count, '9');
+    assert.strictEqual(card.querySelector().open, true, 'Refresh must preserve the DIRECT FAQ state');
     assert.strictEqual(rebuilds, 1);
     inode++;
     count = '10';
@@ -266,7 +279,12 @@ async function checkDirectStatusPolling() {
     settings = 'DIRECT_SUBNETS_URL=';
     await callback();
     assert.strictEqual(context.directStatus.rows.length, 0, 'Removing all sources removes the status card');
+    assert.strictEqual(card, null);
     assert.strictEqual(rebuilds, 3);
+    settings = 'DIRECT_SUBNETS_URL=' + source;
+    await callback();
+    assert.strictEqual(card.count, '10');
+    assert.strictEqual(firewallRebuilds, 0);
 }
 
 (async () => {

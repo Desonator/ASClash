@@ -851,7 +851,11 @@ return view.extend({
             whitelistSections.push(groupedBlock);
 
         }
-        if (directStatus?.rows.length) {
+        return whitelistSections;
+        }
+
+        function buildDirectStatusCard() {
+            if (!directStatus?.rows.length) return null;
             const countLabel = _('CIDR entries');
             const githubBlock = E('div', { id: 'asclash-direct-status', class: 'asclash-firewall-card', style: whitelistCardStyle }, [
                 E('div', { class: 'asclash-card-heading', style: 'display:flex;align-items:center;margin-bottom:8px;' }, [
@@ -885,11 +889,11 @@ return view.extend({
                 ])
             ]);
             combineFaqWithHeading(githubBlock);
-            whitelistSections.unshift(githubBlock);
-        }
-        return whitelistSections;
+            return githubBlock;
         }
 
+        const directCard = buildDirectStatusCard();
+        const directContainer = E('div', {}, directCard ? [directCard] : []);
         const firewallContainer = E('div', {}, buildFirewallSections());
         const runtimeBadges = E('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' });
         const root = E('div', {}, [
@@ -897,6 +901,7 @@ return view.extend({
             createASClashUpdateSection(runtimeBadges),
             view_asclash_kernel.createKernelManagementSection(runtimeBadges),
             createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights),
+            directContainer,
             firewallContainer,
             view_asclash_utils.createVersionFooter()
         ]);
@@ -956,7 +961,19 @@ return view.extend({
                     }
                 }
 
-                if (directChanged || whitelistChanged) {
+                if (directChanged) {
+                    const wasOpen = directContainer.querySelector('.asclash-faq')?.open;
+                    const card = buildDirectStatusCard();
+                    if (card) {
+                        const details = card.querySelector('.asclash-faq');
+                        if (details) details.open = !!wasOpen;
+                        directContainer.replaceChildren(card);
+                    } else {
+                        directContainer.replaceChildren();
+                    }
+                }
+
+                if (whitelistChanged) {
                     const expandedCards = new Set(Array.from(firewallContainer.querySelectorAll('.asclash-firewall-card'))
                         .filter(card => card.querySelector('.asclash-faq')?.open).map(card => card.id));
                     firewallContainer.replaceChildren(...buildFirewallSections());
