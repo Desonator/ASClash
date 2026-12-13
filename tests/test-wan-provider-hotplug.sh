@@ -18,6 +18,7 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/var/run/asclash-wan-provider-update@$work/lock@g" \
     -e "s@/var/run/asclash-wan-provider-pending@$work/pending@g" \
     -e "s@/var/run/asclash-wan-provider-reconnect@$work/reconnect@g" \
+    -e "s@/var/run/asclash-uplink-provider-@$work/uplink-@g" \
     -e "s@/etc/hotplug.d/iface/40-clash@$work/hotplug@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scalar.sh"
@@ -80,7 +81,11 @@ EOF
 cat > "$work/bin/ip" <<'EOF'
 #!/bin/sh
 [ ! -e "$TEST_ROOT/route-missing" ] || exit 0
-printf '%s\n' 'default dev pppoe-wan scope link'
+if [ -e "$TEST_ROOT/backup-route" ]; then
+    printf '%s\n' 'default dev pppoe-backup scope link'
+else
+    printf '%s\n' 'default dev pppoe-wan scope link'
+fi
 EOF
 cat > "$work/bin/bypass-dns" <<'EOF'
 #!/bin/sh
@@ -253,6 +258,44 @@ done
 { printf '%s\n' 'GET /providers/proxies'; cat "$work/expected"; } | cmp - "$work/http"
 [ "$(cat "$work/local")" = wan-update ]
 [ ! -e "$work/reconnect" ]
+flock -w 2 "$work/lockfile" true
+
+# A backup uplink taking the default route must get one turn after the old
+# uplink stops its in-flight provider request.
+rm -f "$work/http" "$work/local" "$work/messages" "$work/provider-held" "$work/release-provider"
+HOLD_PROVIDER=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" &
+old_update=$!
+for n in 1 2 3 4 5; do
+    [ -e "$work/provider-held" ] && break
+    /bin/sleep 1
+done
+[ -e "$work/provider-held" ]
+: > "$work/backup-route"
+ACTION=ifup INTERFACE=backup DEVICE=pppoe-backup sh "$work/hotplug"
+ACTION=ifup INTERFACE=backup DEVICE=pppoe-backup sh "$work/hotplug"
+provider_gets_before_release=$(grep -Fxc 'GET /providers/proxies' "$work/http")
+: > "$work/release-provider"
+wait "$old_update"
+[ "$provider_gets_before_release" -eq 1 ]
+for n in 1 2 3 4 5; do
+    if [ -f "$work/local" ] && grep -Fxq wan-update "$work/local"; then break; fi
+    /bin/sleep 1
+done
+{ printf '%s\n' 'GET /providers/proxies'; cat "$work/expected"; } | cmp - "$work/http"
+[ "$(cat "$work/local")" = wan-update ]
+grep -Fq 'WAN up (iface=backup dev=pppoe-backup)' "$work/messages"
+flock -w 2 "$work/uplink-pppoe-backup.flock" true
+
+# The queued event may lose its route before getting the common lock.
+rm -f "$work/http" "$work/local"
+(
+    flock -n 8
+    ACTION=ifup INTERFACE=backup DEVICE=pppoe-backup sh "$work/hotplug" 8>&-
+    rm -f "$work/backup-route"
+) 8>>"$work/lockfile"
+flock -w 2 "$work/uplink-pppoe-backup.flock" true
+[ ! -e "$work/http" ]
+[ ! -e "$work/local" ]
 
 printf '%s\n' 'external-controller: 192.0.2.10:9090' > "$work/config.yaml"
 rm -f "$work/http" "$work/local"

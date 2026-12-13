@@ -56,6 +56,14 @@ fi
 # only when it already owns a default route.
 [ "$INTERFACE" = "wan" ] || has_uplink_route || exit 0
 
+# Reserve one running or queued refresh per alternate uplink. The waiter
+# inherits the descriptor so duplicate events coalesce while it waits.
+if [ "$INTERFACE" != wan ] && [ "${ASCLASH_WAN_PROVIDER_WAIT:-0}" != 1 ]; then
+    case "$DEVICE" in ''|*[!a-zA-Z0-9_.:@-]*) exit 1 ;; esac
+    exec 7>>"/var/run/asclash-uplink-provider-$DEVICE.flock" || exit 1
+    flock -n 7 || exit 0
+fi
+
 # Keep the lock inode stable. An interrupted process cannot leave it locked
 # once the last child using its descriptor has exited.
 exec 8>>/var/run/asclash-wan-provider-update.flock || exit 1
@@ -69,19 +77,27 @@ if [ "$ACTION" = ifupdate ]; then
     done
     [ -f "$pending_wan" ] || exit 0
 else
-    if [ "${ASCLASH_WAN_RECONNECT_WAIT:-0}" = 1 ]; then
+    if [ "${ASCLASH_WAN_PROVIDER_WAIT:-0}" = 1 ]; then
         flock 8 || exit 1
-        exec 9>&-
-        [ -f "$reconnect_wan" ] || exit 0
+        if [ "$INTERFACE" = wan ]; then
+            exec 9>&-
+            [ -f "$reconnect_wan" ] || exit 0
+        else
+            has_uplink_route || exit 0
+        fi
     elif ! flock -n 8; then
-        [ "$INTERFACE" = wan ] && [ -f "$reconnect_wan" ] || exit 0
+        if [ "$INTERFACE" = wan ] && [ ! -f "$reconnect_wan" ]; then
+            exit 0
+        fi
         # Leave hotplug free to handle later interface events while one
-        # reconnect waits behind the current provider refresh.
+        # update waits behind the current provider refresh.
         (
             exec 8>&-
-            exec 9>>/var/run/asclash-wan-provider-reconnect.flock || exit 1
-            flock -n 9 || exit 0
-            ASCLASH_WAN_RECONNECT_WAIT=1 exec /bin/sh /etc/hotplug.d/iface/40-clash
+            if [ "$INTERFACE" = wan ]; then
+                exec 9>>/var/run/asclash-wan-provider-reconnect.flock || exit 1
+                flock -n 9 || exit 0
+            fi
+            ASCLASH_WAN_PROVIDER_WAIT=1 exec /bin/sh /etc/hotplug.d/iface/40-clash
         ) </dev/null >/dev/null 2>&1 &
         exit 0
     fi
