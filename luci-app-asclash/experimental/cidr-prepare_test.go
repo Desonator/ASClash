@@ -515,6 +515,8 @@ func TestDirectSubnetRefreshTimestamp(t *testing.T) {
 	multi := fmt.Sprintf(`{"sources":[%s,{"source":%q,"updated":100,"rows":[]}]}`, single, second)
 	negative := fmt.Sprintf(`{"source":%q,"updated":-1,"rows":["198.51.100.0/24"]}`, second)
 	multiNegative := fmt.Sprintf(`{"sources":[%s,%s]}`, single, negative)
+	future := fmt.Sprintf(`{"source":%q,"updated":301,"rows":["198.51.100.0/24"]}`, second)
+	multiFuture := fmt.Sprintf(`{"sources":[%s,%s]}`, single, future)
 	oversize := fmt.Sprintf(`{"source":%q,"updated":200,"rows":[%s""]}`, first, strings.Repeat(`"","`, directSubnetMaxMRSRows))
 	for _, tc := range []struct {
 		payload string
@@ -526,6 +528,8 @@ func TestDirectSubnetRefreshTimestamp(t *testing.T) {
 		{multi, second, 100},
 		{negative, second, 0},
 		{multiNegative, first + " " + second, 0},
+		{future, second, 0},
+		{multiFuture, first + " " + second, 0},
 		{single, first + " " + second, 0},
 		{oversize, first, 0},
 		{fmt.Sprintf(`{"source":%q,"updated":200,"rows":[42]}`, first), first, 0},
@@ -534,7 +538,7 @@ func TestDirectSubnetRefreshTimestamp(t *testing.T) {
 		if err := os.WriteFile(cache, []byte(tc.payload), 0600); err != nil {
 			t.Fatal(err)
 		}
-		got, err := directSubnetRefreshTimestamp(cache, tc.sources)
+		got, err := directSubnetRefreshTimestamp(cache, tc.sources, 300)
 		if err != nil || got != tc.want {
 			t.Fatalf("timestamp = %d, %v; want %d", got, err, tc.want)
 		}
@@ -563,7 +567,7 @@ func TestDirectSubnetCacheDocument(t *testing.T) {
 			if cached := loadDirectSubnetCache(path, source); (cached.Source != "") != tc.valid {
 				t.Errorf("cache loaded = %t, want %t", cached.Source != "", tc.valid)
 			}
-			if updated, err := directSubnetRefreshTimestamp(path, source); err != nil || (updated == 200) != tc.valid {
+			if updated, err := directSubnetRefreshTimestamp(path, source, 300); err != nil || (updated == 200) != tc.valid {
 				t.Errorf("cache timestamp = %d, %v, valid = %t", updated, err, tc.valid)
 			}
 		})

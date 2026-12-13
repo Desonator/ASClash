@@ -3060,7 +3060,7 @@ type directSubnetFreshness struct {
 	Sources []directSubnetFreshness `json:"sources"`
 }
 
-func directSubnetRefreshTimestamp(path, source string) (int64, error) {
+func directSubnetRefreshTimestamp(path, source string, now int64) (int64, error) {
 	selected := strings.Fields(source)
 	if len(selected) > directSubnetMaxSources {
 		return 0, fmt.Errorf("too many GitHub subnet sources")
@@ -3083,7 +3083,9 @@ func directSubnetRefreshTimestamp(path, source string) (int64, error) {
 		var updated int64
 		for _, entry := range entries {
 			if entry.Source == raw && entry.Rows <= directSubnetMaxMRSRows {
-				updated = max(0, entry.Updated)
+				if entry.Updated > 0 && entry.Updated <= now {
+					updated = entry.Updated
+				}
 				break
 			}
 		}
@@ -3429,8 +3431,16 @@ func run(args []string) error {
 	if len(args) == 1 && args[0] == "direct-subnet-export-cgi" {
 		return exportDirectSubnetCGI()
 	}
-	if len(args) == 3 && args[0] == "direct-subnet-refresh-timestamp" {
-		updated, err := directSubnetRefreshTimestamp(args[1], args[2])
+	if (len(args) == 3 || len(args) == 4) && args[0] == "direct-subnet-refresh-timestamp" {
+		now := time.Now().Unix()
+		if len(args) == 4 {
+			var err error
+			now, err = strconv.ParseInt(args[3], 10, 64)
+			if err != nil {
+				return err
+			}
+		}
+		updated, err := directSubnetRefreshTimestamp(args[1], args[2], now)
 		if err != nil {
 			return err
 		}

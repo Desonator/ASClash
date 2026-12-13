@@ -109,13 +109,15 @@ esac
 EOF
 chmod +x "$work/status"
 printf '100\n' > "$work/cache"
-[ "$(direct_subnets_refresh_timestamp "$source" "$work/cache" "$work/status")" = 100 ]
-[ "$(direct_subnets_refresh_timestamp "$source" "$work/cache" "$work/status")" = 100 ]
+[ "$(direct_subnets_refresh_timestamp "$source" "$work/cache" "$work/status" 300)" = 100 ]
+[ "$(direct_subnets_refresh_timestamp "$source" "$work/cache" "$work/status" 301)" = 100 ]
 [ "$(wc -l < "$work/status-calls")" -eq 1 ]
 printf '200\n' > "$work/cache"
-[ "$(direct_subnets_refresh_timestamp "$source" "$work/cache" "$work/status")" = 200 ]
-[ "$(direct_subnets_refresh_timestamp "$source $source.changed" "$work/cache" "$work/status")" = 200 ]
+[ "$(direct_subnets_refresh_timestamp "$source" "$work/cache" "$work/status" 300)" = 200 ]
+[ "$(direct_subnets_refresh_timestamp "$source $source.changed" "$work/cache" "$work/status" 300)" = 200 ]
 [ "$(wc -l < "$work/status-calls")" -eq 3 ]
+[ "$(direct_subnets_refresh_timestamp "$source $source.changed" "$work/cache" "$work/status" 299)" = 200 ]
+[ "$(wc -l < "$work/status-calls")" -eq 4 ]
 grep -Fxq direct-subnet-refresh-timestamp "$work/status-calls"
 echo 'GitHub subnet update, stale source and rollback checks passed.'
 

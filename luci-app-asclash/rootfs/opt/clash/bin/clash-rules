@@ -5739,21 +5739,24 @@ refresh_multiple_direct_subnets() (
 )
 
 direct_subnets_refresh_timestamp() {
-    local source="$1" cache="$2" helper="$3"
-    local memo=/tmp/clash/direct-subnets.updated digest="" key="" saved updated after tmp
+    local source="$1" cache="$2" helper="$3" now="$4"
+    local memo=/tmp/clash/direct-subnets.updated digest="" key="" saved checked updated after tmp
     if [ -f "$cache" ]; then
         digest=$(sha256sum < "$cache") || return 1
-        key=$(printf 'v2\n%s\n%s\n' "$source" "${digest%% *}" | sha256sum) || return 1
+        key=$(printf 'v3\n%s\n%s\n' "$source" "${digest%% *}" | sha256sum) || return 1
         key=${key%% *}
-        if [ -r "$memo" ] && IFS='|' read -r saved updated < "$memo" && [ "$saved" = "$key" ]; then
-            case "$updated" in ''|*[!0-9]*) ;; *) printf '%s\n' "$updated"; return 0 ;; esac
+        if [ -r "$memo" ] && IFS='|' read -r saved checked updated < "$memo" && [ "$saved" = "$key" ]; then
+            case "$checked:$updated" in
+                :*|*:|*[!0-9:]*) ;;
+                *) if [ "$checked" -le "$now" ]; then printf '%s\n' "$updated"; return 0; fi ;;
+            esac
         fi
     fi
-    updated=$("$helper" direct-subnet-refresh-timestamp "$cache" "$source") || return 1
+    updated=$("$helper" direct-subnet-refresh-timestamp "$cache" "$source" "$now") || return 1
     case "$updated" in ''|*[!0-9]*) return 1 ;; esac
     if [ -n "$key" ] && after=$(sha256sum < "$cache") && [ "$after" = "$digest" ] &&
        tmp=$(mktemp "${memo}.XXXXXX"); then
-        printf '%s|%s\n' "$key" "$updated" > "$tmp" && mv -f "$tmp" "$memo" || rm -f "$tmp"
+        printf '%s|%s|%s\n' "$key" "$now" "$updated" > "$tmp" && mv -f "$tmp" "$memo" || rm -f "$tmp"
     fi
     printf '%s\n' "$updated"
 }
@@ -5773,8 +5776,8 @@ refresh_direct_subnets() (
     source=$(direct_subnet_source) || exit 1
     [ -n "$source" ] || exit 0
     if [ "${1:-}" = periodic ]; then
-        updated=$(direct_subnets_refresh_timestamp "$source" "$cache" "$helper") || exit 1
         now=$(date +%s) || exit 1
+        updated=$(direct_subnets_refresh_timestamp "$source" "$cache" "$helper" "$now") || exit 1
         [ "${updated:-0}" -le "$now" ] && [ "$((now - ${updated:-0}))" -lt 86400 ] && exit 0
     fi
     work=$(mktemp -d /opt/clash/.direct-subnets.XXXXXX) || exit 1
