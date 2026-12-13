@@ -5614,6 +5614,7 @@ publish_direct_subnets() {
     local cache="/opt/clash/direct-subnets-cache.json" helper="/opt/clash/lib/grouped-go/cidr-intersect"
     local active=false tables failure="" text_snapshot=""
     [ "$(direct_subnet_source)" = "$source" ] || return 1
+    [ ! -d "$cache" ] || { warn "DIRECT subnet cache path is a directory"; return 1; }
     if [ "$prepared" != ready ]; then
         cp "$SETTINGS_FILE" "$work/settings" && cp "$CONFIG_FILE" "$work/config" || return 1
         GOMAXPROCS=1 GOGC=25 "$helper" read-firewall-config "$work" "$work/settings" "$candidate" < "$work/config" || return 1
@@ -5634,10 +5635,6 @@ publish_direct_subnets() {
         active=true
     fi
     cmp -s "$SETTINGS_FILE" "$work/settings" && cmp -s "$CONFIG_FILE" "$work/config" || return 1
-    if [ -f "$cache" ]; then
-        cp -p "$cache" "$work/previous" || return 1
-    fi
-    mv -f "$candidate" "$cache" || return 1
     if [ "$active" = true ]; then
         if ! nft -f "$work/batch"; then
             failure="DIRECT subnet transaction failed; the previous firewall set remains active"
@@ -5659,12 +5656,15 @@ publish_direct_subnets() {
         fi
     fi
     if [ -n "$failure" ]; then
-        if [ -f "$work/previous" ]; then
-            mv -f "$work/previous" "$cache" || warn "Could not restore previous direct-subnet cache"
-        else
-            rm -f "$cache"
-        fi
         warn "$failure"
+        return 1
+    fi
+    if ! mv -f "$candidate" "$cache"; then
+        if [ "$active" = true ]; then
+            warn "DIRECT subnet set applied but the cache could not be published"
+        else
+            warn "Could not publish the DIRECT subnet cache"
+        fi
         return 1
     fi
     if [ "$active" = true ]; then

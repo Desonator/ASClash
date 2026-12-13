@@ -31,6 +31,10 @@ chmod +x "$work/helper"
 direct_subnet_source() { sed -n 's/^DIRECT_SUBNETS_URL=//p' "$SETTINGS_FILE"; }
 msg() { :; }
 warn() { printf '%s\n' "$*" >&2; }
+mv() {
+    [ "${reject_publish:-0}" = 0 ] || return 1
+    command mv "$@"
+}
 nft() {
     case "$*" in
         "-t list tables")
@@ -41,6 +45,9 @@ nft() {
             ;;
         "-t list set inet clash direct_subnets") [ "${missing_set:-0}" = 0 ]; return $? ;;
         "-j -s list set inet clash direct_subnets")
+            if [ -n "${expected_during_readback:-}" ]; then
+                grep -Fxq "$expected_during_readback" "$mock_root/cache" || return 1
+            fi
             if [ "${drift_after_apply:-0}" = 1 ]; then
                 printf '%s\n' '{"auto-merge":true,"elem":["192.0.2.0/24","198.51.100.0/24"]}'
             else
@@ -54,6 +61,7 @@ nft() {
         -f)
             [ "${reject_apply:-0}" = 0 ] || return 1
             cp "$2" "$mock_root/applied"
+            if [ "${interrupt_after_apply:-0}" = 1 ]; then exit 17; fi
             ;;
     esac
 }
@@ -74,11 +82,16 @@ grep -Fxq old "$work/cache"
 [ ! -e "$work/applied" ]
 printf '%s\n' new > "$work/stage/candidate"
 if publish_direct_subnets "$source.changed" "$work/stage/candidate" "$work/stage"; then exit 1; fi
+rc=0
+(interrupt_after_apply=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage") || rc=$?
+[ "$rc" -eq 17 ]
+grep -Fxq old "$work/cache"
+[ -f "$work/applied" ]
 if drift_after_apply=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"; then exit 1; fi
 grep -Fxq old "$work/cache"
 [ -f "$work/applied" ]
 printf '%s\n' new > "$work/stage/candidate"
-publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"
+expected_during_readback=old publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"
 grep -Fxq new "$work/cache"
 grep -Fxq 'flush set inet clash direct_subnets' "$work/applied"
 grep -Fxq 'add element inet clash direct_subnets { 192.0.2.0/24 }' "$work/applied"
@@ -90,6 +103,18 @@ grep -Fxq new "$work/cache"
 printf '%s\n' cached > "$work/stage/candidate"
 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage" ready
 grep -Fxq cached "$work/cache"
+
+printf '%s\n' unpublished > "$work/stage/candidate"
+if reject_publish=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage" 2> "$work/publish-error"; then exit 1; fi
+grep -Fxq cached "$work/cache"
+grep -Fq 'set applied but the cache could not be published' "$work/publish-error"
+
+# An interrupted first refresh must leave the public cache absent.
+rm "$work/cache"
+rc=0
+(interrupt_after_apply=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage") || rc=$?
+[ "$rc" -eq 17 ]
+[ ! -e "$work/cache" ]
 
 # With a readable firewall and no Clash table the next start can use the cache.
 rm "$work/applied"
