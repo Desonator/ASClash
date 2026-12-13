@@ -588,7 +588,30 @@ function createFaq(id, content) {
     return { button, panel };
 }
 
+function githubSubnetListKey(value) {
+    const match = /^https:\/\/(github\.com|raw\.githubusercontent\.com|cdn\.jsdelivr\.net)\/([^?#\s]+)$/.exec(value);
+    if (!match) return null;
+    try {
+        const [, host, path] = match;
+        const parts = decodeURIComponent(path).split('/');
+        if (host === 'cdn.jsdelivr.net') {
+            if (parts[0] !== 'gh' || parts.length < 4) return null;
+            parts.shift();
+            const ref = parts[1].indexOf('@');
+            if (ref >= 0) parts.splice(1, 1, parts[1].slice(0, ref), parts[1].slice(ref + 1));
+        } else if (host === 'github.com') {
+            if (parts.length < 5 || !['blob', 'raw'].includes(parts[2])) return null;
+            parts.splice(2, 1);
+        }
+        if (parts.length < 4 || parts.some(part => !part || part === '.' || part === '..')) return null;
+        return 'https://raw.githubusercontent.com/' + parts.join('/');
+    } catch (_error) {
+        return null;
+    }
+}
+
 return L.Class.extend({
+    githubSubnetListKey,
     createVersionFooter: createVersionFooter,
     createFaq,
     proxyModeLabel,

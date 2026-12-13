@@ -6,6 +6,7 @@ const vm = require('vm');
 const root = path.resolve(__dirname, '..');
 const kernel = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/kernel.js'), 'utf8');
 const status = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/status.js'), 'utf8');
+const utilsSource = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/utils.js'), 'utf8');
 
 const compareVersions = vm.runInNewContext(
     status.slice(status.indexOf('function compareASClashVersions('), status.indexOf('function createASClashUpdateSection(')) +
@@ -179,6 +180,30 @@ async function checkConfigReadFailure(isWhitelistMode) {
     assert.equal(cidrReads, isWhitelistMode ? 6 : 0, "Only visible CIDR cards should poll summaries and digests");
 }
 
+async function checkDirectSourceAliases() {
+    const raw = 'https://raw.githubusercontent.com/example/lists/main/direct.txt';
+    const alias = 'https://github.com/example/lists/blob/main/direct.txt';
+    const missing = 'https://raw.githubusercontent.com/example/lists/main/missing.txt';
+    const other = 'https://raw.githubusercontent.com/example/lists/main/other.txt';
+    const utils = new Function('L', 'rpc', utilsSource)({ Class: { extend: value => value } }, { declare() {} });
+    const browserFs = {
+        async read(file) {
+            return file === '/opt/clash/settings' ? 'DIRECT_SUBNETS_URL=' + [alias, missing, raw, other].join(' ') : '';
+        },
+        async exec(_command, args) {
+            assert.deepStrictEqual(args, ['direct-subnets-status', 'sources']);
+            return { code: 0, stdout: '11|0\n7|200\n0|0\n7|200\n5|100\n' };
+        }
+    };
+    const view = new Function('view', 'view_asclash_utils', 'L', 'fs', status)(
+        { extend: value => value }, { ...utils, bumpRpcTimeout() {} },
+        { resolveDefault: (promise, fallback) => promise.catch(() => fallback) }, browserFs
+    );
+    const data = await view.load();
+    assert.strictEqual(data.githubTotal, '11');
+    assert.deepStrictEqual(data.githubRows, [{ source: alias, count: '7' }, { source: other, count: '5' }]);
+}
+
 (async () => {
     const stale = await simulatePackageUpdate('done|4.8.6.2');
     assert.strictEqual(stale.flushReloads(), 0, 'An old completion must not reload a newly opened view');
@@ -193,6 +218,7 @@ async function checkConfigReadFailure(isWhitelistMode) {
     await checkCidrReadFailure();
     await checkConfigReadFailure(false);
     await checkConfigReadFailure(true);
+    await checkDirectSourceAliases();
     console.log('Status page targeted refresh, package update retry and RPC isolation passed');
 })().catch((error) => {
     console.error(error);

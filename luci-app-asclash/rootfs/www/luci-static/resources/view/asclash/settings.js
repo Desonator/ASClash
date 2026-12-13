@@ -1488,29 +1488,8 @@ function settingsDisclosure(title, children, titleStyle = SETTINGS_HEADING_STYLE
     ]);
 }
 
-function githubSubnetListKey(value) {
-    const match = /^https:\/\/(github\.com|raw\.githubusercontent\.com|cdn\.jsdelivr\.net)\/([^?#\s]+)$/.exec(value);
-    if (!match) return null;
-    try {
-        const [, host, path] = match;
-        const parts = decodeURIComponent(path).split('/');
-        if (host === 'cdn.jsdelivr.net') {
-            if (parts[0] !== 'gh' || parts.length < 4) return null;
-            parts.shift();
-            const ref = parts[1].indexOf('@');
-            if (ref >= 0) parts.splice(1, 1, parts[1].slice(0, ref), parts[1].slice(ref + 1));
-        } else if (host === 'github.com') {
-            if (parts.length < 5 || !['blob', 'raw'].includes(parts[2])) return null;
-            parts.splice(2, 1);
-        }
-        if (parts.length < 4 || parts.some(part => !part || part === '.' || part === '..')) return null;
-        return 'https://raw.githubusercontent.com/' + parts.join('/');
-    } catch (_error) {
-        return null;
-    }
-}
-
 function uniqueGithubSubnetLists(value) {
+    const { githubSubnetListKey } = view_asclash_utils;
     const seen = new Set();
     return value.split(/\s+/).filter(Boolean).filter(source => {
         const key = githubSubnetListKey(source) ?? source;
@@ -1751,6 +1730,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
     }
 
     function updateButton() {
+        const { githubSubnetListKey } = view_asclash_utils;
         const key = githubSubnetListKey(url.value.trim());
         addSource.disabled = url.disabled || !key || sources.length >= 4 ||
             sources.some(source => githubSubnetListKey(source) === key);
@@ -2354,7 +2334,7 @@ return view.extend({
                     const subnetsInput = directSubnetsSection.input;
                     const directSubnetsUrl = directSubnetsSection.requestedUrl();
                     const directSources = directSubnetsUrl.split(/\s+/).filter(Boolean);
-                    if (directSources.length > 4 || !directSources.every(githubSubnetListKey)) {
+                    if (directSources.length > 4 || !directSources.every(view_asclash_utils.githubSubnetListKey)) {
                         ui.addNotification(null, E('p', _('Enter a public GitHub file URL.')), 'error');
                         directSubnetsSection.url.focus();
                         return;

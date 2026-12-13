@@ -600,12 +600,17 @@ return view.extend({
         const githubStatus = githubSource ? await L.resolveDefault(
             fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status', 'sources']), null) : null;
         const [total = '', ...sourceStats] = githubStatus?.code === 0 ? githubStatus.stdout.trim().split('\n') : [];
+        const seenSources = new Set();
         return {
             isWhitelistMode,
             githubTotal: /^\d+\|\d+$/.test(total) ? total.split('|')[0] : '0',
             githubRows: githubSources.flatMap((source, index) => {
                 const stat = /^(\d+)\|(\d+)$/.exec(sourceStats[index] || '');
-                return stat && Number(stat[2]) > 0 ? [{ source, count: stat[1] }] : [];
+                if (!stat || Number(stat[2]) === 0) return [];
+                const key = view_asclash_utils.githubSubnetListKey(source) ?? source;
+                if (seenSources.has(key)) return [];
+                seenSources.add(key);
+                return [{ source, count: stat[1] }];
             }),
             whitelistSummary,
             groupedSummary,

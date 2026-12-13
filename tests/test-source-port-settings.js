@@ -5,6 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,
     '../luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/settings.js'), 'utf8');
+const utilsSource = fs.readFileSync(path.join(__dirname,
+    '../luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/utils.js'), 'utf8');
+const utils = new Function('L', 'rpc', utilsSource)({ Class: { extend: value => value } }, { declare() {} });
 const slice = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
 function E(tag, attrs, content) {
     const node = {
@@ -25,7 +28,7 @@ const create = new Function('E', '_', 'settingsFaq', 'settingsDisclosure', 'read
     const PANEL_BORDER = '#666';
     const settingsCardStyle = () => 'margin:10px;';
     ${slice('function normalizeDirectSourcePorts', 'async function loadSettings')}
-    ${slice(source.match(/function (?:isGithubSubnetListUrl|githubSubnetListKey)/)[0], 'function createBypassDisclosure')}
+    ${slice('function uniqueGithubSubnetLists', 'function createBypassDisclosure')}
     ${slice('function createBypassDisclosure', 'function updateDiagnosticsMenu')}
     return { createDirectSourcePortsSection, createBypassDisclosure, createDirectSubnetsSection };`);
 const faq = (id, heading, details) => E('section', { id }, [heading, details]);
@@ -86,7 +89,7 @@ async function testDirectSources() {
     let written;
     const direct = create(E, translate, faq, disclosure,
         async () => ({ content: 'DIRECT_SUBNETS_URL=' + existing + '\n', revisions: { settings: 'initial' } }),
-        { async writeConfigFileChecked(_path, data) { written = data; return 'saved'; } }
+        { ...utils, async writeConfigFileChecked(_path, data) { written = data; return 'saved'; } }
     ).createDirectSubnetsSection('', existing, { revision: 'initial' });
     const addSource = find(direct.cards[1], node => node.tag === 'button' && node.children[0] === 'Add');
     const rows = find(direct.cards[1], node => node.attrs.class === 'asclash-subnet-source-rows');
