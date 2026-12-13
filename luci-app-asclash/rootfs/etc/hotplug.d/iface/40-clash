@@ -215,6 +215,14 @@ fi
 # layer can retain its previous snapshot when an input is unavailable.
 update_result=0
 /opt/clash/bin/clash-rules wan-update >/dev/null 2>&1 || update_result=$?
+if [ "$update_result" -eq 75 ]; then
+    sleep 5
+    if has_uplink_route && pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1; then
+        msg "Retrying the deferred local WAN update"
+        update_result=0
+        /opt/clash/bin/clash-rules wan-update >/dev/null 2>&1 || update_result=$?
+    fi
+fi
 case "$update_result" in
     0) msg "Local firewall and subscription update completed" ;;
     75) msg "Local update deferred: firewall policy unavailable or another update is running" ;;

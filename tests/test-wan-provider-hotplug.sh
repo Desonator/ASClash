@@ -24,8 +24,14 @@ cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scal
 cat > "$work/bin/clash-rules" <<'EOF'
 #!/bin/sh
 [ "$1" = wan-update ] || exit 1
+case "${LOCAL_FIXTURE:-success}" in
+    temporary) if [ -e "$TEST_ROOT/local" ]; then rc=0; else rc=75; fi ;;
+    persistent) rc=75 ;;
+    failure) rc=1 ;;
+    *) rc=0 ;;
+esac
 printf '%s\n' "$1" >> "$TEST_ROOT/local"
-exit 75
+exit "$rc"
 EOF
 cat > "$work/bin/curl" <<'EOF'
 #!/bin/sh
@@ -73,7 +79,7 @@ printf '%s\n' "$1" >> "$TEST_ROOT/dns-calls"
 EOF
 cat > "$work/bin/sleep" <<'EOF'
 #!/bin/sh
-[ "$1" != 3 ] || exit 0
+case "$1" in 3|5) exit 0 ;; esac
 : > "$TEST_ROOT/in-delay"
 for n in 1 2 3 4 5; do
     [ ! -e "$TEST_ROOT/in-delay" ] && exit 0
@@ -90,7 +96,7 @@ ACTION=ifup INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
 [ ! -e "$work/http" ]
 printf '%s\n' WAN_DNS_ENABLED=true > "$work/settings"
 touch "$work/route-missing"
-ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" &
+LOCAL_FIXTURE=persistent ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" &
 first=$!
 i=0
 while [ ! -f "$work/in-delay" ] && [ "$i" -lt 5 ]; do
@@ -109,7 +115,7 @@ printf '%s\n' 'GET /providers/proxies' 'PUT /providers/proxies/Subscription' \
     'PUT /providers/proxies/Subscription' \
     'GET /providers/rules' 'PUT /providers/rules/Remote' > "$work/expected"
 cmp "$work/expected" "$work/http"
-[ "$(cat "$work/local")" = wan-update ]
+[ "$(grep -Fxc wan-update "$work/local")" -eq 2 ]
 grep -Fq 'PUT /providers/proxies/Subscription failed (HTTP 502)' "$work/messages"
 grep -Fq 'PUT /providers/rules/Remote failed (curl exit 28)' "$work/messages"
 grep -Fq 'Local update deferred' "$work/messages"
@@ -120,16 +126,21 @@ if [ "$1" = 3 ] && [ "${DROP_ROUTE_DURING_RETRY:-0}" = 1 ]; then
     : > "$TEST_ROOT/route-missing"
 fi
 EOF
-PROXY_FIXTURE=temporary ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+LOCAL_FIXTURE=temporary PROXY_FIXTURE=temporary ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 cmp "$work/expected" "$work/http"
 grep -Fq 'HTTP provider update (proxies): 1 ok, 0 failed' "$work/messages"
+[ "$(grep -Fxc wan-update "$work/local")" -eq 2 ]
+grep -Fq 'Local firewall and subscription update completed' "$work/messages"
 rm -f "$work/http" "$work/local" "$work/messages"
-PROXY_FIXTURE=unauthorized ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+LOCAL_FIXTURE=failure PROXY_FIXTURE=unauthorized ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 [ "$(grep -Fc 'PUT /providers/proxies/Subscription' "$work/http")" -eq 1 ]
 grep -Fq 'PUT /providers/proxies/Subscription failed (HTTP 401)' "$work/messages"
+[ "$(cat "$work/local")" = wan-update ]
+grep -Fq 'Local firewall and subscription update failed (exit 1)' "$work/messages"
 rm -f "$work/http" "$work/local" "$work/messages"
-DROP_ROUTE_DURING_RETRY=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+LOCAL_FIXTURE=persistent DROP_ROUTE_DURING_RETRY=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 [ "$(grep -Fc 'PUT /providers/proxies/Subscription' "$work/http")" -eq 1 ]
+[ "$(cat "$work/local")" = wan-update ]
 [ -e "$work/route-missing" ]
 rm -f "$work/route-missing"
 
