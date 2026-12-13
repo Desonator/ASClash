@@ -21,10 +21,14 @@ cat > "$work/helper" <<'EOF'
 #!/bin/sh
 case "$1" in
     read-firewall-config)
-        [ -f "$4" ] && printf '%s\n' 192.0.2.0/24 > "$2/direct-subnets"
+        if [ -f "$4" ] && grep -Fxq cached "$4"; then
+            printf '%s\n' 198.51.100.0/24 > "$2/direct-subnets"
+        else
+            printf '%s\n' 192.0.2.0/24 > "$2/direct-subnets"
+        fi
         ;;
     verify-direct-subnet-set)
-        grep -Fxq 192.0.2.0/24 "$2" && grep -Fxq '{"auto-merge":true,"elem":["192.0.2.0/24"]}'
+        read -r subnet < "$2" && grep -Fxq "{\"auto-merge\":true,\"elem\":[\"$subnet\"]}"
         ;;
 esac
 EOF
@@ -50,7 +54,9 @@ nft() {
                 grep -Fxq "$expected_during_readback" "$mock_root/cache" || return 1
             fi
             if [ "${drift_after_apply:-0}" = 1 ]; then
-                printf '%s\n' '{"auto-merge":true,"elem":["192.0.2.0/24","198.51.100.0/24"]}'
+                printf '%s\n' '{"auto-merge":true,"elem":["192.0.2.0/24","203.0.113.0/24"]}'
+            elif grep -Fq '198.51.100.0/24' "$mock_root/applied"; then
+                printf '%s\n' '{"auto-merge":true,"elem":["198.51.100.0/24"]}'
             else
                 printf '%s\n' '{"auto-merge":true,"elem":["192.0.2.0/24"]}'
             fi
@@ -112,6 +118,12 @@ if reject_publish=1 publish_direct_subnets "$source" "$work/stage/candidate" "$w
 grep -Fxq cached "$work/cache"
 grep -Fq 'set applied but the cache could not be published' "$work/publish-error"
 [ -f "$DIRECT_SUBNETS_PENDING_FILE" ]
+if drift_after_apply=1 publish_direct_subnets "$source" "$work/cache" "$work/stage" recover; then exit 1; fi
+[ -f "$DIRECT_SUBNETS_PENDING_FILE" ]
+reject_publish=1 expected_during_readback=cached publish_direct_subnets "$source" "$work/cache" "$work/stage" recover
+grep -Fxq 'add element inet clash direct_subnets { 198.51.100.0/24 }' "$work/applied"
+grep -Fxq cached "$work/cache"
+[ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
 
 # An interrupted first refresh must leave the public cache absent.
 rm "$work/cache"
@@ -119,6 +131,9 @@ rc=0
 (interrupt_after_apply=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage") || rc=$?
 [ "$rc" -eq 17 ]
 [ ! -e "$work/cache" ]
+reject_publish=1 publish_direct_subnets "$source" "$work/cache" "$work/stage" recover
+[ ! -e "$work/cache" ]
+[ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
 
 # With a readable firewall and no Clash table the next start can use the cache.
 rm "$work/applied"
@@ -157,6 +172,7 @@ sed -n -e '/^refresh_multiple_direct_subnets() (/,/^)/p' \
     sed -e "s@/opt/clash/direct-subnets-cache.json@$mock_root/cache@" \
         -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$mock_root/helper@" \
         -e "s@/opt/clash/.direct-subnets\.@$mock_root/refresh.@" \
+        -e "s@/tmp/clash/.direct-subnets-recovery\.@$mock_root/recovery.@" \
         -e "s@/var/run/asclash-direct-subnets.flock@$mock_root/direct.flock@" > "$mock_root/locking-functions"
 . "$mock_root/locking-functions"
 other=https://raw.githubusercontent.com/example/lists/main/ipv4-other.txt
@@ -209,9 +225,22 @@ with_operation_lock() (
     flock -n 7 || exit 1
     "$@"
 ) 7>>"$mock_root/firewall.flock"
+mktemp() {
+    case "$*" in
+        "-d $mock_root/refresh."*) [ "${reject_refresh_work:-0}" = 0 ] || return 1 ;;
+    esac
+    command mktemp "$@"
+}
 publish_direct_subnets() {
     if flock -n "$mock_root/firewall.flock" true || flock -n "$mock_root/direct.flock" true; then
         return 1
+    fi
+    if [ "${4:-}" = recover ]; then
+        [ "$2" = "$mock_root/cache" ] || return 1
+        printf '%s\n' recover >> "$mock_root/events"
+        [ "${reject_recovery:-0}" = 0 ] || return 1
+        rm -f "$DIRECT_SUBNETS_PENDING_FILE"
+        return
     fi
     cmp -s "$2" "$mock_root/expected-cache" || return 1
     printf '%s\n' publish >> "$mock_root/events"
@@ -308,8 +337,28 @@ refresh_timestamp="$refresh_timestamp" refresh_direct_subnets periodic
 [ ! -s "$mock_root/events" ]
 : > "$DIRECT_SUBNETS_PENDING_FILE"
 refresh_timestamp="$refresh_timestamp" refresh_direct_subnets periodic
-printf 'download\ndownload\npublish\n' | cmp - "$mock_root/events"
-rm -f "$DIRECT_SUBNETS_PENDING_FILE"
+printf 'recover\ndownload\ndownload\npublish\n' | cmp - "$mock_root/events"
+[ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
+: > "$mock_root/events"
+: > "$DIRECT_SUBNETS_PENDING_FILE"
+rc=0
+all_sources_unavailable=1 refresh_direct_subnets periodic || rc=$?
+[ "$rc" -eq 1 ]
+printf 'recover\ndownload\ndownload\n' | cmp - "$mock_root/events"
+[ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
+: > "$mock_root/events"
+: > "$DIRECT_SUBNETS_PENDING_FILE"
+rc=0
+reject_recovery=1 all_sources_unavailable=1 refresh_direct_subnets periodic || rc=$?
+[ "$rc" -eq 1 ]
+printf 'recover\ndownload\ndownload\n' | cmp - "$mock_root/events"
+[ -f "$DIRECT_SUBNETS_PENDING_FILE" ]
+: > "$mock_root/events"
+rc=0
+reject_refresh_work=1 refresh_direct_subnets periodic || rc=$?
+[ "$rc" -eq 1 ]
+printf 'recover\n' | cmp - "$mock_root/events"
+[ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
 echo 'Multiple DIRECT sources download without the firewall lock and publish under both locks.'
 
 # The status query accepts the displayed settings snapshot even after a reorder.
