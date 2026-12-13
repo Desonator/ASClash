@@ -513,6 +513,8 @@ func TestDirectSubnetRefreshTimestamp(t *testing.T) {
 	second := "https://raw.githubusercontent.com/example/project/main/second.txt"
 	single := fmt.Sprintf(`{"source":%q,"updated":200,"rows":["192.0.2.0/24","escaped\"q, value",null]}`, first)
 	multi := fmt.Sprintf(`{"sources":[%s,{"source":%q,"updated":100,"rows":[]}]}`, single, second)
+	negative := fmt.Sprintf(`{"source":%q,"updated":-1,"rows":["198.51.100.0/24"]}`, second)
+	multiNegative := fmt.Sprintf(`{"sources":[%s,%s]}`, single, negative)
 	oversize := fmt.Sprintf(`{"source":%q,"updated":200,"rows":[%s""]}`, first, strings.Repeat(`"","`, directSubnetMaxMRSRows))
 	for _, tc := range []struct {
 		payload string
@@ -522,6 +524,8 @@ func TestDirectSubnetRefreshTimestamp(t *testing.T) {
 		{single, first, 200},
 		{multi, first + " " + second, 100},
 		{multi, second, 100},
+		{negative, second, 0},
+		{multiNegative, first + " " + second, 0},
 		{single, first + " " + second, 0},
 		{oversize, first, 0},
 		{fmt.Sprintf(`{"source":%q,"updated":200,"rows":[42]}`, first), first, 0},

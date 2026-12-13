@@ -3070,7 +3070,7 @@ func directSubnetRefreshTimestamp(path, source string) (int64, error) {
 		var updated int64
 		for _, entry := range entries {
 			if entry.Source == raw && entry.Rows <= directSubnetMaxMRSRows {
-				updated = entry.Updated
+				updated = max(0, entry.Updated)
 				break
 			}
 		}
