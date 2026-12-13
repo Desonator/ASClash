@@ -24,7 +24,6 @@ assert(!kernelSection.includes('window.location.reload()'), 'Kernel runtime badg
 assert(kernelSection.includes('await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation)'), 'Kernel runtime badges must refresh independently');
 
 assert(status.includes('firewallContainer.replaceChildren(...buildFirewallSections())'), 'Firewall summaries must refresh their cards in place');
-assert(status.includes('if (current[0] !== configContent)'), 'Full reload should be reserved for actual config changes');
 assert(status.includes('}, 30000);'), 'Firewall status polling should use a modest 30-second interval');
 assert(status.includes('.asclash-table-wrap { overflow:visible; border-radius:4px; }'), 'Firewall tables must expand to fit all entries');
 assert(!status.includes('max-height:280px'), 'Firewall tables must not be clipped to a fixed height');
@@ -153,13 +152,14 @@ async function checkConfigReadFailure(isWhitelistMode) {
         root: { isConnected: true },
         document: { hidden: false },
         configContent: "mode: rule",
+        directStatus: null,
         isWhitelistMode,
         whitelistSummary: '', groupedSummary: '', whitelistSourceDigest: '',
         rulesetPath: "/",
         FAKEIP_WHITELIST_SUMMARY_FILENAME: "plain",
         GROUPED_FAKEIP_SUMMARY_FILENAME: "grouped",
         fs: { async read(file) {
-            if (file === '/opt/clash/settings') return '';
+            if (file === '/opt/clash/settings') throw Error('settings unavailable');
             if (file !== "/opt/clash/config.yaml") {
                 assert(!file.endsWith('fakeip_port_groups.digest'));
                 cidrReads++;
@@ -213,6 +213,7 @@ async function checkDirectSourceAliases() {
 async function checkDirectStatusPolling() {
     const source = 'https://raw.githubusercontent.com/example/lists/main/direct.txt';
     let callback, reads = 0, rebuilds = 0, inode = 1, count = '7', unavailable = false;
+    let configUnavailable = false;
     let settings = 'DIRECT_SUBNETS_URL=' + source;
     const context = {
         root: { isConnected: true },
@@ -223,6 +224,7 @@ async function checkDirectStatusPolling() {
         fs: {
             async read(file) {
                 if (file === '/opt/clash/settings') return settings;
+                if (configUnavailable) throw Error('config read failed');
                 return 'mode: rule';
             },
             async stat() { return { inode, size: 50, mtime: 1, ctime: 1 }; },
@@ -255,10 +257,16 @@ async function checkDirectStatusPolling() {
     assert.strictEqual(reads, 2, 'An unsuccessful query must be retried');
     assert.strictEqual(context.directStatus.total, '9');
     assert.strictEqual(rebuilds, 1);
+    inode++;
+    count = '10';
+    configUnavailable = true;
+    await callback();
+    assert.strictEqual(context.directStatus.total, '10', 'DIRECT status must refresh when only the config read fails');
+    assert.strictEqual(rebuilds, 2);
     settings = 'DIRECT_SUBNETS_URL=';
     await callback();
     assert.strictEqual(context.directStatus.rows.length, 0, 'Removing all sources removes the status card');
-    assert.strictEqual(rebuilds, 2);
+    assert.strictEqual(rebuilds, 3);
 }
 
 (async () => {

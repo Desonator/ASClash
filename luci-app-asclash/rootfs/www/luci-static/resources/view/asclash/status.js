@@ -923,8 +923,8 @@ return view.extend({
                     ] : []),
                     L.resolveDefault(fs.read('/opt/clash/settings'), null)
                 ]);
-                if (!root.isConnected || current[0] === null) return;
-                if (current[0] !== configContent) {
+                if (!root.isConnected) return;
+                if (current[0] !== null && current[0] !== configContent) {
                     clearInterval(statusRefreshTimer);
                     window.location.reload();
                     return;
@@ -937,7 +937,7 @@ return view.extend({
                 directStatus = nextDirect;
 
                 let whitelistChanged = false;
-                if (isWhitelistMode) {
+                if (isWhitelistMode && current[0] !== null) {
                     let currentWhitelistFile = whitelistFile;
                     if (current[3] !== whitelistSourceDigest || whitelistFile === null)
                         currentWhitelistFile = await readStatusCidrFile(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`, null);
