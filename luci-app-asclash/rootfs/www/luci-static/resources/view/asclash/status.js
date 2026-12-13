@@ -586,19 +586,21 @@ async function readDirectStatus(settingsContent, previous = null) {
     const revision = stat ? [stat.inode, stat.size, stat.mtime, stat.ctime].join(':') : null;
     if (revision !== null && sources === previous?.sources && revision === previous.revision) return previous;
     const result = await L.resolveDefault(fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status', 'sources', sources]), null);
-    if (result?.code !== 0) return previous;
-    const [total, ...sourceStats] = result.stdout.trim().split('\n');
-    if (!/^\d+\|\d+$/.test(total)) return previous;
+    if (result?.code !== 0 || typeof result.stdout !== 'string') return previous;
+    const sourceList = sources.split(/\s+/);
+    const [summary, ...sourceStats] = result.stdout.trim().split(/\r?\n/)
+        .map(line => /^(\d+)\|(-?\d+)$/.exec(line));
+    if (!summary || sourceStats.length !== sourceList.length || sourceStats.some(stat => !stat)) return previous;
     const seen = new Set();
-    const rows = sources.split(/\s+/).flatMap((source, index) => {
-        const stat = /^(\d+)\|(\d+)$/.exec(sourceStats[index] || '');
-        if (!stat || Number(stat[2]) === 0) return [];
+    const rows = sourceList.flatMap((source, index) => {
+        const [, count, updated] = sourceStats[index];
+        if (Number(updated) <= 0) return [];
         const key = view_asclash_utils.githubSubnetListKey(source) ?? source;
         if (seen.has(key)) return [];
         seen.add(key);
-        return [{ source, count: stat[1] }];
+        return [{ source, count }];
     });
-    return { sources, revision, total: total.split('|')[0], rows };
+    return { sources, revision, total: summary[1], rows };
 }
 
 return view.extend({

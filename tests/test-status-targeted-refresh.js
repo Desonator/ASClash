@@ -188,6 +188,7 @@ async function checkDirectSourceAliases() {
     const other = 'https://raw.githubusercontent.com/example/lists/main/other.txt';
     const initialSources = [alias, missing, raw, other].join(' ');
     const reorderedSources = [other, missing, raw, alias].join(' ');
+    let missingUpdated = '0';
     const utils = new Function('L', 'rpc', utilsSource)({ Class: { extend: value => value } }, { declare() {} });
     const browserFs = {
         async stat() { return { inode: 1, size: 50, mtime: 1, ctime: 1 }; },
@@ -196,9 +197,9 @@ async function checkDirectSourceAliases() {
         },
         async exec(_command, args) {
             assert.deepStrictEqual(args.slice(0, 2), ['direct-subnets-status', 'sources']);
-            const stats = { [raw]: '7|200', [alias]: '7|200', [missing]: '0|0', [other]: '5|100' };
+            const stats = { [raw]: '7|200', [alias]: '7|200', [missing]: '0|' + missingUpdated, [other]: '5|100' };
             const rows = (args[2] ?? reorderedSources).split(' ').map(source => stats[source]);
-            return { code: 0, stdout: ['11|0', ...rows].join('\n') + '\n' };
+            return { code: 0, stdout: ['11|' + missingUpdated, ...rows].join('\n') + '\n' };
         }
     };
     const view = new Function('view', 'view_asclash_utils', 'L', 'fs', status)(
@@ -208,12 +209,16 @@ async function checkDirectSourceAliases() {
     const data = await view.load();
     assert.strictEqual(data.directStatus.total, '11');
     assert.deepStrictEqual(data.directStatus.rows, [{ source: alias, count: '7' }, { source: other, count: '5' }]);
+    missingUpdated = '-1';
+    assert.deepStrictEqual((await view.load()).directStatus, data.directStatus,
+        'A signed timestamp from an unusable source must not hide valid sibling rows');
 }
 
 async function checkDirectStatusPolling() {
     const source = 'https://raw.githubusercontent.com/example/lists/main/direct.txt';
     let callback, reads = 0, rebuilds = 0, firewallRebuilds = 0, inode = 1, count = '7', unavailable = false;
     let configUnavailable = false;
+    let responseOverride;
     let settings = 'DIRECT_SUBNETS_URL=' + source;
     const makeCard = (count, open) => {
         const nodes = {
@@ -242,6 +247,7 @@ async function checkDirectStatusPolling() {
             async exec() {
                 reads++;
                 if (unavailable) throw Error('RPC unavailable');
+                if (responseOverride) return responseOverride;
                 return { code: 0, stdout: count + '|200\n' + count + '|200\n' };
             }
         },
@@ -288,6 +294,18 @@ async function checkDirectStatusPolling() {
     await callback();
     assert.strictEqual(context.directStatus.total, '10', 'DIRECT status must refresh when only the config read fails');
     assert.strictEqual(rebuilds, 0);
+    inode++;
+    const previous = context.directStatus;
+    count = '11';
+    for (const stdout of ['11|200\n', '11|200\ninvalid\n', '11|200\n11|200\n5|200\n', undefined]) {
+        responseOverride = { code: 0, stdout };
+        await callback();
+        assert.strictEqual(context.directStatus, previous, 'An invalid status response must not replace or revalidate the displayed data');
+        assert.strictEqual(card.querySelector('tbody').rows[0].count, '10');
+    }
+    responseOverride = null;
+    await callback();
+    assert.strictEqual(context.directStatus.total, '11', 'Retry must accept a complete response for the same revision');
     settings = 'DIRECT_SUBNETS_URL=';
     await callback();
     assert.strictEqual(context.directStatus.rows.length, 0, 'Removing all sources removes the status card');
@@ -295,7 +313,7 @@ async function checkDirectStatusPolling() {
     assert.strictEqual(rebuilds, 1);
     settings = 'DIRECT_SUBNETS_URL=' + source;
     await callback();
-    assert.strictEqual(card.querySelector('.asclash-direct-total').textContent, '10');
+    assert.strictEqual(card.querySelector('.asclash-direct-total').textContent, '11');
     assert.strictEqual(rebuilds, 2);
     assert.strictEqual(firewallRebuilds, 0);
 }
