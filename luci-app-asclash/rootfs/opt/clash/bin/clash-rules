@@ -66,6 +66,7 @@ readonly GROUPED_FAKEIP_APPLIED_DIGEST_FILE="/tmp/clash/fakeip_port_groups.appli
 readonly GROUPED_FAKEIP_MISSING_SOURCES_FILE="/tmp/clash/fakeip_port_missing_sources.txt"
 readonly GROUPED_REFRESH_POLICY_FILE="/tmp/clash/grouped-refresh-policy"
 readonly CLASH_RULES_UPDATE_LOCK="/var/run/asclash-rules.flock"
+readonly DIRECT_SUBNETS_PENDING_FILE="/tmp/clash/direct-subnets.pending"
 ASCLASH_OPERATION_LOCK_HELD="false"
 readonly ASCLASH_LIST_PROGRESS_FILE="/tmp/clash/asclash-list-progress"
 readonly ASCLASH_LIST_DIAGNOSTICS_FILE="/tmp/clash/asclash-list-diagnostics.txt"
@@ -5636,6 +5637,8 @@ publish_direct_subnets() {
     fi
     cmp -s "$SETTINGS_FILE" "$work/settings" && cmp -s "$CONFIG_FILE" "$work/config" || return 1
     if [ "$active" = true ]; then
+        # An interrupted apply must bypass the next periodic freshness check.
+        : > "$DIRECT_SUBNETS_PENDING_FILE" || return 1
         if ! nft -f "$work/batch"; then
             failure="DIRECT subnet transaction failed; the previous firewall set remains active"
         elif ! nft -j -s list set inet clash direct_subnets > "$work/live"; then
@@ -5667,6 +5670,7 @@ publish_direct_subnets() {
         fi
         return 1
     fi
+    rm -f "$DIRECT_SUBNETS_PENDING_FILE" || warn "Could not clear the pending DIRECT subnet refresh"
     if [ "$active" = true ]; then
         msg "DIRECT subnet cache updated and applied to firewall"
     else
@@ -5783,7 +5787,7 @@ refresh_direct_subnets() (
     fi
     source=$(direct_subnet_source) || exit 1
     [ -n "$source" ] || exit 0
-    if [ "${1:-}" = periodic ]; then
+    if [ "${1:-}" = periodic ] && [ ! -f "$DIRECT_SUBNETS_PENDING_FILE" ]; then
         now=$(date +%s) || exit 1
         updated=$(direct_subnets_refresh_timestamp "$source" "$cache" "$helper" "$now") || exit 1
         [ "${updated:-0}" -le "$now" ] && [ "$((now - ${updated:-0}))" -lt 86400 ] && exit 0

@@ -4,6 +4,7 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mock_root=$work
+DIRECT_SUBNETS_PENDING_FILE="$work/pending"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 sed -n -e '/^direct_subnet_elements() {/,/^}/p' -e '/^publish_direct_subnets() {/,/^}/p' \
     -e '/^direct_subnets_refresh_timestamp() {/,/^}/p' "$rules" |
@@ -86,6 +87,7 @@ rc=0
 (interrupt_after_apply=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage") || rc=$?
 [ "$rc" -eq 17 ]
 grep -Fxq old "$work/cache"
+[ -f "$DIRECT_SUBNETS_PENDING_FILE" ]
 [ -f "$work/applied" ]
 if drift_after_apply=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"; then exit 1; fi
 grep -Fxq old "$work/cache"
@@ -93,6 +95,7 @@ grep -Fxq old "$work/cache"
 printf '%s\n' new > "$work/stage/candidate"
 expected_during_readback=old publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"
 grep -Fxq new "$work/cache"
+[ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
 grep -Fxq 'flush set inet clash direct_subnets' "$work/applied"
 grep -Fxq 'add element inet clash direct_subnets { 192.0.2.0/24 }' "$work/applied"
 
@@ -108,6 +111,7 @@ printf '%s\n' unpublished > "$work/stage/candidate"
 if reject_publish=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage" 2> "$work/publish-error"; then exit 1; fi
 grep -Fxq cached "$work/cache"
 grep -Fq 'set applied but the cache could not be published' "$work/publish-error"
+[ -f "$DIRECT_SUBNETS_PENDING_FILE" ]
 
 # An interrupted first refresh must leave the public cache absent.
 rm "$work/cache"
@@ -121,6 +125,7 @@ rm "$work/applied"
 printf '%s\n' stopped > "$work/stage/candidate"
 firewall_stopped=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"
 grep -Fxq stopped "$work/cache"
+[ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
 [ ! -e "$work/applied" ]
 
 export mock_root
@@ -166,7 +171,7 @@ case "$1" in
             *) printf '%s\n' "$2" ;;
         esac
         ;;
-    direct-subnet-refresh-timestamp) printf '0\n' ;;
+    direct-subnet-refresh-timestamp) printf '%s\n' "${refresh_timestamp:-0}" ;;
     direct-subnet-sources-status) printf '%s\n' "$3" ;;
     reuse-direct-subnet-cache) exit 4 ;;
     prepare-direct-subnet-cache|prepare-direct-mrs-cache)
@@ -296,6 +301,15 @@ if refresh_direct_subnets source "$source $other"; then exit 1; fi
 ) 8>>"$mock_root/direct.flock"
 [ ! -s "$mock_root/events" ]
 grep -Fq 'Another DIRECT subnet refresh is running' "$mock_root/busy-out"
+rm -f "$mock_root/updated"
+refresh_timestamp=$(date +%s)
+printf 'fetched\nfetched\n' > "$mock_root/expected-cache"
+refresh_timestamp="$refresh_timestamp" refresh_direct_subnets periodic
+[ ! -s "$mock_root/events" ]
+: > "$DIRECT_SUBNETS_PENDING_FILE"
+refresh_timestamp="$refresh_timestamp" refresh_direct_subnets periodic
+printf 'download\ndownload\npublish\n' | cmp - "$mock_root/events"
+rm -f "$DIRECT_SUBNETS_PENDING_FILE"
 echo 'Multiple DIRECT sources download without the firewall lock and publish under both locks.'
 
 # The status query accepts the displayed settings snapshot even after a reorder.
