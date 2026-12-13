@@ -121,7 +121,14 @@ printf '%s\n' cached > "$work/stage/candidate"
 if drift_after_apply=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage" ready; then exit 1; fi
 grep -Fxq new "$work/cache"
 printf '%s\n' cached > "$work/stage/candidate"
+reject_check=1 reject_apply=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage" ready
+grep -Fxq cached "$work/cache"
+
+# A cache hit still repairs a mismatched live set before publishing.
+printf '%s\n' 'add element inet clash direct_subnets { 198.51.100.0/24 }' > "$work/applied"
+printf '%s\n' cached > "$work/stage/candidate"
 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage" ready
+grep -Fxq 'add element inet clash direct_subnets { 192.0.2.0/24 }' "$work/applied"
 grep -Fxq cached "$work/cache"
 
 printf '%s\n' unpublished > "$work/stage/candidate"

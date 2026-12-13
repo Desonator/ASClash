@@ -5648,7 +5648,7 @@ publish_direct_subnets() {
     if printf '%s\n' "$tables" | grep -Fxq "table inet clash"; then
         nft -t list set inet clash direct_subnets >/dev/null 2>&1 || return 1
         active=true
-        if [ "$mode" != recover ] || ! verify_live_direct_subnets "$work" "$helper" >/dev/null 2>&1; then
+        if [ -z "$mode" ] || ! verify_live_direct_subnets "$work" "$helper" >/dev/null 2>&1; then
             if [ "$mode" != ready ]; then
                 {
                     printf '%s\n' 'flush set inet clash direct_subnets' &&
@@ -5670,7 +5670,7 @@ publish_direct_subnets() {
         verify_live_direct_subnets "$work" "$helper" || return 1
     fi
     if [ "$mode" != recover ] && ! mv -f "$candidate" "$cache"; then
-        if [ "$active" = true ]; then
+        if [ "$apply" = true ]; then
             warn "DIRECT subnet set applied but the cache could not be published"
         else
             warn "Could not publish the DIRECT subnet cache"
@@ -5680,8 +5680,10 @@ publish_direct_subnets() {
     rm -f "$DIRECT_SUBNETS_PENDING_FILE" || warn "Could not clear the pending DIRECT subnet refresh"
     if [ "$mode" = recover ]; then
         [ "$apply" != true ] || msg "DIRECT subnet set recovered from saved configuration"
-    elif [ "$active" = true ]; then
+    elif [ "$apply" = true ]; then
         msg "DIRECT subnet cache updated and applied to firewall"
+    elif [ "$active" = true ]; then
+        msg "DIRECT subnet cache updated; the live firewall set already matches"
     else
         msg "DIRECT subnet cache updated for the next firewall start"
     fi
