@@ -854,9 +854,19 @@ return view.extend({
         return whitelistSections;
         }
 
+        function buildDirectStatusRows() {
+            const countLabel = _('CIDR entries');
+            return directStatus.rows.map(({ source, count }) => {
+                const filename = source.split('/').at(-1);
+                return E('tr', {}, [
+                    E('td', { title: source, style: 'overflow-wrap:anywhere;' }, filename.replace(/\.[^.]+$/, '') || filename),
+                    E('td', { 'data-label': countLabel, style: 'text-align:right;' }, count)
+                ]);
+            });
+        }
+
         function buildDirectStatusCard() {
             if (!directStatus?.rows.length) return null;
-            const countLabel = _('CIDR entries');
             const githubBlock = E('div', { id: 'asclash-direct-status', class: 'asclash-firewall-card', style: whitelistCardStyle }, [
                 E('div', { class: 'asclash-card-heading', style: 'display:flex;align-items:center;margin-bottom:8px;' }, [
                     E('span', { style: 'display:inline-block;background:#0066cc;color:white;padding:2px 8px;border-radius:3px;font-size:11px;font-weight:bold;margin-right:10px;white-space:nowrap;' }, _('FIREWALL')),
@@ -870,21 +880,15 @@ return view.extend({
                 ]),
                 E('div', { class: 'asclash-metric', style: innerPanelStyle }, [
                     E('strong', {}, _('Unique CIDR entries')),
-                    E('span', {}, directStatus.total)
+                    E('span', { class: 'asclash-direct-total' }, directStatus.total)
                 ]),
                 E('div', { class: 'asclash-table-wrap', style: innerPanelStyle }, [
                     E('table', { class: 'table asclash-data-table' }, [
                         E('thead', {}, [E('tr', {}, [
                             E('th', { style: 'text-align:left;' }, _('Provider')),
-                            E('th', { style: 'text-align:right;' }, countLabel)
+                            E('th', { style: 'text-align:right;' }, _('CIDR entries'))
                         ])]),
-                        E('tbody', {}, directStatus.rows.map(({ source, count }) => {
-                            const filename = source.split('/').at(-1);
-                            return E('tr', {}, [
-                                E('td', { title: source, style: 'overflow-wrap:anywhere;' }, filename.replace(/\.[^.]+$/, '') || filename),
-                                E('td', { 'data-label': countLabel, style: 'text-align:right;' }, count)
-                            ]);
-                        }))
+                        E('tbody', {}, buildDirectStatusRows())
                     ])
                 ])
             ]);
@@ -962,14 +966,14 @@ return view.extend({
                 }
 
                 if (directChanged) {
-                    const wasOpen = directContainer.querySelector('.asclash-faq')?.open;
-                    const card = buildDirectStatusCard();
-                    if (card) {
-                        const details = card.querySelector('.asclash-faq');
-                        if (details) details.open = !!wasOpen;
-                        directContainer.replaceChildren(card);
-                    } else {
+                    const card = directContainer.firstElementChild;
+                    if (!directStatus?.rows.length) {
                         directContainer.replaceChildren();
+                    } else if (card) {
+                        card.querySelector('.asclash-direct-total').textContent = directStatus.total;
+                        card.querySelector('tbody').replaceChildren(...buildDirectStatusRows());
+                    } else {
+                        directContainer.appendChild(buildDirectStatusCard());
                     }
                 }
 

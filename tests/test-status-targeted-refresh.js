@@ -216,10 +216,16 @@ async function checkDirectStatusPolling() {
     let configUnavailable = false;
     let settings = 'DIRECT_SUBNETS_URL=' + source;
     const makeCard = (count, open) => {
-        const faq = { open };
-        return { count, querySelector() { return faq; } };
+        const nodes = {
+            '.asclash-faq': { open },
+            '.asclash-direct-total': { textContent: count },
+            tbody: { rows: [{ source, count }], replaceChildren(...rows) { this.rows = rows; } }
+        };
+        return { querySelector(selector) { return nodes[selector]; } };
     };
     let card = makeCard(count, true);
+    const originalCard = card;
+    const originalFaq = card.querySelector('.asclash-faq');
     const context = {
         root: { isConnected: true },
         document: { hidden: false },
@@ -243,10 +249,13 @@ async function checkDirectStatusPolling() {
         view_asclash_utils: { githubSubnetListKey: value => value },
         window: { location: { reload() { assert.fail('DIRECT refresh must not reload the page'); } } },
         directContainer: {
-            querySelector() { return card?.querySelector() ?? null; },
+            get firstElementChild() { return card; },
+            querySelector(selector) { return card?.querySelector(selector) ?? null; },
+            appendChild(next) { card = next; rebuilds++; },
             replaceChildren(next = null) { card = next; rebuilds++; }
         },
         buildDirectStatusCard() { return context.directStatus.rows.length ? makeCard(context.directStatus.total, false) : null; },
+        buildDirectStatusRows() { return context.directStatus.rows; },
         firewallContainer: { querySelectorAll() { return []; }, replaceChildren() { firewallRebuilds++; } },
         buildFirewallSections() { return []; },
         setInterval(fn) { callback = fn; return 1; },
@@ -267,23 +276,27 @@ async function checkDirectStatusPolling() {
     assert.strictEqual(reads, 2, 'An unsuccessful query must be retried');
     assert.strictEqual(context.directStatus.total, '9');
     assert.strictEqual(firewallRebuilds, 0, 'DIRECT changes must leave other firewall cards in place');
-    assert.strictEqual(card.count, '9');
-    assert.strictEqual(card.querySelector().open, true, 'Refresh must preserve the DIRECT FAQ state');
-    assert.strictEqual(rebuilds, 1);
+    assert.strictEqual(card, originalCard, 'Updating DIRECT counts must leave the existing card in place');
+    assert.strictEqual(card.querySelector('.asclash-faq'), originalFaq, 'Refresh must preserve the actual FAQ node');
+    assert.strictEqual(originalFaq.open, true);
+    assert.strictEqual(card.querySelector('.asclash-direct-total').textContent, '9');
+    assert.strictEqual(card.querySelector('tbody').rows[0].count, '9');
+    assert.strictEqual(rebuilds, 0);
     inode++;
     count = '10';
     configUnavailable = true;
     await callback();
     assert.strictEqual(context.directStatus.total, '10', 'DIRECT status must refresh when only the config read fails');
-    assert.strictEqual(rebuilds, 2);
+    assert.strictEqual(rebuilds, 0);
     settings = 'DIRECT_SUBNETS_URL=';
     await callback();
     assert.strictEqual(context.directStatus.rows.length, 0, 'Removing all sources removes the status card');
     assert.strictEqual(card, null);
-    assert.strictEqual(rebuilds, 3);
+    assert.strictEqual(rebuilds, 1);
     settings = 'DIRECT_SUBNETS_URL=' + source;
     await callback();
-    assert.strictEqual(card.count, '10');
+    assert.strictEqual(card.querySelector('.asclash-direct-total').textContent, '10');
+    assert.strictEqual(rebuilds, 2);
     assert.strictEqual(firewallRebuilds, 0);
 }
 
