@@ -50,10 +50,15 @@ fi
 [ "$INTERFACE" = "wan" ] || has_uplink_route || exit 0
 
 umask 077
-update_lock=/tmp/asclash-wan-provider-update.lock
-mkdir "$update_lock" 2>/dev/null || exit 0
-AUTH_CONFIG="$update_lock/auth"
-trap 'rm -f "$AUTH_CONFIG" "$update_lock/response"; rmdir "$update_lock"' 0
+# Keep the lock inode stable. An interrupted process cannot leave it locked
+# once the last child using its descriptor has exited.
+exec 8>>/var/run/asclash-wan-provider-update.flock || exit 1
+flock -n 8 || exit 0
+update_work=/var/run/asclash-wan-provider-update
+mkdir -p "$update_work" || exit 1
+AUTH_CONFIG="$update_work/auth"
+rm -f "$AUTH_CONFIG" "$update_work/response" || exit 1
+trap 'rm -f "$AUTH_CONFIG" "$update_work/response"; rmdir "$update_work"' 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -144,7 +149,7 @@ api_request() {
 update_http_providers() {
     local kind="$1" names name ok=0 failed=0 rc retry_available=1
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
-    local response="$update_lock/response"
+    local response="$update_work/response"
     api_request GET "/providers/$kind" "$response" 10 || return 1
     if ! names=$("$helper" http-provider-paths < "$response" 2>/dev/null); then
         warn "Could not read the $kind provider list"

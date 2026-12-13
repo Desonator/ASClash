@@ -14,6 +14,8 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/opt/clash/lib/yaml-scalar.sh@$work/yaml-scalar.sh@g" \
     -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/bin/provider-helper@g" \
     -e "s@/tmp/asclash-wan-provider-update.lock@$work/lock@g" \
+    -e "s@/var/run/asclash-wan-provider-update.flock@$work/lockfile@g" \
+    -e "s@/var/run/asclash-wan-provider-update@$work/lock@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scalar.sh"
 "${GO_BIN:-go}" build -o "$work/bin/provider-helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
@@ -129,6 +131,43 @@ DROP_ROUTE_DURING_RETRY=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/h
 [ "$(grep -Fc 'PUT /providers/proxies/Subscription' "$work/http")" -eq 1 ]
 [ -e "$work/route-missing" ]
 rm -f "$work/route-missing"
+
+# SIGKILL bypasses the EXIT trap. Once the delayed child leaves, the next
+# WAN event must run and clean the abandoned working directory.
+rm -f "$work/http" "$work/local" "$work/messages"
+cat > "$work/bin/sleep" <<'EOF'
+#!/bin/sh
+if [ "${INTERRUPT_UPDATE:-0}" = 1 ]; then
+    : > "$TEST_ROOT/interrupted-delay"
+    while [ -e "$TEST_ROOT/interrupted-delay" ]; do /bin/sleep 0.1; done
+    : > "$TEST_ROOT/delay-finished"
+fi
+EOF
+INTERRUPT_UPDATE=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" &
+interrupted=$!
+for n in 1 2 3 4 5; do
+    [ ! -e "$work/interrupted-delay" ] || break
+    /bin/sleep 1
+done
+[ -e "$work/interrupted-delay" ]
+kill -KILL "$interrupted"
+wait "$interrupted" 2>/dev/null || :
+rm -f "$work/interrupted-delay"
+for n in 1 2 3 4 5; do
+    [ ! -e "$work/delay-finished" ] || break
+    /bin/sleep 1
+done
+[ -e "$work/delay-finished" ]
+flock -w 2 "$work/lockfile" true
+[ -d "$work/lock" ]
+printf '%s\n' 'stale fixture' > "$work/lock/auth"
+printf '%s\n' 'stale response' > "$work/lock/response"
+ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+cmp "$work/expected" "$work/http"
+[ "$(cat "$work/local")" = wan-update ]
+[ -f "$work/lockfile" ]
+[ ! -e "$work/lock" ]
+
 printf '%s\n' 'external-controller: 192.0.2.10:9090' > "$work/config.yaml"
 rm -f "$work/http" "$work/local"
 printf '%s\n' '#!/bin/sh' 'exit 0' > "$work/bin/sleep"
