@@ -218,6 +218,7 @@ async function checkDirectStatusPolling() {
     const source = 'https://raw.githubusercontent.com/example/lists/main/direct.txt';
     let callback, reads = 0, rebuilds = 0, firewallRebuilds = 0, inode = 1, count = '7', unavailable = false;
     let configUnavailable = false;
+    let statError = null;
     let responseOverride;
     let settings = 'DIRECT_SUBNETS_URL=' + source;
     const makeCard = (count, open) => {
@@ -243,7 +244,10 @@ async function checkDirectStatusPolling() {
                 if (configUnavailable) throw Error('config read failed');
                 return 'mode: rule';
             },
-            async stat() { return { inode, size: 50, mtime: 1, ctime: 1 }; },
+            async stat() {
+                if (statError) throw Object.assign(new Error('stat failed'), { name: statError });
+                return { inode, size: 50, mtime: 1, ctime: 1 };
+            },
             async exec() {
                 reads++;
                 if (unavailable) throw Error('RPC unavailable');
@@ -312,9 +316,25 @@ async function checkDirectStatusPolling() {
     assert.strictEqual(card, null);
     assert.strictEqual(rebuilds, 1);
     settings = 'DIRECT_SUBNETS_URL=' + source;
+    statError = 'NotFoundError';
+    const readsBeforeMissing = reads;
+    await callback();
+    await callback();
+    assert.strictEqual(reads, readsBeforeMissing, 'Confirmed absence must not trigger a status command');
+    assert.strictEqual(card, null);
+    statError = null;
     await callback();
     assert.strictEqual(card.querySelector('.asclash-direct-total').textContent, '11');
     assert.strictEqual(rebuilds, 2);
+    statError = 'PermissionError';
+    count = '12';
+    await callback();
+    assert.strictEqual(card.querySelector('.asclash-direct-total').textContent, '12', 'Other stat failures still use the status command');
+    statError = 'NotFoundError';
+    const readsBeforeDeletion = reads;
+    await callback();
+    assert.strictEqual(card, null, 'A deleted cache removes previously displayed counts');
+    assert.strictEqual(reads, readsBeforeDeletion);
     assert.strictEqual(firewallRebuilds, 0);
 }
 

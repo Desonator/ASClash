@@ -582,7 +582,12 @@ async function readDirectStatus(settingsContent, previous = null) {
     const sources = (settingsContent.match(/^DIRECT_SUBNETS_URL=.*$/gm) || []).at(-1)?.slice('DIRECT_SUBNETS_URL='.length).trim() || '';
     const empty = { sources, revision: null, total: '0', rows: [] };
     if (!sources) return empty;
-    const stat = await L.resolveDefault(fs.stat('/opt/clash/direct-subnets-cache.json'), null);
+    let stat;
+    try {
+        stat = await fs.stat('/opt/clash/direct-subnets-cache.json');
+    } catch (error) {
+        if (error?.name === 'NotFoundError') return empty;
+    }
     const revision = stat ? [stat.inode, stat.size, stat.mtime, stat.ctime].join(':') : null;
     if (revision !== null && sources === previous?.sources && revision === previous.revision) return previous;
     const result = await L.resolveDefault(fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status', 'sources', sources]), null);
