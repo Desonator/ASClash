@@ -20,25 +20,26 @@ function E(tag, attrs, content) {
     return node;
 }
 const translate = s => s.includes('%s') ? { format: arg => s.replace('%s', arg) } : s;
-const create = new Function('E', '_', 'settingsFaq', 'settingsDisclosure',
+const create = new Function('E', '_', 'settingsFaq', 'settingsDisclosure', 'readSettingsSnapshot', 'view_asclash_utils',
     `const PANEL_BORDER_ITEM = '#444', PANEL_ITEM_BG = '#222', PANEL_TEXT = '#ddd', SETTINGS_SUBHEADING_STYLE = '';
     const PANEL_BORDER = '#666';
     const settingsCardStyle = () => 'margin:10px;';
     ${slice('function normalizeDirectSourcePorts', 'async function loadSettings')}
-    ${slice('function bypassCardStyle', 'function createDirectSubnetsSection')}
+    ${slice(source.match(/function (?:isGithubSubnetListUrl|githubSubnetListKey)/)[0], 'function createBypassDisclosure')}
     ${slice('function createBypassDisclosure', 'function updateDiagnosticsMenu')}
-    return { createDirectSourcePortsSection, createBypassDisclosure };`)(E, translate,
-    (id, heading, details) => E('section', { id }, [heading, details]),
-    (title, content) => E('details', { title }, content));
+    return { createDirectSourcePortsSection, createBypassDisclosure, createDirectSubnetsSection };`);
+const faq = (id, heading, details) => E('section', { id }, [heading, details]);
+const disclosure = (title, content) => E('details', { title }, content);
+const controls = create(E, translate, faq, disclosure);
 function find(node, predicate) {
     if (typeof node !== 'object' || node === null) return undefined;
     if (predicate(node)) return node;
     return node.children.map(child => find(child, predicate)).find(Boolean);
 }
-const view = create.createDirectSourcePortsSection('tcp:6881');
+const view = controls.createDirectSourcePortsSection('tcp:6881');
 const network = E('section', { id: 'subnet-card' }, 'Subnets');
 const github = E('section', { id: 'github-card' }, 'GitHub subnet list');
-const combined = create.createBypassDisclosure({ cards: [network, github] }, view);
+const combined = controls.createBypassDisclosure({ cards: [network, github] }, view);
 assert.equal(combined.attrs.title, 'Traffic that bypasses the core');
 assert.deepEqual(combined.children[0].children.filter(node => node.tag !== 'hr'), [network, github, view.element]);
 const input = find(view.element, node => node.tag === 'input');
@@ -75,3 +76,44 @@ input.attrs.keydown({ key: 'Enter', preventDefault() {} });
 assert.deepEqual(view.getPorts(), ['udp:1', 'tcp:6881', 'udp:65535']);
 assert.equal(input.attrs['aria-invalid'], undefined);
 console.log('Source-port controls support adding, editing, merging and removing rules without silently accepting invalid ports.');
+
+async function testDirectSources() {
+    const raw = 'https://raw.githubusercontent.com/example/lists/main/ipv4.txt';
+    const alias = 'https://github.com/example/lists/blob/main/ipv4.txt';
+    const cdn = 'https://cdn.jsdelivr.net/gh/example/lists@main/%69pv4.txt';
+    const other = 'https://raw.githubusercontent.com/example/lists/main/extra.txt';
+    const existing = [raw, alias, cdn].join(' ');
+    let written;
+    const direct = create(E, translate, faq, disclosure,
+        async () => ({ content: 'DIRECT_SUBNETS_URL=' + existing + '\n', revisions: { settings: 'initial' } }),
+        { async writeConfigFileChecked(_path, data) { written = data; return 'saved'; } }
+    ).createDirectSubnetsSection('', existing, { revision: 'initial' });
+    const addSource = find(direct.cards[1], node => node.tag === 'button' && node.children[0] === 'Add');
+    const rows = find(direct.cards[1], node => node.attrs.class === 'asclash-subnet-source-rows');
+    assert.equal(direct.requestedUrl(), raw);
+    assert.equal(rows.children.length, 1);
+    direct.url.value = cdn;
+    direct.url.attrs.input();
+    assert.equal(addSource.disabled, true);
+    direct.url.value = 'https://github.com/example/lists/blob/main/%2e%2e/ipv4.txt';
+    direct.url.attrs.input();
+    assert.equal(addSource.disabled, true);
+    direct.url.value = other;
+    direct.url.attrs.input();
+    assert.equal(addSource.disabled, false);
+    await addSource.attrs.click();
+    assert.equal(written, 'DIRECT_SUBNETS_URL=' + raw + ' ' + other + '\n');
+    assert.equal(rows.children.length, 2);
+
+    direct.saved(alias + ' ' + raw);
+    assert.equal(direct.requestedUrl(), alias);
+    find(rows, node => node.attrs['aria-label'] === 'Remove').attrs.click();
+    assert.equal(direct.requestedUrl(), '');
+    assert.equal(rows.children.length, 0);
+    console.log('DIRECT source controls deduplicate aliases, preserve the first configured link and save distinct files.');
+}
+
+testDirectSources().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});

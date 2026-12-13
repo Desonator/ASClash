@@ -1488,22 +1488,36 @@ function settingsDisclosure(title, children, titleStyle = SETTINGS_HEADING_STYLE
     ]);
 }
 
-function isGithubSubnetListUrl(value) {
-    if (!value) return true;
+function githubSubnetListKey(value) {
+    const match = /^https:\/\/(github\.com|raw\.githubusercontent\.com|cdn\.jsdelivr\.net)\/([^?#\s]+)$/.exec(value);
+    if (!match) return null;
     try {
-        const url = new URL(value);
-        if (url.protocol !== 'https:' || url.port || url.username || url.password ||
-            url.hash || url.search || /\s/.test(value))
-            return false;
-        const parts = url.pathname.split('/').slice(1);
-        if (parts.some(part => !part)) return false;
-        if (url.hostname === 'cdn.jsdelivr.net')
-            return parts[0] === 'gh' && parts.length >= 4 && (parts[2].includes('@') || parts.length >= 5);
-        return (url.hostname === 'github.com' && ['blob', 'raw'].includes(parts[2]) && parts.length >= 5) ||
-            (url.hostname === 'raw.githubusercontent.com' && parts.length >= 4);
+        const [, host, path] = match;
+        const parts = decodeURIComponent(path).split('/');
+        if (host === 'cdn.jsdelivr.net') {
+            if (parts[0] !== 'gh' || parts.length < 4) return null;
+            parts.shift();
+            const ref = parts[1].indexOf('@');
+            if (ref >= 0) parts.splice(1, 1, parts[1].slice(0, ref), parts[1].slice(ref + 1));
+        } else if (host === 'github.com') {
+            if (parts.length < 5 || !['blob', 'raw'].includes(parts[2])) return null;
+            parts.splice(2, 1);
+        }
+        if (parts.length < 4 || parts.some(part => !part || part === '.' || part === '..')) return null;
+        return 'https://raw.githubusercontent.com/' + parts.join('/');
     } catch (_error) {
-        return false;
+        return null;
     }
+}
+
+function uniqueGithubSubnetLists(value) {
+    const seen = new Set();
+    return value.split(/\s+/).filter(Boolean).filter(source => {
+        const key = githubSubnetListKey(source) ?? source;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
 }
 
 function isValidDirectSubnet(entry) {
@@ -1730,16 +1744,16 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
     });
     const addSource = E('button', { type: 'button', class: 'btn', click: saveSource }, _('Add'));
     let currentUrl = savedUrl;
-    let sources = savedUrl.split(/\s+/).filter(Boolean);
+    let sources = uniqueGithubSubnetLists(savedUrl);
 
     function requestedUrl() {
         return sources.join(' ');
     }
 
     function updateButton() {
-        const pending = url.value.trim();
-        addSource.disabled = url.disabled || !pending || sources.includes(pending) ||
-            sources.length >= 4 || !isGithubSubnetListUrl(pending);
+        const key = githubSubnetListKey(url.value.trim());
+        addSource.disabled = url.disabled || !key || sources.length >= 4 ||
+            sources.some(source => githubSubnetListKey(source) === key);
     }
 
     function renderSources() {
@@ -1882,7 +1896,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
         },
         saved(value) {
             currentUrl = value;
-            sources = value.split(/\s+/).filter(Boolean);
+            sources = uniqueGithubSubnetLists(value);
             url.value = '';
             cacheStatus.textContent = '';
             updateButton();
@@ -2339,8 +2353,8 @@ return view.extend({
 
                     const subnetsInput = directSubnetsSection.input;
                     const directSubnetsUrl = directSubnetsSection.requestedUrl();
-                    if (directSubnetsUrl.split(/\s+/).filter(Boolean).length > 4 ||
-                        !directSubnetsUrl.split(/\s+/).every(isGithubSubnetListUrl)) {
+                    const directSources = directSubnetsUrl.split(/\s+/).filter(Boolean);
+                    if (directSources.length > 4 || !directSources.every(githubSubnetListKey)) {
                         ui.addNotification(null, E('p', _('Enter a public GitHub file URL.')), 'error');
                         directSubnetsSection.url.focus();
                         return;
