@@ -514,6 +514,19 @@ type nftClashSnapshot struct {
 	groupedRules             [][]json.RawMessage
 	markRules                [][]json.RawMessage
 	bypassRules              map[string][][]json.RawMessage
+	chains                   map[string]nftClashChain
+}
+
+type nftClashChain struct {
+	Family   string          `json:"family"`
+	Table    string          `json:"table"`
+	Name     string          `json:"name"`
+	Type     string          `json:"type,omitempty"`
+	Hook     string          `json:"hook,omitempty"`
+	Priority json.RawMessage `json:"prio,omitempty"`
+	Policy   string          `json:"policy,omitempty"`
+	Device   string          `json:"dev,omitempty"`
+	Devices  []string        `json:"devs,omitempty"`
 }
 
 type nftClashRule struct {
@@ -524,7 +537,13 @@ type nftClashRule struct {
 }
 
 type nftRuleEntry struct {
-	Rule *nftClashRule `json:"rule"`
+	Rule  *nftClashRule  `json:"rule,omitempty"`
+	Chain *nftClashChain `json:"chain,omitempty"`
+}
+
+func trackedNftChain(chain *nftClashChain) bool {
+	return chain != nil && chain.Family == "inet" && chain.Table == "clash" &&
+		(chain.Name == "CLASH_MARK" || chain.Name == "CLASH_GROUPED" || isNftBypassChain(chain.Name))
 }
 
 func isNftBypassChain(chain string) bool {
@@ -555,8 +574,9 @@ func decodeNftSnapshot(input io.Reader, response any) error {
 func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 	var response struct {
 		NFTables []struct {
-			Set  *nftIPv4Set `json:"set"`
-			Rule *nftClashRule `json:"rule"`
+			Set   *nftIPv4Set    `json:"set"`
+			Rule  *nftClashRule  `json:"rule"`
+			Chain *nftClashChain `json:"chain"`
 		} `json:"nftables"`
 	}
 	if err := decodeNftSnapshot(input, &response); err != nil {
@@ -564,6 +584,15 @@ func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 	}
 	snapshot := nftClashSnapshot{sets: make(map[string]nftIPv4Set)}
 	for _, entry := range response.NFTables {
+		if chain := entry.Chain; trackedNftChain(chain) {
+			if snapshot.chains == nil {
+				snapshot.chains = make(map[string]nftClashChain)
+			}
+			if _, exists := snapshot.chains[chain.Name]; exists {
+				return nftClashSnapshot{}, fmt.Errorf("duplicate live nft chain %s", chain.Name)
+			}
+			snapshot.chains[chain.Name] = *chain
+		}
 		set := entry.Set
 		if set != nil && set.Family == "inet" && set.Table == "clash" && string(set.Type) == `"ipv4_addr"` {
 			if _, exists := snapshot.sets[set.Name]; exists {
@@ -2405,7 +2434,8 @@ func verifyGroupedParentEcho(input, echo io.Reader, output io.Writer) error {
 	var response struct {
 		NFTables []struct {
 			Add struct {
-				Rule *nftClashRule `json:"rule"`
+				Rule  *nftClashRule  `json:"rule"`
+				Chain *nftClashChain `json:"chain"`
 			} `json:"add"`
 		} `json:"nftables"`
 	}
@@ -2414,10 +2444,15 @@ func verifyGroupedParentEcho(input, echo io.Reader, output io.Writer) error {
 	}
 	var expected [][]json.RawMessage
 	bypass := make(map[string][][]json.RawMessage)
+	chains := make(map[string]nftClashChain)
 	var confirmed struct {
 		NFTables []nftRuleEntry `json:"nftables"`
 	}
 	for _, entry := range response.NFTables {
+		if chain := entry.Add.Chain; trackedNftChain(chain) {
+			chains[chain.Name] = *chain
+			confirmed.NFTables = append(confirmed.NFTables, nftRuleEntry{Chain: chain})
+		}
 		rule := entry.Add.Rule
 		if rule == nil || rule.Family != "inet" || rule.Table != "clash" {
 			continue
@@ -2440,6 +2475,9 @@ func verifyGroupedParentEcho(input, echo io.Reader, output io.Writer) error {
 	}
 	if (len(bypass) != 0 || len(live.bypassRules) != 0) && !equalNftExpressions(bypass, live.bypassRules) {
 		return fmt.Errorf("live bypass chains differ from the committed batch")
+	}
+	if !equalNftExpressions(chains, live.chains) {
+		return fmt.Errorf("live chain properties differ from the committed batch")
 	}
 	return json.NewEncoder(output).Encode(confirmed)
 }
@@ -2497,6 +2535,10 @@ func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath, previousMark
 		}
 		if before.bypassRules != nil && !equalNftExpressions(before.bypassRules, live.bypassRules) {
 			return fmt.Errorf("live bypass chains differ from the confirmed rules")
+		}
+		// Older baselines and single-chain readbacks lack full chain metadata.
+		if before.chains["mangle"].Name != "" && !equalNftExpressions(before.chains, live.chains) {
+			return fmt.Errorf("live chain properties differ from the confirmed policy")
 		}
 	}
 	if len(live.groupedRules) != len(expectedRules) {

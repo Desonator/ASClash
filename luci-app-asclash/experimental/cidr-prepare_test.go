@@ -19,6 +19,28 @@ import (
 	"time"
 )
 
+func TestGroupedParentEchoChainProperties(t *testing.T) {
+	chain := `{"chain":{"family":"inet","table":"clash","name":"output","type":"route","hook":"output","prio":-150,"policy":"accept"}}`
+	rule := `{"rule":{"family":"inet","table":"clash","chain":"CLASH_MARK","expr":[{"jump":{"target":"CLASH_GROUPED"}}]}}`
+	echo := `{"nftables":[{"add":` + chain + `},{"add":` + rule + `}]}`
+	verify := func(candidate string) error {
+		live := `{"nftables":[` + candidate + `,` + rule + `]}`
+		return verifyGroupedParentEcho(strings.NewReader(live), strings.NewReader(echo), io.Discard)
+	}
+	if err := verify(chain); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range [][2]string{
+		{`"hook":"output"`, `"hook":"prerouting"`},
+		{`"prio":-150`, `"prio":-149`},
+		{`"policy":"accept"`, `"policy":"drop"`},
+	} {
+		if err := verify(strings.Replace(chain, change[0], change[1], 1)); err == nil {
+			t.Fatalf("accepted changed chain property %s", change[1])
+		}
+	}
+}
+
 func TestVerifyProxyServerSetPrefix(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "expected")
 	if err := os.WriteFile(path, []byte("192.0.2.0\n192.0.2.1\n192.0.2.2\n192.0.2.3\n"), 0600); err != nil {

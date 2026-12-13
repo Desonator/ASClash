@@ -75,6 +75,9 @@ nft() {
         merge='"auto-merge":true,'
         [ "${TEST_MIXED_AUTO_MERGE:-false}" != true ] || merge=''
         printf '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","flags":["interval"],"auto-merge":true,"elem":["%s"]}},{"set":{"family":"inet","table":"clash","name":"fp_0123456789ab","type":"ipv4_addr","flags":["interval"],"handle":42,%s"elem":["%s"]}}' "$plain" "$merge" "$grouped"
+        priority=-150
+        [ ! -e "$work/priority-drift" ] || priority=-149
+        printf ',{"chain":{"family":"inet","table":"clash","name":"mangle","type":"filter","hook":"prerouting","prio":%s,"policy":"accept"}}' "$priority"
         case "${TEST_MOVED_JUMP:-false}:${TEST_MISSING_JUMP:-false}" in
             true:*) printf ',%s,%s' "$jump" "$direct" ;;
             false:true) printf ',%s' "$direct" ;;
@@ -99,6 +102,7 @@ nft() {
     cp "$2" "$work/submitted"
     [ "${TEST_REJECT:-0}" -eq 0 ] || return 1
     [ -z "${TEST_BYPASS_DRIFT:-}" ] || : > "$work/drift-$TEST_BYPASS_DRIFT"
+    [ "${TEST_PRIORITY_DRIFT:-false}" != true ] || : > "$work/priority-drift"
     return "${TEST_NFT_RC:-0}"
 }
 
@@ -139,6 +143,13 @@ for chain in mangle output device_bypass; do
     rm "$work/drift-$chain"
     remember_grouped_refresh_policy
 done
+if TEST_PRIORITY_DRIFT=true try_grouped_refresh_transaction new-plain new; then
+    echo 'Confirmed atomic refresh after base chain priority changed' >&2
+    exit 1
+fi
+[ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
+rm "$work/priority-drift"
+remember_grouped_refresh_policy
 if TEST_MIXED_AUTO_MERGE=true TEST_TEXT_HANDLE=99 try_grouped_refresh_transaction new-plain new; then
     echo 'Accepted auto-merge from a different set handle' >&2
     exit 1

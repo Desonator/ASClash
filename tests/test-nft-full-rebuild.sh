@@ -101,6 +101,13 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     rm -rf "$NFT_REBUILD_PENDING"
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
     verify_unchanged_grouped_policy
+    command nft "add chain inet clash output { policy drop; }"
+    if verify_unchanged_grouped_policy; then
+        echo "Accepted changed output policy with identical rules" >&2
+        exit 1
+    fi
+    command nft "add chain inet clash output { policy accept; }"
+    verify_unchanged_grouped_policy
     command nft insert rule inet clash mangle return comment audit_bypass
     if verify_unchanged_grouped_policy; then
         echo "Accepted new mangle bypass after confirmation" >&2
