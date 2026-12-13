@@ -513,6 +513,7 @@ type nftClashSnapshot struct {
 	unconditionalGroupedJump bool
 	groupedRules             [][]json.RawMessage
 	markRules                [][]json.RawMessage
+	bypassRules              map[string][][]json.RawMessage
 }
 
 type nftClashRule struct {
@@ -520,6 +521,24 @@ type nftClashRule struct {
 	Table  string            `json:"table"`
 	Chain  string            `json:"chain"`
 	Expr   []json.RawMessage `json:"expr"`
+}
+
+type nftRuleEntry struct {
+	Rule *nftClashRule `json:"rule"`
+}
+
+func isNftBypassChain(chain string) bool {
+	switch chain {
+	case "mangle", "output", "device_bypass":
+		return true
+	}
+	return false
+}
+
+func equalNftExpressions(left, right any) bool {
+	a, aErr := json.Marshal(left)
+	b, bErr := json.Marshal(right)
+	return aErr == nil && bErr == nil && bytes.Equal(a, b)
 }
 
 func decodeNftSnapshot(input io.Reader, response any) error {
@@ -555,6 +574,12 @@ func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 		rule := entry.Rule
 		if rule == nil || rule.Family != "inet" || rule.Table != "clash" {
 			continue
+		}
+		if isNftBypassChain(rule.Chain) {
+			if snapshot.bypassRules == nil {
+				snapshot.bypassRules = make(map[string][][]json.RawMessage)
+			}
+			snapshot.bypassRules[rule.Chain] = append(snapshot.bypassRules[rule.Chain], rule.Expr)
 		}
 		switch rule.Chain {
 		case "CLASH_GROUPED":
@@ -2376,7 +2401,7 @@ func verifyGroupedRule(rule string, raw []json.RawMessage) error {
 	return nil
 }
 
-func verifyGroupedParentEcho(input, echo io.Reader) error {
+func verifyGroupedParentEcho(input, echo io.Reader, output io.Writer) error {
 	var response struct {
 		NFTables []struct {
 			Add struct {
@@ -2388,20 +2413,35 @@ func verifyGroupedParentEcho(input, echo io.Reader) error {
 		return err
 	}
 	var expected [][]json.RawMessage
+	bypass := make(map[string][][]json.RawMessage)
+	var confirmed struct {
+		NFTables []nftRuleEntry `json:"nftables"`
+	}
 	for _, entry := range response.NFTables {
 		rule := entry.Add.Rule
-		if rule != nil && rule.Family == "inet" && rule.Table == "clash" && rule.Chain == "CLASH_MARK" {
-			expected = append(expected, rule.Expr)
+		if rule == nil || rule.Family != "inet" || rule.Table != "clash" {
+			continue
 		}
+		if rule.Chain == "CLASH_MARK" {
+			expected = append(expected, rule.Expr)
+		} else if isNftBypassChain(rule.Chain) {
+			bypass[rule.Chain] = append(bypass[rule.Chain], rule.Expr)
+		} else {
+			continue
+		}
+		confirmed.NFTables = append(confirmed.NFTables, nftRuleEntry{Rule: rule})
 	}
 	live, err := readNftClashSnapshot(input)
 	if err != nil {
 		return err
 	}
-	if len(expected) == 0 || !reflect.DeepEqual(expected, live.markRules) {
+	if len(expected) == 0 || !equalNftExpressions(expected, live.markRules) {
 		return fmt.Errorf("live CLASH_MARK expressions differ from the committed batch")
 	}
-	return nil
+	if (len(bypass) != 0 || len(live.bypassRules) != 0) && !equalNftExpressions(bypass, live.bypassRules) {
+		return fmt.Errorf("live bypass chains differ from the committed batch")
+	}
+	return json.NewEncoder(output).Encode(confirmed)
 }
 
 func verifyEmptyGroupedPolicy(input io.Reader) error {
@@ -2452,8 +2492,11 @@ func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath, previousMark
 			return err
 		}
 		// Both nft snapshots are stateless and contain ordered expressions without rule handles.
-		if !reflect.DeepEqual(before.markRules, live.markRules) {
+		if !equalNftExpressions(before.markRules, live.markRules) {
 			return fmt.Errorf("live CLASH_MARK rules changed during grouped refresh")
+		}
+		if before.bypassRules != nil && !equalNftExpressions(before.bypassRules, live.bypassRules) {
+			return fmt.Errorf("live bypass chains differ from the confirmed rules")
 		}
 	}
 	if len(live.groupedRules) != len(expectedRules) {
@@ -3471,7 +3514,7 @@ func run(args []string) error {
 			return err
 		}
 		defer echo.Close()
-		return verifyGroupedParentEcho(os.Stdin, echo)
+		return verifyGroupedParentEcho(os.Stdin, echo, os.Stdout)
 	}
 	if len(args) == 1 && args[0] == "verify-empty-grouped-policy" {
 		return verifyEmptyGroupedPolicy(os.Stdin)

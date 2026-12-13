@@ -85,20 +85,30 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
     rm -rf "$NFT_REBUILD_PENDING"
     apply_nft_rules_impl "" 198.18.0.0/15 whitelist
-    bypass_handle=$(command nft -a list chain inet clash CLASH_MARK |
-        sed -n "/ip daddr @direct_subnets return/s/.*# handle //p")
-    command nft replace rule inet clash CLASH_MARK handle "$bypass_handle" ip daddr 192.0.2.99 return
-    if publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"; then
-        echo "Confirmed a changed bypass expression before first readback" >&2
-        exit 1
-    fi
-    [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
-    rm -rf "$NFT_REBUILD_PENDING"
-    apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    for chain in CLASH_MARK output; do
+        bypass_handle=$(command nft -a list chain inet clash "$chain" |
+            sed -n "/ip daddr @direct_subnets return/s/.*# handle //p")
+        command nft replace rule inet clash "$chain" handle "$bypass_handle" ip daddr 192.0.2.99 return
+        if publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"; then
+            echo "Confirmed a changed $chain bypass expression before first readback" >&2
+            exit 1
+        fi
+        [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+        rm -rf "$NFT_REBUILD_PENDING"
+        apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    done
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     rm -rf "$NFT_REBUILD_PENDING"
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
     verify_unchanged_grouped_policy
+    command nft insert rule inet clash mangle return comment audit_bypass
+    if verify_unchanged_grouped_policy; then
+        echo "Accepted new mangle bypass after confirmation" >&2
+        exit 1
+    fi
+    bypass_handle=$(command nft -a list chain inet clash mangle |
+        sed -n "/audit_bypass/s/.*# handle //p")
+    command nft delete rule inet clash mangle handle "$bypass_handle"
     (
         # Keep the grouped chain and sets intact, but move its jump ahead of bypass.
         move_grouped_jump_first
