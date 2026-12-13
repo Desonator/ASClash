@@ -5553,7 +5553,9 @@ run_update_cycle() {
 }
 
 run_periodic_update() {
-    if ! refresh_direct_subnets periodic; then
+    local direct_refresh_rc=0
+    refresh_direct_subnets periodic || direct_refresh_rc=$?
+    if [ "$direct_refresh_rc" -ne 0 ] && [ "$direct_refresh_rc" -ne 3 ]; then
         warn "GitHub direct subnet refresh failed; keeping the previous list"
     fi
     run_update_cycle update ready "${1:-}"
@@ -5684,6 +5686,7 @@ refresh_cached_direct_subnets() {
 
 refresh_multiple_direct_subnets() (
     local source="$1" cache="$2" work="$3" target="${4:-}" link raw digest code index=0 found=false
+    local stale=0
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     set -f
     set -- $source
@@ -5714,6 +5717,7 @@ refresh_multiple_direct_subnets() (
         else
             [ -z "$target" ] || exit 1
             "$helper" select-direct-subnet-cache "$cache" "$link" > "$work/cache.$index" || exit 1
+            stale=$((stale + 1))
         fi
     done
     [ "$found" = true ] || exit 1
@@ -5723,7 +5727,11 @@ refresh_multiple_direct_subnets() (
         index=$((index - 1))
     done
     "$helper" combine-direct-subnet-caches "$@" > "$work/candidate" || exit 1
-    with_operation_lock publish_direct_subnets "$source" "$work/candidate" "$work"
+    with_operation_lock publish_direct_subnets "$source" "$work/candidate" "$work" || exit $?
+    if [ "$stale" -gt 0 ]; then
+        warn "DIRECT subnet refresh used cached lists for $stale unavailable source(s)"
+        exit 3
+    fi
 )
 
 direct_subnets_refresh_timestamp() {
@@ -5827,7 +5835,9 @@ case "$1" in
         else
             refresh_direct_subnets || direct_refresh_rc=$?
         fi
-        [ "$direct_refresh_rc" -eq 0 ] || warn "DIRECT subnet refresh failed: status=$direct_refresh_rc"
+        if [ "$direct_refresh_rc" -ne 0 ] && [ "$direct_refresh_rc" -ne 3 ]; then
+            warn "DIRECT subnet refresh failed: status=$direct_refresh_rc"
+        fi
         exit "$direct_refresh_rc"
         ;;
     dns-upstream-status)

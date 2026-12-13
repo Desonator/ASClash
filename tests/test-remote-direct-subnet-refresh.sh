@@ -133,6 +133,7 @@ cat > "$mock_root/helper" <<'EOF'
 #!/bin/sh
 case "$1" in
     direct-subnets-url) printf '%s\n' "$2" ;;
+    direct-subnet-refresh-timestamp) printf '0\n' ;;
     reuse-direct-subnet-cache) exit 4 ;;
     prepare-direct-subnet-cache) cat ;;
     select-direct-subnet-cache) printf '%s\n' cached ;;
@@ -146,6 +147,9 @@ curl() {
     # Another DIRECT refresh cannot publish over this one.
     if flock -n "$mock_root/direct.flock" true; then return 1; fi
     printf '%s\n' download >> "$mock_root/events"
+    for arg do
+        [ "$arg" != "${unavailable_source:-}" ] || return 22
+    done
     while [ "$#" -gt 0 ]; do
         if [ "$1" = -o ]; then printf 'fetched\n' > "$2"; break; fi
         shift
@@ -170,6 +174,24 @@ printf 'download\ndownload\npublish\n' | cmp - "$mock_root/events"
 printf 'cached\nfetched\n' > "$mock_root/expected-cache"
 refresh_direct_subnets source "$other"
 printf 'download\npublish\n' | cmp - "$mock_root/events"
+: > "$mock_root/events"
+printf 'fetched\ncached\n' > "$mock_root/expected-cache"
+rc=0
+unavailable_source="$other" refresh_direct_subnets 2> "$mock_root/partial-out" || rc=$?
+[ "$rc" -eq 3 ]
+grep -Fq 'used cached lists for 1 unavailable source' "$mock_root/partial-out"
+printf 'download\ndownload\npublish\n' | cmp - "$mock_root/events"
+: > "$mock_root/events"
+rc=0
+unavailable_source="$other" refresh_direct_subnets periodic 2> "$mock_root/partial-out" || rc=$?
+[ "$rc" -eq 3 ]
+grep -Fq 'used cached lists for 1 unavailable source' "$mock_root/partial-out"
+printf 'download\ndownload\npublish\n' | cmp - "$mock_root/events"
+: > "$mock_root/events"
+rc=0
+unavailable_source="$other" refresh_direct_subnets source "$other" || rc=$?
+[ "$rc" -eq 1 ]
+printf 'download\n' | cmp - "$mock_root/events"
 : > "$mock_root/events"
 (
     flock -n 8
