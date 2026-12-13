@@ -3559,10 +3559,16 @@ func run(args []string) error {
 		}
 		return writer.Flush()
 	}
-	if (len(args) == 2 || len(args) == 3) && (args[0] == "verify-proxy-server-set" || args[0] == "verify-fakeip-whitelist") {
-		name, textPath := "fakeip_whitelist", ""
-		if args[0] == "verify-proxy-server-set" {
+	if (len(args) == 2 || len(args) == 3) && (args[0] == "verify-proxy-server-set" || args[0] == "verify-fakeip-whitelist" || args[0] == "verify-direct-subnet-set") {
+		textPath := ""
+		var name string
+		switch args[0] {
+		case "verify-proxy-server-set":
 			name = "proxy_servers"
+		case "verify-fakeip-whitelist":
+			name = "fakeip_whitelist"
+		case "verify-direct-subnet-set":
+			name = "direct_subnets"
 		}
 		if len(args) == 3 {
 			textPath = args[2]

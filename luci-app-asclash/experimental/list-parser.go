@@ -55,8 +55,8 @@ func runListParser(args []string) error {
 	if len(args) > 0 && args[0] == "config-source" {
 		return runConfigSource(args[1:])
 	}
-	if len(args) == 6 && args[0] == "prepare-direct-cache-hit" {
-		return prepareDirectCacheHit(args[1], args[2], args[3], args[4], args[5], os.Stdin, os.Stdout)
+	if len(args) == 7 && args[0] == "prepare-direct-cache-hit" {
+		return prepareDirectCacheHit(args[1], args[2], args[3], args[4], args[5], args[6], os.Stdin, os.Stdout)
 	}
 	if len(args) == 3 && args[0] == "prepare-direct-mrs-cache" {
 		return writeDirectMRSCache(args[1], args[2], os.Stdin, os.Stdout)
@@ -127,7 +127,7 @@ func runListParser(args []string) error {
 
 // The caller supplies private settings/config snapshots and publishes only
 // after checking that the snapshots still match and nft accepts the batch.
-func prepareDirectCacheHit(cachePath, source, digest, settingsPath, batchPath string, configInput io.Reader, candidate io.Writer) error {
+func prepareDirectCacheHit(cachePath, source, digest, settingsPath, batchPath, expectedPath string, configInput io.Reader, candidate io.Writer) error {
 	cache := loadDirectSubnetCache(cachePath, source)
 	if len(cache.Rows) == 0 || digest == "" || cache.Digest != digest {
 		return directSubnetCacheMiss{}
@@ -149,6 +149,17 @@ func prepareDirectCacheHit(cachePath, source, digest, settingsPath, batchPath st
 	}
 	if err := writeListFile(batchPath, func(output *os.File) error {
 		return writeDirectSubnetBatch(output, rows)
+	}); err != nil {
+		return err
+	}
+	if err := writeListFile(expectedPath, func(output *os.File) error {
+		writer := bufio.NewWriter(output)
+		for _, row := range rows {
+			if _, err := fmt.Fprintln(writer, row); err != nil {
+				return err
+			}
+		}
+		return writer.Flush()
 	}); err != nil {
 		return err
 	}

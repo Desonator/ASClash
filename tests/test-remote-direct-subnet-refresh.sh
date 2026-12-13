@@ -18,8 +18,14 @@ printf '%s\n' "DIRECT_SUBNETS_URL=$source" > "$SETTINGS_FILE"
 printf '%s\n' 'dns: {enable: false}' > "$CONFIG_FILE"
 cat > "$work/helper" <<'EOF'
 #!/bin/sh
-[ "$1" = read-firewall-config ] && [ -f "$4" ] &&
-    printf '%s\n' 192.0.2.0/24 > "$2/direct-subnets"
+case "$1" in
+    read-firewall-config)
+        [ -f "$4" ] && printf '%s\n' 192.0.2.0/24 > "$2/direct-subnets"
+        ;;
+    verify-direct-subnet-set)
+        grep -Fxq 192.0.2.0/24 "$2" && grep -Fxq '{"auto-merge":true,"elem":["192.0.2.0/24"]}'
+        ;;
+esac
 EOF
 chmod +x "$work/helper"
 direct_subnet_source() { sed -n 's/^DIRECT_SUBNETS_URL=//p' "$SETTINGS_FILE"; }
@@ -34,6 +40,14 @@ nft() {
             return 0
             ;;
         "-t list set inet clash direct_subnets") [ "${missing_set:-0}" = 0 ]; return $? ;;
+        "-j -s list set inet clash direct_subnets")
+            if [ "${drift_after_apply:-0}" = 1 ]; then
+                printf '%s\n' '{"auto-merge":true,"elem":["192.0.2.0/24","198.51.100.0/24"]}'
+            else
+                printf '%s\n' '{"auto-merge":true,"elem":["192.0.2.0/24"]}'
+            fi
+            return 0
+            ;;
     esac
     case "$1" in
         -c) [ "${reject_check:-0}" = 0 ] ;;
@@ -60,10 +74,22 @@ grep -Fxq old "$work/cache"
 [ ! -e "$work/applied" ]
 printf '%s\n' new > "$work/stage/candidate"
 if publish_direct_subnets "$source.changed" "$work/stage/candidate" "$work/stage"; then exit 1; fi
+if drift_after_apply=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"; then exit 1; fi
+grep -Fxq old "$work/cache"
+[ -f "$work/applied" ]
+printf '%s\n' new > "$work/stage/candidate"
 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"
 grep -Fxq new "$work/cache"
 grep -Fxq 'flush set inet clash direct_subnets' "$work/applied"
 grep -Fxq 'add element inet clash direct_subnets { 192.0.2.0/24 }' "$work/applied"
+
+# A prebuilt batch from a cache hit must pass the same readback.
+printf '%s\n' cached > "$work/stage/candidate"
+if drift_after_apply=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage" ready; then exit 1; fi
+grep -Fxq new "$work/cache"
+printf '%s\n' cached > "$work/stage/candidate"
+publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage" ready
+grep -Fxq cached "$work/cache"
 
 # With a readable firewall and no Clash table the next start can use the cache.
 rm "$work/applied"

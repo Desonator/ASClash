@@ -237,6 +237,7 @@ func TestPrepareDirectCacheHit(t *testing.T) {
 	cachePath := filepath.Join(dir, "cache.json")
 	settings := filepath.Join(dir, "settings")
 	batch := filepath.Join(dir, "batch")
+	expected := filepath.Join(dir, "direct-subnets")
 	cache, err := os.Create(cachePath)
 	if err != nil {
 		t.Fatal(err)
@@ -251,13 +252,17 @@ func TestPrepareDirectCacheHit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var candidate bytes.Buffer
-	if err := prepareDirectCacheHit(cachePath, source, "sha", settings, batch, strings.NewReader("dns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.0/15}\n"), &candidate); err != nil {
+	if err := prepareDirectCacheHit(cachePath, source, "sha", settings, batch, expected, strings.NewReader("dns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.0/15}\n"), &candidate); err != nil {
 		t.Fatal(err)
 	}
 	want := "flush set inet clash direct_subnets\nadd element inet clash direct_subnets { 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 }\n"
 	data, err := os.ReadFile(batch)
 	if err != nil || string(data) != want {
 		t.Fatalf("batch=%q, error=%v", data, err)
+	}
+	data, err = os.ReadFile(expected)
+	if err != nil || string(data) != "192.0.2.0/24\n198.51.100.0/24\n203.0.113.0/24\n" {
+		t.Fatalf("expected ranges=%q, error=%v", data, err)
 	}
 	var decoded directSubnetCache
 	if err := json.Unmarshal(candidate.Bytes(), &decoded); err != nil || decoded.Source != source ||
@@ -269,7 +274,7 @@ func TestPrepareDirectCacheHit(t *testing.T) {
 		{"sha", "dns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 192.0.2.0/24}\n"},
 	} {
 		candidate.Reset()
-		if err := prepareDirectCacheHit(cachePath, source, tc.digest, settings, batch, strings.NewReader(tc.config), &candidate); err == nil || candidate.Len() != 0 {
+		if err := prepareDirectCacheHit(cachePath, source, tc.digest, settings, batch, expected, strings.NewReader(tc.config), &candidate); err == nil || candidate.Len() != 0 {
 			t.Fatalf("invalid refresh produced a candidate: %v, %q", err, &candidate)
 		}
 		data, err := os.ReadFile(batch)
