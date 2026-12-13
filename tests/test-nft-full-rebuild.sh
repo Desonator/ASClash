@@ -217,10 +217,26 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     if policy_rule_exists 0x3 101 1001; then echo "foreign policy rule accepted" >&2; exit 1; fi
     ip -4 rule add pref 1001 fwmark 0x3 lookup 101
     policy_rule_exists 0x3 101 1001
+
+    # A dry-run rebuild may reuse the rendered batch but cannot certify it.
+    printf "complete\n" > "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied"
+    GROUPED_FAKEIP_PORT_RULES_DRY_RUN=true
+    apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+    rm -rf "$NFT_REBUILD_PENDING"
+    [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+    [ ! -e "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied" ]
+    [ -s "$w/state/fakeip_port_groups.nft" ]
+    ! command nft list chain inet clash CLASH_GROUPED | grep -q "ip daddr @fp_"
+    GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
+
+    printf "previous\n" > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
+    printf "complete\n" > "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied"
     rm -f "$w/state/fakeip_port_groups"
     apply_nft_rules_impl "" 198.18.0.0/15 whitelist
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+    [ ! -e "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied" ]
     if command nft list chain inet clash CLASH_GROUPED | grep -q "ip daddr @fp_"; then
         echo "old grouped rules survived an empty rebuild" >&2
         exit 1

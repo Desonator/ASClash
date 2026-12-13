@@ -3321,6 +3321,10 @@ apply_nft_rules_impl() {
             set -e
             : > "$nft_rebuild_batch"
             for file in $(nft_rebuild_grouped_files); do
+                # A rebuild may reuse render output, but must prove application anew.
+                case "$file" in
+                    "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"|"${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied") continue ;;
+                esac
                 [ ! -f "$file" ] || cp "$file" "$nft_rebuild_dir/${file##*/}"
             done
         ); then
