@@ -275,6 +275,7 @@ echo 'Multiple DIRECT sources download without the firewall lock and publish und
 
 # The status query accepts the displayed settings snapshot even after a reorder.
 {
+    printf 'CLASH_RULES_UPDATE_LOCK="%s"\n' "$mock_root/firewall.flock"
     printf 'direct_subnet_source() { printf "%%s\\n" "%s"; }\n' "$other $source"
     printf 'case "$1" in\n'
     sed -n '/^    direct-subnets-status)/,/^        if \[ "${2:-}" = source \]/p' "$rules" |
@@ -283,3 +284,11 @@ echo 'Multiple DIRECT sources download without the firewall lock and publish und
 } > "$mock_root/status-entry"
 [ "$(sh "$mock_root/status-entry" direct-subnets-status sources "$source $other")" = "$source $other" ]
 [ "$(sh "$mock_root/status-entry" direct-subnets-status sources)" = "$other $source" ]
+(
+    flock -n 7
+    rc=0
+    sh "$mock_root/status-entry" direct-subnets-status sources > "$mock_root/status-while-applying" || rc=$?
+    [ "$rc" -eq 75 ]
+    [ ! -s "$mock_root/status-while-applying" ]
+) 7>>"$mock_root/firewall.flock"
+[ "$(sh "$mock_root/status-entry" direct-subnets-status sources "$source $other")" = "$source $other" ]
