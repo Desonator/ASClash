@@ -76,6 +76,16 @@ unshare -Urn sh -eu -c '
     "$nft" -j -s list table inet clash > "$w/live-table"
     "$nft" delete set inet clash audit_concat
     "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/parent-before.json" < "$w/live-table"
+    "$nft" "add set inet clash direct_subnets { type ipv4_addr; flags interval; auto-merge; }"
+    "$nft" "add element inet clash direct_subnets { 198.51.100.0/24 }"
+    "$nft" -j -s list table inet clash > "$w/direct-before.json"
+    "$nft" flush set inet clash direct_subnets
+    "$nft" -j -s list table inet clash > "$w/direct-after.json"
+    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/direct-before.json" < "$w/direct-after.json"; then
+        echo "Grouped confirmation ignored changes to the live DIRECT set" >&2
+        exit 1
+    fi
+    "$nft" delete set inet clash direct_subnets
     handle=$("$nft" -a list chain inet clash CLASH_MARK | awk "/jump CLASH_GROUPED/ {print \$NF}")
     "$nft" delete rule inet clash CLASH_MARK handle "$handle"
     "$nft" insert rule inet clash CLASH_MARK jump CLASH_GROUPED

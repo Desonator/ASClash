@@ -2540,6 +2540,15 @@ func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath, previousMark
 		if before.chains["mangle"].Name != "" && !equalNftExpressions(before.chains, live.chains) {
 			return fmt.Errorf("live chain properties differ from the confirmed policy")
 		}
+		// The full pre-commit snapshot includes the whitelist; compact baselines
+		// carry only rules and chain properties.
+		if _, fullSnapshot := before.sets["fakeip_whitelist"]; fullSnapshot {
+			for _, name := range []string{"direct_subnets", "proxy_servers"} {
+				if !equalNftExpressions(before.sets[name], live.sets[name]) {
+					return fmt.Errorf("live %s set changed during grouped refresh", name)
+				}
+			}
+		}
 	}
 	if len(live.groupedRules) != len(expectedRules) {
 		return fmt.Errorf("live CLASH_GROUPED rule count differs from the generated batch")

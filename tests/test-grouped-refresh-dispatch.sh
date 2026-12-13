@@ -78,6 +78,11 @@ nft() {
         priority=-150
         [ ! -e "$work/priority-drift" ] || priority=-149
         printf ',{"chain":{"family":"inet","table":"clash","name":"mangle","type":"filter","hook":"prerouting","prio":%s,"policy":"accept"}}' "$priority"
+        for name in direct_subnets proxy_servers; do
+            element=192.0.2.51
+            [ ! -f "$work/drift-$name" ] || element=192.0.2.52
+            printf ',{"set":{"family":"inet","table":"clash","name":"%s","type":"ipv4_addr","flags":["interval"],"auto-merge":true,"elem":["%s"]}}' "$name" "$element"
+        done
         case "${TEST_MOVED_JUMP:-false}:${TEST_MISSING_JUMP:-false}" in
             true:*) printf ',%s,%s' "$jump" "$direct" ;;
             false:true) printf ',%s' "$direct" ;;
@@ -132,7 +137,7 @@ for drift in TEST_DRIFT TEST_GROUPED_DRIFT TEST_MISSING_JUMP TEST_PORT_DRIFT TES
     cmp "$work/previous" "$work/fakeip_port_groups.nft"
     remember_grouped_refresh_policy
 done
-for chain in mangle output device_bypass; do
+for chain in mangle output device_bypass direct_subnets proxy_servers; do
     if TEST_BYPASS_DRIFT="$chain" try_grouped_refresh_transaction new-plain new; then
         echo "Confirmed atomic refresh after $chain changed" >&2
         exit 1
