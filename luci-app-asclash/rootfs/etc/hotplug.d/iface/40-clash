@@ -135,11 +135,14 @@ api_request() {
         0:[0-9][0-9][0-9]) warn "$method $path failed (HTTP $status)" ;;
         *) warn "$method $path failed (curl exit $rc)" ;;
     esac
+    case "$rc:$status" in
+        0:5[0-9][0-9]|7:*|28:*|52:*|56:*) return 75 ;;
+    esac
     return 1
 }
 
 update_http_providers() {
-    local kind="$1" names name ok=0 failed=0
+    local kind="$1" names name ok=0 failed=0 rc retry_available=1
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local response="$update_lock/response"
     api_request GET "/providers/$kind" "$response" 10 || return 1
@@ -149,7 +152,18 @@ update_http_providers() {
     fi
     while IFS= read -r name; do
         [ -n "$name" ] || continue
-        if api_request PUT "/providers/$kind/$name" /dev/null 15; then
+        rc=0
+        api_request PUT "/providers/$kind/$name" /dev/null 15 || rc=$?
+        if [ "$kind" = proxies ] && [ "$rc" -eq 75 ] && [ "$retry_available" -eq 1 ]; then
+            retry_available=0
+            sleep 3
+            if has_uplink_route && pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1; then
+                msg "Retrying the proxy provider update after a temporary failure"
+                rc=0
+                api_request PUT "/providers/$kind/$name" /dev/null 15 || rc=$?
+            fi
+        fi
+        if [ "$rc" -eq 0 ]; then
             ok=$((ok + 1))
         else
             failed=$((failed + 1))

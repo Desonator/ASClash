@@ -46,7 +46,14 @@ case "$method $resource" in
     'GET /providers/rules')
         printf '%s\n' '{"providers":{"Remote":{"vehicleType":"HTTP"},"Rules File":{"vehicleType":"File"}}}' > "$output"
         printf 200 ;;
-    'PUT /providers/proxies/Subscription') printf 502 ;;
+    'PUT /providers/proxies/Subscription')
+        case "${PROXY_FIXTURE:-persistent}" in
+            temporary)
+                if [ -e "$TEST_ROOT/first-proxy-put" ]; then printf 200
+                else : > "$TEST_ROOT/first-proxy-put"; printf 503; fi ;;
+            unauthorized) printf 401 ;;
+            *) printf 502 ;;
+        esac ;;
     'PUT /providers/rules/Remote') printf 000; exit 28 ;;
     *) exit 97 ;;
 esac
@@ -63,6 +70,7 @@ printf '%s\n' "$1" >> "$TEST_ROOT/dns-calls"
 EOF
 cat > "$work/bin/sleep" <<'EOF'
 #!/bin/sh
+[ "$1" != 3 ] || exit 0
 : > "$TEST_ROOT/in-delay"
 for n in 1 2 3 4 5; do
     [ ! -e "$TEST_ROOT/in-delay" ] && exit 0
@@ -95,12 +103,32 @@ wait "$first"
 [ "$(cat "$work/dns-calls")" = start ]
 [ ! -e "$work/lock" ]
 printf '%s\n' 'GET /providers/proxies' 'PUT /providers/proxies/Subscription' \
+    'PUT /providers/proxies/Subscription' \
     'GET /providers/rules' 'PUT /providers/rules/Remote' > "$work/expected"
 cmp "$work/expected" "$work/http"
 [ "$(cat "$work/local")" = wan-update ]
 grep -Fq 'PUT /providers/proxies/Subscription failed (HTTP 502)' "$work/messages"
 grep -Fq 'PUT /providers/rules/Remote failed (curl exit 28)' "$work/messages"
 grep -Fq 'Local update deferred' "$work/messages"
+rm -f "$work/http" "$work/local" "$work/messages"
+cat > "$work/bin/sleep" <<'EOF'
+#!/bin/sh
+if [ "$1" = 3 ] && [ "${DROP_ROUTE_DURING_RETRY:-0}" = 1 ]; then
+    : > "$TEST_ROOT/route-missing"
+fi
+EOF
+PROXY_FIXTURE=temporary ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+cmp "$work/expected" "$work/http"
+grep -Fq 'HTTP provider update (proxies): 1 ok, 0 failed' "$work/messages"
+rm -f "$work/http" "$work/local" "$work/messages"
+PROXY_FIXTURE=unauthorized ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+[ "$(grep -Fc 'PUT /providers/proxies/Subscription' "$work/http")" -eq 1 ]
+grep -Fq 'PUT /providers/proxies/Subscription failed (HTTP 401)' "$work/messages"
+rm -f "$work/http" "$work/local" "$work/messages"
+DROP_ROUTE_DURING_RETRY=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+[ "$(grep -Fc 'PUT /providers/proxies/Subscription' "$work/http")" -eq 1 ]
+[ -e "$work/route-missing" ]
+rm -f "$work/route-missing"
 printf '%s\n' 'external-controller: 192.0.2.10:9090' > "$work/config.yaml"
 rm -f "$work/http" "$work/local"
 printf '%s\n' '#!/bin/sh' 'exit 0' > "$work/bin/sleep"
