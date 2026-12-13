@@ -510,6 +510,7 @@ type nftIPv4Set struct {
 type nftClashSnapshot struct {
 	sets                     map[string]nftIPv4Set
 	groupedTransitions       int
+	groupedJumpIndex          int
 	unconditionalGroupedJump bool
 	groupedRules             [][]json.RawMessage
 	markRules                [][]json.RawMessage
@@ -566,6 +567,7 @@ func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 				}
 				if expression.Jump != nil && expression.Jump.Target == "CLASH_GROUPED" {
 					snapshot.groupedTransitions++
+					snapshot.groupedJumpIndex = len(snapshot.markRules) - 1
 					snapshot.unconditionalGroupedJump = len(rule.Expr) == 1
 				}
 				if expression.Goto != nil && expression.Goto.Target == "CLASH_GROUPED" {
@@ -2367,6 +2369,18 @@ func verifyGroupedRule(rule string, raw []json.RawMessage) error {
 	return nil
 }
 
+func verifyGroupedParentLayout(input io.Reader, expected string) error {
+	live, err := readNftClashSnapshot(input)
+	if err != nil {
+		return err
+	}
+	if live.groupedTransitions != 1 || !live.unconditionalGroupedJump ||
+		fmt.Sprintf("%d:%d", live.groupedJumpIndex, len(live.markRules)) != expected {
+		return fmt.Errorf("live CLASH_MARK jump position or rule count differs from the generated batch")
+	}
+	return nil
+}
+
 func verifyEmptyGroupedPolicy(input io.Reader) error {
 	live, err := readNftClashSnapshot(input)
 	if err != nil {
@@ -3427,6 +3441,9 @@ func run(args []string) error {
 			textPath = args[2]
 		}
 		return verifyNftIPv4Set(os.Stdin, args[1], name, textPath)
+	}
+	if len(args) == 2 && args[0] == "verify-grouped-parent-layout" {
+		return verifyGroupedParentLayout(os.Stdin, args[1])
 	}
 	if len(args) == 1 && args[0] == "verify-empty-grouped-policy" {
 		return verifyEmptyGroupedPolicy(os.Stdin)

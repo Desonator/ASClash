@@ -3395,9 +3395,21 @@ verify_unchanged_grouped_policy() (
 )
 
 publish_nft_rebuild_grouped_files() {
-    local dir="$1" file staged rc=0
+    local dir="$1" file staged rc=0 parent_layout
     if [ -s "$dir/grouped-message" ]; then
+        parent_layout=$(awk '
+            $1 == "add" && $2 == "rule" && $3 == "inet" && $4 == "clash" && $5 == "CLASH_MARK" {
+                if (NF == 7 && $6 == "jump" && $7 == "CLASH_GROUPED") {
+                    position = rules + 0
+                    jumps++
+                }
+                rules++
+            }
+            END { if (jumps != 1) exit 1; printf "%d:%d\n", position, rules }
+        ' "$dir/transaction") || return 1
         nft -j -s list chain inet clash CLASH_MARK > "$dir/grouped-parent.applied.json" &&
+            GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect verify-grouped-parent-layout "$parent_layout" \
+                < "$dir/grouped-parent.applied.json" &&
             verify_live_grouped_policy "$dir" "$dir/fakeip_port_groups.nft" "$dir/grouped-parent.applied.json" || return 1
     fi
     for file in $(nft_rebuild_grouped_files); do
