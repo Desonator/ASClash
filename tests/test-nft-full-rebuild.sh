@@ -41,6 +41,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     uci() { printf "53\n"; }
     MODE=explicit GROUPED_FAKEIP_PORT_RULES_ENABLED=true GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
     FAKE_IP_FILTER_MODE=whitelist
+    : > "$FAKEIP_WHITELIST_IPS_FILE"
     FORCE_DNS_REDIRECT=true REDIRECT_PORT=17893 TPROXY_PORT=7894 BLOCK_QUIC=true
     printf "set_0123456789ab|tcp|443|proxy\n" > "$w/state/fakeip_port_groups"
     printf "203.0.113.0/24\n" > "$w/state/fakeip_port_group_set_0123456789ab.cidr"
@@ -58,6 +59,13 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         [ "$(command nft list chain inet clash "$chain" | grep -c "@fakeip_whitelist")" -eq 2 ]
     done
     [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+    command nft add element inet clash fp_0123456789ab "{ 192.0.2.99 }"
+    if publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"; then
+        echo "Confirmed grouped rebuild after live elements changed" >&2
+        exit 1
+    fi
+    [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+    command nft delete element inet clash fp_0123456789ab "{ 192.0.2.99 }"
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     rm -rf "$NFT_REBUILD_PENDING"
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
