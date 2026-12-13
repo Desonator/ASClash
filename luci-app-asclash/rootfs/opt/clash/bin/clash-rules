@@ -5721,6 +5721,10 @@ refresh_multiple_direct_subnets() (
         fi
     done
     [ "$found" = true ] || exit 1
+    if [ "$stale" -eq "$index" ]; then
+        warn "DIRECT subnet refresh could not download any configured source"
+        exit 1
+    fi
     set --
     while [ "$index" -gt 0 ]; do
         set -- "$work/cache.$index" "$@"

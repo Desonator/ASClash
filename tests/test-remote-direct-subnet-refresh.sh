@@ -147,6 +147,7 @@ curl() {
     # Another DIRECT refresh cannot publish over this one.
     if flock -n "$mock_root/direct.flock" true; then return 1; fi
     printf '%s\n' download >> "$mock_root/events"
+    [ "${all_sources_unavailable:-0}" = 0 ] || return 22
     for arg do
         [ "$arg" != "${unavailable_source:-}" ] || return 22
     done
@@ -193,6 +194,17 @@ unavailable_source="$other" refresh_direct_subnets source "$other" || rc=$?
 [ "$rc" -eq 1 ]
 printf 'download\n' | cmp - "$mock_root/events"
 : > "$mock_root/events"
+printf 'cached\ncached\n' > "$mock_root/expected-cache"
+for mode in manual periodic; do
+    set --
+    [ "$mode" != periodic ] || set -- periodic
+    rc=0
+    all_sources_unavailable=1 refresh_direct_subnets "$@" 2> "$mock_root/outage-out" || rc=$?
+    [ "$rc" -eq 1 ]
+    grep -Fq 'could not download any configured source' "$mock_root/outage-out"
+    printf 'download\ndownload\n' | cmp - "$mock_root/events"
+    : > "$mock_root/events"
+done
 (
     flock -n 8
     rc=0
