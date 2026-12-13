@@ -142,6 +142,7 @@ case "$1" in
         esac
         ;;
     direct-subnet-refresh-timestamp) printf '0\n' ;;
+    direct-subnet-sources-status) printf '%s\n' "$3" ;;
     reuse-direct-subnet-cache) exit 4 ;;
     prepare-direct-subnet-cache|prepare-direct-mrs-cache)
         if [ "${invalid_source:-}" = "$2" ] || [ "${all_sources_invalid:-0}" = 1 ]; then
@@ -271,3 +272,14 @@ if refresh_direct_subnets source "$source $other"; then exit 1; fi
 [ ! -s "$mock_root/events" ]
 grep -Fq 'Another DIRECT subnet refresh is running' "$mock_root/busy-out"
 echo 'Multiple DIRECT sources download without the firewall lock and publish under both locks.'
+
+# The status query accepts the displayed settings snapshot even after a reorder.
+{
+    printf 'direct_subnet_source() { printf "%%s\\n" "%s"; }\n' "$other $source"
+    printf 'case "$1" in\n'
+    sed -n '/^    direct-subnets-status)/,/^        if \[ "${2:-}" = source \]/p' "$rules" |
+        sed -e '$d' -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$mock_root/helper@"
+    printf ';;\nesac\n'
+} > "$mock_root/status-entry"
+[ "$(sh "$mock_root/status-entry" direct-subnets-status sources "$source $other")" = "$source $other" ]
+[ "$(sh "$mock_root/status-entry" direct-subnets-status sources)" = "$other $source" ]

@@ -5830,7 +5830,7 @@ case "$1" in
         fi
         if [ "${2:-}" = sources ]; then
             exec /opt/clash/lib/grouped-go/cidr-intersect direct-subnet-sources-status \
-                /opt/clash/direct-subnets-cache.json "$(direct_subnet_source)"
+                /opt/clash/direct-subnets-cache.json "${3-$(direct_subnet_source)}"
         fi
         if [ "${2:-}" = source ] && [ "$#" -eq 3 ]; then
             exec /opt/clash/lib/grouped-go/cidr-intersect direct-subnets-cache-status \

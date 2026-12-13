@@ -185,14 +185,18 @@ async function checkDirectSourceAliases() {
     const alias = 'https://github.com/example/lists/blob/main/direct.txt';
     const missing = 'https://raw.githubusercontent.com/example/lists/main/missing.txt';
     const other = 'https://raw.githubusercontent.com/example/lists/main/other.txt';
+    const initialSources = [alias, missing, raw, other].join(' ');
+    const reorderedSources = [other, missing, raw, alias].join(' ');
     const utils = new Function('L', 'rpc', utilsSource)({ Class: { extend: value => value } }, { declare() {} });
     const browserFs = {
         async read(file) {
-            return file === '/opt/clash/settings' ? 'DIRECT_SUBNETS_URL=' + [alias, missing, raw, other].join(' ') : '';
+            return file === '/opt/clash/settings' ? 'DIRECT_SUBNETS_URL=' + initialSources : '';
         },
         async exec(_command, args) {
-            assert.deepStrictEqual(args, ['direct-subnets-status', 'sources']);
-            return { code: 0, stdout: '11|0\n7|200\n0|0\n7|200\n5|100\n' };
+            assert.deepStrictEqual(args.slice(0, 2), ['direct-subnets-status', 'sources']);
+            const stats = { [raw]: '7|200', [alias]: '7|200', [missing]: '0|0', [other]: '5|100' };
+            const rows = (args[2] ?? reorderedSources).split(' ').map(source => stats[source]);
+            return { code: 0, stdout: ['11|0', ...rows].join('\n') + '\n' };
         }
     };
     const view = new Function('view', 'view_asclash_utils', 'L', 'fs', status)(

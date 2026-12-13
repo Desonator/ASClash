@@ -598,7 +598,7 @@ return view.extend({
         const githubSource = (settingsContent.match(/^DIRECT_SUBNETS_URL=.*$/gm) || []).at(-1)?.slice('DIRECT_SUBNETS_URL='.length).trim();
         const githubSources = githubSource ? githubSource.split(/\s+/) : [];
         const githubStatus = githubSource ? await L.resolveDefault(
-            fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status', 'sources']), null) : null;
+            fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status', 'sources', githubSource]), null) : null;
         const [total = '', ...sourceStats] = githubStatus?.code === 0 ? githubStatus.stdout.trim().split('\n') : [];
         const seenSources = new Set();
         return {
