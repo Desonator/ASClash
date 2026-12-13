@@ -81,11 +81,24 @@ EOF
 cat > "$work/bin/ip" <<'EOF'
 #!/bin/sh
 [ ! -e "$TEST_ROOT/route-missing" ] || exit 0
-if [ -e "$TEST_ROOT/backup-route" ]; then
+if [ -f "$TEST_ROOT/route-list" ]; then
+    cat "$TEST_ROOT/route-list"
+elif [ -e "$TEST_ROOT/backup-route" ]; then
     printf '%s\n' 'default dev pppoe-backup scope link'
 else
     printf '%s\n' 'default dev pppoe-wan scope link'
 fi
+EOF
+cat > "$work/bin/ubus" <<'EOF'
+#!/bin/sh
+[ "$*" = 'call network.interface dump' ] || exit 1
+printf '%s\n' '{"interface":[{"interface":"backup","l3_device":"pppoe-backup"}]}'
+EOF
+cat > "$work/bin/jsonfilter" <<'EOF'
+#!/bin/sh
+grep -Fq '"l3_device":"pppoe-backup"' || exit 1
+[ "$*" = "-e @.interface[@.l3_device='pppoe-backup'].interface" ] || exit 1
+printf '%s\n' backup
 EOF
 cat > "$work/bin/bypass-dns" <<'EOF'
 #!/bin/sh
@@ -296,6 +309,24 @@ rm -f "$work/http" "$work/local"
 flock -w 2 "$work/uplink-pppoe-backup.flock" true
 [ ! -e "$work/http" ]
 [ ! -e "$work/local" ]
+
+# No backup ifup is emitted when an already-up interface becomes preferred.
+ACTION=ifdown INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+[ ! -e "$work/http" ]
+cat > "$work/route-list" <<'EOF'
+default dev pppoe-wan metric 1 linkdown
+default dev tertiary metric 30
+default dev pppoe-backup metric 20
+EOF
+ACTION=ifdown INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+for n in 1 2 3 4 5; do
+    if [ -f "$work/local" ] && grep -Fxq wan-update "$work/local"; then break; fi
+    /bin/sleep 1
+done
+cmp "$work/expected" "$work/http"
+[ "$(cat "$work/local")" = wan-update ]
+flock -w 2 "$work/uplink-pppoe-backup.flock" true
+rm -f "$work/route-list"
 
 printf '%s\n' 'external-controller: 192.0.2.10:9090' > "$work/config.yaml"
 rm -f "$work/http" "$work/local"
