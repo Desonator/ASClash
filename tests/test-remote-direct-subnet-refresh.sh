@@ -135,8 +135,17 @@ case "$1" in
     direct-subnets-url) printf '%s\n' "$2" ;;
     direct-subnet-refresh-timestamp) printf '0\n' ;;
     reuse-direct-subnet-cache) exit 4 ;;
-    prepare-direct-subnet-cache) cat ;;
-    select-direct-subnet-cache) printf '%s\n' cached ;;
+    prepare-direct-subnet-cache|prepare-direct-mrs-cache)
+        if [ "${invalid_source:-}" = "$2" ] || [ "${all_sources_invalid:-0}" = 1 ]; then
+            printf '%s\n' incomplete
+            exit 1
+        fi
+        cat
+        ;;
+    select-direct-subnet-cache)
+        [ "${uncached_source:-}" != "$3" ] || exit 1
+        printf '%s\n' cached
+        ;;
     combine-direct-subnet-caches) shift; cat "$@" ;;
     *) exit 2 ;;
 esac
@@ -180,13 +189,13 @@ printf 'fetched\ncached\n' > "$mock_root/expected-cache"
 rc=0
 unavailable_source="$other" refresh_direct_subnets 2> "$mock_root/partial-out" || rc=$?
 [ "$rc" -eq 3 ]
-grep -Fq 'used cached lists for 1 unavailable source' "$mock_root/partial-out"
+grep -Fq 'used cached lists for 1 ' "$mock_root/partial-out"
 printf 'download\ndownload\npublish\n' | cmp - "$mock_root/events"
 : > "$mock_root/events"
 rc=0
 unavailable_source="$other" refresh_direct_subnets periodic 2> "$mock_root/partial-out" || rc=$?
 [ "$rc" -eq 3 ]
-grep -Fq 'used cached lists for 1 unavailable source' "$mock_root/partial-out"
+grep -Fq 'used cached lists for 1 ' "$mock_root/partial-out"
 printf 'download\ndownload\npublish\n' | cmp - "$mock_root/events"
 : > "$mock_root/events"
 rc=0
@@ -201,10 +210,35 @@ for mode in manual periodic; do
     rc=0
     all_sources_unavailable=1 refresh_direct_subnets "$@" 2> "$mock_root/outage-out" || rc=$?
     [ "$rc" -eq 1 ]
-    grep -Fq 'could not download any configured source' "$mock_root/outage-out"
+    grep -Fq 'DIRECT subnet refresh could not' "$mock_root/outage-out"
     printf 'download\ndownload\n' | cmp - "$mock_root/events"
     : > "$mock_root/events"
 done
+for suffix in txt mrs; do
+    invalid="${other%.*}.$suffix"
+    printf '%s\n' "DIRECT_SUBNETS_URL=$source $invalid" > "$SETTINGS_FILE"
+    printf 'fetched\ncached\n' > "$mock_root/expected-cache"
+    rc=0
+    invalid_source="$invalid" refresh_direct_subnets || rc=$?
+    [ "$rc" -eq 3 ]
+    printf 'download\ndownload\npublish\n' | cmp - "$mock_root/events"
+    : > "$mock_root/events"
+    rc=0
+    invalid_source="$invalid" refresh_direct_subnets source "$invalid" || rc=$?
+    [ "$rc" -eq 1 ]
+    printf 'download\n' | cmp - "$mock_root/events"
+    : > "$mock_root/events"
+    rc=0
+    invalid_source="$invalid" uncached_source="$invalid" refresh_direct_subnets || rc=$?
+    [ "$rc" -eq 1 ]
+    printf 'download\ndownload\n' | cmp - "$mock_root/events"
+    : > "$mock_root/events"
+done
+rc=0
+all_sources_invalid=1 refresh_direct_subnets || rc=$?
+[ "$rc" -eq 1 ]
+printf 'download\ndownload\n' | cmp - "$mock_root/events"
+: > "$mock_root/events"
 (
     flock -n 8
     rc=0

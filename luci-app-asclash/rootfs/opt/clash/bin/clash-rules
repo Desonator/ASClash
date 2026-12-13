@@ -5686,7 +5686,7 @@ refresh_cached_direct_subnets() {
 
 refresh_multiple_direct_subnets() (
     local source="$1" cache="$2" work="$3" target="${4:-}" link raw digest code index=0 found=false
-    local stale=0
+    local stale=0 parser
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     set -f
     set -- $source
@@ -5709,20 +5709,20 @@ refresh_multiple_direct_subnets() (
                 continue
             fi
             case "$raw" in
-                *.[mM][rR][sS])
-                    GOMAXPROCS=1 "$helper" prepare-direct-mrs-cache "$link" "$digest" < "$work/download" > "$work/cache.$index" || exit 1 ;;
-                *)
-                    "$helper" prepare-direct-subnet-cache "$link" "$digest" < "$work/download" > "$work/cache.$index" || exit 1 ;;
+                *.[mM][rR][sS]) parser=prepare-direct-mrs-cache ;;
+                *) parser=prepare-direct-subnet-cache ;;
             esac
-        else
-            [ -z "$target" ] || exit 1
-            "$helper" select-direct-subnet-cache "$cache" "$link" > "$work/cache.$index" || exit 1
-            stale=$((stale + 1))
+            if GOMAXPROCS=1 "$helper" "$parser" "$link" "$digest" < "$work/download" > "$work/cache.$index"; then
+                continue
+            fi
         fi
+        [ -z "$target" ] || exit 1
+        "$helper" select-direct-subnet-cache "$cache" "$link" > "$work/cache.$index" || exit 1
+        stale=$((stale + 1))
     done
     [ "$found" = true ] || exit 1
     if [ "$stale" -eq "$index" ]; then
-        warn "DIRECT subnet refresh could not download any configured source"
+        warn "DIRECT subnet refresh could not update any configured source"
         exit 1
     fi
     set --
@@ -5733,7 +5733,7 @@ refresh_multiple_direct_subnets() (
     "$helper" combine-direct-subnet-caches "$@" > "$work/candidate" || exit 1
     with_operation_lock publish_direct_subnets "$source" "$work/candidate" "$work" || exit $?
     if [ "$stale" -gt 0 ]; then
-        warn "DIRECT subnet refresh used cached lists for $stale unavailable source(s)"
+        warn "DIRECT subnet refresh used cached lists for $stale source(s) that could not be updated"
         exit 3
     fi
 )
