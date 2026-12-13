@@ -11,6 +11,7 @@
                 "/opt/clash/bin/asclash-dashboard controllers": [ "exec" ],
                 "/opt/clash/bin/asclash-config-save config-revision": [ "exec" ],
                 "/opt/clash/settings": [ "read" ],
+                "/opt/clash/direct-subnets-cache.json": [ "stat", "list" ],
                 "/opt/clash/bin/clash": [ "read", "stat", "exec" ],
                 "/opt/clash/bin/kernel-origin.json": [ "read" ],
                 "/opt/clash/bin/clash-rules": [ "read", "stat", "exec" ],

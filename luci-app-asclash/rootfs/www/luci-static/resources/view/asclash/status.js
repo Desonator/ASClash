@@ -577,6 +577,30 @@ function readStatusCidrFile(path, fallback) {
     return fs.read(path).catch(error => error?.name === 'NotFoundError' ? '' : fallback);
 }
 
+async function readDirectStatus(settingsContent, previous = null) {
+    if (settingsContent === null) return previous;
+    const sources = (settingsContent.match(/^DIRECT_SUBNETS_URL=.*$/gm) || []).at(-1)?.slice('DIRECT_SUBNETS_URL='.length).trim() || '';
+    const empty = { sources, revision: null, total: '0', rows: [] };
+    if (!sources) return empty;
+    const stat = await L.resolveDefault(fs.stat('/opt/clash/direct-subnets-cache.json'), null);
+    const revision = stat ? [stat.inode, stat.size, stat.mtime, stat.ctime].join(':') : null;
+    if (revision !== null && sources === previous?.sources && revision === previous.revision) return previous;
+    const result = await L.resolveDefault(fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status', 'sources', sources]), null);
+    if (result?.code !== 0) return previous;
+    const [total, ...sourceStats] = result.stdout.trim().split('\n');
+    if (!/^\d+\|\d+$/.test(total)) return previous;
+    const seen = new Set();
+    const rows = sources.split(/\s+/).flatMap((source, index) => {
+        const stat = /^(\d+)\|(\d+)$/.exec(sourceStats[index] || '');
+        if (!stat || Number(stat[2]) === 0) return [];
+        const key = view_asclash_utils.githubSubnetListKey(source) ?? source;
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [{ source, count: stat[1] }];
+    });
+    return { sources, revision, total: total.split('|')[0], rows };
+}
+
 return view.extend({
     load: async function() {
         const config = L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
@@ -595,23 +619,9 @@ return view.extend({
         ]);
         const [whitelistSummary = '', groupedSummary = '', whitelistFile = '',
             whitelistSourceDigest = ''] = cidrData;
-        const githubSource = (settingsContent.match(/^DIRECT_SUBNETS_URL=.*$/gm) || []).at(-1)?.slice('DIRECT_SUBNETS_URL='.length).trim();
-        const githubSources = githubSource ? githubSource.split(/\s+/) : [];
-        const githubStatus = githubSource ? await L.resolveDefault(
-            fs.exec('/opt/clash/bin/clash-rules', ['direct-subnets-status', 'sources', githubSource]), null) : null;
-        const [total = '', ...sourceStats] = githubStatus?.code === 0 ? githubStatus.stdout.trim().split('\n') : [];
-        const seenSources = new Set();
         return {
             isWhitelistMode,
-            githubTotal: /^\d+\|\d+$/.test(total) ? total.split('|')[0] : '0',
-            githubRows: githubSources.flatMap((source, index) => {
-                const stat = /^(\d+)\|(\d+)$/.exec(sourceStats[index] || '');
-                if (!stat || Number(stat[2]) === 0) return [];
-                const key = view_asclash_utils.githubSubnetListKey(source) ?? source;
-                if (seenSources.has(key)) return [];
-                seenSources.add(key);
-                return [{ source, count: stat[1] }];
-            }),
+            directStatus: await readDirectStatus(settingsContent),
             whitelistSummary,
             groupedSummary,
             configContent,
@@ -625,6 +635,7 @@ return view.extend({
     },
 
     render: function(data) {
+        let directStatus = data?.directStatus;
         let { isWhitelistMode, whitelistSummary, groupedSummary, configContent, whitelistFile, smartGroupNames, showSmartWeights = false,
             whitelistSourceDigest = '' } = data || {
             isWhitelistMode: false, whitelistSummary: '', groupedSummary: '', configContent: '', whitelistFile: '', smartGroupNames: null, showSmartWeights: false,
@@ -712,7 +723,7 @@ return view.extend({
             });
 
             const whitelistBlock = E('div', {
-                'class': 'asclash-firewall-card',
+                id: 'asclash-whitelist-status', 'class': 'asclash-firewall-card',
                 'style': whitelistCardStyle
             }, [
                 E('div', { 'class': 'asclash-card-heading', 'style': 'display: flex; align-items: center; margin-bottom: 8px;' }, [
@@ -811,7 +822,7 @@ return view.extend({
                 ]))
             ])) : [E('div', {}, _('No grouped rules found.'))];
             const groupedTotal = Array.from(groupedSummaryData.setTotals.values()).reduce((sum, value) => sum + value, 0);
-            const groupedBlock = E('div', { 'class': 'asclash-firewall-card', 'style': whitelistCardStyle }, [
+            const groupedBlock = E('div', { id: 'asclash-grouped-status', 'class': 'asclash-firewall-card', 'style': whitelistCardStyle }, [
                 E('div', { 'class': 'asclash-card-heading', 'style': 'display: flex; align-items: center; margin-bottom: 8px;' }, [
                     E('span', { 'style': 'display: inline-block; background: #0066cc; color: white; padding: 2px 8px; border-radius: 3px; font-size: 11px; font-weight: bold; margin-right: 10px;' }, _('FIREWALL')),
                     E('h3', { 'style': 'margin: 0; color: #0066cc;' }, _('IP-CIDR list with AND conditions'))
@@ -840,9 +851,9 @@ return view.extend({
             whitelistSections.push(groupedBlock);
 
         }
-        if (data?.githubRows?.length) {
+        if (directStatus?.rows.length) {
             const countLabel = _('CIDR entries');
-            const githubBlock = E('div', { class: 'asclash-firewall-card', style: whitelistCardStyle }, [
+            const githubBlock = E('div', { id: 'asclash-direct-status', class: 'asclash-firewall-card', style: whitelistCardStyle }, [
                 E('div', { class: 'asclash-card-heading', style: 'display:flex;align-items:center;margin-bottom:8px;' }, [
                     E('span', { style: 'display:inline-block;background:#0066cc;color:white;padding:2px 8px;border-radius:3px;font-size:11px;font-weight:bold;margin-right:10px;white-space:nowrap;' }, _('FIREWALL')),
                     E('h3', { style: 'margin:0;color:#0066cc;' }, _('Subnets that bypass the core'))
@@ -855,7 +866,7 @@ return view.extend({
                 ]),
                 E('div', { class: 'asclash-metric', style: innerPanelStyle }, [
                     E('strong', {}, _('Unique CIDR entries')),
-                    E('span', {}, data.githubTotal)
+                    E('span', {}, directStatus.total)
                 ]),
                 E('div', { class: 'asclash-table-wrap', style: innerPanelStyle }, [
                     E('table', { class: 'table asclash-data-table' }, [
@@ -863,7 +874,7 @@ return view.extend({
                             E('th', { style: 'text-align:left;' }, _('Provider')),
                             E('th', { style: 'text-align:right;' }, countLabel)
                         ])]),
-                        E('tbody', {}, data.githubRows.map(({ source, count }) => {
+                        E('tbody', {}, directStatus.rows.map(({ source, count }) => {
                             const filename = source.split('/').at(-1);
                             return E('tr', {}, [
                                 E('td', { title: source, style: 'overflow-wrap:anywhere;' }, filename.replace(/\.[^.]+$/, '') || filename),
@@ -909,7 +920,8 @@ return view.extend({
                         readStatusCidrFile(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`, whitelistSummary),
                         readStatusCidrFile(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`, groupedSummary),
                         readStatusCidrFile('/opt/clash/lst/mrs_cache/.whitelist_src_digest', whitelistSourceDigest)
-                    ] : [])
+                    ] : []),
+                    L.resolveDefault(fs.read('/opt/clash/settings'), null)
                 ]);
                 if (!root.isConnected || current[0] === null) return;
                 if (current[0] !== configContent) {
@@ -918,30 +930,39 @@ return view.extend({
                     return;
                 }
 
-                if (!isWhitelistMode) return;
-
-                let currentWhitelistFile = whitelistFile;
-                if (current[3] !== whitelistSourceDigest || whitelistFile === null)
-                    currentWhitelistFile = await readStatusCidrFile(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`, null);
+                const nextDirect = await readDirectStatus(current.at(-1), directStatus);
                 if (!root.isConnected) return;
-                if (currentWhitelistFile === null) {
-                    currentWhitelistFile = whitelistFile;
-                    current[3] = whitelistSourceDigest;
+                const directChanged = nextDirect?.total !== directStatus?.total ||
+                    JSON.stringify(nextDirect?.rows) !== JSON.stringify(directStatus?.rows);
+                directStatus = nextDirect;
+
+                let whitelistChanged = false;
+                if (isWhitelistMode) {
+                    let currentWhitelistFile = whitelistFile;
+                    if (current[3] !== whitelistSourceDigest || whitelistFile === null)
+                        currentWhitelistFile = await readStatusCidrFile(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`, null);
+                    if (!root.isConnected) return;
+                    if (currentWhitelistFile === null) {
+                        currentWhitelistFile = whitelistFile;
+                        current[3] = whitelistSourceDigest;
+                    }
+                    whitelistChanged = current[1] !== whitelistSummary || current[2] !== groupedSummary ||
+                        currentWhitelistFile !== whitelistFile || current[3] !== whitelistSourceDigest;
+                    if (whitelistChanged) {
+                        if (current[1] !== whitelistSummary || currentWhitelistFile !== whitelistFile)
+                            whitelistStats = getWhitelistSummaryData(current[1], currentWhitelistFile);
+                        [, whitelistSummary, groupedSummary, whitelistSourceDigest] = current;
+                        whitelistFile = currentWhitelistFile;
+                    }
                 }
 
-                if (current[1] !== whitelistSummary || current[2] !== groupedSummary ||
-                    currentWhitelistFile !== whitelistFile || current[3] !== whitelistSourceDigest) {
-                    if (current[1] !== whitelistSummary || currentWhitelistFile !== whitelistFile)
-                        whitelistStats = getWhitelistSummaryData(current[1], currentWhitelistFile);
-                    [, whitelistSummary, groupedSummary, whitelistSourceDigest] = current;
-                    whitelistFile = currentWhitelistFile;
-                    const expandedCards = Array.from(firewallContainer.querySelectorAll('.asclash-firewall-card')).map(card => {
-                        const details = card.querySelector('.asclash-faq');
-                        return !!(details && details.open);
-                    });
+                if (directChanged || whitelistChanged) {
+                    const expandedCards = new Set(Array.from(firewallContainer.querySelectorAll('.asclash-firewall-card'))
+                        .filter(card => card.querySelector('.asclash-faq')?.open).map(card => card.id));
                     firewallContainer.replaceChildren(...buildFirewallSections());
-                    firewallContainer.querySelectorAll('.asclash-firewall-card .asclash-faq').forEach((details, index) => {
-                        details.open = expandedCards[index] || false;
+                    firewallContainer.querySelectorAll('.asclash-firewall-card').forEach(card => {
+                        const details = card.querySelector('.asclash-faq');
+                        if (details) details.open = expandedCards.has(card.id);
                     });
                 }
             } finally {

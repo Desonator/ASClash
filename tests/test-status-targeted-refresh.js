@@ -159,6 +159,7 @@ async function checkConfigReadFailure(isWhitelistMode) {
         FAKEIP_WHITELIST_SUMMARY_FILENAME: "plain",
         GROUPED_FAKEIP_SUMMARY_FILENAME: "grouped",
         fs: { async read(file) {
+            if (file === '/opt/clash/settings') return '';
             if (file !== "/opt/clash/config.yaml") {
                 assert(!file.endsWith('fakeip_port_groups.digest'));
                 cidrReads++;
@@ -189,6 +190,7 @@ async function checkDirectSourceAliases() {
     const reorderedSources = [other, missing, raw, alias].join(' ');
     const utils = new Function('L', 'rpc', utilsSource)({ Class: { extend: value => value } }, { declare() {} });
     const browserFs = {
+        async stat() { return { inode: 1, size: 50, mtime: 1, ctime: 1 }; },
         async read(file) {
             return file === '/opt/clash/settings' ? 'DIRECT_SUBNETS_URL=' + initialSources : '';
         },
@@ -204,8 +206,59 @@ async function checkDirectSourceAliases() {
         { resolveDefault: (promise, fallback) => promise.catch(() => fallback) }, browserFs
     );
     const data = await view.load();
-    assert.strictEqual(data.githubTotal, '11');
-    assert.deepStrictEqual(data.githubRows, [{ source: alias, count: '7' }, { source: other, count: '5' }]);
+    assert.strictEqual(data.directStatus.total, '11');
+    assert.deepStrictEqual(data.directStatus.rows, [{ source: alias, count: '7' }, { source: other, count: '5' }]);
+}
+
+async function checkDirectStatusPolling() {
+    const source = 'https://raw.githubusercontent.com/example/lists/main/direct.txt';
+    let callback, reads = 0, rebuilds = 0, inode = 1, count = '7', unavailable = false;
+    let settings = 'DIRECT_SUBNETS_URL=' + source;
+    const context = {
+        root: { isConnected: true },
+        document: { hidden: false },
+        configContent: 'mode: rule',
+        isWhitelistMode: false,
+        directStatus: { sources: source, revision: '1:50:1:1', total: '7', rows: [{ source, count }] },
+        fs: {
+            async read(file) {
+                if (file === '/opt/clash/settings') return settings;
+                return 'mode: rule';
+            },
+            async stat() { return { inode, size: 50, mtime: 1, ctime: 1 }; },
+            async exec() {
+                reads++;
+                if (unavailable) throw Error('RPC unavailable');
+                return { code: 0, stdout: count + '|200\n' + count + '|200\n' };
+            }
+        },
+        L: { resolveDefault(promise, fallback) { return promise.catch(() => fallback); } },
+        view_asclash_utils: { githubSubnetListKey: value => value },
+        window: { location: { reload() { assert.fail('DIRECT refresh must not reload the page'); } } },
+        firewallContainer: { querySelectorAll() { return []; }, replaceChildren() { rebuilds++; } },
+        buildFirewallSections() { return []; },
+        setInterval(fn) { callback = fn; return 1; },
+        clearInterval() {}
+    };
+    const start = status.indexOf('        let statusRefreshRunning = false;');
+    vm.runInNewContext(cidrReadHelper + status.slice(start, status.indexOf('        return root;', start)), context);
+    await callback();
+    assert.strictEqual(reads, 0, 'Unchanged cache must not be decoded again');
+    inode++;
+    count = '9';
+    unavailable = true;
+    await callback();
+    assert.strictEqual(context.directStatus.total, '7');
+    assert.strictEqual(rebuilds, 0);
+    unavailable = false;
+    await callback();
+    assert.strictEqual(reads, 2, 'An unsuccessful query must be retried');
+    assert.strictEqual(context.directStatus.total, '9');
+    assert.strictEqual(rebuilds, 1);
+    settings = 'DIRECT_SUBNETS_URL=';
+    await callback();
+    assert.strictEqual(context.directStatus.rows.length, 0, 'Removing all sources removes the status card');
+    assert.strictEqual(rebuilds, 2);
 }
 
 (async () => {
@@ -222,6 +275,7 @@ async function checkDirectSourceAliases() {
     await checkCidrReadFailure();
     await checkConfigReadFailure(false);
     await checkConfigReadFailure(true);
+    await checkDirectStatusPolling();
     await checkDirectSourceAliases();
     console.log('Status page targeted refresh, package update retry and RPC isolation passed');
 })().catch((error) => {
