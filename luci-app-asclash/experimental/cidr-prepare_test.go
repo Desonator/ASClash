@@ -541,6 +541,35 @@ func TestDirectSubnetRefreshTimestamp(t *testing.T) {
 	}
 }
 
+func TestDirectSubnetCacheDocument(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache")
+	source := "https://raw.githubusercontent.com/example/project/main/direct.txt"
+	document := fmt.Sprintf(`{"source":%q,"updated":200,"rows":["192.0.2.0/24"]}`, source)
+	limit := directSubnetMaxSources * directSubnetMaxCacheBytes
+	for _, tc := range []struct {
+		name, suffix string
+		valid        bool
+	}{
+		{"whitespace", "\n\t ", true},
+		{"second document", "\n{}", false},
+		{"damaged tail", "\n{", false},
+		{"exact size limit", strings.Repeat(" ", limit-len(document)), true},
+		{"over size limit", strings.Repeat(" ", limit-len(document)+1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(document+tc.suffix), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if cached := loadDirectSubnetCache(path, source); (cached.Source != "") != tc.valid {
+				t.Errorf("cache loaded = %t, want %t", cached.Source != "", tc.valid)
+			}
+			if updated, err := directSubnetRefreshTimestamp(path, source); err != nil || (updated == 200) != tc.valid {
+				t.Errorf("cache timestamp = %d, %v, valid = %t", updated, err, tc.valid)
+			}
+		})
+	}
+}
+
 func TestDirectSubnetDownload(t *testing.T) {
 	dir := t.TempDir()
 	settings := filepath.Join(dir, "settings")

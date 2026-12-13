@@ -2965,17 +2965,34 @@ func encodeDirectSubnetCache(raw, digest string, rows []string, output io.Writer
 	})
 }
 
-func readDirectSubnetCaches(path string) []directSubnetCache {
+func decodeDirectSubnetCache(path string, cache any) bool {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil
+		return false
 	}
 	defer file.Close()
-	var cache directSubnetCache
-	if json.NewDecoder(io.LimitReader(file, directSubnetMaxSources*directSubnetMaxCacheBytes)).Decode(&cache) != nil {
-		return nil
+	input := &io.LimitedReader{R: file, N: directSubnetMaxSources*directSubnetMaxCacheBytes + 1}
+	decoder := json.NewDecoder(input)
+	if err := decoder.Decode(cache); err != nil {
+		return false
 	}
-	if len(cache.Sources) > directSubnetMaxSources {
+	// The decoder may read past the object. Check both sources for trailing data.
+	tail := io.MultiReader(decoder.Buffered(), input)
+	var buf [4096]byte
+	for {
+		n, err := tail.Read(buf[:])
+		if len(bytes.Trim(buf[:n], " \t\r\n")) != 0 {
+			return false
+		}
+		if err != nil {
+			return err == io.EOF && input.N > 0
+		}
+	}
+}
+
+func readDirectSubnetCaches(path string) []directSubnetCache {
+	var cache directSubnetCache
+	if !decodeDirectSubnetCache(path, &cache) || len(cache.Sources) > directSubnetMaxSources {
 		return nil
 	}
 	if cache.Source != "" {
@@ -3050,15 +3067,11 @@ func directSubnetRefreshTimestamp(path, source string) (int64, error) {
 	}
 	var cache directSubnetFreshness
 	var entries []directSubnetFreshness
-	if file, err := os.Open(path); err == nil {
-		defer file.Close()
-		if json.NewDecoder(io.LimitReader(file, directSubnetMaxSources*directSubnetMaxCacheBytes)).Decode(&cache) == nil &&
-			len(cache.Sources) <= directSubnetMaxSources {
-			if cache.Source != "" {
-				entries = []directSubnetFreshness{cache}
-			} else {
-				entries = cache.Sources
-			}
+	if decodeDirectSubnetCache(path, &cache) && len(cache.Sources) <= directSubnetMaxSources {
+		if cache.Source != "" {
+			entries = []directSubnetFreshness{cache}
+		} else {
+			entries = cache.Sources
 		}
 	}
 	var oldest int64
