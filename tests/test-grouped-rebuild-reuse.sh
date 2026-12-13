@@ -55,6 +55,7 @@ grouped_source_artifact_digest() { echo artifacts; }
 finalize_grouped_list_diagnostics() { :; }
 write_list_diagnostics() { :; }
 prepare_firewall_config_snapshot() { :; }
+capture_restart_reuse_provider_rows() { printf '%s\n' fixture-provider; }
 apply_firewall_policy_with_capture() {
     [ "$1" = update ] || return 1
     printf '%s\n' called >> "$work/retries"
@@ -77,6 +78,7 @@ update_rules() {
 }
 try_grouped_refresh_transaction() {
     [ "$1" = plain ] && [ "$2" = new ] || return 1
+    [ "$restart_reuse_provider_evidence" = fixture-provider ] || exit 1
     printf '%s\n' attempted >> "$work/atomic"
     return "$TEST_ATOMIC_STATUS"
 }
