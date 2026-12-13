@@ -66,7 +66,9 @@ nft() {
         [ "${TEST_GROUPED_DRIFT:-false}" != true ] || grouped=192.0.2.0/24
         [ "${TEST_PORT_DRIFT:-false}" != true ] || port=444
         [ "${TEST_ACTION_DRIFT:-false}" != true ] || mark=3
-        printf '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","flags":["interval"],"auto-merge":true,"elem":["%s"]}},{"set":{"family":"inet","table":"clash","name":"fp_0123456789ab","type":"ipv4_addr","flags":["interval"],"auto-merge":true,"elem":["%s"]}}' "$plain" "$grouped"
+        merge='"auto-merge":true,'
+        [ "${TEST_MIXED_AUTO_MERGE:-false}" != true ] || merge=''
+        printf '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","flags":["interval"],"auto-merge":true,"elem":["%s"]}},{"set":{"family":"inet","table":"clash","name":"fp_0123456789ab","type":"ipv4_addr","flags":["interval"],"handle":42,%s"elem":["%s"]}}' "$plain" "$merge" "$grouped"
         case "${TEST_MOVED_JUMP:-false}:${TEST_MISSING_JUMP:-false}" in
             true:*) printf ',%s,%s' "$jump" "$direct" ;;
             false:true) printf ',%s' "$direct" ;;
@@ -74,6 +76,10 @@ nft() {
         esac
         printf ',{"rule":{"family":"inet","table":"clash","chain":"CLASH_GROUPED","expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"@fp_0123456789ab"}},{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":%s}},{"counter":{"packets":4,"bytes":200}},{"mangle":{"key":{"meta":{"key":"mark"}},"value":%s}}]}}' "$port" "$mark"
         printf ']}\n'
+        return 0
+    fi
+    if [ "$*" = '-a -s -t list table inet clash' ]; then
+        printf '%s\n' 'table inet clash {' "set fp_0123456789ab { # handle ${TEST_TEXT_HANDLE:-42}" auto-merge '}' '}'
         return 0
     fi
     [ "$1" = -f ] || return 1
@@ -109,14 +115,20 @@ for drift in TEST_DRIFT TEST_GROUPED_DRIFT TEST_MISSING_JUMP TEST_PORT_DRIFT TES
     cmp "$work/previous" "$work/fakeip_port_groups.nft"
     remember_grouped_refresh_policy
 done
-nft -j -s list table inet clash > "$work/verified-policy"
-try_grouped_refresh_transaction new-plain new
+if TEST_MIXED_AUTO_MERGE=true TEST_TEXT_HANDLE=99 try_grouped_refresh_transaction new-plain new; then
+    echo 'Accepted auto-merge from a different set handle' >&2
+    exit 1
+fi
+remember_grouped_refresh_policy
+TEST_MIXED_AUTO_MERGE=true nft -j -s list table inet clash > "$work/verified-policy"
+TEST_MIXED_AUTO_MERGE=true try_grouped_refresh_transaction new-plain new
 [ -e "$work/recorded-verified-policy" ]
 [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = new ]
 [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]
 grep -Fq 'flush set inet clash fakeip_whitelist' "$work/submitted"
 grep -Fq 'flush chain inet clash CLASH_GROUPED' "$work/submitted"
 grep -Fq '192.0.2.128/25' "$work/fakeip_port_groups.nft"
+nft -j -s list table inet clash > "$work/verified-policy"
 try_grouped_refresh_transaction new-plain newer
 if grep -Fq fakeip_whitelist "$work/submitted"; then
     echo 'unchanged whitelist was rewritten' >&2

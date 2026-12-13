@@ -5268,12 +5268,9 @@ try_grouped_refresh_transaction() (
         warn "Fake-IP policy submitted but live sets and rules could not be read"
         exit 1
     fi
-    if ! grep -Eq '"auto-merge"[[:space:]]*:' "$stage/live-policy"; then
+    # Some sets may omit auto-merge even when others report it in JSON.
+    if nft -a -s -t list table inet clash > "$stage/live-policy.text"; then
         text_snapshot="$stage/live-policy.text"
-        if ! nft -a -s -t list table inet clash > "$text_snapshot"; then
-            warn "Fake-IP policy submitted but live set options could not be read"
-            exit 1
-        fi
     fi
     if ! GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-policy "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" "$stage/mark-before" "$text_snapshot" < "$stage/live-policy"; then
         warn "Fake-IP policy submitted but live sets and rules could not be confirmed"
