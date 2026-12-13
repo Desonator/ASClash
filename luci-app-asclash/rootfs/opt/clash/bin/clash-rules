@@ -4230,6 +4230,12 @@ update_fakeip_whitelist_sets() {
             fi
             if profile_run plain_nft nft -f "$nft_batch"; then
                 rm -f "$nft_batch"
+                if ! verify_live_fakeip_whitelist; then
+                    warn "Fake-IP whitelist submitted but live set could not be confirmed"
+                    ASCLASH_FAKEIP_STATE="error"
+                    set_list_progress "failed"
+                    return 1
+                fi
                 if [ -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
                     msg "Updated nft fakeip_whitelist set: $(wc -l < "$FAKEIP_WHITELIST_IPS_FILE" | xargs) entries"
                 else

@@ -177,18 +177,24 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     [ ! -e "$TEST_DIR/plain-submissions" ]
 
     fail_awk=false
+    verify_live_fakeip_whitelist() { [ -e "$TEST_DIR/plain-live" ]; }
     plain_submit_rc=143
     if update_fakeip_whitelist_sets; then exit 1; fi
     [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
     plain_submit_rc=0
+    if update_fakeip_whitelist_sets; then exit 1; fi
+    [ "$ASCLASH_FAKEIP_STATE:$progress" = error:failed ]
+    [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
+    : > "$TEST_DIR/plain-live"
     update_fakeip_whitelist_sets
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]
-    [ "$(wc -l < "$TEST_DIR/plain-submissions")" -eq 2 ]
-    verify_live_fakeip_whitelist() { return "${live_rc:-0}"; }
-    update_fakeip_whitelist_sets
-    [ "$(wc -l < "$TEST_DIR/plain-submissions")" -eq 2 ]
-    live_rc=1 update_fakeip_whitelist_sets
     [ "$(wc -l < "$TEST_DIR/plain-submissions")" -eq 3 ]
+    update_fakeip_whitelist_sets
+    [ "$(wc -l < "$TEST_DIR/plain-submissions")" -eq 3 ]
+    rm "$TEST_DIR/plain-live"
+    if update_fakeip_whitelist_sets; then exit 1; fi
+    [ "$(wc -l < "$TEST_DIR/plain-submissions")" -eq 4 ]
+    [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
 )
 (
     . "$TEST_DIR/update-function.sh"
