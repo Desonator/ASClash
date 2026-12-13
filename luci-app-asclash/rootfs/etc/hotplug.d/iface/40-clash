@@ -43,9 +43,13 @@ has_uplink_route() {
 
 schedule_backup_refresh() {
     local device interface
+    [ -d "$pending_failover" ] || return 0
     device=$(default_route_device) || return 0
     case "$device" in ''|lo|clash-tun|*[!a-zA-Z0-9_.-]*) return 0 ;; esac
-    [ "$device" != "${DEVICE:-}" ] || return 0
+    case "$ACTION" in
+        ifdown) [ "$device" != "${DEVICE:-}" ] || return 0 ;;
+        ifupdate) [ "$device" = "${DEVICE:-}" ] || return 0 ;;
+    esac
     interface=$(ubus call network.interface dump |
         jsonfilter -e "@.interface[@.l3_device='$device'].interface" | head -n 1)
     case "$interface" in ''|wan|lan|loopback|*[!a-zA-Z0-9_.-]*) return 0 ;; esac
@@ -63,18 +67,20 @@ refresh_wan_dns() {
 
 pending_wan=/var/run/asclash-wan-provider-pending
 reconnect_wan=/var/run/asclash-wan-provider-reconnect
+pending_failover=/var/run/asclash-wan-backup-pending
 umask 077
 # A down event can switch the default route to an already-up interface.
 if [ "$ACTION" != "ifup" ]; then
     if [ "$ACTION" = ifdown ] && [ "$INTERFACE" = wan ]; then
         : > "$reconnect_wan" || exit 1
+        mkdir -p "$pending_failover" || exit 1
     fi
     if [ "$ACTION" = "ifdown" ] || [ "$INTERFACE" = "wan" ] || has_uplink_route; then
         refresh_wan_dns
     fi
-    if [ "$ACTION" = ifdown ] && [ "$INTERFACE" = wan ]; then
-        schedule_backup_refresh
-    fi
+    case "$ACTION:$INTERFACE" in
+        ifdown:wan|ifupdate:*) schedule_backup_refresh ;;
+    esac
     [ "$ACTION" = ifupdate ] && [ "$INTERFACE" = wan ] &&
         [ -f "$pending_wan" ] && has_uplink_route || exit 0
 fi
@@ -156,6 +162,12 @@ has_uplink_route || exit 0
 pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1 || exit 0
 if [ "$INTERFACE" = wan ]; then
     rm -f "$pending_wan" "$reconnect_wan" || exit 1
+    if [ -d "$pending_failover" ]; then rmdir "$pending_failover" || exit 1; fi
+elif [ "${ASCLASH_WAN_FAILOVER:-0}" = 1 ]; then
+    # Claim the pending event only once the preferred route is confirmed.
+    rmdir "$pending_failover" 2>/dev/null || exit 0
+elif [ -d "$pending_failover" ] && [ "$(default_route_device)" = "$DEVICE" ]; then
+    rmdir "$pending_failover" || exit 1
 fi
 if [ "$ACTION" = ifup ]; then
     refresh_wan_dns

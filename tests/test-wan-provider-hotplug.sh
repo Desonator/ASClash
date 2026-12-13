@@ -18,6 +18,7 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/var/run/asclash-wan-provider-update@$work/lock@g" \
     -e "s@/var/run/asclash-wan-provider-pending@$work/pending@g" \
     -e "s@/var/run/asclash-wan-provider-reconnect@$work/reconnect@g" \
+    -e "s@/var/run/asclash-wan-backup-pending@$work/pending-failover@g" \
     -e "s@/var/run/asclash-uplink-provider-@$work/uplink-@g" \
     -e "s@/etc/hotplug.d/iface/40-clash@$work/hotplug@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
@@ -327,6 +328,35 @@ cmp "$work/expected" "$work/http"
 [ "$(cat "$work/local")" = wan-update ]
 flock -w 2 "$work/uplink-pppoe-backup.flock" true
 rm -f "$work/route-list"
+
+# The backup default route can become visible only in a later ifupdate.
+rm -f "$work/http" "$work/local"
+: > "$work/route-missing"
+ACTION=ifdown INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+[ -d "$work/pending-failover" ]
+ACTION=ifupdate INTERFACE=backup DEVICE=pppoe-backup sh "$work/hotplug"
+[ ! -e "$work/http" ]
+rm -f "$work/route-missing"
+: > "$work/backup-route"
+ACTION=ifupdate INTERFACE=tertiary DEVICE=tertiary sh "$work/hotplug"
+[ ! -e "$work/http" ]
+(
+    flock -n 8
+    ACTION=ifupdate INTERFACE=backup DEVICE=pppoe-backup sh "$work/hotplug" 8>&-
+    ACTION=ifupdate INTERFACE=backup DEVICE=pppoe-backup sh "$work/hotplug" 8>&-
+    [ -d "$work/pending-failover" ]
+    [ ! -e "$work/http" ]
+) 8>>"$work/lockfile"
+for n in 1 2 3 4 5; do
+    if [ -f "$work/local" ] && grep -Fxq wan-update "$work/local"; then break; fi
+    /bin/sleep 1
+done
+flock -w 2 "$work/uplink-pppoe-backup.flock" true
+[ ! -e "$work/pending-failover" ]
+ACTION=ifupdate INTERFACE=backup DEVICE=pppoe-backup sh "$work/hotplug"
+cmp "$work/expected" "$work/http"
+[ "$(cat "$work/local")" = wan-update ]
+rm -f "$work/backup-route"
 
 printf '%s\n' 'external-controller: 192.0.2.10:9090' > "$work/config.yaml"
 rm -f "$work/http" "$work/local"
