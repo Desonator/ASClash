@@ -69,6 +69,10 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     rm -rf "$NFT_REBUILD_PENDING"
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
+    verify_unchanged_grouped_policy
+    command nft add element inet clash fp_0123456789ab "{ 192.0.2.99 }"
+    if verify_unchanged_grouped_policy; then exit 1; fi
+    command nft delete element inet clash fp_0123456789ab "{ 192.0.2.99 }"
     validate_forward_state
     handle=$(command nft -a list chain inet fw4 forward |
         sed -n "s/.*oifname.*asclash-fwd.*# handle //p")

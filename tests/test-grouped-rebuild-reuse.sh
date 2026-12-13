@@ -56,6 +56,7 @@ finalize_grouped_list_diagnostics() { :; }
 write_list_diagnostics() { :; }
 prepare_firewall_config_snapshot() { :; }
 capture_restart_reuse_provider_rows() { printf '%s\n' fixture-provider; }
+verify_unchanged_grouped_policy() { [ "${TEST_GROUPED_LIVE_DRIFT:-false}" != true ]; }
 apply_firewall_policy_with_capture() {
     [ "$1" = update ] || return 1
     printf '%s\n' called >> "$work/retries"
@@ -98,3 +99,8 @@ run_update_cycle update ready
 ASCLASH_GROUPED_ATOMIC_REFRESH=false run_update_cycle update ready
 [ "$(wc -l < "$work/atomic")" -eq 3 ]
 echo 'Update falls back only when atomic refresh is ineligible.'
+update_rules() { :; }
+TEST_GROUPED_LIVE_DRIFT=true run_update_cycle update ready
+[ "$(wc -l < "$work/retries")" -eq 3 ]
+run_update_cycle update ready
+[ "$(wc -l < "$work/retries")" -eq 3 ]
