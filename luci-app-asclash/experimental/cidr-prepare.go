@@ -2367,6 +2367,22 @@ func verifyGroupedRule(rule string, raw []json.RawMessage) error {
 	return nil
 }
 
+func verifyEmptyGroupedPolicy(input io.Reader) error {
+	live, err := readNftClashSnapshot(input)
+	if err != nil {
+		return err
+	}
+	if live.groupedTransitions != 1 || !live.unconditionalGroupedJump || len(live.groupedRules) != 0 {
+		return fmt.Errorf("live grouped chain does not match an empty policy")
+	}
+	for name := range live.sets {
+		if groupedSetName.MatchString(name) {
+			return fmt.Errorf("live empty grouped policy retains set %s", name)
+		}
+	}
+	return nil
+}
+
 func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath, previousMarkPath, textPath string) error {
 	expectedWhitelist, err := readRanges(whitelistPath)
 	if err != nil {
@@ -3411,6 +3427,9 @@ func run(args []string) error {
 			textPath = args[2]
 		}
 		return verifyNftIPv4Set(os.Stdin, args[1], name, textPath)
+	}
+	if len(args) == 1 && args[0] == "verify-empty-grouped-policy" {
+		return verifyEmptyGroupedPolicy(os.Stdin)
 	}
 	if len(args) >= 3 && len(args) <= 5 && args[0] == "verify-grouped-policy" {
 		previousMark, textPath := "", ""

@@ -4873,6 +4873,16 @@ restart() {
     with_operation_lock restart_unlocked
 }
 
+verify_live_empty_grouped_policy() (
+    local snapshot
+    snapshot=$(mktemp /tmp/clash/.grouped-empty.XXXXXX) || exit 1
+    trap 'rm -f "$snapshot"' EXIT
+    trap 'exit 1' HUP INT TERM
+    nft -j -s -t list table inet clash > "$snapshot" || exit 1
+    GOMAXPROCS=1 GOGC=25 "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
+        verify-empty-grouped-policy < "$snapshot"
+)
+
 finalize_grouped_list_diagnostics() {
     local generated_groups generated_cidrs source_digest applied_digest
     if [ "$ASCLASH_GROUPED_STATE" = "disabled" ] || [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" != "true" ]; then
@@ -4889,6 +4899,10 @@ finalize_grouped_list_diagnostics() {
         IFS='|' read -r generated_groups generated_cidrs < "$GROUPED_FAKEIP_STATS_FILE"
     fi
     if [ "${generated_groups:-0}" -eq 0 ]; then
+        if [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != "true" ] && ! verify_live_empty_grouped_policy; then
+            ASCLASH_GROUPED_STATE="error"
+            return 1
+        fi
         ASCLASH_GROUPED_STATE="empty"
         return
     fi
@@ -5415,7 +5429,9 @@ run_update_cycle() {
         applied_grouped_digest=$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" 2>/dev/null) || applied_grouped_digest=""
         if [ -n "$grouped_refresh_whitelist_digest" ] ||
            { [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != "true" ] &&
-             [ -z "$new_grouped_digest" ] && [ -n "$applied_grouped_digest" ]; } ||
+             [ -z "$new_grouped_digest" ] &&
+             { [ -n "$applied_grouped_digest" ] ||
+               { [ ! -s "${GROUPED_FAKEIP_MISSING_SOURCES_FILE:-}" ] && ! verify_live_empty_grouped_policy; }; }; } ||
            { [ -n "$new_grouped_digest" ] &&
            { [ "$new_grouped_digest" != "$old_grouped_digest" ] ||
              { [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != "true" ] &&

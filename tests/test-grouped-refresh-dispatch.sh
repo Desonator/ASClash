@@ -209,5 +209,17 @@ grep -Fq 'flush set inet clash fakeip_whitelist' "$work/submitted"
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = next-plain ]
     grep -Fq 'flush set inet clash fakeip_whitelist' "$work/submitted"
     grep -Fq 'flush chain inet clash CLASH_GROUPED' "$work/submitted"
+
+    rm -f "$GROUPED_FAKEIP_DIGEST_FILE" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
+    update_rules() { :; }
+    verify_live_empty_grouped_policy() { [ -f "$work/live-empty" ]; }
+    apply_firewall_policy_with_capture() {
+        : > "$work/live-empty"
+        printf '%s\n' repaired >> "$work/rebuilds"
+    }
+    run_update_cycle update ready
+    [ -f "$work/live-empty" ]
+    run_update_cycle update ready
+    [ "$(grep -c '^repaired$' "$work/rebuilds")" -eq 1 ]
 )
 echo 'Grouped refresh dispatch, rollback and confirmation tests passed.'

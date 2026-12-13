@@ -241,6 +241,11 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         echo "old grouped rules survived an empty rebuild" >&2
         exit 1
     fi
+    command nft -j -s -t list table inet clash > "$w/empty-grouped.json"
+    "$w/bin/cidr-intersect" verify-empty-grouped-policy < "$w/empty-grouped.json"
+    command nft add rule inet clash CLASH_GROUPED counter
+    command nft -j -s -t list table inet clash > "$w/empty-grouped.json"
+    if "$w/bin/cidr-intersect" verify-empty-grouped-policy < "$w/empty-grouped.json"; then exit 1; fi
     printf "previous-plain\n" > "$FAKEIP_WHITELIST_DIGEST_FILE"
     PROXY_MODE=tproxy
     if INTERRUPT_AFTER_COMMIT=true apply_nft_rules_impl "" 198.18.0.0/15 whitelist; then
