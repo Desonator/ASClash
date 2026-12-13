@@ -5685,42 +5685,50 @@ refresh_cached_direct_subnets() {
 }
 
 refresh_multiple_direct_subnets() (
-    local source="$1" cache="$2" work="$3" target="${4:-}" link raw digest code index=0 found=false
-    local stale=0 parser
+    local source="$1" cache="$2" work="$3" target="${4:-}" link raw digest code index=0
+    local stale=0 parser seen=" " target_raw=""
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     set -f
     set -- $source
     [ "$#" -le 4 ] || exit 1
+    if [ -n "$target" ]; then
+        for link do
+            [ "$link" = "$target" ] || continue
+            target_raw=$("$helper" direct-subnets-url "$link") || exit 1
+            break
+        done
+        [ -n "$target_raw" ] || exit 1
+    fi
     for link do
+        raw=$("$helper" direct-subnets-url "$link") || exit 1
+        case "$seen" in *" $raw "*) continue ;; esac
+        seen="$seen$raw "
         index=$((index + 1))
-        if [ -n "$target" ] && [ "$link" != "$target" ]; then
-            if ! "$helper" select-direct-subnet-cache "$cache" "$link" > "$work/cache.$index" 2>/dev/null; then
+        if [ -n "$target_raw" ] && [ "$raw" != "$target_raw" ]; then
+            if ! "$helper" select-direct-subnet-cache "$cache" "$raw" > "$work/cache.$index" 2>/dev/null; then
                 index=$((index - 1))
             fi
             continue
         fi
-        found=true
-        raw=$("$helper" direct-subnets-url "$link") || exit 1
         if code=$(curl -q -fsS --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 262144 \
             -o "$work/download" -w '%{http_code}' "$raw") && [ "$code" = 200 ]; then
             digest=$(sha256sum < "$work/download") || exit 1
             digest=${digest%% *}
-            if "$helper" reuse-direct-subnet-cache "$cache" "$link" "$digest" > "$work/cache.$index" 2>/dev/null; then
+            if "$helper" reuse-direct-subnet-cache "$cache" "$raw" "$digest" > "$work/cache.$index" 2>/dev/null; then
                 continue
             fi
             case "$raw" in
                 *.[mM][rR][sS]) parser=prepare-direct-mrs-cache ;;
                 *) parser=prepare-direct-subnet-cache ;;
             esac
-            if GOMAXPROCS=1 "$helper" "$parser" "$link" "$digest" < "$work/download" > "$work/cache.$index"; then
+            if GOMAXPROCS=1 "$helper" "$parser" "$raw" "$digest" < "$work/download" > "$work/cache.$index"; then
                 continue
             fi
         fi
         [ -z "$target" ] || exit 1
-        "$helper" select-direct-subnet-cache "$cache" "$link" > "$work/cache.$index" || exit 1
+        "$helper" select-direct-subnet-cache "$cache" "$raw" > "$work/cache.$index" || exit 1
         stale=$((stale + 1))
     done
-    [ "$found" = true ] || exit 1
     if [ "$stale" -eq "$index" ]; then
         warn "DIRECT subnet refresh could not update any configured source"
         exit 1

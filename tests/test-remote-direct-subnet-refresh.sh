@@ -134,7 +134,13 @@ printf '%s\n' "DIRECT_SUBNETS_URL=$source $other" > "$SETTINGS_FILE"
 cat > "$mock_root/helper" <<'EOF'
 #!/bin/sh
 case "$1" in
-    direct-subnets-url) printf '%s\n' "$2" ;;
+    direct-subnets-url)
+        case "$2" in
+            https://github.com/example/lists/blob/main/ipv4.txt)
+                printf '%s\n' https://raw.githubusercontent.com/example/lists/main/ipv4.txt ;;
+            *) printf '%s\n' "$2" ;;
+        esac
+        ;;
     direct-subnet-refresh-timestamp) printf '0\n' ;;
     reuse-direct-subnet-cache) exit 4 ;;
     prepare-direct-subnet-cache|prepare-direct-mrs-cache)
@@ -241,6 +247,20 @@ all_sources_invalid=1 refresh_direct_subnets || rc=$?
 [ "$rc" -eq 1 ]
 printf 'download\ndownload\n' | cmp - "$mock_root/events"
 : > "$mock_root/events"
+alias=https://github.com/example/lists/blob/main/ipv4.txt
+printf '%s\n' "DIRECT_SUBNETS_URL=$source $alias $other" > "$SETTINGS_FILE"
+printf 'fetched\nfetched\n' > "$mock_root/expected-cache"
+refresh_direct_subnets
+printf 'download\ndownload\npublish\n' | cmp - "$mock_root/events"
+: > "$mock_root/events"
+printf 'fetched\ncached\n' > "$mock_root/expected-cache"
+refresh_direct_subnets source "$alias"
+printf 'download\npublish\n' | cmp - "$mock_root/events"
+: > "$mock_root/events"
+printf '%s\n' "DIRECT_SUBNETS_URL=$source $other" > "$SETTINGS_FILE"
+if refresh_direct_subnets source "$alias"; then exit 1; fi
+if refresh_direct_subnets source "$source $other"; then exit 1; fi
+[ ! -s "$mock_root/events" ]
 (
     flock -n 8
     rc=0
