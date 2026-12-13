@@ -38,8 +38,13 @@ refresh_wan_dns() {
 }
 
 pending_wan=/var/run/asclash-wan-provider-pending
+reconnect_wan=/var/run/asclash-wan-provider-reconnect
+umask 077
 # A down event can switch the default route to an already-up interface.
 if [ "$ACTION" != "ifup" ]; then
+    if [ "$ACTION" = ifdown ] && [ "$INTERFACE" = wan ]; then
+        : > "$reconnect_wan" || exit 1
+    fi
     if [ "$ACTION" = "ifdown" ] || [ "$INTERFACE" = "wan" ] || has_uplink_route; then
         refresh_wan_dns
     fi
@@ -51,7 +56,6 @@ fi
 # only when it already owns a default route.
 [ "$INTERFACE" = "wan" ] || has_uplink_route || exit 0
 
-umask 077
 # Keep the lock inode stable. An interrupted process cannot leave it locked
 # once the last child using its descriptor has exited.
 exec 8>>/var/run/asclash-wan-provider-update.flock || exit 1
@@ -65,7 +69,22 @@ if [ "$ACTION" = ifupdate ]; then
     done
     [ -f "$pending_wan" ] || exit 0
 else
-    flock -n 8 || exit 0
+    if [ "${ASCLASH_WAN_RECONNECT_WAIT:-0}" = 1 ]; then
+        flock 8 || exit 1
+        exec 9>&-
+        [ -f "$reconnect_wan" ] || exit 0
+    elif ! flock -n 8; then
+        [ "$INTERFACE" = wan ] && [ -f "$reconnect_wan" ] || exit 0
+        # Leave hotplug free to handle later interface events while one
+        # reconnect waits behind the current provider refresh.
+        (
+            exec 8>&-
+            exec 9>>/var/run/asclash-wan-provider-reconnect.flock || exit 1
+            flock -n 9 || exit 0
+            ASCLASH_WAN_RECONNECT_WAIT=1 exec /bin/sh /etc/hotplug.d/iface/40-clash
+        ) </dev/null >/dev/null 2>&1 &
+        exit 0
+    fi
     if [ "$INTERFACE" = wan ]; then
         : > "$pending_wan" || exit 1
     fi
@@ -93,7 +112,7 @@ fi
 has_uplink_route || exit 0
 pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1 || exit 0
 if [ "$INTERFACE" = wan ]; then
-    rm -f "$pending_wan" || exit 1
+    rm -f "$pending_wan" "$reconnect_wan" || exit 1
 fi
 if [ "$ACTION" = ifup ]; then
     refresh_wan_dns

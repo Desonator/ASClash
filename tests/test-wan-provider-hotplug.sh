@@ -17,6 +17,8 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/var/run/asclash-wan-provider-update.flock@$work/lockfile@g" \
     -e "s@/var/run/asclash-wan-provider-update@$work/lock@g" \
     -e "s@/var/run/asclash-wan-provider-pending@$work/pending@g" \
+    -e "s@/var/run/asclash-wan-provider-reconnect@$work/reconnect@g" \
+    -e "s@/etc/hotplug.d/iface/40-clash@$work/hotplug@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scalar.sh"
 "${GO_BIN:-go}" build -o "$work/bin/provider-helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
@@ -50,6 +52,14 @@ done
 printf '%s %s\n' "$method" "$resource" >> "$TEST_ROOT/http"
 case "$method $resource" in
     'GET /providers/proxies')
+        if [ "${HOLD_PROVIDER:-0}" = 1 ]; then
+            : > "$TEST_ROOT/provider-held"
+            for n in $(seq 1 100); do
+                [ -e "$TEST_ROOT/release-provider" ] && break
+                /bin/sleep 0.1
+            done
+            [ -e "$TEST_ROOT/release-provider" ] || exit 97
+        fi
         printf '%s\n' '{"providers":{"Subscription":{"proxies":[{"name":"Node"}],"vehicleType":"HTTP"},"Local":{"vehicleType":"File"}}}' > "$output"
         printf 200 ;;
     'GET /providers/rules')
@@ -215,6 +225,33 @@ grep -Fq 'WAN default route appeared after ifup' "$work/messages"
 ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 cmp "$work/expected" "$work/http"
 [ "$(cat "$work/local")" = wan-update ]
+
+# A real reconnect arriving during provider I/O must run after that cycle.
+rm -f "$work/http" "$work/local" "$work/messages"
+HOLD_PROVIDER=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" &
+old_update=$!
+for n in 1 2 3 4 5; do
+    [ -e "$work/provider-held" ] && break
+    /bin/sleep 1
+done
+[ -e "$work/provider-held" ]
+ACTION=ifdown INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+reconnect_recorded=false
+[ ! -f "$work/reconnect" ] || reconnect_recorded=true
+ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+provider_gets_before_release=$(grep -Fxc 'GET /providers/proxies' "$work/http")
+: > "$work/release-provider"
+wait "$old_update"
+[ "$reconnect_recorded" = true ]
+[ "$provider_gets_before_release" -eq 1 ]
+for n in 1 2 3 4 5; do
+    [ "$(grep -Fxc wan-update "$work/local")" -lt 2 ] || break
+    /bin/sleep 1
+done
+cat "$work/expected" "$work/expected" | cmp - "$work/http"
+[ "$(grep -Fxc wan-update "$work/local")" -eq 2 ]
+[ ! -e "$work/reconnect" ]
 
 printf '%s\n' 'external-controller: 192.0.2.10:9090' > "$work/config.yaml"
 rm -f "$work/http" "$work/local"
