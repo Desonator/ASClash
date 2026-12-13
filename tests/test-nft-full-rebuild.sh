@@ -71,6 +71,15 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     fi
     [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
     command nft delete element inet clash fp_0123456789ab "{ 192.0.2.99 }"
+    for name in direct_subnets proxy_servers; do
+        command nft add element inet clash "$name" "{ 192.0.2.99 }"
+        if publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"; then
+            echo "Confirmed rebuild with unexpected elements in $name" >&2
+            exit 1
+        fi
+        [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+        command nft delete element inet clash "$name" "{ 192.0.2.99 }"
+    done
     move_grouped_jump_first() {
         jump_handle=$(command nft -a list chain inet clash CLASH_MARK |
             sed -n "/jump CLASH_GROUPED/s/.*# handle //p")

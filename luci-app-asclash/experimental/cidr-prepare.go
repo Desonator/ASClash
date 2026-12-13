@@ -2498,7 +2498,7 @@ func verifyEmptyGroupedPolicy(input io.Reader) error {
 	return nil
 }
 
-func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath, previousMarkPath, textPath string) error {
+func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath, previousMarkPath, textPath string, bypassPaths ...string) error {
 	expectedWhitelist, err := readRanges(whitelistPath)
 	if err != nil {
 		return err
@@ -2563,6 +2563,16 @@ func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath, previousMark
 		return err
 	}
 	liveSets := live.sets
+	for index, path := range bypassPaths {
+		name := [...]string{"direct_subnets", "proxy_servers"}[index]
+		expected, err := readRanges(path)
+		if err != nil {
+			return err
+		}
+		if err := verifyNftIPv4Ranges(liveSets, expected, name, merge); err != nil {
+			return err
+		}
+	}
 	if err := verifyNftIPv4Ranges(liveSets, expectedWhitelist, "fakeip_whitelist", merge); err != nil {
 		return err
 	}
@@ -3570,13 +3580,16 @@ func run(args []string) error {
 	if len(args) == 1 && args[0] == "verify-empty-grouped-policy" {
 		return verifyEmptyGroupedPolicy(os.Stdin)
 	}
-	if len(args) >= 3 && len(args) <= 5 && args[0] == "verify-grouped-policy" {
+	if ((len(args) >= 3 && len(args) <= 5) || len(args) == 7) && args[0] == "verify-grouped-policy" {
 		previousMark, textPath := "", ""
 		if len(args) >= 4 {
 			previousMark = args[3]
 		}
-		if len(args) == 5 {
+		if len(args) >= 5 {
 			textPath = args[4]
+		}
+		if len(args) == 7 {
+			return verifyGroupedPolicy(os.Stdin, args[1], args[2], previousMark, textPath, args[5:]...)
 		}
 		return verifyGroupedPolicy(os.Stdin, args[1], args[2], previousMark, textPath)
 	}

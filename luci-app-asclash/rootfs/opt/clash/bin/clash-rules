@@ -3332,7 +3332,9 @@ apply_nft_rules_impl() {
             # Commit fw4 hook changes with inet clash; nft validates the
             # complete transaction and leaves the active tables on failure.
             if build_nft_rules "$server_ips" "$fake_ip_range" "$fake_ip_filter_mode" &&
-               [ ! -e "$nft_failure_file" ]; then
+               [ ! -e "$nft_failure_file" ] &&
+               { [ ! -s "$nft_rebuild_dir/grouped-message" ] ||
+                 stage_rebuild_bypass_sets "$nft_rebuild_dir" "$server_ips"; }; then
                 if [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] ||
                    mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$nft_rebuild_dir/previous-whitelist"; then
                     if [ -s "$nft_rebuild_dir/grouped-message" ]; then
@@ -3376,6 +3378,14 @@ nft_rebuild_grouped_files() {
         "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied" /tmp/clash/grouped-parent.applied.json
 }
 
+stage_rebuild_bypass_sets() {
+    local dir="$1" server_ips="$2"
+    { [ -z "$server_ips" ] || printf '%s\n' "$server_ips"; } > "$dir/expected-proxy" || return 1
+    {
+        [ -z "${firewall_config_snapshot:-}" ] || cat "$firewall_config_snapshot/direct-subnets"
+    } > "$dir/expected-direct"
+}
+
 verify_live_grouped_policy() {
     local dir="$1" batch="$2" parent="$3" echo_path="${4:-}" text_snapshot=""
     nft -j -s list table inet clash > "$dir/live-policy" || return 1
@@ -3388,8 +3398,11 @@ verify_live_grouped_policy() {
         GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect verify-grouped-parent-echo "$echo_path" \
             < "$dir/live-policy" > "$parent" || return 1
     fi
-    GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect verify-grouped-policy \
-        "$batch" "$FAKEIP_WHITELIST_IPS_FILE" "$parent" "$text_snapshot" < "$dir/live-policy"
+    set -- "$batch" "$FAKEIP_WHITELIST_IPS_FILE" "$parent" "$text_snapshot"
+    if [ -n "$echo_path" ]; then
+        set -- "$@" "$dir/expected-direct" "$dir/expected-proxy"
+    fi
+    GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect verify-grouped-policy "$@" < "$dir/live-policy"
 }
 
 verify_unchanged_grouped_policy() (
