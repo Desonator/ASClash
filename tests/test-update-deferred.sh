@@ -184,6 +184,11 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     update_fakeip_whitelist_sets
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]
     [ "$(wc -l < "$TEST_DIR/plain-submissions")" -eq 2 ]
+    verify_live_fakeip_whitelist() { return "${live_rc:-0}"; }
+    update_fakeip_whitelist_sets
+    [ "$(wc -l < "$TEST_DIR/plain-submissions")" -eq 2 ]
+    live_rc=1 update_fakeip_whitelist_sets
+    [ "$(wc -l < "$TEST_DIR/plain-submissions")" -eq 3 ]
 )
 (
     . "$TEST_DIR/update-function.sh"

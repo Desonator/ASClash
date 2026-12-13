@@ -90,6 +90,7 @@ refresh_fakeip_whitelist_file() {
 stage_fakeip_whitelist_entries() { extract_proxy_ip_cidr_rules > "$FAKEIP_WHITELIST_IPS_FILE"; }
 generate_grouped_port_sources() { verify_projection; }
 fakeip_whitelist_digest() { sha256sum < "$FAKEIP_WHITELIST_IPS_FILE" | cut -d' ' -f1; }
+verify_live_fakeip_whitelist() { [ -s "$work/plain-applied" ]; }
 nft() {
     if [ "$*" = '-t list chain inet clash CLASH_MARK' ]; then
         printf '%s\n' 'comment "asclash-fake-ip:198.18.0.0/15|blacklist"'

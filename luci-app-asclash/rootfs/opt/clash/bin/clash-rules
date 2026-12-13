@@ -4055,6 +4055,22 @@ fakeip_whitelist_digest() {
     printf '%s\n' "${digest%% *}"
 }
 
+verify_live_fakeip_whitelist() (
+    local snapshot text_snapshot=""
+    snapshot=$(mktemp /tmp/clash/.fakeip-readback.XXXXXX) || exit 1
+    trap 'rm -f "$snapshot" "$snapshot.text" "$snapshot.after"' EXIT
+    trap 'exit 1' HUP INT TERM
+    nft -j -s list set inet clash fakeip_whitelist > "$snapshot" || exit 1
+    if ! grep -Eq '"auto-merge"[[:space:]]*:' "$snapshot"; then
+        text_snapshot="$snapshot.text"
+        nft -a -s -t list set inet clash fakeip_whitelist > "$text_snapshot" &&
+            nft -j -s list set inet clash fakeip_whitelist > "$snapshot.after" &&
+            cmp -s "$snapshot" "$snapshot.after" || exit 1
+    fi
+    GOMAXPROCS=1 GOGC=25 "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
+        verify-fakeip-whitelist "$FAKEIP_WHITELIST_IPS_FILE" "$text_snapshot" < "$snapshot"
+)
+
 update_fakeip_whitelist_sets() {
     msg "Updating fakeip whitelist IP-CIDR sets..."
     [ -n "$ASCLASH_PROGRESS_ID" ] || ASCLASH_PROGRESS_ID="whitelist-$$"
@@ -4148,25 +4164,28 @@ update_fakeip_whitelist_sets() {
         return 0
     fi
 
-    # Skip nft flush+repopulate when the normalized CIDR list matches what
-    # we last applied (digest in tmpfs). Saves kernel work; digest is cleared on
-    # blacklist mode above and lost on reboot (full refresh — correct).
+    # The applied digest tracks desired CIDRs; check the live set before skipping.
     mkdir -p /tmp/clash 2>/dev/null
-    local current_digest prev_digest
+    local current_digest prev_digest live_matches=false
     current_digest=$(fakeip_whitelist_digest) || return 1
     prev_digest=""
     [ -f "$FAKEIP_WHITELIST_DIGEST_FILE" ] && prev_digest=$(tr -d '\r\n' < "$FAKEIP_WHITELIST_DIGEST_FILE")
+    if [ "$current_digest" = "$prev_digest" ] && verify_live_fakeip_whitelist; then
+        live_matches=true
+    fi
     if [ "${grouped_refresh_defer_whitelist:-false}" = true ] &&
        [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = true ] &&
        [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != true ] &&
-       { [ "$current_digest" != "$prev_digest" ] ||
+       { [ "$live_matches" != true ] ||
          [ "$(cat "$GROUPED_FAKEIP_DIGEST_FILE" 2>/dev/null)" != "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" 2>/dev/null)" ]; }; then
         grouped_refresh_whitelist_digest="$current_digest"
+        if [ "$current_digest" = "$prev_digest" ] && [ "$live_matches" != true ]; then
+            grouped_refresh_force_whitelist=true
+        fi
         return 0
     fi
-    if [ -n "$prev_digest" ] && [ "$current_digest" = "$prev_digest" ] &&
-       nft -t list set inet clash fakeip_whitelist >/dev/null 2>&1; then
-        msg "DEBUG: Fakeip whitelist nft set unchanged (same CIDR digest, skipping rewrite)"
+    if [ "$live_matches" = true ]; then
+        msg "DEBUG: Live Fake-IP whitelist matches the CIDR list, skipping rewrite"
         case "$ASCLASH_FAKEIP_STATE" in
             fallback|partial) ;;
             manual) ASCLASH_FAKEIP_STATE="applied-manual" ;;
@@ -5227,7 +5246,8 @@ try_grouped_refresh_transaction() (
     profile_run grouped_nft_render render_grouped_port_nft_batch "$stage/next" "$udp_mark" &&
         [ -s "$stage/next" ] || fallback render-failed
     set -- grouped-refresh-batch "$batch" "$stage/next"
-    if [ "$whitelist_digest" != "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE" 2>/dev/null)" ]; then
+    if [ "${grouped_refresh_force_whitelist:-false}" = true ] ||
+       [ "$whitelist_digest" != "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE" 2>/dev/null)" ]; then
         set -- "$@" "$FAKEIP_WHITELIST_IPS_FILE"
     fi
     "$helper" "$@" > "$stage/transaction" || fallback transaction-build-failed
@@ -5313,7 +5333,7 @@ run_update_cycle() {
     local firewall_config_snapshot=""
     local proxy_servers_cycle_snapshot="" proxy_servers_cycle_ips=""
     local grouped_refresh_defer_whitelist=false
-    local grouped_refresh_whitelist_digest="" atomic_rc=2
+    local grouped_refresh_whitelist_digest="" grouped_refresh_force_whitelist=false atomic_rc=2
     local restart_reuse_provider_evidence=""
     if ! acquire_update_lock; then
         [ "$trigger" != wan ] || return 75

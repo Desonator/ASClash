@@ -144,6 +144,8 @@ if grep -Fq fakeip_whitelist "$work/submitted"; then
     echo 'unchanged whitelist was rewritten' >&2
     exit 1
 fi
+grouped_refresh_force_whitelist=true try_grouped_refresh_transaction new-plain newer
+grep -Fq 'flush set inet clash fakeip_whitelist' "$work/submitted"
 
 # If every previous grouped rule is now unsupported, the digest disappears.
 # The active batch still has to be replaced, except in dry-run.
