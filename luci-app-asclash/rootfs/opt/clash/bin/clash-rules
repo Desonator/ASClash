@@ -3335,7 +3335,12 @@ apply_nft_rules_impl() {
                [ ! -e "$nft_failure_file" ]; then
                 if [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] ||
                    mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$nft_rebuild_dir/previous-whitelist"; then
-                    profile_run firewall_nft_commit command nft -f "$nft_rebuild_batch" || commit_rc=$?
+                    if [ -s "$nft_rebuild_dir/grouped-message" ]; then
+                        profile_run firewall_nft_commit command nft -j -e -s -f "$nft_rebuild_batch" \
+                            > "$nft_rebuild_dir/transaction-echo" || commit_rc=$?
+                    else
+                        profile_run firewall_nft_commit command nft -f "$nft_rebuild_batch" || commit_rc=$?
+                    fi
                     if [ "$commit_rc" -eq 0 ]; then
                         NFT_FAILURE_TRACKER=""
                         NFT_REBUILD_PENDING="$nft_rebuild_dir"
@@ -3395,20 +3400,10 @@ verify_unchanged_grouped_policy() (
 )
 
 publish_nft_rebuild_grouped_files() {
-    local dir="$1" file staged rc=0 parent_layout
+    local dir="$1" file staged rc=0
     if [ -s "$dir/grouped-message" ]; then
-        parent_layout=$(awk '
-            $1 == "add" && $2 == "rule" && $3 == "inet" && $4 == "clash" && $5 == "CLASH_MARK" {
-                if (NF == 7 && $6 == "jump" && $7 == "CLASH_GROUPED") {
-                    position = rules + 0
-                    jumps++
-                }
-                rules++
-            }
-            END { if (jumps != 1) exit 1; printf "%d:%d\n", position, rules }
-        ' "$dir/transaction") || return 1
         nft -j -s list chain inet clash CLASH_MARK > "$dir/grouped-parent.applied.json" &&
-            GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect verify-grouped-parent-layout "$parent_layout" \
+            GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect verify-grouped-parent-echo "$dir/transaction-echo" \
                 < "$dir/grouped-parent.applied.json" &&
             verify_live_grouped_policy "$dir" "$dir/fakeip_port_groups.nft" "$dir/grouped-parent.applied.json" || return 1
     fi

@@ -10,7 +10,12 @@ sed '/^case "$1" in$/,$d' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rul
 "${GO_BIN:-go}" build -o "$work/bin/cidr-intersect" "$root/luci-app-asclash/experimental/cidr-prepare.go"
 cat > "$work/bin/nft" <<'EOF'
 #!/bin/sh
-if [ "$1" = -f ] && [ "${2##*/}" = transaction ]; then
+batch=""
+case "$*" in
+    "-f "*) batch="$2" ;;
+    "-j -e -s -f "*) batch="$5" ;;
+esac
+if [ "${batch##*/}" = transaction ]; then
     if [ "${INTERRUPT_AFTER_COMMIT:-false}" = true ]; then
         "$REAL_NFT" "$@" || exit $?
         exit 143
@@ -18,7 +23,7 @@ if [ "$1" = -f ] && [ "${2##*/}" = transaction ]; then
     if [ "${FAIL_NFT_COMMIT:-false}" = true ] ||
        { [ -n "${FAIL_NFT_COMMIT_ONCE:-}" ] && [ ! -e "$FAIL_NFT_COMMIT_ONCE" ] &&
          touch "$FAIL_NFT_COMMIT_ONCE"; }; then
-        { cat "$2"; printf '%s\n' 'delete chain inet clash chain_that_does_not_exist'; } |
+        { cat "$batch"; printf '%s\n' 'delete chain inet clash chain_that_does_not_exist'; } |
             "$REAL_NFT" -f -
         exit $?
     fi
@@ -75,6 +80,16 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     move_grouped_jump_first
     if publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"; then
         echo "Confirmed a reordered grouped jump before the first readback" >&2
+        exit 1
+    fi
+    [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+    rm -rf "$NFT_REBUILD_PENDING"
+    apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    bypass_handle=$(command nft -a list chain inet clash CLASH_MARK |
+        sed -n "/ip daddr @direct_subnets return/s/.*# handle //p")
+    command nft replace rule inet clash CLASH_MARK handle "$bypass_handle" ip daddr 192.0.2.99 return
+    if publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"; then
+        echo "Confirmed a changed bypass expression before first readback" >&2
         exit 1
     fi
     [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]

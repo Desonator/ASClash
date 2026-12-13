@@ -510,30 +510,38 @@ type nftIPv4Set struct {
 type nftClashSnapshot struct {
 	sets                     map[string]nftIPv4Set
 	groupedTransitions       int
-	groupedJumpIndex          int
 	unconditionalGroupedJump bool
 	groupedRules             [][]json.RawMessage
 	markRules                [][]json.RawMessage
+}
+
+type nftClashRule struct {
+	Family string            `json:"family"`
+	Table  string            `json:"table"`
+	Chain  string            `json:"chain"`
+	Expr   []json.RawMessage `json:"expr"`
+}
+
+func decodeNftSnapshot(input io.Reader, response any) error {
+	decoder := json.NewDecoder(input)
+	if err := decoder.Decode(response); err != nil {
+		return err
+	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		return fmt.Errorf("unexpected data after nft JSON")
+	}
+	return nil
 }
 
 func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 	var response struct {
 		NFTables []struct {
 			Set  *nftIPv4Set `json:"set"`
-			Rule *struct {
-				Family string            `json:"family"`
-				Table  string            `json:"table"`
-				Chain  string            `json:"chain"`
-				Expr   []json.RawMessage `json:"expr"`
-			} `json:"rule"`
+			Rule *nftClashRule `json:"rule"`
 		} `json:"nftables"`
 	}
-	decoder := json.NewDecoder(input)
-	if err := decoder.Decode(&response); err != nil {
+	if err := decodeNftSnapshot(input, &response); err != nil {
 		return nftClashSnapshot{}, err
-	}
-	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
-		return nftClashSnapshot{}, fmt.Errorf("unexpected data after live nft JSON")
 	}
 	snapshot := nftClashSnapshot{sets: make(map[string]nftIPv4Set)}
 	for _, entry := range response.NFTables {
@@ -567,7 +575,6 @@ func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 				}
 				if expression.Jump != nil && expression.Jump.Target == "CLASH_GROUPED" {
 					snapshot.groupedTransitions++
-					snapshot.groupedJumpIndex = len(snapshot.markRules) - 1
 					snapshot.unconditionalGroupedJump = len(rule.Expr) == 1
 				}
 				if expression.Goto != nil && expression.Goto.Target == "CLASH_GROUPED" {
@@ -2369,14 +2376,30 @@ func verifyGroupedRule(rule string, raw []json.RawMessage) error {
 	return nil
 }
 
-func verifyGroupedParentLayout(input io.Reader, expected string) error {
+func verifyGroupedParentEcho(input, echo io.Reader) error {
+	var response struct {
+		NFTables []struct {
+			Add struct {
+				Rule *nftClashRule `json:"rule"`
+			} `json:"add"`
+		} `json:"nftables"`
+	}
+	if err := decodeNftSnapshot(echo, &response); err != nil {
+		return err
+	}
+	var expected [][]json.RawMessage
+	for _, entry := range response.NFTables {
+		rule := entry.Add.Rule
+		if rule != nil && rule.Family == "inet" && rule.Table == "clash" && rule.Chain == "CLASH_MARK" {
+			expected = append(expected, rule.Expr)
+		}
+	}
 	live, err := readNftClashSnapshot(input)
 	if err != nil {
 		return err
 	}
-	if live.groupedTransitions != 1 || !live.unconditionalGroupedJump ||
-		fmt.Sprintf("%d:%d", live.groupedJumpIndex, len(live.markRules)) != expected {
-		return fmt.Errorf("live CLASH_MARK jump position or rule count differs from the generated batch")
+	if len(expected) == 0 || !reflect.DeepEqual(expected, live.markRules) {
+		return fmt.Errorf("live CLASH_MARK expressions differ from the committed batch")
 	}
 	return nil
 }
@@ -3442,8 +3465,13 @@ func run(args []string) error {
 		}
 		return verifyNftIPv4Set(os.Stdin, args[1], name, textPath)
 	}
-	if len(args) == 2 && args[0] == "verify-grouped-parent-layout" {
-		return verifyGroupedParentLayout(os.Stdin, args[1])
+	if len(args) == 2 && args[0] == "verify-grouped-parent-echo" {
+		echo, err := os.Open(args[1])
+		if err != nil {
+			return err
+		}
+		defer echo.Close()
+		return verifyGroupedParentEcho(os.Stdin, echo)
 	}
 	if len(args) == 1 && args[0] == "verify-empty-grouped-policy" {
 		return verifyEmptyGroupedPolicy(os.Stdin)
