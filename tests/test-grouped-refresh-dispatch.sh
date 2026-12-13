@@ -64,6 +64,7 @@ nft() {
         plain=192.0.2.0/25 grouped=192.0.2.128/25 port=443 mark=1
         [ "${TEST_DRIFT:-false}" != true ] || plain=192.0.2.0/24
         [ "${TEST_GROUPED_DRIFT:-false}" != true ] || grouped=192.0.2.0/24
+        [ ! -e "$work/readback-drift" ] || grouped=192.0.2.0/24
         [ "${TEST_PORT_DRIFT:-false}" != true ] || port=444
         [ "${TEST_ACTION_DRIFT:-false}" != true ] || mark=3
         merge='"auto-merge":true,'
@@ -79,6 +80,7 @@ nft() {
         return 0
     fi
     if [ "$*" = '-a -s -t list table inet clash' ]; then
+        [ "${TEST_READBACK_DRIFT:-false}" != true ] || : > "$work/readback-drift"
         printf '%s\n' 'table inet clash {' "set fp_0123456789ab { # handle ${TEST_TEXT_HANDLE:-42}" auto-merge '}' '}'
         return 0
     fi
@@ -119,6 +121,14 @@ if TEST_MIXED_AUTO_MERGE=true TEST_TEXT_HANDLE=99 try_grouped_refresh_transactio
     echo 'Accepted auto-merge from a different set handle' >&2
     exit 1
 fi
+remember_grouped_refresh_policy
+if TEST_MIXED_AUTO_MERGE=true TEST_READBACK_DRIFT=true try_grouped_refresh_transaction new-plain new; then
+    echo 'Confirmed policy despite element changes during readback' >&2
+    exit 1
+fi
+[ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
+[ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
+rm "$work/readback-drift"
 remember_grouped_refresh_policy
 TEST_MIXED_AUTO_MERGE=true nft -j -s list table inet clash > "$work/verified-policy"
 TEST_MIXED_AUTO_MERGE=true try_grouped_refresh_transaction new-plain new

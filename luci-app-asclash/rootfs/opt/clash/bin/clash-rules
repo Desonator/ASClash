@@ -3530,13 +3530,18 @@ build_nft_rules() {
 proxy_servers_live_digest() (
     local snapshot digest text_snapshot=""
     snapshot=$(mktemp /tmp/clash/.proxy-servers.XXXXXX) || exit 1
-    trap 'rm -f "$snapshot" "$snapshot.text"' EXIT
+    trap 'rm -f "$snapshot" "$snapshot.text" "$snapshot.after"' EXIT
     trap 'exit 1' HUP INT TERM
     nft -j -s list set inet clash proxy_servers > "$snapshot" || exit 1
     if [ "$#" -gt 0 ]; then
         if ! grep -Eq '"auto-merge"[[:space:]]*:' "$snapshot"; then
             text_snapshot="$snapshot.text"
             nft -a -s -t list set inet clash proxy_servers > "$text_snapshot" || exit 1
+            if ! nft -j -s list set inet clash proxy_servers > "$snapshot.after" ||
+               ! cmp -s "$snapshot" "$snapshot.after"; then
+                warn "Live proxy server set changed during readback or could not be reread"
+                exit 1
+            fi
         fi
         GOMAXPROCS=1 GOGC=25 "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
             verify-proxy-server-set "$1" "$text_snapshot" < "$snapshot" || exit 1
@@ -5270,6 +5275,11 @@ try_grouped_refresh_transaction() (
     fi
     # Some sets may omit auto-merge even when others report it in JSON.
     if nft -a -s -t list table inet clash > "$stage/live-policy.text"; then
+        if ! nft -j -s list table inet clash > "$stage/live-policy.after" ||
+           ! cmp -s "$stage/live-policy" "$stage/live-policy.after"; then
+            warn "Live Fake-IP policy changed during readback or could not be reread"
+            exit 1
+        fi
         text_snapshot="$stage/live-policy.text"
     fi
     if ! GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-policy "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" "$stage/mark-before" "$text_snapshot" < "$stage/live-policy"; then

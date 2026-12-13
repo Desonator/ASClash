@@ -71,6 +71,9 @@ nft() {
         command "$real_nft" "$@" | sed 's/"auto-merge":[[:space:]]*true,[[:space:]]*//g'
     elif [ "$1" = -a ] && [ "${FAIL_TEXT_READBACK:-false}" = true ]; then
         return 1
+    elif [ "$1" = -a ] && [ "${DRIFT_DURING_READBACK:-false}" = true ]; then
+        command "$real_nft" "$@" &&
+            command "$real_nft" 'add element inet clash proxy_servers { 192.0.2.99 }'
     else
         command "$real_nft" "$@"
     fi
@@ -85,6 +88,9 @@ LEGACY_JSON=true proxy_servers_live_digest "$PROXY_SERVERS_APPLIED_FILE" > "$wor
 grep -Eq '^[0-9a-f]{64}$' "$work/legacy-digest"
 if LEGACY_JSON=true FAIL_TEXT_READBACK=true proxy_servers_live_digest "$PROXY_SERVERS_APPLIED_FILE" > "$work/legacy-digest"; then exit 1; fi
 [ ! -s "$work/legacy-digest" ]
+if LEGACY_JSON=true DRIFT_DURING_READBACK=true proxy_servers_live_digest "$PROXY_SERVERS_APPLIED_FILE" > "$work/legacy-digest"; then exit 1; fi
+[ ! -s "$work/legacy-digest" ]
+nft 'delete element inet clash proxy_servers { 192.0.2.99 }'
 
 update_rules
 [ ! -e "$SUBSCRIPTION_CACHE_FILE" ]
