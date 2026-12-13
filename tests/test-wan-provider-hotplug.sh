@@ -16,6 +16,7 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/tmp/asclash-wan-provider-update.lock@$work/lock@g" \
     -e "s@/var/run/asclash-wan-provider-update.flock@$work/lockfile@g" \
     -e "s@/var/run/asclash-wan-provider-update@$work/lock@g" \
+    -e "s@/var/run/asclash-wan-provider-pending@$work/pending@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scalar.sh"
 "${GO_BIN:-go}" build -o "$work/bin/provider-helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
@@ -167,6 +168,42 @@ cmp "$work/expected" "$work/http"
 [ "$(cat "$work/local")" = wan-update ]
 [ -f "$work/lockfile" ]
 [ ! -e "$work/lock" ]
+
+rm -f "$work/http" "$work/local" "$work/messages"
+: > "$work/route-missing"
+ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+[ -f "$work/pending" ]
+ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+[ ! -e "$work/http" ]
+[ -f "$work/pending" ]
+rm -f "$work/route-missing"
+cat > "$work/bin/sleep" <<'EOF'
+#!/bin/sh
+if [ "$1" = 1 ]; then
+    : > "$TEST_ROOT/late-update-waiting"
+    exec /bin/sleep 1
+fi
+EOF
+(
+    flock -n 8
+    ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" 8>&- &
+    late_update=$!
+    for n in 1 2 3 4 5; do
+        [ -e "$work/late-update-waiting" ] && break
+        /bin/sleep 1
+    done
+    [ -e "$work/late-update-waiting" ]
+    [ ! -e "$work/http" ]
+    flock -u 8
+    wait "$late_update"
+) 8>>"$work/lockfile"
+cmp "$work/expected" "$work/http"
+[ "$(cat "$work/local")" = wan-update ]
+[ ! -e "$work/pending" ]
+grep -Fq 'WAN default route appeared after ifup' "$work/messages"
+ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+cmp "$work/expected" "$work/http"
+[ "$(cat "$work/local")" = wan-update ]
 
 printf '%s\n' 'external-controller: 192.0.2.10:9090' > "$work/config.yaml"
 rm -f "$work/http" "$work/local"

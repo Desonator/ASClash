@@ -37,12 +37,14 @@ refresh_wan_dns() {
     fi
 }
 
+pending_wan=/var/run/asclash-wan-provider-pending
 # A down event can switch the default route to an already-up interface.
 if [ "$ACTION" != "ifup" ]; then
     if [ "$ACTION" = "ifdown" ] || [ "$INTERFACE" = "wan" ] || has_uplink_route; then
         refresh_wan_dns
     fi
-    exit 0
+    [ "$ACTION" = ifupdate ] && [ "$INTERFACE" = wan ] &&
+        [ -f "$pending_wan" ] && has_uplink_route || exit 0
 fi
 
 # WAN ifup can arrive just before the route. An alternate uplink qualifies
@@ -53,7 +55,21 @@ umask 077
 # Keep the lock inode stable. An interrupted process cannot leave it locked
 # once the last child using its descriptor has exited.
 exec 8>>/var/run/asclash-wan-provider-update.flock || exit 1
-flock -n 8 || exit 0
+if [ "$ACTION" = ifupdate ]; then
+    # Join the in-flight ifup briefly if the route appeared at its deadline.
+    remaining=12
+    until flock -n 8; do
+        [ -f "$pending_wan" ] && [ "$remaining" -gt 0 ] || exit 0
+        sleep 1
+        remaining=$((remaining - 1))
+    done
+    [ -f "$pending_wan" ] || exit 0
+else
+    flock -n 8 || exit 0
+    if [ "$INTERFACE" = wan ]; then
+        : > "$pending_wan" || exit 1
+    fi
+fi
 update_work=/var/run/asclash-wan-provider-update
 mkdir -p "$update_work" || exit 1
 AUTH_CONFIG="$update_work/auth"
@@ -69,14 +85,21 @@ trap 'exit 143' TERM
 msg()  { logger -p daemon.info -t clash-hotplug "$*"; }
 warn() { logger -p daemon.warn -t clash-hotplug "$*"; }
 
-msg "WAN up (iface=$INTERFACE dev=$DEVICE), scheduling provider update"
-
-# Wait for the connection to stabilise and DNS to become available.
-# PPPoE and similar links may take a few seconds after route appearance.
-sleep 10
+if [ "$ACTION" = ifup ]; then
+    msg "WAN up (iface=$INTERFACE dev=$DEVICE), scheduling provider update"
+    # Allow the default route and DNS to settle after WAN ifup.
+    sleep 10
+fi
 has_uplink_route || exit 0
 pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1 || exit 0
-refresh_wan_dns
+if [ "$INTERFACE" = wan ]; then
+    rm -f "$pending_wan" || exit 1
+fi
+if [ "$ACTION" = ifup ]; then
+    refresh_wan_dns
+else
+    msg "WAN default route appeared after ifup; running the deferred provider update"
+fi
 
 # ---------------------------------------------------------------------------
 # Configuration — read from clash config file, no hardcoded values
