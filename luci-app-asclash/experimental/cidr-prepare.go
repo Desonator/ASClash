@@ -527,8 +527,12 @@ func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 			} `json:"rule"`
 		} `json:"nftables"`
 	}
-	if err := json.NewDecoder(input).Decode(&response); err != nil {
+	decoder := json.NewDecoder(input)
+	if err := decoder.Decode(&response); err != nil {
 		return nftClashSnapshot{}, err
+	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		return nftClashSnapshot{}, fmt.Errorf("unexpected data after live nft JSON")
 	}
 	snapshot := nftClashSnapshot{sets: make(map[string]nftIPv4Set)}
 	for _, entry := range response.NFTables {

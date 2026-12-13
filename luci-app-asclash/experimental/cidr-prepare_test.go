@@ -32,6 +32,11 @@ func TestVerifyProxyServerSetPrefix(t *testing.T) {
 	if err := verifyNftIPv4Set(strings.NewReader(wider), path, "proxy_servers", ""); err == nil {
 		t.Fatal("accepted a wider live prefix")
 	}
+	for _, suffix := range []string{"\n{}", "\ntruncated output"} {
+		if err := verifyNftIPv4Set(strings.NewReader(input+suffix), path, "proxy_servers", ""); err == nil {
+			t.Fatalf("accepted trailing nft output %q", suffix)
+		}
+	}
 }
 
 func TestLookupProxyDNSIPv4(t *testing.T) {
