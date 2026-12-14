@@ -3,10 +3,13 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-"${GO_BIN:-go}" build -o "$work/helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+"${GO_BIN:-go}" build -o "$work/helper" \
+    "$root/luci-app-asclash/experimental/cidr-prepare.go" \
+    "$root/luci-app-asclash/experimental/nft-generation_linux.go" \
+    "$root/luci-app-asclash/experimental/nft-set-elements_linux.go"
 
 sed -n -e '/^extract_server_ips() {/,/^}/p' -e '/^collect_firewall_server_ips() {/,/^}/p' \
-    -e '/^proxy_servers_live_digest() (/,/^)/p' -e '/^update_rules() {/,/^}/p' \
+    -e '/^live_nft_set_digest() (/,/^)/p' -e '/^proxy_servers_live_digest() {/,/^}/p' -e '/^update_rules() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
     sed "s@/tmp/clash@$work@g" > "$work/functions"
 sed -n -e '/^extract_subscription_ips() {/,/^}/p' -e '/^cache_subscription_ips() {/,/^}/p' \
@@ -68,7 +71,7 @@ nft() {
     elif [ "$1" = -j ] && [ "${FAIL_READBACK:-false}" = true ]; then
         return 1
     elif [ "$1" = -j ] && [ "${LEGACY_JSON:-false}" = true ]; then
-        command "$real_nft" "$@" | sed 's/"auto-merge":[[:space:]]*true,[[:space:]]*//g'
+        command "$real_nft" "$@" | sed 's/,[[:space:]]*"auto-merge":[[:space:]]*true//g'
     elif [ "$1" = -a ] && [ "${FAIL_TEXT_READBACK:-false}" = true ]; then
         return 1
     elif [ "$1" = -a ] && [ "${DRIFT_DURING_READBACK:-false}" = true ]; then

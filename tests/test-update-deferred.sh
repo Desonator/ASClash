@@ -7,7 +7,6 @@ TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
 sed -n -e '/^update_rules() {/,/^}/p' \
-    -e '/^proxy_servers_live_digest() (/,/^)/p' \
     -e '/^is_ipcidr_whitelist_mode() {/,/^}/p' \
     -e '/^live_fake_ip_policy_matches() {/,/^}/p' \
     -e '/^run_requested_update() {/,/^}/p' \
@@ -55,6 +54,7 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     : > "$PROXY_SERVERS_APPLIED_FILE"
     digest=$(sha256sum < /dev/null)
     printf '%s\n' "${digest%% *}" > "$PROXY_SERVERS_APPLIED_FILE.nft-digest"
+    proxy_servers_live_digest() { cat "$PROXY_SERVERS_APPLIED_FILE.nft-digest"; }
     printf '%s\n' previous > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
     printf '%s\n' previous-plain > "$FAKEIP_WHITELIST_DIGEST_FILE"
     hash() { :; }

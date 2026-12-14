@@ -814,12 +814,7 @@ func writeLiveNftPolicy(input io.Reader, output io.Writer, readSet nftIPv4RangeR
 			return fmt.Errorf("read live %s set: %w", set.Name, err)
 		}
 		sum := sha256.New()
-		var interval [8]byte
-		for _, span := range ranges {
-			binary.BigEndian.PutUint32(interval[:4], span.first)
-			binary.BigEndian.PutUint32(interval[4:], span.last)
-			sum.Write(interval[:])
-		}
+		hashIPv4Ranges(sum, ranges)
 		evidence.SetDigests[set.Name] = fmt.Sprintf("%x", sum.Sum(nil))
 	}
 	if !hasGroupedChain || !groupedJump {
@@ -828,19 +823,75 @@ func writeLiveNftPolicy(input io.Reader, output io.Writer, readSet nftIPv4RangeR
 	return json.NewEncoder(output).Encode(evidence)
 }
 
-func verifyNftIPv4Ranges(sets map[string]nftIPv4Set, expected []ipv4Range, name string, merge map[string]uint64, readSet nftIPv4RangeReader) error {
+func nftIPv4SetMetadata(sets map[string]nftIPv4Set, name string, merge map[string]uint64) (nftIPv4Set, error) {
 	set, exists := sets[name]
 	if !exists {
-		return groupedPolicyMismatch("live %s set is missing", name)
+		return set, groupedPolicyMismatch("live %s set is missing", name)
 	}
 	if set.Size != 0 {
-		return groupedPolicyMismatch("live %s set has an unexpected size limit: %d", name, set.Size)
+		return set, groupedPolicyMismatch("live %s set has an unexpected size limit: %d", name, set.Size)
 	}
 	if len(set.Flags) != 1 || set.Flags[0] != "interval" {
-		return groupedPolicyMismatch("live %s set must have only the interval flag, got %v", name, set.Flags)
+		return set, groupedPolicyMismatch("live %s set must have only the interval flag, got %v", name, set.Flags)
 	}
 	if (set.Merge != nil && !*set.Merge) || (set.Merge == nil && (set.Handle == 0 || merge[name] != set.Handle)) {
-		return fmt.Errorf("live %s set does not confirm auto-merge", name)
+		return set, fmt.Errorf("live %s set does not confirm auto-merge", name)
+	}
+	return set, nil
+}
+
+func liveNftSetDigest(input io.Reader, output io.Writer, name, textPath, expectedPath string) error {
+	if readLiveNftIPv4Ranges == nil {
+		return fmt.Errorf("reading live nft sets requires Linux")
+	}
+	snapshot, err := readNftClashSnapshot(input)
+	if err != nil {
+		return err
+	}
+	merge, err := readNftAutoMerge(textPath)
+	if err != nil {
+		return err
+	}
+	set, err := nftIPv4SetMetadata(snapshot.sets, name, merge)
+	if err != nil {
+		return err
+	}
+	actual, err := readLiveNftIPv4Ranges(name)
+	if err != nil {
+		return err
+	}
+	if expectedPath != "" {
+		expected, err := readRanges(expectedPath)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(actual, expected) {
+			return groupedPolicyMismatch("live %s set differs from the requested addresses", name)
+		}
+	}
+	set.Elem = nil
+	sum := sha256.New()
+	if err := json.NewEncoder(sum).Encode(set); err != nil {
+		return err
+	}
+	hashIPv4Ranges(sum, actual)
+	_, err = fmt.Fprintf(output, "%x\n", sum.Sum(nil))
+	return err
+}
+
+func hashIPv4Ranges(sum hash.Hash, ranges []ipv4Range) {
+	var interval [8]byte
+	for _, span := range ranges {
+		binary.BigEndian.PutUint32(interval[:4], span.first)
+		binary.BigEndian.PutUint32(interval[4:], span.last)
+		sum.Write(interval[:])
+	}
+}
+
+func verifyNftIPv4Ranges(sets map[string]nftIPv4Set, expected []ipv4Range, name string, merge map[string]uint64, readSet nftIPv4RangeReader) error {
+	set, err := nftIPv4SetMetadata(sets, name, merge)
+	if err != nil {
+		return err
 	}
 	if readSet != nil {
 		actual, err := readSet(name)
@@ -3735,6 +3786,9 @@ func run(args []string) error {
 			return fmt.Errorf("reading live nft sets requires Linux")
 		}
 		return verifyNftIPv4Set(os.Stdin, args[1], "fakeip_whitelist", args[2], readLiveNftIPv4Ranges)
+	}
+	if len(args) == 4 && args[0] == "live-nft-set-digest" {
+		return liveNftSetDigest(os.Stdin, os.Stdout, args[1], args[2], args[3])
 	}
 	if len(args) == 1 && (args[0] == "nft-generation" || args[0] == "nft-next-generation") {
 		if readNftGeneration == nil {

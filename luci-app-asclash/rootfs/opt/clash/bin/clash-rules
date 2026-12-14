@@ -3613,28 +3613,26 @@ build_nft_rules() {
 # SECTION: Rule update — refresh subscription cache and rebuild firewall rules
 # =============================================================================
 
-proxy_servers_live_digest() (
-    local snapshot digest text_snapshot=""
-    snapshot=$(mktemp /tmp/clash/.proxy-servers.XXXXXX) || exit 1
-    trap 'rm -f "$snapshot" "$snapshot.text" "$snapshot.after"' EXIT
+live_nft_set_digest() (
+    local name="$1" helper="$2" expected="${3:-}" snapshot digest generation after text_snapshot=""
+    snapshot=$(mktemp /tmp/clash/.nft-set.XXXXXX) || exit 1
+    trap 'rm -f "$snapshot" "$snapshot.text"' EXIT
     trap 'exit 1' HUP INT TERM
-    nft -j -s list set inet clash proxy_servers > "$snapshot" || exit 1
-    if [ "$#" -gt 0 ]; then
-        if ! grep -Eq '"auto-merge"[[:space:]]*:' "$snapshot"; then
-            text_snapshot="$snapshot.text"
-            nft -a -s -t list set inet clash proxy_servers > "$text_snapshot" || exit 1
-            if ! nft -j -s list set inet clash proxy_servers > "$snapshot.after" ||
-               ! cmp -s "$snapshot" "$snapshot.after"; then
-                warn "Live proxy server set changed during readback or could not be reread"
-                exit 1
-            fi
-        fi
-        GOMAXPROCS=1 GOGC=25 "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
-            verify-proxy-server-set "$1" "$text_snapshot" < "$snapshot" || exit 1
+    generation=$(GOMAXPROCS=1 "$helper" nft-generation) || exit 1
+    nft -j -a -s -t list set inet clash "$name" > "$snapshot" || exit 1
+    if ! grep -Eq '"auto-merge"[[:space:]]*:' "$snapshot"; then
+        text_snapshot="$snapshot.text"
+        nft -a -s -t list set inet clash "$name" > "$text_snapshot" || exit 1
     fi
-    digest=$(sha256sum < "$snapshot") || exit 1
-    printf '%s\n' "${digest%% *}"
+    digest=$(GOMAXPROCS=1 GOGC=25 "$helper" live-nft-set-digest "$name" "$text_snapshot" "$expected" < "$snapshot") ||
+        exit 1
+    after=$(GOMAXPROCS=1 "$helper" nft-generation) || exit 1
+    [ "$after" = "$generation" ] && printf '%s\n' "$digest"
 )
+
+proxy_servers_live_digest() {
+    live_nft_set_digest proxy_servers "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" "${1:-}"
+}
 
 update_rules() {
     msg "DEBUG: Intelligently updating subscription IPs..."
@@ -5664,21 +5662,8 @@ direct_subnet_source() {
 }
 
 verify_live_direct_subnets() {
-    local work="$1" helper="$2" text_snapshot=""
-    if ! nft -j -s list set inet clash direct_subnets > "$work/live"; then
-        warn "Could not read the live DIRECT subnet set"
-        return 1
-    fi
-    if ! grep -Eq '"auto-merge"[[:space:]]*:' "$work/live"; then
-        text_snapshot="$work/live.text"
-        if ! nft -a -s -t list set inet clash direct_subnets > "$text_snapshot" ||
-           ! nft -j -s list set inet clash direct_subnets > "$work/live.after" ||
-           ! cmp -s "$work/live" "$work/live.after"; then
-            warn "Could not confirm a stable DIRECT subnet set"
-            return 1
-        fi
-    fi
-    if ! GOMAXPROCS=1 GOGC=25 "$helper" verify-direct-subnet-set "$work/direct-subnets" "$text_snapshot" < "$work/live"; then
+    local work="$1" helper="$2"
+    if ! live_nft_set_digest direct_subnets "$helper" "$work/direct-subnets" >/dev/null; then
         warn "Live DIRECT subnet set did not match the expected set"
         return 1
     fi

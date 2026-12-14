@@ -8,9 +8,11 @@ DIRECT_SUBNETS_PENDING_FILE="$work/pending"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 sed -n -e '/^direct_subnet_elements() {/,/^}/p' -e '/^publish_direct_subnets() {/,/^}/p' \
     -e '/^verify_live_direct_subnets() {/,/^}/p' \
+    -e '/^live_nft_set_digest() (/,/^)/p' \
     -e '/^direct_subnets_refresh_timestamp() {/,/^}/p' "$rules" |
     sed -e "s@/opt/clash/direct-subnets-cache.json@$work/cache@" \
         -e "s@/tmp/clash/direct-subnets.updated@$work/updated@" \
+        -e "s@/tmp/clash/.nft-set@$work/.nft-set@" \
         -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@" > "$work/functions"
 . "$work/functions"
 SETTINGS_FILE="$work/input-settings"
@@ -28,8 +30,10 @@ case "$1" in
             printf '%s\n' 192.0.2.0/24 > "$2/direct-subnets"
         fi
         ;;
-    verify-direct-subnet-set)
-        read -r subnet < "$2" || exit 1
+    nft-generation) printf '%s\n' 1 ;;
+    live-nft-set-digest)
+        [ "$2" = direct_subnets ] || exit 1
+        read -r subnet < "$4" || exit 1
         if [ -n "$3" ]; then
             grep -Fxq 'auto-merge' "$3" && grep -Fxq "{\"elem\":[\"$subnet\"]}"
         else
@@ -56,7 +60,7 @@ nft() {
             ;;
         "-t list set inet clash direct_subnets") [ "${missing_set:-0}" = 0 ]; return $? ;;
         "-a -s -t list set inet clash direct_subnets") printf '%s\n' 'auto-merge'; return 0 ;;
-        "-j -s list set inet clash direct_subnets")
+        "-j -a -s -t list set inet clash direct_subnets")
             if [ -n "${expected_during_readback:-}" ]; then
                 grep -Fxq "$expected_during_readback" "$mock_root/cache" || return 1
             fi
