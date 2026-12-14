@@ -51,15 +51,15 @@ func TestVerifyProxyServerSetPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := `{"nftables":[{"set":{"family":"inet","table":"clash","name":"proxy_servers","type":"ipv4_addr","flags":["interval"],"auto-merge":true,"elem":[{"prefix":{"addr":"192.0.2.0","len":30}}]}}]}`
-	if err := verifyNftIPv4Set(strings.NewReader(input), path, "proxy_servers", ""); err != nil {
+	if err := verifyNftIPv4Set(strings.NewReader(input), path, "proxy_servers", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	wider := strings.Replace(input, `"len":30`, `"len":29`, 1)
-	if err := verifyNftIPv4Set(strings.NewReader(wider), path, "proxy_servers", ""); err == nil {
+	if err := verifyNftIPv4Set(strings.NewReader(wider), path, "proxy_servers", "", nil); err == nil {
 		t.Fatal("accepted a wider live prefix")
 	}
 	for _, suffix := range []string{"\n{}", "\ntruncated output"} {
-		if err := verifyNftIPv4Set(strings.NewReader(input+suffix), path, "proxy_servers", ""); err == nil {
+		if err := verifyNftIPv4Set(strings.NewReader(input+suffix), path, "proxy_servers", "", nil); err == nil {
 			t.Fatalf("accepted trailing nft output %q", suffix)
 		}
 	}

@@ -9,7 +9,8 @@ sed '/^case "$1" in$/,$d' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rul
         -e "s@/opt/clash/lib/grouped-go@$work/bin@g" > "$work/functions"
 "${GO_BIN:-go}" build -o "$work/bin/cidr-intersect" \
     "$root/luci-app-asclash/experimental/cidr-prepare.go" \
-    "$root/luci-app-asclash/experimental/nft-generation_linux.go"
+    "$root/luci-app-asclash/experimental/nft-generation_linux.go" \
+    "$root/luci-app-asclash/experimental/nft-set-elements_linux.go"
 cat > "$work/bin/nft" <<'EOF'
 #!/bin/sh
 batch=""
@@ -154,6 +155,16 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     apply_nft_rules_impl "" 198.18.0.0/15 whitelist
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     rm -rf "$NFT_REBUILD_PENDING"
+    verify_live_fakeip_whitelist
+    command nft add element inet clash fakeip_whitelist "{ 0.0.0.0, 255.255.255.255 }"
+    if verify_live_fakeip_whitelist; then
+        echo "Accepted unexpected boundary addresses in the whitelist" >&2
+        exit 1
+    fi
+    printf "%s\n" 0.0.0.0 255.255.255.255 > "$FAKEIP_WHITELIST_IPS_FILE"
+    verify_live_fakeip_whitelist
+    command nft flush set inet clash fakeip_whitelist
+    : > "$FAKEIP_WHITELIST_IPS_FILE"
     command nft add element inet clash fp_0123456789ab "{ 192.0.2.99 }"
     if verify_unchanged_grouped_policy; then exit 1; fi
     command nft delete element inet clash fp_0123456789ab "{ 192.0.2.99 }"

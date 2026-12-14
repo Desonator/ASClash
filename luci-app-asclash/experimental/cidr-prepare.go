@@ -671,7 +671,7 @@ func readNftAutoMerge(path string) (map[string]uint64, error) {
 	return sets, scanner.Err()
 }
 
-func verifyNftIPv4Set(input io.Reader, expectedPath, name, textPath string) error {
+func verifyNftIPv4Set(input io.Reader, expectedPath, name, textPath string, readSet nftIPv4RangeReader) error {
 	expected, err := readRanges(expectedPath)
 	if err != nil {
 		return err
@@ -684,10 +684,14 @@ func verifyNftIPv4Set(input io.Reader, expectedPath, name, textPath string) erro
 	if err != nil {
 		return err
 	}
-	return verifyNftIPv4Ranges(snapshot.sets, expected, name, merge)
+	return verifyNftIPv4Ranges(snapshot.sets, expected, name, merge, readSet)
 }
 
-func verifyNftIPv4Ranges(sets map[string]nftIPv4Set, expected []ipv4Range, name string, merge map[string]uint64) error {
+type nftIPv4RangeReader func(string) ([]ipv4Range, error)
+
+var readLiveNftIPv4Ranges nftIPv4RangeReader
+
+func verifyNftIPv4Ranges(sets map[string]nftIPv4Set, expected []ipv4Range, name string, merge map[string]uint64, readSet nftIPv4RangeReader) error {
 	set, exists := sets[name]
 	if !exists {
 		return groupedPolicyMismatch("live %s set is missing", name)
@@ -700,6 +704,16 @@ func verifyNftIPv4Ranges(sets map[string]nftIPv4Set, expected []ipv4Range, name 
 	}
 	if (set.Merge != nil && !*set.Merge) || (set.Merge == nil && (set.Handle == 0 || merge[name] != set.Handle)) {
 		return fmt.Errorf("live %s set does not confirm auto-merge", name)
+	}
+	if readSet != nil {
+		actual, err := readSet(name)
+		if err != nil {
+			return fmt.Errorf("read live %s set: %w", name, err)
+		}
+		if !slices.Equal(actual, expected) {
+			return groupedPolicyMismatch("live %s set differs from the requested addresses", name)
+		}
+		return nil
 	}
 	actual := make([]ipv4Range, 0, len(set.Elem))
 	for _, elem := range set.Elem {
@@ -2475,7 +2489,7 @@ func verifyEmptyGroupedPolicy(input io.Reader) error {
 	return nil
 }
 
-func verifyGroupedPolicy(input io.Reader, confirmed io.Writer, batchPath, whitelistPath, previousMarkPath, textPath string, bypassPaths ...string) error {
+func verifyGroupedPolicy(input io.Reader, confirmed io.Writer, batchPath, whitelistPath, previousMarkPath, textPath string, readSet nftIPv4RangeReader, bypassPaths ...string) error {
 	expectedWhitelist, err := readRanges(whitelistPath)
 	if err != nil {
 		return err
@@ -2546,11 +2560,11 @@ func verifyGroupedPolicy(input io.Reader, confirmed io.Writer, batchPath, whitel
 		if err != nil {
 			return err
 		}
-		if err := verifyNftIPv4Ranges(liveSets, expected, name, merge); err != nil {
+		if err := verifyNftIPv4Ranges(liveSets, expected, name, merge, readSet); err != nil {
 			return err
 		}
 	}
-	if err := verifyNftIPv4Ranges(liveSets, expectedWhitelist, "fakeip_whitelist", merge); err != nil {
+	if err := verifyNftIPv4Ranges(liveSets, expectedWhitelist, "fakeip_whitelist", merge, readSet); err != nil {
 		return err
 	}
 	for name, commands := range expectedSets {
@@ -2576,7 +2590,7 @@ func verifyGroupedPolicy(input io.Reader, confirmed io.Writer, batchPath, whitel
 				expected = append(expected, ipv4Range{left.first, right.last})
 			}
 		}
-		if err := verifyNftIPv4Ranges(liveSets, mergeIPv4Ranges(expected), name, merge); err != nil {
+		if err := verifyNftIPv4Ranges(liveSets, mergeIPv4Ranges(expected), name, merge, readSet); err != nil {
 			return err
 		}
 	}
@@ -3576,7 +3590,13 @@ func run(args []string) error {
 		if len(args) == 3 {
 			textPath = args[2]
 		}
-		return verifyNftIPv4Set(os.Stdin, args[1], name, textPath)
+		return verifyNftIPv4Set(os.Stdin, args[1], name, textPath, nil)
+	}
+	if len(args) == 3 && args[0] == "verify-live-fakeip-whitelist" {
+		if readLiveNftIPv4Ranges == nil {
+			return fmt.Errorf("reading live nft sets requires Linux")
+		}
+		return verifyNftIPv4Set(os.Stdin, args[1], "fakeip_whitelist", args[2], readLiveNftIPv4Ranges)
 	}
 	if len(args) == 1 && (args[0] == "nft-generation" || args[0] == "nft-next-generation") {
 		if readNftGeneration == nil {
@@ -3596,7 +3616,16 @@ func run(args []string) error {
 		return err
 	}
 	if len(args) == 6 && args[0] == "confirm-grouped-rebuild" {
-		return verifyGroupedPolicy(os.Stdin, os.Stdout, args[1], args[2], "", args[3], args[4:]...)
+		if readLiveNftIPv4Ranges == nil {
+			return fmt.Errorf("reading live nft sets requires Linux")
+		}
+		return verifyGroupedPolicy(os.Stdin, os.Stdout, args[1], args[2], "", args[3], readLiveNftIPv4Ranges, args[4:]...)
+	}
+	if len(args) == 5 && args[0] == "verify-live-grouped-policy" {
+		if readLiveNftIPv4Ranges == nil {
+			return fmt.Errorf("reading live nft sets requires Linux")
+		}
+		return verifyGroupedPolicy(os.Stdin, nil, args[1], args[2], args[3], args[4], readLiveNftIPv4Ranges)
 	}
 	if len(args) == 1 && args[0] == "verify-empty-grouped-policy" {
 		return verifyEmptyGroupedPolicy(os.Stdin)
@@ -3610,9 +3639,9 @@ func run(args []string) error {
 			textPath = args[4]
 		}
 		if len(args) == 7 {
-			return verifyGroupedPolicy(os.Stdin, nil, args[1], args[2], previousMark, textPath, args[5:]...)
+			return verifyGroupedPolicy(os.Stdin, nil, args[1], args[2], previousMark, textPath, nil, args[5:]...)
 		}
-		return verifyGroupedPolicy(os.Stdin, nil, args[1], args[2], previousMark, textPath)
+		return verifyGroupedPolicy(os.Stdin, nil, args[1], args[2], previousMark, textPath, nil)
 	}
 	if len(args) == 3 && args[0] == "proxy-dns-ipv4" {
 		resolver := &net.Resolver{PreferGo: true, StrictErrors: true}
@@ -3810,7 +3839,7 @@ func main() {
 			os.Exit(3)
 		}
 		if _, mismatch := err.(groupedPolicyMismatchError); mismatch &&
-			(os.Args[1] == "verify-grouped-policy" || os.Args[1] == "verify-empty-grouped-policy") {
+			(os.Args[1] == "verify-grouped-policy" || os.Args[1] == "verify-live-grouped-policy" || os.Args[1] == "verify-empty-grouped-policy") {
 			os.Exit(5)
 		}
 		os.Exit(1)

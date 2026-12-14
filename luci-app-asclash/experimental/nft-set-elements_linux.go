@@ -1,0 +1,215 @@
+package main
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+	"slices"
+	"syscall"
+)
+
+func init() {
+	readLiveNftIPv4Ranges = linuxNftIPv4Ranges
+}
+
+const (
+	nftSetElemNew = nftNetlinkSubsystem | 12 // NFT_MSG_NEWSETELEM
+	nftSetElemGet = nftNetlinkSubsystem | 13 // NFT_MSG_GETSETELEM
+	nftFamilyInet = 1                        // NFPROTO_INET
+	netlinkSeq    = 1
+	netlinkHdr    = syscall.NLMSG_HDRLEN + 4 // struct nfgenmsg
+)
+
+func walkNftAttrs(attrs []byte, visit func(uint16, []byte) error) error {
+	for len(attrs) != 0 {
+		if len(attrs) < 4 {
+			return fmt.Errorf("truncated nft attribute header")
+		}
+		length := int(binary.NativeEndian.Uint16(attrs))
+		padded := (length + 3) &^ 3
+		if length < 4 || padded > len(attrs) {
+			return fmt.Errorf("invalid nft attribute length")
+		}
+		kind := binary.NativeEndian.Uint16(attrs[2:]) & 0x3fff
+		if err := visit(kind, attrs[4:length]); err != nil {
+			return err
+		}
+		attrs = attrs[padded:]
+	}
+	return nil
+}
+
+func appendNftStringAttr(buf []byte, kind uint16, value string) []byte {
+	length := 4 + len(value) + 1
+	start := len(buf)
+	buf = append(buf, make([]byte, (length+3)&^3)...)
+	binary.NativeEndian.PutUint16(buf[start:], uint16(length))
+	binary.NativeEndian.PutUint16(buf[start+2:], kind)
+	copy(buf[start+4:], value)
+	return buf
+}
+
+func nftIPv4ElementKey(data []byte) (uint32, error) {
+	// NFTA_DATA_VALUE contains the IPv4 address in network byte order.
+	if len(data) != 8 || binary.NativeEndian.Uint16(data) != 8 ||
+		binary.NativeEndian.Uint16(data[2:])&0x3fff != 1 {
+		return 0, fmt.Errorf("nft set element is not an IPv4 key")
+	}
+	return binary.BigEndian.Uint32(data[4:]), nil
+}
+
+type nftIntervalElements struct {
+	// The low bit distinguishes a starting key from an exclusive end.
+	// Sort ends first when adjacent intervals have the same boundary.
+	boundaries []uint64
+	ranges     []ipv4Range
+}
+
+func (elements *nftIntervalElements) add(kind uint16, attrs []byte) error {
+	if kind != 1 { // NFTA_LIST_ELEM
+		return fmt.Errorf("unexpected nft set-list attribute %d", kind)
+	}
+	var start, end, flags uint32
+	var haveStart, haveEnd bool
+	if err := walkNftAttrs(attrs, func(kind uint16, data []byte) error {
+		var err error
+		switch kind {
+		case 1: // NFTA_SET_ELEM_KEY
+			start, err = nftIPv4ElementKey(data)
+			haveStart = true
+		case 3: // NFTA_SET_ELEM_FLAGS
+			if len(data) != 4 {
+				return fmt.Errorf("invalid nft set element flags")
+			}
+			flags = binary.BigEndian.Uint32(data)
+		case 6, 8: // Userdata and padding don't affect membership.
+		case 10: // NFTA_SET_ELEM_KEY_END
+			end, err = nftIPv4ElementKey(data)
+			haveEnd = true
+		default:
+			return fmt.Errorf("unsupported nft set element attribute %d", kind)
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	if !haveStart || flags > 1 || (haveEnd && (flags != 0 || end < start)) {
+		return fmt.Errorf("invalid nft IPv4 interval element")
+	}
+	if haveEnd {
+		elements.ranges = append(elements.ranges, ipv4Range{first: start, last: end})
+	} else if flags == 0 {
+		elements.boundaries = append(elements.boundaries, uint64(start)<<1|1)
+	} else if start != 0 {
+		// The all-zero end marker is an nft rbtree no-match sentinel.
+		elements.boundaries = append(elements.boundaries, uint64(start)<<1)
+	}
+	return nil
+}
+
+func (elements *nftIntervalElements) mergedRanges() ([]ipv4Range, error) {
+	slices.Sort(elements.boundaries)
+	// An unmatched top start extends through the last IPv4 address.
+	for i := 0; i < len(elements.boundaries); i += 2 {
+		start := elements.boundaries[i]
+		if start&1 == 0 {
+			return nil, fmt.Errorf("nft IPv4 interval is missing its start")
+		}
+		last := uint32(math.MaxUint32)
+		if i+1 < len(elements.boundaries) {
+			end := elements.boundaries[i+1]
+			if end&1 != 0 || end>>1 <= start>>1 {
+				return nil, fmt.Errorf("nft IPv4 interval is missing its end")
+			}
+			last = uint32(end>>1) - 1
+		}
+		elements.ranges = append(elements.ranges, ipv4Range{first: uint32(start >> 1), last: last})
+	}
+	return mergeIPv4Ranges(elements.ranges), nil
+}
+
+func linuxNftIPv4Ranges(name string) ([]ipv4Range, error) {
+	fd, err := openNftNetlink()
+	if err != nil {
+		return nil, err
+	}
+	defer syscall.Close(fd)
+	request := make([]byte, netlinkHdr)
+	request[syscall.NLMSG_HDRLEN] = nftFamilyInet
+	request = appendNftStringAttr(request, 1, "clash")
+	request = appendNftStringAttr(request, 2, name)
+	setAttribute := name + "\x00"
+	order := binary.NativeEndian
+	order.PutUint32(request, uint32(len(request)))
+	order.PutUint16(request[4:], nftSetElemGet)
+	order.PutUint16(request[6:], syscall.NLM_F_REQUEST|syscall.NLM_F_DUMP)
+	order.PutUint32(request[8:], netlinkSeq)
+	kernel := syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}
+	if err := syscall.Sendto(fd, request, 0, &kernel); err != nil {
+		return nil, err
+	}
+
+	var elements nftIntervalElements
+	var frame [65536]byte
+	for {
+		n, _, flags, sender, err := syscall.Recvmsg(fd, frame[:], nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		if address, ok := sender.(*syscall.SockaddrNetlink); !ok || address.Pid != 0 ||
+			flags&syscall.MSG_TRUNC != 0 || n == 0 {
+			return nil, fmt.Errorf("incomplete nft set response")
+		}
+		messages, err := syscall.ParseNetlinkMessage(frame[:n])
+		if err != nil {
+			return nil, err
+		}
+		for _, msg := range messages {
+			if msg.Header.Seq != netlinkSeq || msg.Header.Flags&0x10 != 0 { // NLM_F_DUMP_INTR
+				return nil, fmt.Errorf("nft set dump was interrupted")
+			}
+			switch msg.Header.Type {
+			case syscall.NLMSG_ERROR, syscall.NLMSG_DONE:
+				if len(msg.Data) >= 4 {
+					switch status := int32(order.Uint32(msg.Data)); {
+					case status < 0:
+						return nil, syscall.Errno(-status)
+					case status > 0:
+						return nil, fmt.Errorf("invalid nft set dump status %d", status)
+					}
+				}
+				if msg.Header.Type == syscall.NLMSG_DONE {
+					return elements.mergedRanges()
+				}
+				return nil, fmt.Errorf("unexpected nft set dump status")
+			case nftSetElemNew:
+				if len(msg.Data) < 4 || msg.Data[0] != nftFamilyInet {
+					return nil, fmt.Errorf("invalid nft set response family")
+				}
+				var table, set, list bool
+				if err := walkNftAttrs(msg.Data[4:], func(kind uint16, data []byte) error {
+					switch kind {
+					case 1: // NFTA_SET_ELEM_LIST_TABLE
+						table = string(data) == "clash\x00"
+					case 2: // NFTA_SET_ELEM_LIST_SET
+						set = string(data) == setAttribute
+					case 3: // NFTA_SET_ELEM_LIST_ELEMENTS
+						if list {
+							return fmt.Errorf("duplicate nft set element list")
+						}
+						list = true
+						return walkNftAttrs(data, elements.add)
+					}
+					return nil
+				}); err != nil {
+					return nil, err
+				}
+				if !table || !set || !list {
+					return nil, fmt.Errorf("unexpected table, set or elements in nft set response")
+				}
+			default:
+				return nil, fmt.Errorf("unexpected nft set message type %d", msg.Header.Type)
+			}
+		}
+	}
+}

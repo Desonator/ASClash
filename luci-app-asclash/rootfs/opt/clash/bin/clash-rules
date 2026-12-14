@@ -3386,31 +3386,29 @@ stage_rebuild_bypass_sets() {
 
 verify_live_grouped_policy() {
     local dir="$1" batch="$2" parent="$3" expected_generation="${4:-}" text_snapshot=""
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect generation
+    local helper=/opt/clash/lib/grouped-go/cidr-intersect generation after rc=0
+    generation=$(GOMAXPROCS=1 "$helper" nft-generation) || return 1
+    # For a rebuild the preceding bulk transaction must be the only writer.
     if [ -n "$expected_generation" ]; then
-        # A successful bulk transaction advances the generation exactly once.
-        # Reject any snapshot if another transaction committed in this window.
-        generation=$(GOMAXPROCS=1 "$helper" nft-generation) || return 1
         [ "$generation" = "$expected_generation" ] || return 1
     fi
-    nft -j -s list table inet clash > "$dir/live-policy" || return 1
+    # Ask nft only for rules and metadata. The helper consumes the set
+    # elements in small netlink batches rather than materializing table JSON.
+    nft -a -j -s -t list table inet clash > "$dir/live-policy" || return 1
     if nft -a -s -t list table inet clash > "$dir/live-policy.text"; then
-        if [ -z "$expected_generation" ]; then
-            nft -j -s list table inet clash > "$dir/live-policy.after" &&
-                cmp -s "$dir/live-policy" "$dir/live-policy.after" || return 1
-        fi
         text_snapshot="$dir/live-policy.text"
     fi
     if [ -n "$expected_generation" ]; then
         GOMAXPROCS=1 GOGC=25 "$helper" confirm-grouped-rebuild "$batch" \
             "$FAKEIP_WHITELIST_IPS_FILE" "$text_snapshot" "$dir/expected-direct" "$dir/expected-proxy" \
-            < "$dir/live-policy" > "$parent" || return 1
-        generation=$(GOMAXPROCS=1 "$helper" nft-generation) || return 1
-        [ "$generation" = "$expected_generation" ]
-        return $?
+            < "$dir/live-policy" > "$parent" || rc=$?
+    else
+        GOMAXPROCS=1 GOGC=25 "$helper" verify-live-grouped-policy "$batch" \
+            "$FAKEIP_WHITELIST_IPS_FILE" "$parent" "$text_snapshot" < "$dir/live-policy" || rc=$?
     fi
-    GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-policy "$batch" \
-        "$FAKEIP_WHITELIST_IPS_FILE" "$parent" "$text_snapshot" < "$dir/live-policy"
+    after=$(GOMAXPROCS=1 "$helper" nft-generation) || return 1
+    [ "$after" = "$generation" ] || return 1
+    return "$rc"
 }
 
 verify_unchanged_grouped_policy() (
@@ -4128,19 +4126,21 @@ fakeip_whitelist_digest() {
 }
 
 verify_live_fakeip_whitelist() (
-    local snapshot text_snapshot=""
+    local snapshot text_snapshot="" generation after
+    local helper="${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}"
     snapshot=$(mktemp /tmp/clash/.fakeip-readback.XXXXXX) || exit 1
-    trap 'rm -f "$snapshot" "$snapshot.text" "$snapshot.after"' EXIT
+    trap 'rm -f "$snapshot" "$snapshot.text"' EXIT
     trap 'exit 1' HUP INT TERM
-    nft -j -s list set inet clash fakeip_whitelist > "$snapshot" || exit 1
+    generation=$(GOMAXPROCS=1 "$helper" nft-generation) || exit 1
+    nft -a -j -s -t list set inet clash fakeip_whitelist > "$snapshot" || exit 1
     if ! grep -Eq '"auto-merge"[[:space:]]*:' "$snapshot"; then
         text_snapshot="$snapshot.text"
-        nft -a -s -t list set inet clash fakeip_whitelist > "$text_snapshot" &&
-            nft -j -s list set inet clash fakeip_whitelist > "$snapshot.after" &&
-            cmp -s "$snapshot" "$snapshot.after" || exit 1
+        nft -a -s -t list set inet clash fakeip_whitelist > "$text_snapshot" || exit 1
     fi
-    GOMAXPROCS=1 GOGC=25 "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
-        verify-fakeip-whitelist "$FAKEIP_WHITELIST_IPS_FILE" "$text_snapshot" < "$snapshot"
+    GOMAXPROCS=1 GOGC=25 "$helper" verify-live-fakeip-whitelist \
+        "$FAKEIP_WHITELIST_IPS_FILE" "$text_snapshot" < "$snapshot" || exit 1
+    after=$(GOMAXPROCS=1 "$helper" nft-generation) || exit 1
+    [ "$after" = "$generation" ]
 )
 
 update_fakeip_whitelist_sets() {

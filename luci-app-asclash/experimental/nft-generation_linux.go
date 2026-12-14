@@ -10,28 +10,38 @@ func init() {
 	readNftGeneration = linuxNftGeneration
 }
 
+const nftNetlinkSubsystem = 10 << 8 // NFNL_SUBSYS_NFTABLES
+
+func openNftNetlink() (int, error) {
+	fd, err := syscall.Socket(syscall.AF_NETLINK, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, syscall.NETLINK_NETFILTER)
+	if err != nil {
+		return -1, err
+	}
+	if err = syscall.Bind(fd, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}); err == nil {
+		err = syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &syscall.Timeval{Sec: 2})
+	}
+	if err != nil {
+		syscall.Close(fd)
+		return -1, err
+	}
+	return fd, nil
+}
+
 // linuxNftGeneration reads NFT_MSG_GETGEN without subscribing to notifications.
 func linuxNftGeneration() (uint32, error) {
 	const (
-		nftSubsystem = 10 << 8 // NFNL_SUBSYS_NFTABLES
-		nftNewGen    = nftSubsystem | 15
-		nftGetGen    = nftSubsystem | 16
-		nftGenID     = 1
-		nfgenmsgLen  = 4
-		seq          = 1
+		nftNewGen   = nftNetlinkSubsystem | 15
+		nftGetGen   = nftNetlinkSubsystem | 16
+		nftGenID    = 1
+		nfgenmsgLen = 4
+		seq         = 1
 	)
-	fd, err := syscall.Socket(syscall.AF_NETLINK, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, syscall.NETLINK_NETFILTER)
+	fd, err := openNftNetlink()
 	if err != nil {
 		return 0, err
 	}
 	defer syscall.Close(fd)
 	kernel := syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}
-	if err := syscall.Bind(fd, &kernel); err != nil {
-		return 0, err
-	}
-	if err := syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &syscall.Timeval{Sec: 2}); err != nil {
-		return 0, err
-	}
 
 	order := binary.NativeEndian
 	request := make([]byte, syscall.NLMSG_HDRLEN+nfgenmsgLen)
