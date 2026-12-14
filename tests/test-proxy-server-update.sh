@@ -10,6 +10,7 @@ trap 'rm -rf "$work"' EXIT
 
 sed -n -e '/^extract_server_ips() {/,/^}/p' -e '/^collect_firewall_server_ips() {/,/^}/p' \
     -e '/^live_nft_set_digest() (/,/^)/p' -e '/^proxy_servers_live_digest() {/,/^}/p' -e '/^update_rules() {/,/^}/p' \
+    -e '/^render_bypass_set_replacement() {/,/^}/p' -e '/^replace_proxy_servers() (/,/^)/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
     sed "s@/tmp/clash@$work@g" > "$work/functions"
 sed -n -e '/^extract_subscription_ips() {/,/^}/p' -e '/^cache_subscription_ips() {/,/^}/p' \
@@ -40,6 +41,7 @@ YAML
 
 msg() { :; }
 warn() { :; }
+bypass_set_memory_available() { [ "${LOW_MEMORY:-false}" = false ]; }
 update_fakeip_whitelist_sets() { :; }
 cache_subscription_ips() {
     if [ "${FAIL_SUBSCRIPTION:-false}" = true ]; then
@@ -58,7 +60,7 @@ resolve_domain() {
     printf '%s\n' "${STATIC_IP:-192.0.2.20}"
 }
 nft() {
-    if [ "${FAIL_CHECK:-false}" = true ] && [ "$1" = -c ]; then
+    if [ "${FAIL_TABLE_READ:-false}" = true ] && [ "$*" = '-a -s -t list table inet clash' ]; then
         return 1
     elif [ "${FAIL_COMMIT:-false}" = true ] && [ "$1" = -f ]; then
         { cat "$2"; printf '%s\n' 'delete chain inet clash invalid_chain'; } | command "$real_nft" -f -
@@ -86,6 +88,12 @@ hash() { [ "$1" = nft ]; }
 nft add table inet clash
 nft 'add set inet clash proxy_servers { type ipv4_addr; flags interval; auto-merge; }'
 nft 'add element inet clash proxy_servers { 192.0.2.10, 192.0.2.20 }'
+nft add chain inet clash CLASH_MARK
+nft add chain inet clash output
+nft 'add rule inet clash CLASH_MARK ip daddr @proxy_servers return'
+nft 'add rule inet clash output ip saddr @proxy_servers return'
+nft 'add rule inet clash output ip daddr @proxy_servers return'
+nft -a -s -t list chain inet clash output > "$work/output-before"
 printf '%s\n' 192.0.2.10 192.0.2.20 > "$PROXY_SERVERS_APPLIED_FILE"
 LEGACY_JSON=true proxy_servers_live_digest "$PROXY_SERVERS_APPLIED_FILE" > "$work/legacy-digest"
 grep -Eq '^[0-9a-f]{64}$' "$work/legacy-digest"
@@ -98,8 +106,15 @@ nft 'delete element inet clash proxy_servers { 192.0.2.99 }'
 update_rules
 [ ! -e "$SUBSCRIPTION_CACHE_FILE" ]
 printf '%s\n' '198.18.0.0/15|blacklist' > "$firewall_config_snapshot/fake-ip"
-if FAIL_CHECK=true update_rules; then
-    echo 'Injected nft preflight failure was ignored' >&2
+printf '%s\n' preserved > "$PROXY_SERVERS_APPLIED_FILE.nft-digest"
+LOW_MEMORY=true FAIL_COMMIT=true update_rules
+[ "$ASCLASH_UPDATE_DEFERRED" = true ]
+printf '%s\n' 192.0.2.10 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
+grep -Fxq preserved "$PROXY_SERVERS_APPLIED_FILE.nft-digest"
+nft list set inet clash proxy_servers | grep -q 192.0.2.10
+ASCLASH_UPDATE_DEFERRED=false
+if FAIL_TABLE_READ=true update_rules; then
+    echo 'Injected nft layout read failure was ignored' >&2
     exit 1
 fi
 printf '%s\n' 192.0.2.10 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
@@ -142,6 +157,7 @@ update_rules
 nft list set inet clash proxy_servers | grep -q 192.0.2.11
 nft list set inet clash proxy_servers | grep -q 192.0.2.20
 printf '%s\n' 192.0.2.11 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
+nft -a -s -t list chain inet clash output | cmp - "$work/output-before"
 # An unchanged complete list must not submit another transaction.
 FAIL_COMMIT=true update_rules
 
@@ -261,5 +277,20 @@ FAIL_DNS=true update_rules
 printf '%s\n' shared.example six.example | cmp - "$work/lookups"
 printf '%s\n' 192.0.2.41 192.0.2.42 | cmp - "$SUBSCRIPTION_CACHE_FILE"
 cmp "$SUBSCRIPTION_CACHE_FILE" "$PROXY_SERVERS_APPLIED_FILE"
+
+# Custom references must prevent a replacement before clearing confirmation.
+nft add chain inet clash custom
+nft 'add rule inet clash custom ip daddr @proxy_servers counter return'
+cp "$PROXY_SERVERS_APPLIED_FILE.nft-digest" "$work/digest-before"
+if printf '%s\n' 192.0.2.43 | replace_proxy_servers; then exit 1; fi
+cmp "$SUBSCRIPTION_CACHE_FILE" "$PROXY_SERVERS_APPLIED_FILE"
+cmp "$work/digest-before" "$PROXY_SERVERS_APPLIED_FILE.nft-digest"
+nft delete chain inet clash custom
+
+# Whitelist mode keeps a populated set without exclusion rules.
+nft flush chain inet clash CLASH_MARK
+nft flush chain inet clash output
+printf '%s\n' 192.0.2.43 | replace_proxy_servers
+printf '%s\n' 192.0.2.43 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
 EOF
 printf '%s\n' 'Proxy server commit retry and incomplete static DNS checks passed.'

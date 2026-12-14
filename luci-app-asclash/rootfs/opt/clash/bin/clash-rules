@@ -3634,6 +3634,51 @@ proxy_servers_live_digest() {
     live_nft_set_digest proxy_servers "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" "${1:-}"
 }
 
+replace_proxy_servers() (
+    local work generation live_digest submit_rc=0
+    local helper="${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}"
+    local live_digest_file="${PROXY_SERVERS_APPLIED_FILE}.nft-digest"
+    work=$(mktemp -d "${PROXY_SERVERS_APPLIED_FILE}.XXXXXX") || exit 1
+    trap 'rm -rf "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
+    awk 'NF' > "$work/proxy-servers" || exit 1
+    if ! bypass_set_memory_available "$work/proxy-servers"; then
+        warn "Proxy server set refresh deferred due to limited available memory"
+        exit 75
+    fi
+    if cmp -s "$work/proxy-servers" "$PROXY_SERVERS_APPLIED_FILE" &&
+       [ -s "$live_digest_file" ] && live_digest=$(proxy_servers_live_digest) &&
+       [ "$live_digest" = "$(cat "$live_digest_file")" ]; then
+        msg "DEBUG: Applied proxy server IPs unchanged"
+        exit 0
+    fi
+    generation=$("$helper" nft-generation) || exit 1
+    if ! render_bypass_set_replacement proxy_servers "$work/proxy-servers" "$work"; then
+        warn "Could not prepare atomic proxy_servers replacement; keeping the active set"
+        exit 1
+    fi
+    [ "$("$helper" nft-generation)" = "$generation" ] || exit 1
+    # Clear the confirmation before submission so interrupted updates are retried.
+    rm -f "$PROXY_SERVERS_APPLIED_FILE" || exit 1
+    nft -f "$work/bypass-replacement.nft" || submit_rc=$?
+    if [ "$submit_rc" -ne 0 ]; then
+        if [ "$submit_rc" -gt 128 ]; then
+            warn "Proxy server nft submission was interrupted; active set contents are unconfirmed"
+        else
+            warn "Failed to update proxy_servers set; previous entries were preserved"
+        fi
+        exit 1
+    fi
+    if ! live_digest=$(proxy_servers_live_digest "$work/proxy-servers") ||
+       ! printf '%s\n' "$live_digest" > "$work/nft-digest" ||
+       ! mv -f "$work/nft-digest" "$live_digest_file" ||
+       ! mv -f "$work/proxy-servers" "$PROXY_SERVERS_APPLIED_FILE"; then
+        warn "Proxy server set applied but confirmation could not be saved"
+        exit 1
+    fi
+    msg "Updated proxy_servers set with $(grep -c . "$PROXY_SERVERS_APPLIED_FILE") current server IPs."
+)
+
 update_rules() {
     msg "DEBUG: Intelligently updating subscription IPs..."
     if ! hash nft 2>/dev/null; then
@@ -3678,11 +3723,8 @@ $proxy_dns_static
     [ "$ASCLASH_UPDATE_DEFERRED" != "true" ] || return 0
 
     # Rebuild from the complete current server list, not only subscription
-    # IPs. The set also contains static `proxies:` servers and must retain
-    # them after a subscription-cache change. Apply flush+populate as one
-    # nft transaction so a failed add leaves the previous set intact.
-    local all_server_ips unique_ips nft_batch applied_ips live_digest
-    local live_digest_file="${PROXY_SERVERS_APPLIED_FILE}.nft-digest"
+    # IPs. The set also contains static `proxies:` servers.
+    local all_server_ips unique_ips proxy_rc=0
     if ! all_server_ips=$(extract_server_ips strict); then
         warn "Proxy server addresses are incomplete; keeping the active proxy_servers set"
         ASCLASH_UPDATE_DEFERRED="true"
@@ -3691,64 +3733,12 @@ $proxy_dns_static
     unique_ips=$(printf '%s\n' "$all_server_ips" | LC_ALL=C sort -u) || return 1
     proxy_servers_cycle_snapshot="${firewall_config_snapshot:-}"
     proxy_servers_cycle_ips="$unique_ips"
-    if applied_ips=$(cat "$PROXY_SERVERS_APPLIED_FILE" 2>/dev/null) &&
-       [ "$unique_ips" = "$applied_ips" ] &&
-       [ -s "$live_digest_file" ] &&
-       live_digest=$(proxy_servers_live_digest) &&
-       [ "$live_digest" = "$(cat "$live_digest_file")" ]; then
-        msg "DEBUG: Applied proxy server IPs unchanged"
+    printf '%s\n' "$unique_ips" | replace_proxy_servers || proxy_rc=$?
+    if [ "$proxy_rc" -eq 75 ]; then
+        ASCLASH_UPDATE_DEFERRED="true"
         return 0
     fi
-    if ! nft -t list set inet clash proxy_servers >/dev/null 2>&1; then
-        warn "nftables proxy_servers set is missing; refusing to apply subscription IP changes"
-        return 1
-    fi
-    msg "Updating nftables proxy_servers set..."
-    nft_batch="/tmp/clash/proxy_servers_update.$$"
-    {
-        printf 'flush set inet clash proxy_servers\n' &&
-        if [ -n "$unique_ips" ]; then
-            printf '%s\n' "$unique_ips" | awk '
-                BEGIN { count=0; line="" }
-                {
-                    if (count > 0) line = line ", "
-                    line = line $0
-                    count++
-                    if (count >= 500) {
-                        print "add element inet clash proxy_servers { " line " }"
-                        count=0; line=""
-                    }
-                }
-                END { if (count > 0) print "add element inet clash proxy_servers { " line " }" }
-            '
-        fi
-    } > "$nft_batch" || { rm -f "$nft_batch"; return 1; }
-    if ! nft -c -f "$nft_batch" || ! rm -f "$PROXY_SERVERS_APPLIED_FILE"; then
-        rm -f "$nft_batch"
-        return 1
-    fi
-    if nft -f "$nft_batch"; then
-        rm -f "$nft_batch"
-        if ! { [ -z "$unique_ips" ] || printf '%s\n' "$unique_ips"; } > "$PROXY_SERVERS_APPLIED_FILE.tmp.$$" ||
-           ! live_digest=$(proxy_servers_live_digest "$PROXY_SERVERS_APPLIED_FILE.tmp.$$") ||
-           ! printf '%s\n' "$live_digest" > "$live_digest_file.tmp.$$" ||
-           ! mv -f "$live_digest_file.tmp.$$" "$live_digest_file" ||
-           ! mv -f "$PROXY_SERVERS_APPLIED_FILE.tmp.$$" "$PROXY_SERVERS_APPLIED_FILE"; then
-            rm -f "$live_digest_file.tmp.$$" "$PROXY_SERVERS_APPLIED_FILE.tmp.$$"
-            warn "Proxy server set applied but confirmation could not be saved"
-            return 1
-        fi
-        msg "Updated proxy_servers set with $(printf '%s\n' "$unique_ips" | grep -c . | xargs) current server IPs."
-    else
-        local submit_rc=$?
-        rm -f "$nft_batch"
-        if [ "$submit_rc" -gt 128 ]; then
-            warn "Proxy server nft submission was interrupted; active set contents are unconfirmed"
-        else
-            warn "Failed to update proxy_servers set; previous entries were preserved"
-        fi
-        return 1
-    fi
+    return "$proxy_rc"
 }
 
 # =============================================================================
@@ -5661,18 +5651,20 @@ direct_subnet_source() {
     sed -n 's/^DIRECT_SUBNETS_URL=//p' "$SETTINGS_FILE" | tail -n 1
 }
 
-direct_subnet_memory_available() {
+bypass_set_memory_available() {
     # Budget 512 bytes per prepared entry plus 16 MiB for nft, netlink and readback.
     awk 'FNR == NR { if ($1 == "MemAvailable:" && $3 == "kB") available = $2; next }
          NF { entries++ }
          END { exit !(available >= 16384 + int((entries + 1) / 2)) }' /proc/meminfo "$1"
 }
 
-render_direct_subnet_replacement() {
-    local entries="$1" work="$2" chain handle
-    nft -a -s -t list table inet clash > "$work/direct-table" || return 1
-    awk '
-        $1 == "set" && $2 == "direct_subnets" && $3 == "{" {
+render_bypass_set_replacement() {
+    local set_name="$1" entries="$2" work="$3" chain field handle
+    local temporary_set=asclash_bypass_update
+    case "$set_name" in direct_subnets|proxy_servers) ;; *) return 1 ;; esac
+    nft -a -s -t list table inet clash > "$work/bypass-table" || return 1
+    awk -v set_name="$set_name" '
+        $1 == "set" && $2 == set_name && $3 == "{" {
             if (found++) exit 1
             while (getline > 0 && $1 != "}") {
                 if ($0 ~ /^[[:space:]]*type ipv4_addr$/) type++
@@ -5683,21 +5675,27 @@ render_direct_subnet_replacement() {
             next
         }
         $1 == "chain" && $3 == "{" { chain = $2 }
-        $0 ~ /@direct_subnets([^[:alnum:]_]|$)/ {
+        $0 ~ ("@" set_name "([^[:alnum:]_]|$)") {
             if ((chain != "CLASH_MARK" && chain != "output") ||
-                $0 !~ /^[[:space:]]*ip daddr @direct_subnets return # handle [0-9]+$/ ||
-                seen[chain]++) exit 1
-            print chain, $NF
+                ($2 != "daddr" && !(set_name == "proxy_servers" && chain == "output" && $2 == "saddr")) ||
+                $0 !~ ("^[[:space:]]*ip " $2 " @" set_name " return # handle [0-9]+$") ||
+                seen[chain, $2]++) exit 1
+            print chain, $2, $NF
         }
-        END { if (found != 1 || type != 1 || interval != 1 || merge != 1 || !seen["CLASH_MARK"]) exit 1 }
-    ' "$work/direct-table" > "$work/direct-rules" || return 1
+        END {
+            if (found != 1 || type != 1 || interval != 1 || merge != 1 ||
+                (set_name == "direct_subnets" && !seen["CLASH_MARK", "daddr"])) exit 1
+        }
+    ' "$work/bypass-table" > "$work/bypass-rules" || return 1
+    # Redirect known rules to a temporary set while recreating the original
+    # name. Both rule replacements and temporary-set cleanup commit together.
     {
-        printf '%s\n' 'create set inet clash asclash_direct_update { type ipv4_addr; flags interval; }' || return 1
-        while read -r chain handle; do
-            printf 'replace rule inet clash %s handle %s ip daddr @asclash_direct_update return\n' "$chain" "$handle" || return 1
-        done < "$work/direct-rules"
-        printf '%s\n' 'delete set inet clash direct_subnets' || return 1
-        awk 'BEGIN { printf "create set inet clash direct_subnets { type ipv4_addr; flags interval; auto-merge;" }
+        printf 'create set inet clash %s { type ipv4_addr; flags interval; }\n' "$temporary_set" || return 1
+        while read -r chain field handle; do
+            printf 'replace rule inet clash %s handle %s ip %s @%s return\n' "$chain" "$handle" "$field" "$temporary_set" || return 1
+        done < "$work/bypass-rules"
+        printf 'delete set inet clash %s\n' "$set_name" || return 1
+        awk -v set_name="$set_name" 'BEGIN { printf "create set inet clash %s { type ipv4_addr; flags interval; auto-merge;", set_name }
              NF {
                  if ($0 !~ /^[0-9.][0-9.\/-]*$/) { invalid = 1; exit 1 }
                  printf "%s%s", n++ ? ", " : " elements = { ", $0
@@ -5707,11 +5705,11 @@ render_direct_subnet_replacement() {
                  if (n) printf " };"
                  print " }"
              }' "$entries" || return 1
-        while read -r chain handle; do
-            printf 'replace rule inet clash %s handle %s ip daddr @direct_subnets return\n' "$chain" "$handle" || return 1
-        done < "$work/direct-rules"
-        printf '%s\n' 'delete set inet clash asclash_direct_update'
-    } > "$work/direct-replacement.nft"
+        while read -r chain field handle; do
+            printf 'replace rule inet clash %s handle %s ip %s @%s return\n' "$chain" "$handle" "$field" "$set_name" || return 1
+        done < "$work/bypass-rules"
+        printf 'delete set inet clash %s\n' "$temporary_set"
+    } > "$work/bypass-replacement.nft"
 }
 
 verify_live_direct_subnets() {
@@ -5739,14 +5737,14 @@ publish_direct_subnets() {
     if printf '%s\n' "$tables" | grep -Fxq "table inet clash"; then
         nft -t list set inet clash direct_subnets >/dev/null 2>&1 || return 1
         active=true
-        if ! direct_subnet_memory_available "$work/direct-subnets"; then
+        if ! bypass_set_memory_available "$work/direct-subnets"; then
             [ -e "$DIRECT_SUBNETS_PENDING_FILE" ] || printf 'deferred\n' > "$DIRECT_SUBNETS_PENDING_FILE" || return 1
             warn "DIRECT subnet refresh deferred due to limited available memory"
             return 75
         fi
         if [ -z "$mode" ] || ! verify_live_direct_subnets "$work" "$helper" >/dev/null 2>&1; then
             generation=$("$helper" nft-generation) || return 1
-            if ! render_direct_subnet_replacement "$work/direct-subnets" "$work"; then
+            if ! render_bypass_set_replacement direct_subnets "$work/direct-subnets" "$work"; then
                 warn "Could not prepare atomic DIRECT subnet replacement; keeping the active set"
                 return 1
             fi
@@ -5758,7 +5756,7 @@ publish_direct_subnets() {
         [ "$("$helper" nft-generation)" = "$generation" ] || return 1
         # An interrupted apply must bypass the next periodic freshness check.
         : > "$DIRECT_SUBNETS_PENDING_FILE" || return 1
-        if ! nft -f "$work/direct-replacement.nft"; then
+        if ! nft -f "$work/bypass-replacement.nft"; then
             warn "DIRECT subnet transaction failed; the previous firewall set remains active"
             return 1
         fi

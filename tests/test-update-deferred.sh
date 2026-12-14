@@ -54,7 +54,7 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     : > "$PROXY_SERVERS_APPLIED_FILE"
     digest=$(sha256sum < /dev/null)
     printf '%s\n' "${digest%% *}" > "$PROXY_SERVERS_APPLIED_FILE.nft-digest"
-    proxy_servers_live_digest() { cat "$PROXY_SERVERS_APPLIED_FILE.nft-digest"; }
+    replace_proxy_servers() { [ -z "$(cat)" ]; }
     printf '%s\n' previous > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
     printf '%s\n' previous-plain > "$FAKEIP_WHITELIST_DIGEST_FILE"
     hash() { :; }

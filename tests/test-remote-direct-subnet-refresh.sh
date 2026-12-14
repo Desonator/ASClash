@@ -8,7 +8,7 @@ DIRECT_SUBNETS_PENDING_FILE="$work/pending"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 sed -n -e '/^direct_subnet_elements() {/,/^}/p' -e '/^publish_direct_subnets() {/,/^}/p' \
     -e '/^verify_live_direct_subnets() {/,/^}/p' \
-    -e '/^render_direct_subnet_replacement() {/,/^}/p' \
+    -e '/^render_bypass_set_replacement() {/,/^}/p' \
     -e '/^live_nft_set_digest() (/,/^)/p' \
     -e '/^direct_subnets_refresh_timestamp() {/,/^}/p' "$rules" |
     sed -e "s@/opt/clash/direct-subnets-cache.json@$work/cache@" \
@@ -47,7 +47,7 @@ chmod +x "$work/helper"
 direct_subnet_source() { sed -n 's/^DIRECT_SUBNETS_URL=//p' "$SETTINGS_FILE"; }
 msg() { :; }
 warn() { printf '%s\n' "$*" >&2; }
-direct_subnet_memory_available() { [ "${low_memory:-0}" = 0 ]; }
+bypass_set_memory_available() { [ "${low_memory:-0}" = 0 ]; }
 mv() {
     [ "${reject_publish:-0}" = 0 ] || return 1
     command mv "$@"
