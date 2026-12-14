@@ -44,7 +44,10 @@ EOF
 md5sum "$work/fakeip_port_groups.nft" | cut -d' ' -f1 > "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE"
 cp "$work/fakeip_port_groups.nft" "$work/previous"
 profile_run() { shift; "$@"; }
-bypass_set_memory_available() { [ "${TEST_LOW_MEMORY:-false}" = false ]; }
+bypass_set_memory_available() {
+    [ "${TEST_LOW_MEMORY:-false}" = false ] &&
+        { [ "${TEST_LOW_GROUPED_MEMORY:-false}" = false ] || [ "$#" -eq 1 ]; }
+}
 render_grouped_port_nft_batch() { sed 's@192.0.2.0/25@192.0.2.128/25@' "$work/previous" > "$1"; }
 capture_grouped_refresh_policy() {
     if [ -n "${3:-}" ]; then
@@ -276,7 +279,7 @@ grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
     }
     # Both digests must survive a rejected batch, including on this entry point.
     rm -f "$work/submitted"
-    TEST_LOW_MEMORY=true run_update_cycle whitelist-update ready
+    TEST_LOW_GROUPED_MEMORY=true run_update_cycle whitelist-update ready
     [ "$ASCLASH_LIST_CYCLE_PHASE" = deferred ]
     [ ! -e "$work/submitted" ]
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]

@@ -2813,8 +2813,8 @@ func fakeIPRefreshBatch(previous, next, whitelist io.Reader, output io.Writer) e
 	}
 	for _, name := range slices.Sorted(maps.Keys(nextSets)) {
 		if !slices.Equal(sets[name], nextSets[name]) {
-			for _, line := range nextSets[name] {
-				fmt.Fprintln(w, line)
+			if err := writeGroupedSetInitializer(w, name, nextSets[name]); err != nil {
+				return err
 			}
 		}
 	}
@@ -2822,6 +2822,36 @@ func fakeIPRefreshBatch(previous, next, whitelist io.Reader, output io.Writer) e
 		fmt.Fprintln(w, line)
 	}
 	return w.Flush()
+}
+
+// Declare elements with the new set. Separate add-element commands make nft
+// load the live interval sets into its userspace cache before applying the batch.
+func writeGroupedSetInitializer(w *bufio.Writer, name string, lines []string) error {
+	declaration := strings.TrimSpace(lines[0])
+	if len(lines) == 1 {
+		_, err := fmt.Fprintln(w, declaration)
+		return err
+	}
+	prefix := "add element inet clash " + name + " {"
+	declaration, ok := strings.CutSuffix(declaration, "}")
+	if !ok {
+		return fmt.Errorf("invalid grouped set declaration: %s", name)
+	}
+	fmt.Fprint(w, strings.TrimSpace(declaration), " elements = { ")
+	for index, line := range lines[1:] {
+		elements, hasPrefix := strings.CutPrefix(strings.TrimSpace(line), prefix)
+		elements, hasSuffix := strings.CutSuffix(elements, "}")
+		elements = strings.TrimSpace(elements)
+		if !hasPrefix || !hasSuffix || elements == "" {
+			return fmt.Errorf("invalid grouped set elements: %s", name)
+		}
+		if index > 0 {
+			fmt.Fprint(w, ", ")
+		}
+		fmt.Fprint(w, elements)
+	}
+	_, err := fmt.Fprintln(w, " }; }")
+	return err
 }
 
 func httpProviderPaths(input io.Reader, output io.Writer) error {

@@ -5342,16 +5342,17 @@ confirm_start_dns_policy() (
 try_grouped_refresh_transaction() (
     local whitelist_digest="$1" source_digest="$2"
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
-    local batch=/tmp/clash/fakeip_port_groups.nft stage checksum udp_mark="$MARK_TPROXY" expected_generation replace_whitelist=false
+    local batch=/tmp/clash/fakeip_port_groups.nft stage checksum udp_mark="$MARK_TPROXY" expected_generation
+    local whitelist_entries=/dev/null
     fallback() {
         msg "Grouped atomic refresh skipped: $*"
         exit 2
     }
     if [ "${grouped_refresh_force_whitelist:-false}" = true ] ||
        [ "$whitelist_digest" != "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE" 2>/dev/null)" ]; then
-        bypass_set_memory_available "$FAKEIP_WHITELIST_IPS_FILE" || exit 75
-        replace_whitelist=true
+        whitelist_entries="$FAKEIP_WHITELIST_IPS_FILE"
     fi
+    bypass_set_memory_available "$whitelist_entries" || exit 75
     [ -x "$helper" ] || fallback helper-unavailable
     [ -s "$GROUPED_REFRESH_POLICY_FILE" ] || fallback baseline-missing
     [ -n "$source_digest" ] && [ -s /tmp/clash/fakeip_port_groups ] || fallback grouped-lists-empty
@@ -5366,7 +5367,8 @@ try_grouped_refresh_transaction() (
     case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) udp_mark="$MARK_TUN_UDP" ;; esac
     profile_run grouped_nft_render render_grouped_port_nft_batch "$stage/next" "$udp_mark" &&
         [ -s "$stage/next" ] || fallback render-failed
-    "$helper" grouped-refresh-batch "$batch" "$stage/next" > "$stage/transaction" || fallback transaction-build-failed
+    GOMAXPROCS=1 GOGC=25 "$helper" grouped-refresh-batch "$batch" "$stage/next" > "$stage/transaction" || fallback transaction-build-failed
+    bypass_set_memory_available "$whitelist_entries" "$stage/transaction" || exit 75
     checksum=$(md5sum "$stage/next") || fallback staging-failed
     printf '%s\n' "${checksum%% *}" > "$stage/checksum" &&
         printf 'ranges-v2|%s|%s|%s|%s' "$source_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" > "$stage/key" || fallback staging-failed
@@ -5385,9 +5387,8 @@ try_grouped_refresh_transaction() (
         components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
         fallback "policy-changed (${components:-unknown})"
     fi
-    if [ "$replace_whitelist" = true ]; then
-        bypass_set_memory_available "$FAKEIP_WHITELIST_IPS_FILE" || exit 75
-        if ! render_bypass_set_replacement fakeip_whitelist "$FAKEIP_WHITELIST_IPS_FILE" "$stage" ||
+    if [ "$whitelist_entries" != /dev/null ]; then
+        if ! render_bypass_set_replacement fakeip_whitelist "$whitelist_entries" "$stage" ||
            ! cat "$stage/bypass-replacement.nft" >> "$stage/transaction"; then
             warn "Could not prepare atomic Fake-IP whitelist replacement; keeping the active policy"
             exit 1
@@ -5662,8 +5663,13 @@ direct_subnet_source() {
 bypass_set_memory_available() {
     # Budget 512 bytes per prepared entry plus 16 MiB for nft, netlink and readback.
     awk 'FNR == NR { if ($1 == "MemAvailable:" && $3 == "kB") available = $2; next }
+         FILENAME == ARGV[3] {
+             if (/^add set inet clash fp_[0-9a-f]+ .* elements = \{ /)
+                 entries += 1 + gsub(/,/, "&")
+             next
+         }
          NF { entries++ }
-         END { exit !(available >= 16384 + int((entries + 1) / 2)) }' /proc/meminfo "$1"
+         END { exit !(available >= 16384 + int((entries + 1) / 2)) }' /proc/meminfo "$1" "${2:-/dev/null}"
 }
 
 render_bypass_set_replacement() {

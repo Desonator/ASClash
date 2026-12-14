@@ -259,14 +259,16 @@ func TestGroupedRefreshBatch(t *testing.T) {
 	first := "add set inet clash fp_0123456789ab { type ipv4_addr; flags interval; auto-merge; }\n"
 	second := "add set inet clash fp_abcdef012345 { type ipv4_addr; flags interval; auto-merge; }\n"
 	elements := "add element inet clash fp_0123456789ab { 192.0.2.128/25 }\n"
+	more := "add element inet clash fp_0123456789ab { 198.51.100.0/24, 203.0.113.0/24 }\n"
 	rule := "add rule inet clash CLASH_MARK ip daddr @fp_0123456789ab tcp dport 443 counter meta mark set 0x0001\n"
 	previous := first + second + strings.Replace(elements, "192.0.2.128/25", "192.0.2.0/25", 1) + rule
 	var got bytes.Buffer
-	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader(first+elements+rule), &got); err != nil {
+	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader(first+elements+more+rule), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := "flush chain inet clash CLASH_GROUPED\ndelete set inet clash fp_0123456789ab\ndelete set inet clash fp_abcdef012345\n" +
-		first + elements + strings.Replace(rule, "CLASH_MARK", "CLASH_GROUPED", 1)
+	deletions := "flush chain inet clash CLASH_GROUPED\ndelete set inet clash fp_0123456789ab\ndelete set inet clash fp_abcdef012345\n"
+	want := deletions + "add set inet clash fp_0123456789ab { type ipv4_addr; flags interval; auto-merge; elements = { 192.0.2.128/25, 198.51.100.0/24, 203.0.113.0/24 }; }\n" +
+		strings.Replace(rule, "CLASH_MARK", "CLASH_GROUPED", 1)
 	if got.String() != want {
 		t.Fatalf("batch = %q; want %q", got.String(), want)
 	}
@@ -274,7 +276,7 @@ func TestGroupedRefreshBatch(t *testing.T) {
 	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader(""), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.String() != strings.SplitN(want, first, 2)[0] {
+	if got.String() != deletions {
 		t.Fatalf("empty replacement batch = %q", got.String())
 	}
 	got.Reset()
