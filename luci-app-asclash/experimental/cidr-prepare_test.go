@@ -302,6 +302,62 @@ func TestStageNftRebuildDefersBeforeWritingWholeBatch(t *testing.T) {
 	}
 }
 
+func TestPlanNftSetUpdatePreservesRulesAndBuildsInverse(t *testing.T) {
+	batch := func(cidr string) string {
+		var text strings.Builder
+		text.WriteString("add table inet clash\n")
+		for _, name := range []string{"direct_subnets", "proxy_servers", "fakeip_whitelist", "fp_aaaaaaaaaaaa"} {
+			fmt.Fprintf(&text, "add set inet clash %s { %s }\n", name, nftIntervalSetOptions)
+			fmt.Fprintf(&text, "add element inet clash %s { %s }\n", name, cidr)
+		}
+		return text.String()
+	}
+	shape, _, err := nftRebuildShape(strings.NewReader(batch("192.0.2.1")), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := batch("192.0.2.2")
+	live := "table inet clash { # handle 1\n chain mark { # handle 2\n" +
+		"ip saddr @direct_subnets ip daddr @proxy_servers counter packets 15 bytes 600 return comment \"@fakeip_whitelist\" # handle 3\n" +
+		"ip saddr @fakeip_whitelist ip daddr @fp_aaaaaaaaaaaa return # handle 4\n }\n}\n"
+	old, _ := parseCanonicalIPv4Range("192.0.2.1")
+	read := func(string) ([]ipv4Range, error) { return []ipv4Range{old}, nil }
+	var forward, reverse bytes.Buffer
+	plan := func(candidate string, available int64) error {
+		return planNftSetUpdate(strings.NewReader(candidate), strings.NewReader(live), shape,
+			&forward, &reverse, read, func() (int64, error) { return available, nil })
+	}
+	if err := plan(input, 32768); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"direct_subnets", "proxy_servers", "fakeip_whitelist", "fp_aaaaaaaaaaaa"} {
+		for _, transaction := range []string{forward.String(), reverse.String()} {
+			if !strings.Contains(transaction, "create set inet clash "+name+" {") ||
+				!strings.Contains(transaction, "delete set inet clash asclash_delta_"+name) {
+				t.Fatalf("missing replacement for %s in %q", name, transaction)
+			}
+		}
+	}
+	if !strings.Contains(forward.String(), "@asclash_delta_direct_subnets ip daddr @asclash_delta_proxy_servers") ||
+		!strings.Contains(forward.String(), `comment "@fakeip_whitelist"`) ||
+		!strings.Contains(forward.String(), "counter packets 15 bytes 600") ||
+		!strings.Contains(forward.String(), "elements = { 192.0.2.2 }") ||
+		!strings.Contains(reverse.String(), "elements = { 192.0.2.1 }") {
+		t.Fatalf("unexpected forward or reverse transaction: %s\n%s", &forward, &reverse)
+	}
+	forward.Reset()
+	reverse.Reset()
+	if err := plan(batch("192.0.2.1"), 32768); err != nil || forward.Len() != 0 || reverse.Len() != 0 {
+		t.Fatalf("unchanged sets produced a transaction: %v", err)
+	}
+	if err := plan(input+"add chain inet clash changed\n", 32768); err == nil {
+		t.Fatal("changed structure reused the set update path")
+	}
+	if err := plan(input, 16384); err != errNftRebuildMemory {
+		t.Fatalf("low memory did not defer the update: %v", err)
+	}
+}
+
 func TestCompactNftRebuildPreservesOtherCommands(t *testing.T) {
 	input := "delete table inet clash\n" +
 		"add set inet clash direct_subnets { type ipv4_addr; flags interval; auto-merge; } \n" +

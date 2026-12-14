@@ -832,6 +832,10 @@ func nftRebuildAvailable(path string) (int64, error) {
 // Stage in bounded chunks, including when a producer emits one long line.
 // The final compact batch still gets its exact submit and rollback estimates.
 func stageNftRebuild(input io.Reader, output io.Writer, available func() (int64, error)) error {
+	return stageNftRebuildWithBudget(input, output, available, false)
+}
+
+func stageNftRebuildWithBudget(input io.Reader, output io.Writer, available func() (int64, error), classify bool) error {
 	const prefix = "add element inet clash "
 	reader := bufio.NewReaderSize(input, 32*1024)
 	var processed, checked, entries, checkedEntries int64
@@ -841,7 +845,11 @@ func stageNftRebuild(input io.Reader, output io.Writer, available func() (int64,
 		if err != nil {
 			return err
 		}
-		if kib < 20480+(768*entries+1023)/1024 {
+		required := int64(16384)
+		if !classify {
+			required = 20480 + (768*entries+1023)/1024
+		}
+		if kib < required {
 			return errNftRebuildMemory
 		}
 		checked, checkedEntries = processed, entries
@@ -884,6 +892,221 @@ func stageNftRebuild(input io.Reader, output io.Writer, available func() (int64,
 			return writer.Flush()
 		}
 	}
+}
+
+type nftSetUpdateUnsupported string
+
+func (err nftSetUpdateUnsupported) Error() string { return string(err) }
+
+const nftIntervalSetOptions = "type ipv4_addr; flags interval; auto-merge;"
+
+var nftForwardDelete = regexp.MustCompile(`^delete rule inet fw4 (input|forward) handle [0-9]+$`)
+
+// The digest covers the builder's complete command sequence except for owned
+// set membership and the handles of the fw4 hooks being recreated.
+func nftRebuildShape(input io.Reader, keepEntries bool) (string, map[string][]ipv4Range, error) {
+	digest := sha256.New()
+	sets := make(map[string][]ipv4Range)
+	reader := bufio.NewReader(input)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return "", nil, err
+		}
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "", line == "delete table inet clash", nftForwardDelete.MatchString(line):
+		case strings.HasPrefix(line, "add set inet clash "):
+			name, body, found := strings.Cut(strings.TrimPrefix(line, "add set inet clash "), " {")
+			if !found || !ownedIPv4Set(name) || strings.TrimSpace(body) != nftIntervalSetOptions+" }" {
+				return "", nil, nftSetUpdateUnsupported("unsupported rebuild set declaration")
+			}
+			if _, duplicate := sets[name]; duplicate {
+				return "", nil, nftSetUpdateUnsupported("duplicate rebuild set declaration")
+			}
+			sets[name] = nil
+			fmt.Fprintln(digest, line)
+		case strings.HasPrefix(line, "add element inet clash "):
+			name, body, found := strings.Cut(strings.TrimPrefix(line, "add element inet clash "), " {")
+			body, closed := strings.CutSuffix(body, "}")
+			if _, declared := sets[name]; !found || !closed || !declared {
+				return "", nil, nftSetUpdateUnsupported("unsupported rebuild set elements")
+			}
+			if keepEntries {
+				for body != "" {
+					var row string
+					row, body, _ = strings.Cut(body, ",")
+					row = strings.TrimSpace(row)
+					if row == "" {
+						continue
+					}
+					interval, ok := parseCanonicalIPv4Range(row)
+					if !ok && ipv4.MatchString(row) {
+						interval, ok = cidrRange(row), true
+					}
+					if !ok {
+						left, right, rangeOK := strings.Cut(row, "-")
+						start, firstOK := parseCanonicalIPv4Range(left)
+						end, lastOK := parseCanonicalIPv4Range(right)
+						if !rangeOK || !firstOK || !lastOK || start.first != start.last ||
+							end.first != end.last || start.first > end.last {
+							return "", nil, nftSetUpdateUnsupported("unsupported rebuild IPv4 interval")
+						}
+						interval = ipv4Range{start.first, end.last}
+					}
+					sets[name] = append(sets[name], interval)
+				}
+			}
+		default:
+			fmt.Fprintln(digest, line)
+		}
+		if err == io.EOF {
+			return fmt.Sprintf("%x", digest.Sum(nil)), sets, nil
+		}
+	}
+}
+
+type nftSetChange struct {
+	name, temporary string
+	before, after   []ipv4Range
+}
+
+type nftSetRuleChange struct {
+	chain, handle, original, temporary string
+}
+
+var nftDeltaChain = regexp.MustCompile(`^chain ([A-Za-z0-9_-]+) \{`)
+var nftDeltaRule = regexp.MustCompile(`^(.*) # handle ([0-9]+)$`)
+var nftDeltaReference = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|@[A-Za-z0-9_-]+`)
+
+func nftSetUpdateRules(input io.Reader, changes []nftSetChange) ([]nftSetRuleChange, error) {
+	names := make(map[string]string, len(changes))
+	for _, change := range changes {
+		names["@"+change.name] = "@" + change.temporary
+	}
+	var chain string
+	var rules []nftSetRuleChange
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 4096), 1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if match := nftDeltaChain.FindStringSubmatch(line); match != nil {
+			chain = match[1]
+		} else if line == "}" {
+			chain = ""
+		}
+		updated := nftDeltaReference.ReplaceAllStringFunc(line, func(token string) string {
+			if temporary, found := names[token]; found {
+				return temporary
+			}
+			return token
+		})
+		if updated == line {
+			continue
+		}
+		original := nftDeltaRule.FindStringSubmatch(line)
+		replacement := nftDeltaRule.FindStringSubmatch(updated)
+		if chain == "" || original == nil || replacement == nil {
+			return nil, nftSetUpdateUnsupported("cannot identify rule referencing an updated set")
+		}
+		rules = append(rules, nftSetRuleChange{chain, original[2], original[1], replacement[1]})
+	}
+	return rules, scanner.Err()
+}
+
+func writeNftSetUpdate(output io.Writer, changes []nftSetChange, rules []nftSetRuleChange, rollback bool) error {
+	w := bufio.NewWriter(output)
+	for _, change := range changes {
+		fmt.Fprintf(w, "create set inet clash %s { type ipv4_addr; flags interval; }\n", change.temporary)
+	}
+	for _, rule := range rules {
+		fmt.Fprintf(w, "replace rule inet clash %s handle %s %s\n", rule.chain, rule.handle, rule.temporary)
+	}
+	var storage [31]byte
+	for _, change := range changes {
+		intervals := change.after
+		if rollback {
+			intervals = change.before
+		}
+		fmt.Fprintf(w, "delete set inet clash %s\ncreate set inet clash %s { %s", change.name, change.name, nftIntervalSetOptions)
+		for index, interval := range intervals {
+			if index == 0 {
+				w.WriteString(" elements = { ")
+			} else {
+				w.WriteString(", ")
+			}
+			w.Write(appendNFTIPv4Interval(storage[:0], interval))
+		}
+		if len(intervals) != 0 {
+			w.WriteString(" };")
+		}
+		w.WriteString(" }\n")
+	}
+	for _, rule := range rules {
+		fmt.Fprintf(w, "replace rule inet clash %s handle %s %s\n", rule.chain, rule.handle, rule.original)
+	}
+	for _, change := range changes {
+		fmt.Fprintf(w, "delete set inet clash %s\n", change.temporary)
+	}
+	return w.Flush()
+}
+
+func planNftSetUpdate(candidate, live io.Reader, expectedShape string, forward, reverse io.Writer,
+	readSet nftIPv4RangeReader, available func() (int64, error)) error {
+	shape, sets, err := nftRebuildShape(candidate, true)
+	if err != nil {
+		return err
+	}
+	if shape != expectedShape || len(sets) == 0 || readSet == nil {
+		return nftSetUpdateUnsupported("rebuild structure changed")
+	}
+	var changes []nftSetChange
+	var nextEntries, oldEntries int
+	check := func() error {
+		kib, err := available()
+		if err != nil {
+			return err
+		}
+		// Charge both files and budget kernel allocation for the larger batch.
+		required := 16384 + (768*int64(max(nextEntries, oldEntries))+32*int64(nextEntries+oldEntries)+1023)/1024
+		if kib < required {
+			return errNftRebuildMemory
+		}
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(sets)) {
+		if err := check(); err != nil {
+			return err
+		}
+		next := mergeIPv4Ranges(sets[name])
+		previous, err := readSet(name)
+		if err != nil {
+			return err
+		}
+		if slices.Equal(next, previous) {
+			continue
+		}
+		changes = append(changes, nftSetChange{name, "asclash_delta_" + name, previous, next})
+		nextEntries += len(next)
+		oldEntries += len(previous)
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	rules, err := nftSetUpdateRules(live, changes)
+	if err != nil {
+		return err
+	}
+	if err := writeNftSetUpdate(forward, changes, rules, false); err != nil {
+		return err
+	}
+	if err := writeNftSetUpdate(reverse, changes, rules, true); err != nil {
+		return err
+	}
+	return check()
 }
 
 // compactNftRebuild folds only adjacent additions to a newly declared, owned
@@ -4035,9 +4258,36 @@ func run(args []string) error {
 	if len(args) == 1 && args[0] == "compact-nft-rebuild" {
 		return compactNftRebuild(os.Stdin, os.Stdout)
 	}
-	if len(args) == 2 && args[0] == "stage-nft-rebuild" {
-		return stageNftRebuild(os.Stdin, os.Stdout, func() (int64, error) {
+	if (len(args) == 2 || len(args) == 3 && args[2] == "classify") && args[0] == "stage-nft-rebuild" {
+		return stageNftRebuildWithBudget(os.Stdin, os.Stdout, func() (int64, error) {
 			return nftRebuildAvailable(args[1])
+		}, len(args) == 3)
+	}
+	if len(args) == 1 && args[0] == "nft-rebuild-shape" {
+		shape, _, err := nftRebuildShape(os.Stdin, false)
+		if err == nil {
+			_, err = fmt.Fprintln(os.Stdout, shape)
+		}
+		return err
+	}
+	if len(args) == 6 && args[0] == "plan-nft-set-update" {
+		live, err := os.Open(args[1])
+		if err != nil {
+			return err
+		}
+		defer live.Close()
+		forward, err := os.Create(args[3])
+		if err != nil {
+			return err
+		}
+		defer forward.Close()
+		reverse, err := os.Create(args[4])
+		if err != nil {
+			return err
+		}
+		defer reverse.Close()
+		return planNftSetUpdate(os.Stdin, live, args[2], forward, reverse, readLiveNftIPv4Ranges, func() (int64, error) {
+			return nftRebuildAvailable(args[5])
 		})
 	}
 	if len(args) == 2 && args[0] == "write-nft-rollback-table" {
@@ -4255,6 +4505,9 @@ func main() {
 	if err := runCommand(os.Args[1:]); err != nil {
 		if errors.Is(err, errNftRebuildMemory) {
 			os.Exit(75)
+		}
+		if _, unsupported := err.(nftSetUpdateUnsupported); unsupported {
+			os.Exit(6)
 		}
 		if _, ok := err.(directSubnetCacheMiss); ok {
 			os.Exit(4)

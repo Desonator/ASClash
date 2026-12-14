@@ -446,5 +446,39 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     command nft add element inet clash proxy_servers "{ 198.18.0.2 }"
     printf x | nc -u -w 1 198.18.0.2 55300 >/dev/null 2>&1 || :
     command nft list chain inet clash audit_output | grep -Eq "counter packets [1-9][0-9]* .*comment \"bypassed\""
+
+    # Exercise the normal builder, including set references in several chains,
+    # and prove that live structural drift invalidates the cached structure.
+    mkdir -p "$w/selective/direct"
+    firewall_config_snapshot="$w/selective/direct"
+    PROXY_MODE=mixed FAKE_IP_FILTER_MODE=whitelist
+    printf "set_0123456789ab|tcp|443|proxy\n" > "$w/state/fakeip_port_groups"
+    for file in "$firewall_config_snapshot/direct-subnets" "$FAKEIP_WHITELIST_IPS_FILE" "$w/state/fakeip_port_group_set_0123456789ab.cidr"; do
+        printf "192.0.2.1\n" > "$file"
+    done
+    printf "selective-before\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
+    apply_nft_rules_impl 192.0.2.1 198.18.0.0/15 whitelist
+    publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+    remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
+    [ -s "$w/state/nft-rebuild-shape" ]
+    for file in "$firewall_config_snapshot/direct-subnets" "$FAKEIP_WHITELIST_IPS_FILE" "$w/state/fakeip_port_group_set_0123456789ab.cidr"; do
+        printf "192.0.2.2\n" > "$file"
+    done
+    printf "selective-after\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
+    apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
+    [ -n "$NFT_PREVIOUS_DELTA_GENERATION" ]
+    for name in direct_subnets proxy_servers fakeip_whitelist fp_0123456789ab; do
+        command nft list set inet clash "$name" | grep -Fq "192.0.2.2"
+    done
+    publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+    remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
+    old_generation=$(grouped_nft_generation nft-generation)
+    apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
+    [ "$NFT_PREVIOUS_DELTA_GENERATION" = "$old_generation" ]
+    [ "$(grouped_nft_generation nft-generation)" = "$old_generation" ]
+    command nft add chain inet clash structural_drift
+    apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
+    [ -z "$NFT_PREVIOUS_DELTA_GENERATION" ]
+    if command nft list chain inet clash structural_drift >/dev/null 2>&1; then exit 1; fi
 ' sh "$work"
 echo 'Full nftables rebuild commits rules and fw4 hooks together, and preserves live state on failure.'

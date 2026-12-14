@@ -99,6 +99,48 @@ NFT_FAILURE_TRACKER=""
 NFT_PREVIOUS_TABLE_SNAPSHOT=""
 NFT_PREVIOUS_TUN_FORWARD="false"
 NFT_REBUILD_PENDING=""
+NFT_PREVIOUS_DELTA_GENERATION=""
+nft_rebuild_live_shape() {
+    local stage="$1" tables
+    tables=$(command nft -t list tables) || return 1
+    {
+        command nft -s -t list table inet clash || return 1
+        if printf '%s\n' "$tables" | grep -Fxq 'table inet fw4'; then
+            command nft -s -t list table inet fw4 || return 1
+        fi
+    } > "$stage/live-structure" || return 1
+    sha256sum < "$stage/live-structure"
+}
+
+remember_nft_rebuild_shape() {
+    local stage="$1" baseline=/tmp/clash/nft-rebuild-shape shape generation fingerprint
+    [ -s "$stage/shape" ] && [ -s "$stage/expected-generation" ] &&
+        shape=$(cat "$stage/shape") && generation=$(cat "$stage/expected-generation") &&
+        [ "$(grouped_nft_generation nft-generation)" = "$generation" ] &&
+        fingerprint=$(nft_rebuild_live_shape "$stage") &&
+        [ "$(grouped_nft_generation nft-generation)" = "$generation" ] &&
+        printf '%s %s\n' "$shape" "${fingerprint%% *}" > "$stage/baseline" &&
+        mv -f "$stage/baseline" "$baseline" ||
+        rm -f "$baseline"
+}
+
+prepare_nft_set_update() {
+    local stage="$1" previous="$2" generation="$3" helper="$4"
+    local baseline=/tmp/clash/nft-rebuild-shape shape live current rc=0
+    read -r shape live < "$baseline" || return 6
+    [ "$(cat "$stage/shape")" = "$shape" ] || return 6
+    current=$(nft_rebuild_live_shape "$stage") || return 6
+    [ "${current%% *}" = "$live" ] || return 6
+    command nft -a -t list table inet clash > "$stage/live-rules" || return 6
+    GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-set-update "$stage/live-rules" "$shape" \
+        "$stage/delta" "$stage/delta-reverse" /proc/meminfo < "$stage/transaction" || rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+    [ "$(grouped_nft_generation nft-generation)" = "$generation" ] || return 1
+    snapshot_nft_policy_routes > "$previous.routes" &&
+        mv -f "$stage/delta-reverse" "$previous" &&
+        mv -f "$stage/delta" "$stage/transaction" || return 1
+    NFT_PREVIOUS_TABLE_SNAPSHOT="$previous"
+}
 nft_stage_command() {
     local token previous=""
     case "$1" in
@@ -3199,6 +3241,20 @@ rollback_nft_rules() {
     local nft_rebuild_batch current_proxy_mode rc=0
     NFT_FAILURE_TRACKER=""
     [ -n "$1" ] && rm -f "$1"
+    if [ -n "${NFT_PREVIOUS_DELTA_GENERATION:-}" ]; then
+        if [ "$(grouped_nft_generation nft-generation)" = "$NFT_PREVIOUS_DELTA_GENERATION" ] &&
+           { [ ! -s "$previous_snapshot" ] || command nft -f "$previous_snapshot"; } &&
+           { [ "$restore_policy" != "true" ] || restore_nft_policy_routes "$previous_snapshot.routes"; }; then
+            rm -f "$previous_snapshot" "$previous_snapshot.routes"
+            msg "Restored the previous nftables sets after the failed update"
+        else
+            warn "CRITICAL: Could not roll back the nftables set update; snapshot preserved at $previous_snapshot"
+        fi
+        rm -f /tmp/clash/nft-rebuild-shape
+        NFT_PREVIOUS_TABLE_SNAPSHOT=""
+        NFT_PREVIOUS_DELTA_GENERATION=""
+        return 1
+    fi
     nft_rebuild_batch=$(mktemp /tmp/clash/.nft-rollback.XXXXXX) || return 1
     teardown_nft_tun_forward_rules
     nft delete table inet clash || rc=1
@@ -3343,8 +3399,11 @@ apply_nft_rules_impl() {
     local nft_rebuild_dir nft_rebuild_batch file commit_rc=0 prepare_rc=0 stage_rc=0
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local device_bypass_sources="" device_bypass_interface=""
-    local nft_rebuild_replace_table=false generation required tables
-    if ! nft_rebuild_memory_available; then
+    local nft_rebuild_replace_table=false generation required tables classify="" delta=false expected_generation
+    if [ -s /tmp/clash/nft-rebuild-shape ]; then
+        classify=classify
+    fi
+    if ! nft_rebuild_memory_available "${classify:+16384}"; then
         warn "Full firewall rebuild deferred due to limited available memory"
         return 75
     fi
@@ -3356,6 +3415,7 @@ apply_nft_rules_impl() {
     local previous_snapshot="/tmp/clash/inet_clash_previous.$$"
     NFT_PREVIOUS_TABLE_SNAPSHOT=""
     NFT_PREVIOUS_TUN_FORWARD="false"
+    NFT_PREVIOUS_DELTA_GENERATION=""
     mkdir -p /tmp/clash || return 1
     generation=$(grouped_nft_generation nft-generation) || return 1
     tables=$(command nft -t list tables) || return 1
@@ -3388,26 +3448,51 @@ apply_nft_rules_impl() {
                         : > "$nft_rebuild_dir/staged"
                     fi
                 } 3>&1 1>&4 |
-                    GOMAXPROCS=1 GOGC=25 "$helper" stage-nft-rebuild /proc/meminfo > "$nft_rebuild_batch"
+                    GOMAXPROCS=1 GOGC=25 "$helper" stage-nft-rebuild /proc/meminfo ${classify:+"$classify"} > "$nft_rebuild_batch"
             } 4>&1 || stage_rc=$?
             # Commit fw4 hook changes with inet clash in one transaction.
             if [ "$stage_rc" -eq 0 ] && [ -e "$nft_rebuild_dir/staged" ] &&
                [ ! -e "$nft_failure_file" ] &&
-               GOMAXPROCS=1 GOGC=25 "$helper" compact-nft-rebuild \
-                   < "$nft_rebuild_batch" > "$nft_rebuild_dir/compact" &&
-               mv -f "$nft_rebuild_dir/compact" "$nft_rebuild_batch" &&
                { [ ! -s "$nft_rebuild_dir/grouped-message" ] ||
-                 stage_rebuild_bypass_sets "$nft_rebuild_dir" "$server_ips"; } &&
-               required=$(nft_rebuild_memory_required "$nft_rebuild_batch"); then
-                prepare_nft_rebuild_rollback "$previous_snapshot" "$required" || prepare_rc=$?
+                 stage_rebuild_bypass_sets "$nft_rebuild_dir" "$server_ips"; }; then
+                if ! GOMAXPROCS=1 GOGC=25 "$helper" nft-rebuild-shape < "$nft_rebuild_batch" > "$nft_rebuild_dir/shape" 2>/dev/null; then
+                    rm -f "$nft_rebuild_dir/shape"
+                fi
+                if [ -n "$classify" ] && [ "$nft_rebuild_replace_table" = true ] && [ -s "$nft_rebuild_dir/shape" ]; then
+                    prepare_nft_set_update "$nft_rebuild_dir" "$previous_snapshot" "$generation" "$helper" || prepare_rc=$?
+                    if [ "$prepare_rc" -eq 0 ]; then
+                        delta=true
+                    elif [ "$prepare_rc" -eq 6 ]; then
+                        prepare_rc=0
+                    fi
+                fi
+                if [ "$delta" = false ] && [ "$prepare_rc" -eq 0 ]; then
+                    if GOMAXPROCS=1 GOGC=25 "$helper" compact-nft-rebuild \
+                           < "$nft_rebuild_batch" > "$nft_rebuild_dir/compact" &&
+                       mv -f "$nft_rebuild_dir/compact" "$nft_rebuild_batch" &&
+                       required=$(nft_rebuild_memory_required "$nft_rebuild_batch"); then
+                        prepare_nft_rebuild_rollback "$previous_snapshot" "$required" || prepare_rc=$?
+                    else
+                        prepare_rc=1
+                    fi
+                fi
                 if [ "$prepare_rc" -eq 0 ] &&
-                   { [ ! -s "$nft_rebuild_dir/grouped-message" ] ||
-                     grouped_nft_generation nft-next-generation > "$nft_rebuild_dir/expected-generation"; } &&
+                   { if [ "$delta" = true ] && [ ! -s "$nft_rebuild_batch" ]; then
+                         expected_generation="$generation"
+                     else
+                         expected_generation=$(grouped_nft_generation nft-next-generation)
+                     fi; } &&
+                   printf '%s\n' "$expected_generation" > "$nft_rebuild_dir/expected-generation" &&
                    [ "$(grouped_nft_generation nft-generation)" = "$generation" ] &&
                    { [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] ||
                      mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$nft_rebuild_dir/previous-whitelist"; }; then
-                    profile_run firewall_nft_commit command nft -f "$nft_rebuild_batch" || commit_rc=$?
+                    if [ -s "$nft_rebuild_batch" ]; then
+                        profile_run firewall_nft_commit command nft -f "$nft_rebuild_batch" || commit_rc=$?
+                    fi
                     if [ "$commit_rc" -eq 0 ]; then
+                        if [ "$delta" = true ]; then
+                            NFT_PREVIOUS_DELTA_GENERATION="$expected_generation"
+                        fi
                         NFT_FAILURE_TRACKER=""
                         NFT_REBUILD_PENDING="$nft_rebuild_dir"
                         msg "DEBUG: nftables rules applied successfully"
@@ -4833,11 +4918,17 @@ apply_firewall_policy() {
                     warn "Could not capture grouped renderer snapshot"
             fi
         fi
+        if [ "$rebuild_confirmed" = true ]; then
+            remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
+        else
+            rm -f /tmp/clash/nft-rebuild-shape
+        fi
         rm -rf "$NFT_REBUILD_PENDING"
         NFT_REBUILD_PENDING=""
         [ -z "$NFT_PREVIOUS_TABLE_SNAPSHOT" ] ||
             rm -f "$NFT_PREVIOUS_TABLE_SNAPSHOT" "$NFT_PREVIOUS_TABLE_SNAPSHOT.routes"
         NFT_PREVIOUS_TABLE_SNAPSHOT=""
+        NFT_PREVIOUS_DELTA_GENERATION=""
     else
         apply_rc=$?
         if [ "$apply_rc" -eq 75 ]; then
