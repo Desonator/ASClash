@@ -127,6 +127,21 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     rm -rf "$NFT_REBUILD_PENDING"
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
+    mkdir "$w/compact-refresh"
+    cp "$w/state/fakeip_port_groups.nft" "$w/compact-refresh/next"
+    capture_live_grouped_evidence "$w/compact-refresh/clash-before"
+    grep -Fq set_digests "$w/compact-refresh/clash-before"
+    capture_live_grouped_evidence "$w/compact-refresh/live-policy"
+    cmp "$w/compact-refresh/clash-before" "$w/compact-refresh/live-policy"
+    command nft -a -s -t list table inet clash > "$w/compact-refresh/metadata.text"
+    verify_grouped_refresh_snapshot "$w/compact-refresh" "$w/compact-refresh/metadata.text"
+    command nft add element inet clash proxy_servers "{ 192.0.2.99 }"
+    capture_live_grouped_evidence "$w/compact-refresh/live-policy"
+    if verify_grouped_refresh_snapshot "$w/compact-refresh" "$w/compact-refresh/metadata.text"; then
+        echo "Confirmed refresh after bypass set contents changed" >&2
+        exit 1
+    fi
+    command nft delete element inet clash proxy_servers "{ 192.0.2.99 }"
     verify_unchanged_grouped_policy
     command nft "add chain inet clash output { policy drop; }"
     if verify_unchanged_grouped_policy; then

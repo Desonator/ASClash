@@ -30,16 +30,13 @@ ip() {
 }
 nft() {
     case "$*" in
-        '-s list table inet clash')
-            printf 'chain CLASH_GROUPED {\n}\n'
-            printf 'chain CLASH_MARK {\n'
-            [ "${MISSING_JUMP:-0}" -eq 1 ] || printf ' jump CLASH_GROUPED\n'
-            printf 'ruleset %s\n}\n' "${NFT_REVISION:-1}"
-            ;;
         '-s -t list table inet fw4') printf 'fw4%s\n' "${FW4_SUFFIX:-}" ;;
-        '-j -s list table inet clash') printf '{"nftables":[{"revision":%s}]}\n' "${NFT_REVISION:-1}" ;;
         *) return 1 ;;
     esac
+}
+capture_live_grouped_evidence() {
+    [ "${MISSING_JUMP:-0}" -eq 0 ] || return 1
+    printf '{"nftables":[{"revision":%s}]}\n' "${NFT_REVISION:-1}" > "$1"
 }
 ASCLASH_OPERATION_LOCK_HELD=true
 CLASH_RULES_UPDATE_LOCK="$work/lock"
@@ -55,7 +52,7 @@ checksum=$(sha256sum < "$work/clash-before")
 [ "${checksum%% *}" = "$(awk '$2=="./clash" {print $1}' "$work/current")" ]
 remember_grouped_refresh_policy
 cmp "$work/baseline" "$GROUPED_REFRESH_POLICY_FILE"
-NFT_REVISION=2 nft -j -s list table inet clash > "$work/verified-clash"
+NFT_REVISION=2 capture_live_grouped_evidence "$work/verified-clash"
 NFT_REVISION=2 capture_grouped_refresh_policy > "$work/expected"
 NFT_REVISION=3 ROUTE_REVISION=2 UCI_SUFFIX=changed FW4_SUFFIX=changed \
     remember_grouped_refresh_policy "$work/verified-clash" "$work/baseline"

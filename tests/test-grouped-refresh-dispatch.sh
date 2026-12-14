@@ -47,8 +47,23 @@ render_grouped_port_nft_batch() { sed 's@192.0.2.0/25@192.0.2.128/25@' "$work/pr
 capture_grouped_refresh_policy() {
     if [ -n "${3:-}" ]; then
         TEST_MOVED_JUMP=false TEST_MISSING_JUMP=false nft -j -s list table inet clash > "$3" || return 1
+        [ "${TEST_PRECOMMIT_DRIFT:-false}" != true ] || : > "$work/generation-drift"
     fi
     printf '%s  ./routes\n' "${TEST_POLICY:-before}"
+}
+grouped_nft_generation() {
+    if [ -e "$work/generation-drift" ] ||
+       { [ "$1" = nft-generation ] && [ -e "$work/readback-drift" ]; }; then
+        printf '%s\n' 3
+    else
+        printf '%s\n' 2
+    fi
+}
+capture_live_grouped_evidence() {
+    nft -j -s list table inet clash > "$1"
+}
+verify_grouped_refresh_snapshot() {
+    "$work/helper" verify-grouped-policy "$1/next" "$FAKEIP_WHITELIST_IPS_FILE" "$1/clash-before" "$2" < "$1/live-policy"
 }
 remember_grouped_refresh_policy() {
     if [ "$#" -gt 0 ]; then
@@ -125,6 +140,12 @@ TEST_POLICY=changed try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 2 ]
 [ ! -e "$work/submitted" ]
 grep -Fxq 'Grouped atomic refresh skipped: policy-changed (routes)' "$work/messages"
+rc=0
+TEST_PRECOMMIT_DRIFT=true try_grouped_refresh_transaction new-plain new || rc=$?
+[ "$rc" -eq 1 ]
+[ ! -e "$work/submitted" ]
+[ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = old-plain ]
+rm "$work/generation-drift"
 rc=0
 TEST_REJECT=1 try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 1 ]

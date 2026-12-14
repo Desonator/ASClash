@@ -509,6 +509,7 @@ type nftIPv4Set struct {
 
 type nftClashSnapshot struct {
 	sets                     map[string]nftIPv4Set
+	setDigests               map[string]string
 	groupedTransitions       int
 	unconditionalGroupedJump bool
 	groupedRules             [][]json.RawMessage
@@ -573,7 +574,8 @@ func decodeNftSnapshot(input io.Reader, response any) error {
 
 func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 	var response struct {
-		NFTables []struct {
+		SetDigests map[string]string `json:"set_digests"`
+		NFTables   []struct {
 			Set   *nftIPv4Set    `json:"set"`
 			Rule  *nftClashRule  `json:"rule"`
 			Chain *nftClashChain `json:"chain"`
@@ -582,7 +584,7 @@ func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 	if err := decodeNftSnapshot(input, &response); err != nil {
 		return nftClashSnapshot{}, err
 	}
-	snapshot := nftClashSnapshot{sets: make(map[string]nftIPv4Set)}
+	snapshot := nftClashSnapshot{sets: make(map[string]nftIPv4Set), setDigests: response.SetDigests}
 	for _, entry := range response.NFTables {
 		if chain := entry.Chain; trackedNftChain(chain) {
 			if snapshot.chains == nil {
@@ -690,6 +692,79 @@ func verifyNftIPv4Set(input io.Reader, expectedPath, name, textPath string, read
 type nftIPv4RangeReader func(string) ([]ipv4Range, error)
 
 var readLiveNftIPv4Ranges nftIPv4RangeReader
+
+// nft policy evidence retains the complete terse rule/chain metadata and
+// hashes canonical IPv4 intervals without embedding them in the snapshot.
+func writeLiveNftPolicy(input io.Reader, output io.Writer, readSet nftIPv4RangeReader) error {
+	var evidence struct {
+		NFTables   []json.RawMessage `json:"nftables"`
+		SetDigests map[string]string `json:"set_digests"`
+	}
+	if err := decodeNftSnapshot(input, &evidence); err != nil {
+		return err
+	}
+	evidence.SetDigests = make(map[string]string)
+	hasGroupedChain, groupedJump := false, false
+	for _, entry := range evidence.NFTables {
+		var object struct {
+			Set   *nftIPv4Set     `json:"set"`
+			Map   json.RawMessage `json:"map"`
+			Chain *nftClashChain  `json:"chain"`
+			Rule  *nftClashRule   `json:"rule"`
+		}
+		if err := json.Unmarshal(entry, &object); err != nil {
+			return err
+		}
+		if len(object.Map) != 0 {
+			return fmt.Errorf("unsupported map in nft policy evidence")
+		}
+		if chain := object.Chain; trackedNftChain(chain) && chain.Name == "CLASH_GROUPED" {
+			hasGroupedChain = true
+		}
+		if rule := object.Rule; rule != nil && rule.Family == "inet" && rule.Table == "clash" &&
+			rule.Chain == "CLASH_MARK" && len(rule.Expr) == 1 {
+			var expression struct {
+				Jump struct{ Target string } `json:"jump"`
+			}
+			if err := json.Unmarshal(rule.Expr[0], &expression); err != nil {
+				return err
+			}
+			if expression.Jump.Target == "CLASH_GROUPED" {
+				if groupedJump {
+					return fmt.Errorf("nft policy contains duplicate grouped jumps")
+				}
+				groupedJump = true
+			}
+		}
+		set := object.Set
+		if set == nil {
+			continue
+		}
+		if set.Family != "inet" || set.Table != "clash" || set.Name == "" ||
+			string(set.Type) != `"ipv4_addr"` || !slices.Equal(set.Flags, []string{"interval"}) {
+			return fmt.Errorf("unsupported nft policy set %q", set.Name)
+		}
+		if _, exists := evidence.SetDigests[set.Name]; exists {
+			return fmt.Errorf("duplicate nft policy set %q", set.Name)
+		}
+		ranges, err := readSet(set.Name)
+		if err != nil {
+			return fmt.Errorf("read live %s set: %w", set.Name, err)
+		}
+		sum := sha256.New()
+		var interval [8]byte
+		for _, span := range ranges {
+			binary.BigEndian.PutUint32(interval[:4], span.first)
+			binary.BigEndian.PutUint32(interval[4:], span.last)
+			sum.Write(interval[:])
+		}
+		evidence.SetDigests[set.Name] = fmt.Sprintf("%x", sum.Sum(nil))
+	}
+	if !hasGroupedChain || !groupedJump {
+		return fmt.Errorf("nft policy is missing the grouped chain or its parent jump")
+	}
+	return json.NewEncoder(output).Encode(evidence)
+}
 
 func verifyNftIPv4Ranges(sets map[string]nftIPv4Set, expected []ipv4Range, name string, merge map[string]uint64, readSet nftIPv4RangeReader) error {
 	set, exists := sets[name]
@@ -2535,7 +2610,8 @@ func verifyGroupedPolicy(input io.Reader, confirmed io.Writer, batchPath, whitel
 		// carry only rules and chain properties.
 		if _, fullSnapshot := before.sets["fakeip_whitelist"]; fullSnapshot {
 			for _, name := range []string{"direct_subnets", "proxy_servers"} {
-				if !equalNftExpressions(before.sets[name], live.sets[name]) {
+				if !equalNftExpressions(before.sets[name], live.sets[name]) ||
+					(before.setDigests != nil && (before.setDigests[name] == "" || before.setDigests[name] != live.setDigests[name])) {
 					return groupedPolicyMismatch("live %s set changed during grouped refresh", name)
 				}
 			}
@@ -3620,6 +3696,12 @@ func run(args []string) error {
 			return fmt.Errorf("reading live nft sets requires Linux")
 		}
 		return verifyGroupedPolicy(os.Stdin, os.Stdout, args[1], args[2], "", args[3], readLiveNftIPv4Ranges, args[4:]...)
+	}
+	if len(args) == 1 && args[0] == "capture-live-nft-policy" {
+		if readLiveNftIPv4Ranges == nil {
+			return fmt.Errorf("reading live nft sets requires Linux")
+		}
+		return writeLiveNftPolicy(os.Stdin, os.Stdout, readLiveNftIPv4Ranges)
 	}
 	if len(args) == 5 && args[0] == "verify-live-grouped-policy" {
 		if readLiveNftIPv4Ranges == nil {

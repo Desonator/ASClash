@@ -5050,6 +5050,28 @@ prepare_firewall_config_snapshot() {
 # Collect byte-stable evidence while the ASClash operation lock is held.
 # Capture the live policy too: cached digests alone cannot detect an fw4
 # reload or changes made by another program.
+grouped_nft_generation() {
+    GOMAXPROCS=1 /opt/clash/lib/grouped-go/cidr-intersect "$1"
+}
+
+capture_live_grouped_evidence() {
+    local output="$1" expected="${2:-}" before after
+    before=$(grouped_nft_generation nft-generation) || return 1
+    [ -z "$expected" ] || [ "$before" = "$expected" ] || return 1
+    nft -a -j -s -t list table inet clash > "$output.metadata" &&
+        GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect capture-live-nft-policy \
+            < "$output.metadata" > "$output" || return 1
+    rm -f "$output.metadata" || return 1
+    after=$(grouped_nft_generation nft-generation) || return 1
+    [ "$after" = "$before" ]
+}
+
+verify_grouped_refresh_snapshot() {
+    local stage="$1" text_snapshot="$2"
+    GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect verify-live-grouped-policy \
+        "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" "$stage/clash-before" "$text_snapshot" < "$stage/live-policy"
+}
+
 capture_grouped_refresh_policy() (
     [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = true ] || exit 1
     local verified_clash="${1:-}" previous_policy="${2:-}" clash_snapshot="${3:-}" stage
@@ -5081,15 +5103,7 @@ capture_grouped_refresh_policy() (
         ip -4 rule show > "$stage/rules" &&
         ip -4 route show table all > "$stage/routes" &&
         nft -s -t list table inet fw4 > "$stage/fw4" || exit 1
-    nft -s list table inet clash > "$stage/clash-text" || exit 1
-    awk '
-        $1 == "chain" { chain=$2; if (chain == "CLASH_GROUPED") grouped=1 }
-        $1 == "}" { chain="" }
-        chain == "CLASH_MARK" && $1 == "jump" && $2 == "CLASH_GROUPED" { jumps++ }
-        END { exit !(grouped && jumps == 1) }
-    ' "$stage/clash-text" || exit 1
-    rm -f "$stage/clash-text" || exit 1
-    nft -j -s list table inet clash > "$stage/clash" || exit 1
+    capture_live_grouped_evidence "$stage/clash" || exit 1
     cmp -s "$CONFIG_FILE" "$stage/config" && cmp -s "$SETTINGS_FILE" "$stage/settings" || exit 1
     local mode table
     mode=$(sed -n 's/^PROXY_MODE=//p' "$stage/settings") || exit 1
@@ -5328,7 +5342,7 @@ confirm_start_dns_policy() (
 try_grouped_refresh_transaction() (
     local whitelist_digest="$1" source_digest="$2"
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
-    local batch=/tmp/clash/fakeip_port_groups.nft stage checksum udp_mark="$MARK_TPROXY"
+    local batch=/tmp/clash/fakeip_port_groups.nft stage checksum udp_mark="$MARK_TPROXY" expected_generation
     fallback() {
         msg "Grouped atomic refresh skipped: $*"
         exit 2
@@ -5361,11 +5375,19 @@ try_grouped_refresh_transaction() (
         printf '%s\n' "$source_digest" > "$stage/applied" &&
         printf '%s\n' "$whitelist_digest" > "$stage/whitelist" || fallback staging-failed
     # Keep the same snapshot that is hashed for the pre-commit policy comparison.
-    capture_grouped_refresh_policy "" "" "$stage/clash-before" > "$stage/current" || fallback live-policy-unavailable
+    if ! expected_generation=$(grouped_nft_generation nft-next-generation) ||
+       ! capture_grouped_refresh_policy "" "" "$stage/clash-before" > "$stage/current"; then
+        warn "Could not read live Fake-IP policy before refresh; keeping active nftables rules"
+        exit 1
+    fi
     if ! cmp -s "$stage/current" "$GROUPED_REFRESH_POLICY_FILE"; then
         local components
         components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
         fallback "policy-changed (${components:-unknown})"
+    fi
+    if [ "$(grouped_nft_generation nft-next-generation)" != "$expected_generation" ]; then
+        warn "Live Fake-IP policy changed before refresh; keeping active nftables rules"
+        exit 1
     fi
     # Without the whitelist confirmation the next cycle must reconcile the
     # policy, even if both desired digests revert after an interrupted commit.
@@ -5390,20 +5412,16 @@ try_grouped_refresh_transaction() (
     fi
     rm -f "$GROUPED_REFRESH_POLICY_FILE"
     local text_snapshot=""
-    if ! nft -j -s list table inet clash > "$stage/live-policy"; then
+    if ! capture_live_grouped_evidence "$stage/live-policy" "$expected_generation"; then
         warn "Fake-IP policy submitted but live sets and rules could not be read"
         exit 1
     fi
     # Some sets may omit auto-merge even when others report it in JSON.
     if nft -a -s -t list table inet clash > "$stage/live-policy.text"; then
-        if ! nft -j -s list table inet clash > "$stage/live-policy.after" ||
-           ! cmp -s "$stage/live-policy" "$stage/live-policy.after"; then
-            warn "Live Fake-IP policy changed during readback or could not be reread"
-            exit 1
-        fi
         text_snapshot="$stage/live-policy.text"
     fi
-    if ! GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-policy "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" "$stage/clash-before" "$text_snapshot" < "$stage/live-policy"; then
+    if ! verify_grouped_refresh_snapshot "$stage" "$text_snapshot" ||
+       [ "$(grouped_nft_generation nft-generation)" != "$expected_generation" ]; then
         warn "Fake-IP policy submitted but live sets and rules could not be confirmed"
         exit 1
     fi
