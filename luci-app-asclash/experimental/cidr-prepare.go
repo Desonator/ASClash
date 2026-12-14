@@ -811,6 +811,81 @@ func writeNftRollbackSet(w *bufio.Writer, name string, readSet nftIPv4RangeReade
 	return err
 }
 
+var errNftRebuildMemory = errors.New("insufficient memory while staging nftables rebuild")
+
+func nftRebuildAvailable(path string) (int64, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) == 3 && fields[0] == "MemAvailable:" && fields[2] == "kB" {
+			return strconv.ParseInt(fields[1], 10, 64)
+		}
+	}
+	return 0, scanner.Err()
+}
+
+// Stage in bounded chunks, including when a producer emits one long line.
+// The final compact batch still gets its exact submit and rollback estimates.
+func stageNftRebuild(input io.Reader, output io.Writer, available func() (int64, error)) error {
+	const prefix = "add element inet clash "
+	reader := bufio.NewReaderSize(input, 32*1024)
+	var processed, checked, entries, checkedEntries int64
+	var continuation, owned bool
+	check := func() error {
+		kib, err := available()
+		if err != nil {
+			return err
+		}
+		if kib < 20480+(768*entries+1023)/1024 {
+			return errNftRebuildMemory
+		}
+		checked, checkedEntries = processed, entries
+		return nil
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	writer := bufio.NewWriterSize(output, 32*1024)
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		if err != nil && err != io.EOF && err != bufio.ErrBufferFull {
+			return err
+		}
+		if !continuation {
+			owned = false
+			if rest, found := bytes.CutPrefix(chunk, []byte(prefix)); found {
+				name, body, found := bytes.Cut(rest, []byte(" {"))
+				owned = found && ownedIPv4Set(string(name)) && len(bytes.TrimSpace(body)) > 0 &&
+					!bytes.Equal(bytes.TrimSpace(body), []byte("}"))
+				if owned {
+					entries++
+				}
+			}
+		}
+		if owned {
+			entries += int64(bytes.Count(chunk, []byte(",")))
+		}
+		continuation = err == bufio.ErrBufferFull
+		processed += int64(len(chunk))
+		if processed-checked >= 64*1024 || entries-checkedEntries >= 1024 || err == io.EOF {
+			if err := check(); err != nil {
+				return err
+			}
+		}
+		if _, writeErr := writer.Write(chunk); writeErr != nil {
+			return writeErr
+		}
+		if err == io.EOF {
+			return writer.Flush()
+		}
+	}
+}
+
 // compactNftRebuild folds only adjacent additions to a newly declared, owned
 // set. Unrelated commands and nonadjacent mutations keep their original order.
 func compactNftRebuild(input io.Reader, output io.Writer) error {
@@ -3960,6 +4035,11 @@ func run(args []string) error {
 	if len(args) == 1 && args[0] == "compact-nft-rebuild" {
 		return compactNftRebuild(os.Stdin, os.Stdout)
 	}
+	if len(args) == 2 && args[0] == "stage-nft-rebuild" {
+		return stageNftRebuild(os.Stdin, os.Stdout, func() (int64, error) {
+			return nftRebuildAvailable(args[1])
+		})
+	}
 	if len(args) == 2 && args[0] == "write-nft-rollback-table" {
 		if readLiveNftIPv4Ranges == nil {
 			return fmt.Errorf("reading live nft sets requires Linux")
@@ -4173,6 +4253,9 @@ var runCommand = run
 
 func main() {
 	if err := runCommand(os.Args[1:]); err != nil {
+		if errors.Is(err, errNftRebuildMemory) {
+			os.Exit(75)
+		}
 		if _, ok := err.(directSubnetCacheMiss); ok {
 			os.Exit(4)
 		}

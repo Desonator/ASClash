@@ -3340,7 +3340,7 @@ apply_nft_rules_impl() {
     local server_ips="$1"
     local fake_ip_range="$2"
     local fake_ip_filter_mode="$3"
-    local nft_rebuild_dir nft_rebuild_batch file commit_rc=0 prepare_rc=0
+    local nft_rebuild_dir nft_rebuild_batch file commit_rc=0 prepare_rc=0 stage_rc=0
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local device_bypass_sources="" device_bypass_interface=""
     local nft_rebuild_replace_table=false generation required tables
@@ -3378,9 +3378,20 @@ apply_nft_rules_impl() {
             done
         ); then
             NFT_FAILURE_TRACKER="$nft_failure_file"
-            # Commit fw4 hook changes with inet clash; nft validates the
-            # complete transaction and leaves the active tables on failure.
-            if build_nft_rules "$server_ips" "$fake_ip_range" "$fake_ip_filter_mode" &&
+            # Keep the staged command stream separate from builder output.
+            # A failed producer cannot authorize a partial transaction.
+            {
+                {
+                    nft_rebuild_batch=/proc/self/fd/3
+                    if build_nft_rules "$server_ips" "$fake_ip_range" "$fake_ip_filter_mode" &&
+                       [ ! -e "$nft_failure_file" ]; then
+                        : > "$nft_rebuild_dir/staged"
+                    fi
+                } 3>&1 1>&4 |
+                    GOMAXPROCS=1 GOGC=25 "$helper" stage-nft-rebuild /proc/meminfo > "$nft_rebuild_batch"
+            } 4>&1 || stage_rc=$?
+            # Commit fw4 hook changes with inet clash in one transaction.
+            if [ "$stage_rc" -eq 0 ] && [ -e "$nft_rebuild_dir/staged" ] &&
                [ ! -e "$nft_failure_file" ] &&
                GOMAXPROCS=1 GOGC=25 "$helper" compact-nft-rebuild \
                    < "$nft_rebuild_batch" > "$nft_rebuild_dir/compact" &&
@@ -3415,7 +3426,7 @@ apply_nft_rules_impl() {
     rm -f "$previous_snapshot" "$previous_snapshot.routes"
     NFT_PREVIOUS_TABLE_SNAPSHOT=""
     NFT_PREVIOUS_TUN_FORWARD="false"
-    if [ "$prepare_rc" -eq 75 ]; then
+    if [ "$stage_rc" -eq 75 ] || [ "$prepare_rc" -eq 75 ]; then
         warn "Full firewall rebuild deferred due to limited available memory"
         return 75
     fi

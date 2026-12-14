@@ -285,6 +285,23 @@ func TestGroupedRefreshBatch(t *testing.T) {
 	}
 }
 
+func TestStageNftRebuildDefersBeforeWritingWholeBatch(t *testing.T) {
+	header := "add element inet clash direct_subnets { "
+	batch := header + strings.Repeat("192.0.2.1, ", 20000) + "192.0.2.2 }\n"
+	var output bytes.Buffer
+	if err := stageNftRebuild(strings.NewReader(batch), &output, func() (int64, error) {
+		return 22528, nil
+	}); err != errNftRebuildMemory || output.Len() >= len(batch) {
+		t.Fatalf("staged %d of %d bytes with error %v", output.Len(), len(batch), err)
+	}
+	output.Reset()
+	if err := stageNftRebuild(strings.NewReader(batch), &output, func() (int64, error) {
+		return 65536, nil
+	}); err != nil || output.String() != batch {
+		t.Fatalf("stage with headroom changed the batch or failed: %v", err)
+	}
+}
+
 func TestCompactNftRebuildPreservesOtherCommands(t *testing.T) {
 	input := "delete table inet clash\n" +
 		"add set inet clash direct_subnets { type ipv4_addr; flags interval; auto-merge; } \n" +
