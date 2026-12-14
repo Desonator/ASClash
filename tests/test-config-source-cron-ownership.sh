@@ -38,6 +38,7 @@ cron="$work/crontabs/root"
 source_job='/opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1'
 source_line="*/15 * * * * $source_job # ASCLASH:CONFIG-SOURCE"
 rules_line='*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1'
+recover_line='* * * * * [ -x /etc/init.d/clash ] && /etc/init.d/clash recover_core >/dev/null 2>&1'
 user_job="5 4 * * * /usr/bin/flock -n /tmp/custom-source.lock $source_job"
 printf '%s\n' "$source_line" "$user_job" > "$cron"
 : > "$work/edit-during-read"
@@ -67,11 +68,11 @@ grep -q 'ASCLASH:CONFIG-SOURCE' "$work/postrm-cron"
 user_rules='6 4 * * * /usr/bin/flock -n /tmp/custom-rules.lock /opt/clash/bin/clash-rules update'
 printf '%s\n' "$user_job" "$user_rules" "# $rules_line" > "$work/expected"
 cat "$work/expected" > "$cron"
-printf '%s\n' "$source_line" "* * * * * $source_job" "$rules_line" >> "$cron"
+printf '%s\n' "$source_line" "* * * * * $source_job" "$rules_line" "$recover_line" >> "$cron"
 sh "$work/postrm-cron"
 cmp "$work/expected" "$cron"
 
-# Install the stock firewall update job even when a comment names it.
+# Install the stock firewall update and recovery jobs.
 "$REAL_AWK" '/^define .*\/postinst$/ { postinst=1 }
     postinst && /CRON_FILE="\/etc\/crontabs\/root"/ { cron=1 }
     cron && /asclash-config-save source sync-cron/ { exit }
@@ -79,9 +80,9 @@ cmp "$work/expected" "$cron"
 ' "$root/luci-app-asclash/Makefile" |
     sed -e "s|/etc/crontabs/root|$cron|" \
         -e "s|/etc/init.d/cron|$work/bin/cron|" > "$work/postinst-cron"
-grep -q 'CRON_LINE=' "$work/postinst-cron"
+grep -q 'CRON_RECOVER=' "$work/postinst-cron"
 sh "$work/postinst-cron"
-printf '%s\n' "$rules_line" >> "$work/expected"
+printf '%s\n' "$rules_line" "$recover_line" >> "$work/expected"
 cmp "$work/expected" "$cron"
 sh "$work/postinst-cron"
 cmp "$work/expected" "$cron"

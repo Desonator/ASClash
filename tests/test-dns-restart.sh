@@ -8,7 +8,8 @@ sed -n -e '/^activate_clash_dns() {/,/^}/p' -e '/^restart() {/,/^}/p' \
     -e '/^wait_for_clash_stop() {/,/^}/p' \
     -e '/^abort_restart_tun_guard() {/,/^}/p' -e '/^abort_clash_stop() {/,/^}/p' \
     -e '/^stop_service() {/,/^}/p' -e '/^validate_clash_config() {/,/^}/p' -e '/^start_service() {/,/^}/p' \
-    -e '/^wait_for_clash_runtime() {/,/^}/p' -e '/^service_started() {/,/^}/p' "$script" > "$work/functions"
+    -e '/^wait_for_clash_runtime() {/,/^}/p' -e '/^service_started() {/,/^}/p' \
+    -e '/^recover_core() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
 
 record() { printf '%s\n' "$1" >> "$work/calls"; }
@@ -33,6 +34,39 @@ start() {
         return 1
     fi
 }
+
+(
+    procd_lock() { locked=true; }
+    ubus() {
+        [ "${locked:-false}" = true ] && [ "$state" != unavailable ] || return 1
+        printf '%s\n' "$state"
+    }
+    jsonfilter() {
+        case "$2:$4" in
+            'running:@.clash.instances.*.running') printf '%s\n' true ;;
+            'retrying:@.clash.instances.*.respawn.retry') printf '%s\n' 5 ;;
+            'retrying:@.clash.instances.*.running'|'failed:@.clash.instances.*.running')
+                printf '%s\n' false ;;
+            *) return 1 ;;
+        esac
+    }
+    remove_firewall_rules() { record firewall; }
+    stop_device_bypass_dns() { record bypass; }
+    stop() { stop_service && state=unregistered; }
+
+    : > "$work/calls"
+    for state in running retrying unregistered; do
+        recover_core
+        [ ! -s "$work/calls" ]
+    done
+    state=unavailable
+    if recover_core || [ -s "$work/calls" ]; then exit 1; fi
+    state=failed
+    keep_dns=true keep_firewall=true recover_core
+    recover_core
+    printf '%s\n' restore firewall bypass > "$work/expected"
+    cmp "$work/expected" "$work/calls"
+)
 
 (
     : > "$work/calls"

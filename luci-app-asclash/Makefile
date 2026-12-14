@@ -6,7 +6,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-asclash
 PKG_VERSION:=4.9.0.2
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_MAINTAINER:=Desonator <https://github.com/Desonator>
 
 # rpcd's rc.list only exposes init scripts owned by root:root.
@@ -271,16 +271,19 @@ fi
 		/etc/init.d/clash disable 2>/dev/null || true
 	fi
 
-	# Ensure periodic clash-rules update cron job exists
+	# Ensure the list refresh and crashed-core recovery jobs exist.
 	CRON_FILE="/etc/crontabs/root"
-	CRON_LINE="*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1"
+	CRON_RULES="*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1"
+	CRON_RECOVER="* * * * * [ -x /etc/init.d/clash ] && /etc/init.d/clash recover_core >/dev/null 2>&1"
 
 	[ -f "$$CRON_FILE" ] || touch "$$CRON_FILE"
 	CRON_CHANGED=0
-	if ! grep -Fxq "$$CRON_LINE" "$$CRON_FILE" 2>/dev/null; then
-		printf '%s\n' "$$CRON_LINE" >> "$$CRON_FILE" || exit 1
-		CRON_CHANGED=1
-	fi
+	for CRON_LINE in "$$CRON_RULES" "$$CRON_RECOVER"; do
+		if ! grep -Fxq "$$CRON_LINE" "$$CRON_FILE" 2>/dev/null; then
+			printf '%s\n' "$$CRON_LINE" >> "$$CRON_FILE" || exit 1
+			CRON_CHANGED=1
+		fi
+	done
 	[ "$$CRON_CHANGED" -eq 0 ] || /etc/init.d/cron restart >/dev/null 2>&1 || true
 	/opt/clash/bin/asclash-config-save source sync-cron || exit 1
 }
@@ -313,8 +316,9 @@ define Package/$(PKG_NAME)/postrm
 				interval = "*/15 * * * * " source_job
 				marker = " # ASCLASH:CONFIG-SOURCE"
 				rules = "*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1"
+				recover = "* * * * * [ -x /etc/init.d/clash ] && /etc/init.d/clash recover_core >/dev/null 2>&1"
 			}
-			$$0 != rules && $$0 != daily && $$0 != interval &&
+			$$0 != rules && $$0 != recover && $$0 != daily && $$0 != interval &&
 			$$0 != daily marker && $$0 != interval marker
 		' "$$CRON_SNAPSHOT" > "$$CRON_STAGE" || exit 1
 		cmp -s "$$CRON_STAGE" "$$CRON_SNAPSHOT" && exit 0

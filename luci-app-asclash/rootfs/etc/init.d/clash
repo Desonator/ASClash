@@ -4,6 +4,8 @@ START=21
 STOP=79
 USE_PROCD=1
 
+extra_command "recover_core" "Restore normal networking after Clash exhausts its restart attempts"
+
 CLASH_DIR="/opt/clash"
 CLASH_BIN="${CLASH_DIR}/bin/clash"
 CLASH_RULES="${CLASH_DIR}/bin/clash-rules"
@@ -847,6 +849,22 @@ setup_dns_and_confirm_policy() (
 	fi
 	return 0
 )
+
+recover_core() {
+	local status running respawn
+	# Use the same lock as the normal start and stop actions. Read the
+	# status after locking so a queued check cannot undo a successful start.
+	procd_lock
+	status=$(ubus call service list '{"name":"clash"}') || return 1
+	running=$(jsonfilter -s "$status" -e '@.clash.instances.*.running') || return 0
+	[ "$running" = false ] || return 0
+	# procd keeps the respawn object while retries are active and removes
+	# it after the final failure. A stopped instance alone is insufficient.
+	respawn=$(jsonfilter -s "$status" -e '@.clash.instances.*.respawn.retry') || respawn=""
+	[ -z "$respawn" ] || return 0
+	msg "WARNING: Clash exhausted its restart attempts; restoring normal networking"
+	keep_dns=false keep_firewall=false stop
+}
 
 service_triggers() {
 	procd_add_reload_trigger "clash"
