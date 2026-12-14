@@ -242,12 +242,18 @@ grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
     hash() { :; }
     update_rules() { rm -f "$GROUPED_FAKEIP_DIGEST_FILE"; }
     apply_firewall_policy_with_capture() {
+        [ "${TEST_DEFER_FULL:-false}" != true ] || return 75
         printf '%s\n' "$1" >> "$work/rebuilds"
         rm -f "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
     }
 
     printf '%s\n' old > "$GROUPED_FAKEIP_DIGEST_FILE"
     printf '%s\n' old > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
+    TEST_DEFER_FULL=true run_update_cycle update ready
+    [ "$ASCLASH_LIST_CYCLE_PHASE" = deferred ]
+    [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
+    [ ! -e "$work/rebuilds" ]
+    printf '%s\n' old > "$GROUPED_FAKEIP_DIGEST_FILE"
     run_update_cycle update ready
     [ "$(cat "$work/rebuilds")" = update ]
     [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]

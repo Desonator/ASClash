@@ -392,7 +392,12 @@ start_snapshot=$(cat "$work/start-snapshot")
 [ -n "$start_snapshot" ] && [ ! -e "$start_snapshot" ]
 apply_status=0
 restart_unlocked
-[ -e "$work/stopped" ]
+[ ! -e "$work/stopped" ]
+apply_status=75
+status=0
+restart_unlocked || status=$?
+[ "$status" -eq 75 ]
+[ ! -e "$work/stopped" ]
 start_snapshot=$(cat "$work/start-snapshot")
 [ -n "$start_snapshot" ] && [ ! -e "$start_snapshot" ]
 cp "$work/config-parser.txt" "$work/parser-report-before"

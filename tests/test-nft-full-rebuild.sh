@@ -236,6 +236,25 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     printf "replacement\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
     printf "original-plain\n" > "$FAKEIP_WHITELIST_DIGEST_FILE"
     PROXY_MODE=redirect_tproxy
+    for available in 1 20480; do
+        printf "MemAvailable: %s kB\n" "$available" > "$w/rebuild-meminfo"
+        rc=0
+        (
+            awk() {
+                if [ "${2:-}" = /proc/meminfo ]; then
+                    command awk "$1" "$w/rebuild-meminfo" "$3" "$4"
+                else
+                    command awk "$@"
+                fi
+            }
+            apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+        ) || rc=$?
+        [ "$rc" -eq 75 ]
+        command nft -s list table inet clash | cmp - "$w/before"
+        command nft -s list table inet fw4 | cmp - "$w/fw4-before"
+        [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
+        [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = original-plain ]
+    done
     if FAIL_NFT_COMMIT=true apply_nft_rules_impl "" 198.18.0.0/15 whitelist; then
         echo "invalid transaction unexpectedly committed" >&2; exit 1
     fi

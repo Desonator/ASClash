@@ -3294,13 +3294,40 @@ snapshot_nft_rollback_table() (
     [ "$after" = "$generation" ] && [ -s "$output" ]
 )
 
+nft_rebuild_memory_available() {
+    # Reserve 20 MiB for fixed costs, then allow 768 bytes per named-set entry
+    # plus the transaction text. Check the larger of apply and rollback.
+    awk '
+        FILENAME == ARGV[1] {
+            if ($1 == "MemAvailable:" && $3 == "kB") available = $2
+            next
+        }
+        {
+            bytes[FILENAME] += length($0) + 1
+            if (/^add set inet clash (direct_subnets|proxy_servers|fakeip_whitelist|fp_[0-9a-f]+) .* elements = \{ /)
+                entries[FILENAME] += 1 + gsub(/,/, "&")
+        }
+        END {
+            for (path in bytes) {
+                size = bytes[path] + 768 * entries[path]
+                if (size > peak) peak = size
+            }
+            exit !(available >= 20480 + int((peak + 1023) / 1024))
+        }
+    ' /proc/meminfo "${1:-/dev/null}" "${2:-/dev/null}"
+}
+
 apply_nft_rules_impl() {
     local server_ips="$1"
     local fake_ip_range="$2"
     local fake_ip_filter_mode="$3"
-    local nft_rebuild_dir nft_rebuild_batch file commit_rc=0
+    local nft_rebuild_dir nft_rebuild_batch file commit_rc=0 deferred=false
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local device_bypass_sources="" device_bypass_interface=""
+    if ! nft_rebuild_memory_available; then
+        warn "Full firewall rebuild deferred due to limited available memory"
+        return 75
+    fi
     if [ ! -e /tmp/clash/device-bypass.suspended ] && ! prepare_device_bypass; then
         warn "Device bypass requires an independent TCP/UDP DNS listener and a known LAN interface"
         printf 'suspended\n' > /tmp/clash/device-bypass.suspended || return 1
@@ -3357,8 +3384,10 @@ apply_nft_rules_impl() {
                  { stage_rebuild_bypass_sets "$nft_rebuild_dir" "$server_ips" &&
                    GOMAXPROCS=1 /opt/clash/lib/grouped-go/cidr-intersect nft-next-generation \
                        > "$nft_rebuild_dir/expected-generation"; }; }; then
-                if [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] ||
-                   mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$nft_rebuild_dir/previous-whitelist"; then
+                if ! nft_rebuild_memory_available "$nft_rebuild_batch" "$NFT_PREVIOUS_TABLE_SNAPSHOT"; then
+                    deferred=true
+                elif { [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] ||
+                       mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$nft_rebuild_dir/previous-whitelist"; }; then
                     profile_run firewall_nft_commit command nft -f "$nft_rebuild_batch" || commit_rc=$?
                     if [ "$commit_rc" -eq 0 ]; then
                         NFT_FAILURE_TRACKER=""
@@ -3381,6 +3410,10 @@ apply_nft_rules_impl() {
     rm -f "$previous_snapshot" "$previous_snapshot.routes"
     NFT_PREVIOUS_TABLE_SNAPSHOT=""
     NFT_PREVIOUS_TUN_FORWARD="false"
+    if [ "$deferred" = true ]; then
+        warn "Full firewall rebuild deferred due to limited available memory"
+        return 75
+    fi
     if [ "$commit_rc" -gt 128 ]; then
         warn "Replacement nftables submission was interrupted; active rules are unconfirmed"
     else
@@ -4622,7 +4655,6 @@ collect_firewall_server_ips() {
 apply_firewall_policy() {
     local reason="$1"
     local restart_reuse_provider_evidence="${restart_reuse_provider_evidence:-}"
-    rm -f "$GROUPED_REFRESH_POLICY_FILE"
     if [ "$reason" = startup ]; then
         msg "DEBUG: Starting Clash rules script"
     fi
@@ -4637,6 +4669,12 @@ apply_firewall_policy() {
         msg "ERROR: Clash config file not found: $CONFIG_FILE"
         set_list_progress "failed"
         return 1
+    fi
+    if ! nft_rebuild_memory_available; then
+        warn "Full firewall rebuild deferred due to limited available memory"
+        ASCLASH_UPDATE_DEFERRED=true
+        set_list_progress "deferred"
+        return 75
     fi
 
     # Load all settings once from the file
@@ -4749,9 +4787,11 @@ apply_firewall_policy() {
 
     set_list_progress "applying"
     msg "DEBUG: Using nftables for traffic redirection"
-    rm -f "$PROXY_SERVERS_APPLIED_FILE" || return 1
-    local rebuild_confirmed=true
+    local rebuild_confirmed=true apply_rc
     if apply_nft_rules "$server_ips" "$fake_ip_range" "$fake_ip_filter_mode"; then
+        if ! rm -f "$PROXY_SERVERS_APPLIED_FILE" "$GROUPED_REFRESH_POLICY_FILE"; then
+            warn "Could not invalidate the previous firewall confirmations"
+        fi
         if ! profile_run firewall_policy_routing setup_routing_rules; then
             warn "Policy-routing setup failed; rolling back nftables rules"
             teardown_routing_rules
@@ -4783,6 +4823,12 @@ apply_firewall_policy() {
             rm -f "$NFT_PREVIOUS_TABLE_SNAPSHOT" "$NFT_PREVIOUS_TABLE_SNAPSHOT.routes"
         NFT_PREVIOUS_TABLE_SNAPSHOT=""
     else
+        apply_rc=$?
+        if [ "$apply_rc" -eq 75 ]; then
+            ASCLASH_UPDATE_DEFERRED=true
+            set_list_progress "deferred"
+            return 75
+        fi
         msg "ERROR: Failed to apply nftables rules"
         set_list_progress "failed"
         return 1
@@ -4822,6 +4868,11 @@ commit firewall
 UCI_EOF
             msg "DEBUG: Registered fw4 include hook: /var/etc/asclash.include"
             ;;
+        *)
+            if [ "${firewall_restart_requested:-false}" = true ]; then
+                remove_firewall_reload_hook
+            fi
+            ;;
     esac
     if [ "$ASCLASH_LIST_CYCLE_ACTIVE" != "true" ]; then
         write_list_diagnostics || warn "Could not save startup timing diagnostics"
@@ -4847,6 +4898,14 @@ UCI_EOF
     fi
 }
 
+remove_firewall_reload_hook() {
+    # Delete the UCI entry first so fw4 cannot call a missing include file.
+    uci -q delete firewall.asclash 2>/dev/null
+    uci -q delete firewall.ssclash 2>/dev/null
+    uci -q commit firewall 2>/dev/null
+    rm -f /var/etc/asclash.include /var/etc/ssclash.include
+}
+
 stop_unlocked() {
     msg "DEBUG: Stopping Clash rules script"
     rm -f "$GROUPED_REFRESH_POLICY_FILE"
@@ -4866,12 +4925,7 @@ stop_unlocked() {
         return 1
     fi
 
-    # Remove the fw4 include hook registered in start().  Delete the UCI entry
-    # first so that a concurrent fw4 reload does not try to run a missing file.
-    uci -q delete firewall.asclash 2>/dev/null
-    uci -q delete firewall.ssclash 2>/dev/null
-    uci -q commit firewall 2>/dev/null
-    rm -f /var/etc/asclash.include /var/etc/ssclash.include
+    remove_firewall_reload_hook
 
     restore_bridge_nf_call
 
@@ -4909,7 +4963,7 @@ start() {
     fi
     startup_profile=true
     profile_run firewall_start_total with_operation_lock start_unlocked || rc=$?
-    [ "$rc" -eq 0 ] || status=failed
+    case "$rc" in 0) ;; 75) status=deferred ;; *) status=failed ;; esac
     publish_startup_profile "$status" || warn "Could not save separate startup timing diagnostics"
     rm -f "$ASCLASH_PROFILE_FILE"
     return "$rc"
@@ -4920,8 +4974,8 @@ stop() {
 }
 
 restart_firewall_unlocked() {
+    local firewall_restart_requested=true
     [ -f "$CONFIG_FILE" ] || return 1
-    stop_unlocked || return 1
     apply_firewall_policy_with_capture startup
 }
 
@@ -5552,6 +5606,10 @@ run_update_cycle() {
                     2)
                         msg "Grouped fakeip sources changed, rebuilding nftables rules"
                         apply_firewall_policy_with_capture update || update_rc=$?
+                        if [ "$update_rc" -eq 75 ]; then
+                            ASCLASH_UPDATE_DEFERRED=true
+                            update_rc=0
+                        fi
                         ;;
                     75)
                         ASCLASH_UPDATE_DEFERRED=true
