@@ -16,6 +16,7 @@ printf '%s\n' '{"nftables":[]}' | "$work/helper" verify-empty-grouped-policy 2>"
 [ "$rc" -eq 5 ]
 sed -n -e '/^changed_firewall_policy_components() {/,/^}/p' \
     -e '/^try_grouped_refresh_transaction() (/,/^)/p' \
+    -e '/^render_bypass_set_replacement() {/,/^}/p' \
     -e '/^grouped_policy_drift_confirmed() {/,/^}/p' \
     -e '/^run_update_cycle() {/,/^}/p' "$rules" |
     sed -e "s@/tmp/clash@$work@g" -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/functions"
@@ -43,6 +44,7 @@ EOF
 md5sum "$work/fakeip_port_groups.nft" | cut -d' ' -f1 > "$GROUPED_FAKEIP_BATCH_CHECKSUM_FILE"
 cp "$work/fakeip_port_groups.nft" "$work/previous"
 profile_run() { shift; "$@"; }
+bypass_set_memory_available() { [ "${TEST_LOW_MEMORY:-false}" = false ]; }
 render_grouped_port_nft_batch() { sed 's@192.0.2.0/25@192.0.2.128/25@' "$work/previous" > "$1"; }
 capture_grouped_refresh_policy() {
     if [ -n "${3:-}" ]; then
@@ -83,6 +85,10 @@ mv() {
     command mv "$@"
 }
 nft() {
+    if [ "$*" = '-a -t list table inet clash' ]; then
+        printf '%s\n' 'table inet clash {' 'set fakeip_whitelist { # handle 9' 'type ipv4_addr' 'flags interval' 'auto-merge' '}' '}'
+        return 0
+    fi
     direct='{"rule":{"family":"inet","table":"clash","chain":"CLASH_MARK","expr":[{"return":null}]}}'
     jump='{"rule":{"family":"inet","table":"clash","chain":"CLASH_MARK","expr":[{"jump":{"target":"CLASH_GROUPED"}}]}}'
     if [ "$*" = '-j -s list chain inet clash CLASH_MARK' ]; then
@@ -203,7 +209,7 @@ TEST_MIXED_AUTO_MERGE=true try_grouped_refresh_transaction new-plain new
 [ -e "$work/recorded-verified-policy" ]
 [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = new ]
 [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]
-grep -Fq 'flush set inet clash fakeip_whitelist' "$work/submitted"
+grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
 grep -Fq 'flush chain inet clash CLASH_GROUPED' "$work/submitted"
 grep -Fq '192.0.2.128/25' "$work/fakeip_port_groups.nft"
 nft -j -s list table inet clash > "$work/verified-policy"
@@ -213,7 +219,7 @@ if grep -Fq fakeip_whitelist "$work/submitted"; then
     exit 1
 fi
 grouped_refresh_force_whitelist=true try_grouped_refresh_transaction new-plain newer
-grep -Fq 'flush set inet clash fakeip_whitelist' "$work/submitted"
+grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
 
 # If every previous grouped rule is now unsupported, the digest disappears.
 # The active batch still has to be replaced, except in dry-run.
@@ -269,13 +275,19 @@ grep -Fq 'flush set inet clash fakeip_whitelist' "$work/submitted"
         printf '%s\n' next > "$GROUPED_FAKEIP_DIGEST_FILE"
     }
     # Both digests must survive a rejected batch, including on this entry point.
+    rm -f "$work/submitted"
+    TEST_LOW_MEMORY=true run_update_cycle whitelist-update ready
+    [ "$ASCLASH_LIST_CYCLE_PHASE" = deferred ]
+    [ ! -e "$work/submitted" ]
+    [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]
     if TEST_REJECT=1 run_update_cycle whitelist-update ready; then exit 1; fi
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]
     run_update_cycle whitelist-update ready
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = next ]
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = next-plain ]
-    grep -Fq 'flush set inet clash fakeip_whitelist' "$work/submitted"
+    grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
     grep -Fq 'flush chain inet clash CLASH_GROUPED' "$work/submitted"
 
     rm -f "$GROUPED_FAKEIP_DIGEST_FILE" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"

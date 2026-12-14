@@ -13,6 +13,8 @@ sed -n -e '/^update_rules() {/,/^}/p' \
     -e '/^run_update_cycle() {/,/^}/p' \
     -e '/^publish_fakeip_list_file() {/,/^}/p' \
     -e '/^refresh_fakeip_whitelist_file_impl() {/,/^}/p' \
+    -e '/^apply_fakeip_whitelist_replacement() (/,/^)/p' \
+    -e '/^render_bypass_set_replacement() {/,/^}/p' \
     -e '/^update_fakeip_whitelist_sets() {/,/^}/p' "$RULES_SCRIPT" |
     sed "s@/tmp/clash@$TEST_DIR@g; s@/opt/clash/lst@$TEST_DIR/lst@g" > "$TEST_DIR/update-function.sh"
 
@@ -49,12 +51,16 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     GROUPED_FAKEIP_DIGEST_FILE="$TEST_DIR/generated"
     GROUPED_FAKEIP_APPLIED_DIGEST_FILE="$TEST_DIR/applied"
     FAKEIP_WHITELIST_DIGEST_FILE="$TEST_DIR/whitelist"
+    FAKEIP_WHITELIST_IPS_FILE="$TEST_DIR/whitelist-ips"
+    : > "$FAKEIP_WHITELIST_IPS_FILE"
     SUBSCRIPTION_CACHE_FILE="$TEST_DIR/subscription"
     PROXY_SERVERS_APPLIED_FILE="$TEST_DIR/proxy-applied"
     : > "$PROXY_SERVERS_APPLIED_FILE"
     digest=$(sha256sum < /dev/null)
     printf '%s\n' "${digest%% *}" > "$PROXY_SERVERS_APPLIED_FILE.nft-digest"
     replace_proxy_servers() { [ -z "$(cat)" ]; }
+    bypass_set_memory_available() { [ "${low_memory:-false}" = false ]; }
+    grouped_nft_generation() { printf '%s\n' 1; }
     printf '%s\n' previous > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
     printf '%s\n' previous-plain > "$FAKEIP_WHITELIST_DIGEST_FILE"
     hash() { :; }
@@ -158,6 +164,8 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
             '-t list chain inet clash CLASH_MARK')
                 printf '%s\n' 'comment "asclash-fake-ip:198.18.0.0/15|whitelist"' ;;
             '-t list set inet clash fakeip_whitelist') return 0 ;;
+            '-a -t list table inet clash')
+                printf '%s\n' 'set fakeip_whitelist { # handle 1' 'type ipv4_addr' 'flags interval' 'auto-merge' '}' ;;
             "-f $TEST_DIR/"*)
                 [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] || exit 2
                 printf 'submit\n' >> "$TEST_DIR/plain-submissions"
@@ -165,6 +173,12 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
             *) printf '%s\n' "$*" >> "$TEST_DIR/unexpected-nft"; return 1 ;;
         esac
     }
+    ASCLASH_UPDATE_DEFERRED=false
+    low_memory=true update_fakeip_whitelist_sets
+    [ "$ASCLASH_UPDATE_DEFERRED" = true ]
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = previous-plain ]
+    [ ! -e "$TEST_DIR/plain-submissions" ]
+    ASCLASH_UPDATE_DEFERRED=false
     awk() {
         [ "${fail_awk:-false}" = false ] || return 1
         command awk "$@"

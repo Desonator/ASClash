@@ -42,6 +42,9 @@ for fn in prepare_firewall_config_snapshot with_firewall_config_snapshot start_u
     firewall_provider_content_rows grouped_provider_hashes attach_grouped_provider_hashes update_fakeip_whitelist_sets; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done | sed "s@/tmp/clash@$work/runtime@g; s@/opt/clash/lib/grouped-go/cidr-intersect@$helper@g" > "$work/functions"
+sed -n -e '/^apply_fakeip_whitelist_replacement() (/,/^)/p' \
+    -e '/^render_bypass_set_replacement() {/,/^}/p' "$rules" |
+    sed "s@/tmp/clash@$work/runtime@g" >> "$work/functions"
 . "$work/functions"
 
 CONFIG_FILE="$work/live.yaml"
@@ -49,6 +52,8 @@ cp "$work/config" "$CONFIG_FILE"
 warn() { printf '%s\n' "$*" >&2; }
 msg() { :; }
 profile_run() { shift; "$@"; }
+bypass_set_memory_available() { :; }
+grouped_nft_generation() { printf '%s\n' 1; }
 get_providers_base_dir() { printf '%s\n' "$work/providers"; }
 load_all_settings_once() { :; }
 AUTO_FAKEIP_WHITELIST=true
@@ -98,6 +103,7 @@ nft() {
         return
     fi
     case "$1" in
+        -a) printf '%s\n' 'set fakeip_whitelist { # handle 1' 'type ipv4_addr' 'flags interval' 'auto-merge' '}' ;;
         -t) [ "$*" = '-t list set inet clash fakeip_whitelist' ] ;;
         -f) cp "$2" "$work/plain-applied" ;;
         *) return 1 ;;
@@ -108,7 +114,7 @@ start_unlocked
 restart_unlocked
 run_update_cycle update ready
 with_firewall_config_snapshot report update_fakeip_whitelist_sets
-grep -Fxq 'add element inet clash fakeip_whitelist { 192.0.2.1/32 }' "$work/plain-applied"
+grep -Fq 'elements = { 192.0.2.1/32 };' "$work/plain-applied"
 cp "$work/plain-applied" "$work/plain-before"
 with_firewall_config_snapshot quiet rule_provider_files_ready --report
 with_firewall_config_snapshot quiet capture_restart_reuse_sources > "$work/reuse"

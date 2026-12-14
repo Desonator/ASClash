@@ -4147,6 +4147,25 @@ verify_live_fakeip_whitelist() (
     [ "$after" = "$generation" ]
 )
 
+apply_fakeip_whitelist_replacement() (
+    local entries="$1" stage generation submit_rc=0
+    bypass_set_memory_available "$entries" || exit 75
+    stage=$(mktemp -d /tmp/clash/.fakeip-whitelist.XXXXXX) || exit 1
+    trap 'rm -rf "$stage"' EXIT
+    trap 'exit 1' HUP INT TERM
+    generation=$(grouped_nft_generation nft-generation) || exit 1
+    render_bypass_set_replacement fakeip_whitelist "$entries" "$stage" || exit 1
+    [ "$(grouped_nft_generation nft-generation)" = "$generation" ] || exit 1
+    rm -f "$FAKEIP_WHITELIST_DIGEST_FILE" || exit 1
+    profile_run plain_nft nft -f "$stage/bypass-replacement.nft" || submit_rc=$?
+    if [ "$submit_rc" -gt 128 ]; then
+        warn "Fake-IP whitelist nft submission was interrupted; active set contents are unconfirmed"
+    elif [ "$submit_rc" -ne 0 ]; then
+        warn "Failed to update nft fakeip_whitelist set; previous set contents were preserved"
+    fi
+    [ "$submit_rc" -eq 0 ]
+)
+
 update_fakeip_whitelist_sets() {
     msg "Updating fakeip whitelist IP-CIDR sets..."
     [ -n "$ASCLASH_PROGRESS_ID" ] || ASCLASH_PROGRESS_ID="whitelist-$$"
@@ -4160,7 +4179,7 @@ update_fakeip_whitelist_sets() {
     fi
     load_all_settings_once
 
-    local fake_ip_config fake_ip_range="" fake_ip_filter_mode=""
+    local fake_ip_config fake_ip_range="" fake_ip_filter_mode="" apply_rc=0
     fake_ip_config=$(profile_run config_parse extract_fake_ip_config) || {
         ASCLASH_FAKEIP_STATE="failed"
         ASCLASH_GROUPED_STATE="failed"
@@ -4190,7 +4209,12 @@ update_fakeip_whitelist_sets() {
         msg "Fake-IP DNS inactive; clearing the derived CIDR set if present"
         set_list_progress "applying"
         if nft -t list set inet clash fakeip_whitelist >/dev/null 2>&1; then
-            if ! nft flush set inet clash fakeip_whitelist 2>/dev/null; then
+            apply_fakeip_whitelist_replacement /dev/null || apply_rc=$?
+            if [ "$apply_rc" -eq 75 ]; then
+                ASCLASH_UPDATE_DEFERRED=true
+                warn "Fake-IP whitelist refresh deferred due to limited available memory"
+                return 0
+            elif [ "$apply_rc" -ne 0 ]; then
                 ASCLASH_FAKEIP_STATE="error"
                 set_list_progress "failed"
                 warn "Could not clear the Fake-IP whitelist nft set"
@@ -4212,6 +4236,11 @@ update_fakeip_whitelist_sets() {
     ASCLASH_FAKEIP_FALLBACK="$FAKEIP_REFRESH_FALLBACK"
     ASCLASH_FAKEIP_STATE="$FAKEIP_REFRESH_STATE"
     stage_fakeip_whitelist_entries || return 1
+    if ! bypass_set_memory_available "$FAKEIP_WHITELIST_IPS_FILE"; then
+        ASCLASH_UPDATE_DEFERRED=true
+        warn "Fake-IP whitelist refresh deferred due to limited available memory"
+        return 0
+    fi
     # The generator writes only files and logger summaries.  Keep any
     # accidental stdout from nested provider converters out of SSH output.
     generate_grouped_port_sources >/dev/null || {
@@ -4273,39 +4302,12 @@ update_fakeip_whitelist_sets() {
     set_list_progress "applying"
     if hash nft 2>/dev/null; then
         if nft -t list set inet clash fakeip_whitelist >/dev/null 2>&1; then
-            local nft_batch="/tmp/clash/fakeip_whitelist_nft.$$"
-            if ! {
-                printf 'flush set inet clash fakeip_whitelist\n' &&
-                if [ -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
-                    awk '
-                        BEGIN { count=0; line="" }
-                        {
-                            if (count > 0) line = line ","
-                            line = line $0
-                            count++
-                            if (count >= 500) {
-                                print "add element inet clash fakeip_whitelist { " line " }"
-                                line = ""; count = 0
-                            }
-                        }
-                        END { if (count > 0) print "add element inet clash fakeip_whitelist { " line " }" }
-                    ' "$FAKEIP_WHITELIST_IPS_FILE"
-                fi
-            } > "$nft_batch"; then
-                rm -f "$nft_batch"
-                ASCLASH_FAKEIP_STATE="error"
-                set_list_progress "failed"
-                warn "Could not prepare the Fake-IP whitelist nft batch"
-                return 1
-            fi
-            if ! rm -f "$FAKEIP_WHITELIST_DIGEST_FILE"; then
-                rm -f "$nft_batch"
-                ASCLASH_FAKEIP_STATE="error"
-                set_list_progress "failed"
-                return 1
-            fi
-            if profile_run plain_nft nft -f "$nft_batch"; then
-                rm -f "$nft_batch"
+            apply_fakeip_whitelist_replacement "$FAKEIP_WHITELIST_IPS_FILE" || apply_rc=$?
+            if [ "$apply_rc" -eq 75 ]; then
+                ASCLASH_UPDATE_DEFERRED=true
+                warn "Fake-IP whitelist refresh deferred due to limited available memory"
+                return 0
+            elif [ "$apply_rc" -eq 0 ]; then
                 if ! verify_live_fakeip_whitelist; then
                     warn "Fake-IP whitelist submitted but live set could not be confirmed"
                     ASCLASH_FAKEIP_STATE="error"
@@ -4318,13 +4320,7 @@ update_fakeip_whitelist_sets() {
                     msg "Fakeip whitelist file is empty, nft set cleared"
                 fi
             else
-                local submit_rc=$?
-                rm -f "$nft_batch"
-                if [ "$submit_rc" -gt 128 ]; then
-                    warn "Fake-IP whitelist nft submission was interrupted; active set contents are unconfirmed"
-                else
-                    warn "Failed to update nft fakeip_whitelist set; previous set contents were preserved"
-                fi
+                warn "Could not apply atomic Fake-IP whitelist replacement"
                 ASCLASH_FAKEIP_STATE="error"
                 set_list_progress "failed"
                 return 1
@@ -5346,11 +5342,16 @@ confirm_start_dns_policy() (
 try_grouped_refresh_transaction() (
     local whitelist_digest="$1" source_digest="$2"
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
-    local batch=/tmp/clash/fakeip_port_groups.nft stage checksum udp_mark="$MARK_TPROXY" expected_generation
+    local batch=/tmp/clash/fakeip_port_groups.nft stage checksum udp_mark="$MARK_TPROXY" expected_generation replace_whitelist=false
     fallback() {
         msg "Grouped atomic refresh skipped: $*"
         exit 2
     }
+    if [ "${grouped_refresh_force_whitelist:-false}" = true ] ||
+       [ "$whitelist_digest" != "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE" 2>/dev/null)" ]; then
+        bypass_set_memory_available "$FAKEIP_WHITELIST_IPS_FILE" || exit 75
+        replace_whitelist=true
+    fi
     [ -x "$helper" ] || fallback helper-unavailable
     [ -s "$GROUPED_REFRESH_POLICY_FILE" ] || fallback baseline-missing
     [ -n "$source_digest" ] && [ -s /tmp/clash/fakeip_port_groups ] || fallback grouped-lists-empty
@@ -5365,12 +5366,7 @@ try_grouped_refresh_transaction() (
     case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) udp_mark="$MARK_TUN_UDP" ;; esac
     profile_run grouped_nft_render render_grouped_port_nft_batch "$stage/next" "$udp_mark" &&
         [ -s "$stage/next" ] || fallback render-failed
-    set -- grouped-refresh-batch "$batch" "$stage/next"
-    if [ "${grouped_refresh_force_whitelist:-false}" = true ] ||
-       [ "$whitelist_digest" != "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE" 2>/dev/null)" ]; then
-        set -- "$@" "$FAKEIP_WHITELIST_IPS_FILE"
-    fi
-    "$helper" "$@" > "$stage/transaction" || fallback transaction-build-failed
+    "$helper" grouped-refresh-batch "$batch" "$stage/next" > "$stage/transaction" || fallback transaction-build-failed
     checksum=$(md5sum "$stage/next") || fallback staging-failed
     printf '%s\n' "${checksum%% *}" > "$stage/checksum" &&
         printf 'ranges-v2|%s|%s|%s|%s' "$source_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" > "$stage/key" || fallback staging-failed
@@ -5388,6 +5384,14 @@ try_grouped_refresh_transaction() (
         local components
         components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
         fallback "policy-changed (${components:-unknown})"
+    fi
+    if [ "$replace_whitelist" = true ]; then
+        bypass_set_memory_available "$FAKEIP_WHITELIST_IPS_FILE" || exit 75
+        if ! render_bypass_set_replacement fakeip_whitelist "$FAKEIP_WHITELIST_IPS_FILE" "$stage" ||
+           ! cat "$stage/bypass-replacement.nft" >> "$stage/transaction"; then
+            warn "Could not prepare atomic Fake-IP whitelist replacement; keeping the active policy"
+            exit 1
+        fi
     fi
     if [ "$(grouped_nft_generation nft-next-generation)" != "$expected_generation" ]; then
         warn "Live Fake-IP policy changed before refresh; keeping active nftables rules"
@@ -5545,6 +5549,10 @@ run_update_cycle() {
                         msg "Grouped fakeip sources changed, rebuilding nftables rules"
                         apply_firewall_policy_with_capture update || update_rc=$?
                         ;;
+                    75)
+                        ASCLASH_UPDATE_DEFERRED=true
+                        warn "Grouped Fake-IP refresh deferred due to limited available memory"
+                        ;;
                     *) update_rc=1; ASCLASH_FAKEIP_STATE="error"; ASCLASH_GROUPED_STATE="error" ;;
                 esac
             else
@@ -5659,10 +5667,13 @@ bypass_set_memory_available() {
 }
 
 render_bypass_set_replacement() {
-    local set_name="$1" entries="$2" work="$3" chain field handle
+    local set_name="$1" entries="$2" work="$3" chain field handle expression
     local temporary_set=asclash_bypass_update
-    case "$set_name" in direct_subnets|proxy_servers) ;; *) return 1 ;; esac
-    nft -a -s -t list table inet clash > "$work/bypass-table" || return 1
+    case "$set_name" in
+        direct_subnets|proxy_servers) nft -a -s -t list table inet clash ;;
+        fakeip_whitelist) nft -a -t list table inet clash ;;
+        *) return 1 ;;
+    esac > "$work/bypass-table" || return 1
     awk -v set_name="$set_name" '
         $1 == "set" && $2 == set_name && $3 == "{" {
             if (found++) exit 1
@@ -5676,11 +5687,22 @@ render_bypass_set_replacement() {
         }
         $1 == "chain" && $3 == "{" { chain = $2 }
         $0 ~ ("@" set_name "([^[:alnum:]_]|$)") {
+            if (set_name == "fakeip_whitelist") {
+                if (chain == "output") match_prefix = "meta mark 0x0+ "
+                else if (chain == "CLASH_MARK") match_prefix = ""
+                else exit 1
+                if ($0 !~ ("^[[:space:]]*ip daddr @fakeip_whitelist " match_prefix "meta l4proto (tcp|udp) counter packets [0-9]+ bytes [0-9]+ meta mark set 0x[0-9a-f]+ # handle [0-9]+$")) exit 1
+                expression = $0
+                sub(/^[[:space:]]*ip daddr @fakeip_whitelist /, "", expression)
+                sub(/ # handle [0-9]+$/, "", expression)
+                print chain, $NF, "daddr", expression
+                next
+            }
             if ((chain != "CLASH_MARK" && chain != "output") ||
                 ($2 != "daddr" && !(set_name == "proxy_servers" && chain == "output" && $2 == "saddr")) ||
                 $0 !~ ("^[[:space:]]*ip " $2 " @" set_name " return # handle [0-9]+$") ||
                 seen[chain, $2]++) exit 1
-            print chain, $2, $NF
+            print chain, $NF, $2, "return"
         }
         END {
             if (found != 1 || type != 1 || interval != 1 || merge != 1 ||
@@ -5691,8 +5713,8 @@ render_bypass_set_replacement() {
     # name. Both rule replacements and temporary-set cleanup commit together.
     {
         printf 'create set inet clash %s { type ipv4_addr; flags interval; }\n' "$temporary_set" || return 1
-        while read -r chain field handle; do
-            printf 'replace rule inet clash %s handle %s ip %s @%s return\n' "$chain" "$handle" "$field" "$temporary_set" || return 1
+        while read -r chain handle field expression; do
+            printf 'replace rule inet clash %s handle %s ip %s @%s %s\n' "$chain" "$handle" "$field" "$temporary_set" "$expression" || return 1
         done < "$work/bypass-rules"
         printf 'delete set inet clash %s\n' "$set_name" || return 1
         awk -v set_name="$set_name" 'BEGIN { printf "create set inet clash %s { type ipv4_addr; flags interval; auto-merge;", set_name }
@@ -5705,8 +5727,8 @@ render_bypass_set_replacement() {
                  if (n) printf " };"
                  print " }"
              }' "$entries" || return 1
-        while read -r chain field handle; do
-            printf 'replace rule inet clash %s handle %s ip %s @%s return\n' "$chain" "$handle" "$field" "$set_name" || return 1
+        while read -r chain handle field expression; do
+            printf 'replace rule inet clash %s handle %s ip %s @%s %s\n' "$chain" "$handle" "$field" "$set_name" "$expression" || return 1
         done < "$work/bypass-rules"
         printf 'delete set inet clash %s\n' "$temporary_set"
     } > "$work/bypass-replacement.nft"

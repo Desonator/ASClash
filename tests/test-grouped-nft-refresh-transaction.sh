@@ -12,6 +12,7 @@ add chain inet clash CLASH_GROUPED
 add set inet clash fakeip_whitelist { type ipv4_addr; flags interval; auto-merge; }
 add rule inet clash CLASH_MARK ip daddr 127.0.0.0/8 return
 add rule inet clash CLASH_MARK jump CLASH_GROUPED
+add rule inet clash CLASH_MARK ip daddr @fakeip_whitelist meta l4proto tcp counter packets 17 bytes 680 meta mark set 0x0001
 add rule inet clash CLASH_MARK meta l4proto tcp counter meta mark set 0x0001
 EOF
 cat > "$work/old" <<'EOF'
@@ -31,7 +32,7 @@ sed -e 's@192.0.2.0/25@192.0.2.128/25@g' -e '/fp_abcdef012345/d' "$work/old" > "
 printf '%s\n' 192.0.2.128/25 > "$work/old-whitelist"
 printf '%s\n' 192.0.2.0/25 > "$work/new-whitelist"
 "$work/helper" grouped-refresh-batch "$work/empty" "$work/old" "$work/old-whitelist" > "$work/seed"
-"$work/helper" grouped-refresh-batch "$work/old" "$work/new" "$work/new-whitelist" > "$work/refresh"
+"$work/helper" grouped-refresh-batch "$work/old" "$work/new" > "$work/refresh"
 if grep -Eq '^(add|delete) (set|element) inet clash fp_000000000000\b' "$work/refresh"; then
     echo 'unchanged set was rewritten' >&2
     exit 1
@@ -42,9 +43,8 @@ if "$work/helper" grouped-refresh-batch "$work/old" "$work/new" "$work/invalid-w
     echo 'invalid whitelist unexpectedly accepted' >&2
     exit 1
 fi
-cp "$work/refresh" "$work/rejected"
-printf '%s\n' 'delete chain inet clash no_such_chain' >> "$work/rejected"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
+sed -n '/^render_bypass_set_replacement() {/,/^}/p' "$rules" > "$work/replacement"
 sed -n '/^run_grouped_nft_batch() (/,/^)/p' "$rules" |
     sed "s@/tmp/clash/.grouped-chain@$work/.grouped-chain@g" > "$work/submit"
 
@@ -54,6 +54,12 @@ unshare -Urn sh -eu -c '
     nft=$2
     "$nft" -f "$w/initial"
     "$nft" -f "$w/seed"
+    nft() { command "$nft" "$@"; }
+    . "$w/replacement"
+    render_bypass_set_replacement fakeip_whitelist "$w/new-whitelist" "$w"
+    cat "$w/bypass-replacement.nft" >> "$w/refresh"
+    cp "$w/refresh" "$w/rejected"
+    printf "%s\n" "delete chain inet clash no_such_chain" >> "$w/rejected"
     "$nft" -j -s list chain inet clash CLASH_MARK > "$w/parent-before.json"
     "$nft" -a list table inet clash > "$w/before"
     if "$nft" -f "$w/rejected" 2>"$w/error"; then
@@ -63,8 +69,13 @@ unshare -Urn sh -eu -c '
     "$nft" -a list table inet clash > "$w/after-rejection"
     cmp "$w/before" "$w/after-rejection"
     "$nft" -f "$w/refresh"
+    "$nft" -a list chain inet clash CLASH_MARK | grep -Fq "counter packets 17 bytes 680"
     "$nft" list chain inet clash CLASH_MARK > "$w/parent"
     "$nft" list table inet clash > "$w/incremental"
+    "$nft" list chain inet clash CLASH_GROUPED > "$w/incremental-grouped"
+    for set in fakeip_whitelist fp_000000000000 fp_0123456789ab; do
+        "$nft" list set inet clash "$set" > "$w/incremental-$set"
+    done
     "$nft" list set inet clash fakeip_whitelist | grep -Fq "192.0.2.0/25"
     "$nft" -j -s list set inet clash fakeip_whitelist > "$w/live-whitelist"
     "$w/helper" verify-fakeip-whitelist "$w/new-whitelist" < "$w/live-whitelist"
@@ -142,9 +153,14 @@ unshare -Urn sh -eu -c '
     nft() { command "$nft" "$@"; }
     grouped_use_regular_chain=true run_grouped_nft_batch check "$w/new"
     grouped_use_regular_chain=true run_grouped_nft_batch apply "$w/new"
-    "$nft" list table inet clash > "$w/full"
-    cmp "$w/full" "$w/incremental"
+    "$nft" list chain inet clash CLASH_MARK | cmp - "$w/parent"
+    "$nft" list chain inet clash CLASH_GROUPED | cmp - "$w/incremental-grouped"
+    for set in fakeip_whitelist fp_000000000000 fp_0123456789ab; do
+        "$nft" list set inet clash "$set" | cmp - "$w/incremental-$set"
+    done
 
+    handle=$("$nft" -a list chain inet clash CLASH_MARK | awk "/@fakeip_whitelist/ {print \$NF}")
+    "$nft" delete rule inet clash CLASH_MARK handle "$handle"
     "$nft" delete set inet clash fakeip_whitelist
     "$nft" "add set inet clash fakeip_whitelist { type ipv4_addr; flags interval; }"
     "$nft" "add element inet clash fakeip_whitelist { 192.0.2.0/25 }"
@@ -161,9 +177,10 @@ unshare -Urn sh -eu -c '
 
     "$nft" -j -s list table inet clash | sed "s/\"auto-merge\":[[:space:]]*true,[[:space:]]*//g" > "$w/legacy-table"
     "$nft" -a -s -t list table inet clash > "$w/legacy-text"
-    "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/parent-before.json" "$w/legacy-text" < "$w/legacy-table"
+    "$nft" -j -s list chain inet clash CLASH_MARK > "$w/legacy-parent.json"
+    "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/legacy-parent.json" "$w/legacy-text" < "$w/legacy-table"
     sed "s/# handle [0-9][0-9]*/# handle 999999/g" "$w/legacy-text" > "$w/wrong-handles"
-    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/parent-before.json" "$w/wrong-handles" < "$w/legacy-table" 2> "$w/verify-error"; then
+    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/legacy-parent.json" "$w/wrong-handles" < "$w/legacy-table" 2> "$w/verify-error"; then
         echo "Accepted auto-merge evidence for a different set handle" >&2
         exit 1
     fi
