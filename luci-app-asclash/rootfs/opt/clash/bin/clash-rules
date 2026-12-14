@@ -3279,6 +3279,22 @@ apply_nft_rules() {
     profile_run firewall_apply apply_nft_rules_impl "$@"
 }
 
+snapshot_nft_rollback_table() (
+    local output="$1" generation after
+    local helper=/opt/clash/lib/grouped-go/cidr-intersect
+    trap 'rm -f "$output.metadata"' EXIT
+    trap 'exit 1' HUP INT TERM
+    generation=$(grouped_nft_generation nft-generation) || exit 1
+    # Keep counters and anonymous rule operands. Named set contents are
+    # appended as separate commands in the same replay transaction.
+    command nft -a -t list table inet clash > "$output" &&
+        command nft -a -j -s -t list table inet clash > "$output.metadata" &&
+        GOMAXPROCS=1 GOGC=25 "$helper" write-nft-rollback-elements "$output" \
+            < "$output.metadata" >> "$output" || exit 1
+    after=$(grouped_nft_generation nft-generation) || exit 1
+    [ "$after" = "$generation" ] && [ -s "$output" ]
+)
+
 apply_nft_rules_impl() {
     local server_ips="$1"
     local fake_ip_range="$2"
@@ -3295,7 +3311,7 @@ apply_nft_rules_impl() {
 	NFT_PREVIOUS_TUN_FORWARD="false"
 	mkdir -p /tmp/clash || return 1
 	if command nft -t list table inet clash >/dev/null 2>&1; then
-		if ! command nft list table inet clash > "$previous_snapshot" 2>/dev/null || [ ! -s "$previous_snapshot" ]; then
+		if ! profile_run firewall_nft_rollback_snapshot snapshot_nft_rollback_table "$previous_snapshot"; then
 			rm -f "$previous_snapshot"
 			warn "Could not snapshot the active nftables ruleset; refusing to replace it"
 			return 1

@@ -222,6 +222,11 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     repair_forward_rules
     [ "$(command nft list table inet fw4 | grep -c asclash-fwd)" -eq 3 ]
     command nft list chain inet fw4 forward | grep -q foreign
+    command nft add chain inet clash rollback_verification
+    command nft add rule inet clash rollback_verification tcp dport "{ 443, 8443 }" \
+        counter packets 17 bytes 256 comment rollback-fixture
+    command nft add element inet clash proxy_servers \
+        "{ 0.0.0.0, 198.51.100.1-198.51.100.13, 203.0.113.0/24, 255.255.255.255 }"
     command nft -s list table inet clash > "$w/before"
     command nft -s list table inet fw4 > "$w/fw4-before"
     printf "replacement\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
@@ -242,6 +247,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     command nft list chain inet clash CLASH_GROUPED | grep -q "@fp_0123456789ab"
     ! command nft list table inet fw4 | grep -q asclash-fwd
     rollback_nft_rules "" || :
+    command nft list chain inet clash rollback_verification | grep -Fq "counter packets 17 bytes 256"
     command nft -s list table inet clash > "$w/after"
     command nft -s list table inet fw4 > "$w/fw4-after"
     cmp "$w/before" "$w/after"

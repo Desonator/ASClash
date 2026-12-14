@@ -693,6 +693,68 @@ type nftIPv4RangeReader func(string) ([]ipv4Range, error)
 
 var readLiveNftIPv4Ranges nftIPv4RangeReader
 
+// writeNftRollbackElements appends the entries omitted by a terse table dump.
+// Named sets in an ASClash-owned table are plain auto-merged IPv4 intervals.
+func writeNftRollbackElements(input io.Reader, output io.Writer, textPath string, readSet nftIPv4RangeReader) error {
+	var metadata struct {
+		NFTables []struct {
+			Set *nftIPv4Set     `json:"set"`
+			Map json.RawMessage `json:"map"`
+		} `json:"nftables"`
+	}
+	if err := decodeNftSnapshot(input, &metadata); err != nil {
+		return err
+	}
+	merge, err := readNftAutoMerge(textPath)
+	if err != nil {
+		return err
+	}
+	w := bufio.NewWriter(output)
+	for _, object := range metadata.NFTables {
+		if len(object.Map) != 0 {
+			return fmt.Errorf("unsupported map in nft rollback snapshot")
+		}
+		set := object.Set
+		if set == nil {
+			continue
+		}
+		switch set.Name {
+		case "fakeip_whitelist", "proxy_servers", "direct_subnets":
+		default:
+			if !groupedSetName.MatchString(set.Name) {
+				return fmt.Errorf("unsupported nft rollback set %q", set.Name)
+			}
+		}
+		if set.Family != "inet" || set.Table != "clash" || string(set.Type) != `"ipv4_addr"` ||
+			!slices.Equal(set.Flags, []string{"interval"}) || len(set.Elem) != 0 ||
+			(set.Merge != nil && !*set.Merge) || (set.Merge == nil && (set.Handle == 0 || merge[set.Name] != set.Handle)) {
+			return fmt.Errorf("unsupported metadata for nft rollback set %q", set.Name)
+		}
+		ranges, err := readSet(set.Name)
+		if err != nil {
+			return fmt.Errorf("snapshot %s for rollback: %w", set.Name, err)
+		}
+		const chunkSize = 500
+		line := make([]byte, 0, 36*chunkSize+64)
+		for chunk := range slices.Chunk(ranges, chunkSize) {
+			line = append(line[:0], "add element inet clash "...)
+			line = append(line, set.Name...)
+			line = append(line, " { "...)
+			for i, span := range chunk {
+				if i != 0 {
+					line = append(line, ", "...)
+				}
+				line = appendNFTIPv4Interval(line, span)
+			}
+			line = append(line, " }\n"...)
+			if _, err := w.Write(line); err != nil {
+				return err
+			}
+		}
+	}
+	return w.Flush()
+}
+
 // nft policy evidence retains the complete terse rule/chain metadata and
 // hashes canonical IPv4 intervals without embedding them in the snapshot.
 func writeLiveNftPolicy(input io.Reader, output io.Writer, readSet nftIPv4RangeReader) error {
@@ -3702,6 +3764,12 @@ func run(args []string) error {
 			return fmt.Errorf("reading live nft sets requires Linux")
 		}
 		return writeLiveNftPolicy(os.Stdin, os.Stdout, readLiveNftIPv4Ranges)
+	}
+	if len(args) == 2 && args[0] == "write-nft-rollback-elements" {
+		if readLiveNftIPv4Ranges == nil {
+			return fmt.Errorf("reading live nft sets requires Linux")
+		}
+		return writeNftRollbackElements(os.Stdin, os.Stdout, args[1], readLiveNftIPv4Ranges)
 	}
 	if len(args) == 5 && args[0] == "verify-live-grouped-policy" {
 		if readLiveNftIPv4Ranges == nil {
