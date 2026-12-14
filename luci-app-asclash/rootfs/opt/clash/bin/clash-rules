@@ -3335,15 +3335,12 @@ apply_nft_rules_impl() {
             if build_nft_rules "$server_ips" "$fake_ip_range" "$fake_ip_filter_mode" &&
                [ ! -e "$nft_failure_file" ] &&
                { [ ! -s "$nft_rebuild_dir/grouped-message" ] ||
-                 stage_rebuild_bypass_sets "$nft_rebuild_dir" "$server_ips"; }; then
+                 { stage_rebuild_bypass_sets "$nft_rebuild_dir" "$server_ips" &&
+                   GOMAXPROCS=1 /opt/clash/lib/grouped-go/cidr-intersect nft-next-generation \
+                       > "$nft_rebuild_dir/expected-generation"; }; }; then
                 if [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] ||
                    mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$nft_rebuild_dir/previous-whitelist"; then
-                    if [ -s "$nft_rebuild_dir/grouped-message" ]; then
-                        profile_run firewall_nft_commit command nft -j -e -s -f "$nft_rebuild_batch" \
-                            > "$nft_rebuild_dir/transaction-echo" || commit_rc=$?
-                    else
-                        profile_run firewall_nft_commit command nft -f "$nft_rebuild_batch" || commit_rc=$?
-                    fi
+                    profile_run firewall_nft_commit command nft -f "$nft_rebuild_batch" || commit_rc=$?
                     if [ "$commit_rc" -eq 0 ]; then
                         NFT_FAILURE_TRACKER=""
                         NFT_REBUILD_PENDING="$nft_rebuild_dir"
@@ -3388,22 +3385,32 @@ stage_rebuild_bypass_sets() {
 }
 
 verify_live_grouped_policy() {
-    local dir="$1" batch="$2" parent="$3" echo_path="${4:-}" text_snapshot=""
+    local dir="$1" batch="$2" parent="$3" expected_generation="${4:-}" text_snapshot=""
+    local helper=/opt/clash/lib/grouped-go/cidr-intersect generation
+    if [ -n "$expected_generation" ]; then
+        # A successful bulk transaction advances the generation exactly once.
+        # Reject any snapshot if another transaction committed in this window.
+        generation=$(GOMAXPROCS=1 "$helper" nft-generation) || return 1
+        [ "$generation" = "$expected_generation" ] || return 1
+    fi
     nft -j -s list table inet clash > "$dir/live-policy" || return 1
     if nft -a -s -t list table inet clash > "$dir/live-policy.text"; then
-        nft -j -s list table inet clash > "$dir/live-policy.after" &&
-            cmp -s "$dir/live-policy" "$dir/live-policy.after" || return 1
+        if [ -z "$expected_generation" ]; then
+            nft -j -s list table inet clash > "$dir/live-policy.after" &&
+                cmp -s "$dir/live-policy" "$dir/live-policy.after" || return 1
+        fi
         text_snapshot="$dir/live-policy.text"
     fi
-    if [ -n "$echo_path" ]; then
-        GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect verify-grouped-parent-echo "$echo_path" \
+    if [ -n "$expected_generation" ]; then
+        GOMAXPROCS=1 GOGC=25 "$helper" confirm-grouped-rebuild "$batch" \
+            "$FAKEIP_WHITELIST_IPS_FILE" "$text_snapshot" "$dir/expected-direct" "$dir/expected-proxy" \
             < "$dir/live-policy" > "$parent" || return 1
+        generation=$(GOMAXPROCS=1 "$helper" nft-generation) || return 1
+        [ "$generation" = "$expected_generation" ]
+        return $?
     fi
-    set -- "$batch" "$FAKEIP_WHITELIST_IPS_FILE" "$parent" "$text_snapshot"
-    if [ -n "$echo_path" ]; then
-        set -- "$@" "$dir/expected-direct" "$dir/expected-proxy"
-    fi
-    GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect verify-grouped-policy "$@" < "$dir/live-policy"
+    GOMAXPROCS=1 GOGC=25 "$helper" verify-grouped-policy "$batch" \
+        "$FAKEIP_WHITELIST_IPS_FILE" "$parent" "$text_snapshot" < "$dir/live-policy"
 }
 
 verify_unchanged_grouped_policy() (
@@ -3428,10 +3435,11 @@ grouped_policy_drift_confirmed() {
 }
 
 publish_nft_rebuild_grouped_files() {
-    local dir="$1" file staged rc=0
+    local dir="$1" file staged expected_generation rc=0
     if [ -s "$dir/grouped-message" ]; then
+        expected_generation=$(cat "$dir/expected-generation") && [ -n "$expected_generation" ] || return 1
         verify_live_grouped_policy "$dir" "$dir/fakeip_port_groups.nft" \
-            "$dir/grouped-parent.applied.json" "$dir/transaction-echo" || return 1
+            "$dir/grouped-parent.applied.json" "$expected_generation" || return 1
     fi
     for file in $(nft_rebuild_grouped_files); do
         staged="$dir/${file##*/}"

@@ -2430,57 +2430,28 @@ func verifyGroupedRule(rule string, raw []json.RawMessage) error {
 	return nil
 }
 
-func verifyGroupedParentEcho(input, echo io.Reader, output io.Writer) error {
-	var response struct {
-		NFTables []struct {
-			Add struct {
-				Rule  *nftClashRule  `json:"rule"`
-				Chain *nftClashChain `json:"chain"`
-			} `json:"add"`
-		} `json:"nftables"`
-	}
-	if err := decodeNftSnapshot(echo, &response); err != nil {
-		return err
-	}
-	var expected [][]json.RawMessage
-	bypass := make(map[string][][]json.RawMessage)
-	chains := make(map[string]nftClashChain)
+func writeGroupedParentSnapshot(output io.Writer, live nftClashSnapshot) error {
 	var confirmed struct {
 		NFTables []nftRuleEntry `json:"nftables"`
 	}
-	for _, entry := range response.NFTables {
-		if chain := entry.Add.Chain; trackedNftChain(chain) {
-			chains[chain.Name] = *chain
-			confirmed.NFTables = append(confirmed.NFTables, nftRuleEntry{Chain: chain})
+	for _, name := range slices.Sorted(maps.Keys(live.chains)) {
+		chain := live.chains[name]
+		confirmed.NFTables = append(confirmed.NFTables, nftRuleEntry{Chain: &chain})
+	}
+	addRules := func(chain string, rules [][]json.RawMessage) {
+		for _, expr := range rules {
+			rule := &nftClashRule{Family: "inet", Table: "clash", Chain: chain, Expr: expr}
+			confirmed.NFTables = append(confirmed.NFTables, nftRuleEntry{Rule: rule})
 		}
-		rule := entry.Add.Rule
-		if rule == nil || rule.Family != "inet" || rule.Table != "clash" {
-			continue
-		}
-		if rule.Chain == "CLASH_MARK" {
-			expected = append(expected, rule.Expr)
-		} else if isNftBypassChain(rule.Chain) {
-			bypass[rule.Chain] = append(bypass[rule.Chain], rule.Expr)
-		} else {
-			continue
-		}
-		confirmed.NFTables = append(confirmed.NFTables, nftRuleEntry{Rule: rule})
 	}
-	live, err := readNftClashSnapshot(input)
-	if err != nil {
-		return err
-	}
-	if len(expected) == 0 || !equalNftExpressions(expected, live.markRules) {
-		return fmt.Errorf("live CLASH_MARK expressions differ from the committed batch")
-	}
-	if (len(bypass) != 0 || len(live.bypassRules) != 0) && !equalNftExpressions(bypass, live.bypassRules) {
-		return fmt.Errorf("live bypass chains differ from the committed batch")
-	}
-	if !equalNftExpressions(chains, live.chains) {
-		return fmt.Errorf("live chain properties differ from the committed batch")
+	addRules("CLASH_MARK", live.markRules)
+	for _, chain := range slices.Sorted(maps.Keys(live.bypassRules)) {
+		addRules(chain, live.bypassRules[chain])
 	}
 	return json.NewEncoder(output).Encode(confirmed)
 }
+
+var readNftGeneration func() (uint32, error)
 
 type groupedPolicyMismatchError struct{ error }
 
@@ -2504,7 +2475,7 @@ func verifyEmptyGroupedPolicy(input io.Reader) error {
 	return nil
 }
 
-func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath, previousMarkPath, textPath string, bypassPaths ...string) error {
+func verifyGroupedPolicy(input io.Reader, confirmed io.Writer, batchPath, whitelistPath, previousMarkPath, textPath string, bypassPaths ...string) error {
 	expectedWhitelist, err := readRanges(whitelistPath)
 	if err != nil {
 		return err
@@ -2608,6 +2579,9 @@ func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath, previousMark
 		if err := verifyNftIPv4Ranges(liveSets, mergeIPv4Ranges(expected), name, merge); err != nil {
 			return err
 		}
+	}
+	if confirmed != nil {
+		return writeGroupedParentSnapshot(confirmed, live)
 	}
 	return nil
 }
@@ -3604,13 +3578,25 @@ func run(args []string) error {
 		}
 		return verifyNftIPv4Set(os.Stdin, args[1], name, textPath)
 	}
-	if len(args) == 2 && args[0] == "verify-grouped-parent-echo" {
-		echo, err := os.Open(args[1])
+	if len(args) == 1 && (args[0] == "nft-generation" || args[0] == "nft-next-generation") {
+		if readNftGeneration == nil {
+			return fmt.Errorf("nft generation checks require Linux")
+		}
+		generation, err := readNftGeneration()
 		if err != nil {
 			return err
 		}
-		defer echo.Close()
-		return verifyGroupedParentEcho(os.Stdin, echo, os.Stdout)
+		if args[0] == "nft-next-generation" {
+			generation++
+			if generation == 0 {
+				generation = 1
+			}
+		}
+		_, err = fmt.Fprintln(os.Stdout, generation)
+		return err
+	}
+	if len(args) == 6 && args[0] == "confirm-grouped-rebuild" {
+		return verifyGroupedPolicy(os.Stdin, os.Stdout, args[1], args[2], "", args[3], args[4:]...)
 	}
 	if len(args) == 1 && args[0] == "verify-empty-grouped-policy" {
 		return verifyEmptyGroupedPolicy(os.Stdin)
@@ -3624,9 +3610,9 @@ func run(args []string) error {
 			textPath = args[4]
 		}
 		if len(args) == 7 {
-			return verifyGroupedPolicy(os.Stdin, args[1], args[2], previousMark, textPath, args[5:]...)
+			return verifyGroupedPolicy(os.Stdin, nil, args[1], args[2], previousMark, textPath, args[5:]...)
 		}
-		return verifyGroupedPolicy(os.Stdin, args[1], args[2], previousMark, textPath)
+		return verifyGroupedPolicy(os.Stdin, nil, args[1], args[2], previousMark, textPath)
 	}
 	if len(args) == 3 && args[0] == "proxy-dns-ipv4" {
 		resolver := &net.Resolver{PreferGo: true, StrictErrors: true}

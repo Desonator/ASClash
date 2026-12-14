@@ -19,25 +19,29 @@ import (
 	"time"
 )
 
-func TestGroupedParentEchoChainProperties(t *testing.T) {
-	chain := `{"chain":{"family":"inet","table":"clash","name":"output","type":"route","hook":"output","prio":-150,"policy":"accept"}}`
-	rule := `{"rule":{"family":"inet","table":"clash","chain":"CLASH_MARK","expr":[{"jump":{"target":"CLASH_GROUPED"}}]}}`
-	echo := `{"nftables":[{"add":` + chain + `},{"add":` + rule + `}]}`
-	verify := func(candidate string) error {
-		live := `{"nftables":[` + candidate + `,` + rule + `]}`
-		return verifyGroupedParentEcho(strings.NewReader(live), strings.NewReader(echo), io.Discard)
-	}
-	if err := verify(chain); err != nil {
+func TestGroupedParentSnapshotPreservesChainProperties(t *testing.T) {
+	input := `{"nftables":[
+		{"chain":{"family":"inet","table":"clash","name":"output","type":"route","hook":"output","prio":-150,"policy":"accept"}},
+		{"rule":{"family":"inet","table":"clash","chain":"CLASH_MARK","expr":[{"jump":{"target":"CLASH_GROUPED"}}]}},
+		{"rule":{"family":"inet","table":"clash","chain":"output","expr":[{"return":null}]}},
+		{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","elem":["192.0.2.1"]}}
+	]}`
+	live, err := readNftClashSnapshot(strings.NewReader(input))
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range [][2]string{
-		{`"hook":"output"`, `"hook":"prerouting"`},
-		{`"prio":-150`, `"prio":-149`},
-		{`"policy":"accept"`, `"policy":"drop"`},
-	} {
-		if err := verify(strings.Replace(chain, change[0], change[1], 1)); err == nil {
-			t.Fatalf("accepted changed chain property %s", change[1])
-		}
+	var output bytes.Buffer
+	if err := writeGroupedParentSnapshot(&output, live); err != nil {
+		t.Fatal(err)
+	}
+	compact, err := readNftClashSnapshot(&output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equalNftExpressions(live.chains, compact.chains) ||
+		!equalNftExpressions(live.markRules, compact.markRules) ||
+		!equalNftExpressions(live.bypassRules, compact.bypassRules) || len(compact.sets) != 0 {
+		t.Fatal("compact baseline must preserve tracked chains and rules without set elements")
 	}
 }
 

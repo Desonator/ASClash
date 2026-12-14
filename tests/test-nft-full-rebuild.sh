@@ -7,13 +7,15 @@ mkdir -p "$work/bin" "$work/state"
 sed '/^case "$1" in$/,$d' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
     sed -e "s@/tmp/clash@$work/state@g" -e "s@/var/run/asclash-rules.flock@$work/state/operation.flock@g" \
         -e "s@/opt/clash/lib/grouped-go@$work/bin@g" > "$work/functions"
-"${GO_BIN:-go}" build -o "$work/bin/cidr-intersect" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+"${GO_BIN:-go}" build -o "$work/bin/cidr-intersect" \
+    "$root/luci-app-asclash/experimental/cidr-prepare.go" \
+    "$root/luci-app-asclash/experimental/nft-generation_linux.go"
 cat > "$work/bin/nft" <<'EOF'
 #!/bin/sh
 batch=""
 case "$*" in
     "-f "*) batch="$2" ;;
-    "-j -e -s -f "*) batch="$5" ;;
+    *" -e "*|" -e "*|"-e "*) echo "Unexpected nft transaction echo" >&2; exit 1 ;;
 esac
 if [ "${batch##*/}" = transaction ]; then
     if [ "${INTERRUPT_AFTER_COMMIT:-false}" = true ]; then
@@ -106,6 +108,21 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         rm -rf "$NFT_REBUILD_PENDING"
         apply_nft_rules_impl "" 198.18.0.0/15 whitelist
     done
+    cp "$NFT_REBUILD_PENDING/expected-direct" "$w/expected-direct.original"
+    printf "%s\n" "192.0.2.99" > "$NFT_REBUILD_PENDING/expected-direct"
+    if publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"; then
+        echo "Confirmed a rebuild with mismatched staged DIRECT contents" >&2
+        exit 1
+    fi
+    mv "$w/expected-direct.original" "$NFT_REBUILD_PENDING/expected-direct"
+    command nft add table inet concurrent_change
+    if publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"; then
+        echo "Confirmed a rebuild across an unrelated concurrent nft transaction" >&2
+        exit 1
+    fi
+    command nft delete table inet concurrent_change
+    rm -rf "$NFT_REBUILD_PENDING"
+    apply_nft_rules_impl "" 198.18.0.0/15 whitelist
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     rm -rf "$NFT_REBUILD_PENDING"
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
