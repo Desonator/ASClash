@@ -5607,7 +5607,7 @@ run_update_cycle() {
 run_periodic_update() {
     local direct_refresh_rc=0
     refresh_direct_subnets periodic || direct_refresh_rc=$?
-    if [ "$direct_refresh_rc" -ne 0 ] && [ "$direct_refresh_rc" -ne 3 ]; then
+    if [ "$direct_refresh_rc" -ne 0 ] && [ "$direct_refresh_rc" -ne 3 ] && [ "$direct_refresh_rc" -ne 75 ]; then
         warn "GitHub direct subnet refresh failed; keeping the previous list"
     fi
     run_update_cycle update ready "${1:-}"
@@ -5661,6 +5661,59 @@ direct_subnet_source() {
     sed -n 's/^DIRECT_SUBNETS_URL=//p' "$SETTINGS_FILE" | tail -n 1
 }
 
+direct_subnet_memory_available() {
+    # Budget 512 bytes per prepared entry plus 16 MiB for nft, netlink and readback.
+    awk 'FNR == NR { if ($1 == "MemAvailable:" && $3 == "kB") available = $2; next }
+         NF { entries++ }
+         END { exit !(available >= 16384 + int((entries + 1) / 2)) }' /proc/meminfo "$1"
+}
+
+render_direct_subnet_replacement() {
+    local entries="$1" work="$2" chain handle
+    nft -a -s -t list table inet clash > "$work/direct-table" || return 1
+    awk '
+        $1 == "set" && $2 == "direct_subnets" && $3 == "{" {
+            if (found++) exit 1
+            while (getline > 0 && $1 != "}") {
+                if ($0 ~ /^[[:space:]]*type ipv4_addr$/) type++
+                else if ($0 ~ /^[[:space:]]*flags interval$/) interval++
+                else if ($0 ~ /^[[:space:]]*auto-merge$/) merge++
+                else exit 1
+            }
+            next
+        }
+        $1 == "chain" && $3 == "{" { chain = $2 }
+        $0 ~ /@direct_subnets([^[:alnum:]_]|$)/ {
+            if ((chain != "CLASH_MARK" && chain != "output") ||
+                $0 !~ /^[[:space:]]*ip daddr @direct_subnets return # handle [0-9]+$/ ||
+                seen[chain]++) exit 1
+            print chain, $NF
+        }
+        END { if (found != 1 || type != 1 || interval != 1 || merge != 1 || !seen["CLASH_MARK"]) exit 1 }
+    ' "$work/direct-table" > "$work/direct-rules" || return 1
+    {
+        printf '%s\n' 'create set inet clash asclash_direct_update { type ipv4_addr; flags interval; }' || return 1
+        while read -r chain handle; do
+            printf 'replace rule inet clash %s handle %s ip daddr @asclash_direct_update return\n' "$chain" "$handle" || return 1
+        done < "$work/direct-rules"
+        printf '%s\n' 'delete set inet clash direct_subnets' || return 1
+        awk 'BEGIN { printf "create set inet clash direct_subnets { type ipv4_addr; flags interval; auto-merge;" }
+             NF {
+                 if ($0 !~ /^[0-9.][0-9.\/-]*$/) { invalid = 1; exit 1 }
+                 printf "%s%s", n++ ? ", " : " elements = { ", $0
+             }
+             END {
+                 if (invalid) exit 1
+                 if (n) printf " };"
+                 print " }"
+             }' "$entries" || return 1
+        while read -r chain handle; do
+            printf 'replace rule inet clash %s handle %s ip daddr @direct_subnets return\n' "$chain" "$handle" || return 1
+        done < "$work/direct-rules"
+        printf '%s\n' 'delete set inet clash asclash_direct_update'
+    } > "$work/direct-replacement.nft"
+}
+
 verify_live_direct_subnets() {
     local work="$1" helper="$2"
     if ! live_nft_set_digest direct_subnets "$helper" "$work/direct-subnets" >/dev/null; then
@@ -5672,7 +5725,7 @@ verify_live_direct_subnets() {
 publish_direct_subnets() {
     local source="$1" candidate="$2" work="$3" mode="${4:-}"
     local cache="/opt/clash/direct-subnets-cache.json" helper="/opt/clash/lib/grouped-go/cidr-intersect"
-    local active=false apply=false tables
+    local active=false apply=false tables generation
     [ "$(direct_subnet_source)" = "$source" ] || return 1
     [ ! -d "$cache" ] || { warn "DIRECT subnet cache path is a directory"; return 1; }
     if [ "$mode" != ready ]; then
@@ -5686,22 +5739,26 @@ publish_direct_subnets() {
     if printf '%s\n' "$tables" | grep -Fxq "table inet clash"; then
         nft -t list set inet clash direct_subnets >/dev/null 2>&1 || return 1
         active=true
+        if ! direct_subnet_memory_available "$work/direct-subnets"; then
+            [ -e "$DIRECT_SUBNETS_PENDING_FILE" ] || printf 'deferred\n' > "$DIRECT_SUBNETS_PENDING_FILE" || return 1
+            warn "DIRECT subnet refresh deferred due to limited available memory"
+            return 75
+        fi
         if [ -z "$mode" ] || ! verify_live_direct_subnets "$work" "$helper" >/dev/null 2>&1; then
-            if [ "$mode" != ready ]; then
-                {
-                    printf '%s\n' 'flush set inet clash direct_subnets' &&
-                    direct_subnet_elements "$work/direct-subnets"
-                } > "$work/batch" || return 1
+            generation=$("$helper" nft-generation) || return 1
+            if ! render_direct_subnet_replacement "$work/direct-subnets" "$work"; then
+                warn "Could not prepare atomic DIRECT subnet replacement; keeping the active set"
+                return 1
             fi
-            nft -c -f "$work/batch" || return 1
             apply=true
         fi
     fi
     cmp -s "$SETTINGS_FILE" "$work/settings" && cmp -s "$CONFIG_FILE" "$work/config" || return 1
     if [ "$apply" = true ]; then
+        [ "$("$helper" nft-generation)" = "$generation" ] || return 1
         # An interrupted apply must bypass the next periodic freshness check.
         : > "$DIRECT_SUBNETS_PENDING_FILE" || return 1
-        if ! nft -f "$work/batch"; then
+        if ! nft -f "$work/direct-replacement.nft"; then
             warn "DIRECT subnet transaction failed; the previous firewall set remains active"
             return 1
         fi
@@ -5732,7 +5789,7 @@ refresh_cached_direct_subnets() {
     local cache="/opt/clash/direct-subnets-cache.json" helper="/opt/clash/lib/grouped-go/cidr-intersect"
     [ "$(direct_subnet_source)" = "$source" ] || return 1
     cp "$SETTINGS_FILE" "$work/settings" && cp "$CONFIG_FILE" "$work/config" || return 1
-    GOMAXPROCS=1 "$helper" prepare-direct-cache-hit "$cache" "$source" "$digest" "$work/settings" "$work/batch" "$work/direct-subnets" \
+    GOMAXPROCS=1 "$helper" prepare-direct-cache-hit "$cache" "$source" "$digest" "$work/settings" "" "$work/direct-subnets" \
         < "$work/config" > "$work/candidate" || return $?
     publish_direct_subnets "$source" "$work/candidate" "$work" ready
 }
@@ -5823,7 +5880,7 @@ direct_subnets_refresh_timestamp() {
 }
 
 refresh_direct_subnets() (
-    local source cache="/opt/clash/direct-subnets-cache.json" updated now raw code
+    local source cache="/opt/clash/direct-subnets-cache.json" updated now raw code recovery_rc=0
     local helper="/opt/clash/lib/grouped-go/cidr-intersect" work
     source=$(direct_subnet_source) || exit 1
     [ -n "$source" ] || exit 0
@@ -5841,13 +5898,16 @@ refresh_direct_subnets() (
         updated=$(direct_subnets_refresh_timestamp "$source" "$cache" "$helper" "$now") || exit 1
         [ "${updated:-0}" -le "$now" ] && [ "$((now - ${updated:-0}))" -lt 86400 ] && exit 0
     fi
-    if [ "${1:-}" = periodic ] && [ -f "$DIRECT_SUBNETS_PENDING_FILE" ]; then
-        if ! (
+    if [ "${1:-}" = periodic ] && [ -f "$DIRECT_SUBNETS_PENDING_FILE" ] &&
+       ! grep -Fxq deferred "$DIRECT_SUBNETS_PENDING_FILE"; then
+        (
             recovery=$(mktemp -d /tmp/clash/.direct-subnets-recovery.XXXXXX) || exit 1
             trap 'rm -rf "$recovery"' EXIT
             trap 'exit 1' HUP INT TERM
             with_operation_lock publish_direct_subnets "$source" "$cache" "$recovery" recover
-        ); then
+        ) || recovery_rc=$?
+        [ "$recovery_rc" -ne 75 ] || exit 75
+        if [ "$recovery_rc" -ne 0 ]; then
             warn "Could not recover the saved DIRECT subnet set; trying to refresh the remote lists"
         fi
     fi
@@ -5916,7 +5976,7 @@ case "$1" in
         else
             refresh_direct_subnets || direct_refresh_rc=$?
         fi
-        if [ "$direct_refresh_rc" -ne 0 ] && [ "$direct_refresh_rc" -ne 3 ]; then
+        if [ "$direct_refresh_rc" -ne 0 ] && [ "$direct_refresh_rc" -ne 3 ] && [ "$direct_refresh_rc" -ne 75 ]; then
             warn "DIRECT subnet refresh failed: status=$direct_refresh_rc"
         fi
         exit "$direct_refresh_rc"

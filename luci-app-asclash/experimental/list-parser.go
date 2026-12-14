@@ -147,10 +147,12 @@ func prepareDirectCacheHit(cachePath, source, digest, settingsPath, batchPath, e
 	if err != nil {
 		return err
 	}
-	if err := writeListFile(batchPath, func(output *os.File) error {
-		return writeDirectSubnetBatch(output, rows)
-	}); err != nil {
-		return err
+	if batchPath != "" {
+		if err := writeListFile(batchPath, func(output *os.File) error {
+			return writeDirectSubnetBatch(output, rows)
+		}); err != nil {
+			return err
+		}
 	}
 	if err := writeListFile(expectedPath, func(output *os.File) error {
 		writer := bufio.NewWriter(output)

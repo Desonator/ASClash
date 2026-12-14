@@ -8,6 +8,7 @@ DIRECT_SUBNETS_PENDING_FILE="$work/pending"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 sed -n -e '/^direct_subnet_elements() {/,/^}/p' -e '/^publish_direct_subnets() {/,/^}/p' \
     -e '/^verify_live_direct_subnets() {/,/^}/p' \
+    -e '/^render_direct_subnet_replacement() {/,/^}/p' \
     -e '/^live_nft_set_digest() (/,/^)/p' \
     -e '/^direct_subnets_refresh_timestamp() {/,/^}/p' "$rules" |
     sed -e "s@/opt/clash/direct-subnets-cache.json@$work/cache@" \
@@ -46,6 +47,7 @@ chmod +x "$work/helper"
 direct_subnet_source() { sed -n 's/^DIRECT_SUBNETS_URL=//p' "$SETTINGS_FILE"; }
 msg() { :; }
 warn() { printf '%s\n' "$*" >&2; }
+direct_subnet_memory_available() { [ "${low_memory:-0}" = 0 ]; }
 mv() {
     [ "${reject_publish:-0}" = 0 ] || return 1
     command mv "$@"
@@ -59,6 +61,27 @@ nft() {
             return 0
             ;;
         "-t list set inet clash direct_subnets") [ "${missing_set:-0}" = 0 ]; return $? ;;
+        "-a -s -t list table inet clash")
+            [ "${reject_check:-0}" = 0 ] || return 1
+            cat <<'EOF'
+table inet clash { # handle 1
+    set direct_subnets { # handle 2
+        type ipv4_addr
+        flags interval
+        auto-merge
+    }
+    chain CLASH_MARK { # handle 3
+        ip daddr @direct_subnets return # handle 4
+    }
+    chain output { # handle 5
+        ip daddr @direct_subnets return # handle 6
+    }
+EOF
+            if [ "${unexpected_reference:-0}" = 1 ]; then
+                printf '%s\n' '    chain custom { # handle 7' '        ip daddr @direct_subnets counter return # handle 8' '    }'
+            fi
+            printf '%s\n' '}'
+            ;;
         "-a -s -t list set inet clash direct_subnets") printf '%s\n' 'auto-merge'; return 0 ;;
         "-j -a -s -t list set inet clash direct_subnets")
             if [ -n "${expected_during_readback:-}" ]; then
@@ -90,6 +113,13 @@ nft() {
 mkdir "$work/stage"
 printf '%s\n' old > "$work/cache"
 printf '%s\n' new > "$work/stage/candidate"
+rc=0
+low_memory=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage" || rc=$?
+[ "$rc" -eq 75 ]
+grep -Fxq old "$work/cache"
+grep -Fxq deferred "$DIRECT_SUBNETS_PENDING_FILE"
+[ ! -e "$work/applied" ]
+rm "$DIRECT_SUBNETS_PENDING_FILE"
 if reject_tables=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"; then exit 1; fi
 grep -Fxq old "$work/cache"
 [ ! -e "$work/applied" ]
@@ -97,6 +127,9 @@ if missing_set=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work
 grep -Fxq old "$work/cache"
 [ ! -e "$work/applied" ]
 if reject_check=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"; then exit 1; fi
+grep -Fxq old "$work/cache"
+[ ! -e "$work/applied" ]
+if unexpected_reference=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"; then exit 1; fi
 grep -Fxq old "$work/cache"
 [ ! -e "$work/applied" ]
 if reject_apply=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"; then exit 1; fi
@@ -117,10 +150,11 @@ printf '%s\n' new > "$work/stage/candidate"
 expected_during_readback=old publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage"
 grep -Fxq new "$work/cache"
 [ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
-grep -Fxq 'flush set inet clash direct_subnets' "$work/applied"
-grep -Fxq 'add element inet clash direct_subnets { 192.0.2.0/24 }' "$work/applied"
+grep -Fxq 'delete set inet clash direct_subnets' "$work/applied"
+grep -Fxq 'replace rule inet clash output handle 6 ip daddr @direct_subnets return' "$work/applied"
+grep -Fxq 'create set inet clash direct_subnets { type ipv4_addr; flags interval; auto-merge; elements = { 192.0.2.0/24 }; }' "$work/applied"
 
-# A prebuilt batch from a cache hit must pass the same readback.
+# A cache hit must pass the same readback.
 printf '%s\n' cached > "$work/stage/candidate"
 if drift_after_apply=1 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage" ready; then exit 1; fi
 grep -Fxq new "$work/cache"
@@ -132,7 +166,7 @@ grep -Fxq cached "$work/cache"
 printf '%s\n' 'add element inet clash direct_subnets { 198.51.100.0/24 }' > "$work/applied"
 printf '%s\n' cached > "$work/stage/candidate"
 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage" ready
-grep -Fxq 'add element inet clash direct_subnets { 192.0.2.0/24 }' "$work/applied"
+grep -Fq 'elements = { 192.0.2.0/24 };' "$work/applied"
 grep -Fxq cached "$work/cache"
 
 printf '%s\n' unpublished > "$work/stage/candidate"
@@ -143,7 +177,7 @@ grep -Fq 'set applied but the cache could not be published' "$work/publish-error
 if drift_after_apply=1 publish_direct_subnets "$source" "$work/cache" "$work/stage" recover; then exit 1; fi
 [ -f "$DIRECT_SUBNETS_PENDING_FILE" ]
 reject_publish=1 expected_during_readback=cached publish_direct_subnets "$source" "$work/cache" "$work/stage" recover
-grep -Fxq 'add element inet clash direct_subnets { 198.51.100.0/24 }' "$work/applied"
+grep -Fq 'elements = { 198.51.100.0/24 };' "$work/applied"
 grep -Fxq cached "$work/cache"
 [ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
 : > "$DIRECT_SUBNETS_PENDING_FILE"
@@ -272,6 +306,7 @@ publish_direct_subnets() {
     fi
     cmp -s "$2" "$mock_root/expected-cache" || return 1
     printf '%s\n' publish >> "$mock_root/events"
+    rm -f "$DIRECT_SUBNETS_PENDING_FILE"
 }
 printf 'fetched\nfetched\n' > "$mock_root/expected-cache"
 refresh_direct_subnets
@@ -363,6 +398,11 @@ refresh_timestamp=$(date +%s)
 printf 'fetched\nfetched\n' > "$mock_root/expected-cache"
 refresh_timestamp="$refresh_timestamp" refresh_direct_subnets periodic
 [ ! -s "$mock_root/events" ]
+printf '%s\n' deferred > "$DIRECT_SUBNETS_PENDING_FILE"
+refresh_timestamp="$refresh_timestamp" refresh_direct_subnets periodic
+printf 'download\ndownload\npublish\n' | cmp - "$mock_root/events"
+[ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
+: > "$mock_root/events"
 : > "$DIRECT_SUBNETS_PENDING_FILE"
 refresh_timestamp="$refresh_timestamp" refresh_direct_subnets periodic
 printf 'recover\ndownload\ndownload\npublish\n' | cmp - "$mock_root/events"
