@@ -236,25 +236,56 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     printf "replacement\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
     printf "original-plain\n" > "$FAKEIP_WHITELIST_DIGEST_FILE"
     PROXY_MODE=redirect_tproxy
-    for available in 1 20480; do
+    for available in 1 20480 262144; do
+        rm -f "$w/rebuild-snapshot-read"
         printf "MemAvailable: %s kB\n" "$available" > "$w/rebuild-meminfo"
         rc=0
         (
             awk() {
-                if [ "${2:-}" = /proc/meminfo ]; then
-                    command awk "$1" "$w/rebuild-meminfo" "$3" "$4"
+                if [ "${4:-}" = /proc/meminfo ]; then
+                    command awk "$1" "$2" "$3" "$w/rebuild-meminfo"
                 else
                     command awk "$@"
                 fi
             }
+            profile_run() {
+                if [ "$1" = firewall_nft_rollback_snapshot ]; then
+                    : > "$w/rebuild-snapshot-read"
+                    printf "MemAvailable: 1 kB\n" > "$w/rebuild-meminfo"
+                fi
+                shift
+                "$@"
+            }
             apply_nft_rules_impl "" 198.18.0.0/15 whitelist
         ) || rc=$?
         [ "$rc" -eq 75 ]
+        if [ "$available" -eq 262144 ]; then
+            [ -e "$w/rebuild-snapshot-read" ]
+        else
+            [ ! -e "$w/rebuild-snapshot-read" ]
+        fi
         command nft -s list table inet clash | cmp - "$w/before"
         command nft -s list table inet fw4 | cmp - "$w/fw4-before"
         [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = original ]
         [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = original-plain ]
     done
+    if (
+        profile_run() {
+            local stage="$1"
+            shift
+            "$@" || return $?
+            if [ "$stage" = firewall_nft_rollback_snapshot ]; then
+                command nft add chain inet clash snapshot_drift
+            fi
+        }
+        apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    ); then
+        echo "Rebuild committed despite nftables generation drift" >&2; exit 1
+    fi
+    command nft delete chain inet clash snapshot_drift
+    command nft -s list table inet clash | cmp - "$w/before"
+    command nft -s list table inet fw4 | cmp - "$w/fw4-before"
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = original-plain ]
     if FAIL_NFT_COMMIT=true apply_nft_rules_impl "" 198.18.0.0/15 whitelist; then
         echo "invalid transaction unexpectedly committed" >&2; exit 1
     fi
