@@ -476,6 +476,14 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     [ "$NFT_PREVIOUS_DELTA_GENERATION" = "$old_generation" ]
     [ "$(grouped_nft_generation nft-generation)" = "$old_generation" ]
+    grep -Fq "\"Generation\":\"$old_generation\"" "$w/state/nft-set-digests"
+    command nft add element inet clash direct_subnets "{ 198.51.100.17 }"
+    foreign_generation=$(grouped_nft_generation nft-generation)
+    [ "$foreign_generation" != "$old_generation" ]
+    apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
+    grep -Fq "\"Generation\":\"$foreign_generation\"" "$w/state/nft-set-digests"
+    [ "$(grouped_nft_generation nft-generation)" != "$foreign_generation" ]
+    if command nft list set inet clash direct_subnets | grep -Fq "198.51.100.17"; then exit 1; fi
     command nft add chain inet clash structural_drift
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     [ -z "$NFT_PREVIOUS_DELTA_GENERATION" ]

@@ -127,15 +127,20 @@ remember_nft_rebuild_shape() {
 prepare_nft_set_update() {
     local stage="$1" previous="$2" generation="$3" helper="$4"
     local baseline=/tmp/clash/nft-rebuild-shape shape live current rc=0
+    local digests=/tmp/clash/nft-set-digests
     read -r shape live < "$baseline" || return 6
     [ "$(cat "$stage/shape")" = "$shape" ] || return 6
     current=$(nft_rebuild_live_shape "$stage") || return 6
     [ "${current%% *}" = "$live" ] || return 6
     command nft -a -t list table inet clash > "$stage/live-rules" || return 6
     GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-set-update "$stage/live-rules" "$shape" \
-        "$stage/delta" "$stage/delta-reverse" /proc/meminfo < "$stage/transaction" || rc=$?
+        "$stage/delta" "$stage/delta-reverse" /proc/meminfo "$digests" "$generation" \
+        < "$stage/transaction" > "$stage/digests" || rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
     [ "$(grouped_nft_generation nft-generation)" = "$generation" ] || return 1
+    # This file proves the pre-submit contents only. A successful transaction
+    # advances the generation, so the next planner cannot reuse those digests.
+    mv -f "$stage/digests" "$digests" || :
     snapshot_nft_policy_routes > "$previous.routes" &&
         mv -f "$stage/delta-reverse" "$previous" &&
         mv -f "$stage/delta" "$stage/transaction" || return 1

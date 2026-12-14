@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -325,7 +326,7 @@ func TestPlanNftSetUpdatePreservesRulesAndBuildsInverse(t *testing.T) {
 	var forward, reverse bytes.Buffer
 	plan := func(candidate string, available int64) error {
 		return planNftSetUpdate(strings.NewReader(candidate), strings.NewReader(live), shape,
-			&forward, &reverse, read, func() (int64, error) { return available, nil })
+			&forward, &reverse, read, func() (int64, error) { return available, nil }, make(map[string]string))
 	}
 	if err := plan(input, 32768); err != nil {
 		t.Fatal(err)
@@ -355,6 +356,49 @@ func TestPlanNftSetUpdatePreservesRulesAndBuildsInverse(t *testing.T) {
 	}
 	if err := plan(input, 16384); err != errNftRebuildMemory {
 		t.Fatalf("low memory did not defer the update: %v", err)
+	}
+}
+
+func TestNftSetDigestCacheIsBoundToGeneration(t *testing.T) {
+	const name = "direct_subnets"
+	batch := "add set inet clash direct_subnets { " + nftIntervalSetOptions + " }\n" +
+		"add element inet clash direct_subnets { 192.0.2.1 }\n"
+	shape, _, err := nftRebuildShape(strings.NewReader(batch), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := parseCanonicalIPv4Range("192.0.2.1")
+	foreign, _ := parseCanonicalIPv4Range("192.0.2.2")
+	live := before
+	reads := 0
+	read := func(string) ([]ipv4Range, error) {
+		reads++
+		return []ipv4Range{live}, nil
+	}
+	var forward, reverse bytes.Buffer
+	plan := func(confirmed map[string]string) error {
+		return planNftSetUpdate(strings.NewReader(batch), strings.NewReader(""), shape,
+			&forward, &reverse, read, func() (int64, error) { return 32768, nil }, confirmed)
+	}
+	path := filepath.Join(t.TempDir(), "digests")
+	cache := loadNftSetDigestCache(path, "21")
+	if err := plan(cache.Sets); err != nil || reads != 1 || cache.Sets[name] != nftRangeDigest([]ipv4Range{before}) {
+		t.Fatalf("cold plan failed: reads=%d cache=%v err=%v", reads, cache.Sets, err)
+	}
+	data, err := json.Marshal(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan(loadNftSetDigestCache(path, "21").Sets); err != nil || reads != 1 || forward.Len() != 0 {
+		t.Fatalf("warm plan read the kernel or emitted work: reads=%d err=%v", reads, err)
+	}
+	live = foreign
+	if err := plan(loadNftSetDigestCache(path, "22").Sets); err != nil || reads != 2 ||
+		!strings.Contains(reverse.String(), "192.0.2.2") {
+		t.Fatalf("generation change did not refresh rollback evidence: reads=%d err=%v", reads, err)
 	}
 }
 

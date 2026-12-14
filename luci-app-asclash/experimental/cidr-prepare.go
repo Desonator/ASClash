@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1051,8 +1052,31 @@ func writeNftSetUpdate(output io.Writer, changes []nftSetChange, rules []nftSetR
 	return w.Flush()
 }
 
+type nftSetDigestCache struct {
+	Generation string
+	Sets       map[string]string
+}
+
+func loadNftSetDigestCache(path, generation string) nftSetDigestCache {
+	if file, err := os.Open(path); err == nil {
+		defer file.Close()
+		var cache nftSetDigestCache
+		if json.NewDecoder(io.LimitReader(file, 256*1024)).Decode(&cache) == nil &&
+			cache.Generation == generation && cache.Sets != nil {
+			return cache
+		}
+	}
+	return nftSetDigestCache{Generation: generation, Sets: make(map[string]string)}
+}
+
+func nftRangeDigest(ranges []ipv4Range) string {
+	sum := sha256.New()
+	hashIPv4Ranges(sum, ranges)
+	return hex.EncodeToString(sum.Sum(nil))
+}
+
 func planNftSetUpdate(candidate, live io.Reader, expectedShape string, forward, reverse io.Writer,
-	readSet nftIPv4RangeReader, available func() (int64, error)) error {
+	readSet nftIPv4RangeReader, available func() (int64, error), confirmed map[string]string) error {
 	shape, sets, err := nftRebuildShape(candidate, true)
 	if err != nil {
 		return err
@@ -1079,10 +1103,14 @@ func planNftSetUpdate(candidate, live io.Reader, expectedShape string, forward, 
 			return err
 		}
 		next := mergeIPv4Ranges(sets[name])
+		if digest, present := confirmed[name]; present && digest == nftRangeDigest(next) {
+			continue
+		}
 		previous, err := readSet(name)
 		if err != nil {
 			return err
 		}
+		confirmed[name] = nftRangeDigest(previous)
 		if slices.Equal(next, previous) {
 			continue
 		}
@@ -4270,7 +4298,7 @@ func run(args []string) error {
 		}
 		return err
 	}
-	if len(args) == 6 && args[0] == "plan-nft-set-update" {
+	if len(args) == 8 && args[0] == "plan-nft-set-update" {
 		live, err := os.Open(args[1])
 		if err != nil {
 			return err
@@ -4286,9 +4314,14 @@ func run(args []string) error {
 			return err
 		}
 		defer reverse.Close()
-		return planNftSetUpdate(os.Stdin, live, args[2], forward, reverse, readLiveNftIPv4Ranges, func() (int64, error) {
+		cache := loadNftSetDigestCache(args[6], args[7])
+		err = planNftSetUpdate(os.Stdin, live, args[2], forward, reverse, readLiveNftIPv4Ranges, func() (int64, error) {
 			return nftRebuildAvailable(args[5])
-		})
+		}, cache.Sets)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(cache)
 	}
 	if len(args) == 2 && args[0] == "write-nft-rollback-table" {
 		if readLiveNftIPv4Ranges == nil {
