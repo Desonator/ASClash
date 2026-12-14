@@ -19,6 +19,10 @@ case "$*" in
     *" -e "*|" -e "*|"-e "*) echo "Unexpected nft transaction echo" >&2; exit 1 ;;
 esac
 if [ "${batch##*/}" = transaction ]; then
+    if grep -Eq '^add element inet clash (direct_subnets|proxy_servers|fakeip_whitelist|fp_[0-9a-f]+) ' "$batch"; then
+        echo "Full rebuild submitted standalone additions to an ASClash set" >&2
+        exit 1
+    fi
     if [ "${INTERRUPT_AFTER_COMMIT:-false}" = true ]; then
         "$REAL_NFT" "$@" || exit $?
         exit 143

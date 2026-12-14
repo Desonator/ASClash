@@ -285,6 +285,28 @@ func TestGroupedRefreshBatch(t *testing.T) {
 	}
 }
 
+func TestCompactNftRebuildPreservesOtherCommands(t *testing.T) {
+	input := "delete table inet clash\n" +
+		"add set inet clash direct_subnets { type ipv4_addr; flags interval; auto-merge; } \n" +
+		"add element inet clash direct_subnets { 192.0.2.0/24 }\n" +
+		"add element inet clash direct_subnets { 198.51.100.1 }\n" +
+		"add rule inet clash CLASH_MARK ip daddr @direct_subnets return\n" +
+		"add element inet clash direct_subnets { 203.0.113.1 }\n" +
+		"add set inet clash proxy_servers { type ipv4_addr; flags interval; auto-merge; }"
+	var output strings.Builder
+	if err := compactNftRebuild(strings.NewReader(input), &output); err != nil {
+		t.Fatal(err)
+	}
+	want := "delete table inet clash\n" +
+		"add set inet clash direct_subnets { type ipv4_addr; flags interval; auto-merge; elements = { 192.0.2.0/24, 198.51.100.1 }; }\n" +
+		"add rule inet clash CLASH_MARK ip daddr @direct_subnets return\n" +
+		"add element inet clash direct_subnets { 203.0.113.1 }\n" +
+		"add set inet clash proxy_servers { type ipv4_addr; flags interval; auto-merge; }"
+	if output.String() != want {
+		t.Fatalf("compacted batch = %q; want %q", output.String(), want)
+	}
+}
+
 func TestMigrationCandidates(t *testing.T) {
 	var output strings.Builder
 	manifest := "a|first\na|second\nb|third\n"

@@ -693,9 +693,18 @@ type nftIPv4RangeReader func(string) ([]ipv4Range, error)
 
 var readLiveNftIPv4Ranges nftIPv4RangeReader
 
-// writeNftRollbackElements appends the entries omitted by a terse table dump.
-// Named sets in an ASClash-owned table are plain auto-merged IPv4 intervals.
-func writeNftRollbackElements(input io.Reader, output io.Writer, textPath string, readSet nftIPv4RangeReader) error {
+func ownedIPv4Set(name string) bool {
+	switch name {
+	case "fakeip_whitelist", "proxy_servers", "direct_subnets":
+		return true
+	default:
+		return groupedSetName.MatchString(name)
+	}
+}
+
+// writeNftRollbackTable declares the named sets before replaying the remaining
+// terse dump. This keeps the saved rules, counters and anonymous operands.
+func writeNftRollbackTable(input io.Reader, output io.Writer, textPath string, readSet nftIPv4RangeReader) error {
 	var metadata struct {
 		NFTables []struct {
 			Set *nftIPv4Set     `json:"set"`
@@ -709,7 +718,7 @@ func writeNftRollbackElements(input io.Reader, output io.Writer, textPath string
 	if err != nil {
 		return err
 	}
-	w := bufio.NewWriter(output)
+	sets := make(map[string]bool)
 	for _, object := range metadata.NFTables {
 		if len(object.Map) != 0 {
 			return fmt.Errorf("unsupported map in nft rollback snapshot")
@@ -718,41 +727,140 @@ func writeNftRollbackElements(input io.Reader, output io.Writer, textPath string
 		if set == nil {
 			continue
 		}
-		switch set.Name {
-		case "fakeip_whitelist", "proxy_servers", "direct_subnets":
-		default:
-			if !groupedSetName.MatchString(set.Name) {
-				return fmt.Errorf("unsupported nft rollback set %q", set.Name)
-			}
+		if !ownedIPv4Set(set.Name) || sets[set.Name] {
+			return fmt.Errorf("unsupported or duplicate nft rollback set %q", set.Name)
 		}
 		if set.Family != "inet" || set.Table != "clash" || string(set.Type) != `"ipv4_addr"` ||
 			!slices.Equal(set.Flags, []string{"interval"}) || len(set.Elem) != 0 ||
 			(set.Merge != nil && !*set.Merge) || (set.Merge == nil && (set.Handle == 0 || merge[set.Name] != set.Handle)) {
 			return fmt.Errorf("unsupported metadata for nft rollback set %q", set.Name)
 		}
-		ranges, err := readSet(set.Name)
-		if err != nil {
-			return fmt.Errorf("snapshot %s for rollback: %w", set.Name, err)
-		}
-		const chunkSize = 500
-		line := make([]byte, 0, 36*chunkSize+64)
-		for chunk := range slices.Chunk(ranges, chunkSize) {
-			line = append(line[:0], "add element inet clash "...)
-			line = append(line, set.Name...)
-			line = append(line, " { "...)
-			for i, span := range chunk {
-				if i != 0 {
-					line = append(line, ", "...)
+		sets[set.Name] = true
+	}
+	snapshot, err := os.Open(textPath)
+	if err != nil {
+		return err
+	}
+	defer snapshot.Close()
+	w := bufio.NewWriter(output)
+	w.WriteString("add table inet clash\n")
+	var table bytes.Buffer
+	scanner := bufio.NewScanner(snapshot)
+	scanner.Buffer(make([]byte, 4096), 1024*1024)
+	var current string
+	for scanner.Scan() {
+		line := scanner.Text()
+		trimmed := strings.TrimSpace(line)
+		if current != "" {
+			switch {
+			case trimmed == "}":
+				if err := writeNftRollbackSet(w, current, readSet); err != nil {
+					return err
 				}
-				line = appendNFTIPv4Interval(line, span)
+				w.WriteString("}\n")
+				delete(sets, current)
+				current = ""
+			case strings.HasPrefix(trimmed, "elements"):
+				return fmt.Errorf("unexpected elements in terse nft snapshot: %s", current)
+			case trimmed != "":
+				fmt.Fprint(w, strings.TrimSuffix(trimmed, ";"), "; ")
 			}
-			line = append(line, " }\n"...)
-			if _, err := w.Write(line); err != nil {
-				return err
+		} else if header, ok := strings.CutPrefix(trimmed, "set "); ok {
+			name, rest, found := strings.Cut(header, " ")
+			if !found || !strings.HasPrefix(rest, "{") || !sets[name] {
+				return fmt.Errorf("unexpected set in terse nft snapshot: %q", name)
 			}
+			current = name
+			fmt.Fprintf(w, "add set inet clash %s { ", name)
+		} else {
+			fmt.Fprintln(&table, line)
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if len(sets) != 0 {
+		return fmt.Errorf("incomplete named sets in terse nft snapshot")
+	}
+	if !bytes.HasPrefix(bytes.TrimSpace(table.Bytes()), []byte("table inet clash {")) {
+		return fmt.Errorf("missing inet clash table in terse nft snapshot")
+	}
+	if _, err := w.Write(table.Bytes()); err != nil {
+		return err
+	}
 	return w.Flush()
+}
+
+func writeNftRollbackSet(w *bufio.Writer, name string, readSet nftIPv4RangeReader) error {
+	ranges, err := readSet(name)
+	if err != nil {
+		return fmt.Errorf("snapshot %s for rollback: %w", name, err)
+	}
+	if len(ranges) == 0 {
+		return nil
+	}
+	w.WriteString("elements = { ")
+	var storage [31]byte
+	for i, interval := range ranges {
+		if i != 0 {
+			w.WriteString(", ")
+		}
+		w.Write(appendNFTIPv4Interval(storage[:0], interval))
+	}
+	_, err = w.WriteString(" }; ")
+	return err
+}
+
+// compactNftRebuild folds only adjacent additions to a newly declared, owned
+// set. Unrelated commands and nonadjacent mutations keep their original order.
+func compactNftRebuild(input io.Reader, output io.Writer) error {
+	const prefix = "add set inet clash "
+	const suffix = " { type ipv4_addr; flags interval; auto-merge; }"
+	r := bufio.NewReader(input)
+	w := bufio.NewWriter(output)
+	var declaration, elementPrefix string
+	var initializing bool
+	closeDeclaration := func() {
+		if initializing {
+			w.WriteString(" }; }\n")
+		} else {
+			w.WriteString(declaration)
+		}
+		declaration, elementPrefix = "", ""
+		initializing = false
+	}
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return err
+		}
+		trimmed := strings.TrimSpace(line)
+		body, matching := strings.CutPrefix(trimmed, elementPrefix)
+		body, closed := strings.CutSuffix(body, "}")
+		if elementPrefix != "" && matching && closed && strings.TrimSpace(body) != "" {
+			if !initializing {
+				w.WriteString(strings.TrimSuffix(strings.TrimSpace(declaration), "}") + "elements = { ")
+				initializing = true
+			} else {
+				w.WriteString(", ")
+			}
+			w.WriteString(strings.TrimSpace(body))
+		} else {
+			closeDeclaration()
+			name, found := strings.CutPrefix(trimmed, prefix)
+			name, owned := strings.CutSuffix(name, suffix)
+			if found && owned && ownedIPv4Set(name) {
+				declaration = line
+				elementPrefix = "add element inet clash " + name + " {"
+			} else {
+				w.WriteString(line)
+			}
+		}
+		if err == io.EOF {
+			closeDeclaration()
+			return w.Flush()
+		}
+	}
 }
 
 // nft policy evidence retains the complete terse rule/chain metadata and
@@ -3849,11 +3957,14 @@ func run(args []string) error {
 		}
 		return writeLiveNftPolicy(os.Stdin, os.Stdout, readLiveNftIPv4Ranges)
 	}
-	if len(args) == 2 && args[0] == "write-nft-rollback-elements" {
+	if len(args) == 1 && args[0] == "compact-nft-rebuild" {
+		return compactNftRebuild(os.Stdin, os.Stdout)
+	}
+	if len(args) == 2 && args[0] == "write-nft-rollback-table" {
 		if readLiveNftIPv4Ranges == nil {
 			return fmt.Errorf("reading live nft sets requires Linux")
 		}
-		return writeNftRollbackElements(os.Stdin, os.Stdout, args[1], readLiveNftIPv4Ranges)
+		return writeNftRollbackTable(os.Stdin, os.Stdout, args[1], readLiveNftIPv4Ranges)
 	}
 	if len(args) == 5 && args[0] == "verify-live-grouped-policy" {
 		if readLiveNftIPv4Ranges == nil {
