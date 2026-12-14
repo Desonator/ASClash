@@ -35,7 +35,7 @@ rules: [
 YAML
 
 for fn in prepare_firewall_config_snapshot with_firewall_config_snapshot start_unlocked restart_unlocked \
-    restart_firewall_unlocked run_update_cycle rule_provider_files_ready is_ipcidr_whitelist_mode \
+    restart_firewall_unlocked grouped_policy_drift_confirmed run_update_cycle rule_provider_files_ready is_ipcidr_whitelist_mode \
     extract_fake_ip_config live_fake_ip_policy_matches extract_rule_providers extract_proxy_rule_set_names get_fakeip_whitelist_provider_names \
     extract_grouped_port_rules select_rule_provider_rows grouped_rule_set_operands \
     extract_proxy_ip_cidr_rules capture_restart_reuse_sources capture_restart_reuse_provider_rows \

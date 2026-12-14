@@ -3417,6 +3417,16 @@ verify_unchanged_grouped_policy() (
     verify_live_grouped_policy "$stage" "$batch" /tmp/clash/grouped-parent.applied.json
 )
 
+grouped_policy_drift_confirmed() {
+    local rc=0
+    "$@" || rc=$?
+    case "$rc" in
+        0) return 1 ;;
+        5) return 0 ;; # The verifier decoded the snapshot and found differing rules.
+        *) warn "Could not verify the live grouped policy; skipping drift-triggered rebuild"; return 1 ;;
+    esac
+}
+
 publish_nft_rebuild_grouped_files() {
     local dir="$1" file staged rc=0
     if [ -s "$dir/grouped-message" ]; then
@@ -5473,11 +5483,12 @@ run_update_cycle() {
              [ -n "$new_grouped_digest" ] &&
              [ "$new_grouped_digest" = "$applied_grouped_digest" ] &&
              [ ! -s "${GROUPED_FAKEIP_MISSING_SOURCES_FILE:-}" ] &&
-             ! verify_unchanged_grouped_policy; } ||
+             grouped_policy_drift_confirmed verify_unchanged_grouped_policy; } ||
            { [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != "true" ] &&
              [ -z "$new_grouped_digest" ] &&
              { [ -n "$applied_grouped_digest" ] ||
-               { [ ! -s "${GROUPED_FAKEIP_MISSING_SOURCES_FILE:-}" ] && ! verify_live_empty_grouped_policy; }; }; } ||
+               { [ ! -s "${GROUPED_FAKEIP_MISSING_SOURCES_FILE:-}" ] &&
+                 grouped_policy_drift_confirmed verify_live_empty_grouped_policy; }; }; } ||
            { [ -n "$new_grouped_digest" ] &&
            { [ "$new_grouped_digest" != "$old_grouped_digest" ] ||
              { [ "$GROUPED_FAKEIP_PORT_RULES_DRY_RUN" != "true" ] &&

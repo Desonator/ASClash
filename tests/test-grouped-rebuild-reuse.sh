@@ -34,7 +34,7 @@ grep -Fq '192.0.2.0-192.0.2.63' "$work/replaced/nft-apply-called"
 echo 'Grouped rebuild reuse tests passed.'
 
 # A failed application must be retried even when the generation digest is unchanged.
-sed -n -e '/^grouped_atomic_refresh_enabled() {/,/^}/p' -e '/^run_update_cycle() {/,/^}/p' "$rules" |
+sed -n -e '/^grouped_atomic_refresh_enabled() {/,/^}/p' -e '/^grouped_policy_drift_confirmed() {/,/^}/p' -e '/^run_update_cycle() {/,/^}/p' "$rules" |
     sed "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/update"
 . "$work/update"
 GROUPED_FAKEIP_DIGEST_FILE="$work/generated"
@@ -56,7 +56,7 @@ finalize_grouped_list_diagnostics() { :; }
 write_list_diagnostics() { :; }
 prepare_firewall_config_snapshot() { :; }
 capture_restart_reuse_provider_rows() { printf '%s\n' fixture-provider; }
-verify_unchanged_grouped_policy() { [ "${TEST_GROUPED_LIVE_DRIFT:-false}" != true ]; }
+verify_unchanged_grouped_policy() { return "${TEST_GROUPED_READBACK_RC:-0}"; }
 apply_firewall_policy_with_capture() {
     [ "$1" = update ] || return 1
     printf '%s\n' called >> "$work/retries"
@@ -100,7 +100,9 @@ ASCLASH_GROUPED_ATOMIC_REFRESH=false run_update_cycle update ready
 [ "$(wc -l < "$work/atomic")" -eq 3 ]
 echo 'Update falls back only when atomic refresh is ineligible.'
 update_rules() { :; }
-TEST_GROUPED_LIVE_DRIFT=true run_update_cycle update ready
+TEST_GROUPED_READBACK_RC=1 run_update_cycle update ready
+[ "$(wc -l < "$work/retries")" -eq 2 ]
+TEST_GROUPED_READBACK_RC=5 run_update_cycle update ready
 [ "$(wc -l < "$work/retries")" -eq 3 ]
 run_update_cycle update ready
 [ "$(wc -l < "$work/retries")" -eq 3 ]

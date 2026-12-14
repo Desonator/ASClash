@@ -6,8 +6,17 @@ trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 go_bin=${GO_BIN:-go}
 "$go_bin" build -o "$work/helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+
+# Distinguish an unreadable snapshot from a decoded, divergent policy.
+rc=0
+printf '%s\n' '{' | "$work/helper" verify-empty-grouped-policy 2>"$work/readback-error" || rc=$?
+[ "$rc" -eq 1 ]
+rc=0
+printf '%s\n' '{"nftables":[]}' | "$work/helper" verify-empty-grouped-policy 2>"$work/readback-error" || rc=$?
+[ "$rc" -eq 5 ]
 sed -n -e '/^changed_firewall_policy_components() {/,/^}/p' \
     -e '/^try_grouped_refresh_transaction() (/,/^)/p' \
+    -e '/^grouped_policy_drift_confirmed() {/,/^}/p' \
     -e '/^run_update_cycle() {/,/^}/p' "$rules" |
     sed -e "s@/tmp/clash@$work@g" -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/functions"
 . "$work/functions"
@@ -250,11 +259,16 @@ grep -Fq 'flush set inet clash fakeip_whitelist' "$work/submitted"
 
     rm -f "$GROUPED_FAKEIP_DIGEST_FILE" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
     update_rules() { :; }
-    verify_live_empty_grouped_policy() { [ -f "$work/live-empty" ]; }
+    verify_live_empty_grouped_policy() {
+        [ -f "$work/live-empty" ] && return 0
+        return "${TEST_EMPTY_READBACK_RC:-5}"
+    }
     apply_firewall_policy_with_capture() {
         : > "$work/live-empty"
         printf '%s\n' repaired >> "$work/rebuilds"
     }
+    TEST_EMPTY_READBACK_RC=1 run_update_cycle update ready
+    [ ! -e "$work/live-empty" ]
     run_update_cycle update ready
     [ -f "$work/live-empty" ]
     run_update_cycle update ready

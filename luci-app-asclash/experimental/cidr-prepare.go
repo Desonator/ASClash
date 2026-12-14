@@ -690,13 +690,13 @@ func verifyNftIPv4Set(input io.Reader, expectedPath, name, textPath string) erro
 func verifyNftIPv4Ranges(sets map[string]nftIPv4Set, expected []ipv4Range, name string, merge map[string]uint64) error {
 	set, exists := sets[name]
 	if !exists {
-		return fmt.Errorf("live %s set is missing", name)
+		return groupedPolicyMismatch("live %s set is missing", name)
 	}
 	if set.Size != 0 {
-		return fmt.Errorf("live %s set has an unexpected size limit: %d", name, set.Size)
+		return groupedPolicyMismatch("live %s set has an unexpected size limit: %d", name, set.Size)
 	}
 	if len(set.Flags) != 1 || set.Flags[0] != "interval" {
-		return fmt.Errorf("live %s set must have only the interval flag, got %v", name, set.Flags)
+		return groupedPolicyMismatch("live %s set must have only the interval flag, got %v", name, set.Flags)
 	}
 	if (set.Merge != nil && !*set.Merge) || (set.Merge == nil && (set.Handle == 0 || merge[name] != set.Handle)) {
 		return fmt.Errorf("live %s set does not confirm auto-merge", name)
@@ -737,7 +737,7 @@ func verifyNftIPv4Ranges(sets map[string]nftIPv4Set, expected []ipv4Range, name 
 		return fmt.Errorf("unsupported element in live %s set", name)
 	}
 	if !slices.Equal(mergeIPv4Ranges(actual), expected) {
-		return fmt.Errorf("live %s set differs from the requested addresses", name)
+		return groupedPolicyMismatch("live %s set differs from the requested addresses", name)
 	}
 	return nil
 }
@@ -2482,17 +2482,23 @@ func verifyGroupedParentEcho(input, echo io.Reader, output io.Writer) error {
 	return json.NewEncoder(output).Encode(confirmed)
 }
 
+type groupedPolicyMismatchError struct{ error }
+
+func groupedPolicyMismatch(format string, args ...any) error {
+	return groupedPolicyMismatchError{fmt.Errorf(format, args...)}
+}
+
 func verifyEmptyGroupedPolicy(input io.Reader) error {
 	live, err := readNftClashSnapshot(input)
 	if err != nil {
 		return err
 	}
 	if live.groupedTransitions != 1 || !live.unconditionalGroupedJump || len(live.groupedRules) != 0 {
-		return fmt.Errorf("live grouped chain does not match an empty policy")
+		return groupedPolicyMismatch("live grouped chain does not match an empty policy")
 	}
 	for name := range live.sets {
 		if groupedSetName.MatchString(name) {
-			return fmt.Errorf("live empty grouped policy retains set %s", name)
+			return groupedPolicyMismatch("live empty grouped policy retains set %s", name)
 		}
 	}
 	return nil
@@ -2517,7 +2523,7 @@ func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath, previousMark
 		return err
 	}
 	if live.groupedTransitions != 1 || !live.unconditionalGroupedJump {
-		return fmt.Errorf("live CLASH_MARK must jump unconditionally to CLASH_GROUPED exactly once")
+		return groupedPolicyMismatch("live CLASH_MARK must jump unconditionally to CLASH_GROUPED exactly once")
 	}
 	if previousMarkPath != "" {
 		previous, err := os.Open(previousMarkPath)
@@ -2531,31 +2537,31 @@ func verifyGroupedPolicy(input io.Reader, batchPath, whitelistPath, previousMark
 		}
 		// Both nft snapshots are stateless and contain ordered expressions without rule handles.
 		if !equalNftExpressions(before.markRules, live.markRules) {
-			return fmt.Errorf("live CLASH_MARK rules changed during grouped refresh")
+			return groupedPolicyMismatch("live CLASH_MARK rules changed during grouped refresh")
 		}
 		if before.bypassRules != nil && !equalNftExpressions(before.bypassRules, live.bypassRules) {
-			return fmt.Errorf("live bypass chains differ from the confirmed rules")
+			return groupedPolicyMismatch("live bypass chains differ from the confirmed rules")
 		}
 		// Older baselines and single-chain readbacks lack full chain metadata.
 		if before.chains["mangle"].Name != "" && !equalNftExpressions(before.chains, live.chains) {
-			return fmt.Errorf("live chain properties differ from the confirmed policy")
+			return groupedPolicyMismatch("live chain properties differ from the confirmed policy")
 		}
 		// The full pre-commit snapshot includes the whitelist; compact baselines
 		// carry only rules and chain properties.
 		if _, fullSnapshot := before.sets["fakeip_whitelist"]; fullSnapshot {
 			for _, name := range []string{"direct_subnets", "proxy_servers"} {
 				if !equalNftExpressions(before.sets[name], live.sets[name]) {
-					return fmt.Errorf("live %s set changed during grouped refresh", name)
+					return groupedPolicyMismatch("live %s set changed during grouped refresh", name)
 				}
 			}
 		}
 	}
 	if len(live.groupedRules) != len(expectedRules) {
-		return fmt.Errorf("live CLASH_GROUPED rule count differs from the generated batch")
+		return groupedPolicyMismatch("live CLASH_GROUPED rule count differs from the generated batch")
 	}
 	for i, rule := range expectedRules {
 		if err := verifyGroupedRule(rule, live.groupedRules[i]); err != nil {
-			return fmt.Errorf("live CLASH_GROUPED rule %d: %w", i+1, err)
+			return groupedPolicyMismatch("live CLASH_GROUPED rule %d: %w", i+1, err)
 		}
 	}
 	merge, err := readNftAutoMerge(textPath)
@@ -3816,6 +3822,10 @@ func main() {
 		}
 		if _, ok := err.(firewallAliasError); ok {
 			os.Exit(3)
+		}
+		if _, mismatch := err.(groupedPolicyMismatchError); mismatch &&
+			(os.Args[1] == "verify-grouped-policy" || os.Args[1] == "verify-empty-grouped-policy") {
+			os.Exit(5)
 		}
 		os.Exit(1)
 	}
