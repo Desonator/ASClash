@@ -60,6 +60,10 @@ if [ "$1" = core-assets ] && [ "$2" = prepare-check ]; then
     cp "$4" "$6/config.yaml"
     exit $?
 fi
+if [ "$1" = core-assets ] && [ "$2" = validation-memory ]; then
+    [ "${TEST_GEO_CONFIG_OOM:-false}" != true ]
+    exit $?
+fi
 if [ "$1" = core-assets ] && [ "$2" = handoff-id ]; then
     test -d "$4" && echo test-core
     exit $?
@@ -107,6 +111,10 @@ printf '%s\n' 'rules: [MATCH,DIRECT]' > "$preview"
 candidate="$work/config.yaml.tmp-validate"
 printf '%s\n' valid > "$candidate"
 sh "$work/worker" validate-config "$candidate" core
+[ "$(cat "$work/validation")" = core ]
+status=0
+TEST_GEO_CONFIG_OOM=true sh "$work/worker" validate-config "$candidate" core || status=$?
+[ "$status" -eq 23 ]
 [ "$(cat "$work/validation")" = core ]
 sh "$work/worker" validate-config "$candidate" full
 [ "$(tail -n 1 "$work/validation")" = firewall ]
@@ -555,6 +563,8 @@ for action in commit-manual-config commit-settings save-pair; do
 done
 [ "$(apply_job stale-edit good stale)" = 'stale-edit|conflict' ]
 [ "$(apply_job invalid-edit reject-core "$old")" = 'invalid-edit|invalid' ]
+[ "$(TEST_GEO_CONFIG_OOM=true apply_job geo-memory good "$old")" = 'geo-memory|config-memory' ]
+[ "$(cat "$work/config.yaml")" = old ]
 [ ! -e "$work/apply-actions" ]
 [ "$(apply_job apply-good good "$old")" = "apply-good|done|$(sh "$work/worker" config-revision)|none" ]
 [ "$(cat "$work/config.yaml")" = good ]

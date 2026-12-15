@@ -5,9 +5,47 @@ package main
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestGeoValidationMemoryAdmission(t *testing.T) {
+	stage := t.TempDir()
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(stage, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config.yaml", "rules: [MATCH,DIRECT]\n")
+	write("assets.json", `{"geo":{}}`)
+	geo, err := checkCoreValidationMemory(stage, func() (int64, error) {
+		t.Fatal("unexpected memory probe without Geo data")
+		return 0, nil
+	})
+	if geo || err != nil {
+		t.Fatalf("no-Geo path changed: %v, %v", geo, err)
+	}
+
+	write("assets.json", `{"geo":{"GeoSite.dat":"site","GeoIP.dat":"ip"}}`)
+	for name, size := range map[string]int64{"GeoSite.dat": 4375652, "GeoIP.dat": 16644992} {
+		write(name, "")
+		if err := os.Truncate(filepath.Join(stage, name), size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		free int64
+		want bool
+	}{{82 << 10, false}, {144 << 10, false}, {160 << 10, true}} {
+		geo, err := checkCoreValidationMemory(stage, func() (int64, error) { return test.free, nil })
+		if geo != test.want || (err == nil) != test.want {
+			t.Fatalf("%d KiB: wanted admission %v, got %v, %v", test.free, test.want, geo, err)
+		}
+	}
+}
 
 func TestLargeYAMLMemoryAdmission(t *testing.T) {
 	for _, tt := range []struct {

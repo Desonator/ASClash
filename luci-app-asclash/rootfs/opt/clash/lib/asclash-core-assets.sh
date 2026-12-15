@@ -6,7 +6,7 @@ core_assets_prepare() {
     core_asset_stage=$(mktemp -d "$CLASH_DIR/.core-stage.XXXXXX") || return 1
     if GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets "$operation" \
         "$CLASH_DIR" "$1" "$SETTINGS_FILE" "$core_asset_stage" &&
-       "$CLASH_BIN" -d "$core_asset_stage" -f "$core_asset_stage/config.yaml" -t &&
+       core_assets_validate &&
        { [ "${2:-}" = check ] || core_assets_publish_geo; }; then
         return 0
     else
@@ -15,6 +15,16 @@ core_assets_prepare() {
         return "$status"
     fi
 }
+
+core_assets_validate() (
+    local profile
+    profile=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets validation-memory \
+        "$core_asset_stage") || exit 23
+    if [ "$profile" = geo ]; then
+        export GOMAXPROCS=1 GOGC=25
+    fi
+    exec "$CLASH_BIN" -d "$core_asset_stage" -f "$core_asset_stage/config.yaml" -t
+)
 
 core_assets_publish_geo() {
     GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets cache-validated \

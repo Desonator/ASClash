@@ -461,6 +461,13 @@ func prepareCoreAssetsWithProxy(root, candidate, settings, stage string, proxy *
 }
 
 func runCoreAssets(args []string) error {
+	if len(args) == 2 && args[0] == "validation-memory" {
+		geo, err := checkCoreValidationMemory(args[1], availableConfigRAM)
+		if err == nil && geo {
+			_, err = fmt.Fprintln(os.Stdout, "geo")
+		}
+		return err
+	}
 	if len(args) >= 4 && len(args) <= 5 && args[0] == "handoff-id" {
 		ready := len(args) == 5 && args[4] == "ready"
 		if len(args) == 5 && !ready {
@@ -491,7 +498,7 @@ func runCoreAssets(args []string) error {
 			return commitCoreAssets(args[1], args[2])
 		}
 	}
-	return errors.New("usage: core-assets prepare|prepare-check ROOT CONFIG SETTINGS STAGE | cache-validated|activate|rollback|commit ROOT STAGE | check-live ROOT")
+	return errors.New("usage: core-assets prepare|prepare-check ROOT CONFIG SETTINGS STAGE | cache-validated|activate|rollback|commit ROOT STAGE | validation-memory STAGE | check-live ROOT")
 }
 
 func checkLiveCoreAssets(root string) error {
