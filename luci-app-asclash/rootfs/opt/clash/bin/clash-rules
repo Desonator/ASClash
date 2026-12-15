@@ -2763,18 +2763,19 @@ apply_nft_quic_blocking_mangle() {
 
 # For nftables - exclude Clash process and ports in mangle chain
 apply_nft_clash_exclusions_mangle() {
-    # Exclude specific ports used by Clash
-    nft add rule inet clash CLASH_MARK tcp dport {7890, 7891, 7892, 7893, 7894} return
-    nft add rule inet clash CLASH_MARK udp dport {7890, 7891, 7892, 7893, 7894} return
+    # Only traffic to router-local listeners should bypass interception.
+    # A remote host can legitimately use one of the same ports.
+    nft add rule inet clash CLASH_MARK fib daddr type local tcp dport {7890, 7891, 7892, 7893, 7894} return
+    nft add rule inet clash CLASH_MARK fib daddr type local udp dport {7890, 7891, 7892, 7893, 7894} return
     case " 7890 7891 7892 7893 7894 " in
         *" $TPROXY_PORT "*) ;;
         *)
-            nft add rule inet clash CLASH_MARK tcp dport "$TPROXY_PORT" return
-            nft add rule inet clash CLASH_MARK udp dport "$TPROXY_PORT" return
+            nft add rule inet clash CLASH_MARK fib daddr type local tcp dport "$TPROXY_PORT" return
+            nft add rule inet clash CLASH_MARK fib daddr type local udp dport "$TPROXY_PORT" return
             ;;
     esac
     if [ -n "${REDIRECT_PORT:-}" ]; then
-        nft add rule inet clash CLASH_MARK tcp dport "$REDIRECT_PORT" return
+        nft add rule inet clash CLASH_MARK fib daddr type local tcp dport "$REDIRECT_PORT" return
     fi
     msg "DEBUG: Clash ports excluded from proxy in mangle"
 }
@@ -3228,7 +3229,7 @@ apply_nft_output_rules() {
     case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) output_udp_mark="$MARK_TUN_UDP" ;; esac
 
     if [ -n "${REDIRECT_PORT:-}" ]; then
-        nft add rule inet clash output tcp dport "$REDIRECT_PORT" return
+        nft add rule inet clash output fib daddr type local tcp dport "$REDIRECT_PORT" return
     fi
 
     # Mark fake-ip destinations before the root-process bypass below. Router
