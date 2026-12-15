@@ -351,9 +351,9 @@ Under **Configuration → Configuration source → Subscription device profile**
 | OS version | `x-ver-os` |
 | Device model | `x-device-model` |
 
-URL requests always send `User-Agent`. Enable **Send HWID with source requests** to include the remaining fields. The HTTP provider switch adds the profile headers to providers without their own headers. Blank fields use automatic values. For Mihomo and Prizrak-Core, the default User-Agent starts with `mihomo/`.
+URL requests always send `User-Agent`. Enable **Send HWID with source requests** to include the remaining fields. The HTTP provider switch adds the profile headers to providers without their own headers. Blank fields use automatic values. For Mihomo and Prizrak-Core, the automatic User-Agent follows Mihomo’s native format: `clash.meta/<version>`. The `-rN` build suffix is omitted from an auto-detected Prizrak-Core version in this header. Explicit headers are left unchanged.
 
-For a custom **AX6S** template in Remnawave, set the device model to `AX6S`, enable HWID for URL downloads, and place a rule matching the `mihomo/` prefix and `x-device-model` above the generic Mihomo rule. Advanced profile parameters override `{core}` and `{version}` substitutions in the URL or User-Agent. These fields have no separate HTTP headers.
+For a custom **AX6S** template in Remnawave, set the device model to `AX6S`, enable HWID for URL downloads, and place a rule matching the `clash.meta/` prefix and `x-device-model` above the generic Mihomo rule. Advanced profile parameters override `{core}` and `{version}` substitutions in the URL or User-Agent. These fields have no separate HTTP headers.
 
 [Remnawave device limits and HWID](https://docs.rw/features/hwid-device-limit/) · [Remnawave response rules](https://docs.rw/learn-en/routing-rules/)
 

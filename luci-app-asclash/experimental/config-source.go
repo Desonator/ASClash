@@ -85,6 +85,7 @@ func decodeSourceDraft(reader io.Reader) (sourceDraft, error) {
 }
 
 var sourceHWID = regexp.MustCompile(`^[a-zA-Z0-9=-]{10,64}$`)
+var prizrakReleaseVersion = regexp.MustCompile(`^(v?[0-9]+\.[0-9]+\.[0-9]+)-r[0-9]+$`)
 
 func (p configSourceProfile) validate() error {
 	u, err := url.Parse(strings.NewReplacer("{core}", "core", "{version}", "version").Replace(p.URL))
@@ -118,7 +119,8 @@ func (p configSourceProfile) withCore(core installedCoreStatus) configSourceProf
 			p.Core = "prizrak-core"
 		}
 	}
-	if p.Version == "" {
+	detectedVersion := p.Version == ""
+	if detectedVersion {
 		p.Version = core.Version
 	}
 	if p.Core == "" {
@@ -128,10 +130,20 @@ func (p configSourceProfile) withCore(core installedCoreStatus) configSourceProf
 		p.Version = "unknown"
 	}
 	if p.UserAgent == "" {
-		switch strings.ToLower(p.Core) {
-		case "mihomo", "prizrak", "prizrak-core":
-			// Remnawave's default response rules match the leading client name.
-			p.UserAgent = "mihomo/{version}"
+		switch kind := strings.ToLower(p.Core); kind {
+		case "mihomo", "prizrak", "prizrak-core", "mihomo-compatible":
+			// Match upstream Mihomo's default for external downloads.
+			// Keep the full version for explicit templates and URL substitutions.
+			version := p.Version
+			if detectedVersion && kind != "mihomo" {
+				version = prizrakReleaseVersion.ReplaceAllString(version, "$1")
+			}
+			p.UserAgent = "clash.meta"
+			if version != "unknown" {
+				p.UserAgent += "/" + version
+			}
+		case "unknown":
+			p.UserAgent = "clash.meta"
 		default:
 			p.UserAgent = "ASClash/{version} ({core})"
 		}

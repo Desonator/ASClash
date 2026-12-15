@@ -312,20 +312,77 @@ func TestSourceTransactionRejectsConcurrentCommitBeforeRestart(t *testing.T) {
 	}
 }
 
-func TestRemnawaveDefaultUserAgent(t *testing.T) {
-	for _, kind := range []string{"mihomo", "prizrak", "meow"} {
-		core := installedCoreStatus{Kind: kind, Version: "v1.2.3"}
-		want := "mihomo/v1.2.3"
-		if kind == "meow" {
-			want = "ASClash/v1.2.3 (meow)"
+func TestSubscriptionDefaultMihomoUserAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, version string
+		profile             configSourceProfile
+		want                string
+	}{
+		{name: "official", kind: "mihomo", version: "v1.19.34", want: "clash.meta/v1.19.34"},
+		{name: "prizrak", kind: "prizrak", version: "v1.19.34-r4", want: "clash.meta/v1.19.34"},
+		{name: "prizrak detected without v", kind: "prizrak-core", version: "1.19.34-r4", want: "clash.meta/1.19.34"},
+		{name: "official prerelease", kind: "mihomo", version: "v1.19.34-rc.1", want: "clash.meta/v1.19.34-rc.1"},
+		{name: "prizrak explicit version", kind: "prizrak", version: "v1.19.34-r4",
+			profile: configSourceProfile{Version: "v1.20.1-r8"}, want: "clash.meta/v1.20.1-r8"},
+		{name: "explicit UA", kind: "prizrak", version: "v1.19.34-r4",
+			profile: configSourceProfile{UserAgent: "Client/{core}/{version}"}, want: "Client/prizrak-core/v1.19.34-r4"},
+		{name: "unknown version", kind: "mihomo", want: "clash.meta"},
+		{name: "manually installed Mihomo", kind: classifyCore("Mihomo Meta v1.19.34 linux arm64", ""), version: "v1.19.34", want: "clash.meta/v1.19.34"},
+		{name: "manually installed Prizrak with Mihomo banner", kind: classifyCore("Mihomo Meta v1.19.34-r4 linux arm64", ""), version: "v1.19.34-r4", want: "clash.meta/v1.19.34"},
+		{name: "unknown core", want: "clash.meta"},
+		{name: "meow unchanged", kind: "meow", version: "v1.2.3", want: "ASClash/v1.2.3 (meow)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			core := installedCoreStatus{Kind: tc.kind, Version: tc.version}
+			if got := tc.profile.withCore(core).UserAgent; got != tc.want {
+				t.Fatalf("User-Agent = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMihomoUserAgentOnTheWireAndWithProviders(t *testing.T) {
+	const want = "clash.meta/v1.19.34"
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.UserAgent(); got != want {
+			t.Errorf("request User-Agent = %q, want %q", got, want)
 		}
-		if got := (configSourceProfile{}).withCore(core).UserAgent; got != want {
-			t.Errorf("%s User-Agent = %q, want %q", kind, got, want)
+		if r.URL.Query().Get("version") != "v1.19.34-r4" || r.Header.Get("x-hwid") != "" {
+			t.Error("URL version or opt-in HWID semantics changed")
 		}
-		custom := configSourceProfile{Core: "custom", Version: "v9", UserAgent: "Client/{core}/{version}"}
-		if got := custom.withCore(core).UserAgent; got != "Client/custom/v9" {
-			t.Errorf("%s custom User-Agent = %q", kind, got)
-		}
+		fmt.Fprintln(w, "mode: rule")
+	}))
+	defer srv.Close()
+	core := installedCoreStatus{Kind: "prizrak", Version: "v1.19.34-r4"}
+	if _, err := fetchSourceYAML(configSourceProfile{URL: srv.URL + "?version={version}"}, core, srv.Client()); err != nil {
+		t.Fatal(err)
+	}
+
+	stock, err := os.ReadFile(filepath.Join("..", "rootfs", "opt", "clash", "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := sourceYAMLMapping(stock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers := sourceYAMLField(input, "proxy-providers")
+	if providers == nil {
+		t.Fatal("stock configuration has no example providers")
+	}
+	example := sourceYAMLField(providers, "provider1")
+	if example == nil || sourceYAMLField(example, "header") != nil || sourceYAMLField(input, "global-ua") != nil {
+		t.Fatal("stock example overrides the installed core's native User-Agent")
+	}
+	if unchanged, err := prepareSubscriptionYAML(stock, (configSourceProfile{}).withCore(core)); err != nil || !bytes.Equal(unchanged, stock) {
+		t.Fatalf("opted-out provider changed: %v", err)
+	}
+	const mixed = "proxy-providers:\n  auto: {type: http, url: 'https://example.test/auto'}\n  custom: {type: http, header: {User-Agent: [native-custom]}}\n"
+	managed := (configSourceProfile{ProviderHWID: true, HWID: "isolated-hwid"}).withCore(core)
+	output, err := prepareSubscriptionYAML([]byte(mixed), managed)
+	if err != nil || !bytes.Contains(output, []byte(want)) || !bytes.Contains(output, []byte("native-custom")) ||
+		bytes.Count(output, []byte("isolated-hwid")) != 1 {
+		t.Fatalf("unexpected managed or custom headers: %s (%v)", output, err)
 	}
 }
 

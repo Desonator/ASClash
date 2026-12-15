@@ -86,12 +86,8 @@ proxy-providers:
     url: 'https://provider-domain.example.org/subscription-url' # change it
     path: ./proxy_providers/provider1.yaml
     interval: 600
-    header:
-      User-Agent: [v2raytun/android]
-      x-hwid: [your_HWID] # change it or delete header section and generate it from settings
-      x-device-os: [Android]
-      x-ver-os: [16]
-      x-device-model: [Pixel 9]
+    # Without an explicit header, the core uses its native User-Agent.
+    # Configure optional subscription headers in the ASClash device profile.
     # proxy: PROXY
 
 proxy-groups:

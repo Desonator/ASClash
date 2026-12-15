@@ -2570,8 +2570,8 @@ msgstr "При загрузке из URL User-Agent отправляется в�
 msgid "Blank fields use automatic values. In Advanced parameters, core and version substitute {core} and {version} in the User-Agent or URL. Remnawave does not receive separate core or version headers."
 msgstr "Пустые поля используют автоматические значения. В дополнительных параметрах ядро и версия подставляются вместо {core} и {version} в User-Agent или URL. Отдельных заголовков ядра и версии Remnawave не получает."
 
-msgid "Remnawave example: use mihomo/{version} as User-Agent, AX6S as the device model, and enable HWID for URL downloads. Put a rule matching the mihomo/ prefix and x-device-model = AX6S above the generic Mihomo rule, and select the AX6S template."
-msgstr "Пример Remnawave: укажите User-Agent mihomo/{version}, модель AX6S и включите HWID для загрузки из URL. Разместите правило с префиксом mihomo/ и условием x-device-model = AX6S выше общего правила Mihomo и выберите шаблон AX6S."
+msgid "Remnawave example: leave User-Agent empty, set AX6S as the device model, and enable HWID for URL downloads. Put a rule matching the clash.meta/ prefix and x-device-model = AX6S above the generic Mihomo rule, and select the AX6S template."
+msgstr "Пример Remnawave: оставьте поле User-Agent пустым, укажите модель AX6S и включите HWID для загрузки по URL. Разместите правило с префиксом clash.meta/ и условием x-device-model = AX6S выше общего правила Mihomo и выберите шаблон AX6S."
 
 msgid "If this same router is already registered through a proxy provider, you can keep its existing HWID when migrating it to the URL source. Remnawave v3 accepts 10–64 characters using Latin letters, digits, = and -. If the limit is reached, ask the subscription administrator to release the old registration or add a device slot."
 msgstr "Если этот же роутер уже зарегистрирован через прокси-провайдера, при переносе на источник из URL можно сохранить его прежний HWID. Remnawave v3 принимает от 10 до 64 латинских букв, цифр и символов = и -. Если лимит исчерпан, попросите администратора подписки удалить старую регистрацию или добавить место для устройства."
