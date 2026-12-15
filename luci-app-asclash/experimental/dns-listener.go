@@ -130,6 +130,9 @@ func dnsListenerFileSpec(file *os.File, info os.FileInfo, dnsmasqPort ...string)
 }
 
 func runDNSListener(args []string, output io.Writer) error {
+	if len(args) == 3 && args[0] == "upstream-fresh" {
+		return probeFreshCoreDNSUpstream(args[1], args[2])
+	}
 	if len(args) == 3 && args[0] == "upstream" {
 		return probeCoreDNSUpstream(args[1], args[2])
 	}

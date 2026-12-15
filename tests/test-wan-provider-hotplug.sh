@@ -20,6 +20,7 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/var/run/asclash-wan-provider-reconnect@$work/reconnect@g" \
     -e "s@/var/run/asclash-wan-backup-pending@$work/pending-failover@g" \
     -e "s@/var/run/asclash-uplink-provider-@$work/uplink-@g" \
+    -e "s@/var/run/asclash-wan-dns-@$work/wan-dns-@g" \
     -e "s@/etc/hotplug.d/iface/40-clash@$work/hotplug@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scalar.sh"
@@ -108,7 +109,7 @@ printf '%s\n' "$1" >> "$TEST_ROOT/dns-calls"
 EOF
 cat > "$work/bin/sleep" <<'EOF'
 #!/bin/sh
-case "$1" in 3|5) exit 0 ;; esac
+case "$1" in 3|5) exit 0 ;; 1) exec /bin/sleep .1 ;; esac
 : > "$TEST_ROOT/in-delay"
 for n in 1 2 3 4 5; do
     [ ! -e "$TEST_ROOT/in-delay" ] && exit 0
@@ -136,10 +137,25 @@ done
 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 [ ! -e "$work/dns-calls" ]
 rm -f "$work/route-missing"
+# Keep the provider sleep on hold: DNS must catch the route independently.
+for n in $(seq 1 30); do
+    [ ! -e "$work/dns-calls" ] || break
+    /bin/sleep .1
+done
+[ "$(cat "$work/dns-calls")" = start ]
+[ ! -e "$work/http" ]
 rm -f "$work/in-delay"
 wait "$first"
 [ "$(cat "$work/dns-calls")" = start ]
 [ ! -e "$work/lock" ]
+# A live route must refresh DNS even when the provider lock is occupied
+# and the non-reconnect provider branch will exit immediately.
+(
+    flock -n 8
+    ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" 8>&-
+    flock -u 8
+) 8>>"$work/lockfile"
+[ "$(wc -l < "$work/dns-calls")" -eq 2 ]
 printf '%s\n' 'GET /providers/proxies' 'PUT /providers/proxies/Subscription' \
     'PUT /providers/proxies/Subscription' \
     'GET /providers/rules' 'PUT /providers/rules/Remote' > "$work/expected"

@@ -56,7 +56,7 @@ if asclash_dns_preflight '0.0.0.0|127.0.0.1|7874'; then exit 1; else [ "$?" -eq 
 
 # The service must not even query a DNS process other than the current core.
 init="$root/luci-app-asclash/rootfs/etc/init.d/clash"
-eval "$(sed -n '/^wait_for_core_dns() {/,/^}/p' "$init")"
+eval "$(sed -n -e '/^dns_core_answering() {/,/^}/p' -e '/^wait_for_core_dns() {/,/^}/p' "$init")"
 sleep() { :; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -76,5 +76,7 @@ test ! -e "$work/probes"
 fixture_sockets=$(printf '%s\n' "$fixture_sockets" | sed 's|80/dnsmasq|42/clash|g')
 wait_for_core_dns 127.0.0.1#7874
 test -f "$work/probes"
-if TEST_UPSTREAM_DOWN=1 wait_for_core_dns 127.0.0.1#7874; then exit 1; fi
+rc=0
+TEST_UPSTREAM_DOWN=1 wait_for_core_dns 127.0.0.1#7874 || rc=$?
+[ "$rc" -eq 2 ]
 echo 'DNS wildcard handling and TCP/UDP ownership checks passed.'

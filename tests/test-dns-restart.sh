@@ -13,6 +13,8 @@ sed -n -e '/^activate_clash_dns() {/,/^}/p' -e '/^restart_prepared() {/,/^}/p' \
     -e '/^recover_core() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
 CLASH_DIR="$work"
+DNS_COLD_RETRY="$work/cold-retry"
+DNS_HEALTH_FILE="$work/dns-health"
 mkdir -p "$work/lib"
 cat >"$work/lib/asclash-dns-listener.sh" <<'SH'
 asclash_dns_spec() { printf '0.0.0.0|%s|%s\n' "${clash_dns_target%#*}" "${clash_dns_target##*#}"; }
@@ -31,6 +33,7 @@ restore_dnsmasq() { record restore; }
 restart_dnsmasq() { record dnsmasq; }
 setup_dns() { record setup; }
 setup_dns_and_confirm_policy() { setup_dns "$1" && restart_dnsmasq; }
+apply_dns_and_confirm_policy() { [ "$1" = restore ] && restore_dnsmasq; }
 wait_for_core_dns() { record probe; [ "${ready:-true}" = true ]; }
 validate_restart_config() { [ "${TEST_INVALID_CORE:-false}" = false ]; }
 running=false
@@ -132,7 +135,8 @@ clash_dns_target='127.0.0.1#7874'
 DNS_BACKUP_FILE="$work/backup"
 CLASH_RULES="$work/absent-rules"
 matching=true restart
-[ "$(cat "$work/calls")" = probe ]
+printf '%s\n' restore probe setup dnsmasq > "$work/expected"
+cmp "$work/expected" "$work/calls"
 
 : > "$work/calls"
 activate_clash_dns
@@ -154,9 +158,11 @@ ubus() {
 (
     action=stop
     mock_registration=$(printf '{\n\t\n}')
+    touch "$DNS_COLD_RETRY" "$DNS_HEALTH_FILE"
     stop_service
     exit 42
 )
+[ ! -e "$DNS_COLD_RETRY" ] && [ ! -e "$DNS_HEALTH_FILE" ]
 (
     action=stop
     mock_registration='{"clash":{"instances":{}}}'
@@ -276,12 +282,37 @@ CLASH_RULES="$work/clash-rules"
     cd "$work"
     touch mock_rules
     chmod +x mock_rules
-    stop_device_bypass_dns() { record bypass-failed; return 1; }
+    restore_dnsmasq() { record fallback-failed; return 1; }
+    stop_device_bypass_dns() { record unexpected-bypass-stop; return 1; }
     stop() { stop_service; record unexpected-procd-kill; }
     matching=true restart
 ) && exit 1
-printf '%s\n' guard-held bypass-failed guard-aborted > "$work/expected"
+printf '%s\n' guard-held fallback-failed guard-aborted > "$work/expected"
 cmp "$work/expected" "$work/calls"
+(
+    : > "$work/calls"
+    running=true
+    stop_device_bypass_dns() { record unexpected-sidecar-stop; }
+    stop() { stop_service; running=false; record core-stopped; }
+    start() { [ "$keep_firewall" = true ]; record reuse-with-normal-dns; }
+    matching=true restart
+    printf '%s\n' restore core-stopped reuse-with-normal-dns > "$work/expected"
+    cmp "$work/expected" "$work/calls"
+)
+(
+    eval "$(sed -n -e '/^main_dnsmasq_listener_pids() {/,/^}/p' -e '/^wait_for_main_dnsmasq() {/,/^}/p' "$script")"
+    uci() { printf '%s\n' 53; }
+    sleep() { :; }
+    netstat() { printf '%s\n' "$sockets"; }
+    sockets='tcp 0 0 127.0.0.1:53 0.0.0.0:* LISTEN 11/dnsmasq
+udp 0 0 127.0.0.1:53 0.0.0.0:* 12/dnsmasq
+udp 0 0 127.0.0.1:1053 0.0.0.0:* 11/dnsmasq'
+    if wait_for_main_dnsmasq " "; then exit 1; fi
+    sockets="$sockets
+udp 0 0 127.0.0.1:53 0.0.0.0:* 11/dnsmasq"
+    if wait_for_main_dnsmasq " 11 "; then exit 1; fi
+    wait_for_main_dnsmasq " 19 "
+)
 (
     : > "$work/calls"
     stop() { record unexpected-stop; }
@@ -290,6 +321,7 @@ cmp "$work/expected" "$work/calls"
     [ ! -s "$work/calls" ]
 )
 remove_firewall_rules() { record remove-firewall; }
+stop_device_bypass_dns() { record stop-sidecar; }
 start() {
     if [ "$keep_firewall" = true ]; then
         record reuse-failed
@@ -300,12 +332,12 @@ start() {
 : > "$work/calls"
 running=true
 matching=true restart
-printf '%s\n' reuse-failed remove-firewall full-start > "$work/expected"
+printf '%s\n' restore reuse-failed restore remove-firewall stop-sidecar full-start > "$work/expected"
 cmp "$work/expected" "$work/calls"
 : > "$work/calls"
 running=true
 ASCLASH_RESTART_REUSE=false matching=true restart
-printf '%s\n' remove-firewall full-start > "$work/expected"
+printf '%s\n' restore remove-firewall stop-sidecar full-start > "$work/expected"
 cmp "$work/expected" "$work/calls"
 
 (
@@ -368,4 +400,38 @@ cmp "$work/expected" "$work/calls"
 keep_firewall=true service_started
 printf '%s\n' core-listeners-ready tun_route_setup repair_forward_rules validate_policy dns restart-reuse-tun-guard > "$work/expected"
 cmp "$work/expected" "$work/calls"
+(
+    eval "$(sed -n '/^apply_dns_and_confirm_policy() (/,/^)/p' "$script" |
+        sed -e "s@/tmp/clash/grouped-refresh-policy.sources@$work/reuse.sources@g"             -e "s@/tmp/clash/.startup-dns@$work/.startup-dns@g")"
+    printf '%s\n' fixture > "$work/reuse.sources"
+    : > "$work/calls"
+    changed=false
+    uci() {
+        printf '%s\n' "config dnsmasq 'main'"
+        if [ "$changed" = false ]; then
+            printf '\toption cachesize %s\n\toption noresolv %s\n\tlist server %s\n' "'0'" "'1'" "'127.0.0.1#7874'"
+        else
+            printf '\toption cachesize %s\n\toption noresolv %s\n' "'150'" "'0'"
+        fi
+        printf "\tlist server '192.0.2.53'\n"
+        printf "config dhcp 'lan'\n\toption interface 'lan'\n"
+        if [ "$changed" = true ] && [ "${unrelated:-false}" = true ]; then
+            printf "\toption leasetime '1h'\n"
+        fi
+    }
+    tr() { command tr "$@"; }
+    main_dnsmasq_listener_pids() { printf '%s\n' 41; }
+    wait_for_main_dnsmasq() { [ "$1" = " 41 " ]; }
+    restore_dnsmasq() { changed=true; }
+    mock_reuse_rules() {
+        [ "$1" = confirm-start-dns-policy ] && [ "$2" != "$3" ] || exit 1
+        record confirm-dns-only
+    }
+    CLASH_RULES=mock_reuse_rules
+    apply_dns_and_confirm_policy restore 127.0.0.1#7874
+    [ "$(cat "$work/calls")" = confirm-dns-only ]
+    : > "$work/calls"
+    unrelated=true apply_dns_and_confirm_policy restore 127.0.0.1#7874
+    [ ! -s "$work/calls" ]
+)
 printf '%s\n' 'DNS restart and readiness ordering passed.'

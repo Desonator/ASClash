@@ -5,6 +5,7 @@ STOP=79
 USE_PROCD=1
 
 extra_command "recover_core" "Restore normal networking after a Clash startup or runtime failure"
+extra_command "recover_wan" "Retry a DNS-blocked cold start when WAN returns"
 
 CLASH_DIR="/opt/clash"
 CLASH_BIN="${CLASH_DIR}/bin/clash"
@@ -15,6 +16,8 @@ RULESET_LINK="${CLASH_DIR}/ruleset"
 PROXY_PROVIDERS_TMPFS="/tmp/clash/proxy_providers"
 PROXY_PROVIDERS_LINK="${CLASH_DIR}/proxy_providers"
 DNS_BACKUP_FILE="/opt/clash/.dns_backup"
+DNS_COLD_RETRY="/var/run/asclash-dns-cold-retry"
+DNS_HEALTH_FILE="/var/run/asclash-dns-health"
 CONFIG_UPGRADE_BACKUP="${CLASH_DIR}/.config.yaml.upgrade.bak"
 SETTINGS_FILE="${CLASH_DIR}/settings"
 USE_TMPFS_RULES="true"
@@ -339,30 +342,37 @@ dns_settings_match() {
 		uci -q get dhcp.@dnsmasq[0].server | tr ' ' '\n' | grep -Fxq "$1"
 }
 
+dns_core_answering() {
+	local target="$1" pid="$2" probe="${3:-upstream}"
+	asclash_dns_socket_table ready "${target%#*}" "${target##*#}" "$pid" >/dev/null || return 1
+	GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener "$probe" "${target%#*}" "${target##*#}" >/dev/null 2>&1 ||
+		{ [ "$(asclash_dns_core_pid)" = "$pid" ] && return 2; return 1; }
+	[ "$(asclash_dns_core_pid)" = "$pid" ]
+}
+
 wait_for_core_dns() {
-	local target="$1" attempt=0 pid limit=6 started=0 now
-	# WAN can come up after Mihomo on a cold boot, especially with PPPoE.
-	# Keep the original DNS until an external lookup actually succeeds.
+	local target="$1" attempt=0 pid limit=6 started=0 now rc=1
+	# Keep the original DNS until an external lookup succeeds.
 	case "${action:-}" in
-		boot|start)
+		boot|start|recover_wan|recover_core)
 			if started=$(provider_wait_uptime); then limit=45; fi
 			;;
 	esac
 	while [ "$attempt" -lt "$limit" ]; do
-		if pid=$(asclash_dns_core_pid) && [ -n "$pid" ] &&
-		   asclash_dns_socket_table ready "${target%#*}" "${target##*#}" "$pid" >/dev/null &&
-		   GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener upstream "${target%#*}" "${target##*#}" >/dev/null 2>&1 &&
-		   [ "$(asclash_dns_core_pid)" = "$pid" ]; then
-			return 0
+		rc=1
+		if pid=$(asclash_dns_core_pid) && [ -n "$pid" ]; then
+			dns_core_answering "$target" "$pid" && return 0
+			rc=$?
 		fi
 		if [ "$limit" -gt 6 ]; then
 			now=$(provider_wait_uptime) || return 1
-			[ "$((now - started))" -lt 45 ] || return 1
+			[ "$((now - started))" -lt 45 ] || break
 		fi
 		attempt=$((attempt + 1))
 		sleep 1
 	done
-	return 1
+	# 2 means the core owns both listeners but external DNS timed out.
+	return "$rc"
 }
 
 start_device_bypass_dns() {
@@ -434,6 +444,7 @@ start_service() {
 		msg "Keeping the running Clash service during package upgrade"
 		exit 0
 	fi
+	rm -f "${DNS_COLD_RETRY:?}" "${DNS_HEALTH_FILE:?}" || return 1
 	msg "Starting Clash service..."
 
 	# Check the required files
@@ -560,18 +571,27 @@ abort_clash_stop() {
 
 stop_service() {
 	local registration
+	rm -f "${DNS_COLD_RETRY:?}" "${DNS_HEALTH_FILE:?}" ||
+		abort_clash_stop "ERROR: Could not reset DNS recovery state"
 	msg "Stopping Clash service..."
 
 	# If dnsmasq still points at Clash, taking down the core would strand DNS.
 	# rc.common ignores a nonzero return from this hook and calls procd_kill:
 	# exit the init action itself before it can do so.
-	if [ "${keep_dns:-false}" != true ] && ! restore_dnsmasq; then
-		abort_clash_stop "ERROR: DNS could not be restored; leaving Clash running"
+	if [ "${keep_dns:-false}" != true ]; then
+		if [ -n "${restart_dns_target:-}" ]; then
+			apply_dns_and_confirm_policy restore "$restart_dns_target" ||
+				abort_clash_stop "ERROR: DNS could not be restored; leaving Clash running"
+		else
+			restore_dnsmasq || abort_clash_stop "ERROR: DNS could not be restored; leaving Clash running"
+		fi
 	fi
 	if [ "${keep_firewall:-false}" != true ] && ! remove_firewall_rules; then
 		abort_clash_stop "ERROR: Firewall cleanup failed; leaving Clash running"
 	fi
-	if ! stop_device_bypass_dns; then
+	# WAN DNS is independent of Mihomo and may be an upstream for the new
+	# core. Keep its listener alive during a verified reuse restart.
+	if [ "${keep_firewall:-false}" != true ] && ! stop_device_bypass_dns; then
 		abort_clash_stop "ERROR: Separate DNS could not be stopped; leaving Clash running"
 	fi
 	msg "Clash firewall and DNS cleanup complete"
@@ -641,6 +661,7 @@ restart() {
 
 restart_prepared() {
 	local keep_dns=false keep_firewall=false reuse_requested=false restart_guard_held=false target stop_rc=0
+	local restart_dns_target=""
 	local dns_spec dns_source="${core_asset_stage:+$core_asset_stage/config.yaml}" dns_error
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
 	if ! dns_spec=$(asclash_dns_spec "${dns_source:-$CLASH_DIR/config.yaml}" 2>&1); then
@@ -668,7 +689,9 @@ restart_prepared() {
 	fi
 	target=$(asclash_dns_target "$dns_spec")
 	if dns_settings_match "$target" && pidof dnsmasq >/dev/null 2>&1; then
-		keep_dns=true
+		# Return dnsmasq to its original upstream before stopping Mihomo.
+		# Reattach only once the new process owns the sockets and answers DNS.
+		restart_dns_target="$target"
 		if [ "${ASCLASH_RESTART_REUSE:-true}" = true ] && [ "$#" -eq 0 ] &&
 		   { [ -z "${core_asset_stage:-}" ] || cmp -s "$core_asset_stage/config.yaml" "$CLASH_DIR/config.yaml"; } &&
 		   [ -x "$CLASH_RULES" ] && service_running &&
@@ -819,14 +842,18 @@ service_started() {
 }
 
 complete_clash_start() {
-	local clash_runtime_pid=""
+	local clash_runtime_pid="" clash_dns_status=0 auto_retry=false
 	# rc.common calls this after submitting the instance to procd.
 	[ "${clash_start_prepared:-false}" = true ] || return 1
 	if ! { wait_for_clash_runtime && activate_clash_dns &&
 	       { [ "${keep_firewall:-false}" != true ] || "$CLASH_RULES" restart-reuse-tun-guard release; }; }; then
 		[ "${keep_firewall:-false}" != true ] || return 1
 		msg "ERROR: Clash startup checks failed, stopping Clash and restoring DNS"
-		keep_dns=false stop
+		case "${action:-}:$clash_dns_status" in boot:2|start:2) auto_retry=true ;; esac
+		if keep_dns=false stop && [ "$auto_retry" = true ]; then
+			(umask 077; : > "$DNS_COLD_RETRY") || return 1
+			msg "WARNING: Cold start could not reach upstream DNS; one retry is pending on WAN"
+		fi
 		return 1
 	fi
 	msg "Clash service started successfully"
@@ -846,10 +873,11 @@ activate_clash_dns() {
 		restore_dnsmasq
 		return $?
 	fi
-	if ! wait_for_core_dns "$clash_dns_target"; then
+	wait_for_core_dns "$clash_dns_target" || {
+		clash_dns_status=$?
 		msg "ERROR: Mihomo does not own both DNS sockets or could not resolve an external domain at $clash_dns_target"
 		return 1
-	fi
+	}
 	if [ "${keep_dns:-false}" = true ] && dns_settings_match "$clash_dns_target"; then
 		msg "Mihomo DNS ready at $clash_dns_target, keeping dnsmasq running"
 		return 0
@@ -861,15 +889,67 @@ activate_clash_dns() {
 	setup_dns_and_confirm_policy "$clash_dns_target"
 }
 
-setup_dns_and_confirm_policy() (
-	local target="$1" stage="" before after snapshot
+main_dnsmasq_listener_pids() {
+	local port
+	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
+	case "$port" in ''|0|*[!0-9]*) return 1 ;; esac
+	netstat -lnp 2>/dev/null | awk -v port="$port" '
+		$4 ~ ("^[0-9.]+:" port "$") && $NF ~ "^[0-9]+/dnsmasq$" {
+			endpoint=$4 SUBSEP $NF
+			if ($1 == "tcp" && $6 == "LISTEN") tcp[endpoint]=$NF
+			if ($1 == "udp") udp[endpoint]=1
+		}
+		END {
+			for (e in tcp) if (udp[e]) {
+				split(tcp[e], process, "/")
+				if (!seen[process[1]]++) print process[1]
+			}
+		}'
+}
+
+wait_for_main_dnsmasq() {
+	local before="$1" attempt=0 pid pids
+	while [ "$attempt" -lt 5 ]; do
+		pids=$(main_dnsmasq_listener_pids) || return 1
+		# Do not count the old dnsmasq that still points to the core.
+		for pid in $pids; do
+			case "$before" in *" $pid "*) ;; *) return 0 ;; esac
+		done
+		attempt=$((attempt + 1))
+		sleep 1
+	done
+	return 1
+}
+
+setup_dns_and_confirm_policy() {
+	apply_dns_and_confirm_policy setup "$1"
+}
+
+apply_dns_and_confirm_policy() (
+	local operation="$1" target="$2" stage="" before after snapshot old_dnsmasq
 	if [ -s /tmp/clash/grouped-refresh-policy.sources ] &&
 	   stage=$(mktemp -d /tmp/clash/.startup-dns.XXXXXX); then
 		trap 'rm -rf "$stage"' EXIT
 		uci export dhcp > "$stage/before" || rm -f "$stage/before"
 	fi
-	setup_dns "$target" && restart_dnsmasq || return 1
-	if [ -n "$stage" ] && [ -f "$stage/before" ] && dns_settings_match "$target" &&
+	case "$operation" in
+		setup)
+			setup_dns "$target" && restart_dnsmasq || return 1
+			dns_settings_match "$target" || return 0
+			;;
+		restore)
+			old_dnsmasq=$(main_dnsmasq_listener_pids | tr '\n' ' ')
+			restore_dnsmasq || return 1
+			if ! wait_for_main_dnsmasq " $old_dnsmasq"; then
+				# The old core is still running. Restore its DNS route if the
+				# handoff failed, then abort the restart.
+				setup_dns "$target" && restart_dnsmasq || :
+				return 1
+			fi
+			;;
+		*) return 2 ;;
+	esac
+	if [ -n "$stage" ] && [ -f "$stage/before" ] &&
 	   uci export dhcp > "$stage/after"; then
 		for snapshot in before after; do
 			awk -v server="'$target'" '
@@ -888,6 +968,80 @@ setup_dns_and_confirm_policy() (
 	return 0
 )
 
+recover_wan() {
+	local status instances
+	[ -f "$DNS_COLD_RETRY" ] || return 0
+	procd_lock
+	[ -f "$DNS_COLD_RETRY" ] || return 0
+	status=$(ubus call service list '{"name":"clash"}') || return 1
+	# Respect procd respawn and explicit stop; only restart an absent instance.
+	if [ "$(printf '%s\n' "$status" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')" != '{}' ]; then
+		jsonfilter -s "$status" -e '@.clash' >/dev/null || return 0
+		instances=$(jsonfilter -s "$status" -e '@.clash.instances' | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')
+		case "$instances" in ''|'{}') ;; *) return 0 ;; esac
+	fi
+	ip -4 route show default | awk '
+		$1 == "default" && $0 !~ / (linkdown|dead)( |$)/ {
+			for (i=2; i<NF; i++) if ($i=="dev" && $(i+1)!="lo" && $(i+1)!="clash-tun") found=1
+		} END { exit !found }' || return 0
+	rm -f "$DNS_COLD_RETRY" || return 1
+	# Stay in this rc.common invocation and retain the procd lock.
+	msg "WAN available; retrying Clash after a cold-start DNS failure"
+	start
+}
+
+dns_health_record() (
+	umask 077
+	printf '%s %s %s\n' "$1" "$2" "$3" > "$DNS_HEALTH_FILE"
+)
+
+recover_running_dns() {
+	local target mode="" previous_pid="" previous_target="" pid spec outcome=0
+	[ -f "$DNS_BACKUP_FILE" ] || [ -f "$DNS_HEALTH_FILE" ] || return 0
+	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
+	pid=$(asclash_dns_core_pid) && [ -n "$pid" ] || return 0
+	if [ -f "$DNS_HEALTH_FILE" ]; then
+		read -r mode previous_pid previous_target < "$DNS_HEALTH_FILE" || mode=""
+	fi
+	if [ "$mode" = fallback ]; then
+		# Do not reattach a stale listener after a core replacement or reload.
+		spec=$(asclash_dns_spec "$CLASH_DIR/config.yaml") || return 0
+		target=$(asclash_dns_target "$spec")
+		if [ "$pid" != "$previous_pid" ] || [ "$target" != "$previous_target" ]; then
+			rm -f "$DNS_HEALTH_FILE"
+			return $?
+		fi
+		dns_core_answering "$target" "$pid" upstream-fresh || return 0
+		if ! setup_dns_and_confirm_policy "$target"; then
+			restore_dnsmasq || return 1
+			return 1
+		fi
+		rm -f "$DNS_HEALTH_FILE" || return 1
+		msg "Mihomo upstream DNS recovered; restored forwarding to $target"
+		return 0
+	fi
+
+	[ -f "$DNS_BACKUP_FILE" ] || { rm -f "$DNS_HEALTH_FILE"; return $?; }
+	target=$(sed -n 's/^DNS_SERVER=//p' "$DNS_BACKUP_FILE")
+	# Never overwrite a dnsmasq setup that ASClash no longer owns.
+	dns_settings_match "$target" || { rm -f "$DNS_HEALTH_FILE"; return $?; }
+	dns_core_answering "$target" "$pid" upstream-fresh || outcome=$?
+	case "$outcome" in
+		0) rm -f "$DNS_HEALTH_FILE"; return $? ;;
+		1) [ "$(asclash_dns_core_pid)" = "$pid" ] || return 0 ;;
+	esac
+	if [ "$mode" != failed ] || [ "$pid" != "$previous_pid" ] || [ "$target" != "$previous_target" ]; then
+		dns_health_record failed "$pid" "$target"
+		return $?
+	fi
+	dns_health_record fallback "$pid" "$target" || return 1
+	if ! restore_dnsmasq; then
+		dns_health_record failed "$pid" "$target" || :
+		return 1
+	fi
+	msg "WARNING: Mihomo DNS failed twice; using normal dnsmasq until upstream recovers"
+}
+
 recover_core() {
 	local status running respawn instances cleanup_failed=0
 	# Use the same lock as the normal start and stop actions. Read the
@@ -895,13 +1049,23 @@ recover_core() {
 	procd_lock
 	status=$(ubus call service list '{"name":"clash"}') || return 1
 	running=$(jsonfilter -s "$status" -e '@.clash.instances.*.running') || running=""
+	if [ "$running" = true ]; then
+		[ "${action:-}" = recover_core ] || return 0
+		recover_running_dns
+		return $?
+	fi
 	if [ -z "$running" ]; then
+		if [ "${action:-}" = recover_core ] && [ -f "$DNS_COLD_RETRY" ] &&
+		   [ ! -f "$DNS_BACKUP_FILE" ]; then
+			recover_wan
+			return $?
+		fi
 		[ -f "$DNS_BACKUP_FILE" ] || return 0
 		# An early startup failure can leave only the service triggers in
 		# procd. Make sure there is no instance before touching DNS.
-		if [ "$(printf '%s' "$status" | tr -d '[:space:]')" != '{}' ]; then
+		if [ "$(printf '%s\n' "$status" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')" != '{}' ]; then
 			jsonfilter -s "$status" -e '@.clash' >/dev/null || return 0
-			instances=$(jsonfilter -s "$status" -e '@.clash.instances' | tr -d '[:space:]')
+			instances=$(jsonfilter -s "$status" -e '@.clash.instances' | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')
 			case "$instances" in ''|'{}') ;; *) return 0 ;; esac
 		fi
 		msg "WARNING: Clash has no registered instance; restoring DNS"

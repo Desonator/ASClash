@@ -1,0 +1,158 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+init="$root/luci-app-asclash/rootfs/etc/init.d/clash"
+sed -n -e '/^complete_clash_start() {/,/^}/p' -e '/^activate_clash_dns() {/,/^}/p' \
+    -e '/^recover_wan() {/,/^}/p' -e '/^recover_core() {/,/^}/p' \
+    -e '/^recover_running_dns() {/,/^}/p' -e '/^dns_health_record() (/,/^)/p' "$init" > "$work/functions"
+. "$work/functions"
+CLASH_DIR=$work
+CLASH_RULES=$work/no-rules
+DNS_COLD_RETRY=$work/cold-retry
+DNS_HEALTH_FILE=$work/health
+DNS_BACKUP_FILE=$work/dns-backup
+mkdir "$work/lib"
+cat > "$work/lib/asclash-dns-listener.sh" <<'SH'
+asclash_dns_spec() { printf '%s\n' "$clash_dns_target"; }
+asclash_dns_target() { printf '%s\n' "$1"; }
+asclash_dns_core_pid() { printf '%s\n' "$pid"; }
+SH
+record() { printf '%s\n' "$*" >> "$work/calls"; }
+msg() { :; }
+wait_for_clash_runtime() { [ "${runtime:-ready}" = ready ]; }
+wait_for_core_dns() { return "${probe:-0}"; }
+stop() { record stop; rm -f "$DNS_COLD_RETRY" "$DNS_HEALTH_FILE"; }
+start() { [ "$locked" = true ]; record start; }
+procd_lock() { locked=true; }
+ip() { printf '%s\n' "$route"; }
+ubus() { printf '%s\n' "$registration"; }
+jsonfilter() {
+    case "$2:$4" in
+        '{"active":true}:@.clash.instances.*.running') printf '%s\n' true ;;
+        '{"clash":{"instances":{}}}:@.clash') printf '%s\n' '{"instances":{}}' ;;
+        '{"clash":{"instances":{}}}:@.clash.instances') printf '%s\n' '{}' ;;
+        *) return 1 ;;
+    esac
+}
+dns_core_answering() { return "${probe:-0}"; }
+dns_settings_match() { [ "${managed:-true}" = true ] && [ -f "$DNS_BACKUP_FILE" ]; }
+setup_dns_and_confirm_policy() {
+    record attach "$1"
+    printf 'DNS_SERVER=%s\n' "$1" > "$DNS_BACKUP_FILE"
+    [ "${attach_fails:-false}" = false ]
+}
+restore_dnsmasq() {
+    record restore
+    [ "${restore_fails:-false}" = false ] || return 1
+    rm -f "$DNS_BACKUP_FILE"
+}
+expect_calls() { printf '%s\n' "$@" > "$work/expected"; cmp "$work/expected" "$work/calls"; }
+clash_start_prepared=true
+clash_dns_target=127.0.0.1#7874
+registration=$(printf '{\n\t\n}')
+# Some BusyBox builds leave JSON line breaks intact with tr -d '[:space:]'.
+tr() {
+    if [ "$*" = '-d [:space:]' ]; then cat; else command tr "$@"; fi
+}
+route=''
+: > "$work/calls"
+action=boot
+probe=2
+! complete_clash_start
+[ -f "$DNS_COLD_RETRY" ]
+expect_calls stop
+recover_wan
+[ -f "$DNS_COLD_RETRY" ]
+route='default via 192.0.2.1 dev wan0 linkdown'
+recover_wan
+[ -f "$DNS_COLD_RETRY" ]
+route='default via 192.0.2.1 dev wan0'
+recover_wan
+recover_wan
+[ ! -e "$DNS_COLD_RETRY" ]
+expect_calls stop start
+
+# A lost ifup is also picked up on the next cron run once the route exists.
+action=start
+! complete_clash_start
+action=recover_core
+registration='{"clash":{"instances":{}}}'
+recover_core
+[ ! -e "$DNS_COLD_RETRY" ]
+
+# Bad/missing sockets and user-triggered reload failures must not arm a retry.
+action=boot
+probe=1
+! complete_clash_start
+[ ! -e "$DNS_COLD_RETRY" ]
+action=restart
+probe=2
+! complete_clash_start
+[ ! -e "$DNS_COLD_RETRY" ]
+action=boot
+! complete_clash_start
+stop
+recover_wan
+[ ! -e "$DNS_COLD_RETRY" ]
+action=boot
+! complete_clash_start
+registration='{"active":true}'
+recover_wan
+[ -e "$DNS_COLD_RETRY" ]
+rm -f "$DNS_COLD_RETRY"
+
+# Two consecutive upstream failures on the same live core fall back to
+# dnsmasq; healthy recovery takes no service restart or cleanup.
+action=recover_core
+pid=42
+printf 'DNS_SERVER=%s\n' "$clash_dns_target" > "$DNS_BACKUP_FILE"
+: > "$work/calls"
+probe=2
+recover_core
+[ -f "$DNS_BACKUP_FILE" ]
+probe=0
+recover_core
+[ ! -s "$work/calls" ] && [ ! -e "$DNS_HEALTH_FILE" ]
+probe=2
+recover_core
+recover_core
+recover_core
+expect_calls restore
+[ ! -e "$DNS_BACKUP_FILE" ]
+probe=0
+recover_core
+expect_calls restore "attach $clash_dns_target"
+[ -f "$DNS_BACKUP_FILE" ] && [ ! -e "$DNS_HEALTH_FILE" ]
+
+# Do not forward to a stale PID or take over user-managed dnsmasq.
+: > "$work/calls"
+probe=2
+managed=false
+recover_core
+recover_core
+[ ! -s "$work/calls" ]
+managed=true
+recover_core
+recover_core
+pid=43
+probe=0
+recover_core
+expect_calls restore
+[ ! -e "$DNS_BACKUP_FILE" ] && [ ! -e "$DNS_HEALTH_FILE" ]
+
+# A failed dnsmasq restart while reattaching restores the fallback and can retry.
+pid=42
+printf 'DNS_SERVER=%s\n' "$clash_dns_target" > "$DNS_BACKUP_FILE"
+probe=2
+recover_core
+recover_core
+probe=0
+attach_fails=true
+! recover_core
+[ -e "$DNS_HEALTH_FILE" ] && [ ! -e "$DNS_BACKUP_FILE" ]
+attach_fails=false
+recover_core
+[ ! -e "$DNS_HEALTH_FILE" ] && [ -f "$DNS_BACKUP_FILE" ]
+echo 'Cold WAN retry and live DNS failover/recovery passed.'
