@@ -65,7 +65,10 @@ EOF
 
 start_service() {
     local bypass_dns_port bypass_dns_upstreams bypass_dns_interface='' bypass_dns_domain upstream
-    bypass_dns_parameters || return 1
+    # rc.common publishes a replacement even if start_service returns
+    # nonzero. Exit the invocation before submitting an empty instance
+    # list when netifd temporarily has no route or DNS during reconnect.
+    bypass_dns_parameters || exit 1
     set -- /opt/clash/bin/asclash-bypass-dns-watch --keep-in-foreground --conf-file=/dev/null \
         --pid-file=/var/run/asclash-bypass-dns.pid --no-resolv --no-hosts --cache-size=0 \
         "--port=$bypass_dns_port"

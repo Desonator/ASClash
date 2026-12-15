@@ -2871,7 +2871,9 @@ prepare_device_bypass() {
     esac
     [ "$DEVICE_BYPASS_DNS_PORT" -gt 53 ] && [ "$DEVICE_BYPASS_DNS_PORT" -le 65535 ] || return 1
     device_bypass_interface=$(device_bypass_lan) || return 1
-    device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT"
+    local pid
+    pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid) || return 1
+    asclash_bypass_dns_owned "$pid" >/dev/null
 }
 
 device_bypass_dns_listening() {
@@ -2886,13 +2888,27 @@ device_bypass_dns_listening() {
     '
 }
 
-wan_dns_listener_status() {
-    local pid args upstream
-    pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 127.0.0.1 pid) ||
-        pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid) || return 1
-    [ -r "/proc/$pid/cmdline" ] || return 1
+asclash_bypass_dns_owned() {
+    local pid="$1" watcher parent args
+    case "$pid" in ''|*[!0-9]*|0*) return 1 ;; esac
+    watcher=$(ubus call service list '{"name":"asclash-bypass-dns"}' |
+        jsonfilter -e '@["asclash-bypass-dns"].instances.*.pid') || return 1
+    case "$watcher" in ''|*[!0-9]*|0*) return 1 ;; esac
+    parent=$(awk '/^PPid:/ { print $2; exit }' "/proc/$pid/status" 2>/dev/null) || return 1
+    [ "$watcher" = "$parent" ] || return 1
     args=$(tr '\000' '\n' < "/proc/$pid/cmdline") || return 1
     printf '%s\n' "$args" | grep -Fxq -- --pid-file=/var/run/asclash-bypass-dns.pid || return 1
+    printf '%s\n' "$args"
+}
+
+wan_dns_listener_status() {
+    local pid args="" upstream address
+    for address in 127.0.0.1 0.0.0.0; do
+        pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" "$address" pid) || continue
+        if args=$(asclash_bypass_dns_owned "$pid"); then break; fi
+        args=
+    done
+    [ -n "$args" ] || return 1
     if printf '%s\n' "$args" | grep -Fxq -- --except-interface=lo; then return 1; fi
     upstream=$(printf '%s\n' "$args" | awk -F= '
         $1 == "--server" && $2 ~ /^[0-9.]+$/ { printf "%s%s", separator, $2; separator = "," }
@@ -6355,7 +6371,8 @@ case "$1" in
     device-bypass-status)
         CLASH_RULES_QUIET=1
         load_all_settings_once
-        if device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT"; then
+        if listener_pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid) &&
+           asclash_bypass_dns_owned "$listener_pid" >/dev/null; then
             printf 'listener|active\n'
         fi
         wan_dns_listener_status || :
@@ -6375,7 +6392,7 @@ case "$1" in
         ;;
     wan-dns-ready)
         load_all_settings_once
-        device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 127.0.0.1
+        wan_dns_listener_status >/dev/null
         exit $?
         ;;
     start)

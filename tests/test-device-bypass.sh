@@ -143,6 +143,14 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "
             printf '%s\n' "$@" > "$work/dns-args"
         fi
     }
+    # rc.common invokes start_service and then closes the service even on a
+    # nonzero return. A transient lookup failure must abort that invocation.
+    if (
+        bypass_dns_parameters() { return 1; }
+        start_service
+        : > "$work/empty-replacement"
+    ); then exit 1; fi
+    [ ! -e "$work/empty-replacement" ]
     start_service
     grep -Fxq -- --except-interface=lo "$work/dns-args"
     if grep -Fxq -- --all-servers "$work/dns-args"; then exit 1; fi
@@ -210,7 +218,11 @@ unshare -Urn sh -eu -c '
         printf "tcp 0 0 0.0.0.0:1053 0.0.0.0:* LISTEN 123/%s\n" "${TEST_DAEMON:-dnsmasq}"
         printf "udp 0 0 0.0.0.0:1053 0.0.0.0:* 123/%s\n" "${TEST_DAEMON:-dnsmasq}"
     }
+    asclash_bypass_dns_owned() { [ "$1" = 123 ] && [ "${TEST_FOREIGN_DNS:-false}" != true ]; }
     nft() { command "$nft_bin" "$@"; }
+    if TEST_FOREIGN_DNS=true prepare_device_bypass; then
+        echo "unrelated dnsmasq accepted" >&2; exit 1
+    fi
     if TEST_DAEMON=clash prepare_device_bypass || TEST_LAN=wan0 prepare_device_bypass; then
         echo "unsafe resolver or WAN accepted" >&2; exit 1
     fi
