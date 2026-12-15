@@ -7,6 +7,10 @@ export work
 mkdir -p "$work/bin"
 mkdir -p "$work/lib/grouped-go"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-core-assets.sh" "$work/lib/"
+cat >"$work/lib/asclash-dns-listener.sh" <<'SH'
+asclash_dns_spec() { :; }
+asclash_dns_preflight() { [ "${TEST_DNS_CONFLICT:-false}" != true ] || return 21; }
+SH
 sed -e "s@/opt/clash@$work@g" \
     -e "s@/tmp/luci-indexcache@$work/luci-indexcache@g" \
     -e "s@/tmp/asclash-config-save.status@$work/status@g" \
@@ -40,6 +44,10 @@ exit 0
 EOF
 cat > "$work/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
+if [ "$1" = config-memory-check ]; then
+    [ "${TEST_BIG_CONFIG_OOM:-false}" != true ]
+    exit $?
+fi
 if [ "$#" -eq 4 ] && [ "$1" = core-config-prepare ]; then
     printf '%s\n' native
     exit 0
@@ -48,9 +56,17 @@ if [ "$1" = prepare-native-config ]; then
     [ "$2" = "$4" ] || cp "$2" "$4"
     exit $?
 fi
-if [ "$1" = core-assets ] && [ "$2" = prepare ]; then
+if [ "$1" = core-assets ] && [ "$2" = prepare-check ]; then
     cp "$4" "$6/config.yaml"
     exit $?
+fi
+if [ "$1" = core-assets ] && [ "$2" = handoff-id ]; then
+    test -d "$4" && echo test-core
+    exit $?
+fi
+if [ "$1" = core-assets ] && [ "$2" = cache-validated ]; then
+    printf '%s\n' publish >> "$work/cache-actions"
+    exit 0
 fi
 if [ "$1" = core-assets ] && [ "$2" = check-live ]; then
     exit 0
@@ -96,6 +112,13 @@ sh "$work/worker" validate-config "$candidate" full
 [ "$(tail -n 1 "$work/validation")" = firewall ]
 [ ! -e "$(cat "$work/snapshot")" ]
 [ ! -e "$work/config.yaml" ]
+[ ! -e "$work/cache-actions" ]
+preflight_rc=0
+TEST_DNS_CONFLICT=true sh "$work/worker" validate-config "$candidate" full-apply || preflight_rc=$?
+[ "$preflight_rc" -eq 21 ] && [ ! -e "$work/cache-actions" ]
+sh "$work/worker" validate-config "$candidate" full-apply
+grep -Fxq publish "$work/cache-actions"
+rm "$work/cache-actions"
 
 printf '%s\n' reject-core > "$candidate"
 status=0
@@ -103,7 +126,8 @@ sh "$work/worker" validate-config "$candidate" full || status=$?
 [ "$status" -eq 7 ]
 [ "$(tail -n 1 "$work/validation")" = core ]
 printf '%s\n' reject-firewall > "$candidate"
-if sh "$work/worker" validate-config "$candidate" full; then exit 1; fi
+if sh "$work/worker" validate-config "$candidate" full-apply; then exit 1; fi
+[ ! -e "$work/cache-actions" ]
 [ ! -e "$(cat "$work/snapshot")" ]
 ln -s "$candidate" "$work/config.yaml.tmp-symlink"
 if sh "$work/worker" validate-config "$work/config.yaml.tmp-symlink" core; then exit 1; fi
@@ -479,6 +503,12 @@ cat > "$work/init-clash" <<'MOCK'
 case "$1" in
     restart)
         if flock -n "$work/source.flock" true; then exit 2; fi
+        if [ -n "${ASCLASH_RESTART_LIST_TOKEN:-}" ]; then
+            [ -s "${ASCLASH_APPLY_ASSETS:?}/ready/config.yaml" ] || exit 2
+            [ -f "$ASCLASH_APPLY_ASSETS/ready/validated-core" ] || exit 2
+        else
+            [ -z "${ASCLASH_APPLY_ASSETS:-}" ] || exit 2
+        fi
         printf '%s:%s\n' "${ASCLASH_RESTART_LIST_TOKEN:-rollback}" "$(cat "$work/config.yaml")" >> "$work/apply-actions"
         if [ -f "$work/concurrent-change" ] && [ -n "${ASCLASH_RESTART_LIST_TOKEN:-}" ]; then
             printf '%s\n' external > "$work/config.yaml"
@@ -507,6 +537,12 @@ apply_job() {
     cat "$work/status-$1"
 }
 old=$(sh "$work/worker" config-revision)
+memory_candidate="$work/config.yaml.tmp-memcheck"
+awk 'BEGIN{for(i=0;i<27000;i++)print "# Large test config."}' >"$memory_candidate"
+mem_status=0
+TEST_BIG_CONFIG_OOM=true sh "$work/worker" validate-config "$memory_candidate" full || mem_status=$?
+[ "$mem_status" -eq 23 ] && [ "$(sh "$work/worker" config-revision)" = "$old" ]
+rm "$memory_candidate"
 printf '%s\n' good > "$stage"
 status=0
 flock "$work/source.flock" sh "$work/worker" apply-config-restart blocked-apply "$stage" "$old" || status=$?

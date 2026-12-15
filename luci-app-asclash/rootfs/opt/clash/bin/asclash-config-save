@@ -69,9 +69,29 @@ commit_linked_config() (
 )
 
 validate_config() (
-    local candidate="$1" scope="$2" snapshot config_kind safe_paths
+    local candidate="$1" scope="$2" snapshot config_kind safe_paths publish_geo=false
+    local receiver="" core_identity=""
     valid_stage "$candidate" "$CONFIG_FILE" || exit 2
-    case "$scope" in core|full) ;; *) exit 2 ;; esac
+    # Keep small imports on the existing path. The helper owns the actual
+    # estimate and checks RAM before YAML, DNS, or native validation runs.
+    local candidate_size
+    candidate_size=$(wc -c < "$candidate") || exit 1
+    if [ "$candidate_size" -ge 262144 ]; then
+        GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" config-memory-check "$candidate" || exit 23
+    fi
+    case "$scope" in
+        core|full) ;;
+        full-apply) scope=full; publish_geo=true ;;
+        *) exit 2 ;;
+    esac
+    [ "${3:-}" != normalize ] || publish_geo=true
+
+    if [ "$publish_geo" = true ]; then
+        local dns_spec
+        . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
+        dns_spec=$(asclash_dns_spec "$candidate") || exit $?
+        asclash_dns_preflight "$dns_spec" || exit $?
+    fi
 
     snapshot=$(mktemp -d /tmp/asclash-config-check.XXXXXX) || exit 1
     trap 'if [ -n "${core_asset_stage:-}" ]; then core_assets_discard; fi; rm -rf "$snapshot"' EXIT
@@ -87,11 +107,15 @@ validate_config() (
             ;;
         native)
             . "$CLASH_DIR/lib/asclash-core-assets.sh" || exit 1
+            if [ "$publish_geo" = true ] && [ -n "${ASCLASH_APPLY_ASSETS:-}" ]; then
+                receiver="$ASCLASH_APPLY_ASSETS"
+                core_identity=$(core_assets_handoff_identity "$receiver") || exit 1
+            fi
             if [ "${3:-}" = normalize ]; then
                 GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" prepare-native-config \
                     "$candidate" "$SETTINGS_FILE" "$candidate" || exit $?
             fi
-            core_assets_prepare "$candidate" || exit $?
+            core_assets_prepare "$candidate" check || exit $?
             candidate="$core_asset_stage/config.yaml"
             ;;
         *) exit 1 ;;
@@ -101,6 +125,12 @@ validate_config() (
         "$snapshot" "$SETTINGS_FILE" "" /tmp/clash/direct-subnets.prepared < "$candidate"; then
         printf '%s\n' 'ASClash firewall could not prepare this configuration.' >&2
         exit 1
+    fi
+    if [ "$config_kind" = native ] && [ "$publish_geo" = true ]; then
+        core_assets_publish_geo || exit $?
+        if [ -n "$receiver" ]; then
+            core_assets_offer "$receiver" "$core_identity" || exit 1
+        fi
     fi
 )
 
@@ -390,14 +420,34 @@ wait_for_clash_service_state() {
     return 1
 }
 
+rollback_initial_config() (
+    local expected="$1" remaining=10
+    exec 7>>"$LOCK_FILE" || exit 1
+    until flock -n 7; do
+        [ "$remaining" -gt 0 ] || exit 1
+        remaining=$((remaining - 1))
+        sleep 1
+    done
+    remove_config_if_revision "$expected"
+)
+
+remove_config_if_revision() (
+    local current
+    [ -f "$CONFIG_FILE" ] && [ ! -L "$CONFIG_FILE" ] || exit 1
+    current=$(revision "$CONFIG_FILE") || exit 1
+    [ "$current" = "$1" ] || exit 3
+    rm -f "$CONFIG_FILE"
+)
+
 # Keep the source lock through commit, restart and any rollback. Individual
 # writes still use the rules lock and a revision check; init takes its own lock.
 apply_config_restart() (
     local candidate="$1" expected="$2" previous="" result=failed
-    local previous_state next state rc list_mode=unknown
+    local previous_state next state rc action list_mode=unknown receiver=""
     finish() {
         trap - EXIT
         rm -f "$candidate"
+        [ -z "$receiver" ] || rm -rf -- "$receiver"
         [ -z "$previous" ] || [ "$result" = rollback-failed ] || rm -f "$previous"
         write_status "$result" || :
     }
@@ -407,24 +457,50 @@ apply_config_restart() (
         state=$(jsonfilter -i "$CLASH_DIR/.config-source.json" -e '@.mode') || exit 1
         if [ "$state" != manual ]; then result=source-active; exit 1; fi
     fi
-    if [ ! -f "$CONFIG_FILE" ] || [ "$(revision "$CONFIG_FILE")" != "$expected" ]; then
+    local first=false current
+    current=$(revision "$CONFIG_FILE") || exit 1
+    if [ "$current" != "$expected" ]; then
+        result=conflict
+        exit 1
+    fi
+    if [ "$current" = missing ] && [ ! -e "$CONFIG_FILE" ] && [ ! -L "$CONFIG_FILE" ]; then
+        first=true
+    elif [ ! -f "$CONFIG_FILE" ]; then
         result=conflict
         exit 1
     fi
     previous_state=$(read_clash_service_state 8>&-) || exit 1
-    if [ "$previous_state" = stopped ]; then
+    if [ "$first" = true ]; then
+        [ "$previous_state" = stopped ] || { result=conflict; exit 1; }
+    elif [ "$previous_state" = stopped ]; then
         /etc/init.d/clash recover_core 8>&- || exit 1
     fi
-    validate_config "$candidate" full normalize 8>&- || { result=invalid; exit 1; }
-    previous=$(mktemp "$CONFIG_FILE.tmp-rollback-XXXXXX") || exit 1
-    cp -pL "$CONFIG_FILE" "$previous" || exit 1
+    receiver=$(mktemp -d "$CLASH_DIR/.core-apply.XXXXXX") || exit 1
+    if ASCLASH_APPLY_ASSETS="$receiver" validate_config "$candidate" full normalize 8>&-; then
+        :
+    else
+        rc=$?
+        case "$rc" in
+            21) result=dns-port-conflict ;;
+            23) result=config-memory ;;
+            24) result=dns-loop ;;
+            *) result=invalid ;;
+        esac
+        exit 1
+    fi
+    if [ "$first" = false ]; then
+        previous=$(mktemp "$CONFIG_FILE.tmp-rollback-XXXXXX") || exit 1
+        cp -pL "$CONFIG_FILE" "$previous" || exit 1
+    fi
     next=$(ASCLASH_COMMIT_WAIT=10 sh "$0" commit-config "$candidate" "$expected" 8>&-)
     rc=$?
     if [ "$rc" -ne 0 ]; then
         [ "$rc" -ne 3 ] || result=conflict
         exit 1
     fi
-    if ASCLASH_RESTART_LIST_TOKEN="$token" /etc/init.d/clash restart 8>&- &&
+    action=restart
+    [ "$first" = false ] || action=start
+    if ASCLASH_APPLY_ASSETS="$receiver" ASCLASH_RESTART_LIST_TOKEN="$token" /etc/init.d/clash "$action" 8>&- &&
        wait_for_clash_service_state running 8>&-; then
         # Report service readiness separately from the detached list refresh.
         # Use the installed policy, not a browser guess based on YAML spelling.
@@ -434,6 +510,21 @@ apply_config_restart() (
         esac
         result="done|$next|$list_mode"
         exit 0
+    fi
+    if [ "$first" = true ]; then
+        # Retain the failed candidate if the service could not be stopped,
+        # or if someone edited the config concurrently. Never unlink it blindly.
+        # A process that is not currently running may still be queued by procd.
+        if ! /etc/init.d/clash stop 8>&- || ! wait_for_clash_service_state stopped 8>&-; then
+            result=rollback-service-failed
+            exit 1
+        fi
+        if rollback_initial_config "$next"; then
+            result=rolled-back
+        else
+            result=rollback-failed
+        fi
+        exit 1
     fi
     if ! ASCLASH_COMMIT_WAIT=10 sh "$0" commit-config "$previous" "$next" 8>&- >/dev/null; then
         result=rollback-failed
@@ -447,9 +538,8 @@ apply_config_restart() (
             result=rollback-service-failed
         fi
     else
-        state=$(read_clash_service_state 8>&-) || state=unknown
-        if [ "$state" != stopped ] &&
-           { ! /etc/init.d/clash stop 8>&- || ! wait_for_clash_service_state stopped 8>&-; }; then
+        # A process that is not currently running may still be queued by procd.
+        if ! /etc/init.d/clash stop 8>&- || ! wait_for_clash_service_state stopped 8>&-; then
             result=rollback-service-failed
         fi
     fi
@@ -656,6 +746,8 @@ case "${1:-}" in
     check-reload-policy)
         [ "$#" -eq 2 ] && valid_stage "$2" "$CONFIG_FILE" || exit 2
         helper="$CLASH_DIR/lib/grouped-go/cidr-intersect"
+        . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
+        asclash_dns_spec "$2" >/dev/null || exit $?
         previous=$(GOMAXPROCS=1 GOGC=25 "$helper" fake-ip-policy < "$CONFIG_FILE") || exit 1
         candidate=$(GOMAXPROCS=1 GOGC=25 "$helper" fake-ip-policy < "$2") || exit 1
         [ "$previous" = "$candidate" ] || exit 3
@@ -671,6 +763,10 @@ case "${1:-}" in
             exit 3
         fi
         mv -f "$2" "$target"
+        ;;
+    rollback-initial-source)
+        [ "$#" -eq 2 ] || exit 2
+        remove_config_if_revision "$2"
         ;;
     commit-config|commit-manual-config|commit-settings)
         [ "$#" -eq 3 ] || exit 2

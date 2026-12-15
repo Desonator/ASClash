@@ -631,3 +631,51 @@ dns:
 		t.Fatal("a changed router listener must be applied")
 	}
 }
+
+func TestInitialConfigSourceTransaction(t *testing.T) {
+	for _, tc := range []struct {
+		name                               string
+		running, failState, saved, removed bool
+	}{
+		{"empty installation", false, false, true, false},
+		{"failed source state", false, true, true, true},
+		{"running without YAML", true, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stage := filepath.Join(dir, "config.yaml.tmp-fixture")
+			state := filepath.Join(dir, ".config-source.json")
+			var didSave, didRemove bool
+			run := func(name string, args ...string) error {
+				switch args[0] {
+				case "running":
+					if !tc.running {
+						return fmt.Errorf("service stopped")
+					}
+				case "commit-config":
+					if args[2] != "missing" {
+						t.Fatalf("initial write lacked missing revision: %v", args)
+					}
+					didSave = true
+				case "commit-source-state":
+					if tc.failState {
+						return fmt.Errorf("state write failed")
+					}
+				case "rollback-initial-source":
+					if args[1] != "new-fingerprint" {
+						t.Fatal("initial rollback lacks candidate revision")
+					}
+					didRemove = true
+				default:
+					t.Fatalf("unexpected command: %s %v", name, args)
+				}
+				return nil
+			}
+			err := commitSourceTransaction(dir, "worker", state, stage, "missing", "new-fingerprint", nil,
+				configSourceState{Mode: "remote"}, run)
+			if didSave != tc.saved || didRemove != tc.removed || (err != nil) != (tc.running || tc.failState) {
+				t.Fatalf("save=%v remove=%v err=%v", didSave, didRemove, err)
+			}
+		})
+	}
+}

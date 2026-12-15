@@ -49,6 +49,12 @@ func runListParser(args []string) error {
 	if len(args) > 0 && args[0] == "prepare-native-config" {
 		return runPrepareNativeConfig(args[1:])
 	}
+	if len(args) == 2 && args[0] == "config-memory-check" {
+		return checkConfigFileMemory(args[1])
+	}
+	if len(args) > 0 && args[0] == "dns-listener" {
+		return runDNSListener(args[1:], os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "core-assets" {
 		return runCoreAssets(args[1:])
 	}

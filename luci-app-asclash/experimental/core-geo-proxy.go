@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -154,6 +155,10 @@ func geoRunningCore(ctx context.Context) (int, error) {
 }
 
 func geoOwnsTCPListener(pid, port int) bool {
+	return geoOwnsTCPListenerOn(pid, port, false)
+}
+
+func geoOwnsTCPListenerOn(pid, port int, loopbackOnly bool) bool {
 	proc := filepath.Join("/proc", strconv.Itoa(pid))
 	files, err := os.ReadDir(filepath.Join(proc, "fd"))
 	if err != nil {
@@ -177,7 +182,11 @@ func geoOwnsTCPListener(pid, port int) bool {
 			if len(fields) < 10 || fields[3] != "0A" || !sockets[fields[9]] {
 				continue
 			}
-			for _, address := range []string{"00000000", "0100007F", "00000000000000000000000000000000"} {
+			addresses := []string{"0100007F"}
+			if !loopbackOnly {
+				addresses = append(addresses, "00000000", "00000000000000000000000000000000")
+			}
+			for _, address := range addresses {
 				if fields[1] == address+portHex {
 					return true
 				}
@@ -188,15 +197,65 @@ func geoOwnsTCPListener(pid, port int) bool {
 }
 
 func geoExistingProxy(pid int, config []byte) (*url.URL, error) {
+	return geoSelectExistingProxy(config, func(port int, loopbackOnly bool) bool {
+		return geoOwnsTCPListenerOn(pid, port, loopbackOnly)
+	})
+}
+
+func geoSelectExistingProxy(config []byte, owns func(int, bool) bool) (*url.URL, error) {
+	return geoSelectExistingProxyMode(config, owns, true)
+}
+
+func geoSelectExistingProxyMode(config []byte, owns func(int, bool) bool, legacy bool) (*url.URL, error) {
 	root, err := sourceYAMLMapping(config)
 	if err != nil {
 		return nil, err
+	}
+	// An explicit listener opts in to preloading without borrowing a LAN or
+	// game listener. A malformed opt-in never silently changes the route.
+	if listeners := sourceYAMLField(root, "listeners"); listeners != nil && listeners.Kind == yaml.SequenceNode {
+		var dedicated *yaml.Node
+		for _, entry := range listeners.Content {
+			if coreAssetScalar(entry, "name") != "asclash-geo-preload" {
+				continue
+			}
+			if dedicated != nil {
+				return nil, errors.New("multiple asclash-geo-preload listeners")
+			}
+			dedicated = entry
+		}
+		if dedicated != nil {
+			port, _ := strconv.Atoi(coreAssetScalar(dedicated, "port"))
+			kind := coreAssetScalar(dedicated, "type")
+			if coreAssetScalar(dedicated, "listen") != "127.0.0.1" || port < 1 || port > 65535 ||
+				(kind != "mixed" && kind != "http" && kind != "socks") || !owns(port, true) {
+				return nil, errors.New("asclash-geo-preload must be a verified loopback HTTP, mixed or SOCKS listener")
+			}
+			var users []struct {
+				Username string `yaml:"username"`
+				Password string `yaml:"password"`
+			}
+			auth := sourceYAMLField(dedicated, "users")
+			if auth == nil || auth.Decode(&users) != nil || len(users) == 0 ||
+				users[0].Username == "" || users[0].Password == "" {
+				return nil, errors.New("asclash-geo-preload requires explicit listener credentials")
+			}
+			scheme := "http"
+			if kind == "socks" {
+				scheme = "socks5h"
+			}
+			return &url.URL{Scheme: scheme, Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+				User: url.UserPassword(users[0].Username, users[0].Password)}, nil
+		}
+	}
+	if !legacy {
+		return nil, errors.New("no explicit asclash-geo-preload listener")
 	}
 	for _, field := range []struct{ key, scheme string }{
 		{"mixed-port", "http"}, {"port", "http"}, {"socks-port", "socks5h"},
 	} {
 		port, _ := strconv.Atoi(coreAssetScalar(root, field.key))
-		if port < 1 || port > 65535 || !geoOwnsTCPListener(pid, port) {
+		if port < 1 || port > 65535 || !owns(port, false) {
 			continue
 		}
 		endpoint := &url.URL{Scheme: field.scheme, Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
@@ -236,15 +295,11 @@ func geoBootstrapConfig(root, home string, config []byte, port int, auth string)
 		}
 		original, _ := provider["path"].(string)
 		path := filepath.Join("providers", coreAssetHash(name)+".yaml")
-		if original != "" {
-			if !filepath.IsAbs(original) {
-				original = filepath.Join(root, original)
-			}
-			if relative, err := filepath.Rel(root, original); err == nil &&
-				strings.HasPrefix(relative, "proxy_providers"+string(os.PathSeparator)) && coreAssetAvailable(original) {
-				if err := coreAssetCopy(filepath.Join(home, path), original); err != nil {
-					return nil, err
-				}
+		if cache := geoBootstrapCachePath(root, original); cache != "" {
+			// Do not hard-link the live cache: a temporary provider may update
+			// its file in place. Limit the amount copied from each old cache.
+			if err := geoBootstrapCopy(cache, filepath.Join(home, path)); err != nil {
+				return nil, err
 			}
 		}
 		if kind == "file" && !coreAssetAvailable(filepath.Join(home, path)) {
@@ -273,7 +328,66 @@ func geoBootstrapConfig(root, home string, config []byte, port int, auth string)
 	})
 }
 
+func geoBootstrapCachePath(root, name string) string {
+	if name == "" {
+		return ""
+	}
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(root, name)
+	}
+	path, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return ""
+	}
+	for _, dir := range []string{"proxy_providers", "proxy-providers"} {
+		// Resolve only the trusted root; a symlinked cache directory must
+		// not make unrelated private files eligible for the temporary core.
+		realRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return ""
+		}
+		rel, err := filepath.Rel(filepath.Join(realRoot, dir), path)
+		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && coreAssetAvailable(path) {
+			return path
+		}
+	}
+	return ""
+}
+
+func geoBootstrapCopy(source, dest string) error {
+	f, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+		return err
+	}
+	return writeListFile(dest, func(out *os.File) error {
+		n, err := io.Copy(out, io.LimitReader(f, maxListBytes+1))
+		if err == nil && n > maxListBytes {
+			return errors.New("bootstrap provider cache exceeds size limit")
+		}
+		return err
+	})
+}
+
+// This is a reserve, not a bound on native memory or a substitute for an
+// on-device benchmark. Refuse to start a temporary core below the reserve.
+const geoBootstrapMinAvailableKiB = 32 * 1024
+
+func geoBootstrapCheckMemory(path string) error {
+	free, err := nftRebuildAvailable(path)
+	if err != nil || free < geoBootstrapMinAvailableKiB {
+		return errors.New("not enough available memory for temporary Mihomo; import the required databases or free memory")
+	}
+	return nil
+}
+
 func (p *geoAssetProxy) startTemporaryCore(root, stage string, config []byte) (*url.URL, error) {
+	if err := geoBootstrapCheckMemory("/proc/meminfo"); err != nil {
+		return nil, err
+	}
 	home, err := os.MkdirTemp(stage, "geo-bootstrap-")
 	if err != nil {
 		return nil, err
@@ -294,7 +408,13 @@ func (p *geoAssetProxy) startTemporaryCore(root, stage string, config []byte) (*
 		return nil, err
 	}
 	cmd := exec.CommandContext(p.ctx, filepath.Join(root, "bin", "clash"), "-d", home)
-	cmd.Env = append(os.Environ(), "GOMAXPROCS=1", "GOGC=25")
+	for _, item := range os.Environ() {
+		key, _, _ := strings.Cut(item, "=")
+		if key != "GOMAXPROCS" && key != "GOGC" && key != "GOMEMLIMIT" {
+			cmd.Env = append(cmd.Env, item)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GOMAXPROCS=1", "GOGC=25", "GOMEMLIMIT=24MiB")
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

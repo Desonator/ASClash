@@ -138,78 +138,6 @@ write_dns_backup() {
 	fi
 }
 
-# Function to configure DNS
-read_dns_target() {
-	local dns_settings dns_enabled dns_listen dns_host dns_port
-	dns_settings=$(awk '
-	function trim(s) {
-		gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
-		if (length(s) >= 2) {
-			first = substr(s, 1, 1)
-			last = substr(s, length(s), 1)
-			if ((first == "\047" || first == "\"") && first == last)
-				s = substr(s, 2, length(s) - 2)
-		}
-		return s
-	}
-	/^dns:[[:space:]]*(#.*)?$/ { in_dns = 1; next }
-	/^[^[:space:]#][^:]*:[[:space:]]*/ { if ($1 != "dns:") in_dns = 0 }
-	in_dns {
-		line = $0
-		sub(/[[:space:]]+#.*/, "", line)
-		if (line ~ /^[[:space:]]*enable:[[:space:]]*/) {
-			sub(/^[[:space:]]*enable:[[:space:]]*/, "", line); enable = trim(line)
-		}
-		if (line ~ /^[[:space:]]*listen:[[:space:]]*/) {
-			sub(/^[[:space:]]*listen:[[:space:]]*/, "", line); listen = trim(line)
-		}
-	}
-	END { if (enable == "true") print "enabled|" listen; else print "disabled|" listen }
-	' "$CLASH_DIR/config.yaml") || {
-		msg "ERROR: Failed to read DNS settings from config.yaml"
-		return 1
-	}
-	dns_enabled=${dns_settings%%|*}
-	dns_listen=${dns_settings#*|}
-	if [ "$dns_enabled" != "enabled" ]; then
-		return 0
-	fi
-	case "$dns_listen" in
-		*:* ) dns_host=${dns_listen%:*}; dns_port=${dns_listen##*:} ;;
-		*)
-			msg "ERROR: Unsupported or missing IPv4 DNS listen address: '${dns_listen:-<empty>}'"
-			return 1
-			;;
-	esac
-	case "$dns_port" in
-		''|*[!0-9]*)
-			msg "ERROR: Invalid DNS listen port in config.yaml: '$dns_port'"
-			return 1
-			;;
-	esac
-	if ! printf '%s\n' "$dns_port" | awk '{ if ($1 + 0 < 1 || $1 + 0 > 65535) exit 1 }'; then
-		msg "ERROR: DNS listen port is out of range: '$dns_port'"
-		return 1
-	fi
-	case "$dns_host" in
-		0.0.0.0|\*|localhost) dns_host=127.0.0.1 ;;
-		*[!0-9.]*)
-			msg "ERROR: Unsupported IPv4 DNS listen host: '$dns_host'"
-			return 1
-			;;
-	esac
-	case "$dns_host" in
-		0.0.0.0|\*|localhost) ;;
-		*)
-			if ! printf '%s\n' "$dns_host" | awk -F. 'NF != 4 { exit 1 } { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || $i < 0 || $i > 255) exit 1 }'; then
-				msg "ERROR: Invalid IPv4 DNS listen address: '$dns_host'"
-				return 1
-			fi
-			;;
-	esac
-	printf '%s#%s\n' "$dns_host" "$dns_port"
-}
-
 setup_dns() {
 	local dns_server="$1" dns_server_owned
 
@@ -412,9 +340,12 @@ dns_settings_match() {
 }
 
 wait_for_core_dns() {
-	local target="$1" attempt=0
+	local target="$1" attempt=0 pid
 	while [ "$attempt" -lt 6 ]; do
-		if busybox nslookup -type=A -timeout=1 -retry=1 "-port=${target##*#}" localhost. "${target%#*}" >/dev/null 2>&1; then
+		if pid=$(asclash_dns_core_pid) && [ -n "$pid" ] &&
+		   asclash_dns_socket_table ready "${target%#*}" "${target##*#}" "$pid" >/dev/null &&
+		   busybox nslookup -type=A -timeout=1 -retry=1 "-port=${target##*#}" localhost. "${target%#*}" >/dev/null 2>&1 &&
+		   [ "$(asclash_dns_core_pid)" = "$pid" ]; then
 			return 0
 		fi
 		attempt=$((attempt + 1))
@@ -527,7 +458,7 @@ start_service() {
 			. "$CLASH_DIR/lib/asclash-core-assets.sh" || return 1
 			if [ -z "${core_asset_stage:-}" ]; then
 				if { ! service_running && ! recover_core; } ||
-				   ! core_assets_prepare "$CLASH_DIR/config.yaml"; then
+				   ! core_assets_prepare_or_claim "$CLASH_DIR/config.yaml"; then
 					rm -f "$staged_runtime"
 					return 1
 				fi
@@ -552,7 +483,19 @@ start_service() {
 	else
 		rm -f "$staged_runtime" /tmp/clash/.meow-runtime.yaml || return 1
 	fi
-	clash_dns_target=$(read_dns_target) || return 1
+	local dns_spec dns_source="${core_asset_stage:+$core_asset_stage/config.yaml}" dns_error
+	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
+	if ! dns_spec=$(asclash_dns_spec "${dns_source:-$CLASH_DIR/config.yaml}" 2>&1); then
+		msg "ERROR: $dns_spec"
+		return 1
+	fi
+	if dns_error=$(asclash_dns_preflight "$dns_spec" 2>&1); then
+		:
+	else
+		msg "ERROR: $dns_error"
+		return 1
+	fi
+	clash_dns_target=$(asclash_dns_target "$dns_spec")
 	start_device_bypass_dns || {
 		msg "WARNING: WAN DNS listener unavailable"
 		if "$CLASH_RULES" device-bypass-selected >/dev/null 2>&1; then
@@ -671,7 +614,10 @@ restart() {
 	if [ "$kind" = native ]; then
 		. "$CLASH_DIR/lib/asclash-core-assets.sh" || return 1
 		if ! service_running; then recover_core || return 1; fi
-		core_assets_prepare "$CLASH_DIR/config.yaml" || return 1
+		if ! core_assets_prepare_or_claim "$CLASH_DIR/config.yaml"; then
+			msg "ERROR: Could not use prepared Clash assets; keeping the current Clash service"
+			return 1
+		fi
 		trap 'core_assets_finish rollback || msg "ERROR: Clash asset rollback failed"' EXIT
 	fi
 	restart_prepared "$@" || rc=$?
@@ -684,6 +630,18 @@ restart() {
 
 restart_prepared() {
 	local keep_dns=false keep_firewall=false reuse_requested=false restart_guard_held=false target stop_rc=0
+	local dns_spec dns_source="${core_asset_stage:+$core_asset_stage/config.yaml}" dns_error
+	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
+	if ! dns_spec=$(asclash_dns_spec "${dns_source:-$CLASH_DIR/config.yaml}" 2>&1); then
+		msg "ERROR: $dns_spec"
+		return 1
+	fi
+	if dns_error=$(asclash_dns_preflight "$dns_spec" 2>&1); then
+		:
+	else
+		msg "ERROR: $dns_error Keeping the current Clash service."
+		return 1
+	fi
 	if ! validate_restart_config; then
 		msg "ERROR: Core configuration check failed; keeping the current Clash service"
 		return 1
@@ -697,7 +655,8 @@ restart_prepared() {
 		msg "ERROR: Firewall configuration check failed; keeping the current Clash service"
 		return 1
 	fi
-	if target=$(read_dns_target) && dns_settings_match "$target" && pidof dnsmasq >/dev/null 2>&1; then
+	target=$(asclash_dns_target "$dns_spec")
+	if dns_settings_match "$target" && pidof dnsmasq >/dev/null 2>&1; then
 		keep_dns=true
 		if [ "${ASCLASH_RESTART_REUSE:-true}" = true ] && [ "$#" -eq 0 ] &&
 		   { [ -z "${core_asset_stage:-}" ] || cmp -s "$core_asset_stage/config.yaml" "$CLASH_DIR/config.yaml"; } &&
@@ -877,7 +836,7 @@ activate_clash_dns() {
 		return $?
 	fi
 	if ! wait_for_core_dns "$clash_dns_target"; then
-		msg "ERROR: Mihomo DNS did not answer at $clash_dns_target"
+		msg "ERROR: Mihomo does not own both DNS sockets or did not answer at $clash_dns_target"
 		return 1
 	fi
 	if [ "${keep_dns:-false}" = true ] && dns_settings_match "$clash_dns_target"; then

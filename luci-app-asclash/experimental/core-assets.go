@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -56,11 +57,69 @@ func coreAssetScalar(node *yaml.Node, key string) string {
 	return value.Value
 }
 
-func collectCoreAssets(config []byte) ([]byte, []coreAsset, error) {
-	root, err := sourceYAMLMapping(config)
+// prepareNativeYAML shares one parse and at most one serialization between
+// transport normalization and provider discovery.
+func prepareNativeYAML(config, settings []byte) ([]byte, []coreAsset, error) {
+	mode, stack, err := coreTransportSettings(settings)
 	if err != nil {
 		return nil, nil, err
 	}
+	block := detachPlainCoreRules(config)
+	if block.reduced != nil {
+		if reduced, assets, changed, err := processNativeYAML(block.reduced, config, mode, stack, block.geo); err == nil {
+			if !changed {
+				return config, assets, nil
+			}
+			if restored, ok := block.restore(reduced); ok {
+				return restored, assets, nil
+			}
+		}
+	}
+	out, assets, _, err := processNativeYAML(config, config, mode, stack, coreGeoHints{})
+	return out, assets, err
+}
+
+func processNativeYAML(input, original []byte, mode, stack string, geo coreGeoHints) ([]byte, []coreAsset, bool, error) {
+	root, err := sourceYAMLMapping(input)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if len(input) < len(original) {
+		// A quoted duplicate rules key must not make the placeholder
+		// ambiguous. Leave rejection/interpretation to the full parser.
+		count := 0
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			if root.Content[i].Value == "rules" {
+				count++
+				if root.Content[i+1].Kind != yaml.SequenceNode || len(root.Content[i+1].Content) != 0 {
+					return nil, nil, false, errors.New("ambiguous inline rules")
+				}
+			}
+		}
+		if count != 1 {
+			return nil, nil, false, errors.New("ambiguous inline rules")
+		}
+	}
+	transportChanged, err := normalizeCoreModeNode(root, original, mode, stack)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	assets, pathsChanged, err := collectCoreAssetsNode(root, geo)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	changed := transportChanged || pathsChanged
+	if changed {
+		input, err = marshalSourceYAML(root)
+	}
+	return input, assets, changed, err
+}
+
+func collectCoreAssets(config []byte) ([]byte, []coreAsset, error) {
+	return prepareNativeYAML(config, nil)
+}
+
+func collectCoreAssetsNode(root *yaml.Node, geo coreGeoHints) ([]coreAsset, bool, error) {
 	var assets []coreAsset
 	changed := false
 	if providers := sourceYAMLField(root, "rule-providers"); providers != nil && providers.Kind == yaml.MappingNode {
@@ -72,7 +131,7 @@ func collectCoreAssets(config []byte) ([]byte, []coreAsset, error) {
 			headers := make(http.Header)
 			if header := sourceYAMLField(entry, "header"); header != nil {
 				if err := header.Decode(&headers); err != nil {
-					return nil, nil, errors.New("invalid HTTP rule-provider headers")
+					return nil, false, errors.New("invalid HTTP rule-provider headers")
 				}
 			}
 			assetURL := coreAssetScalar(entry, "url")
@@ -89,7 +148,14 @@ func collectCoreAssets(config []byte) ([]byte, []coreAsset, error) {
 			path := filepath.Join(coreAssetDir, "rules", key+suffix)
 			legacy := coreAssetScalar(entry, "path")
 			if legacy != "./"+path {
-				sourceReplaceField(entry, "path", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "./" + path})
+				value := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "./" + path}
+				prior := sourceYAMLField(entry, "path")
+				if prior != nil {
+					value.HeadComment, value.LineComment, value.FootComment = prior.HeadComment, prior.LineComment, prior.FootComment
+				}
+				sourceReplaceField(entry, "path", value)
+				entry.Style &^= yaml.FlowStyle
+				noteReplacedSourceField(sourceYAMLKey(entry, "path"), "rule-providers.path", prior, value)
 				changed = true
 			}
 			assets = append(assets, coreAsset{
@@ -98,17 +164,24 @@ func collectCoreAssets(config []byte) ([]byte, []coreAsset, error) {
 			})
 		}
 	}
-	geoip, geosite, asn := false, false, false
+	seenGeo := make(map[*yaml.Node]bool)
 	var findGeo func(*yaml.Node)
 	findGeo = func(node *yaml.Node) {
-		if node == nil {
+		if node == nil || (geo.ip && geo.site && geo.asn) {
 			return
 		}
+		// Plain scalar rules cannot form cycles and need no visited entry.
 		if node.Kind == yaml.ScalarNode {
-			value := strings.ToLower(node.Value)
-			geoip = geoip || strings.Contains(value, "geoip,") || strings.HasPrefix(value, "geoip:")
-			geosite = geosite || strings.Contains(value, "geosite,") || strings.HasPrefix(value, "geosite:")
-			asn = asn || strings.Contains(value, "ip-asn,")
+			geo.scan(node.Value)
+			return
+		}
+		if seenGeo[node] {
+			return
+		}
+		seenGeo[node] = true
+		if node.Kind == yaml.AliasNode {
+			findGeo(node.Alias)
+			return
 		}
 		for _, child := range node.Content {
 			findGeo(child)
@@ -126,23 +199,20 @@ func collectCoreAssets(config []byte) ([]byte, []coreAsset, error) {
 			URL: assetURL, Label: name, Geo: true,
 		})
 	}
-	if geosite {
+	if geo.site {
 		addGeo("geosite", "GeoSite.dat", "geosite.dat")
 	}
-	if geoip {
+	if geo.ip {
 		if coreAssetScalar(root, "geodata-mode") == "true" {
 			addGeo("geoip", "GeoIP.dat", "geoip.dat")
 		} else {
 			addGeo("mmdb", "geoip.metadb", "geoip.metadb")
 		}
 	}
-	if asn {
+	if geo.asn {
 		addGeo("asn", "ASN.mmdb", "GeoLite2-ASN.mmdb")
 	}
-	if changed {
-		config, err = marshalSourceYAML(root)
-	}
-	return config, assets, err
+	return assets, changed, nil
 }
 
 func coreAssetAvailable(name string) bool {
@@ -234,10 +304,10 @@ func readCoreAssetSet(path string) (coreAssetSet, error) {
 }
 
 func prepareCoreAssets(root, candidate, settings, stage string) error {
-	return prepareCoreAssetsWithProxy(root, candidate, settings, stage, nil)
+	return prepareCoreAssetsWithProxy(root, candidate, settings, stage, nil, false)
 }
 
-func prepareCoreAssetsWithProxy(root, candidate, settings, stage string, proxy *geoAssetProxy) error {
+func prepareCoreAssetsWithProxy(root, candidate, settings, stage string, proxy *geoAssetProxy, checkOnly bool) error {
 	config, err := os.ReadFile(candidate)
 	if err != nil {
 		return err
@@ -247,11 +317,7 @@ func prepareCoreAssetsWithProxy(root, candidate, settings, stage string, proxy *
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	config, err = normalizeCoreMode(config, mode)
-	if err != nil {
-		return err
-	}
-	config, assets, err := collectCoreAssets(config)
+	config, assets, err := prepareNativeYAML(config, mode)
 	if err != nil {
 		return err
 	}
@@ -260,9 +326,26 @@ func prepareCoreAssetsWithProxy(root, candidate, settings, stage string, proxy *
 		return err
 	}
 	legacy := make(map[string]string)
-	if active, err := os.ReadFile(filepath.Join(root, "config.yaml")); err == nil {
-		_, activeAssets, _ := collectCoreAssets(active)
+	missingRules := make(map[string]bool)
+	for _, a := range assets {
+		if !a.Geo && !coreAssetAvailable(filepath.Join(root, a.Cache)) {
+			missingRules[a.Cache] = true
+		}
+	}
+	if len(missingRules) != 0 {
+		activeAssets := assets
+		if active, err := os.ReadFile(filepath.Join(root, "config.yaml")); err != nil {
+			activeAssets = nil
+		} else if !bytes.Equal(active, original) {
+			activeAssets = nil
+			if activeRoot, parseErr := sourceYAMLMapping(active); parseErr == nil {
+				activeAssets, _, _ = collectCoreAssetsNode(activeRoot, coreGeoHints{})
+			}
+		}
 		for _, asset := range activeAssets {
+			if !missingRules[asset.Cache] || asset.Geo {
+				continue
+			}
 			path := asset.Legacy
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(root, path)
@@ -282,30 +365,53 @@ func prepareCoreAssetsWithProxy(root, candidate, settings, stage string, proxy *
 	transport.Proxy = nil
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 25 * time.Second}
-	if proxy != nil {
-		defer proxy.close()
-	}
-	ruleCtx, cancelRules := context.WithTimeout(context.Background(), client.Timeout)
-	defer cancelRules()
+	defer func() {
+		if proxy != nil {
+			proxy.close()
+		}
+	}()
+	// Mandatory databases first, then release any temporary process before
+	// optional provider downloads. Asset numbering is not part of the format.
+	sort.SliceStable(assets, func(i, j int) bool { return assets[i].Geo && !assets[j].Geo })
+	var ruleCtx context.Context
 	next := coreAssetSet{Geo: make(map[string]string), PendingRules: make(map[string]bool)}
+	seenRules := make(map[string]bool)
 	for _, asset := range assets {
 		if !asset.Geo {
+			if seenRules[asset.Path] {
+				continue
+			}
+			seenRules[asset.Path] = true
+			if proxy != nil {
+				proxy.close()
+				proxy = nil
+			}
+			if ruleCtx == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), client.Timeout)
+				defer cancel()
+				ruleCtx = ctx
+			}
 			next.Rules = append(next.Rules, asset.Path)
 		}
 		cache := filepath.Join(root, asset.Cache)
+		staged := filepath.Join(stage, asset.Path)
 		if asset.Geo && coreAssetAvailable(filepath.Join(root, asset.Path)) {
 			switch current.Geo[asset.Path] {
 			case asset.Cache:
 				cache = filepath.Join(root, asset.Path)
 			case "":
+				// A preseeded, user-owned database is usable but is not
+				// published in the managed cache until the candidate passes -t.
 				if !coreAssetAvailable(cache) {
-					if err := coreAssetCopy(cache, filepath.Join(root, asset.Path)); err != nil {
-						return err
-					}
+					cache = filepath.Join(root, asset.Path)
 				}
 			}
 		}
 		if !coreAssetAvailable(cache) {
+			// A preview can read existing caches, but only writes to its stage.
+			if checkOnly || asset.Geo {
+				cache = staged
+			}
 			if old := legacy[asset.Cache]; old != "" && coreAssetAvailable(old) {
 				err = coreAssetCopy(cache, old)
 			} else {
@@ -331,8 +437,10 @@ func prepareCoreAssetsWithProxy(root, candidate, settings, stage string, proxy *
 				return fmt.Errorf("preload %q: %w", asset.Label, err)
 			}
 		}
-		if err := coreAssetCopy(filepath.Join(stage, asset.Path), cache); err != nil {
-			return err
+		if staged != cache {
+			if err := coreAssetCopy(staged, cache); err != nil {
+				return err
+			}
 		}
 		if asset.Geo {
 			next.Geo[asset.Path] = asset.Cache
@@ -353,14 +461,28 @@ func prepareCoreAssetsWithProxy(root, candidate, settings, stage string, proxy *
 }
 
 func runCoreAssets(args []string) error {
+	if len(args) >= 4 && len(args) <= 5 && args[0] == "handoff-id" {
+		ready := len(args) == 5 && args[4] == "ready"
+		if len(args) == 5 && !ready {
+			return errors.New("invalid asset handoff mode")
+		}
+		identity, err := coreAssetHandoffIdentity(args[1], args[2], args[3], ready)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, identity)
+		return err
+	}
 	if len(args) == 2 && args[0] == "check-live" {
 		return checkLiveCoreAssets(args[1])
 	}
-	if len(args) == 5 && args[0] == "prepare" {
-		return prepareCoreAssetsWithProxy(args[1], args[2], args[3], args[4], &geoAssetProxy{})
+	if len(args) == 5 && (args[0] == "prepare" || args[0] == "prepare-check") {
+		return prepareCoreAssetsWithProxy(args[1], args[2], args[3], args[4], &geoAssetProxy{}, args[0] == "prepare-check")
 	}
 	if len(args) == 3 {
 		switch args[0] {
+		case "cache-validated":
+			return cacheValidatedGeoAssets(args[1], args[2])
 		case "activate":
 			return activateCoreAssets(args[1], args[2])
 		case "rollback":
@@ -369,7 +491,7 @@ func runCoreAssets(args []string) error {
 			return commitCoreAssets(args[1], args[2])
 		}
 	}
-	return errors.New("usage: core-assets prepare ROOT CONFIG SETTINGS STAGE | activate|rollback|commit ROOT STAGE | check-live ROOT")
+	return errors.New("usage: core-assets prepare|prepare-check ROOT CONFIG SETTINGS STAGE | cache-validated|activate|rollback|commit ROOT STAGE | check-live ROOT")
 }
 
 func checkLiveCoreAssets(root string) error {
@@ -381,11 +503,7 @@ func checkLiveCoreAssets(root string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	normalized, err := normalizeCoreMode(config, settings)
-	if err != nil {
-		return err
-	}
-	effective, assets, err := collectCoreAssets(normalized)
+	effective, assets, err := prepareNativeYAML(config, settings)
 	if err != nil {
 		return err
 	}
@@ -410,14 +528,7 @@ func checkLiveCoreAssets(root string) error {
 }
 
 func corePreflightConfig(config, settings []byte) ([]byte, error) {
-	normalized, err := normalizeCoreMode(config, settings)
-	if err != nil {
-		return nil, err
-	}
-	normalized, _, err = collectCoreAssets(normalized)
-	if bytes.Equal(normalized, config) {
-		return config, err
-	}
+	normalized, _, err := prepareNativeYAML(config, settings)
 	return normalized, err
 }
 
@@ -425,6 +536,69 @@ var coreManagedAssetName = regexp.MustCompile(`^[a-f0-9]{64}(\.(yaml|txt|mrs))?$
 
 func validCoreGeoName(name string) bool {
 	return name == "GeoSite.dat" || name == "GeoIP.dat" || name == "geoip.metadb" || name == "ASN.mmdb"
+}
+
+// Called only after the native config check succeeds. Link rather than
+// copying databases again; do not replace an already published entry.
+func cacheValidatedGeoAssets(root, stage string) error {
+	set, err := readCoreAssetSet(filepath.Join(stage, "assets.json"))
+	if err != nil {
+		return err
+	}
+	geoDir := filepath.Join(coreAssetDir, "geo")
+	for path, cache := range set.Geo {
+		if !validCoreGeoName(path) || filepath.Dir(cache) != geoDir ||
+			!coreManagedAssetName.MatchString(filepath.Base(cache)) {
+			return errors.New("invalid validated geo asset path")
+		}
+		dst := filepath.Join(root, cache)
+		if coreAssetAvailable(dst) {
+			continue
+		}
+		src := filepath.Join(stage, path)
+		if !coreAssetAvailable(src) {
+			return errors.New("validated geo asset missing from stage")
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+			return err
+		}
+		if err := os.Link(src, dst); err != nil {
+			if !os.IsExist(err) {
+				return err
+			}
+			if err := repairEmptyGeoCache(src, dst); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Replace an existing empty regular cache entry atomically without copying
+// the database. Do not remove a preexisting symlink or special file.
+func repairEmptyGeoCache(src, dst string) error {
+	temp, err := os.MkdirTemp(filepath.Dir(dst), ".geo-repair-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temp)
+	next := filepath.Join(temp, "database")
+	if err := os.Link(src, next); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dst)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return errors.New("unsupported geo cache entry")
+		}
+		if info.Size() > 0 {
+			return nil
+		}
+	}
+	return os.Rename(next, dst)
 }
 
 func activateCoreAssets(root, stage string) (result error) {
@@ -593,6 +767,9 @@ func commitCoreAssets(root, stage string) error {
 				return err
 			}
 		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
 	}
 	if err := writeListFile(path, func(out *os.File) error {
 		return json.NewEncoder(out).Encode(next)

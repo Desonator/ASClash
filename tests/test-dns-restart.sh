@@ -12,11 +12,17 @@ sed -n -e '/^activate_clash_dns() {/,/^}/p' -e '/^restart_prepared() {/,/^}/p' \
     -e '/^complete_clash_start() {/,/^}/p' \
     -e '/^recover_core() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
+CLASH_DIR="$work"
+mkdir -p "$work/lib"
+cat >"$work/lib/asclash-dns-listener.sh" <<'SH'
+asclash_dns_spec() { printf '0.0.0.0|%s|%s\n' "${clash_dns_target%#*}" "${clash_dns_target##*#}"; }
+asclash_dns_target() { printf '%s\n' "$clash_dns_target"; }
+asclash_dns_preflight() { [ "${TEST_DNS_CONFLICT:-false}" = false ]; }
+SH
 restart() { restart_prepared "$@"; }
 
 record() { printf '%s\n' "$1" >> "$work/calls"; }
 msg() { :; }
-read_dns_target() { printf '%s\n' "$clash_dns_target"; }
 dns_settings_match() { [ -n "$1" ] && [ "${matching:-false}" = true ]; }
 pidof() { :; }
 remove_firewall_rules() { :; }

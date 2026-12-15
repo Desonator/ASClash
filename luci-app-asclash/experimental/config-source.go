@@ -152,6 +152,11 @@ func (p configSourceProfile) withCore(core installedCoreStatus) configSourceProf
 	return p
 }
 
+var (
+	errSourceTransport = errors.New("source request failed")
+	errSourceTimeout   = errors.New("source request timed out")
+)
+
 func fetchSourceYAML(p configSourceProfile, core installedCoreStatus, client *http.Client) ([]byte, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
@@ -179,9 +184,9 @@ func fetchSourceYAML(p configSourceProfile, core installedCoreStatus, client *ht
 	response, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, errors.New("source request timed out")
+			return nil, errSourceTimeout
 		}
-		return nil, errors.New("source request failed")
+		return nil, errSourceTransport
 	}
 	defer response.Body.Close()
 	for _, key := range []string{"x-hwid-max-devices-reached", "x-hwid-limit", "x-hwid-not-supported"} {
@@ -197,6 +202,36 @@ func fetchSourceYAML(p configSourceProfile, core installedCoreStatus, client *ht
 		return nil, errors.New("invalid source response size")
 	}
 	return body, nil
+}
+
+// An HTTPS source may be retried through an explicitly opted-in loopback
+// proxy on the current core. Never launch a temporary core before there is a
+// candidate, and do not retry HTTP refusals or follow redirects.
+func fetchSourceCandidate(p configSourceProfile, core installedCoreStatus, current []byte) ([]byte, error) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	body, err := fetchSourceYAML(p, core, client)
+	if len(current) == 0 || (!errors.Is(err, errSourceTransport) && !errors.Is(err, errSourceTimeout)) {
+		return body, err
+	}
+	pid, stateErr := geoRunningCore(context.Background())
+	if stateErr != nil || pid == 0 {
+		return nil, err
+	}
+	endpoint, proxyErr := geoSelectExistingProxyMode(current, func(port int, strict bool) bool {
+		return geoOwnsTCPListenerOn(pid, port, strict)
+	}, false)
+	if proxyErr != nil {
+		return nil, err
+	}
+	proxied := http.DefaultTransport.(*http.Transport).Clone()
+	proxied.Proxy = http.ProxyURL(endpoint)
+	defer proxied.CloseIdleConnections()
+	return fetchSourceYAML(p, core, &http.Client{Transport: proxied, CheckRedirect: client.CheckRedirect})
 }
 
 func sourceYAMLMapping(data []byte) (*yaml.Node, error) {
@@ -235,6 +270,105 @@ func sourceReplaceField(node *yaml.Node, key string, value *yaml.Node) {
 	if value != nil {
 		node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, value)
 	}
+}
+
+// Preserve an existing top-level key's position. Place new transport keys
+// beside listeners, or before DNS (before rules when there is no DNS).
+func replaceSourceNetworkField(node *yaml.Node, key string, value *yaml.Node) *yaml.Node {
+	for i := 0; i < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			field := node.Content[i]
+			sourceReplaceField(node, key, value)
+			return field
+		}
+	}
+	if value == nil {
+		return nil
+	}
+	field := &yaml.Node{Kind: yaml.ScalarNode, Value: key}
+	for _, anchor := range []string{"listeners", "dns", "rules"} {
+		for i := 0; i < len(node.Content); i += 2 {
+			if node.Content[i].Value == anchor {
+				node.Content = append(node.Content, nil, nil)
+				copy(node.Content[i+2:], node.Content[i:len(node.Content)-2])
+				node.Content[i], node.Content[i+1] = field, value
+				return field
+			}
+		}
+	}
+	node.Content = append(node.Content, field, value)
+	return field
+}
+
+// Descriptive comments use fixed field names only; never copy an old value,
+// URL, or credential into a note.
+func noteASClashYAMLField(field *yaml.Node, key, action string) bool {
+	if field == nil {
+		return false
+	}
+	for _, line := range strings.Split(field.HeadComment, "\n") {
+		if strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "#")) == "ASClash: "+action+" "+key {
+			return false
+		}
+	}
+	for _, previous := range []string{"added", "changed", "removed"} {
+		clearASClashYAMLNote(field, key, previous)
+	}
+	appendSourceComment(&field.HeadComment, "ASClash: "+action+" "+key)
+	return true
+}
+
+func clearASClashYAMLNote(field *yaml.Node, key, action string) bool {
+	if field == nil || field.HeadComment == "" {
+		return false
+	}
+	lines := strings.Split(field.HeadComment, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "#")) != "ASClash: "+action+" "+key {
+			kept = append(kept, line)
+		}
+	}
+	if len(kept) == len(lines) {
+		return false
+	}
+	field.HeadComment = strings.Join(kept, "\n")
+	return true
+}
+
+func sourceYAMLKey(node *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i]
+		}
+	}
+	return nil
+}
+
+func sameSourceYAMLValue(a, b *yaml.Node) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Kind != b.Kind || a.Tag != b.Tag || a.Value != b.Value || len(a.Content) != len(b.Content) {
+		return false
+	}
+	for i := range a.Content {
+		if !sameSourceYAMLValue(a.Content[i], b.Content[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func noteReplacedSourceField(field *yaml.Node, key string, old, current *yaml.Node) {
+	if sameSourceYAMLValue(old, current) {
+		return
+	}
+	action := "changed"
+	if old == nil {
+		action = "added"
+	}
+	noteASClashYAMLField(field, key, action)
 }
 
 var sourceUnicodeEscape = regexp.MustCompile(`\\+U[0-9A-Fa-f]{8}`)
@@ -390,16 +524,31 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 	description := sourceModeDescription(current)
 	clearSourceModeComments(source, sourceModeDescription(downloaded), false)
 	clearSourceModeComments(active, description, false)
-	sourceReplaceField(source, "routing-mark", sourceYAMLField(active, "routing-mark"))
+	oldMark := sourceYAMLField(source, "routing-mark")
+	mark := sourceYAMLField(active, "routing-mark")
+	markKey := replaceSourceNetworkField(source, "routing-mark", mark)
+	if mark != nil {
+		noteReplacedSourceField(markKey, "routing-mark", oldMark, mark)
+	}
+	var removed []string
+	if oldMark != nil && mark == nil {
+		removed = append(removed, "routing-mark")
+	}
 	var first *yaml.Node
 	for _, key := range []string{"tproxy-port", "tun"} {
+		old, oldKey := sourceYAMLField(source, key), sourceYAMLKey(source, key)
 		sourceReplaceField(source, key, nil)
 		if value := sourceYAMLField(active, key); value != nil {
-			field := &yaml.Node{Kind: yaml.ScalarNode, Value: key}
-			source.Content = append(source.Content, field, value)
+			field := replaceSourceNetworkField(source, key, value)
+			if oldKey != nil {
+				field.HeadComment, field.LineComment, field.FootComment = oldKey.HeadComment, oldKey.LineComment, oldKey.FootComment
+			}
+			noteReplacedSourceField(field, key, old, value)
 			if first == nil {
 				first = field
 			}
+		} else if old != nil {
+			removed = append(removed, key)
 		}
 	}
 	// dnsmasq needs a local IPv4 listener when the source enables Mihomo DNS.
@@ -412,12 +561,14 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 				if listen == nil || listen.Kind != yaml.ScalarNode || strings.TrimSpace(listen.Value) == "" {
 					listen = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "127.0.0.1:7874"}
 				}
+				previous := sourceYAMLField(dns, "listen")
 				sourceReplaceField(dns, "listen", listen)
+				noteReplacedSourceField(sourceYAMLKey(dns, "listen"), "dns.listen", previous, listen)
 			}
 		}
 	}
 	var entries []*yaml.Node
-	redirect := false
+	redirect, replacedRedirect := false, false
 	for _, item := range []struct {
 		node    *yaml.Node
 		managed bool
@@ -435,6 +586,7 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 			}
 			name := sourceYAMLField(entry, "name")
 			managed := name != nil && name.Value == "asclash-redir"
+			replacedRedirect = replacedRedirect || managed && !item.managed
 			if managed == item.managed {
 				if managed {
 					redirect = true
@@ -462,10 +614,27 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 		appendSourceComment(&first.HeadComment, sourceModeBegin)
 		appendSourceComment(&first.HeadComment, description)
 	}
-	if len(entries) != 0 {
-		sourceReplaceField(source, "listeners", &yaml.Node{Kind: yaml.SequenceNode, Content: entries})
-	} else {
-		sourceReplaceField(source, "listeners", nil)
+	if list := sourceYAMLField(source, "listeners"); list != nil {
+		// Keep the existing key, comments and anchor in the original position.
+		list.Content = entries
+		list.Style &^= yaml.FlowStyle
+	} else if len(entries) != 0 {
+		replaceSourceNetworkField(source, "listeners", &yaml.Node{Kind: yaml.SequenceNode, Content: entries})
+	}
+	if replacedRedirect && !redirect {
+		removed = append(removed, "listeners.asclash-redir")
+	}
+	if len(removed) != 0 {
+		noteKey := markKey
+		if noteKey == nil || mark == nil {
+			noteKey = first
+		}
+		if noteKey == nil && len(source.Content) != 0 {
+			noteKey = source.Content[0]
+		}
+		for _, key := range removed {
+			noteASClashYAMLField(noteKey, key, "removed")
+		}
 	}
 	if profile.ProviderHWID {
 		if err := addSourceProviderHeaders(source, profile); err != nil {
@@ -813,6 +982,9 @@ func runConfigSource(args []string) error {
 		if err != nil || len(data) > maxListBytes {
 			return errors.New("invalid configuration size")
 		}
+		if err := checkConfigYAMLMemory(int64(len(data)), availableConfigRAM); err != nil {
+			return err
+		}
 		if global.ProviderHWID {
 			core, _ := readInstalledCore(filepath.Join(configSourceDir, "bin/clash"), filepath.Join(configSourceDir, "bin/kernel-origin.json"))
 			global = resolveSubscriptionProfile(global).withCore(core)
@@ -955,10 +1127,19 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 	manualPath := filepath.Join(configSourceDir, ".config-source-manual.yaml")
 	activePath := filepath.Join(configSourceDir, "config.yaml")
 	current, linkTarget, err := readSourceConfig(activePath)
+	rev := "missing"
 	if err != nil {
-		return errors.New("could not read active configuration")
+		// A dangling symlink is not an empty installation.
+		if _, inspectErr := os.Lstat(activePath); !os.IsNotExist(err) || !os.IsNotExist(inspectErr) {
+			return errors.New("could not read active configuration")
+		}
+	} else {
+		rev = sourceConfigRevision(linkTarget, current)
 	}
-	rev := sourceConfigRevision(linkTarget, current)
+	activeSettings := current
+	if rev == "missing" {
+		activeSettings = []byte("{}\n")
+	}
 	var candidate []byte
 	if action == "manual" || action == "manual-save" {
 		candidate, err = io.ReadAll(io.LimitReader(os.Stdin, maxListBytes+1))
@@ -966,7 +1147,11 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			return errors.New("invalid local configuration size")
 		}
 		manual := candidate
-		candidate, err = mergeSourceSettings(manual, current, configSourceProfile{})
+		if err := checkConfigYAMLMemory(int64(len(manual)), availableConfigRAM); err != nil {
+			attempt.Result = "validation-failed"
+			return err
+		}
+		candidate, err = mergeSourceSettings(manual, activeSettings, configSourceProfile{})
 		if err == nil {
 			core, _ := readInstalledCore(filepath.Join(configSourceDir, "bin/clash"), filepath.Join(configSourceDir, "bin/kernel-origin.json"))
 			candidate, err = prepareSubscriptionYAML(candidate, resolveSubscriptionProfile(profile).withCore(core))
@@ -982,12 +1167,8 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		requestProfile := resolveSubscriptionProfile(profile)
 		body := []byte(downloadedYAML)
 		if len(body) == 0 {
-			transport := http.DefaultTransport.(*http.Transport).Clone()
-			transport.Proxy = nil
-			client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 			var fetchErr error
-			body, fetchErr = fetchSourceYAML(requestProfile, core, client)
-			transport.CloseIdleConnections()
+			body, fetchErr = fetchSourceCandidate(requestProfile, core, current)
 			if fetchErr != nil {
 				attempt.Result = "download-failed"
 				return fetchErr
@@ -995,9 +1176,13 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		} else if err := requestProfile.validate(); err != nil {
 			return err
 		}
-		candidate, err = mergeSourceSettings(body, current, requestProfile.withCore(core))
+		if err := checkConfigYAMLMemory(int64(len(body)), availableConfigRAM); err != nil {
+			attempt.Result = "validation-failed"
+			return err
+		}
+		candidate, err = mergeSourceSettings(body, activeSettings, requestProfile.withCore(core))
 		if err == nil {
-			candidate, err = isolateSourceProviderPaths(candidate, current)
+			candidate, err = isolateSourceProviderPaths(candidate, activeSettings)
 		}
 	}
 	if err != nil {
@@ -1025,8 +1210,32 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 	if closeErr := stage.Close(); writeErr != nil || closeErr != nil {
 		return errors.New("could not write source configuration")
 	}
-	if runSourceCommand(worker, "validate-config", stage.Name(), "full") != nil {
+	validationScope := "full"
+	var receiver string
+	switch action {
+	case "check", "remote-download", "manual-save":
+		// Drafts and checks do not populate the persistent asset cache.
+	default:
+		validationScope = "full-apply"
+		receiver, err = os.MkdirTemp(configSourceDir, ".core-apply.")
+		if err != nil {
+			return errors.New("could not create a private configuration apply directory")
+		}
+		defer os.RemoveAll(receiver)
+	}
+	if err := runSourceCommandWithAssets(receiver, worker, "validate-config", stage.Name(), validationScope); err != nil {
 		attempt.Result = "validation-failed"
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			switch exit.ExitCode() {
+			case 21:
+				return errors.New("DNS listen port is already in use by another service; current configuration was retained")
+			case 23:
+				return errors.New("not enough available RAM to validate this configuration safely; current configuration was retained")
+			case 24:
+				return errors.New("DNS loop: Mihomo uses the main dnsmasq, which forwards queries back to Mihomo. Current configuration was retained. Set an independent upstream in dns.nameserver, or use the separate DNS via WAN address shown in Settings if enabled (default: udp://127.0.0.1:1053)")
+			}
+		}
 		return errors.New("source rejected by core or firewall validation")
 	}
 	switch action {
@@ -1039,7 +1248,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 	case "manual-save":
 		return writeSourceBytes(filepath.Join(configSourceDir, ".config-source-manual-draft.yaml"), candidate)
 	}
-	if state.Mode == "manual" && action != "manual" {
+	if state.Mode == "manual" && action != "manual" && rev != "missing" {
 		if err := writeSourceBytes(manualPath, current); err != nil {
 			return errors.New("could not preserve manual configuration")
 		}
@@ -1062,8 +1271,18 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		}
 	} else {
 		attempt.Result = "updated"
+		runApplyCommand := func(name string, args ...string) error {
+			// The first restart may consume the candidate snapshot. A rollback
+			// must prepare the previous YAML, never use the candidate assets.
+			if receiver != "" && name == "/etc/init.d/clash" && len(args) == 1 && args[0] == "restart" {
+				stagedAssets := receiver
+				receiver = ""
+				return runSourceCommandWithAssets(stagedAssets, name, args...)
+			}
+			return runSourceCommand(name, args...)
+		}
 		err = commitSourceTransaction(configSourceDir, worker, statePath, stage.Name(), rev,
-			sourceConfigRevision(linkTarget, candidate), current, next, runSourceCommand)
+			sourceConfigRevision(linkTarget, candidate), current, next, runApplyCommand)
 	}
 	if err == nil && (action == "manual" || action == "remote") {
 		_ = os.Remove(sourceAttemptFile)
@@ -1138,6 +1357,9 @@ func commitSourceTransaction(dir, worker, statePath, stage, revision, nextRev st
 	runCommand func(string, ...string) error) error {
 	const service = "/etc/init.d/clash"
 	running := runCommand(service, "running") == nil
+	if revision == "missing" && running {
+		return errors.New("could not replace a missing config while Clash is running")
+	}
 	if err := runCommand(worker, "commit-config", stage, revision); err != nil {
 		return errors.New("configuration changed before applying source")
 	}
@@ -1156,6 +1378,15 @@ func commitSourceTransaction(dir, worker, statePath, stage, revision, nextRev st
 			return err
 		}
 		failure = "could not save configuration source state"
+	}
+	if revision == "missing" {
+		if err := runCommand(worker, "rollback-initial-source", nextRev); err != nil {
+			if sourceRevisionConflict(err) {
+				return errSourceRevisionChanged
+			}
+			return fmt.Errorf("source apply failed (%s); first configuration could not be removed", failure)
+		}
+		return fmt.Errorf("source apply failed (%s); no configuration was activated", failure)
 	}
 	restore, err := os.CreateTemp(dir, "config.yaml.tmp-restore-")
 	if err != nil {
@@ -1179,7 +1410,19 @@ func commitSourceTransaction(dir, worker, statePath, stage, revision, nextRev st
 }
 
 func runSourceCommand(name string, args ...string) error {
-	return exec.Command(name, args...).Run()
+	return runSourceCommandWithAssets("", name, args...)
+}
+
+func runSourceCommandWithAssets(receiver, name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	// An externally inherited stage must not leak into a check or rollback.
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "ASCLASH_APPLY_ASSETS=") {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	cmd.Env = append(cmd.Env, "ASCLASH_APPLY_ASSETS="+receiver)
+	return cmd.Run()
 }
 
 func writeSourceBytes(path string, data []byte) error {
