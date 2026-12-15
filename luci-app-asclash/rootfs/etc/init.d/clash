@@ -340,13 +340,24 @@ dns_settings_match() {
 }
 
 wait_for_core_dns() {
-	local target="$1" attempt=0 pid
-	while [ "$attempt" -lt 6 ]; do
+	local target="$1" attempt=0 pid limit=6 started=0 now
+	# WAN can come up after Mihomo on a cold boot, especially with PPPoE.
+	# Keep the original DNS until an external lookup actually succeeds.
+	case "${action:-}" in
+		boot|start)
+			if started=$(provider_wait_uptime); then limit=45; fi
+			;;
+	esac
+	while [ "$attempt" -lt "$limit" ]; do
 		if pid=$(asclash_dns_core_pid) && [ -n "$pid" ] &&
 		   asclash_dns_socket_table ready "${target%#*}" "${target##*#}" "$pid" >/dev/null &&
-		   busybox nslookup -type=A -timeout=1 -retry=1 "-port=${target##*#}" localhost. "${target%#*}" >/dev/null 2>&1 &&
+		   GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener upstream "${target%#*}" "${target##*#}" >/dev/null 2>&1 &&
 		   [ "$(asclash_dns_core_pid)" = "$pid" ]; then
 			return 0
+		fi
+		if [ "$limit" -gt 6 ]; then
+			now=$(provider_wait_uptime) || return 1
+			[ "$((now - started))" -lt 45 ] || return 1
 		fi
 		attempt=$((attempt + 1))
 		sleep 1
@@ -836,7 +847,7 @@ activate_clash_dns() {
 		return $?
 	fi
 	if ! wait_for_core_dns "$clash_dns_target"; then
-		msg "ERROR: Mihomo does not own both DNS sockets or did not answer at $clash_dns_target"
+		msg "ERROR: Mihomo does not own both DNS sockets or could not resolve an external domain at $clash_dns_target"
 		return 1
 	fi
 	if [ "${keep_dns:-false}" = true ] && dns_settings_match "$clash_dns_target"; then

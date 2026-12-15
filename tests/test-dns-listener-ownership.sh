@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+CLASH_DIR="$root/luci-app-asclash/rootfs/opt/clash"
 . "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
 netstat() { printf '%s\n' "$fixture_sockets"; }
 asclash_dns_core_pid() { printf '%s\n' "${core_pid:-}"; }
@@ -11,6 +12,29 @@ fixture_sockets='tcp 0 0 127.0.0.1:7874 0.0.0.0:* LISTEN 42/clash
 udp 0 0 127.0.0.1:7874 0.0.0.0:* 42/clash'
 asclash_dns_preflight '0.0.0.0|127.0.0.1|7874'
 asclash_dns_socket_table ready 127.0.0.1 7874 42
+(
+    CLASH_DIR=$(mktemp -d)
+    trap 'rm -rf "$CLASH_DIR"' EXIT
+    fixture_sockets=
+    printf '%s\n' WAN_DNS_ENABLED=true > "$CLASH_DIR/settings"
+    rc=0
+    asclash_dns_preflight '0.0.0.0|127.0.0.1|1053' 2>"$CLASH_DIR/error" || rc=$?
+    [ "$rc" -eq 21 ]
+    grep -Fq 'reserved for WAN/DIRECT DNS' "$CLASH_DIR/error"
+    asclash_dns_preflight '192.0.2.1|192.0.2.1|1053'
+    printf '%s\n' WAN_DNS_ENABLED=true DEVICE_BYPASS_DNS_PORT=1153 > "$CLASH_DIR/settings"
+    asclash_dns_preflight '127.0.0.1|127.0.0.1|1053'
+    rc=0
+    asclash_dns_preflight '127.0.0.1|127.0.0.1|1153' 2>/dev/null || rc=$?
+    [ "$rc" -eq 21 ]
+    mkdir "$CLASH_DIR/bin"
+    printf '%s\n' '#!/bin/sh' '[ "$1" = device-bypass-selected ]' > "$CLASH_DIR/bin/clash-rules"
+    chmod +x "$CLASH_DIR/bin/clash-rules"
+    printf '%s\n' WAN_DNS_ENABLED=false > "$CLASH_DIR/settings"
+    rc=0
+    asclash_dns_preflight '192.0.2.1|192.0.2.1|1053' 2>/dev/null || rc=$?
+    [ "$rc" -eq 21 ]
+)
 fixture_sockets='tcp 0 0 127.0.0.1:7874 0.0.0.0:* LISTEN 42/clash
 udp 0 0 127.0.0.1:7874 0.0.0.0:* 80/dnsmasq'
 if asclash_dns_socket_table ready 127.0.0.1 7874 42; then exit 1; else [ "$?" -eq 21 ]; fi
@@ -36,12 +60,21 @@ eval "$(sed -n '/^wait_for_core_dns() {/,/^}/p' "$init")"
 sleep() { :; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-busybox() { printf '%s\n' "$*" >>"$work/probes"; }
+CLASH_DIR="$work"
+mkdir -p "$work/lib/grouped-go"
+cat > "$work/lib/grouped-go/cidr-intersect" <<'PROBE'
+#!/bin/sh
+[ "$*" = 'dns-listener upstream 127.0.0.1 7874' ] || exit 2
+touch "${0%/lib/grouped-go/cidr-intersect}/probes"
+[ "${TEST_UPSTREAM_DOWN:-0}" != 1 ]
+PROBE
+chmod +x "$work/lib/grouped-go/cidr-intersect"
 fixture_sockets='tcp 0 0 127.0.0.1:7874 0.0.0.0:* LISTEN 80/dnsmasq
 udp 0 0 127.0.0.1:7874 0.0.0.0:* 80/dnsmasq'
 if wait_for_core_dns 127.0.0.1#7874; then exit 1; fi
 test ! -e "$work/probes"
 fixture_sockets=$(printf '%s\n' "$fixture_sockets" | sed 's|80/dnsmasq|42/clash|g')
 wait_for_core_dns 127.0.0.1#7874
-test -s "$work/probes"
+test -f "$work/probes"
+if TEST_UPSTREAM_DOWN=1 wait_for_core_dns 127.0.0.1#7874; then exit 1; fi
 echo 'DNS wildcard handling and TCP/UDP ownership checks passed.'

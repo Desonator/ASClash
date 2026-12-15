@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -128,6 +130,9 @@ func dnsListenerFileSpec(file *os.File, info os.FileInfo, dnsmasqPort ...string)
 }
 
 func runDNSListener(args []string, output io.Writer) error {
+	if len(args) == 3 && args[0] == "upstream" {
+		return probeCoreDNSUpstream(args[1], args[2])
+	}
 	if (len(args) == 2 || len(args) == 3) && args[0] == "config" {
 		file, err := os.Open(args[1])
 		if err != nil {
@@ -172,4 +177,27 @@ func runDNSListener(args []string, output io.Writer) error {
 		}
 	}
 	return errors.New("usage: dns-listener config FILE [MANAGED_PORT] | probe tcp|udp IPv4 PORT")
+}
+
+func probeCoreDNSUpstream(host, port string) error {
+	address, err := netip.ParseAddr(host)
+	number, portErr := strconv.ParseUint(port, 10, 16)
+	if err != nil || !address.Is4() || portErr != nil || number == 0 {
+		return errors.New("invalid Mihomo DNS listener")
+	}
+	target := net.JoinHostPort(host, port)
+	dialer := &net.Dialer{}
+	resolver := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, network, target)
+	}}
+	// TXT records exercise upstream DNS even when Fake-IP can answer A locally.
+	for _, name := range []string{"cloudflare.com.", "google.com."} {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		records, err := resolver.LookupTXT(ctx, name)
+		cancel()
+		if err == nil && len(records) > 0 {
+			return nil
+		}
+	}
+	return errors.New("Mihomo DNS returned no external TXT answer")
 }

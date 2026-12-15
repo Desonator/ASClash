@@ -3031,8 +3031,8 @@ msgstr "Исходный порт принадлежит устройству, �
 msgid "Torrent example: if the client sends DHT or µTP from UDP port 6881, add 6881 (UDP). Outgoing TCP connections can use other local ports, so this does not bypass all torrent traffic."
 msgstr "Пример с торрентом: если клиент отправляет DHT или µTP с UDP-порта 6881, добавьте 6881 (UDP). Исходящие TCP-соединения могут использовать другие локальные порты, поэтому это не обходит весь торрент-трафик."
 
-msgid "The DNS listen port is already in use by another service. The previous configuration was retained."
-msgstr "Порт DNS уже занят другой службой. Прежняя конфигурация сохранена."
+msgid "The DNS listen port conflicts with another service. Check the WAN/DIRECT DNS port (1053 by default). The previous configuration was retained."
+msgstr "Порт прослушивания DNS конфликтует с другой службой. Проверьте порт WAN/DIRECT DNS (по умолчанию 1053). Прежняя конфигурация сохранена."
 
 msgid "Not enough available RAM to validate this configuration safely. The previous configuration was retained."
 msgstr "Недостаточно свободной оперативной памяти для безопасной проверки конфига. Прежняя конфигурация сохранена."

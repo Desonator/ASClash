@@ -2223,8 +2223,8 @@ msgstr "在本地编辑器中预览 whitelist 和 rule 的域名过滤器。CIDR
 msgid "In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence."
 msgstr "在 Fake-IP 的 blacklist、whitelist 和 rule 模式下，即使 DNS 返回真实 IP，只要目标地址命中生效的 CIDR 拦截规则，ASClash 就会将连接交给 Mihomo。对于分组 AND 规则，还需匹配已指定的传输协议和目标端口。之后由 Mihomo 决定如何路由该连接。绕过内核的子网优先。"
 
-msgid "The DNS listen port is already in use by another service. The previous configuration was retained."
-msgstr "DNS 监听端口已被其他服务占用，已保留原配置。"
+msgid "The DNS listen port conflicts with another service. Check the WAN/DIRECT DNS port (1053 by default). The previous configuration was retained."
+msgstr "DNS 监听端口与其他服务冲突。请检查 WAN/DIRECT DNS 端口（默认为 1053）。已保留原配置。"
 
 msgid "Not enough available RAM to validate this configuration safely. The previous configuration was retained."
 msgstr "可用内存不足，无法安全验证此配置，已保留原配置。"

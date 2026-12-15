@@ -82,10 +82,18 @@ asclash_dns_socket_table() {
 }
 
 asclash_dns_preflight() {
-    local spec="$1" host port pid probes proto rc=0
+    local spec="$1" host port pid probes proto reserved rc=0
     [ -n "$spec" ] || return 0
     host=${spec%%|*}
     port=${spec##*|}
+    reserved=$(sed -n 's/^DEVICE_BYPASS_DNS_PORT=//p' "$CLASH_DIR/settings" 2>/dev/null) || reserved=
+    if [ "$port" = "${reserved:-1053}" ] &&
+       { "$CLASH_DIR/bin/clash-rules" device-bypass-selected >/dev/null 2>&1 ||
+         { grep -qx 'WAN_DNS_ENABLED=true' "$CLASH_DIR/settings" 2>/dev/null &&
+           { [ "$host" = 0.0.0.0 ] || [ "$host" = 127.0.0.1 ]; }; }; }; then
+        printf 'DNS listen address %s:%s conflicts with the port reserved for WAN/DIRECT DNS. Choose a different dns.listen port.\n' "$host" "$port" >&2
+        return 21
+    fi
     pid=$(asclash_dns_core_pid) || {
         printf '%s\n' 'Could not verify the current Clash process before applying the DNS listener.' >&2
         return 1
