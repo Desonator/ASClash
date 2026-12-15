@@ -26,6 +26,10 @@ if ! /opt/clash/bin/asclash-config-save verify-live-reload-policy; then
     exit 13
 fi
 helper=/opt/clash/lib/grouped-go/cidr-intersect
+if ! "$helper" core-assets check-live /opt/clash; then
+    printf '%s\n' 'Changes to managed transport or core assets require a service restart.' >&2
+    exit 13
+fi
 if ! active_chain=$(nft list chain inet clash CLASH_MARK 2>/dev/null); then
     printf '%s\n' 'Could not verify the active firewall. Restart the service to apply the configuration.' >&2
     exit 13

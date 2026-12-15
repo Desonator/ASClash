@@ -992,6 +992,18 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		attempt.Result = "validation-failed"
 		return err
 	}
+	core, _ := readInstalledCore(filepath.Join(configSourceDir, "bin/clash"), "")
+	if core.Kind != "meow" {
+		settings, err := os.ReadFile(filepath.Join(configSourceDir, "settings"))
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		candidate, err = corePreflightConfig(candidate, settings)
+		if err != nil {
+			attempt.Result = "validation-failed"
+			return err
+		}
+	}
 	stage, err := os.CreateTemp(configSourceDir, "config.yaml.tmp-source-")
 	if err != nil {
 		return errors.New("could not stage source configuration")

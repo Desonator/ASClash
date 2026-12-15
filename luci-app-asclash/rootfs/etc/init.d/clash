@@ -523,11 +523,25 @@ start_service() {
 			clash_safe_paths=$(asclash_meow_safe_paths "$CLASH_DIR")
 			clash_runtime_config="$staged_runtime"
 			;;
-		native) ;;
+		native)
+			. "$CLASH_DIR/lib/asclash-core-assets.sh" || return 1
+			if [ -z "${core_asset_stage:-}" ]; then
+				if { ! service_running && ! recover_core; } ||
+				   ! core_assets_prepare "$CLASH_DIR/config.yaml"; then
+					rm -f "$staged_runtime"
+					return 1
+				fi
+			fi
+			if ! GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets activate \
+				"$CLASH_DIR" "$core_asset_stage"; then
+				rm -f "$staged_runtime"
+				return 1
+			fi
+			;;
 		*) rm -f "$staged_runtime"; return 1 ;;
 	esac
 
-	if ! validate_clash_config; then
+	if [ "$config_kind" = meow ] && ! validate_clash_config; then
 		rm -f "$staged_runtime"
 		msg "ERROR: Clash configuration test failed"
 		return 1
@@ -634,7 +648,9 @@ validate_restart_config() (
 	config_kind=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
 		"$CLASH_BIN" "$CLASH_DIR/config.yaml" "$work/meow.yaml") || exit 1
 	case "$config_kind" in
-		native) ;;
+		native)
+			[ -z "${core_asset_stage:-}" ] || exit 0
+			;;
 		meow)
 			grep -qx 'PROXY_MODE=mixed' "$SETTINGS_FILE" || exit 1
 			. "$CLASH_DIR/lib/asclash-core-paths.sh" || exit 1
@@ -647,18 +663,44 @@ validate_restart_config() (
 )
 
 restart() {
+	local kind detection rc=0
+	detection=$(mktemp /tmp/asclash-core-kind.XXXXXX) || return 1
+	kind=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
+		"$CLASH_BIN" "$CLASH_DIR/config.yaml" "$detection")
+	rm -f "$detection"
+	if [ "$kind" = native ]; then
+		. "$CLASH_DIR/lib/asclash-core-assets.sh" || return 1
+		if ! service_running; then recover_core || return 1; fi
+		core_assets_prepare "$CLASH_DIR/config.yaml" || return 1
+		trap 'core_assets_finish rollback || msg "ERROR: Clash asset rollback failed"' EXIT
+	fi
+	restart_prepared "$@" || rc=$?
+	if [ "$kind" = native ]; then
+		core_assets_finish rollback || rc=1
+		trap - EXIT
+	fi
+	return "$rc"
+}
+
+restart_prepared() {
 	local keep_dns=false keep_firewall=false reuse_requested=false restart_guard_held=false target stop_rc=0
 	if ! validate_restart_config; then
 		msg "ERROR: Core configuration check failed; keeping the current Clash service"
 		return 1
 	fi
-	if [ -x "$CLASH_RULES" ] && ! "$CLASH_RULES" check-firewall-config; then
+	if [ -n "${core_asset_stage:-}" ] && [ -x "$CLASH_RULES" ]; then
+		mkdir "$core_asset_stage/firewall" || return 1
+		GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" read-firewall-config \
+			"$core_asset_stage/firewall" "$SETTINGS_FILE" "" /tmp/clash/direct-subnets.prepared \
+			< "$core_asset_stage/config.yaml" || return 1
+	elif [ -x "$CLASH_RULES" ] && ! "$CLASH_RULES" check-firewall-config; then
 		msg "ERROR: Firewall configuration check failed; keeping the current Clash service"
 		return 1
 	fi
 	if target=$(read_dns_target) && dns_settings_match "$target" && pidof dnsmasq >/dev/null 2>&1; then
 		keep_dns=true
 		if [ "${ASCLASH_RESTART_REUSE:-true}" = true ] && [ "$#" -eq 0 ] &&
+		   { [ -z "${core_asset_stage:-}" ] || cmp -s "$core_asset_stage/config.yaml" "$CLASH_DIR/config.yaml"; } &&
 		   [ -x "$CLASH_RULES" ] && service_running &&
 		   "$CLASH_RULES" restart-reuse-eligible &&
 		   "$CLASH_RULES" restart-reuse-tun-guard hold; then
@@ -693,6 +735,7 @@ restart() {
 		else
 			stop_service || return 1
 		fi
+		if [ -n "${core_asset_stage:-}" ]; then core_assets_finish rollback || return 1; fi
 		start "$@" && return 0
 	fi
 	restore_dnsmasq || msg "ERROR: Failed to restore DNS after restart failure"
@@ -748,8 +791,10 @@ wait_for_firewall_providers() {
 }
 
 wait_for_clash_runtime() {
-	local pid="" attempt=0 proxy_mode=""
-	while [ "$attempt" -lt 6 ]; do
+	local pid="" attempt=0 proxy_mode="" listener_limit=6
+	# Parsing preloaded geodata can still take longer on a slow target.
+	[ -z "${core_asset_stage:-}" ] || listener_limit=30
+	while [ "$attempt" -lt "$listener_limit" ]; do
 		if pid=$(ubus call service list '{"name":"clash"}' |
 			jsonfilter -e '@.clash.instances.*.pid') &&
 		   "$CLASH_RULES" core-listeners-ready "$pid"; then
@@ -758,7 +803,7 @@ wait_for_clash_runtime() {
 		attempt=$((attempt + 1))
 		sleep 1
 	done
-	if [ "$attempt" -eq 6 ]; then
+	if [ "$attempt" -eq "$listener_limit" ]; then
 		msg "ERROR: Clash data listeners did not become ready"
 		return 1
 	fi
@@ -781,6 +826,22 @@ wait_for_clash_runtime() {
 }
 
 service_started() {
+	local rc=0
+	complete_clash_start || rc=$?
+	if [ -n "${core_asset_stage:-}" ]; then
+		if [ "$rc" -eq 0 ]; then
+			core_assets_finish commit || {
+				msg "WARNING: Clash started, but managed asset cleanup failed"
+				core_assets_discard
+			}
+		elif [ "${keep_firewall:-false}" != true ]; then
+			core_assets_finish rollback || msg "ERROR: Clash asset rollback failed"
+		fi
+	fi
+	return "$rc"
+}
+
+complete_clash_start() {
 	local clash_runtime_pid=""
 	# rc.common calls this after submitting the instance to procd.
 	[ "${clash_start_prepared:-false}" = true ] || return 1

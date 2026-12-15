@@ -91,6 +91,7 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_DIR) $(1)/opt/clash/lib
 	$(INSTALL_DATA) ./rootfs/opt/clash/lib/yaml-scalar.sh $(1)/opt/clash/lib/
 	$(INSTALL_DATA) ./rootfs/opt/clash/lib/asclash-core-paths.sh $(1)/opt/clash/lib/
+	$(INSTALL_DATA) ./rootfs/opt/clash/lib/asclash-core-assets.sh $(1)/opt/clash/lib/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-api $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-offload $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-reload $(1)/opt/clash/bin/

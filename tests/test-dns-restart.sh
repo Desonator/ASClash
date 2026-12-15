@@ -4,13 +4,15 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 script="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n -e '/^activate_clash_dns() {/,/^}/p' -e '/^restart() {/,/^}/p' \
+sed -n -e '/^activate_clash_dns() {/,/^}/p' -e '/^restart_prepared() {/,/^}/p' \
     -e '/^wait_for_clash_stop() {/,/^}/p' \
     -e '/^abort_restart_tun_guard() {/,/^}/p' -e '/^abort_clash_stop() {/,/^}/p' \
     -e '/^stop_service() {/,/^}/p' -e '/^validate_clash_config() {/,/^}/p' -e '/^start_service() {/,/^}/p' \
     -e '/^wait_for_clash_runtime() {/,/^}/p' -e '/^service_started() {/,/^}/p' \
+    -e '/^complete_clash_start() {/,/^}/p' \
     -e '/^recover_core() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
+restart() { restart_prepared "$@"; }
 
 record() { printf '%s\n' "$1" >> "$work/calls"; }
 msg() { :; }

@@ -10,6 +10,10 @@ awk '/^helper=/{active=1} /^\. \/opt\/clash\/lib\/yaml-scalar.sh/{exit} active{p
 
 cat > "$work/helper" <<'HELPER'
 #!/bin/sh
+if [ "$1" = core-assets ] && [ "$2" = check-live ]; then
+    [ "${ASSET_CHANGE:-0}" = 0 ]
+    exit $?
+fi
 [ "$1" = direct-source-port-policy ] || exit 2
 cat
 HELPER
@@ -50,4 +54,5 @@ check 13 empty both
 check 13 changed both
 check 13 empty legacy
 check 13 empty error
+ASSET_CHANGE=1 check 13 both both
 echo 'Reload requires restart on source-port changes or unreadable firewall state.'

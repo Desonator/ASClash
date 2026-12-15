@@ -6,6 +6,7 @@ trap 'rm -rf "$work"' EXIT
 export work
 mkdir -p "$work/bin"
 mkdir -p "$work/lib/grouped-go"
+cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-core-assets.sh" "$work/lib/"
 sed -e "s@/opt/clash@$work@g" \
     -e "s@/tmp/luci-indexcache@$work/luci-indexcache@g" \
     -e "s@/tmp/asclash-config-save.status@$work/status@g" \
@@ -31,7 +32,7 @@ export PATH="$work/bin:$PATH"
 
 cat > "$work/bin/clash" <<'EOF'
 #!/bin/sh
-[ "$#" -eq 5 ] && [ "$1" = -d ] && [ "$2" = "$work" ] &&
+[ "$#" -eq 5 ] && [ "$1" = -d ] && [ "${2%/*}" = "$work" ] &&
     [ "$3" = -f ] && [ "$5" = -t ] || exit 2
 printf '%s\n' core >> "$work/validation"
 grep -Fq 'reject-core' "$4" && exit 7
@@ -41,6 +42,17 @@ cat > "$work/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
 if [ "$#" -eq 4 ] && [ "$1" = core-config-prepare ]; then
     printf '%s\n' native
+    exit 0
+fi
+if [ "$1" = prepare-native-config ]; then
+    [ "$2" = "$4" ] || cp "$2" "$4"
+    exit $?
+fi
+if [ "$1" = core-assets ] && [ "$2" = prepare ]; then
+    cp "$4" "$6/config.yaml"
+    exit $?
+fi
+if [ "$1" = core-assets ] && [ "$2" = check-live ]; then
     exit 0
 fi
 if [ "$1" = preview-fakeip-filter ]; then
@@ -479,6 +491,7 @@ case "$1" in
         printf '%s\n' '{"clash":{"instances":{"instance":{"running":true}}}}' > "$work/service-status"
         ;;
     stop) printf '%s\n' '{}' > "$work/service-status" ;;
+    recover_core) : ;;
     *) exit 2 ;;
 esac
 MOCK
