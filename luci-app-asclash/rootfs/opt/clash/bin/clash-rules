@@ -5144,16 +5144,25 @@ remove_firewall_reload_hook() {
 }
 
 stop_unlocked() {
+    local tables
     msg "DEBUG: Stopping Clash rules script"
-    rm -f "$GROUPED_REFRESH_POLICY_FILE"
 
     load_all_settings_once
 
     if hash nft 2>/dev/null; then
-        if nft -t list table inet clash >/dev/null 2>&1 && ! nft delete table inet clash; then
-            warn "Failed to remove the active ASClash firewall table"
+        # Listing one table cannot distinguish absence from a read error.
+        # Keep policy routes intact unless we know interception was removed.
+        tables=$(nft -t list tables) || {
+            warn "Could not read nftables; preserving ASClash policy routes"
             return 1
+        }
+        if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then
+            if ! nft delete table inet clash; then
+                warn "Failed to remove the active ASClash firewall table"
+                return 1
+            fi
         fi
+        rm -f "$GROUPED_REFRESH_POLICY_FILE"
         teardown_nft_tun_forward_rules
         teardown_routing_rules
         msg "DEBUG: nftables rules removed successfully"
