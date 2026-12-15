@@ -136,6 +136,15 @@ func runDNSListener(args []string, output io.Writer) error {
 	if len(args) == 3 && args[0] == "upstream" {
 		return probeCoreDNSUpstream(args[1], args[2])
 	}
+	if len(args) == 3 && args[0] == "upstream-health" {
+		outcome, err := classifyCoreDNSHealth(args[1], args[2])
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(output, outcome)
+		return err
+	}
+
 	if (len(args) == 2 || len(args) == 3) && args[0] == "config" {
 		file, err := os.Open(args[1])
 		if err != nil {
@@ -202,5 +211,10 @@ func probeCoreDNSUpstream(host, port string) error {
 			return nil
 		}
 	}
-	return errors.New("Mihomo DNS returned no external TXT answer")
+	// Some profiles filter TXT or route both control domains through a
+	// different path. Still require positive upstream evidence before handoff.
+	if outcome, err := classifyCoreDNSHealth(host, port); err == nil && outcome == dnsHealthy {
+		return nil
+	}
+	return errors.New("Mihomo DNS returned no verified upstream answer")
 }
