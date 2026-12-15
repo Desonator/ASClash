@@ -8,6 +8,10 @@ const utilsPath = path.join(__dirname, '..', 'luci-app-asclash', 'rootfs', 'www'
 const config = fs.readFileSync(configPath, 'utf8');
 const utils = fs.readFileSync(utilsPath, 'utf8');
 const assert = require('node:assert/strict');
+const dnsLoopWarning = config.match(/const dnsLoopWarning = .*?;/)[0];
+// First apply can start with an empty editor and no config on disk.
+assert.ok(config.includes("previousRevision === 'missing' ? '' : await fs.read('/opt/clash/config.yaml')"));
+assert.ok(config.includes('previousRevision !== editorBaseRevision || previousConfig !== editorBaseConfig'));
 const serviceActionGuard = config.slice(config.indexOf('let serviceActionInProgress ='), config.indexOf('const getServiceStatus ='));
 
 for (const operation of ['saveAndRestartCore', 'saveAndReloadConfig']) {
@@ -23,8 +27,8 @@ for (const operation of ['saveAndRestartCore', 'saveAndReloadConfig']) {
         throw new Error(`${operation} does not acquire the service action lock`);
 }
 
-if (!utils.includes("let phase = 'writing temporary config';") ||
-    !utils.includes("phase = 'running core config test';") ||
+if (!utils.includes("let phase = _('Writing a temporary configuration file');") ||
+    !utils.includes("phase = _('Validating the configuration with the core');") ||
     !utils.includes('detail: phase +'))
     throw new Error('Staging errors do not identify whether writing or core validation failed');
 
@@ -40,6 +44,7 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
         const startStopButton = null, restartButton = null;
         let editorBaseConfig = 'old', editorBaseRevision = 'old-revision'; const fakeIPBase = null; const sourcePanel = { showEditorStatus(_message, tone) { statuses.push(tone); } };
         const updateEditStatus = () => {};
+        ${dnsLoopWarning}
         ${config.slice(reloadStart, reloadEnd)}
         return saveAndReloadConfig;`)(
         { exec: async (path, args) => {
@@ -66,6 +71,22 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
     assert.deepEqual(revisions, policyCode === 0 ? expectedRevisions : []);
     if (policyCode !== 0)
         assert.equal(discarded, true);
+}
+
+async function checkRestartLoopAlert() {
+    const start = config.indexOf('const dnsLoopWarning =');
+    const end = config.indexOf('\n        const saveAndReloadConfig', start);
+    const alerts = [];
+    const action = new Function('view_asclash_utils', '_', 'sourcePanel', 'validateAndStageConfig', 'fakeIPBase', 'serviceActionInProgress', 'setServiceActionInProgress',
+        config.slice(start, end) + '\nreturn saveAndRestartCore;')(
+        { applyStagedConfigWithRestart: async () => ({ state: 'dns-loop' }) },
+        x => x,
+        { showEditorStatus(message, tone) { alerts.push({ message, tone }); } },
+        async () => ({ stagedPath: '/staged', previousRevision: 'old' }),
+        null, false, () => {});
+    await action();
+    assert.equal(alerts.at(-1).tone, 'warning');
+    assert.match(alerts.at(-1).message, /main dnsmasq.*dns\.nameserver.*1053/);
 }
 
 async function checkRequestedListUpdate() {
@@ -134,7 +155,7 @@ async function checkFastManualRestart() {
 async function checkManualActionsAreExclusive() {
     const start = config.indexOf('let serviceActionInProgress =');
     const end = config.indexOf('function loadScript(', start);
-    const editorStart = config.indexOf('const saveAndRestartCore =');
+    const editorStart = config.indexOf('const dnsLoopWarning =');
     const editorEnd = config.indexOf("if (installed.kind !== 'meow') configApplyButtons.push", editorStart);
     const sourceStart = config.indexOf('const run = action => async () =>');
     const sourceEnd = config.indexOf('const download =', sourceStart);
@@ -157,7 +178,7 @@ async function checkManualActionsAreExclusive() {
         { first: 'toggleService', firstCommand: 'start', running: false },
         { first: 'toggleService', firstCommand: 'stop', running: true },
         { first: 'restartService', firstCommand: 'restart', running: true },
-        { first: 'saveAndRestartCore', firstCommand: 'stage-full', running: true },
+        { first: 'saveAndRestartCore', firstCommand: 'stage-restart-worker', running: true },
         { first: 'saveAndReloadConfig', firstCommand: 'stage-reload', running: true },
         { first: 'activateLocal', firstCommand: 'manual', running: true },
         { first: 'activateRemote', firstCommand: 'remote', running: true },
@@ -216,7 +237,7 @@ async function checkManualActionsAreExclusive() {
             restartCoreWithLists: () => dispatch('restart')
         }, { addNotification() {} }, (_tag, text) => text,
         text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text,
-        startStopButton, restartButton, scope => dispatch(scope === 'full' ? 'stage-full' : 'stage-reload'), editorButtons,
+        startStopButton, restartButton, scope => dispatch(scope === 'restart-worker' ? 'stage-restart-worker' : 'stage-reload'), editorButtons,
         { resolveDefault: (promise, fallback) => promise.catch(() => fallback) }, resolve => resolve(),
         { location: { reload() { reloads++; } } });
 
@@ -361,7 +382,7 @@ async function checkRequestedRestart() {
     assert.deepEqual(await noLists('/stage', 'old', 1000),
         { state: 'done', revision: nextRevision, waitForLists: null });
 
-    const editorStart = config.indexOf('const saveAndRestartCore =');
+    const editorStart = config.indexOf('const dnsLoopWarning =');
     const editorEnd = config.indexOf('const saveAndReloadConfig =', editorStart);
     const tones = [];
     const saveAndRestart = new Function('view_asclash_utils', 'validateAndStageConfig', 'sourcePanel', 'getServiceStatus', '_', `
@@ -597,6 +618,8 @@ async function checkSettingsFormSnapshot() {
     await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'applied', 'success');
     await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'failed', 'warning');
     await checkReload(async () => assert.fail('Reloaded a changed Fake-IP policy'), 'old', 'applied', 'warning', 3);
+    await checkReload(async () => assert.fail('Reloaded a DNS loop'), 'old', 'applied', 'warning', 24);
+    await checkRestartLoopAlert();
     await checkRequestedListUpdate();
     await checkRequestedRestart();
     await checkFastManualRestart();

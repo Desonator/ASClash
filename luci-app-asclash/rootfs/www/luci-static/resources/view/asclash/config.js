@@ -446,21 +446,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             if (action === 'remote-download') showDownloadStatus('success');
             else feedback.dataset.tone = 'success';
         } catch (e) {
-            const detail = e.message || String(e);
-            const http = /^source HTTP (\d+)$/.exec(detail);
-            feedback.textContent = http ? _('The subscription server returned HTTP %s.').format(http[1])
-                : {
-                    'source apply failed; previous configuration restored': _('Application failed. The previous configuration was restored.'),
-                    'source request timed out': _('The subscription server did not respond in time.'),
-                    'source request failed': _('Could not connect to the subscription server.'),
-                    'source rejected by core or firewall validation': _('The YAML did not pass core or firewall validation.'),
-                    'invalid HTTPS source': _('Enter a valid HTTPS subscription URL.'),
-                    'configuration URL downloads are disabled': _('URL configuration downloads are disabled.'),
-                    'activate this URL before saving its schedule': _('Activate this URL before saving its schedule.'),
-                    'could not update the schedule; previous schedule restored': _('Could not update the schedule. The previous schedule was restored.'),
-                    'configuration is active; could not update its schedule': _('The configuration is active, but its schedule could not be updated.'),
-                    'download the URL configuration before activating it': _('Download the configuration from this URL before activating it.')
-                }[detail] || detail;
+            feedback.textContent = localizeConfigSourceError(e.message || String(e));
             if (action === 'remote-download') showDownloadStatus('error');
             else feedback.dataset.tone = 'warning';
         } finally {
@@ -470,6 +456,59 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             else updateControls();
         }
     };
+    function localizeConfigSourceError(detail) {
+        const http = /^source HTTP (\d+)$/.exec(detail);
+        if (http) return _('The subscription server returned HTTP %s.').format(http[1]);
+        if (detail.startsWith('DNS loop: Mihomo uses the main dnsmasq')) return _('DNS loop: the main dnsmasq sends queries back to Mihomo. No changes were applied. Choose an independent server in dns.nameserver or use the separate address shown in DNS via WAN, if enabled.');
+        const failed = /^source apply failed(?: \([^)]*\))?; (.+)$/.exec(detail);
+        const recoveryResults = {
+            'previous configuration restored': _("Application failed. The previous configuration was restored."),
+            'no configuration was activated': _('Application failed. No configuration was activated.'),
+            'first configuration could not be removed': _('Application failed. Could not remove the first configuration. Check the system log.'),
+            'could not stage rollback': _('Application failed. Could not prepare the rollback. Check the system log.'),
+            'configuration rollback could not be completed': _('Could not restore the previous configuration. Check the system log.'),
+            'previous YAML restored, but Clash could not restart': _('The previous configuration was restored, but the service state could not be restored. Check the system log.')
+        };
+        if (failed && Object.hasOwn(recoveryResults, failed[1])) return recoveryResults[failed[1]];
+        const messages = {
+            'source request timed out': _('The subscription server did not respond in time.'),
+            'source request failed': _('Could not connect to the subscription server.'),
+            'source rejected by core or firewall validation': _('The YAML did not pass core or firewall validation.'),
+            'invalid HTTPS source': _('Enter a valid HTTPS subscription URL.'),
+            'configuration URL downloads are disabled': _('URL configuration downloads are disabled.'),
+            'activate this URL before saving its schedule': _('Activate this URL before saving its schedule.'),
+            'could not update the schedule; previous schedule restored': _('Could not update the schedule. The previous schedule was restored.'),
+            'configuration is active; could not update its schedule': _('The configuration is active, but its schedule could not be updated.'),
+            'download the URL configuration before activating it': _('Download the configuration from this URL before activating it.'),
+            'DNS listen port is already in use by another service; current configuration was retained': _('The DNS listen port is already in use by another service. The previous configuration was retained.'),
+            'not enough available RAM to validate this configuration safely; current configuration was retained': _('Not enough available RAM to validate this configuration safely. The previous configuration was retained.'),
+            'configuration changed before applying source': _('Settings or configuration changed. Reload the page and retry.'),
+            'configuration changed during source update': _('Settings or configuration changed. Reload the page and retry.'),
+            'invalid source response size': _('The subscription server returned an empty or oversized configuration.'),
+            'source must return one YAML mapping': _('The subscription URL must return a single YAML configuration.'),
+            'invalid configuration size': _('The configuration is empty or exceeds the size limit.'),
+            'invalid local configuration size': _('The configuration is empty or exceeds the size limit.'),
+            'invalid HWID format': _('Enter a valid HWID.'),
+            'HWID is unavailable or invalid': _('Could not obtain a valid HWID. Check the subscription device profile.'),
+            'invalid device profile value': _('Check the values in the subscription device profile.'),
+            'invalid subscription profile': _('Check the values in the subscription device profile.'),
+            'could not read local YAML': _('Could not read the local YAML configuration.'),
+            'could not read active configuration': _('Could not read the active configuration.'),
+            'could not read configuration source state': _('Could not load the configuration source status.'),
+            'invalid configuration source state': _('The saved configuration source state could not be read.'),
+            'could not determine installed core': _('Could not identify the installed core. Check its status in LuCI.'),
+            'could not read active proxy settings': _('Could not read the active interception settings.'),
+            'could not prepare source YAML': _('Could not prepare the YAML from the configuration source.'),
+            'listeners must be a YAML sequence for source mode': _('The listeners key must contain a YAML list.'),
+            'listener aliases are unsupported in source mode': _('YAML aliases in listeners are not supported for this configuration source.'),
+            'could not preserve manual configuration': _('Could not save a copy of the local configuration.'),
+            'could not update or restore the schedule': _('Could not update or restore the schedule. Check the system log.'),
+            'URL configuration is active; could not clear its saved draft': _('The URL configuration is active, but its draft could not be removed.'),
+            'local configuration is active; could not clear its saved draft': _('The local configuration is active, but its draft could not be removed.'),
+            'could not replace a missing config while Clash is running': _('The configuration file is missing while Clash is running. Stop the service before applying a new configuration.')
+        };
+        return Object.hasOwn(messages, detail) ? messages[detail] : detail;
+    }
     const download = E('button', { type: 'button', class: 'btn', click: run('remote-download') }, _('Download from URL'));
     const save = E('button', { type: 'button', class: 'btn', click: run('manual-save') }, _('Save local draft'));
     const activateLocal = E('button', { type: 'button', class: 'btn', click: run('manual') }, _('Make configuration active'));
@@ -573,16 +612,18 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         'validation-failed': _('The downloaded configuration failed validation.'),
         failed: _('Could not finish the scheduled configuration update. Check the system log.')
     };
+    const attemptResult = attempt && (Object.hasOwn(attemptMessages, attempt.result)
+        ? attemptMessages[attempt.result] : _('The result of the last scheduled check could not be determined.'));
     const attemptTone = attempt?.result === 'checking' ? 'pending'
         : ['unchanged', 'updated'].includes(attempt?.result) ? 'success' : 'warning';
     const body = E('div', { id: 'asclash-source-fields' }, [
         ...(remoteActive && state.updated ? [E('p', { class: 'cbi-section-descr', style: 'margin:6px 0;' },
             _('Last successful URL check or activation: %s').format(new Date(state.updated * 1000).toLocaleString()))] : []),
-        ...(remoteActive && attempt && attemptMessages[attempt.result] ? [E('div', {
+        ...(remoteActive && attemptResult ? [E('div', {
             role: 'status', class: 'asclash-apply-status', 'data-tone': attemptTone
         }, [
             E('strong', {}, _('Last scheduled check: %s').format(new Date(attempt.started * 1000).toLocaleString())),
-            E('div', {}, attemptMessages[attempt.result])
+            E('div', {}, attemptResult)
         ])] : []),
         ...(urlEnabled ? [E('div', { role: 'group', 'aria-label': _('Configuration to edit'),
             style: 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;' }, modeButtons)] : []),
@@ -703,7 +744,7 @@ return view.extend({
                 return [content, revision];
             })(),
             fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(result => {
-                if (result.code !== 0) throw new Error('Could not load configuration source state');
+                if (result.code !== 0) throw new Error(_('Could not load the configuration source status.'));
                 return JSON.parse(result.stdout);
             }),
             L.resolveDefault(fs.read('/opt/clash/.luci-subscription-profile'), ''),
@@ -752,15 +793,16 @@ return view.extend({
 
         const validateAndStageConfig = async function(scope) {
             if (remoteActive || editorMode !== 'manual') return null;
-            const value = editor.getValue().trim() + '\n';
+            const inputValue = editor.getValue();
+            const value = inputValue.trim() + '\n';
             let previousConfig, previousRevision;
             try {
                 previousRevision = (await view_asclash_utils.configRevisions()).config;
-                previousConfig = await fs.read('/opt/clash/config.yaml');
+                previousConfig = previousRevision === 'missing' ? '' : await fs.read('/opt/clash/config.yaml');
                 if (previousRevision !== editorBaseRevision || previousConfig !== editorBaseConfig)
                     throw new Error(_('The configuration changed after this page was opened. Reload the page before saving.'));
             } catch (e) {
-                throw new Error(_('Unable to save contents: %s').format('reading current config: ' + (e.message || String(e))));
+                throw new Error(_('Unable to save contents: %s').format(_('Reading the current configuration') + ': ' + (e.message || String(e))));
             }
 
             const staged = await view_asclash_utils.stageValidatedConfig(value, scope);
@@ -768,21 +810,23 @@ return view.extend({
                 throw new Error(_('Configuration validation failed: %s').format(staged.detail || _('unknown error')));
 
             const preparedValue = await fs.read(staged.path);
-            return { value: preparedValue, previousConfig, previousRevision, stagedPath: staged.path, prepared: preparedValue !== value };
+            return { inputValue, value: preparedValue, previousConfig, previousRevision, stagedPath: staged.path, prepared: preparedValue !== value };
         };
+
+        const dnsLoopWarning = () => _('DNS loop: Mihomo uses the main dnsmasq (usually 127.0.0.1:53), which forwards queries back to Mihomo. No configuration changes were applied. Set an independent upstream in dns.nameserver. If DNS via WAN is enabled, use the address shown in Settings (default: udp://127.0.0.1:1053).');
 
         const saveAndRestartCore = async function() {
             if (serviceActionInProgress) return;
             if (fakeIPBase !== null) return;
             setServiceActionInProgress(true);
             sourcePanel.showEditorStatus(_('Checking the configuration and preparing to restart Clash…'), 'pending');
-            let phase = 'staging and validating configuration';
+            let phase = _('Preparing and validating the configuration');
             let stagedConfig = null;
             try {
-                stagedConfig = await validateAndStageConfig('full');
+                stagedConfig = await validateAndStageConfig('restart-worker');
                 if (stagedConfig === null) return;
 
-                phase = 'applying configuration and restarting service';
+                phase = _('Applying the configuration and restarting the service');
                 const submitted = stagedConfig;
                 stagedConfig = null; // the worker owns the staged file once submitted
                 const { state, revision, waitForLists } = await view_asclash_utils.applyStagedConfigWithRestart(
@@ -792,6 +836,9 @@ return view.extend({
                         'source-busy': _('Another source configuration operation is running. Please wait and try again.'),
                         'source-active': _('Remote configuration is active'),
                         'conflict': _('Settings or configuration changed. Reload the page and retry.'),
+                        'dns-port-conflict': _('The DNS listen port is already in use by another service. The previous configuration was retained.'),
+                        'dns-loop': dnsLoopWarning(),
+                        'config-memory': _('Not enough available RAM to validate this configuration safely. The previous configuration was retained.'),
                         'invalid': _('The configuration did not pass the final validation. The previous configuration was retained.'),
                         'rolled-back': _('Restart failed. The previous configuration and service state were restored.'),
                         'rollback-service-failed': _('The previous configuration was restored, but the service state could not be restored. Check the system log.'),
@@ -803,8 +850,20 @@ return view.extend({
                     return;
                 }
                 editorBaseRevision = revision;
-                if (submitted.prepared) editor.setValue(submitted.value, -1);
-                editorBaseConfig = submitted.value;
+                let appliedValue = submitted.value;
+                // Show what the worker actually wrote, including managed
+                // YAML fields. Never attribute a concurrent edit to our save.
+                try {
+                    if (await view_asclash_utils.configRevision() === revision) {
+                        const saved = await fs.read('/opt/clash/config.yaml');
+                        if (await view_asclash_utils.configRevision() === revision)
+                            appliedValue = saved;
+                    }
+                } catch (_e) { /* the next edit still has a revision guard */ }
+                if (submitted.inputValue !== undefined && editor.getValue() === submitted.inputValue
+                    && appliedValue !== submitted.inputValue)
+                    editor.setValue(appliedValue, -1);
+                editorBaseConfig = appliedValue;
                 updateEditStatus(editorBaseConfig);
                 if (!(await getServiceStatus())) {
                     sourcePanel.showEditorStatus(_('The Clash restart could not be confirmed. Check the system log.'), 'warning');
@@ -838,7 +897,7 @@ return view.extend({
             if (fakeIPBase !== null) return;
             setServiceActionInProgress(true);
             sourcePanel.showEditorStatus(_('Checking and reloading the configuration…'), 'pending');
-            let phase = 'checking service status';
+            let phase = _('Checking service status');
             let staged = null;
             const notifyUnknownReload = () => {
                 const message = _('Could not confirm the reload outcome. The new config remains saved. Restart Clash to synchronize the running core.');
@@ -852,8 +911,13 @@ return view.extend({
 
                 staged = await validateAndStageConfig();
                 if (staged === null) return;
-                phase = 'checking Fake-IP policy';
+                phase = _('Checking the Fake-IP policy');
                 const policy = await fs.exec('/opt/clash/bin/asclash-config-save', ['check-reload-policy', staged.stagedPath]);
+                if (policy.code === 24) {
+                    await view_asclash_utils.discardStagedConfig(staged.stagedPath);
+                    sourcePanel.showEditorStatus(dnsLoopWarning(), 'warning');
+                    return;
+                }
                 if (policy.code === 3) {
                     await view_asclash_utils.discardStagedConfig(staged.stagedPath);
                     sourcePanel.showEditorStatus(_('Changing the Fake-IP interception policy requires Save & Restart core.'), 'warning');
@@ -861,7 +925,7 @@ return view.extend({
                 }
                 if (policy.code !== 0)
                     throw new Error((policy.stderr || '').trim() || _('Could not read the current configuration revisions.'));
-                phase = 'committing configuration';
+                phase = _('Saving the configuration');
                 const newRevision = await view_asclash_utils.commitStagedConfig(staged.stagedPath, staged.previousRevision);
                 editorBaseRevision = newRevision;
                 if (staged.prepared) editor.setValue(staged.value, -1);
@@ -870,7 +934,7 @@ return view.extend({
 
                 // The helper reads the secret from config.yaml into a mode-600
                 // tmpfs curl config and refuses non-loopback controller addresses.
-                phase = 'reloading config through Mihomo API';
+                phase = _('Reloading the configuration through the Mihomo API');
                 let res;
                 try {
                     res = await fs.exec('/opt/clash/bin/asclash-reload', [newRevision]);
@@ -916,7 +980,7 @@ return view.extend({
                         detail += ' ' + _('(Hint: the system curl has no HTTPS support. Install curl-ssl.)');
                     sourcePanel.showEditorStatus(
                         _('Config reload failed (HTTP %s). %s %s Try "Save & Restart core" for a full restart.')
-                            .format(httpCode || 'n/a', detail, rollbackMessage), 'warning');
+                            .format(httpCode || '—', detail, rollbackMessage), 'warning');
                     return;
                 }
 
@@ -1021,8 +1085,8 @@ return view.extend({
         }
         const fakeIPPreview = E('button', { type: 'button', class: 'btn', click: showFakeIPPreview }, _('Preview Fake-IP filter'));
         const fakeIPMode = E('select', { class: 'cbi-input-select', 'aria-label': _('Fake-IP filter mode') }, [
-            E('option', { value: 'whitelist' }, 'Whitelist'),
-            E('option', { value: 'rule' }, 'Rule')
+            E('option', { value: 'whitelist' }, _('Allowlist (whitelist)')),
+            E('option', { value: 'rule' }, _('Rules (rule)'))
         ]);
         fakeIPMode.value = sourceState.fakeIPCaptureRest ||
             /^\s*fake-ip-filter-mode:\s*['"]?rule\b/m.test(manualBuffer ?? '') ? 'rule' : 'whitelist';
@@ -1119,7 +1183,7 @@ return view.extend({
                     E('div', { class: 'asclash-fakeip-scroll' }, E('ul', { class: 'asclash-fakeip-rule-list' }, report.issues.map(issue =>
                         E('li', {}, [
                             E('div', {}, [_('Rule %d').format(issue.rule) + ' · ', E('code', {}, issue.text)]),
-                            E('div', { class: 'asclash-fakeip-reason' }, reasonLabels[issue.reason] || issue.reason)
+                            E('div', { class: 'asclash-fakeip-reason' }, Object.hasOwn(reasonLabels, issue.reason) ? reasonLabels[issue.reason] : _('No explanation is available for this rule.'))
                         ]))))
                 ]));
                 fakeIPFeedback.textContent = '';

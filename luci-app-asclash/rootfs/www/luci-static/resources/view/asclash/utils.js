@@ -188,14 +188,14 @@ async function writeFile(path, content) {
                 'printf %s ' + shellQuote(chunk) + ' ' + op + ' ' + shellQuote(tmpB64)
             ]);
             if (res.code !== 0)
-                throw new Error((res.stderr || res.stdout || '').trim() || 'chunk write failed');
+                throw new Error((res.stderr || res.stdout || '').trim() || _('Could not write the temporary file.'));
         }
 
         const res = await fs.exec('/bin/sh', ['-c',
             'base64 -d ' + shellQuote(tmpB64) + ' > ' + shellQuote(path)
         ]);
         if (res.code !== 0)
-            throw new Error((res.stderr || res.stdout || '').trim() || 'decode write failed');
+            throw new Error((res.stderr || res.stdout || '').trim() || _('Could not save the decoded file.'));
     } finally {
         await removeFile(tmpB64);
     }
@@ -285,12 +285,15 @@ async function saveSettingsPair(content, configPath, revisions) {
 
 async function stageValidatedConfig(content, scope = 'core') {
     const tempPath = '/opt/clash/config.yaml.tmp-' + Date.now() + '-' + Math.random().toString(36).slice(2);
-    let phase = 'writing temporary config';
+    let phase = _('Writing a temporary configuration file');
     try {
         await writeFile(tempPath, content);
         const prepared = await fs.exec(CONFIG_SAVE_HELPER, ['source', 'profile-prepare', tempPath]);
         if (prepared.code !== 0) throw new Error(String(prepared.stderr || '').trim() || _('Configuration source operation failed'));
-        phase = 'running core config test';
+        // The restart worker validates the same staged file it will activate.
+        // A separate dry test here would download uncached providers twice.
+        if (scope === 'restart-worker') return { ok: true, path: tempPath };
+        phase = _('Validating the configuration with the core');
         const result = await fs.exec(CONFIG_SAVE_HELPER, ['validate-config', tempPath, scope]);
         if (result.code !== 0) {
             const detail = formatClashTestError(result.stdout, result.stderr);

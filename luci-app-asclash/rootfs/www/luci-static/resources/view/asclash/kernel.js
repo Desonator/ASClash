@@ -183,7 +183,20 @@ async function runKernelJob(token, args) {
 					throw new Error(_('The working YAML changed. Download your draft, load the current configuration, and reapply your edits.'));
 				if (detail === 'validation' && args[0] !== 'start')
 					throw new Error(_('The candidate rejected this YAML. Check the system log.'));
-				throw new Error(_('Kernel installation failed. Stage: %s. Check the system log.').format(detail));
+				const stages = {
+					"download": _('downloading the core'),
+					"binary": _('checking the core binary'),
+					"validation": _('validating the configuration'),
+					"staging": _('preparing temporary files'),
+					"backup": _('backing up the current files'),
+					"metadata": _('saving the release information'),
+					"stop": _('stopping the service'),
+					"config-busy": _('waiting for another configuration operation'),
+					"install": _('installing the new core'),
+					"start": _('starting the service'),
+					"rollback": _('restoring the previous core or configuration'),
+				};
+				throw new Error(_('Kernel installation failed. Stage: %s. Check the system log.').format(Object.hasOwn(stages, detail) ? stages[detail] : _('Unknown')));
 			}
 		}
 		if (!accepted && attempt >= 10)
@@ -417,7 +430,7 @@ function createKernelManagementSection(runtimeBadges) {
 		E('option', { value: 'prizrak' }, _('Prizrak-Core')),
 		E('option', { value: 'custom' }, _('Custom GitHub release'))
 	]);
-	const repoInput = E('input', { type: 'text', class: 'cbi-input-text', placeholder: 'owner/repository', style: 'flex:0 1 14rem;min-width:0;max-width:100%;' });
+	const repoInput = E('input', { type: 'text', class: 'cbi-input-text', placeholder: _('owner/repository'), style: 'flex:0 1 14rem;min-width:0;max-width:100%;' });
 	const saveButton = E('button', { class: 'btn' }, _('Save release source'));
 	const status = E('div', { style: `margin:8px 0 0;padding-top:8px;border-top:1px solid ${border};color:${text};` });
 	const statusContent = E('div', {}, _('Checking kernel status...'));
@@ -470,8 +483,9 @@ function createKernelManagementSection(runtimeBadges) {
 		downloadButton.disabled = true;
 		if (!downloading) downloadButton.textContent = _('Checking...');
 		try {
-			const [installed, arch, release] = await Promise.all([
-				installedStatus(), view_asclash_utils.detectMihomoArchitecture(), latestRelease(selectedRepo).catch(() => null)
+			const releaseCheck = latestRelease(selectedRepo).catch(() => null);
+			const [installed, arch] = await Promise.all([
+				installedStatus(), view_asclash_utils.detectMihomoArchitecture()
 			]);
 			if (revision !== refreshRevision) return;
 			const separator = () => E('span', { 'aria-hidden': 'true', style: 'opacity:.55' }, '·');
@@ -488,6 +502,9 @@ function createKernelManagementSection(runtimeBadges) {
 					`🏗️ ${_('System Architecture')}: ${arch || _('Unknown')}`
 				])
 			];
+			statusContent.replaceChildren(...rows);
+			const release = await releaseCheck;
+			if (revision !== refreshRevision) return;
 			if (view_asclash_utils.findMihomoReleaseAsset(release, arch)) {
 				const upToDate = installed.repo?.toLowerCase() === release.repo.toLowerCase() &&
 					normalizeVersion(installed.version) === normalizeVersion(release.version);

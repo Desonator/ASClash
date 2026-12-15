@@ -3030,3 +3030,264 @@ msgstr "Исходный порт принадлежит устройству, �
 
 msgid "Torrent example: if the client sends DHT or µTP from UDP port 6881, add 6881 (UDP). Outgoing TCP connections can use other local ports, so this does not bypass all torrent traffic."
 msgstr "Пример с торрентом: если клиент отправляет DHT или µTP с UDP-порта 6881, добавьте 6881 (UDP). Исходящие TCP-соединения могут использовать другие локальные порты, поэтому это не обходит весь торрент-трафик."
+
+msgid "The DNS listen port is already in use by another service. The previous configuration was retained."
+msgstr "Порт DNS уже занят другой службой. Прежняя конфигурация сохранена."
+
+msgid "Not enough available RAM to validate this configuration safely. The previous configuration was retained."
+msgstr "Недостаточно свободной оперативной памяти для безопасной проверки конфига. Прежняя конфигурация сохранена."
+
+msgid "DNS loop: Mihomo uses the main dnsmasq (usually 127.0.0.1:53), which forwards queries back to Mihomo. No configuration changes were applied. Set an independent upstream in dns.nameserver. If DNS via WAN is enabled, use the address shown in Settings (default: udp://127.0.0.1:1053)."
+msgstr "DNS-петля: Mihomo обращается к основному dnsmasq (обычно 127.0.0.1:53), а тот отправляет запросы обратно в Mihomo. Изменения не применены. Укажите независимый DNS-сервер в dns.nameserver. Если включён «DNS через WAN», используйте адрес из настроек ASClash (по умолчанию udp://127.0.0.1:1053)."
+
+msgid "Reading the current configuration"
+msgstr "Чтение текущей конфигурации"
+
+msgid "Preparing and validating the configuration"
+msgstr "Подготовка и проверка конфигурации"
+
+msgid "Applying the configuration and restarting the service"
+msgstr "Применение конфигурации и перезапуск службы"
+
+msgid "Checking service status"
+msgstr "Проверка состояния службы"
+
+msgid "Checking the Fake-IP policy"
+msgstr "Проверка политики Fake-IP"
+
+msgid "Saving the configuration"
+msgstr "Сохранение конфигурации"
+
+msgid "Reloading the configuration through the Mihomo API"
+msgstr "Применение конфигурации через API Mihomo"
+
+msgid "Could not load the configuration source status."
+msgstr "Не удалось получить состояние источника конфигурации."
+
+msgid "Allowlist (whitelist)"
+msgstr "Белый список (whitelist)"
+
+msgid "Rules (rule)"
+msgstr "По правилам (rule)"
+
+msgid "No explanation is available for this rule."
+msgstr "Для этого правила нет пояснения."
+
+msgid "The subscription server returned an empty or oversized configuration."
+msgstr "Сервер подписки вернул пустую или слишком большую конфигурацию."
+
+msgid "The subscription URL must return a single YAML configuration."
+msgstr "По ссылке подписки должна загружаться одна конфигурация YAML."
+
+msgid "The configuration is empty or exceeds the size limit."
+msgstr "Конфигурация пуста или превышает допустимый размер."
+
+msgid "Enter a valid HWID."
+msgstr "Проверьте формат HWID."
+
+msgid "Could not obtain a valid HWID. Check the subscription device profile."
+msgstr "Не удалось получить корректный HWID. Проверьте профиль устройства для подписок."
+
+msgid "Check the values in the subscription device profile."
+msgstr "Проверьте значения в профиле устройства для подписок."
+
+msgid "Could not read the local YAML configuration."
+msgstr "Не удалось прочитать локальную конфигурацию YAML."
+
+msgid "Could not read the active configuration."
+msgstr "Не удалось прочитать активную конфигурацию."
+
+msgid "The saved configuration source state could not be read."
+msgstr "Не удалось прочитать сохранённое состояние источника конфигурации."
+
+msgid "Could not identify the installed core. Check its status in LuCI."
+msgstr "Не удалось определить установленное ядро. Проверьте его на вкладке «Статус»."
+
+msgid "Could not read the active interception settings."
+msgstr "Не удалось прочитать текущие настройки перехвата."
+
+msgid "Could not prepare the YAML from the configuration source."
+msgstr "Не удалось подготовить YAML из выбранного источника."
+
+msgid "The listeners key must contain a YAML list."
+msgstr "Ключ listeners должен содержать список YAML."
+
+msgid "YAML aliases in listeners are not supported for this configuration source."
+msgstr "В секции listeners этого источника нельзя использовать ссылки на якоря YAML."
+
+msgid "Could not save a copy of the local configuration."
+msgstr "Не удалось сохранить копию локальной конфигурации."
+
+msgid "Could not update or restore the schedule. Check the system log."
+msgstr "Не удалось изменить или восстановить расписание. Проверьте системный журнал."
+
+msgid "The URL configuration is active, but its draft could not be removed."
+msgstr "Конфигурация по ссылке активна, но удалить её черновик не удалось."
+
+msgid "The local configuration is active, but its draft could not be removed."
+msgstr "Локальная конфигурация активна, но удалить её черновик не удалось."
+
+msgid "The configuration file is missing while Clash is running. Stop the service before applying a new configuration."
+msgstr "Файл конфигурации отсутствует, хотя Clash работает. Остановите службу перед применением новой конфигурации."
+
+msgid "The result of the last scheduled check could not be determined."
+msgstr "Результат последней плановой проверки неизвестен."
+
+msgid "Could not write the temporary file."
+msgstr "Не удалось записать временный файл."
+
+msgid "Could not save the decoded file."
+msgstr "Не удалось сохранить декодированный файл."
+
+msgid "Writing a temporary configuration file"
+msgstr "Запись временного файла конфигурации"
+
+msgid "Validating the configuration with the core"
+msgstr "Проверка конфигурации ядром"
+
+msgid "downloading the core"
+msgstr "скачивание ядра"
+
+msgid "checking the core binary"
+msgstr "проверка исполняемого файла ядра"
+
+msgid "validating the configuration"
+msgstr "проверка конфигурации"
+
+msgid "preparing temporary files"
+msgstr "подготовка временных файлов"
+
+msgid "backing up the current files"
+msgstr "резервное копирование текущих файлов"
+
+msgid "saving the release information"
+msgstr "сохранение сведений о версии"
+
+msgid "stopping the service"
+msgstr "остановка службы"
+
+msgid "waiting for another configuration operation"
+msgstr "ожидание завершения другой операции с конфигурацией"
+
+msgid "installing the new core"
+msgstr "установка нового ядра"
+
+msgid "starting the service"
+msgstr "запуск службы"
+
+msgid "restoring the previous core or configuration"
+msgstr "восстановление прежнего ядра или конфигурации"
+
+msgid "owner/repository"
+msgstr "владелец/репозиторий"
+
+msgid "LuCI could not reach the router service."
+msgstr "LuCI не удалось связаться со службой роутера."
+
+msgid "DNS loop: the main dnsmasq sends queries back to Mihomo. No changes were applied. Choose an independent server in dns.nameserver or use the separate address shown in DNS via WAN, if enabled."
+msgstr "DNS-петля: основной dnsmasq возвращает запросы в Mihomo. Изменения не применены. Укажите независимый сервер в dns.nameserver или используйте отдельный адрес из настроек «DNS через WAN», если эта опция включена."
+
+msgid "Application failed. No configuration was activated."
+msgstr "Не удалось применить настройки. Ни одна конфигурация не была активирована."
+
+msgid "Application failed. Could not remove the first configuration. Check the system log."
+msgstr "Не удалось применить или удалить первую конфигурацию. Проверьте системный журнал."
+
+msgid "Application failed. Could not prepare the rollback. Check the system log."
+msgstr "Не удалось применить конфигурацию и подготовить откат. Проверьте системный журнал."
+
+msgid "Reading firewall settings with the Go helper"
+msgstr "Чтение настроек файрвола через Go"
+
+msgid "Waiting for the firewall lock"
+msgstr "Ожидание блокировки файрвола"
+
+msgid "Applying the nftables batch"
+msgstr "Применение пакета правил nftables"
+
+msgid "Device bypass rules"
+msgstr "Правила обхода для устройств"
+
+msgid "Traffic marking rules"
+msgstr "Правила маркировки трафика"
+
+msgid "Outgoing traffic rules"
+msgstr "Правила исходящего трафика"
+
+msgid "Redirect rules"
+msgstr "Правила перенаправления"
+
+msgid "Saving firewall state for rollback"
+msgstr "Сохранение состояния файрвола для отката"
+
+msgid "Tproxy rules"
+msgstr "Правила Tproxy"
+
+msgid "TUN forwarding rules"
+msgstr "Правила пересылки через TUN"
+
+msgid "IP-CIDR interception rules"
+msgstr "Правила перехвата IP-CIDR"
+
+msgid "Collecting proxy server addresses"
+msgstr "Сбор адресов прокси-серверов"
+
+msgid "Reading firewall settings"
+msgstr "Чтение настроек файрвола"
+
+msgid "Total firewall startup time"
+msgstr "Общее время запуска файрвола"
+
+msgid "Preparing the IP-CIDR set"
+msgstr "Подготовка набора IP-CIDR"
+
+msgid "Intersecting CIDR lists"
+msgstr "Пересечение списков CIDR"
+
+msgid "Intersecting CIDR lists with the Go helper"
+msgstr "Пересечение списков CIDR через Go"
+
+msgid "Finalizing grouped rules with the Go helper"
+msgstr "Завершение сборки правил AND через Go"
+
+msgid "Applying grouped rules to nftables"
+msgstr "Применение правил AND в nftables"
+
+msgid "Atomic update of grouped rules"
+msgstr "Атомарное обновление правил AND"
+
+msgid "Checking grouped nftables rules"
+msgstr "Проверка правил AND для nftables"
+
+msgid "Generating grouped nftables rules"
+msgstr "Формирование правил AND для nftables"
+
+msgid "Generating grouped nftables rules with the Go helper"
+msgstr "Формирование правил AND для nftables через Go"
+
+msgid "Filtering provider entries"
+msgstr "Фильтрация записей провайдера"
+
+msgid "Reading a provider for grouped rules"
+msgstr "Чтение провайдера для правил AND"
+
+msgid "Reading the provider cache"
+msgstr "Чтение кеша провайдера"
+
+msgid "Calculating the provider checksum"
+msgstr "Расчёт контрольной суммы провайдера"
+
+msgid "Decoding the MRS provider"
+msgstr "Чтение провайдера MRS"
+
+msgid "Reading and filtering the MRS provider"
+msgstr "Чтение и фильтрация провайдера MRS"
+
+msgid "Unknown stage (%s)"
+msgstr "Неизвестный этап (%s)"
+
+msgid "Unrecognized parser note (%s)"
+msgstr "Неизвестное замечание парсера (%s)"
+
+msgid "No timing data yet. Run a rule-list update to collect measurements."
+msgstr "Замеров пока нет. Обновите списки правил, чтобы собрать данные."

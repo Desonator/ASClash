@@ -352,16 +352,48 @@ function formatGroupedSkipReason(reason) {
 	};
 	if (labels[reason]) return labels[reason];
 	if (reason.startsWith('excluded-action-')) return _('Intentionally ignored terminal action %s (for example DIRECT/REJECT); it is not a parser failure.').format(reason.slice('excluded-action-'.length));
-	return reason;
+	return _('Unrecognized parser note (%s)').format(reason || '—');
 }
 
 function performanceStageLabel(stage) {
-	return ({ config_parse: _('Configuration parsing'), provider_scan: _('Provider scanning'),
+	const labels = { config_parse: _('Configuration parsing'), provider_scan: _('Provider scanning'),
 		provider_parse: _('Provider parsing'), provider: _('Parsed providers'),
 		plain_list: _('IP-CIDR list without conditions'), grouped_list: _('IP-CIDR list with AND conditions'),
 		firewall_apply: _('Firewall application'), grouped_nft: _('Grouped nftables application'),
 		plain_nft: _('IP-CIDR set application'), subscription_scan: _('Subscription file scanning'),
-		subscription_dns: _('Subscription DNS resolution') })[stage] || stage;
+		subscription_dns: _('Subscription DNS resolution'),
+		firewall_config_go: _('Reading firewall settings with the Go helper'),
+		firewall_lock_wait: _('Waiting for the firewall lock'),
+		firewall_nft_commit: _('Applying the nftables batch'),
+		firewall_nft_device_bypass: _('Device bypass rules'),
+		firewall_nft_marking: _('Traffic marking rules'),
+		firewall_nft_output: _('Outgoing traffic rules'),
+		firewall_nft_redirect: _('Redirect rules'),
+		firewall_nft_rollback_snapshot: _('Saving firewall state for rollback'),
+		firewall_nft_tproxy: _('Tproxy rules'),
+		firewall_nft_tun_forward: _('TUN forwarding rules'),
+		firewall_nft_whitelist: _('IP-CIDR interception rules'),
+		firewall_policy_routing: _('Policy routing'),
+		firewall_server_ips: _('Collecting proxy server addresses'),
+		firewall_settings: _('Reading firewall settings'),
+		firewall_start_total: _('Total firewall startup time'),
+		firewall_whitelist_stage: _('Preparing the IP-CIDR set'),
+		grouped_cidr_intersect: _('Intersecting CIDR lists'),
+		grouped_cidr_intersect_go: _('Intersecting CIDR lists with the Go helper'),
+		grouped_finalize_go: _('Finalizing grouped rules with the Go helper'),
+		grouped_nft_apply: _('Applying grouped rules to nftables'),
+		grouped_nft_atomic: _('Atomic update of grouped rules'),
+		grouped_nft_check: _('Checking grouped nftables rules'),
+		grouped_nft_render: _('Generating grouped nftables rules'),
+		grouped_nft_render_go: _('Generating grouped nftables rules with the Go helper'),
+		grouped_provider_filter: _('Filtering provider entries'),
+		grouped_provider_read: _('Reading a provider for grouped rules'),
+		provider_cache_read: _('Reading the provider cache'),
+		provider_hash: _('Calculating the provider checksum'),
+		provider_mrs_decode_go: _('Decoding the MRS provider'),
+		provider_mrs_fused_go: _('Reading and filtering the MRS provider')
+	};
+	return Object.hasOwn(labels, stage) ? labels[stage] : _('Unknown stage (%s)').format(stage || '—');
 }
 
 function parseListDiagnostics(text) {
@@ -797,6 +829,9 @@ return view.extend({
 			]),
 			detailsPane(_('Processing performance'), () => [
 						E('p', { 'class': 'cbi-section-descr' }, _('Last rule-list cycle. Timings include nested stages and must not be added together. Clock resolution: approximately 10 ms.')),
+						!listDiagnostics.performance.timings.length && !listDiagnostics.performance.cache.length &&
+							!Object.keys(listDiagnostics.performance.subscription).length
+							? E('p', { class: 'cbi-section-descr' }, _('No timing data yet. Run a rule-list update to collect measurements.')) : null,
 						E('div', {}, listDiagnostics.performance.timings.map(row => E('div', {},
 							performanceStageLabel(row.stage) + ': ' + _('%d ms · Calls: %d · Errors: %d').format(row.ms, row.calls, row.errors)))),
 						E('div', {}, listDiagnostics.performance.cache.map(row => E('div', {},
@@ -1095,7 +1130,7 @@ return view.extend({
 			try {
 				const next = await this.load(current);
 				if (!root.isConnected) return;
-				if (next.files[FILES.settings] == null || (next.serviceRunning == null && next.nft.code == null)) throw new Error('RPC unavailable');
+				if (next.files[FILES.settings] == null || (next.serviceRunning == null && next.nft.code == null)) throw new Error(_('LuCI could not reach the router service.'));
 				update(next, manualRefresh);
 				current = next;
 			} catch (_e) {

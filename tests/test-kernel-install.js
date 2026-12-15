@@ -176,7 +176,8 @@ async function checkDraftOnSourceSwitch() {
 const officialRepo = 'MetaCubeX/mihomo';
 const alternativeRepo = 'legiz-ru/Prizrak-Core';
 
-async function openKernelSection({ latestRelease, detectArchitecture = async () => 'arm64', installKernel }) {
+async function openKernelSection({ latestRelease, detectArchitecture = async () => 'arm64', installKernel,
+	installedStatus = async () => ({ installed: false }) }) {
 	const elements = new Map();
 	const createElement = (tag, _attributes, children) => {
 		const element = {
@@ -199,11 +200,11 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 			detectMihomoArchitecture: detectArchitecture,
 			findMihomoReleaseAsset: release => release?.compatible ? { browser_download_url: release.url } : null
 		},
-		coreIdentity: { coreIcon: () => '' },
+		coreIdentity: { coreIcon: () => '', coreName: kind => kind },
 		createKernelCandidatePanel: () => ({ panel: {}, refresh: async () => {} }),
 		setTimeout: () => {}, setInterval: () => {},
 		OFFICIAL_REPO: officialRepo, PRIZRAK_REPO: alternativeRepo, PAUSED_REPO: 'paused/repo', REPO_PATTERN: /\//,
-		installedStatus: async () => ({ installed: false }),
+		installedStatus,
 		latestRelease,
 		installKernel,
 		readRepository: async () => officialRepo,
@@ -221,11 +222,14 @@ async function checkStaleReleaseRefresh() {
 	let finishOld;
 	const oldRelease = new Promise(resolve => { finishOld = resolve; });
 	const elements = await openKernelSection({
+		installedStatus: async () => ({ installed: true, kind: 'Prizrak-Core', version: 'v1.19.34-r4' }),
 		latestRelease: repo => repo === officialRepo ? oldRelease : Promise.resolve({ repo, compatible: false })
 	});
+	const status = elements.get('Checking kernel status...');
+	assert.match(JSON.stringify(status.children), /Installed.*Prizrak-Core.*v1\.19\.34-r4.*arm64/);
+	assert.doesNotMatch(JSON.stringify(status.children), /Latest Available|up to date/);
 	elements.get('source').value = 'prizrak';
 	await elements.get('Save release source').click();
-	const status = elements.get('Checking kernel status...');
 	const download = elements.get('Download Latest Kernel');
 	assert.match(JSON.stringify(status.children), /No compatible kernel binary/);
 	assert.equal(download.disabled, true);

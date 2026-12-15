@@ -2222,3 +2222,303 @@ msgstr "在本地编辑器中预览 whitelist 和 rule 的域名过滤器。CIDR
 
 msgid "In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence."
 msgstr "在 Fake-IP 的 blacklist、whitelist 和 rule 模式下，即使 DNS 返回真实 IP，只要目标地址命中生效的 CIDR 拦截规则，ASClash 就会将连接交给 Mihomo。对于分组 AND 规则，还需匹配已指定的传输协议和目标端口。之后由 Mihomo 决定如何路由该连接。绕过内核的子网优先。"
+
+msgid "The DNS listen port is already in use by another service. The previous configuration was retained."
+msgstr "DNS 监听端口已被其他服务占用，已保留原配置。"
+
+msgid "Not enough available RAM to validate this configuration safely. The previous configuration was retained."
+msgstr "可用内存不足，无法安全验证此配置，已保留原配置。"
+
+msgid "DNS loop: Mihomo uses the main dnsmasq (usually 127.0.0.1:53), which forwards queries back to Mihomo. No configuration changes were applied. Set an independent upstream in dns.nameserver. If DNS via WAN is enabled, use the address shown in Settings (default: udp://127.0.0.1:1053)."
+msgstr "DNS 环路：Mihomo 向主 dnsmasq（通常为 127.0.0.1:53）查询，而主 dnsmasq 又将查询转回 Mihomo。配置未更改。请在 dns.nameserver 中指定独立的上游 DNS。如果已启用通过 WAN 解析 DNS，请使用设置中显示的地址（默认 udp://127.0.0.1:1053）。"
+
+msgid "Reading the current configuration"
+msgstr "读取当前配置"
+
+msgid "Preparing and validating the configuration"
+msgstr "准备和验证配置"
+
+msgid "Applying the configuration and restarting the service"
+msgstr "应用配置并重启服务"
+
+msgid "Checking service status"
+msgstr "检查服务状态"
+
+msgid "Checking the Fake-IP policy"
+msgstr "检查 Fake-IP 策略"
+
+msgid "Saving the configuration"
+msgstr "保存配置"
+
+msgid "Reloading the configuration through the Mihomo API"
+msgstr "通过 Mihomo API 重新加载配置"
+
+msgid "Could not load the configuration source status."
+msgstr "无法读取配置来源状态。"
+
+msgid "Allowlist (whitelist)"
+msgstr "白名单 (whitelist)"
+
+msgid "Rules (rule)"
+msgstr "规则模式 (rule)"
+
+msgid "No explanation is available for this rule."
+msgstr "此规则没有说明。"
+
+msgid "The subscription server returned an empty or oversized configuration."
+msgstr "订阅服务器返回了空配置或超出大小限制的配置。"
+
+msgid "The subscription URL must return a single YAML configuration."
+msgstr "订阅链接必须返回一份 YAML 配置。"
+
+msgid "The configuration is empty or exceeds the size limit."
+msgstr "配置为空或超出大小限制。"
+
+msgid "Enter a valid HWID."
+msgstr "请输入有效的 HWID。"
+
+msgid "Could not obtain a valid HWID. Check the subscription device profile."
+msgstr "无法获取有效的 HWID。请检查订阅设备配置。"
+
+msgid "Check the values in the subscription device profile."
+msgstr "请检查订阅设备配置中的值。"
+
+msgid "Could not read the local YAML configuration."
+msgstr "无法读取本地 YAML 配置。"
+
+msgid "Could not read the active configuration."
+msgstr "无法读取当前生效的配置。"
+
+msgid "The saved configuration source state could not be read."
+msgstr "无法读取已保存的配置来源状态。"
+
+msgid "Could not identify the installed core. Check its status in LuCI."
+msgstr "无法识别已安装的内核。请在 LuCI 状态页检查。"
+
+msgid "Could not read the active interception settings."
+msgstr "无法读取当前的流量拦截设置。"
+
+msgid "Could not prepare the YAML from the configuration source."
+msgstr "无法准备选定来源的 YAML 配置。"
+
+msgid "The listeners key must contain a YAML list."
+msgstr "listeners 键必须包含 YAML 列表。"
+
+msgid "YAML aliases in listeners are not supported for this configuration source."
+msgstr "此配置来源的 listeners 部分不支持 YAML 别名。"
+
+msgid "Could not save a copy of the local configuration."
+msgstr "无法保存本地配置的副本。"
+
+msgid "Could not update or restore the schedule. Check the system log."
+msgstr "无法更新或恢复计划。请查看系统日志。"
+
+msgid "The URL configuration is active, but its draft could not be removed."
+msgstr "URL 配置已生效，但无法删除其草稿。"
+
+msgid "The local configuration is active, but its draft could not be removed."
+msgstr "本地配置已生效，但无法删除其草稿。"
+
+msgid "The configuration file is missing while Clash is running. Stop the service before applying a new configuration."
+msgstr "Clash 正在运行，但配置文件不存在。应用新配置前请先停止服务。"
+
+msgid "The result of the last scheduled check could not be determined."
+msgstr "无法确定上一次计划检查的结果。"
+
+msgid "Could not write the temporary file."
+msgstr "无法写入临时文件。"
+
+msgid "Could not save the decoded file."
+msgstr "无法保存解码后的文件。"
+
+msgid "Writing a temporary configuration file"
+msgstr "写入临时配置文件"
+
+msgid "Validating the configuration with the core"
+msgstr "使用内核验证配置"
+
+msgid "downloading the core"
+msgstr "下载内核"
+
+msgid "checking the core binary"
+msgstr "检查内核可执行文件"
+
+msgid "validating the configuration"
+msgstr "验证配置"
+
+msgid "preparing temporary files"
+msgstr "准备临时文件"
+
+msgid "backing up the current files"
+msgstr "备份当前文件"
+
+msgid "saving the release information"
+msgstr "保存版本信息"
+
+msgid "stopping the service"
+msgstr "停止服务"
+
+msgid "waiting for another configuration operation"
+msgstr "等待另一项配置操作完成"
+
+msgid "installing the new core"
+msgstr "安装新内核"
+
+msgid "starting the service"
+msgstr "启动服务"
+
+msgid "restoring the previous core or configuration"
+msgstr "恢复旧内核或配置"
+
+msgid "owner/repository"
+msgstr "所有者/仓库"
+
+msgid "LuCI could not reach the router service."
+msgstr "LuCI 无法连接路由器服务。"
+
+msgid "DNS loop: the main dnsmasq sends queries back to Mihomo. No changes were applied. Choose an independent server in dns.nameserver or use the separate address shown in DNS via WAN, if enabled."
+msgstr "DNS 环路：主 dnsmasq 将查询转回 Mihomo。未应用任何更改。请在 dns.nameserver 中指定独立的 DNS，或使用已启用的 WAN DNS 设置中显示的单独地址。"
+
+msgid "Application failed. No configuration was activated."
+msgstr "应用失败，未激活任何配置。"
+
+msgid "Application failed. Could not remove the first configuration. Check the system log."
+msgstr "应用失败，无法删除首个配置。请查看系统日志。"
+
+msgid "Application failed. Could not prepare the rollback. Check the system log."
+msgstr "应用失败，无法准备回滚。请查看系统日志。"
+
+msgid "Reading firewall settings with the Go helper"
+msgstr "通过 Go 读取防火墙设置"
+
+msgid "Waiting for the firewall lock"
+msgstr "等待防火墙锁"
+
+msgid "Applying the nftables batch"
+msgstr "应用 nftables 批处理"
+
+msgid "Device bypass rules"
+msgstr "设备绕行规则"
+
+msgid "Traffic marking rules"
+msgstr "流量标记规则"
+
+msgid "Outgoing traffic rules"
+msgstr "出站流量规则"
+
+msgid "Redirect rules"
+msgstr "重定向规则"
+
+msgid "Saving firewall state for rollback"
+msgstr "保存防火墙状态以供回滚"
+
+msgid "Tproxy rules"
+msgstr "Tproxy 规则"
+
+msgid "TUN forwarding rules"
+msgstr "TUN 转发规则"
+
+msgid "IP-CIDR interception rules"
+msgstr "IP-CIDR 拦截规则"
+
+msgid "Collecting proxy server addresses"
+msgstr "收集代理服务器地址"
+
+msgid "Reading firewall settings"
+msgstr "读取防火墙设置"
+
+msgid "Total firewall startup time"
+msgstr "防火墙启动总耗时"
+
+msgid "Preparing the IP-CIDR set"
+msgstr "准备 IP-CIDR 集合"
+
+msgid "Intersecting CIDR lists"
+msgstr "计算 CIDR 列表交集"
+
+msgid "Intersecting CIDR lists with the Go helper"
+msgstr "通过 Go 计算 CIDR 列表交集"
+
+msgid "Finalizing grouped rules with the Go helper"
+msgstr "通过 Go 完成 AND 规则构建"
+
+msgid "Applying grouped rules to nftables"
+msgstr "将 AND 规则应用到 nftables"
+
+msgid "Atomic update of grouped rules"
+msgstr "原子更新 AND 规则"
+
+msgid "Checking grouped nftables rules"
+msgstr "检查 nftables 中的 AND 规则"
+
+msgid "Generating grouped nftables rules"
+msgstr "生成 nftables 的 AND 规则"
+
+msgid "Generating grouped nftables rules with the Go helper"
+msgstr "通过 Go 生成 nftables 的 AND 规则"
+
+msgid "Filtering provider entries"
+msgstr "筛选规则提供者的条目"
+
+msgid "Reading a provider for grouped rules"
+msgstr "读取 AND 规则的提供者"
+
+msgid "Reading the provider cache"
+msgstr "读取规则提供者缓存"
+
+msgid "Calculating the provider checksum"
+msgstr "计算规则提供者校验和"
+
+msgid "Decoding the MRS provider"
+msgstr "解码 MRS 规则提供者"
+
+msgid "Reading and filtering the MRS provider"
+msgstr "读取并筛选 MRS 规则提供者"
+
+msgid "Unknown stage (%s)"
+msgstr "未知阶段（%s）"
+
+msgid "Unrecognized parser note (%s)"
+msgstr "无法识别的解析器说明（%s）"
+
+msgid "No timing data yet. Run a rule-list update to collect measurements."
+msgstr "暂无耗时数据。请更新规则列表以收集测量结果。"
+
+msgid "Application failed. The previous configuration was restored."
+msgstr "应用失败。已恢复之前的配置。"
+
+msgid "The previous configuration was restored, but the service state could not be restored. Check the system log."
+msgstr "已恢复之前的配置，但未能恢复服务状态。请查看系统日志。"
+
+msgid "The subscription server returned HTTP %s."
+msgstr "订阅服务器返回了 HTTP %s。"
+
+msgid "The subscription server did not respond in time."
+msgstr "订阅服务器未及时响应。"
+
+msgid "Could not connect to the subscription server."
+msgstr "无法连接到订阅服务器。"
+
+msgid "The YAML did not pass core or firewall validation."
+msgstr "YAML 未通过内核或防火墙验证。"
+
+msgid "Enter a valid HTTPS subscription URL."
+msgstr "请输入有效的 HTTPS 订阅链接。"
+
+msgid "URL configuration downloads are disabled."
+msgstr "已禁用通过链接下载配置。"
+
+msgid "Activate this URL before saving its schedule."
+msgstr "请先激活此链接的配置，再保存更新计划。"
+
+msgid "Could not update the schedule. The previous schedule was restored."
+msgstr "无法更新计划。已恢复之前的计划。"
+
+msgid "The configuration is active, but its schedule could not be updated."
+msgstr "配置已激活，但无法更新其计划。"
+
+msgid "Download the configuration from this URL before activating it."
+msgstr "激活前请先从此链接下载配置。"
+
+msgid "Remnawave example: leave User-Agent empty, set AX6S as the device model, and enable HWID for URL downloads. Put a rule matching the clash.meta/ prefix and x-device-model = AX6S above the generic Mihomo rule, and select the AX6S template."
+msgstr "Remnawave 示例：将 User-Agent 留空，将设备型号设为 AX6S，并为 URL 下载启用 HWID。将匹配 clash.meta/ 前缀和 x-device-model = AX6S 的规则放在通用 Mihomo 规则之前，然后选择 AX6S 模板。"
