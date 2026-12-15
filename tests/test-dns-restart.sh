@@ -36,35 +36,70 @@ start() {
 }
 
 (
+    DNS_BACKUP_FILE="$work/.dns_backup"
     procd_lock() { locked=true; }
     ubus() {
         [ "${locked:-false}" = true ] && [ "$state" != unavailable ] || return 1
-        printf '%s\n' "$state"
+        case "$3:$state" in
+            delete:failed)
+                [ "$4" = '{"name":"clash"}' ] || return 1
+                record unregister
+                state=unregistered
+                ;;
+            list:unregistered) printf '{\n}\n' ;;
+            list:*) printf '%s\n' "$state" ;;
+            *) return 1 ;;
+        esac
     }
     jsonfilter() {
         case "$2:$4" in
             'running:@.clash.instances.*.running') printf '%s\n' true ;;
+            'triggers-only:@.clash'|'unknown-instance:@.clash') printf '%s\n' '{}' ;;
+            'unknown-instance:@.clash.instances') printf '%s\n' '{"instance1":{}}' ;;
             'retrying:@.clash.instances.*.respawn.retry') printf '%s\n' 5 ;;
             'retrying:@.clash.instances.*.running'|'failed:@.clash.instances.*.running')
                 printf '%s\n' false ;;
             *) return 1 ;;
         esac
     }
-    remove_firewall_rules() { record firewall; }
+    restore_dnsmasq() { record restore; [ "${dns_fail:-false}" = false ]; }
+    remove_firewall_rules() { record firewall; [ "${firewall_fail:-false}" = false ]; }
     stop_device_bypass_dns() { record bypass; }
-    stop() { stop_service && state=unregistered; }
 
     : > "$work/calls"
-    for state in running retrying unregistered; do
+    for state in unregistered triggers-only; do
+        recover_core
+        [ ! -s "$work/calls" ]
+    done
+    touch "$DNS_BACKUP_FILE"
+    for state in running retrying unknown-instance invalid; do
         recover_core
         [ ! -s "$work/calls" ]
     done
     state=unavailable
     if recover_core || [ -s "$work/calls" ]; then exit 1; fi
+
+    for state in unregistered triggers-only; do
+        recover_core
+        [ "$(cat "$work/calls")" = restore ]
+        : > "$work/calls"
+    done
+
     state=failed
-    keep_dns=true keep_firewall=true recover_core
-    recover_core
+    if dns_fail=true recover_core; then exit 1; fi
     printf '%s\n' restore firewall bypass > "$work/expected"
+    cmp "$work/expected" "$work/calls"
+    : > "$work/calls"
+
+    if firewall_fail=true recover_core; then exit 1; fi
+    printf '%s\n' restore firewall > "$work/expected"
+    cmp "$work/expected" "$work/calls"
+    : > "$work/calls"
+
+    keep_dns=true keep_firewall=true recover_core
+    rm -f "$DNS_BACKUP_FILE"
+    recover_core
+    printf '%s\n' restore firewall bypass unregister > "$work/expected"
     cmp "$work/expected" "$work/calls"
 )
 
