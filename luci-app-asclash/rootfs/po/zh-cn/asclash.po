@@ -2522,3 +2522,15 @@ msgstr "激活前请先从此链接下载配置。"
 
 msgid "Remnawave example: leave User-Agent empty, set AX6S as the device model, and enable HWID for URL downloads. Put a rule matching the clash.meta/ prefix and x-device-model = AX6S above the generic Mihomo rule, and select the AX6S template."
 msgstr "Remnawave 示例：将 User-Agent 留空，将设备型号设为 AX6S，并为 URL 下载启用 HWID。将匹配 clash.meta/ 前缀和 x-device-model = AX6S 的规则放在通用 Mihomo 规则之前，然后选择 AX6S 模板。"
+
+msgid "ASClash is busy. Wait for the current operation to finish and try again."
+msgstr "ASClash 正忙。请等待当前操作完成后再试。"
+
+msgid "ASClash is finishing another operation"
+msgstr "ASClash 正在执行另一项操作"
+
+msgid "Settings are temporarily unavailable. Wait a moment and check again. Opening this page did not change any settings."
+msgstr "设置暂时无法访问。请稍候再检查。打开此页面不会更改任何设置。"
+
+msgid "Check again"
+msgstr "再次检查"

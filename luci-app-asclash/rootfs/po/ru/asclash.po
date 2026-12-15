@@ -3291,3 +3291,15 @@ msgstr "Неизвестное замечание парсера (%s)"
 
 msgid "No timing data yet. Run a rule-list update to collect measurements."
 msgstr "Замеров пока нет. Обновите списки правил, чтобы собрать данные."
+
+msgid "ASClash is busy. Wait for the current operation to finish and try again."
+msgstr "ASClash занят. Дождитесь завершения текущей операции и попробуйте снова."
+
+msgid "ASClash is finishing another operation"
+msgstr "ASClash выполняет другую операцию"
+
+msgid "Settings are temporarily unavailable. Wait a moment and check again. Opening this page did not change any settings."
+msgstr "Настройки временно недоступны. Подождите немного и проверьте снова. Открытие этой страницы не изменило настройки."
+
+msgid "Check again"
+msgstr "Проверить снова"

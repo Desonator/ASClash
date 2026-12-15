@@ -36,6 +36,47 @@ async function checkLanguage(language, script) {
     };
     const pattern = new RegExp(script, 'u');
     const localized = x => assert.match(String(x), pattern);
+    // The Settings view receives this exit from both fresh and older workers.
+    let snapshot = { code: 1, stderr: 'Another ASClash operation is running\n' };
+    const revisions = new Function('fs', 'CONFIG_SAVE_HELPER', '_',
+        slice('utils', 'function configOperationError(', 'async function commitConfigFile(') +
+        '\nreturn configRevisions;')({ exec: async () => snapshot }, '/worker', translate);
+    const failure = await revisions().catch(error => error);
+    assert.equal(failure.code, 'ASCLASH_BUSY');
+    localized(failure.message);
+    assert.doesNotMatch(failure.message, /Another ASClash/);
+    snapshot = { code: 1, stderr: 'Permission denied' };
+    await assert.rejects(revisions(), error => !error.code && error.message === 'Permission denied');
+    snapshot = { code: 0, stdout: 'missing|' + 'a'.repeat(64) };
+    assert.deepEqual(await revisions(), { settings: 'missing', config: 'a'.repeat(64) });
+
+    const load = new Function('readSettingsSnapshot', 'loadSettings', '_',
+        slice('settings', 'async function loadSettingsForm(', 'function normalizeDhcpIPv4(') +
+        '\nreturn loadSettingsForm;')(async () => { throw failure; },
+        () => assert.fail('Busy snapshots must not load a partial settings form'), translate);
+    assert.deepEqual(await load(), { busy: true });
+
+    const flatten = n => !n || typeof n !== 'object' ? String(n || '') :
+        n instanceof String ? String(n) : (Array.isArray(n.content) ? n.content.map(flatten).join(' ') : flatten(n.content));
+    const element = (tag, attrs, content) => ({ tag, attrs, content,
+        addEventListener: function(type, listener) { this[type] = listener; } });
+    for (const light of [true, false]) {
+        const busy = new Function('E', '_', 'view_asclash_utils',
+            slice('settings', 'function renderSettingsBusy(', 'return view.extend({') +
+            '\nreturn renderSettingsBusy;')(element, translate, { isLightTheme: () => light });
+        let retries = 0;
+        const card = busy(() => retries++);
+        assert.equal(card.attrs.class, 'asclash-operation-wait');
+        assert.match(card.attrs.style, light ? /#806017/ : /#f1cb70/);
+        assert.equal(card.content[0].attrs.role, 'status');
+        assert.equal(card.content[1].tag, 'button');
+        localized(flatten(card));
+        assert.doesNotMatch(flatten(card), /Another ASClash operation is running/);
+        card.content[1].click();
+        assert.equal(retries, 1);
+        assert.equal(card.content[1].disabled, true);
+    }
+
     const sourceError = new Function('_',
         slice('config', 'function localizeConfigSourceError(', '    const download = E(') +
         '\nreturn localizeConfigSourceError;')(translate);
@@ -79,7 +120,7 @@ async function checkLanguage(language, script) {
 (async () => {
     await checkLanguage('ru', '\\p{Script=Cyrillic}');
     await checkLanguage('zh-cn', '\\p{Script=Han}');
-    console.log('Localized source, installer, and diagnostics status checks passed.');
+    console.log('Localized busy, source, installer, and diagnostics status checks passed.');
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;

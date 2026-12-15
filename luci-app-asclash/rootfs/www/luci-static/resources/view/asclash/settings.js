@@ -14,7 +14,7 @@ async function restartSettingsService() {
     // The RPC reply can be lost after the worker accepts the request.
     const response = await L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['restart-service', token]), null);
     if (response && response.code !== 0)
-        throw new Error((response.stderr || '').trim() || _('The Clash restart could not be confirmed. Check the system log.'));
+        throw view_asclash_utils.configOperationError(response, _('The Clash restart could not be confirmed. Check the system log.'));
 
     const deadline = Date.now() + 90000;
     while (Date.now() < deadline) {
@@ -503,7 +503,8 @@ async function loadSettingsForm() {
         const { content, revisions } = await readSettingsSnapshot();
         return { settings: await loadSettings(content), settingsRevision: revisions.settings };
     } catch (error) {
-        return { error: error.message || _('Could not read the current configuration revisions.') };
+        if (error?.code === 'ASCLASH_BUSY') return { busy: true };
+        return { error: error?.message || _('Could not read the current configuration revisions.') };
     }
 }
 
@@ -2169,6 +2170,39 @@ function updateInterfaceCheckboxes(selector, mode, settings, autoDetectEnabled) 
     return selected;
 }
 
+function renderSettingsBusy(reload = () => window.location.reload()) {
+    const light = view_asclash_utils.isLightTheme();
+    const accent = light ? '#806017' : '#f1cb70';
+    const tint = light ? 'rgba(141,102,20,.07)' : 'rgba(241,203,112,.08)';
+    const retry = E('button', { type: 'button', class: 'cbi-button cbi-button-action' }, _('Check again'));
+    retry.addEventListener('click', () => {
+        retry.disabled = true;
+        retry.textContent = _('Checking…');
+        reload();
+    });
+
+    return E('section', {
+        class: 'asclash-operation-wait',
+        style: 'margin:16px 0;padding:16px;border:1px solid rgba(127,127,127,.35);border-inline-start:4px solid ' +
+            accent + ';border-radius:6px;background:' + tint +
+            ';display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;'
+    }, [
+        E('div', { role: 'status', style: 'display:flex;align-items:flex-start;gap:12px;flex:1 1 320px;min-width:0;' }, [
+            E('span', {
+                'aria-hidden': 'true',
+                style: 'display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;border-radius:50%;' +
+                    'background:' + tint + ';color:' + accent + ';font-size:20px;'
+            }, '◷'),
+            E('div', { style: 'min-width:0;line-height:1.5;' }, [
+                E('h3', { style: 'margin:0 0 4px;font-size:1.05em;color:inherit;' }, _('ASClash is finishing another operation')),
+                E('p', { style: 'margin:0;overflow-wrap:anywhere;' },
+                    _('Settings are temporarily unavailable. Wait a moment and check again. Opening this page did not change any settings.'))
+            ])
+        ]),
+        retry
+    ]);
+}
+
 return view.extend({
     load: function() {
         return Promise.all([
@@ -2189,6 +2223,7 @@ return view.extend({
 
     render: async function(data) {
         const [interfaces, form, sourceState, diagnosticsVisible, smartWeightsPreference = '', profilePreference = '', fakeIPAssistant = '', fakeIPCaptureRest = ''] = data;
+        if (form.busy) return renderSettingsBusy();
         if (form.error) return E('div', { class: 'alert-message error', role: 'alert' }, form.error);
         const { settings, settingsRevision } = form;
         const settingsBaseline = { revision: settingsRevision };

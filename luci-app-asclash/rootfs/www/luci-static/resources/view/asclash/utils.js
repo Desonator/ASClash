@@ -209,11 +209,27 @@ async function removeFile(path) {
 
 const CONFIG_SAVE_HELPER = '/opt/clash/bin/asclash-config-save';
 
+// Workers also emit these literals for shell callers and older UI packages.
+function configOperationError(reply, fallback) {
+    const details = String(reply?.stderr || '').trim();
+    if (details === 'Another ASClash operation is running') {
+        const error = new Error(_('ASClash is busy. Wait for the current operation to finish and try again.'));
+        error.code = 'ASCLASH_BUSY';
+        return error;
+    }
+    if (details === 'Another source configuration operation is running') {
+        const error = new Error(_('Another source configuration operation is running. Please wait and try again.'));
+        error.code = 'ASCLASH_BUSY';
+        return error;
+    }
+    return new Error(details || fallback);
+}
+
 async function configRevision() {
     const result = await fs.exec(CONFIG_SAVE_HELPER, ['config-revision']);
     const revision = (result.stdout || '').trim();
     if (result.code !== 0 || !/^(?:missing|[a-f0-9]{64})$/.test(revision))
-        throw new Error((result.stderr || '').trim() || _('Could not read the current configuration revisions.'));
+        throw configOperationError(result, _('Could not read the current configuration revisions.'));
     return revision;
 }
 
@@ -222,14 +238,14 @@ async function configRevisions() {
     const revisions = String(result.stdout || '').trim().split('|');
     if (result.code !== 0 || revisions.length !== 2 ||
         revisions.some(value => !/^(?:missing|[a-f0-9]{64})$/.test(value)))
-        throw new Error((result.stderr || '').trim() || _('Could not read the current configuration revisions.'));
+        throw configOperationError(result, _('Could not read the current configuration revisions.'));
     return { settings: revisions[0], config: revisions[1] };
 }
 
 async function commitConfigFile(action, tempPath, revision) {
     const result = await fs.exec(CONFIG_SAVE_HELPER, [action, tempPath, revision]);
     if (result.code !== 0)
-        throw new Error((result.stderr || '').trim() || _('Could not save the configuration file.'));
+        throw configOperationError(result, _('Could not save the configuration file.'));
     return result.stdout.trim();
 }
 
@@ -265,7 +281,7 @@ async function saveSettingsPair(content, configPath, revisions) {
     if (!acknowledged && response?.code != null && response.code !== 0) {
         await removeFile(settingsPath);
         if (configPath) await removeFile(configPath);
-        throw new Error((response.stderr || '').trim() || _('Could not start saving settings.'));
+        throw configOperationError(response, _('Could not start saving settings.'));
     }
     for (let attempt = 0; attempt < 20; attempt++) {
         const status = await L.resolveDefault(fs.read('/tmp/asclash-config-save.status-' + token), '');
@@ -627,6 +643,7 @@ return L.Class.extend({
     writeFile: writeFile,
     configRevision: configRevision,
     configRevisions: configRevisions,
+    configOperationError: configOperationError,
     writeConfigFileChecked: writeConfigFileChecked,
     saveSettingsPair: saveSettingsPair,
     stageValidatedConfig: stageValidatedConfig,

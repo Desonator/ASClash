@@ -165,7 +165,7 @@ async function runKernelJob(token, args) {
 		// The router may have accepted the job before the RPC connection was lost.
 	}
 	if (start && start.code !== 0)
-		throw new Error((start.stderr || '').trim() || _('Could not start kernel installation.'));
+		throw view_asclash_utils.configOperationError(start, _('Could not start kernel installation.'));
 
 	let accepted = false;
 	for (let attempt = 0; attempt < 420; attempt++) {
