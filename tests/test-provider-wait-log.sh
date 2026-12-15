@@ -21,6 +21,7 @@ kill() {
 pgrep() { [ "$MODE" != stopped ]; }
 rules() {
     case "$1:$2" in
+        rule-providers-ready:--no-dependencies) [ "$MODE" = no-dependencies ] ;;
         rule-providers-ready:--report)
             if [ "$MODE" = ready ]; then
                 if [ "$CLK" -lt 9 ]; then
@@ -77,4 +78,14 @@ CLK=0
 if wait_for_firewall_providers 123 > "$work/actual"; then exit 1; fi
 [ "$CLK" -eq 7 ]
 if grep -q '^update=' "$work/actual"; then exit 1; fi
+MODE=no-dependencies
+CLK=0
+ASCLASH_RESTART_LIST_TOKEN=editor-request wait_for_firewall_providers 123 > "$work/actual"
+[ "$CLK" -eq 0 ]
+cat > "$work/expected" <<'EOF'
+Firewall providers ready after 0s; starting list update
+update=ready
+token=editor-request
+EOF
+cmp "$work/expected" "$work/actual"
 echo 'Provider wait logging tests passed.'

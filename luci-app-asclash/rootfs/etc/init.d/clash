@@ -757,8 +757,15 @@ wait_for_firewall_providers() {
 	local requested_pid="${1:-}"
 	[ -n "$requested_pid" ] || return 1
 	started=$(provider_wait_uptime) || started=0
-	sleep 5
-	while [ "$attempt" -lt 30 ]; do
+	# Skip the grace period only when the active profile needs no rule files.
+	# An existing but still changing provider is not proof of readiness.
+	kill -0 "$requested_pid" 2>/dev/null || return 1
+	if "$CLASH_RULES" rule-providers-ready --no-dependencies >/dev/null 2>&1; then
+		outcome=ready
+	else
+		sleep 5
+	fi
+	while [ "$outcome" != ready ] && [ "$attempt" -lt 30 ]; do
 		kill -0 "$requested_pid" 2>/dev/null || return 1
 		if pending=$("$CLASH_RULES" rule-providers-ready --report 2>/dev/null); then
 			outcome=ready

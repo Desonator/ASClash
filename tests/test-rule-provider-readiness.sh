@@ -73,6 +73,7 @@ printf '%s\n' 'data' > "$work/top.txt"
 blocked 'missing AUTO provider in whitelist mode'
 printf '%s\n' 'data' > "$work/auto-colon.txt"
 readiness
+! readiness --no-dependencies
 [ ! -e "$GROUPED_FAKEIP_DIAGNOSTICS_FILE" ]
 
 config rule
@@ -105,4 +106,5 @@ readiness
 rm "$work/nested.txt" "$work/top.txt"
 sed -i 's/enhanced-mode: fake-ip/enhanced-mode: redir-host/' "$CONFIG_FILE"
 readiness
+readiness --no-dependencies
 echo 'Rule-provider readiness tests passed.'

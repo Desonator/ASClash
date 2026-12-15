@@ -910,6 +910,7 @@ EOF
 
 # update_rules calls this under the firewall operation lock.
 cache_subscription_ips() {
+    local cache_path="${1:-$SUBSCRIPTION_CACHE_FILE}"
     # Check if we have any proxy-providers first
     local providers_info
     providers_info=$(extract_proxy_providers) || {
@@ -918,9 +919,9 @@ cache_subscription_ips() {
     }
     if [ -z "$providers_info" ]; then
         msg "No proxy-providers found, skipping subscription cache"
-        mkdir -p "$(dirname "$SUBSCRIPTION_CACHE_FILE")"
-        local empty_cache="${SUBSCRIPTION_CACHE_FILE}.tmp.$$"
-        : > "$empty_cache" && mv -f "$empty_cache" "$SUBSCRIPTION_CACHE_FILE" || {
+        mkdir -p "$(dirname "$cache_path")"
+        local empty_cache="${cache_path}.tmp.$$"
+        : > "$empty_cache" && mv -f "$empty_cache" "$cache_path" || {
             rm -f "$empty_cache"
             msg "ERROR: Failed to clear stale subscription IP cache"
             return 1
@@ -930,14 +931,14 @@ cache_subscription_ips() {
 
     # Create cache (store unique, sorted IPs for consistency and nicer logging)
     local cached_ips raw_ips cache_rc=0
-    raw_ips="${SUBSCRIPTION_CACHE_FILE}.raw.$$"
-    cached_ips="${SUBSCRIPTION_CACHE_FILE}.tmp.$$"
+    raw_ips="${cache_path}.raw.$$"
+    cached_ips="${cache_path}.tmp.$$"
     if ! extract_subscription_ips "$providers_info" > "$raw_ips"; then
         msg "WARNING: Subscription refresh incomplete; preserving previous IP cache"
         ASCLASH_UPDATE_DEFERRED="true"
     elif ! LC_ALL=C sort -u "$raw_ips" > "$cached_ips"; then
         cache_rc=1
-    elif mv -f "$cached_ips" "$SUBSCRIPTION_CACHE_FILE"; then
+    elif mv -f "$cached_ips" "$cache_path"; then
         msg "Subscription IPs cached successfully"
     else
         cache_rc=1
@@ -1002,6 +1003,7 @@ rule_provider_files_ready() {
     fi
     required=$(printf '%s\n%s\n%s\n' "$auto_names" "$grouped_names" "$classical_names" | awk 'NF && !seen[$0]++')
     [ -n "$required" ] || return 0
+    [ "$report" != "--no-dependencies" ] || return 1
     selected=$(select_rule_provider_rows "$providers" "$required" selected) || return 1
     base_dir=$(get_providers_base_dir)
 
@@ -2367,7 +2369,7 @@ EOF
 
 # Function to extract server IPs from config.yaml (with subscription support)
 extract_server_ips() {
-    local strict="${1:-}" failed=false server resolved_ips
+    local strict="${1:-}" failed=false server resolved_ips cache_path="${2:-$SUBSCRIPTION_CACHE_FILE}"
     local memo_separator='
 |'
     if [ ! -f "$CONFIG_FILE" ]; then
@@ -2394,8 +2396,8 @@ extract_server_ips() {
         # on a cold boot without internet, an unbounded resolve could freeze the
         # init sequence (uhttpd / LuCI). The cache is (re)built off the critical
         # path by the cron/WAN-up `update` hook, which calls cache_subscription_ips.
-        if [ -s "$SUBSCRIPTION_CACHE_FILE" ]; then
-            if [ -n "$(find "$SUBSCRIPTION_CACHE_FILE" -mmin -60 2>/dev/null)" ]; then
+        if [ -s "$cache_path" ]; then
+            if [ -n "$(find "$cache_path" -mmin -60 2>/dev/null)" ]; then
                 msg "DEBUG: Using cached subscription IPs (fresh cache)"
             else
                 # Stale cache is still far better than nothing: proxy-server IPs
@@ -2404,7 +2406,7 @@ extract_server_ips() {
                 # Use them now; a fresh refresh is deferred to the update hook.
                 msg "Subscription cache is stale; using it for startup, refresh deferred to WAN-up/cron"
             fi
-            subscription_servers=$(cat "$SUBSCRIPTION_CACHE_FILE") || return 1
+            subscription_servers=$(cat "$cache_path") || return 1
         else
             msg "No subscription cache yet; using only config servers until the update hook builds it"
             subscription_servers=""
@@ -3821,6 +3823,108 @@ replace_proxy_servers() (
     msg "Updated proxy_servers set with $(grep -c . "$PROXY_SERVERS_APPLIED_FILE") current server IPs."
 )
 
+# Capture only inputs that determine proxy endpoints. Do not include timers or
+# counters. Compare again under the operation lock before using any DNS result.
+proxy_dns_refresh_inputs() (
+    local providers="$firewall_config_snapshot/subscription-providers"
+    local base name path interval file digest pathkey routes routes6 resolver settings
+    [ -r "$providers" ] || exit 1
+    cmp -s "$CONFIG_FILE" "$firewall_config_snapshot/source" || exit 1
+    if [ -e "$SETTINGS_FILE" ]; then
+        settings=$(sha256sum < "$SETTINGS_FILE") || exit 1
+    else
+        settings=absent
+    fi
+    routes=$(ip -4 route show default) || exit 1
+    routes6=$(ip -6 route show default 2>/dev/null) || routes6=unavailable
+    resolver=$(sha256sum < /etc/resolv.conf) || exit 1
+    printf 'settings=%s\nresolver=%s\nroutes=%s\nroutes6=%s\n' "$settings" "$resolver" "$routes" "$routes6"
+    if command -v uci >/dev/null 2>&1; then
+        # dnsmasq can change upstreams while its loopback resolver stays fixed.
+        local dhcp
+        dhcp=$(uci export dhcp) || exit 1
+        printf '%s\n' "$dhcp" | sha256sum || exit 1
+    fi
+    for file in /tmp/resolv.conf.d/resolv.conf.auto /tmp/resolv.conf.auto; do
+        [ -e "$file" ] || continue
+        digest=$(sha256sum < "$file") || exit 1
+        printf '%s %s\n' "$file" "$digest"
+    done
+    base=$(get_providers_base_dir) || exit 1
+    while IFS='|' read -r name path interval; do
+        [ -n "$name" ] || continue
+        case "$path" in
+            /*) file="$path" ;;
+            *) file="$base/${path#./}" ;;
+        esac
+        [ -f "$file" ] && [ -s "$file" ] || exit 1
+        digest=$(sha256sum < "$file") || exit 1
+        pathkey=$(printf '%s\n' "$file" | sha256sum) || exit 1
+        printf 'provider=%s %s\n' "$pathkey" "$digest"
+    done < "$providers"
+)
+
+prepare_proxy_dns_refresh() (
+    local work="$1" firewall_config_snapshot=""
+    local ASCLASH_PROFILE_FILE="$work/profile"
+    local ASCLASH_UPDATE_DEFERRED=false proxy_dns_static="" proxy_dns_answers="" newline='
+'
+    trap '[ -z "$firewall_config_snapshot" ] || rm -rf "$firewall_config_snapshot"' EXIT
+    trap 'exit 1' HUP INT TERM
+    : > "$ASCLASH_PROFILE_FILE" || exit 1
+    nft -t list table inet clash >/dev/null 2>&1 || exit 1
+    prepare_firewall_config_snapshot "" quiet || exit 1
+    # Same gating as update_rules: other DNS modes do not refresh this set.
+    [ -s "$firewall_config_snapshot/fake-ip" ] || exit 0
+    # Both private stages share /tmp/clash; do not duplicate YAML in tmpfs.
+    ln "$firewall_config_snapshot/source" "$work/source" || exit 1
+    grouped_nft_generation nft-generation > "$work/generation" || exit 1
+    [ -s "$work/generation" ] || exit 1
+    proxy_dns_refresh_inputs > "$work/inputs" || exit 1
+    if [ -s "$firewall_config_snapshot/proxy-servers" ]; then
+        proxy_dns_static=$(cat "$firewall_config_snapshot/proxy-servers") || exit 1
+        proxy_dns_static="$newline$proxy_dns_static$newline"
+    fi
+    cache_subscription_ips "$work/subscriptions" || exit 1
+    [ "$ASCLASH_UPDATE_DEFERRED" != true ] || exit 1
+    extract_server_ips strict "$work/subscriptions" > "$work/raw" || exit 1
+    LC_ALL=C sort -u "$work/raw" > "$work/proxy-servers" || exit 1
+    proxy_dns_refresh_inputs > "$work/after" || exit 1
+    cmp -s "$work/inputs" "$work/after" || exit 1
+    : > "$work/ready"
+)
+
+prepared_proxy_dns_is_current() {
+    local work="$1" generation
+    [ -f "$work/ready" ] && cmp -s "$CONFIG_FILE" "$work/source" || return 1
+    generation=$(grouped_nft_generation nft-generation) || return 1
+    [ -n "$generation" ] && [ "$generation" = "$(cat "$work/generation")" ]
+}
+
+apply_prepared_proxy_dns() {
+    local work="$1" proxy_rc=0
+    if [ -n "${ASCLASH_PROFILE_FILE:-}" ] && [ -f "$work/profile" ]; then
+        cat "$work/profile" >> "$ASCLASH_PROFILE_FILE" || :
+    fi
+    if [ "${prepared_proxy_dns_current:-false}" != true ] ||
+       ! proxy_dns_refresh_inputs > "$work/after" ||
+       ! cmp -s "$work/inputs" "$work/after"; then
+        warn "Proxy DNS inputs changed or were incomplete; keeping active proxy server IPs"
+        ASCLASH_UPDATE_DEFERRED=true
+        return 0
+    fi
+    replace_proxy_servers < "$work/proxy-servers" || proxy_rc=$?
+    if [ "$proxy_rc" -eq 75 ]; then
+        ASCLASH_UPDATE_DEFERRED=true
+        return 0
+    fi
+    [ "$proxy_rc" -eq 0 ] || return "$proxy_rc"
+    proxy_servers_cycle_snapshot="$firewall_config_snapshot"
+    proxy_servers_cycle_ips=$(cat "$work/proxy-servers") || return 1
+    # Stage and public cache are both under /tmp/clash. Commit only after nft.
+    mv -f "$work/subscriptions" "$SUBSCRIPTION_CACHE_FILE"
+}
+
 update_rules() {
     msg "DEBUG: Intelligently updating subscription IPs..."
     if ! hash nft 2>/dev/null; then
@@ -3846,6 +3950,11 @@ update_rules() {
     [ "$ASCLASH_UPDATE_DEFERRED" != "true" ] || return 0
     if [ -n "${firewall_config_snapshot:-}" ] && [ ! -s "$firewall_config_snapshot/fake-ip" ]; then
         return 0
+    fi
+
+    if [ -n "${prepared_proxy_dns:-}" ]; then
+        apply_prepared_proxy_dns "$prepared_proxy_dns"
+        return $?
     fi
 
     # Reuse subscription answers only for names also read from proxies in this cycle.
@@ -5631,7 +5740,7 @@ run_update_cycle() {
     local proxy_servers_cycle_snapshot="" proxy_servers_cycle_ips=""
     local grouped_refresh_defer_whitelist=false
     local grouped_refresh_whitelist_digest="" grouped_refresh_force_whitelist=false atomic_rc=2
-    local restart_reuse_provider_evidence=""
+    local restart_reuse_provider_evidence="" prepared_proxy_dns_current=false
     if ! acquire_update_lock; then
         [ "$trigger" != wan ] || return 75
         [ -z "$request_token" ] || return 1
@@ -5646,6 +5755,9 @@ run_update_cycle() {
             release_update_lock
             return 1
         fi
+    fi
+    if [ -n "${prepared_proxy_dns:-}" ] && prepared_proxy_dns_is_current "$prepared_proxy_dns"; then
+        prepared_proxy_dns_current=true
     fi
     ASCLASH_OPERATION_LOCK_HELD="true"
     if grouped_atomic_refresh_enabled; then
@@ -5776,13 +5888,36 @@ run_update_cycle() {
     return "$update_rc"
 }
 
+# Separate lock coalesces subscription refreshes while start/stop can still
+# acquire the main nftables lock. Nothing is published during DNS preparation.
+run_prepared_update() {
+    local prepared_proxy_dns rc=0
+    exec 9>>/var/run/asclash-proxy-dns.flock || return 1
+    if ! flock -n 9; then
+        exec 9>&-
+        ASCLASH_UPDATE_DEFERRED=true
+        [ "$1" != wan ] || return 75
+        return 0
+    fi
+    if ! mkdir -p /tmp/clash || ! prepared_proxy_dns=$(mktemp -d /tmp/clash/.proxy-dns.XXXXXX); then
+        exec 9>&-
+        return 1
+    fi
+    find /tmp/clash -maxdepth 1 -type d -name ".proxy-dns.*" -mtime +0 -exec rm -rf -- {} + 2>/dev/null || :
+    prepare_proxy_dns_refresh "$prepared_proxy_dns" 9>&- || :
+    run_update_cycle "$@" || rc=$?
+    rm -rf "$prepared_proxy_dns"
+    exec 9>&-
+    return "$rc"
+}
+
 run_periodic_update() {
     local direct_refresh_rc=0
     refresh_direct_subnets periodic || direct_refresh_rc=$?
     if [ "$direct_refresh_rc" -ne 0 ] && [ "$direct_refresh_rc" -ne 3 ] && [ "$direct_refresh_rc" -ne 75 ]; then
         warn "GitHub direct subnet refresh failed; keeping the previous list"
     fi
-    run_update_cycle update ready "${1:-}"
+    run_prepared_update update ready "${1:-}"
 }
 
 run_requested_update() {
@@ -6280,16 +6415,16 @@ case "$1" in
         exit $?
         ;;
     wan-update)
-        run_update_cycle "wan" "ready"
+        run_prepared_update "wan" "ready"
         exit $?
         ;;
     post-start-update)
         readiness="${2:-timeout}"
         case "$readiness" in ready|timeout) ;; *) readiness="timeout" ;; esac
         if [ "$#" -eq 3 ]; then
-            run_requested_update "$3" run_update_cycle post-start "$readiness"
+            run_requested_update "$3" run_prepared_update post-start "$readiness"
         else
-            run_update_cycle "post-start" "$readiness"
+            run_prepared_update "post-start" "$readiness"
         fi
         exit $?
         ;;

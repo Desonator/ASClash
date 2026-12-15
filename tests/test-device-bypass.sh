@@ -80,11 +80,14 @@ dns_init="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns"
 hotplug="$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash"
 sed '/^# WAN ifup can arrive/,$d' "$hotplug" |
     sed -e "s@/opt/clash/settings@$work/hotplug-settings@" \
+        -e "s@/var/run/asclash-wan-@$work/asclash-wan-@g" \
         -e 's@/opt/clash/bin/asclash-bypass-dns@bypass_dns@' \
         -e 's@/opt/clash/bin/clash-rules device-bypass-selected@selected@' > "$work/hotplug"
 (
     pgrep() { [ "${CORE_RUNNING:-true}" = true ]; }
     ip() { printf '%s\n' 'default dev backup0'; }
+    ubus() { printf '%s\n' '{"interface":[]}'; }
+    jsonfilter() { cat >/dev/null; }
     selected() { [ "${DIRECT_SELECTED:-false}" = true ]; }
     bypass_dns() { printf '%s\n' "$1" >> "$work/hotplug-calls"; }
     printf '%s\n' WAN_DNS_ENABLED=true > "$work/hotplug-settings"
