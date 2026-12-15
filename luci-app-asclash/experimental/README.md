@@ -1,6 +1,6 @@
 # ASClash Go helper and inspection tools
 
-[English project README](../../README.en.md) · [Описание проекта на русском](../../README.md)
+[README для разработчиков на русском](README.ru.md) · [English project README](../../README.en.md)
 
 OpenWrt packages build the Go code in this directory as `cidr-intersect` and install it under `/opt/clash/lib/grouped-go/`. ASClash invokes it for configuration, list preparation and validation. The `grouped-and-*.sh` scripts are inspection tools for development and regression fixtures.
 
@@ -28,6 +28,8 @@ The same executable supports URL profiles, Fake-IP previews, core identification
 | Source | Responsibility |
 | --- | --- |
 | [config-source.go](config-source.go) | Fetches HTTPS YAML, prepares local or remote profiles and supplies subscription headers. It coordinates activation and scheduled updates with the configuration worker. Revisions include the resolved YAML target when a symbolic link is used. |
+| [core-assets.go](core-assets.go) and [core-geo-proxy.go](core-geo-proxy.go) | Stage geo databases and HTTP rule providers for validation and activation. Mihomo can fetch unavailable HTTP rule sets after startup. Required geo databases can be fetched through a verified local proxy or a temporary Mihomo instance. |
+| [config-memory.go](config-memory.go) | Checks available RAM for large YAML and estimates the memory needed to validate a profile with staged geo databases. |
 | [meow-config.go](meow-config.go) | Identifies supported core variants and prepares compatible runtime configuration for Meow-rs. |
 | [fakeip-preview.go](fakeip-preview.go) | Builds Whitelist and Rule filter proposals for the LuCI editor. The editor applies accepted proposals through its normal save path. |
 | [dashboard.go](dashboard.go) | Reads dashboard enablement and HTTP/HTTPS controller addresses from the active YAML. LuCI chooses the browser URL. |

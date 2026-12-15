@@ -306,6 +306,8 @@ The core handles downloads from `external-ui-url`. The sample configuration uses
 
 ASClash can run YAML you edit locally or a complete Mihomo configuration from an HTTPS subscription. Switching to a URL keeps the local configuration available. The Configuration source badge shows which profile is active, and the editor title shows which YAML is open.
 
+When applying a profile, ASClash prepares geo databases and HTTP rule sets ahead of time. If a rule set is unreachable directly, Mihomo can fetch it after startup through the proxy configured for that provider. For required geo databases, ASClash can use the running Mihomo's local proxy or start a temporary Mihomo instance if a node or subscription is reachable. Before validating YAML that uses geo databases, ASClash checks available RAM and defers application if memory is insufficient.
+
 <details>
 <summary><strong>Download, validate and activate a remote configuration</strong></summary>
 
