@@ -234,6 +234,10 @@ func readCoreAssetSet(path string) (coreAssetSet, error) {
 }
 
 func prepareCoreAssets(root, candidate, settings, stage string) error {
+	return prepareCoreAssetsWithProxy(root, candidate, settings, stage, nil)
+}
+
+func prepareCoreAssetsWithProxy(root, candidate, settings, stage string, proxy *geoAssetProxy) error {
 	config, err := os.ReadFile(candidate)
 	if err != nil {
 		return err
@@ -278,6 +282,9 @@ func prepareCoreAssets(root, candidate, settings, stage string) error {
 	transport.Proxy = nil
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 25 * time.Second}
+	if proxy != nil {
+		defer proxy.close()
+	}
 	ruleCtx, cancelRules := context.WithTimeout(context.Background(), client.Timeout)
 	defer cancelRules()
 	next := coreAssetSet{Geo: make(map[string]string), PendingRules: make(map[string]bool)}
@@ -307,6 +314,13 @@ func prepareCoreAssets(root, candidate, settings, stage string) error {
 					ctx = context.Background()
 				}
 				err = fetchCoreAsset(ctx, client, asset, cache)
+				if asset.Geo && proxy != nil && errors.Is(err, errCoreAssetUnavailable) {
+					geoClient, proxyErr := proxy.clientFor(root, stage, original)
+					if proxyErr != nil {
+						return fmt.Errorf("preload %q: %w", asset.Label, proxyErr)
+					}
+					err = proxy.fetch(geoClient, asset, cache)
+				}
 			}
 			if err != nil {
 				if !asset.Geo && errors.Is(err, errCoreAssetUnavailable) {
@@ -343,7 +357,7 @@ func runCoreAssets(args []string) error {
 		return checkLiveCoreAssets(args[1])
 	}
 	if len(args) == 5 && args[0] == "prepare" {
-		return prepareCoreAssets(args[1], args[2], args[3], args[4])
+		return prepareCoreAssetsWithProxy(args[1], args[2], args[3], args[4], &geoAssetProxy{})
 	}
 	if len(args) == 3 {
 		switch args[0] {
