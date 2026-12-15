@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -31,10 +32,13 @@ type coreAsset struct {
 }
 
 type coreAssetSet struct {
-	Rules    []string          `json:"rules"`
-	Geo      map[string]string `json:"geo"`
-	OwnedGeo map[string]bool   `json:"ownedGeo,omitempty"`
+	Rules        []string          `json:"rules"`
+	PendingRules map[string]bool   `json:"pendingRules,omitempty"`
+	Geo          map[string]string `json:"geo"`
+	OwnedGeo     map[string]bool   `json:"ownedGeo,omitempty"`
 }
+
+var errCoreAssetUnavailable = errors.New("could not download asset")
 
 func coreAssetHash(fields ...string) string {
 	h := sha256.New()
@@ -164,23 +168,35 @@ func coreAssetCopy(dst, src string) error {
 	})
 }
 
-func fetchCoreAsset(client *http.Client, asset coreAsset, dest string) error {
+type coreAssetResponseReader struct {
+	io.Reader
+}
+
+func (r coreAssetResponseReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		return n, errCoreAssetUnavailable
+	}
+	return n, err
+}
+
+func fetchCoreAsset(ctx context.Context, client *http.Client, asset coreAsset, dest string) error {
 	u, err := url.Parse(asset.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return errors.New("invalid asset URL scheme or host")
 	}
-	request, err := http.NewRequest(http.MethodGet, u.String(), nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return errors.New("invalid asset request")
 	}
 	request.Header = asset.Headers.Clone()
 	response, err := client.Do(request)
 	if err != nil {
-		return errors.New("could not download asset")
+		return errCoreAssetUnavailable
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || strings.Contains(response.Header.Get("Content-Type"), "text/html") {
-		return fmt.Errorf("asset response rejected (HTTP %d)", response.StatusCode)
+		return fmt.Errorf("%w: asset response rejected (HTTP %d)", errCoreAssetUnavailable, response.StatusCode)
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
 		return err
@@ -190,8 +206,14 @@ func fetchCoreAsset(client *http.Client, asset coreAsset, dest string) error {
 		limit *= 4
 	}
 	return writeListFile(dest, func(file *os.File) error {
-		n, err := io.Copy(file, io.LimitReader(response.Body, limit+1))
-		if err != nil || n == 0 || n > limit {
+		n, err := io.Copy(file, io.LimitReader(coreAssetResponseReader{response.Body}, limit+1))
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errCoreAssetUnavailable
+		}
+		if n > limit {
 			return errors.New("asset download incomplete or exceeds size limit")
 		}
 		return nil
@@ -256,8 +278,13 @@ func prepareCoreAssets(root, candidate, settings, stage string) error {
 	transport.Proxy = nil
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 25 * time.Second}
-	next := coreAssetSet{Geo: make(map[string]string)}
+	ruleCtx, cancelRules := context.WithTimeout(context.Background(), client.Timeout)
+	defer cancelRules()
+	next := coreAssetSet{Geo: make(map[string]string), PendingRules: make(map[string]bool)}
 	for _, asset := range assets {
+		if !asset.Geo {
+			next.Rules = append(next.Rules, asset.Path)
+		}
 		cache := filepath.Join(root, asset.Cache)
 		if asset.Geo && coreAssetAvailable(filepath.Join(root, asset.Path)) {
 			switch current.Geo[asset.Path] {
@@ -275,9 +302,18 @@ func prepareCoreAssets(root, candidate, settings, stage string) error {
 			if old := legacy[asset.Cache]; old != "" && coreAssetAvailable(old) {
 				err = coreAssetCopy(cache, old)
 			} else {
-				err = fetchCoreAsset(client, asset, cache)
+				ctx := ruleCtx
+				if asset.Geo {
+					ctx = context.Background()
+				}
+				err = fetchCoreAsset(ctx, client, asset, cache)
 			}
 			if err != nil {
+				if !asset.Geo && errors.Is(err, errCoreAssetUnavailable) {
+					next.PendingRules[asset.Path] = true
+					fmt.Fprintf(os.Stderr, "preload %q: %v; leaving download to Mihomo\n", asset.Label, err)
+					continue
+				}
 				return fmt.Errorf("preload %q: %w", asset.Label, err)
 			}
 		}
@@ -286,8 +322,6 @@ func prepareCoreAssets(root, candidate, settings, stage string) error {
 		}
 		if asset.Geo {
 			next.Geo[asset.Path] = asset.Cache
-		} else {
-			next.Rules = append(next.Rules, asset.Path)
 		}
 	}
 	if err := writeSourceBytes(filepath.Join(stage, "config.yaml"), config); err != nil {
@@ -417,6 +451,12 @@ func activateCoreAssets(root, stage string) (result error) {
 	for _, path := range set.Rules {
 		if filepath.Dir(path) != filepath.Join(coreAssetDir, "rules") || !coreManagedAssetName.MatchString(filepath.Base(path)) {
 			return errors.New("invalid managed rule-provider path")
+		}
+		if set.PendingRules[path] {
+			if err := os.MkdirAll(filepath.Join(root, filepath.Dir(path)), 0700); err != nil {
+				return err
+			}
+			continue
 		}
 		if !coreAssetAvailable(filepath.Join(root, path)) {
 			if err := coreAssetCopy(filepath.Join(root, path), filepath.Join(stage, path)); err != nil {

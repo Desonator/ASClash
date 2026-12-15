@@ -162,3 +162,51 @@ rules: ["GEOSITE,avito,DIRECT", "RULE-SET,fixture,DIRECT", "MATCH,DIRECT"]
 		t.Fatalf("unused managed GeoSite survived successful startup: %v", err)
 	}
 }
+
+func TestUnavailableHTTPRuleProviderCanBeLoadedByCore(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "blocked", http.StatusForbidden)
+	}))
+	defer server.Close()
+
+	root, stage := t.TempDir(), t.TempDir()
+	config := fmt.Sprintf(`rule-providers:
+  fixture:
+    type: http
+    behavior: classical
+    url: %s/list
+    proxy: BOOTSTRAP
+rules: ["RULE-SET,fixture,DIRECT", "MATCH,DIRECT"]
+`, server.URL)
+	configPath := filepath.Join(root, "config.yaml")
+	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareCoreAssets(root, configPath, filepath.Join(root, "settings"), stage); err != nil {
+		t.Fatal(err)
+	}
+	set, err := readCoreAssetSet(filepath.Join(stage, "assets.json"))
+	if err != nil || len(set.Rules) != 1 || !set.PendingRules[set.Rules[0]] {
+		t.Fatalf("provider must remain tracked while awaiting its download: %+v, %v", set, err)
+	}
+	if err := activateCoreAssets(root, stage); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, set.Rules[0])
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("missing provider must not be replaced by an empty placeholder: %v", err)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil || !bytes.Contains(data, []byte("proxy: BOOTSTRAP")) {
+		t.Fatalf("provider proxy missing after activation: %s, %v", data, err)
+	}
+	if err := os.WriteFile(path, []byte("payload: [DOMAIN,example.test]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := commitCoreAssets(root, stage); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkLiveCoreAssets(root); err != nil {
+		t.Fatalf("cleanup lost the provider acquired by the core: %v", err)
+	}
+}
