@@ -5,8 +5,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-asclash
-PKG_VERSION:=4.9.0.2
-PKG_RELEASE:=2
+PKG_VERSION:=4.9.1.0
+PKG_RELEASE:=1
 PKG_MAINTAINER:=Desonator <https://github.com/Desonator>
 
 # rpcd's rc.list only exposes init scripts owned by root:root.
