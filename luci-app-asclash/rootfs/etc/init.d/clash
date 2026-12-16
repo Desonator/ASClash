@@ -973,27 +973,26 @@ activate_clash_dns() {
 }
 
 forced_dns_lan_addresses() {
-	local rules interfaces excluded iface address
+	local rules interfaces excluded addresses
 	rules=$(nft -t list chain inet clash dns_redirect 2>/dev/null) || return 0
 	printf '%s\n' "$rules" | grep -q 'asclash-force-dns-udp' || return 0
 	interfaces=$(printf '%s\n' "$rules" | awk -F'"' '
 		/asclash-force-dns-udp/ && $1 ~ /iifname[[:space:]]*$/ && !seen[$2]++ { print $2 }
 	')
-	if [ -z "$interfaces" ]; then
-		excluded=$(printf '%s\n' "$rules" | awk -F'"' '/asclash-force-dns-excluded-interface/ { print $2 }')
-		ip -o -4 addr show | awk -v excluded="$excluded" '
-			BEGIN { skip["lo"] = 1; n = split(excluded, a); for (i = 1; i <= n; i++) skip[a[i]] = 1 }
-			$3 == "inet" && !skip[$2] && !seen[$2]++ { split($4, addr, "/"); print addr[1] }
-		'
-		return $?
-	fi
-	while IFS= read -r iface; do
-		address=$(ip -o -4 addr show dev "$iface" | awk '$3 == "inet" { split($4, a, "/"); print a[1]; exit }')
-		[ -n "$address" ] || return 1
-		printf '%s\n' "$address"
-	done <<EOF
-$interfaces
-EOF
+	excluded=$(printf '%s\n' "$rules" | awk -F'"' '/asclash-force-dns-excluded-interface/ { print $2 }')
+	addresses=$(ip -o -4 addr show) || return 1
+	printf '%s\n' "$addresses" | awk -v included="$interfaces" -v excluded="$excluded" '
+		BEGIN {
+			skip["lo"] = 1
+			n = split(excluded, a)
+			for (i = 1; i <= n; i++) skip[a[i]] = 1
+			n = split(included, a)
+			for (i = 1; i <= n; i++) selected[a[i]] = 1
+		}
+		$3 == "inet" && !skip[$2] && (included == "" || $2 in selected) && !seen[$2]++ {
+			split($4, addr, "/")
+			print addr[1]
+		}'
 }
 
 main_dnsmasq_listener_pids() {
@@ -1130,16 +1129,28 @@ recover_wan() {
 
 dns_health_record() (
 	umask 077
-	printf '%s %s %s\n' "$1" "$2" "$3" > "$DNS_HEALTH_FILE"
+	local tmp
+	tmp=$(mktemp "$DNS_HEALTH_FILE.XXXXXX") || exit 1
+	trap 'rm -f "$tmp"' EXIT
+	printf '%s %s %s %s\n' "$1" "$2" "$3" "${4:-}" > "$tmp" &&
+		mv -f "$tmp" "$DNS_HEALTH_FILE"
 )
+
+dnsmasq_settings_fingerprint() {
+	local settings checksum
+	settings=$(uci -q show 'dhcp.@dnsmasq[0]') && [ -n "$settings" ] || return 1
+	checksum=$(printf '%s\n' "$settings" | sha256sum) || return 1
+	printf '%s\n' "${checksum%% *}"
+}
 
 recover_running_dns() {
 	local target mode="" previous_pid="" previous_target="" pid spec outcome=0
+	local fallback_settings="" current_settings
 	[ -f "$DNS_BACKUP_FILE" ] || [ -f "$DNS_HEALTH_FILE" ] || return 0
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
 	pid=$(asclash_dns_core_pid) && [ -n "$pid" ] || return 0
 	if [ -f "$DNS_HEALTH_FILE" ]; then
-		read -r mode previous_pid previous_target < "$DNS_HEALTH_FILE" || mode=""
+		read -r mode previous_pid previous_target fallback_settings < "$DNS_HEALTH_FILE" || mode=""
 	fi
 	if [ "$mode" = fallback ]; then
 		# Do not reattach a stale listener after a core replacement or reload.
@@ -1150,6 +1161,12 @@ recover_running_dns() {
 			return $?
 		fi
 		dns_core_answering "$target" "$pid" upstream-fresh || return 0
+		current_settings=$(dnsmasq_settings_fingerprint) || return 1
+		if [ "$current_settings" != "$fallback_settings" ]; then
+			rm -f "$DNS_HEALTH_FILE" || return 1
+			msg "dnsmasq settings changed during fallback; leaving forwarding unchanged"
+			return 0
+		fi
 		if ! setup_dns_and_confirm_policy "$target"; then
 			restore_dnsmasq || return 1
 			return 1
@@ -1177,11 +1194,9 @@ recover_running_dns() {
 		dns_health_record failed "$pid" "$target"
 		return $?
 	fi
-	dns_health_record fallback "$pid" "$target" || return 1
-	if ! restore_dnsmasq; then
-		dns_health_record failed "$pid" "$target" || :
-		return 1
-	fi
+	restore_dnsmasq || return 1
+	current_settings=$(dnsmasq_settings_fingerprint) || return 1
+	dns_health_record fallback "$pid" "$target" "$current_settings" || return 1
 	msg "WARNING: Mihomo DNS failed twice; using normal dnsmasq until upstream recovers"
 }
 

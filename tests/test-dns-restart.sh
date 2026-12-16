@@ -345,15 +345,13 @@ cmp "$work/expected" "$work/calls"
 EOF
     chmod +x "$CLASH_DIR/lib/grouped-go/cidr-intersect"
     ip() {
-        case "${6:-}" in
-            br-lan) printf '%s\n' '7: br-lan inet 192.0.2.1/24 scope global br-lan' ;;
-            br-guest) printf '%s\n' '8: br-guest inet 198.51.100.1/24 scope global br-guest' ;;
-            '') printf '%s\n' '1: lo inet 127.0.0.1/8 scope host lo' \
-                    '7: br-lan inet 192.0.2.1/24 scope global br-lan' \
-                    '8: br-guest inet 198.51.100.1/24 scope global br-guest' \
-                    '9: wan inet 203.0.113.1/24 scope global wan' ;;
-            *) return 1 ;;
-        esac
+        [ "$*" = '-o -4 addr show' ] && [ "${IP_READ_FAIL:-false}" = false ] || return 1
+        printf '%s\n' '1: lo inet 127.0.0.1/8 scope host lo' \
+            '7: br-lan inet 192.0.2.1/24 scope global br-lan' \
+            '9: wan inet 203.0.113.1/24 scope global wan'
+        if [ "${GUEST_IPV4:-true}" = true ]; then
+            printf '%s\n' '8: br-guest inet 198.51.100.1/24 scope global br-guest'
+        fi
     }
     sockets='tcp 0 0 127.0.0.1:53 0.0.0.0:* LISTEN 11/dnsmasq
 udp 0 0 127.0.0.1:53 0.0.0.0:* 12/dnsmasq
@@ -371,6 +369,12 @@ udp 0 0 192.0.2.1:53 0.0.0.0:* 11/dnsmasq"
     rules="$rules
 iifname \"br-guest\" meta nfproto ipv4 udp dport 53 redirect to :53 comment \"asclash-force-dns-udp\""
     if wait_for_main_dnsmasq " "; then exit 1; fi
+    GUEST_IPV4=false wait_for_main_dnsmasq " "
+    if IP_READ_FAIL=true wait_for_main_dnsmasq " "; then exit 1; fi
+    rules="$rules
+iifname \"wan\" meta nfproto ipv4 udp dport 53 return comment \"asclash-force-dns-excluded-interface\"
+iifname \"wan\" meta nfproto ipv4 udp dport 53 redirect to :53 comment \"asclash-force-dns-udp\""
+    [ "$(GUEST_IPV4=false forced_dns_lan_addresses)" = 192.0.2.1 ]
     sockets="tcp 0 0 0.0.0.0:53 0.0.0.0:* LISTEN 11/dnsmasq
 udp 0 0 0.0.0.0:53 0.0.0.0:* 11/dnsmasq"
     if LAN_DNS_DOWN=true wait_for_main_dnsmasq " "; then exit 1; fi

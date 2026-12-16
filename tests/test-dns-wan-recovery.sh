@@ -6,7 +6,8 @@ trap 'rm -rf "$work"' EXIT
 init="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 sed -n -e '/^complete_clash_start() {/,/^}/p' -e '/^activate_clash_dns() {/,/^}/p' \
     -e '/^recover_wan() {/,/^}/p' -e '/^recover_core() {/,/^}/p' \
-    -e '/^recover_running_dns() {/,/^}/p' -e '/^dns_health_record() (/,/^)/p' "$init" > "$work/functions"
+    -e '/^recover_running_dns() {/,/^}/p' -e '/^dns_health_record() (/,/^)/p' \
+    -e '/^dnsmasq_settings_fingerprint() {/,/^}/p' "$init" > "$work/functions"
 . "$work/functions"
 CLASH_DIR=$work
 CLASH_RULES=$work/no-rules
@@ -28,6 +29,10 @@ start() { [ "$locked" = true ]; record start; }
 procd_lock() { locked=true; }
 ip() { printf '%s\n' "$route"; }
 ubus() { printf '%s\n' "$registration"; }
+uci() {
+    [ "$*" = '-q show dhcp.@dnsmasq[0]' ] && [ "${uci_error:-false}" = false ] || return 1
+    printf 'dhcp.cfg0001.server=%s\n' "${dnsmasq_server:-192.0.2.53}"
+}
 jsonfilter() {
     case "$2:$4" in
         '{"active":true}:@.clash.instances.*.running') printf '%s\n' true ;;
@@ -166,4 +171,23 @@ attach_fails=true
 attach_fails=false
 recover_core
 [ ! -e "$DNS_HEALTH_FILE" ] && [ -f "$DNS_BACKUP_FILE" ]
+
+# A temporary UCI read failure preserves the pending recovery. A manual DNS
+# edit cancels it instead of suppressing the new server.
+: > "$work/calls"
+probe=2
+recover_core
+recover_core
+probe=0
+if uci_error=true recover_core; then exit 1; fi
+[ -f "$DNS_HEALTH_FILE" ] && [ ! -e "$DNS_BACKUP_FILE" ]
+dnsmasq_server=192.0.2.54 recover_core
+expect_calls restore
+[ ! -e "$DNS_HEALTH_FILE" ] && [ ! -e "$DNS_BACKUP_FILE" ]
+
+# An earlier release could leave a fallback record with no configuration baseline.
+printf 'fallback %s %s\n' "$pid" "$clash_dns_target" > "$DNS_HEALTH_FILE"
+recover_core
+expect_calls restore
+[ ! -e "$DNS_HEALTH_FILE" ] && [ ! -e "$DNS_BACKUP_FILE" ]
 echo 'Cold WAN retry and live DNS failover/recovery passed.'
