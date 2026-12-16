@@ -149,9 +149,7 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 
 async function installKernel(url, sourceRepo) {
 	const token = Date.now() + '-' + Math.random().toString(36).slice(2);
-	const result = await runKernelJob(token, ['start', token, sourceRepo, url]);
-	if (result === 'done') ui.addNotification(null, E('p', _('Kernel installed successfully.')), 'info');
-	return result;
+	return runKernelJob(token, ['start', token, sourceRepo, url]);
 }
 
 async function runKernelJob(token, args) {
@@ -313,7 +311,6 @@ function createKernelCandidatePanel(onApplied) {
 				verified = yaml;
 				showStatus(_('Draft saved and validated. You can now switch kernels.'), 'success');
 			} else if (state === 'done') {
-				ui.addNotification(null, E('p', _('Kernel installed successfully.')), 'info');
 				await onApplied();
 			}
 		} catch (error) {
@@ -413,7 +410,7 @@ function createKernelManagementSection() {
 	const border = light ? '#ddd' : '#444';
 	const panelStyle = `min-width:0;margin:0 0 12px;padding:10px 12px;border:1px solid ${border};border-radius:6px;background:${card};color:${text};`;
 	const rowStyle = 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;';
-	const buttonStyle = 'max-width:100%;white-space:normal;';
+	const buttonStyle = 'max-width:100%;white-space:normal;text-align:center;';
 	const container = E('div');
 	const serviceBadge = E('span', { 'aria-live': 'polite' }, _('Checking...'));
 	const kernelBadge = E('span', { 'aria-live': 'polite' }, _('Checking...'));
@@ -442,27 +439,36 @@ function createKernelManagementSection() {
 		return refreshKernel();
 	});
 
-	const releaseSource = E('details', { style: 'margin-top:10px;' }, [
-		E('summary', { style: 'cursor:pointer;' }, _('Source for the next download')),
-		E('div', { style: rowStyle + 'margin-top:8px;' }, [sourceSelect, repoInput, saveButton])
+	const currentSource = E('code', { style: 'display:block;margin:4px 0 0 1em;white-space:normal;overflow-wrap:anywhere;font-weight:400;' });
+	const releaseSource = E('details', {
+		style: `margin-top:10px;min-width:0;border:1px solid ${border};border-radius:6px;background:rgba(127,127,127,.06);`
+	}, [
+		E('summary', { style: 'padding:8px 10px;cursor:pointer;font-weight:600;overflow-wrap:anywhere;' },
+			[_('Source for the next download'), currentSource]),
+		E('div', { style: rowStyle + `padding:8px 10px;border-top:1px solid ${border};` }, [sourceSelect, repoInput, saveButton])
 	]);
 	container.append(
 		E('section', { class: 'cbi-section', style: panelStyle }, [
-			E('h3', { style: 'margin:0 0 8px;' }, _('Clash Service')),
-			E('div', { style: rowStyle }, [serviceBadge, kernelBadge, trafficBadge]),
-			E('div', { style: rowStyle + 'margin-top:10px;' }, [restartButton, startStopButton]),
-			serviceAlert.element, kernelNotice.element
+			E('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));align-items:center;gap:8px 14px;' }, [
+				E('div', { style: rowStyle + 'min-width:0;' }, [
+					E('h3', { style: 'margin:0 2px 0 0;' }, _('Clash Service')),
+					restartButton, startStopButton
+				]),
+				E('div', { class: 'asclash-runtime-badges', style: rowStyle + 'min-width:0;' }, [serviceBadge, kernelBadge, trafficBadge])
+			]),
+			serviceAlert.element
 		]),
 		E('section', { class: 'cbi-section', style: panelStyle }, [
 			E('h3', { style: 'margin:0 0 8px;' }, _('Installed kernel')),
 			installedContent,
 			E('div', { style: `margin-top:10px;padding-top:10px;border-top:1px solid ${border};min-width:0;` }, [
-				E('h4', { style: 'margin:0 0 4px;' }, _('Kernel updates')),
 				releaseContent,
-				E('div', { style: rowStyle + 'margin-top:8px;' }, [downloadButton, refreshButton]),
-				releaseSource, candidatePanel.panel
+				releaseSource,
+				E('div', { style: rowStyle + 'justify-content:center;text-align:center;margin-top:10px;' }, [downloadButton, refreshButton]),
+				kernelNotice.element, candidatePanel.panel
 			])
-		])
+		]),
+		E('style', {}, '.asclash-runtime-badges{justify-content:flex-end}@media(max-width:760px){.asclash-runtime-badges{justify-content:flex-start}}')
 	);
 
 	const observation = { checkedAt: 0, previous: null, scope: 'unknown' };
@@ -471,10 +477,18 @@ function createKernelManagementSection() {
 	let serviceRunning = null;
 	let serviceBusy = false;
 	let serviceRevision = 0;
+	let downloading = false;
+	let kernelStartRequired = false;
 	function syncServiceButtons() {
 		startStopButton.textContent = serviceRunning === true ? _('Stop Service') : _('Start Service');
-		startStopButton.disabled = serviceBusy || serviceRunning === null;
-		restartButton.disabled = serviceBusy;
+		startStopButton.disabled = serviceBusy || downloading || serviceRunning === null;
+		restartButton.disabled = serviceBusy || downloading;
+	}
+	function clearKernelStartHint(running) {
+		if (running === true && kernelStartRequired) {
+			kernelStartRequired = false;
+			kernelNotice.show('');
+		}
 	}
 	async function refreshRuntimeState() {
 		if (badgesUpdating || !container.isConnected || document.hidden) return;
@@ -483,7 +497,7 @@ function createKernelManagementSection() {
 		try {
 			const state = await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation);
 			if (!serviceBusy && revision === serviceRevision) {
-				if (state.serviceRunning === true && !kernelNotice.element.hidden) kernelNotice.show('');
+				clearKernelStartHint(state.serviceRunning);
 				if (serviceRunning !== null && state.serviceRunning !== null && serviceRunning !== state.serviceRunning)
 					serviceAlert.show('');
 				serviceRunning = state.serviceRunning;
@@ -510,7 +524,6 @@ function createKernelManagementSection() {
 	let refreshRevision = 0;
 	let installedRevision = 0;
 	let confirmedKernel = null;
-	let downloading = false;
 	const separator = () => E('span', { 'aria-hidden': 'true', style: 'opacity:.55' }, '·');
 	const row = items => E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:4px 0;' }, items);
 
@@ -549,8 +562,19 @@ function createKernelManagementSection() {
 		return refresh();
 	}
 	async function updateKernelNotice() {
+		const revision = serviceRevision;
 		const running = await view_asclash_utils.getClashRunning(null);
-		kernelNotice.show(running === false ? _('Kernel installed. Start the Clash service to use it.') : '', 'warning');
+		if (!serviceBusy && revision === serviceRevision && running !== null) {
+			serviceRunning = running;
+			syncServiceButtons();
+		}
+		kernelStartRequired = running === false;
+		if (kernelStartRequired)
+			kernelNotice.show(_('Kernel installed. Start the Clash service to use it.'), 'warning');
+		else if (running === true)
+			kernelNotice.show(_('Kernel installed. Clash startup was confirmed.'), 'success');
+		else
+			kernelNotice.show(_('Kernel installed. Could not confirm the Clash service status.'), 'warning');
 	}
 
 	async function refresh() {
@@ -591,6 +615,7 @@ function createKernelManagementSection() {
 	}
 	readRepository().then(value => {
 		repo = value;
+		currentSource.textContent = repo;
 		const normalizedRepo = repo.toLowerCase();
 		const source = normalizedRepo === OFFICIAL_REPO.toLowerCase() || normalizedRepo === PAUSED_REPO ? 'official'
 			: normalizedRepo === PRIZRAK_REPO.toLowerCase() ? 'prizrak' : 'custom';
@@ -598,7 +623,10 @@ function createKernelManagementSection() {
 		repoInput.value = source === 'custom' ? repo : '';
 		repoInput.style.display = source === 'custom' ? '' : 'none';
 		refresh();
-	}).catch(refresh);
+	}).catch(() => {
+		currentSource.textContent = repo;
+		return refresh();
+	});
 	sourceSelect.addEventListener('change', () => { repoInput.style.display = sourceSelect.value === 'custom' ? '' : 'none'; });
 	saveButton.addEventListener('click', async () => {
 		const nextRepo = sourceSelect.value === 'official' ? OFFICIAL_REPO
@@ -615,6 +643,7 @@ function createKernelManagementSection() {
 		try {
 			await saveRepository(nextRepo);
 			repo = nextRepo;
+			currentSource.textContent = repo;
 			ui.addNotification(null, E('p', _('Release source saved: %s').format(repo)), 'success');
 			await refresh();
 		} catch (e) {
@@ -625,19 +654,26 @@ function createKernelManagementSection() {
 		if (downloading || serviceBusy) return;
 		const selectedRepo = repo;
 		downloading = true;
+		kernelStartRequired = false;
+		syncServiceButtons();
 		downloadButton.disabled = true;
 		downloadButton.textContent = _('Downloading...');
+		kernelNotice.show(_('Checking the selected release…'));
 		try {
 			const arch = await view_asclash_utils.detectMihomoArchitecture();
 			const release = await latestRelease(selectedRepo);
 			const asset = view_asclash_utils.findMihomoReleaseAsset(release, arch);
 			if (!asset) throw new Error(_('No compatible binary found for architecture %s in %s').format(arch, selectedRepo));
+			kernelNotice.show(_('Installing the kernel. A running Clash service will restart automatically…'));
 			if (await installKernel(asset.browser_download_url, release.repo) === 'done')
 				await updateKernelNotice();
+			else
+				kernelNotice.show('');
 		} catch (e) {
-			ui.addNotification(null, E('p', _('Download failed: %s').format(e.message)), 'error');
+			kernelNotice.show(_('Download failed: %s').format(e.message), 'error');
 		} finally {
 			downloading = false;
+			syncServiceButtons();
 			await refreshKernel();
 		}
 	});
@@ -650,7 +686,7 @@ function createKernelManagementSection() {
 		try {
 			const result = await view_asclash_utils.runClashServiceAction(action, serviceAlert.show);
 			serviceRunning = result ?? await view_asclash_utils.getClashRunning(null);
-			if (serviceRunning === true && !kernelNotice.element.hidden) kernelNotice.show('');
+			clearKernelStartHint(serviceRunning);
 		} finally {
 			serviceRevision++;
 			serviceBusy = false;

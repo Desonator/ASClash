@@ -614,6 +614,18 @@ msgstr "Установленное ядро"
 msgid "Kernel installed. Start the Clash service to use it."
 msgstr "Ядро установлено. Запустите службу Clash, чтобы его использовать."
 
+msgid "Checking the selected release…"
+msgstr "Проверяем выбранный релиз…"
+
+msgid "Installing the kernel. A running Clash service will restart automatically…"
+msgstr "Устанавливаем ядро. Если Clash запущен, установщик перезапустит службу…"
+
+msgid "Kernel installed. Could not confirm the Clash service status."
+msgstr "Ядро установлено. Не удалось подтвердить состояние службы Clash."
+
+msgid "Kernel installed. Clash startup was confirmed."
+msgstr "Ядро установлено. Запуск Clash подтверждён."
+
 msgid "Kernel process status unavailable"
 msgstr "Статус процесса ядра недоступен"
 

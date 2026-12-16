@@ -1007,6 +1007,18 @@ msgstr "已安装的内核"
 msgid "Kernel installed. Start the Clash service to use it."
 msgstr "内核已安装。启动 Clash 服务即可使用。"
 
+msgid "Checking the selected release…"
+msgstr "正在检查所选版本…"
+
+msgid "Installing the kernel. A running Clash service will restart automatically…"
+msgstr "正在安装内核。如果 Clash 正在运行，安装程序将自动重启服务…"
+
+msgid "Kernel installed. Could not confirm the Clash service status."
+msgstr "内核已安装，但无法确认 Clash 服务状态。"
+
+msgid "Kernel installed. Clash startup was confirmed."
+msgstr "内核已安装，并已确认 Clash 启动。"
+
 msgid "Kernel process status unavailable"
 msgstr "无法获取内核进程状态"
 

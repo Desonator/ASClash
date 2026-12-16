@@ -211,7 +211,10 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 			findMihomoReleaseAsset: release => release?.compatible ? { browser_download_url: release.url } : null
 		},
 		coreIdentity: { coreIcon: () => '', coreName: kind => kind },
-		createKernelCandidatePanel: () => ({ panel: {}, refresh: async () => {} }),
+		createKernelCandidatePanel: onApplied => {
+			elements.set('candidate applied', onApplied);
+			return { panel: {}, refresh: async () => {} };
+		},
 		document: { hidden: false },
 		updateRuntimeBadges: async () => ({ serviceRunning: getServiceState() }),
 		setTimeout: () => {}, setInterval: () => {},
@@ -234,35 +237,68 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 async function checkServiceAndKernelLayout() {
 	let running = false;
 	let installResult = 'pending';
+	let finishInstall;
+	const serviceActions = [];
 	const elements = await openKernelSection({
 		getServiceState: () => running,
 		latestRelease: async repo => ({ repo, version: 'v1', compatible: true, url: 'https://example.test/core.gz' }),
-		installKernel: async () => installResult,
-		runClashServiceAction: async () => (running = true)
+		installKernel: async () => {
+			if (installResult === 'error') throw new Error('Validation failed');
+			if (installResult === 'delayed') return new Promise(resolve => { finishInstall = resolve; });
+			return installResult;
+		},
+		runClashServiceAction: async action => {
+			serviceActions.push(action);
+			return (running = true);
+		}
 	});
 	const [service, kernel] = elements.get('kernel layout').children;
-	assert.equal(service.children[0].textContent, 'Clash Service');
-	assert.equal(service.children[1].children.length, 3);
-	assert.deepEqual(service.children[2].children, [elements.get('Restart Service'), elements.get('Start Service')]);
-	assert.equal(service.children[3], elements.get('service alerts'));
+	const [header, alert] = service.children;
+	assert.deepEqual(header.children[0].children, [elements.get('Clash Service'), elements.get('Restart Service'), elements.get('Start Service')]);
+	assert.equal(header.children[1].children.length, 3);
+	assert.equal(alert, elements.get('service alerts'));
 	assert.equal(kernel.children[0].textContent, 'Installed kernel');
 	assert.equal(kernel.children[1], elements.get('Checking kernel status...'));
 	const updates = kernel.children[2];
-	assert.equal(updates.children[0].textContent, 'Kernel updates');
-	assert.equal(updates.children[1], elements.get('Checking latest version…'));
-	const disclosure = updates.children[3];
+	assert.equal(updates.children[0], elements.get('Checking latest version…'));
+	const disclosure = updates.children[1];
 	assert.equal(disclosure.tag, 'details');
 	assert.equal(Object.hasOwn(disclosure.attributes, 'open'), false);
-	assert.equal(disclosure.children[0].textContent, 'Source for the next download');
+	assert.equal(disclosure.children[0].children[0], 'Source for the next download');
+	assert.equal(disclosure.children[0].children[1].textContent, officialRepo);
 	assert.equal(disclosure.children[1].children[0], elements.get('source'));
 	const download = elements.get('Download Latest Kernel');
+	assert.deepEqual(updates.children[2].children, [download, elements.get('Refresh Status')]);
+	assert.equal(updates.children[3], elements.get('kernel install alert'));
 	await download.click();
-	assert.equal(elements.get('kernel install alert').text, undefined);
-	installResult = 'done';
+	assert.equal(elements.get('kernel install alert').text, '');
+	installResult = 'error';
 	await download.click();
+	assert.equal(elements.get('kernel install alert').tone, 'error');
+	assert.equal(running, false);
+	installResult = 'delayed';
+	const installing = download.click();
+	await new Promise(setImmediate);
+	assert.equal(elements.get('Restart Service').disabled, true);
+	assert.equal(elements.get('Start Service').disabled, true);
+	assert.match(elements.get('kernel install alert').text, /restart automatically/);
+	finishInstall('done');
+	await installing;
 	assert.equal(elements.get('kernel install alert').tone, 'warning');
+	assert.deepEqual(serviceActions, []);
+	assert.equal(running, false);
+	assert.equal(elements.get('Start Service').disabled, false);
 	await elements.get('Start Service').click();
 	assert.equal(elements.get('kernel install alert').text, '');
+	installResult = 'done';
+	await download.click();
+	assert.deepEqual(serviceActions, ['start']);
+	assert.equal(elements.get('kernel install alert').tone, 'success');
+	assert.match(elements.get('kernel install alert').text, /startup was confirmed/);
+	running = false;
+	await elements.get('candidate applied')();
+	assert.match(elements.get('kernel install alert').text, /Start the Clash service/);
+	assert.deepEqual(serviceActions, ['start']);
 }
 
 async function checkUnavailableKernelStatus() {
@@ -339,6 +375,7 @@ async function checkStaleReleaseRefresh() {
 	assert.doesNotMatch(JSON.stringify(status.children), /Latest Available|up to date/);
 	elements.get('source').value = 'prizrak';
 	await elements.get('Save release source').click();
+	assert.equal(elements.get('kernel layout').children[1].children[2].children[1].children[0].children[1].textContent, alternativeRepo);
 	const download = elements.get('Download Latest Kernel');
 	assert.match(JSON.stringify(release.children), /No compatible kernel binary/);
 	assert.equal(installedChecks, 1);
