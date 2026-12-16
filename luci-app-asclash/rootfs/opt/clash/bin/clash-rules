@@ -1196,6 +1196,9 @@ grouped_source_artifact_digest() {
 
 grouped_provider_hashes() {
     local base="$1" rows="$2" scope="${3:-}" strict="${4:-false}" name behavior type path full
+    local paths newline='
+'
+    paths="$newline"
     set --
     while IFS='|' read -r name behavior type path; do
         [ -n "$name" ] || continue
@@ -1209,7 +1212,10 @@ grouped_provider_hashes() {
             *) full="$base/$path" ;;
         esac
         [ "$strict" = false ] || [ -s "$full" ] || return 1
-        [ ! -f "$full" ] || set -- "$@" "$full"
+        [ -f "$full" ] || continue
+        case "$paths" in *"$newline$full$newline"*) continue ;; esac
+        paths="$paths$full$newline"
+        set -- "$@" "$full"
     done <<EOF
 $rows
 EOF

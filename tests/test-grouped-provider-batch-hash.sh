@@ -41,6 +41,31 @@ grep -Fxq "|domain|domain|file|$w/domain" "$w/hashed"
 grep -Fxq '|undefined' "$w/hashed"
 [ "$(firewall_provider_content_rows "$w" "$rows" plain true)" = "$baseline" ]
 
+# Aliases share a digest within the batch, while the next scan reads fresh bytes.
+printf '%s\n' distinct > "$w/first file extra"
+alias_rows=$(printf '%s\n' 'first|ipcidr|file|./first file' "extra|classical|file|$w/first file extra" \
+    "alias|classical|file|$w/first file" 'other|ipcidr|file|other')
+(
+    md5sum() {
+        printf '%s\n' "$@" > "$w/hash-arguments"
+        command md5sum "$@"
+    }
+    firewall_provider_content_rows "$w" "$alias_rows" plain true > "$w/hashed"
+    printf '%s\n' "$w/first file" "$w/first file extra" "$w/other" > "$w/expected-arguments"
+    if ! cmp -s "$w/expected-arguments" "$w/hash-arguments"; then
+        echo 'A shared provider file was hashed more than once in one batch' >&2
+        exit 1
+    fi
+    check "$w/first file" 'first|ipcidr|file|./first file'
+    check "$w/first file" "alias|classical|file|$w/first file"
+    check "$w/first file extra" "extra|classical|file|$w/first file extra"
+    printf '%s\n' replaced > "$w/first file"
+    firewall_provider_content_rows "$w" "$alias_rows" plain true > "$w/hashed"
+    cmp "$w/expected-arguments" "$w/hash-arguments"
+    check "$w/first file" 'first|ipcidr|file|./first file'
+    check "$w/first file" "alias|classical|file|$w/first file"
+)
+
 # One unreadable source must not discard the rest of the batch.
 partial_rows=$(printf '%s\n' 'first|ipcidr|file|./first file' "other|ipcidr|file|$w/other" 'missing|ipcidr|file|missing')
 md5sum() {
