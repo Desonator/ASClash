@@ -78,6 +78,32 @@ func TestLargeYAMLMemoryAdmission(t *testing.T) {
 	}
 }
 
+func TestNativeAssetPathsRejectOversizedYAML(t *testing.T) {
+	root, stage := t.TempDir(), t.TempDir()
+	config := filepath.Join(root, "config.yaml")
+	if err := os.WriteFile(config, []byte("mode: rule\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(config, maxListBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	for name, check := range map[string]func() error{
+		"startup preparation": func() error {
+			return prepareCoreAssets(root, config, filepath.Join(root, "settings"), stage)
+		},
+		"online reload": func() error { return checkLiveCoreAssets(root) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := check(); err == nil || !strings.Contains(err.Error(), "configuration exceeds") {
+				t.Fatalf("oversized YAML did not hit the memory guard: %v", err)
+			}
+		})
+	}
+	if files, err := os.ReadDir(stage); err != nil || len(files) != 0 {
+		t.Fatalf("asset stage changed after rejection: %v, %v", files, err)
+	}
+}
+
 func TestOnePassNativeYAMLRetainsTransportAndProviderSemantics(t *testing.T) {
 	raw := []byte("mode: rule\n# DNS stays in place\ndns: {enable: true, listen: '127.0.0.1:7874'}\n" +
 		"site: &s 'GEOSITE,cn,DIRECT'\nrule-providers:\n  list: {type: http, behavior: ipcidr, url: 'http://example.test/list', path: ./old.yaml}\n" +

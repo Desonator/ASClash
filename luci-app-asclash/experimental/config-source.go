@@ -416,6 +416,9 @@ const (
 )
 
 func sourceModeDescription(current []byte) string {
+	if !bytes.Contains(current, []byte(sourceModeBegin)) {
+		return ""
+	}
 	inMode := false
 	for _, line := range strings.Split(string(current), "\n") {
 		comment := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "#"))
@@ -512,11 +515,29 @@ func appendSourceComment(comment *string, line string) {
 }
 
 func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile) ([]byte, error) {
-	source, err := sourceYAMLMapping(downloaded)
+	return mergeSourceSettingsWithRules(downloaded, current, profile, true)
+}
+
+func sourceSettingsYAML(data []byte, compact bool) (*yaml.Node, plainCoreRuleBlock, error) {
+	if compact {
+		block := detachPlainCoreRules(data)
+		if block.reduced != nil && !bytes.Contains(block.original, []byte("ASCLASH:")) &&
+			!bytes.Contains(block.original, []byte("Proxy Mode: ")) {
+			if root, err := sourceYAMLMapping(block.reduced); err == nil && hasUniqueEmptyRules(root) {
+				return root, block, nil
+			}
+		}
+	}
+	root, err := sourceYAMLMapping(data)
+	return root, plainCoreRuleBlock{}, err
+}
+
+func mergeSourceSettingsWithRules(downloaded, current []byte, profile configSourceProfile, compact bool) ([]byte, error) {
+	source, rules, err := sourceSettingsYAML(downloaded, compact)
 	if err != nil {
 		return nil, err
 	}
-	active, err := sourceYAMLMapping(current)
+	active, _, err := sourceSettingsYAML(current, compact)
 	if err != nil {
 		return nil, errors.New("could not read active proxy settings")
 	}
@@ -642,6 +663,13 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 		}
 	}
 	output, err := marshalSourceYAML(source)
+	if err == nil && rules.reduced != nil {
+		var restored bool
+		output, restored = rules.restore(output)
+		if !restored {
+			return mergeSourceSettingsWithRules(downloaded, current, profile, false)
+		}
+	}
 	if err != nil || len(output) > configSourceLimit {
 		return nil, errors.New("could not prepare source YAML")
 	}

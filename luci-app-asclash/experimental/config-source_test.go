@@ -12,9 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestSourceProviderURLReplacementIsolatesCache(t *testing.T) {
@@ -440,6 +443,54 @@ func TestSourceMergeAndFirewallProjection(t *testing.T) {
 	}
 	if _, err := mergeSourceSettings([]byte("<html>"), current, configSourceProfile{}); err == nil {
 		t.Fatal("HTML accepted as YAML")
+	}
+}
+
+func TestSourceMergePreservesLargePlainRuleBlock(t *testing.T) {
+	block := "rules:\n" + strings.Repeat("  - DOMAIN-SUFFIX,example.test,DIRECT\n", 8000) +
+		"  # keep this observation\n  - AND,((GEOIP,CN),(GEOSITE,cn)),DIRECT\n"
+	source := []byte("mode: rule\ncustom-extension: {item: true}\n" + block + "dns: {enable: true}\n")
+	current := []byte("tproxy-port: 7894\nrouting-mark: 2\n" + block)
+	_, compact, err := sourceSettingsYAML(source, true)
+	if err != nil || compact.reduced == nil {
+		t.Fatalf("plain rule block was not detached: %v", err)
+	}
+	fast, err := mergeSourceSettings(source, current, configSourceProfile{})
+	if err != nil || !bytes.Contains(fast, []byte(block)) {
+		t.Fatalf("source rules were not preserved byte for byte: %v", err)
+	}
+	full, err := mergeSourceSettingsWithRules(source, current, configSourceProfile{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fastDoc, fullDoc any
+	if yaml.Unmarshal(fast, &fastDoc) != nil || yaml.Unmarshal(full, &fullDoc) != nil || !reflect.DeepEqual(fastDoc, fullDoc) {
+		t.Fatal("fast merge changed the effective configuration")
+	}
+	for _, suffix := range []string{"'rules': ['MATCH,DIRECT']\n", "  # ASCLASH:PROXY-MODE-END\n", "  - &rule MATCH,DIRECT\n"} {
+		_, detached, err := sourceSettingsYAML([]byte("mode: rule\n"+block+suffix), true)
+		if err != nil || detached.reduced != nil {
+			t.Fatalf("ambiguous input did not use the full parser: %q, %v", suffix, err)
+		}
+	}
+}
+
+func TestSourceMergeChecksSizeAfterRestoringRuleBlock(t *testing.T) {
+	const prefix = "mode: rule\nrules:\n"
+	const rule = "  - DOMAIN-SUFFIX,example.test,DIRECT\n"
+	source := []byte(prefix + strings.Repeat(rule, (configSourceLimit-len(prefix))/len(rule)))
+	_, compact, err := sourceSettingsYAML(source, true)
+	if err != nil || compact.reduced == nil {
+		t.Fatalf("large source did not use the compact parser: %v", err)
+	}
+	unchanged, err := mergeSourceSettings(source, []byte("mode: rule\n"), configSourceProfile{})
+	if err != nil || !bytes.Equal(unchanged, source) {
+		t.Fatalf("source within the size limit was not preserved: %v", err)
+	}
+	current := []byte("tproxy-port: 7894\ntun: {enable: true, stack: system, device: clash-tun}\n")
+	_, err = mergeSourceSettings(source, current, configSourceProfile{})
+	if err == nil || err.Error() != "could not prepare source YAML" {
+		t.Fatalf("restored source over the size limit was not rejected: %v", err)
 	}
 }
 
