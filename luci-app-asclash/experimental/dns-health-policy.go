@@ -30,6 +30,22 @@ func classifyCoreDNSHealth(host, port string) (dnsHealthState, error) {
 	if addrErr != nil || !address.Is4() || portErr != nil || number == 0 {
 		return dnsUnknown, errors.New("invalid Mihomo DNS listener")
 	}
+	target := net.JoinHostPort(host, port)
+	tcpResult := make(chan dnsHealthState, 1)
+	go func() { tcpResult <- classifyDNSHealthTransport("tcp4", target) }()
+	udp := classifyDNSHealthTransport("udp4", target)
+	tcp := <-tcpResult
+	switch {
+	case tcp == dnsNotReachable || udp == dnsNotReachable:
+		return dnsNotReachable, nil
+	case tcp == dnsHealthy && udp == dnsHealthy:
+		return dnsHealthy, nil
+	default:
+		return dnsUnknown, nil
+	}
+}
+
+func classifyDNSHealthTransport(network, target string) dnsHealthState {
 	type control struct {
 		zone string
 		kind uint16
@@ -40,21 +56,21 @@ func classifyCoreDNSHealth(host, port string) (dnsHealthState, error) {
 	controls := []control{{"cloudflare.com", 16}, {"google.com", 16}, {"example.net", 6}}
 	results := make(chan dnsHealthState, len(controls))
 	for _, c := range controls {
-		go func() { results <- dnsHealthExchange(net.JoinHostPort(host, port), c.zone, c.kind) }()
+		go func() { results <- dnsHealthExchange(network, target, c.zone, c.kind) }()
 	}
 	outcome := dnsNotReachable
 	for range controls {
 		switch <-results {
 		case dnsHealthy:
-			return dnsHealthy, nil
+			return dnsHealthy
 		case dnsUnknown:
 			outcome = dnsUnknown
 		}
 	}
-	return outcome, nil
+	return outcome
 }
 
-func dnsHealthExchange(target, zone string, kind uint16) dnsHealthState {
+func dnsHealthExchange(network, target, zone string, kind uint16) dnsHealthState {
 	var nonce [10]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return dnsUnknown
@@ -70,30 +86,64 @@ func dnsHealthExchange(target, zone string, kind uint16) dnsHealthState {
 	query = binary.BigEndian.AppendUint16(query, 1)
 
 	deadline := time.Now().Add(2 * time.Second)
-	conn, err := net.DialTimeout("tcp", target, time.Second)
+	outcome, truncated := dnsHealthRoundTrip(network, target, query, kind, deadline)
+	if !truncated {
+		return outcome
+	}
+	// A matching truncated UDP response proves the UDP path can reply but
+	// the full records must come from TCP. A failed fallback is inconclusive
+	// for UDP; the independent TCP probes judge overall TCP health.
+	outcome, _ = dnsHealthRoundTrip("tcp4", target, query, kind, deadline)
+	if outcome == dnsHealthy {
+		return dnsHealthy
+	}
+	return dnsUnknown
+}
+
+func dnsHealthRoundTrip(network, target string, query []byte, kind uint16, deadline time.Time) (dnsHealthState, bool) {
+	timeout := min(time.Until(deadline), time.Second)
+	if timeout <= 0 {
+		return dnsNotReachable, false
+	}
+	conn, err := net.DialTimeout(network, target, timeout)
 	if err != nil {
-		return dnsNotReachable
+		return dnsNotReachable, false
 	}
 	defer conn.Close()
 	if conn.SetDeadline(deadline) != nil {
-		return dnsUnknown
+		return dnsUnknown, false
+	}
+	if network == "udp4" {
+		if _, err = conn.Write(query); err != nil {
+			return dnsNotReachable, false
+		}
+		var packet [4096]byte
+		n, err := conn.Read(packet[:])
+		if err != nil {
+			return dnsNotReachable, false
+		}
+		reply := packet[:n]
+		if matchesDNSHealthReply(query, reply) && reply[2]&0x02 != 0 {
+			return dnsUnknown, true
+		}
+		return assessDNSHealthReply(query, reply, kind), false
 	}
 	if _, err = conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(query))), query...)); err != nil {
-		return dnsNotReachable
+		return dnsNotReachable, false
 	}
 	var size [2]byte
 	if _, err = io.ReadFull(conn, size[:]); err != nil {
-		return dnsNotReachable
+		return dnsNotReachable, false
 	}
 	n := int(binary.BigEndian.Uint16(size[:]))
 	if n < len(query) || n > 4096 {
-		return dnsUnknown
+		return dnsUnknown, false
 	}
 	reply := make([]byte, n)
 	if _, err = io.ReadFull(conn, reply); err != nil {
-		return dnsNotReachable
+		return dnsNotReachable, false
 	}
-	return assessDNSHealthReply(query, reply, kind)
+	return assessDNSHealthReply(query, reply, kind), false
 }
 
 func skipHealthDNSName(msg []byte, off int) int {
@@ -115,10 +165,14 @@ func skipHealthDNSName(msg []byte, off int) int {
 	return -1
 }
 
+func matchesDNSHealthReply(query, reply []byte) bool {
+	return len(query) >= 17 && len(reply) >= len(query) && bytes.Equal(query[:2], reply[:2]) &&
+		reply[2]&0xf8 == 0x80 && binary.BigEndian.Uint16(reply[4:]) == 1 &&
+		bytes.EqualFold(query[12:], reply[12:len(query)])
+}
+
 func assessDNSHealthReply(query, reply []byte, kind uint16) dnsHealthState {
-	if len(query) < 17 || len(reply) < len(query) || !bytes.Equal(query[:2], reply[:2]) ||
-		reply[2]&0xfa != 0x80 || binary.BigEndian.Uint16(reply[4:]) != 1 ||
-		!bytes.EqualFold(query[12:], reply[12:len(query)]) {
+	if !matchesDNSHealthReply(query, reply) || reply[2]&0x02 != 0 {
 		return dnsUnknown
 	}
 	rcode := reply[3] & 15
