@@ -107,15 +107,37 @@ hotplug="$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash"
 sed '/^# WAN ifup can arrive/,$d' "$hotplug" |
     sed -e "s@/opt/clash/settings@$work/hotplug-settings@" \
         -e "s@/var/run/asclash-wan-@$work/asclash-wan-@g" \
+        -e "s@/var/run/asclash-lan-dns-recover.flock@$work/lan-dns-recover.flock@" \
+        -e "s@/tmp/clash/device-bypass.suspended@$work/hotplug-suspended@" \
+        -e 's@^    ) </dev/null >/dev/null 2>\&1 \&$@    )@' \
         -e 's@/opt/clash/bin/asclash-bypass-dns@bypass_dns@' \
-        -e 's@/opt/clash/bin/clash-rules device-bypass-selected@selected@' > "$work/hotplug"
+        -e 's@/opt/clash/bin/clash-rules device-bypass-selected@selected@' \
+        -e 's@/opt/clash/bin/clash-rules device-bypass-interface@lan_device@' > "$work/hotplug"
 (
     pgrep() { [ "${CORE_RUNNING:-true}" = true ]; }
     ip() { printf '%s\n' 'default dev backup0'; }
-    ubus() { printf '%s\n' '{"interface":[]}'; }
-    jsonfilter() { cat >/dev/null; }
+    ubus() {
+        case "$2" in
+            network.interface.home) printf '%s\n' br-home ;;
+            *) printf '%s\n' '{"interface":[]}' ;;
+        esac
+    }
+    jsonfilter() { if [ "$2" = '@.l3_device' ]; then cat; else cat >/dev/null; fi; }
     selected() { [ "${DIRECT_SELECTED:-false}" = true ]; }
-    bypass_dns() { printf '%s\n' "$1" >> "$work/hotplug-calls"; }
+    lan_device() { printf '%s\n' br-home; }
+    sleep() { :; }
+    bypass_dns() {
+        if [ -n "${ASCLASH_BYPASS_DNS_RECOVER_DEVICE:-}" ]; then
+            printf '%s %s\n' "$1" "$ASCLASH_BYPASS_DNS_RECOVER_DEVICE" >> "$work/lan-calls"
+            if [ "${LAN_DNS_DELAYED:-false}" = true ] && [ ! -e "$work/lan-dns-ready" ]; then
+                : > "$work/lan-dns-ready"
+                return 1
+            fi
+            printf '%s\n' suspended > "$work/hotplug-suspended"
+        else
+            printf '%s\n' "$1" >> "$work/hotplug-calls"
+        fi
+    }
     printf '%s\n' WAN_DNS_ENABLED=true > "$work/hotplug-settings"
     (ACTION=ifupdate INTERFACE=wan; . "$work/hotplug")
     (ACTION=ifup INTERFACE=lan; . "$work/hotplug")
@@ -126,6 +148,25 @@ sed '/^# WAN ifup can arrive/,$d' "$hotplug" |
     (ACTION=ifupdate INTERFACE=wan; . "$work/hotplug")
     (ACTION=ifupdate INTERFACE=wan DIRECT_SELECTED=true; . "$work/hotplug")
     printf '%s\n' start start start start > "$work/hotplug-expected"
+    cmp "$work/hotplug-expected" "$work/hotplug-calls"
+    printf '%s\n' WAN_DNS_ENABLED=true > "$work/hotplug-settings"
+    (ACTION=ifup INTERFACE=home DEVICE=br-home DIRECT_SELECTED=true; . "$work/hotplug")
+    printf '%s\n' wan-only > "$work/hotplug-suspended"
+    (ACTION=ifup INTERFACE=guest DEVICE=br-guest DIRECT_SELECTED=true; . "$work/hotplug")
+    (ACTION=ifupdate INTERFACE=home DEVICE=br-home; . "$work/hotplug")
+    (ACTION=ifup INTERFACE=home DEVICE=br-home DIRECT_SELECTED=true CORE_RUNNING=false; . "$work/hotplug")
+    [ ! -e "$work/lan-calls" ]
+    (ACTION=ifup INTERFACE=home DEVICE=br-home DIRECT_SELECTED=true LAN_DNS_DELAYED=true; . "$work/hotplug")
+    if [ ! -e "$work/lan-calls" ]; then
+        echo 'Returning bypass LAN did not trigger DNS recovery' >&2
+        exit 1
+    fi
+    (ACTION=ifupdate INTERFACE=home DEVICE=br-home DIRECT_SELECTED=true; . "$work/hotplug")
+    printf '%s\n' wan-only > "$work/hotplug-suspended"
+    (ACTION=ifupdate INTERFACE=home DEVICE= DIRECT_SELECTED=true; . "$work/hotplug")
+    printf '%s\n' 'start br-home' 'start br-home' 'start br-home' > "$work/lan-expected"
+    cmp "$work/lan-expected" "$work/lan-calls"
+    [ "$(cat "$work/hotplug-suspended")" = suspended ]
     cmp "$work/hotplug-expected" "$work/hotplug-calls"
 )
 sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^bypass_dns_lan_parameters() {/,/^}/p' \
@@ -210,7 +251,11 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^bypass_dns_lan_parameters()
     rm "$work/dns-args"
     if ( TEST_LOCAL_UNAVAILABLE=true TEST_SUSPEND_FAILS=true start_service ); then exit 1; fi
     [ ! -e "$work/dns-args" ]
-    start_service
+    if ( ASCLASH_BYPASS_DNS_RECOVER_DEVICE=br-lan TEST_LOCAL_UNAVAILABLE=true start_service ); then exit 1; fi
+    if ( ASCLASH_BYPASS_DNS_RECOVER_DEVICE=br-guest start_service ); then exit 1; fi
+    [ ! -e "$work/dns-args" ]
+    [ "$(cat "$work/suspended")" = wan-only ]
+    ASCLASH_BYPASS_DNS_RECOVER_DEVICE=br-lan start_service
     [ "$(cat "$work/suspended")" = suspended ]
     grep -Fxq -- --interface=br-lan "$work/dns-args"
     sed -i '/^WAN_DNS_ENABLED=/d' "$work/settings"

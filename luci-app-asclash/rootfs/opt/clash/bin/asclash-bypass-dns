@@ -102,6 +102,11 @@ start_service() {
     # nonzero. Exit the invocation before submitting an empty instance
     # list when netifd temporarily has no route or DNS during reconnect.
     bypass_dns_parameters || exit 1
+    if [ -n "${ASCLASH_BYPASS_DNS_RECOVER_DEVICE:-}" ]; then
+        # A LAN recovery attempt may only publish a usable LAN listener.
+        [ "$bypass_dns_interface" = "$ASCLASH_BYPASS_DNS_RECOVER_DEVICE" ] &&
+            grep -Fxq wan-only "$marker" 2>/dev/null || exit 1
+    fi
     if [ "$bypass_dns_wan_only" = true ]; then
         # Drop the LAN DNS redirects before replacing the LAN listener.
         /opt/clash/bin/clash-rules device-bypass-failed wan-only || exit 1
