@@ -1,4 +1,10 @@
 # Shared, read-only DNS listener checks for LuCI and the init script.
+asclash_general_dns_servers() {
+    # These selectors match every domain, unlike the unqualified-name selector "//".
+    awk -F/ 'NF && $0 !~ /^\// { print; next }
+        { for (i = 2; i < NF; i++) if ($i == "#" || $i == "*" || $i == ".") { print; break } }'
+}
+
 asclash_dns_spec() {
     local section='dhcp.@dnsmasq[0]' port= spec current previous= servers server
     # setup_dns owns only the first dnsmasq instance. Do not infer a loop

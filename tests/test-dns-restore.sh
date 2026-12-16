@@ -3,6 +3,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 INIT_SCRIPT="$SCRIPT_DIR/../luci-app-asclash/rootfs/etc/init.d/clash"
+export CLASH_DIR="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
@@ -115,3 +116,18 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/shared-wan" \
 	'/lan/192.168.1.1 127.0.0.1#1053 127.0.0.1#7874 /#/9.9.9.9 /*/9.9.9.10 /./9.9.9.11' true true
 
 printf '%s\n' 'DNS restore ownership and backup-retention tests passed.'
+
+sed -n '/^dns_upstream_status() {/,/^}/p' "$CLASH_DIR/bin/clash-rules" |
+    sed -e "s@/opt/clash/.dns_backup@$TEST_DIR/status-backup@g" \
+        -e "s@/opt/clash/lib/@$CLASH_DIR/lib/@g" > "$TEST_DIR/status.sh"
+. "$TEST_DIR/status.sh"
+printf '%s\n' 'DNS_SERVER=127.0.0.1#7874' > "$TEST_DIR/status-backup"
+uci() { printf '%s\n' "$servers"; }
+for selector in /#/ '/*/' /./; do
+    servers="127.0.0.1#7874 ${selector}127.0.0.1#1053"
+    [ "$(dns_upstream_status)" = competing-upstream ]
+done
+servers='127.0.0.1#7874 /lan/192.168.1.1'
+[ -z "$(dns_upstream_status)" ]
+servers='9.9.9.9'
+[ "$(dns_upstream_status)" = managed-upstream-missing ]

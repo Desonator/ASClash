@@ -44,6 +44,7 @@ let dnsRulesAvailable = true;
 const forcedDnsRules = 'iifname "br-guest" udp dport 53 redirect to :53 comment "asclash-force-dns-udp"\n' +
 	'iifname "br-guest" tcp dport 53 redirect to :53 comment "asclash-force-dns-tcp"';
 let fw4DnsRules = '';
+let dnsUpstreamStatus = '';
 let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
 const mockFs = {
 	async read(file) {
@@ -67,6 +68,7 @@ const mockFs = {
 			return { code: 0, stdout: forcedDnsRules };
 		}
 		if (args.join(' ') === '-s -t list table inet fw4') return { code: 0, stdout: fw4DnsRules };
+		if (args[0] === 'dns-upstream-status') return { code: 0, stdout: dnsUpstreamStatus };
 		if (routingMode && file === '/sbin/ip') {
 			if (args[0] === 'rule') return { code: 0, stdout: '1000: from all fwmark 0x1 lookup 100\n1001: from all fwmark 0x3 lookup 101' };
 			if (args[0] === 'route') {
@@ -275,6 +277,15 @@ async function checkPolling() {
 		'udp dport 53 accept\ntcp dport 53 accept\njump reject_from_guest');
 	const allowedDns = await diagnostics.load(dnsEnabled);
 	assert.strictEqual(String(overviewBadges(allowedDns)[3].children), 'Redirect rules installed');
+	for (const [issue, warning] of [
+		['managed-upstream-missing', 'The Mihomo DNS server is missing from dnsmasq.'],
+		['competing-upstream', 'Another global DNS upstream is configured']
+	]) {
+		dnsUpstreamStatus = issue;
+		const status = await diagnostics.load(allowedDns);
+		assert(JSON.stringify(diagnostics.renderSections(status)).includes(warning));
+	}
+	dnsUpstreamStatus = '';
 	calls.length = 0;
 	await findRawDetails(diagnostics.renderSections(dnsEnabled).modeCard).diagnosticsContent();
 	assert(!calls.some(call => call.endsWith(' dns_redirect')));

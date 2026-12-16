@@ -142,9 +142,8 @@ write_dns_backup() {
 }
 
 general_dns_servers() {
-	# These selectors match every domain, unlike the unqualified-name selector "//".
-	awk -F/ 'NF && $0 !~ /^\// { print; next }
-		{ for (i = 2; i < NF; i++) if ($i == "#" || $i == "*" || $i == ".") { print; break } }'
+	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
+	asclash_general_dns_servers
 }
 
 setup_dns() {
@@ -181,7 +180,7 @@ setup_dns() {
 	fi
 
 	local general suppressed server backup_update saved_servers
-	general=$(printf '%s\n' "$servers" | general_dns_servers)
+	general=$(printf '%s\n' "$servers" | general_dns_servers) || return 1
 	suppressed=$(printf '%s\n' "$general" | awk -v target="$dns_server" 'NF && $0 != target')
 	if [ -n "$suppressed" ]; then
 		# Record every removal before changing UCI. Keep earlier entries across retries.

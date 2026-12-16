@@ -1395,6 +1395,9 @@ msgstr "Перенаправляет DNS-запросы клиентов с об
 msgid "Forced DNS"
 msgstr "Принудительный DNS"
 
+msgid "The Mihomo DNS server is missing from dnsmasq."
+msgstr "Сервер Mihomo DNS отсутствует в dnsmasq."
+
 msgid "Check firewall input"
 msgstr "Проверьте входящие правила firewall"
 

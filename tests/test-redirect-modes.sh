@@ -7,9 +7,10 @@ trap 'rm -rf "$work"' EXIT
 
 for fn in get_config_redirect_port apply_nft_tcp_redirect apply_nft_tproxy_proxy \
     apply_nft_marking_mangle setup_routing_rules teardown_routing_rules \
-    tun_route_fallback_unlocked policy_route_exists; do
+    tun_route_fallback_unlocked policy_route_exists policy_rule_exists; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done > "$work/functions"
+sed -n '/^snapshot_nft_policy_routes() (/,/^)/p' "$rules" >> "$work/functions"
 . "$work/functions"
 
 CONFIG_FILE="$work/config"

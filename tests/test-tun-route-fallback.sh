@@ -23,6 +23,7 @@ extract_function() {
 	extract_function tun_route_reset_rule
 	extract_function setup_routing_rules
 	extract_function teardown_routing_rules
+	sed -n '/^snapshot_nft_policy_routes() (/,/^)/p' "$RULES_SCRIPT"
 	extract_function tun_route_ensure_policy_state
 	extract_function tun_route_setup_unlocked
 	extract_function tun_route_fallback_unlocked
@@ -36,6 +37,7 @@ ip() {
   case "$*" in
     'link show dev clash-tun') [ "${TUN_PRESENT:-false}" = true ];;
     'rule del '*|'route del '*) return 1 ;;
+    '-4 rule del '*|'-4 route del '*) POLICY_HEALTHY=false; LOCAL_UDP_ROUTE=false ;;
     '-4 rule show')
         if [ "${POLICY_HEALTHY:-false}" = true ]; then
             printf '%s\n' '1000: from all fwmark 0x1 lookup 100' '1001: from all fwmark 0x3 lookup 101'

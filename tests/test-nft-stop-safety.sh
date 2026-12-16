@@ -60,6 +60,7 @@ done
 printf '%s\n' 'Firewall stop preserves routing and policy state on nft read/delete failures.'
 
 sed -n -e '/^recover_orphaned_policy_routes() {/,/^}/p' \
+    -e '/^teardown_routing_rules() {/,/^}/p' \
     -e '/^snapshot_nft_policy_routes() (/,/^)/p' \
     -e '/^policy_rule_exists() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/orphan-functions"
@@ -86,5 +87,8 @@ unshare -Urn sh -eu -c '
     ip route show table 101 | grep -Fq "unreachable default metric 99"
     ip route show table 100 | grep -Fq "unreachable 198.51.100.0/24"
     recover_orphaned_policy_routes
+    teardown_routing_rules
+    ip rule show | grep -Fq "from 192.0.2.0/24 fwmark 0x1 lookup 100"
+    ip route show table 101 | grep -Fq "unreachable default metric 99"
 ' sh "$work/orphan-functions"
 printf '%s\n' 'Orphaned policy routes cleaned without touching foreign rules.'

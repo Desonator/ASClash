@@ -4032,7 +4032,7 @@ $proxy_dns_static
 
 setup_routing_rules() {
     # Keep setup idempotent and mode-safe across restarts/reloads.
-    teardown_routing_rules
+    teardown_routing_rules || return 1
     case "$PROXY_MODE" in
         redirect_tproxy)
             ip route replace local default dev lo table "$TABLE_TUN_UDP" 2>/dev/null || return 1
@@ -4079,29 +4079,8 @@ setup_routing_rules() {
 # Cleans up all modes unconditionally (errors suppressed) so that stop()
 # works correctly even if PROXY_MODE changed since start.
 teardown_routing_rules() {
-    # Remove only routes created by ASClash rather than flushing entire tables.
-    # Other policy-routing users may keep unrelated routes in tables 100/101.
-    # approach — any stale entries from previous configurations are cleared.
-    while ip route del local default dev lo table "$TABLE_TPROXY" 2>/dev/null; do :; done
-    while ip route del unreachable default table "$TABLE_TPROXY" metric 42760 2>/dev/null; do :; done
-    while ip route del unreachable default table "$TABLE_TUN_UDP" metric 42760 2>/dev/null; do :; done
-    while ip route del default dev clash-tun table "$TABLE_TPROXY" 2>/dev/null; do :; done
-    while ip route del default dev clash-tun table "$TABLE_TUN_UDP" 2>/dev/null; do :; done
-    while ip route del local default dev lo table "$TABLE_TUN_UDP" 2>/dev/null; do :; done
-    while ip route del unreachable default table "$TABLE_TUN_UDP" 2>/dev/null; do :; done
-
-    # ip rule del removes only ONE matching rule per call; use an unbounded
-    # while loop (same pattern as tun_route_reset_rule) so all duplicates
-    # accumulated from unclean restarts are fully removed.
-    while ip rule del pref "$PREF_TPROXY" fwmark "$MARK_TPROXY" table "$TABLE_TPROXY" 2>/dev/null; do :; done
-    while ip rule del pref "$PREF_TUN_UDP" fwmark "$MARK_TUN_UDP" table "$TABLE_TUN_UDP" 2>/dev/null; do :; done
-}
-
-recover_orphaned_policy_routes() {
-    local tables routes table entry mark preference
-    tables=$(nft -t list tables) || return 1
-    # A firewall rebuild may have completed while recovery waited for the operation lock.
-    if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then return 1; fi
+    # Remove only the policy entries that match ASClash's route and rule signatures.
+    local routes table entry mark preference
     ip -4 rule show >/dev/null || return 1
     routes=$(snapshot_nft_policy_routes) || return 1
     [ -n "$routes" ] || return 0
@@ -4127,7 +4106,15 @@ $routes
 EOF
     ip -4 rule show >/dev/null || return 1
     routes=$(snapshot_nft_policy_routes) || return 1
-    [ -z "$routes" ] || { warn "ASClash policy routes are still present after recovery"; return 1; }
+    [ -z "$routes" ] || { warn "ASClash policy routes are still present after cleanup"; return 1; }
+}
+
+recover_orphaned_policy_routes() {
+    local tables
+    tables=$(nft -t list tables) || return 1
+    # A firewall rebuild may have completed while recovery waited for the operation lock.
+    if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then return 1; fi
+    teardown_routing_rules
 }
 
 # Atomically refresh the fakeip whitelist IP-CIDR nftables set contents
@@ -5063,7 +5050,7 @@ apply_firewall_policy() {
         fi
         if ! profile_run firewall_policy_routing setup_routing_rules; then
             warn "Policy-routing setup failed; rolling back nftables rules"
-            teardown_routing_rules
+            teardown_routing_rules || warn "Could not clean up policy routes before rollback"
             rollback_nft_rules "" true
             rm -rf "$NFT_REBUILD_PENDING"
             NFT_REBUILD_PENDING=""
@@ -5202,7 +5189,7 @@ stop_unlocked() {
         fi
         rm -f "$GROUPED_REFRESH_POLICY_FILE"
         teardown_nft_tun_forward_rules
-        teardown_routing_rules
+        teardown_routing_rules || return 1
         msg "DEBUG: nftables rules removed successfully"
     else
         msg "ERROR: nftables/firewall4 is unavailable"
@@ -6009,16 +5996,20 @@ run_requested_update() {
 }
 
 dns_upstream_status() {
-    local target servers
+    local target servers general
     target=$(sed -n 's/^DNS_SERVER=//p' /opt/clash/.dns_backup 2>/dev/null | head -n 1)
     [ -n "$target" ] || return 0
-    servers=$(uci -q get 'dhcp.@dnsmasq[0].server') || return 0
-    printf '%s\n' "$servers" | tr ' ' '\n' | awk -v target="$target" '
-        $0 == target { found = 1; next }
-        /^\/#\// { if (length($0) > 3) override = 1; next }
-        /^[^\/[:space:]]/ { other = 1 }
-        END { if (found && (other || override)) print "competing-upstream" }
-    '
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
+    servers=$(uci -q get 'dhcp.@dnsmasq[0].server') || {
+        uci -q show dhcp >/dev/null || return 1
+        servers=""
+    }
+    general=$(printf '%s\n' "$servers" | tr ' ' '\n' | asclash_general_dns_servers) || return 1
+    if ! printf '%s\n' "$general" | grep -Fxq "$target"; then
+        printf '%s\n' 'managed-upstream-missing'
+    elif [ "$general" != "$target" ]; then
+        printf '%s\n' 'competing-upstream'
+    fi
 }
 
 direct_subnet_elements() {

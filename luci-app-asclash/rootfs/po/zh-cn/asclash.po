@@ -1379,6 +1379,9 @@ msgstr "将 ASClash 处理接口上的客户端 DNS 请求重定向到路由器�
 msgid "Forced DNS"
 msgstr "强制 DNS"
 
+msgid "The Mihomo DNS server is missing from dnsmasq."
+msgstr "dnsmasq 中缺少 Mihomo DNS 服务器。"
+
 msgid "Check firewall input"
 msgstr "检查防火墙入站规则"
 
