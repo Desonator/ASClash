@@ -12,6 +12,15 @@ for name in profile_now_ms profile_run; do
     ' "$RULES_SCRIPT" >> "$TEST_DIR/functions"
 done
 . "$TEST_DIR/functions"
+(
+    sed "s|/proc/uptime|$TEST_DIR/uptime|g" "$TEST_DIR/functions" > "$TEST_DIR/clock-functions"
+    . "$TEST_DIR/clock-functions"
+    awk() { return 99; }
+    for sample in 0.00:0 0.08:80 0.10:100 1.09:1090 199.99:199990 200.00:200000 2678400.07:2678400070; do
+        printf '%s 825.26\n' "${sample%:*}" > "$TEST_DIR/uptime"
+        [ "$(profile_now_ms)" = "${sample#*:}" ]
+    done
+)
 ASCLASH_PROFILE_FILE="$TEST_DIR/profile"
 state=before
 success() { state=after; printf 'payload\n'; }

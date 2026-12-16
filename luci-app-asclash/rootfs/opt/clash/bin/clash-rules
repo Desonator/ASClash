@@ -319,7 +319,14 @@ set_list_progress() {
 
 # /proc/uptime is monotonic and available on OpenWrt without GNU date.
 profile_now_ms() {
-    awk '{ printf "%.0f\n", $1 * 1000 }' /proc/uptime
+    local seconds centiseconds idle
+    IFS='. ' read -r seconds centiseconds idle < /proc/uptime || return 1
+    # The kernel prints two decimal places. Keep long uptimes out of shell arithmetic.
+    if [ "$seconds" = 0 ]; then
+        printf '%s\n' "$(((1$centiseconds - 100) * 10))"
+    else
+        printf '%s%s0\n' "$seconds" "$centiseconds"
+    fi
 }
 
 # Run in the current shell: generators publish state in shell variables.
