@@ -248,14 +248,14 @@ function compareASClashVersions(left, right) {
     return a.rc === b.rc ? 0 : a.rc > b.rc ? 1 : -1;
 }
 
-function createASClashUpdateSection(serviceControls, serviceAlert) {
+function createASClashUpdateSection([serviceBadges, serviceActions], serviceAlert) {
     const currentVersion = view_asclash_utils.ASCLASH_VERSION;
     const statusFile = '/tmp/asclash-update.status';
     const section = E('div', { 'class': 'cbi-section', 'style': 'margin:8px 0 12px;padding:0;' });
     const status = E('span', {
         'role': 'img', 'aria-live': 'polite', 'style': 'display:inline-block;font-size:16px;line-height:1;'
     });
-    const checkButton = E('button', { 'class': 'btn', 'style': 'margin:0;display:none;' }, _('Check for updates'));
+    const checkButton = E('button', { 'class': 'btn cbi-button-action', 'style': 'margin:0;display:none;max-width:100%;white-space:normal;' }, _('Check for updates'));
     const updateButton = E('button', { 'class': 'btn cbi-button-action', 'style': 'margin:0;display:none;' }, _('Update ASClash'));
     const updateAlert = view_asclash_utils.createInlineAlert(view_asclash_utils.isLightTheme());
     const newProgress = () => view_asclash_utils.createOperationProgress(updateAlert.show, [
@@ -407,12 +407,13 @@ function createASClashUpdateSection(serviceControls, serviceAlert) {
 
     checkButton.addEventListener('click', checkForUpdate);
     updateButton.addEventListener('click', startUpdate);
+    serviceActions.prepend(checkButton);
     section.appendChild(E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
         E('h2', { 'style': 'margin:0;' }, 'ASClash v' + currentVersion),
         status,
-        checkButton,
         updateButton,
-        ...serviceControls
+        serviceBadges,
+        serviceActions
     ]));
     section.appendChild(updateAlert.element);
     section.appendChild(serviceAlert);
