@@ -1,2 +1,8 @@
+/artifacts/
+/*.apk
+/*.ipk
+/*.log
+/mrs.calls
 /.agents/
+/.rgignore
 /.vscode/
