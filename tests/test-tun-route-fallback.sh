@@ -25,6 +25,7 @@ extract_function() {
 	extract_function teardown_routing_rules
 	sed -n '/^snapshot_nft_policy_routes() (/,/^)/p' "$RULES_SCRIPT"
 	extract_function tun_route_ensure_policy_state
+	extract_function active_nft_proxy_mode
 	extract_function tun_route_setup_unlocked
 	extract_function tun_route_fallback_unlocked
 	extract_function policy_route_exists
@@ -56,10 +57,24 @@ ip() {
     *) return 0 ;;
   esac
 }
-nft() { [ "${FIREWALL_ACTIVE:-true}" = true ]; }
+nft() {
+    [ "${FIREWALL_ACTIVE:-true}" = true ] || return 1
+    [ "$*" = '-s -t list table inet clash' ] || return 0
+    printf '%s\n' 'table inet clash {' 'chain proxy {' 'type filter hook prerouting priority dstnat; policy accept;'
+    case "$LIVE_MODE" in
+        mixed|tproxy) printf '%s\n' 'meta mark 0x00000001 meta l4proto tcp counter tproxy ip to 127.0.0.1:7894' ;;
+    esac
+    case "$LIVE_MODE" in
+        redirect_tproxy|tproxy) printf '%s\n' 'meta l4proto udp counter tproxy ip to 127.0.0.1:7894' ;;
+    esac
+    printf '%s\n' '}'
+    case "$LIVE_MODE" in redirect_*) printf '%s\n' 'chain tcp_redirect_prerouting {' '}' ;; esac
+    printf '%s\n' '}'
+}
 pidof() { return 0; }
 load_all_settings_once() { :; }
 PROXY_MODE=mixed
+LIVE_MODE=mixed
 setup_routing_rules
 first_fallback=$(grep -n 'route replace unreachable default table 101' "$IP_CALLS" | head -n 1 | cut -d: -f1)
 udp_rule=$(grep -n 'rule add pref 1001' "$IP_CALLS" | head -n 1 | cut -d: -f1)
@@ -68,25 +83,25 @@ udp_rule=$(grep -n 'rule add pref 1001' "$IP_CALLS" | head -n 1 | cut -d: -f1)
   exit 1
 }
 tun_route_fallback_unlocked
-[ "$(grep -c 'route replace unreachable default table 101' "$IP_CALLS")" -ge 2 ] || {
+grep -Fxq -- '-4 route add unreachable default table 101' "$IP_CALLS" || {
   printf '%s\n' 'MIXED tunnel removal did not restore an unreachable default route.' >&2
   exit 1
 }
 : > "$IP_CALLS"
-PROXY_MODE=tun
+PROXY_MODE=tproxy
+LIVE_MODE=tun
+POLICY_HEALTHY=false
 tun_route_fallback_unlocked
-grep -F -q 'route replace local default dev lo table 100' "$IP_CALLS" || {
+grep -Fxq -- '-4 route add local default dev lo table 100' "$IP_CALLS" || {
   printf '%s\n' 'TUN removal did not restore its local fail-closed fallback.' >&2
   exit 1
 }
 : > "$IP_CALLS"
-PROXY_MODE=tproxy
+LIVE_MODE=redirect_tproxy
+PROXY_MODE=redirect_tun
 tun_route_fallback_unlocked
-grep -F -q 'route replace local default dev lo table 100' "$IP_CALLS"
-grep -F -q 'route replace unreachable default table 101' "$IP_CALLS" || {
-  printf '%s\n' 'A tunnel removal during a saved-mode transition did not restore both reserved-table fallbacks.' >&2
-  exit 1
-}
+tun_route_setup_unlocked
+[ ! -s "$IP_CALLS" ]
 : > "$IP_CALLS"
 PROXY_MODE=redirect_tun
 setup_routing_rules
@@ -100,17 +115,19 @@ grep -Fq 'route replace local default dev lo table 101' "$IP_CALLS"
 LOCAL_UDP_ROUTE=true tun_route_fallback_unlocked
 ! grep -Fq 'route replace unreachable default table 101' "$IP_CALLS"
 : > "$IP_CALLS"
+LIVE_MODE=redirect_tun
 TUN_PRESENT=true tun_route_fallback_unlocked
-! grep -Fq 'route replace' "$IP_CALLS"
+! grep -Eq '^(route replace|-4 route add)' "$IP_CALLS"
 : > "$IP_CALLS"
 FIREWALL_ACTIVE=false tun_route_fallback_unlocked
 [ ! -s "$IP_CALLS" ]
 : > "$IP_CALLS"
 PROXY_MODE=mixed
+LIVE_MODE=mixed
 POLICY_HEALTHY=true
 tun_route_setup_unlocked
 repair_policy_routing_state
-if grep -Eq '^(rule|route) (add|del|replace)' "$IP_CALLS"; then
+if grep -Eq '^(-4 )?(rule|route) (add|del|replace)' "$IP_CALLS"; then
   printf '%s\n' 'Healthy policy routing was rewritten.' >&2
   exit 1
 fi

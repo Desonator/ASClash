@@ -4677,14 +4677,37 @@ tun_route_ensure_policy_state() {
     esac
 }
 
+active_nft_proxy_mode() {
+    # Read the applied proxy and TCP REDIRECT chains in one nft dump.
+    local rules
+    rules=$(nft -s -t list table inet clash 2>/dev/null) || return 1
+    printf '%s\n' "$rules" | awk '
+        $1 == "chain" { proxy = ($2 == "proxy"); if ($2 == "tcp_redirect_prerouting") redirect = 1 }
+        proxy && $1 == "type" && $2 == "filter" && $3 == "hook" && $4 == "prerouting" { found = 1 }
+        proxy && $1 == "}" { proxy = 0 }
+        proxy && /[[:space:]]tproxy[[:space:]]/ {
+            if (/l4proto tcp[[:space:]]/) tcp = 1
+            else if (/l4proto udp[[:space:]]/) udp = 1
+            else unknown = 1
+        }
+        END {
+            if (!found || unknown || (redirect && tcp) || (!redirect && udp && !tcp)) exit 1
+            if (redirect) print (udp ? "redirect_tproxy" : "redirect_tun")
+            else if (udp) print "tproxy"
+            else if (tcp) print "mixed"
+            else print "tun"
+        }'
+}
+
 tun_route_setup_unlocked() {
-    load_all_settings_once
-    nft -t list table inet clash >/dev/null 2>&1 || return 0
+    local PROXY_MODE
+    PROXY_MODE=$(active_nft_proxy_mode) || return 0
+    case "$PROXY_MODE" in tun|mixed|redirect_tun) ;; *) return 0 ;; esac
     pidof clash >/dev/null 2>&1 || {
         msg "TUN route setup skipped because the Clash core is not running"
         return 0
     }
-    validate_policy_routing_state && return 0
+    validate_policy_routing_state quiet "$PROXY_MODE" && return 0
     case "$PROXY_MODE" in
         "tun")
             tun_route_ensure_policy_state || return 1
@@ -4698,9 +4721,6 @@ tun_route_setup_unlocked() {
                 msg "DEBUG: MIXED UDP policy routing restored: fwmark $MARK_TUN_UDP → table $TABLE_TUN_UDP (default via clash-tun)" || \
                 { msg "ERROR: Failed to restore UDP route via Tun (clash-tun is not ready)"; return 1; }
             ;;
-        *)
-            msg "tun_route_setup: nothing to do for proxy mode '$PROXY_MODE'"
-            ;;
     esac
 }
 
@@ -4709,36 +4729,33 @@ tun_route_setup() {
 }
 
 tun_route_fallback_unlocked() {
-    load_all_settings_once
-    nft -t list table inet clash >/dev/null 2>&1 || return 0
+    local mode table fallback
+    mode=$(active_nft_proxy_mode) || return 0
+    case "$mode" in
+        tun) table="$TABLE_TPROXY"; fallback="local default dev lo" ;;
+        mixed|redirect_tun) table="$TABLE_TUN_UDP"; fallback="unreachable default" ;;
+        *) return 0 ;;
+    esac
     if ip link show dev clash-tun >/dev/null 2>&1; then
         # A queued remove can arrive after the replacement device is up.
         return 0
     fi
-    # UDP TPROXY uses a local route even if an old TUN device just disappeared.
-    policy_route_exists "$TABLE_TUN_UDP" "local default dev lo" && return 0
-    # Settings may already reflect a newly saved mode while the old routes
-    # remain active until restart. Restore both reserved-table fallbacks so a
-    # tunnel removal cannot make either fwmark rule fall through to main.
-    ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
-    ip route replace unreachable default table "$TABLE_TUN_UDP" 2>/dev/null || return 1
-    msg "TUN interface disappeared; restored fail-closed routes for tables $TABLE_TPROXY and $TABLE_TUN_UDP"
+    policy_route_exists "$table" "$fallback" && return 0
+    # The words in fallback are fixed route arguments. Add leaves any existing
+    # default route intact if it conflicts with the fallback.
+    if ! ip -4 route add $fallback table "$table"; then
+        warn "Could not restore the TUN fallback route: mode=$mode table=$table"
+        return 1
+    fi
+    msg "TUN interface disappeared; restored fail-closed route for table $table"
 }
 
 tun_route_fallback() {
     with_operation_lock tun_route_fallback_unlocked
 }
 
-tun_route_watch_unlocked() {
-    load_all_settings_once
-    case "$PROXY_MODE" in
-        "tun"|"mixed"|redirect_tun) tun_route_setup_unlocked ;;
-        *) msg "tun_route_watch: nothing to do for proxy mode '$PROXY_MODE'" ;;
-    esac
-}
-
 tun_route_watch() {
-    with_operation_lock tun_route_watch_unlocked
+    with_operation_lock tun_route_setup_unlocked
 }
 
 policy_rule_exists() {
@@ -4762,19 +4779,22 @@ policy_route_exists() {
 }
 
 validate_policy_routing_state() {
-    local report="${1:-}"
-    load_all_settings_once
+    local report="${1:-}" mode="${2:-}"
+    if [ -z "$mode" ]; then
+        load_all_settings_once
+        mode="$PROXY_MODE"
+    fi
     check_policy_route() {
         if ! policy_rule_exists "$1" "$2" "$3"; then
-            [ "$report" != report ] || warn "Missing policy rule: fwmark=$1 table=$2 priority=$3 mode=$PROXY_MODE"
+            [ "$report" != report ] || warn "Missing policy rule: fwmark=$1 table=$2 priority=$3 mode=$mode"
             return 1
         fi
         if ! policy_route_exists "$2" "$4"; then
-            [ "$report" != report ] || warn "Missing policy route: table=$2 expected='$4' mode=$PROXY_MODE"
+            [ "$report" != report ] || warn "Missing policy route: table=$2 expected='$4' mode=$mode"
             return 1
         fi
     }
-    case "$PROXY_MODE" in
+    case "$mode" in
         redirect_tun)
             check_policy_route "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "default dev clash-tun"
             ;;

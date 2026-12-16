@@ -7,7 +7,9 @@ trap 'rm -rf "$work"' EXIT
 
 for fn in get_config_redirect_port apply_nft_tcp_redirect apply_nft_tproxy_proxy \
     apply_nft_marking_mangle setup_routing_rules teardown_routing_rules \
-    tun_route_fallback_unlocked policy_route_exists policy_rule_exists; do
+    active_nft_proxy_mode tun_route_fallback_unlocked tun_route_setup_unlocked \
+    tun_route_ensure_policy_state tun_route_ensure_rule validate_policy_routing_state \
+    policy_route_exists policy_rule_exists; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done > "$work/functions"
 sed -n '/^snapshot_nft_policy_routes() (/,/^)/p' "$rules" >> "$work/functions"
@@ -62,6 +64,58 @@ for PROXY_MODE in redirect_tun redirect_tproxy; do
 done
 ! grep -Fq 'tproxy ip to' "$work/redirect_tun.nft"
 grep -Fq 'meta mark 0x0003 meta l4proto udp counter tproxy ip to 127.0.0.1:7894' "$work/redirect_tproxy.nft"
+unshare -Urn sh -eu -c '
+    . "$1/functions"
+    msg() { :; }
+    warn() { printf "%s\n" "$*" >&2; }
+    pidof() { return 0; }
+    load_all_settings_once() { PROXY_MODE=$saved_mode; }
+    MARK_TPROXY=0x0001 MARK_TUN_UDP=0x0003
+    TABLE_TPROXY=100 TABLE_TUN_UDP=101 PREF_TPROXY=1000 PREF_TUN_UDP=1001
+    ip link set lo up
+    ip link add clash-tun type dummy
+    ip link set clash-tun up
+    ip link add wan-test type dummy
+    ip link set wan-test up
+
+    nft -f "$1/redirect_tproxy.nft"
+    [ "$(active_nft_proxy_mode)" = redirect_tproxy ]
+    PROXY_MODE=redirect_tproxy
+    setup_routing_rules
+    PROXY_MODE=redirect_tun
+    tun_route_setup_unlocked
+    ip -4 route get 203.0.113.4 mark 0x3 | grep -Fq "dev lo table 101"
+
+    nft delete table inet clash
+    nft add table inet clash
+    nft add chain inet clash proxy "{ type filter hook prerouting priority -100; policy accept; }"
+    [ "$(active_nft_proxy_mode)" = tun ]
+    PROXY_MODE=tun
+    setup_routing_rules
+    ip -4 rule add pref 1400 fwmark 0x42 table 101
+    ip -4 route add default dev wan-test table 101
+    ip link del clash-tun
+    PROXY_MODE=redirect_tun
+    tun_route_fallback_unlocked
+    ip -4 route get 203.0.113.4 mark 0x1 | grep -Fq "dev lo table 100"
+    ip -4 route get 203.0.113.4 mark 0x42 | grep -Fq "dev wan-test table 101"
+    ip link add clash-tun type dummy
+    ip link set clash-tun up
+    saved_mode=redirect_tun
+    tun_route_setup_unlocked
+    ip -4 route get 203.0.113.4 mark 0x1 | grep -Fq "dev clash-tun table 100"
+    ip -4 route get 203.0.113.4 mark 0x42 | grep -Fq "dev wan-test table 101"
+
+    TPROXY_PORT=7894
+    for PROXY_MODE in mixed tproxy; do
+        nft flush chain inet clash proxy
+        apply_nft_tproxy_proxy
+        [ "$(active_nft_proxy_mode)" = "$PROXY_MODE" ]
+    done
+    nft delete table inet clash
+    nft -f "$1/redirect_tun.nft"
+    [ "$(active_nft_proxy_mode)" = redirect_tun ]
+' sh "$work"
 printf '%s\n' 'TCP REDIRECT and both UDP paths passed nftables validation.'
 
 if [ -n "${DNSMASQ_BIN:-}" ]; then
