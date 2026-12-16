@@ -71,13 +71,6 @@ function trafficPollInterval(scope) {
 }
 
 async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation) {
-	const badgeStyle = 'display:inline-block;padding:3px 8px;border-radius:3px;font-size:12px;font-weight:600;color:#fff;margin:0;';
-	if (!serviceBadge.dataset.initialized) {
-		serviceBadge.textContent = _('Checking...');
-		kernelBadge.textContent = _('Checking...');
-		serviceBadge.style.cssText = badgeStyle + 'background-color:#777;';
-		kernelBadge.style.cssText = badgeStyle + 'background-color:#777;';
-	}
 	const kernelExecutable = '/opt/clash/bin/clash';
 	const findKernelProcess = `for exe in /proc/[0-9]*/exe; do
 		[ "$(readlink "$exe" 2>/dev/null)" = "${kernelExecutable}" ] || continue
@@ -140,9 +133,7 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 	};
 	const [trafficText, trafficColor] = trafficStates[scope];
 	if (trafficBadge.textContent !== trafficText) trafficBadge.textContent = trafficText;
-	trafficBadge.style.cssText = badgeStyle + 'background-color:' + trafficColor + ';';
-	serviceBadge.dataset.initialized = 'true';
-	kernelBadge.dataset.initialized = 'true';
+	trafficBadge.style.backgroundColor = trafficColor;
 	return { serviceRunning, kernelRunning };
 }
 
@@ -395,10 +386,12 @@ function createKernelManagementSection() {
 	const panelStyle = `min-width:0;margin:0 0 12px;padding:10px 12px;border:1px solid ${border};border-radius:6px;background:${card};color:${text};`;
 	const rowStyle = 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;';
 	const buttonStyle = 'max-width:100%;white-space:normal;text-align:center;';
-	const serviceBadge = E('span', { 'aria-live': 'polite' }, _('Checking...'));
-	const kernelBadge = E('span', { 'aria-live': 'polite' }, _('Checking...'));
+	const pendingBadgeStyle = 'display:inline-block;padding:3px 8px;border-radius:3px;font-size:12px;font-weight:600;color:#fff;margin:0;background-color:#777;';
+	const serviceBadge = E('span', { 'aria-live': 'polite', style: pendingBadgeStyle }, _('Checking...'));
+	const kernelBadge = E('span', { 'aria-live': 'polite', style: pendingBadgeStyle }, _('Checking...'));
 	const trafficBadge = E('span', {
 		'aria-live': 'polite',
+		style: pendingBadgeStyle,
 		title: _('Open a new IPv4 connection from a LAN device to collect a sample. Selective interception requires observing both marked traffic and bypass. Firewall marks do not confirm delivery to Mihomo.')
 	}, _('Checking traffic interception…'));
 	const sourceSelect = E('select', { class: 'cbi-input-select', 'aria-label': _('Source for the next download'),
@@ -438,16 +431,21 @@ function createKernelManagementSection() {
 		])
 	]);
 	const serviceControls = [
-		E('div', { style: rowStyle + 'min-width:0;' }, [serviceBadge, kernelBadge, trafficBadge]),
+		E('div', { style: rowStyle + 'min-width:0;' }, [serviceBadge, trafficBadge]),
 		E('div', { class: 'asclash-service-actions', style: rowStyle + 'min-width:0;' }, [restartButton, startStopButton])
 	];
 	const kernelSection = E('section', { class: 'cbi-section', style: panelStyle }, [
-		E('h3', { style: 'margin:0 0 8px;' }, _('Installed kernel')),
+		E('div', { style: rowStyle + 'margin-bottom:8px;' }, [
+			E('div', { style: rowStyle + 'min-width:0;' }, [
+				E('h3', { style: 'margin:0;' }, _('Installed kernel')),
+				kernelBadge
+			]),
+			E('div', { style: rowStyle + 'min-width:0;margin-inline-start:auto;' }, [downloadButton, refreshButton])
+		]),
 		installedContent,
 		E('div', { style: `margin-top:10px;padding-top:10px;border-top:1px solid ${border};min-width:0;` }, [
 			releaseContent,
 			releaseSource,
-			E('div', { style: rowStyle + 'justify-content:center;text-align:center;margin-top:10px;' }, [downloadButton, refreshButton]),
 			kernelNotice.element, candidatePanel.panel
 		])
 	]);

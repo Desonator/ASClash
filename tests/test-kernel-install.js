@@ -257,11 +257,18 @@ async function checkServiceAndKernelLayout() {
 	});
 	const { kernelSection: kernel, serviceControls: [badges, actions], serviceAlert } = elements.get('kernel layout');
 	assert.equal(elements.has('Clash Service'), false);
-	assert.equal(badges.children.length, 3);
+	assert.equal(badges.children.length, 2);
 	assert.ok(badges.children.every(badge => badge.tag === 'span'));
+	const [serviceBadge, trafficBadge] = badges.children;
+	const [[heading, kernelBadge], kernelActions] = kernel.children[0].children.map(group => group.children);
+	assert.equal(heading.textContent, 'Installed kernel');
+	assert.equal(kernelBadge.tag, 'span');
+	assert.equal(trafficBadge.textContent, 'Checking traffic interception…');
+	assert.match(trafficBadge.attributes.style, /background-color:#777;/);
+	assert.equal(trafficBadge.attributes.style, serviceBadge.attributes.style);
+	assert.equal(trafficBadge.attributes.style, kernelBadge.attributes.style);
 	assert.deepEqual(actions.children, [elements.get('Restart Service'), elements.get('Start Service')]);
 	assert.equal(serviceAlert, elements.get('service alerts'));
-	assert.equal(kernel.children[0].textContent, 'Installed kernel');
 	assert.equal(kernel.children[1], elements.get('Checking kernel status...'));
 	const updates = kernel.children[2];
 	assert.equal(updates.children[0], elements.get('Checking latest version…'));
@@ -272,8 +279,8 @@ async function checkServiceAndKernelLayout() {
 	assert.equal(disclosure.children[1].children[0].textContent, officialRepo);
 	assert.equal(disclosure.children[1].children[1].children[0], elements.get('source'));
 	const download = elements.get('Download Latest Kernel');
-	assert.deepEqual(updates.children[2].children, [download, elements.get('Refresh Status')]);
-	assert.equal(updates.children[3], elements.get('kernel install alert'));
+	assert.deepEqual(kernelActions, [download, elements.get('Refresh Status')]);
+	assert.equal(updates.children[2], elements.get('kernel install alert'));
 	await download.click();
 	assert.equal(elements.get('kernel install alert').text, '');
 	installResult = 'error';
@@ -324,6 +331,7 @@ async function checkUnavailableKernelStatus() {
 		assert.equal((await update(service, kernel, traffic, { checkedAt: Date.now() })).kernelRunning, expected);
 		assert.equal(service.textContent, 'Service status unavailable');
 		assert.equal(kernel.textContent, message);
+		assert.equal(traffic.style.backgroundColor, code === 1 ? '#a33140' : '#626a74');
 	}
 }
 
