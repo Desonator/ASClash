@@ -1514,16 +1514,11 @@ EOF
 
     local rules_started rules_rc artifacts_started
     [ -z "$ASCLASH_PROFILE_FILE" ] || rules_started=$(profile_now_ms)
-    echo "$rules" | while IFS='|' read -r operand_spec network ports action; do
+    # The Go snapshot contains only grouped rules eligible for proxying.
+    printf '%s\n' "$rules" | while IFS='|' read -r operand_spec network ports action; do
         [ -n "$operand_spec" ] || continue
-        action_upper=$(printf '%s' "$action" | awk '{ gsub(/["\047[:space:]]/, ""); print toupper($0) }')
-        case "$action_upper" in
-            DIRECT|REJECT|REJECT-DROP|PASS) continue ;;
-            *) action_kind="proxy" ;;
-        esac
-
-        rule_hash=$(printf '%s|%s|%s|%s' "$operand_spec" "$network" "$ports" "$action_kind" | md5sum 2>/dev/null | awk '{print $1}')
-        rule_work="/tmp/clash/fakeip_rule_${rule_hash}"
+        rule_hash=$(printf '%s|%s|%s|proxy' "$operand_spec" "$network" "$ports" | md5sum) || exit 1
+        rule_work="/tmp/clash/fakeip_rule_${rule_hash%% *}"
         rule_result="${rule_work}.cidr"
         rm -f "${rule_work}.operand."* "$rule_result"
         operand_index=0
@@ -1559,8 +1554,8 @@ EOF
                         missing_operand=true
                         break
                     fi
-                    provider_cache_key=$(printf '%s|%s|%s' "$provider" "$behavior" "$full_path" | md5sum 2>/dev/null | awk '{print $1}')
-                    provider_cache="/tmp/clash/fakeip_provider_${provider_cache_key}.cidr"
+                    provider_cache_key=$(printf '%s|%s|%s' "$provider" "$behavior" "$full_path" | md5sum) || exit 1
+                    provider_cache="/tmp/clash/fakeip_provider_${provider_cache_key%% *}.cidr"
                     if [ ! -f "$provider_cache" ]; then
                         provider_raw="${provider_cache}.raw.$$"
                         if prepare_grouped_text_ipcidr "$full_path" "$behavior" > "$provider_raw"; then
@@ -1587,7 +1582,8 @@ EOF
                         record_grouped_source_operand top "$provider" "$operand_file" ||
                             touch "$grouped_source_capture_dir/failed"
                     fi
-                    provider_ui_key=$(printf '%s' "$provider" | md5sum 2>/dev/null | awk '{print $1}')
+                    provider_ui_key=$(printf '%s' "$provider" | md5sum) || exit 1
+                    provider_ui_key=${provider_ui_key%% *}
                     provider_ui_file="/tmp/clash/fakeip_provider_ui_${provider_ui_key}_provider.cidr"
                     if ! grep -Fqx "$provider|$provider_ui_key|provider" "$provider_ui_map"; then
                         printf '%s|%s|provider\n' "$provider" "$provider_ui_key" >> "$provider_ui_map"
@@ -1596,10 +1592,11 @@ EOF
                     provider_labels="${provider_labels}${provider_labels:+ & }${provider}"
                     ;;
                 IP-CIDR)
-                    printf '%s\n' "$operand_value" | filter_valid_provider_entries | sort -u > "$operand_file"
+                    printf '%s\n' "$operand_value" | filter_valid_provider_entries > "$operand_file"
                     [ -s "$operand_file" ] || { missing_operand=true; break; }
                     provider="IP-CIDR:${operand_value}"
-                    provider_ui_key=$(printf '%s' "$provider" | md5sum 2>/dev/null | awk '{print $1}')
+                    provider_ui_key=$(printf '%s' "$provider" | md5sum) || exit 1
+                    provider_ui_key=${provider_ui_key%% *}
                     provider_ui_file="/tmp/clash/fakeip_provider_ui_${provider_ui_key}_inline.cidr"
                     if ! grep -Fqx "$provider|$provider_ui_key|inline" "$provider_ui_map"; then
                         printf '%s|%s|inline\n' "$provider" "$provider_ui_key" >> "$provider_ui_map"
@@ -1631,12 +1628,13 @@ EOF
             continue
         fi
 
-        key=$(printf '%s|%s|%s' "$network" "$ports" "$action_kind" | md5sum 2>/dev/null | awk '{print $1}')
+        key=$(printf '%s|%s|proxy' "$network" "$ports" | md5sum) || exit 1
+        key=${key%% *}
         group_file="/tmp/clash/fakeip_port_group_${key}.cidr"
         [ -f "$group_file" ] || : > "$group_file"
         cat "$rule_input" >> "$group_file" || return 1
         printf '%s|%s\n' "$key" "$provider_labels" >> "$source_map"
-        printf '%s|%s|%s|%s\n' "$key" "$network" "$ports" "$action_kind" >> "$metadata"
+        printf '%s|%s|%s|proxy\n' "$key" "$network" "$ports" >> "$metadata"
         rm -f "${rule_work}.operand."* "$rule_result"
     done
 

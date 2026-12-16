@@ -31,6 +31,27 @@ grep -Fq 'beta|udp|53|2|' "$work/go/runtime/fakeip_port_summary.txt"
 [ "$(cut -d'|' -f1 "$work/go/runtime/fakeip_port_groups" | sort -u | wc -l)" -eq 2 ]
 grep -Fq 'tcp dport 8443' "$work/go/nft-apply-called"
 
+cat > "$work/actions.yaml" <<'EOF'
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter-mode: rule
+rules:
+  - AND,((IP-CIDR,203.0.113.7/32),(NETWORK,udp),(DST-PORT,9443)),PROXY-DIRECT
+  - AND,((IP-CIDR,198.51.100.1/32),(NETWORK,udp),(DST-PORT,9443)),"di rect"
+  - AND,((IP-CIDR,198.51.100.2/32),(NETWORK,udp),(DST-PORT,9443)),reject
+  - AND,((IP-CIDR,198.51.100.3/32),(NETWORK,udp),(DST-PORT,9443)),REJECT-DROP
+  - AND,((IP-CIDR,198.51.100.4/32),(NETWORK,udp),(DST-PORT,9443)),PASS
+EOF
+TEST_GROUPED_CONFIG="$work/actions.yaml" TEST_USE_GO_SNAPSHOT=1 \
+    ASCLASH_TEST_GO_HELPER="$work/go/go/cidr-intersect" run "$rules" actions
+for action in DIRECT REJECT REJECT-DROP PASS; do
+    grep -Fq "skipped|excluded-action-$action|1|" "$work/actions/runtime/grouped-diagnostics"
+done
+printf '%s\n' '203.0.113.7/32' | cmp - "$work/actions/runtime"/fakeip_port_group_set_*.cidr
+grep -Fq 'udp dport 9443' "$work/actions/nft-apply-called"
+
 cat > "$work/failed/go/cidr-intersect" <<EOF
 #!/bin/sh
 [ "\$1" != finalize-grouped ] || exit 1
