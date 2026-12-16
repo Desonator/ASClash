@@ -577,16 +577,19 @@ if [ "${1:-}" = restart-service ] || [ "${1:-}" = service-job ]; then
         ASCLASH_RESTART_LIST_TOKEN=
         case "${3:-}" in lists|start) ASCLASH_RESTART_LIST_TOKEN="$token" ;; esac
         export ASCLASH_RESTART_LIST_TOKEN
-        if /etc/init.d/clash "$action" 8>&- &&
-           { if [ "$action" = stop ]; then
-                 wait_for_clash_service_state stopped 8>&-
-             else
-                 /etc/init.d/clash running 8>&-
-             fi; }; then
-            write_status done
-        else
-            write_status failed
+        write_status executing || :
+        if /etc/init.d/clash "$action" 8>&-; then
+            write_status verifying || :
+            if { if [ "$action" = stop ]; then
+                     wait_for_clash_service_state stopped 8>&-
+                 else
+                     /etc/init.d/clash running 8>&-
+                 fi; }; then
+                write_status done
+                exit $?
+            fi
         fi
+        write_status failed
     ) </dev/null >/dev/null 2>&1 &
     printf '%s\n' started
     exit 0

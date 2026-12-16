@@ -411,6 +411,9 @@ case "$1" in
     start|stop|enable|disable)
         [ ! -e /proc/self/fd/8 ] || exit 2
         if flock -n "$work/source.flock" true; then exit 2; fi
+        if [ -n "${TEST_SERVICE_JOB_TOKEN:-}" ]; then
+            grep -Fxq "$TEST_SERVICE_JOB_TOKEN|executing" "$work/status-$TEST_SERVICE_JOB_TOKEN" || exit 2
+        fi
         printf '%s\n' "$1" >> "$work/service-actions"
         printf '%s\n' "${ASCLASH_RESTART_LIST_TOKEN:-}" > "$work/service-list-token"
         [ ! -f "$work/fail-$1" ] ;;
@@ -426,7 +429,11 @@ case "$1" in
         fi
         printf '%s\n' "${ASCLASH_RESTART_LIST_TOKEN:-}" > "$work/restart-list-token"
         [ ! -f "$work/restart-fails" ] ;;
-    running) exit 0 ;;
+    running)
+        if [ -n "${TEST_SERVICE_JOB_TOKEN:-}" ]; then
+            grep -Fxq "$TEST_SERVICE_JOB_TOKEN|verifying" "$work/status-$TEST_SERVICE_JOB_TOKEN" || exit 2
+        fi
+        exit 0 ;;
     *) exit 2 ;;
 esac
 EOF
@@ -457,6 +464,9 @@ grep -Fxq 'first-restart|failed' "$work/status-first-restart"
 
 cat > "$work/bin/ubus" <<'EOF'
 #!/bin/sh
+if [ -n "${TEST_SERVICE_JOB_TOKEN:-}" ]; then
+    grep -Fxq "$TEST_SERVICE_JOB_TOKEN|verifying" "$work/status-$TEST_SERVICE_JOB_TOKEN" || exit 2
+fi
 if [ -f "$work/ubus-fails" ]; then exit 1; fi
 if [ -f "$work/ubus-transient" ]; then
     rm "$work/ubus-transient"
@@ -513,11 +523,11 @@ if sh "$work/worker" service-job no-boot-change enable; then exit 1; fi
 [ ! -e "$work/status-no-boot-change" ]
 
 : > "$work/service-actions"
-[ "$(sh "$work/worker" service-job manual-start start)" = started ]
+[ "$(TEST_SERVICE_JOB_TOKEN=manual-start sh "$work/worker" service-job manual-start start)" = started ]
 flock "$work/source.flock" true
 grep -Fxq 'manual-start|done' "$work/status-manual-start"
 grep -Fxq manual-start "$work/service-list-token"
-[ "$(sh "$work/worker" service-job manual-stop stop)" = started ]
+[ "$(TEST_SERVICE_JOB_TOKEN=manual-stop sh "$work/worker" service-job manual-stop stop)" = started ]
 flock "$work/source.flock" true
 grep -Fxq 'manual-stop|done' "$work/status-manual-stop"
 [ -z "$(cat "$work/service-list-token")" ]

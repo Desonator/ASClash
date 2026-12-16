@@ -433,17 +433,18 @@ function createKernelManagementSection(runtimeBadges) {
 	const repoInput = E('input', { type: 'text', class: 'cbi-input-text', placeholder: _('owner/repository'), style: 'flex:0 1 14rem;min-width:0;max-width:100%;' });
 	const saveButton = E('button', { class: 'btn' }, _('Save release source'));
 	const status = E('div', { style: `margin:8px 0 0;padding-top:8px;border-top:1px solid ${border};color:${text};` });
-	const statusContent = E('div', {}, _('Checking kernel status...'));
-	const downloadButton = E('button', { class: 'btn' }, _('Download Latest Kernel'));
+	const installedContent = E('div', {}, _('Checking kernel status...'));
+	const releaseContent = E('div', { role: 'status' }, _('Checking latest version…'));
+	const downloadButton = E('button', { class: 'btn', disabled: '' }, _('Download Latest Kernel'));
 	const refreshButton = E('button', { class: 'btn' }, _('Refresh Status'));
 	const restartButton = E('button', { class: 'btn' }, _('Restart Service'));
 	const startStopButton = E('button', { class: 'btn', disabled: '' }, _('Start Service'));
 	const serviceAlert = view_asclash_utils.createInlineAlert(light);
 	const actions = E('div', { style: 'margin:10px 0 0;display:flex;justify-content:center;flex-wrap:wrap;gap:8px;' }, [downloadButton, refreshButton, restartButton, startStopButton]);
-	const candidatePanel = createKernelCandidatePanel(refresh);
+	const candidatePanel = createKernelCandidatePanel(refreshKernel);
 
 	const notice = E('div', { style: `margin: 12px 0 6px; padding: 8px 12px; background: ${light ? '#fff3cd' : 'rgba(255,193,7,0.12)'}; border-left: 4px solid #ffc107; border-radius: 4px; font-size: 12px; color: ${light ? '#856404' : '#fcd34d'};` }, _('Restart Clash service after installing or updating the kernel'));
-	status.appendChild(statusContent);
+	status.append(installedContent, releaseContent);
 	container.appendChild(E('div', { style: 'display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:12px 0;' }, [
 		E('label', { class: 'cbi-value-title', style: 'width:auto;' }, _('Source for the next download')), sourceSelect, repoInput, saveButton
 	]));
@@ -491,7 +492,47 @@ function createKernelManagementSection(runtimeBadges) {
 
 	let repo = OFFICIAL_REPO;
 	let refreshRevision = 0;
+	let installedRevision = 0;
+	let confirmedKernel = null;
 	let downloading = false;
+	const separator = () => E('span', { 'aria-hidden': 'true', style: 'opacity:.55' }, '·');
+	const row = items => E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:4px 0;' }, items);
+
+	async function refreshInstalledKernel() {
+		const revision = ++installedRevision;
+		try {
+			const [installed, arch] = await Promise.all([
+				installedStatus(), view_asclash_utils.detectMihomoArchitecture()
+			]);
+			const current = { ...installed, arch };
+			if (revision !== installedRevision) return current;
+			if (!confirmedKernel || confirmedKernel.installed !== current.installed ||
+			    confirmedKernel.kind !== current.kind || confirmedKernel.version !== current.version ||
+			    confirmedKernel.arch !== current.arch) {
+				const installState = E('strong', {}, installed.installed ? `✅ ${_('Installed')}` : `❌ ${_('Not Installed')}`);
+				installedContent.replaceChildren(row(installed.installed ? [
+					installState, separator(),
+					E('strong', { title: _('Kernel') }, [coreIdentity.coreIcon(installed.kind), ' ', coreIdentity.coreName(installed.kind)])
+				] : [installState]), row([
+					...(installed.installed ? [`📦 ${_('Version')}: ${installed.version}`, separator()] : []),
+					`🏗️ ${_('System Architecture')}: ${arch || _('Unknown')}`
+				]));
+			}
+			confirmedKernel = current;
+			return current;
+		} catch (e) {
+			if (revision === installedRevision && !confirmedKernel)
+				installedContent.textContent = _('Failed to check kernel status: %s').format(e.message);
+			return null;
+		}
+	}
+
+	let installedCheck = refreshInstalledKernel();
+	function refreshKernel() {
+		installedCheck = refreshInstalledKernel();
+		return refresh();
+	}
+
 	async function refresh() {
 		const revision = ++refreshRevision;
 		const selectedRepo = repo;
@@ -499,33 +540,16 @@ function createKernelManagementSection(runtimeBadges) {
 		candidatePanel.refresh(selectedRepo).catch(() => {});
 		downloadButton.disabled = true;
 		if (!downloading) downloadButton.textContent = _('Checking...');
+		releaseContent.textContent = _('Checking latest version…');
 		try {
-			const releaseCheck = latestRelease(selectedRepo).catch(() => null);
-			const [installed, arch] = await Promise.all([
-				installedStatus(), view_asclash_utils.detectMihomoArchitecture()
+			const [installed, release] = await Promise.all([
+				installedCheck, latestRelease(selectedRepo).catch(() => null)
 			]);
 			if (revision !== refreshRevision) return;
-			const separator = () => E('span', { 'aria-hidden': 'true', style: 'opacity:.55' }, '·');
-			const row = items => E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:4px 0;' }, items);
-			const coreIcon = coreIdentity.coreIcon(installed.kind);
-			const installState = E('strong', {}, installed.installed ? `✅ ${_('Installed')}` : `❌ ${_('Not Installed')}`);
-			const rows = [
-				row(installed.installed ? [
-					installState, separator(),
-					E('strong', { title: _('Kernel') }, [coreIcon, ' ', coreIdentity.coreName(installed.kind)])
-				] : [installState]),
-				row([
-					...(installed.installed ? [`📦 ${_('Version')}: ${installed.version}`, separator()] : []),
-					`🏗️ ${_('System Architecture')}: ${arch || _('Unknown')}`
-				])
-			];
-			statusContent.replaceChildren(...rows);
-			const release = await releaseCheck;
-			if (revision !== refreshRevision) return;
-			if (view_asclash_utils.findMihomoReleaseAsset(release, arch)) {
+			if (installed && view_asclash_utils.findMihomoReleaseAsset(release, installed.arch)) {
 				const upToDate = installed.repo?.toLowerCase() === release.repo.toLowerCase() &&
 					normalizeVersion(installed.version) === normalizeVersion(release.version);
-				rows.push(row([
+				releaseContent.replaceChildren(row([
 					`🚀 ${_('Latest Available')}: ${release.version}`,
 					...(upToDate ? [separator(), `✨ ${_('Kernel is up to date')}`] : [])
 				]));
@@ -534,15 +558,14 @@ function createKernelManagementSection(runtimeBadges) {
 					downloadButton.disabled = false;
 				}
 			} else {
-				rows.push(E('div', { style: 'margin-top:5px;color:#dc3545' },
+				releaseContent.replaceChildren(E('div', { style: 'margin-top:5px;color:#dc3545' },
 					selectedRepo.toLowerCase() === PAUSED_REPO ? _('Meow-rs downloads are paused. Select and save another source.')
-						: release ? _('No compatible kernel binary in the latest release.') : _('Failed to check latest version')));
+						: release && installed ? _('No compatible kernel binary in the latest release.') : _('Failed to check latest version')));
 				if (!downloading) downloadButton.textContent = _('Download Latest Kernel');
 			}
-			statusContent.replaceChildren(...rows);
 		} catch (e) {
 			if (revision !== refreshRevision) return;
-			statusContent.textContent = _('Failed to check kernel status: %s').format(e.message);
+			releaseContent.textContent = _('Failed to check latest version');
 			if (!downloading) downloadButton.textContent = _('Download Latest Kernel');
 		}
 	}
@@ -594,10 +617,10 @@ function createKernelManagementSection(runtimeBadges) {
 			ui.addNotification(null, E('p', _('Download failed: %s').format(e.message)), 'error');
 		} finally {
 			downloading = false;
-			await refresh();
+			await refreshKernel();
 		}
 	});
-	refreshButton.addEventListener('click', () => refresh());
+	refreshButton.addEventListener('click', refreshKernel);
 	async function changeService(action) {
 		if (serviceBusy || downloading) return;
 		serviceRevision++;

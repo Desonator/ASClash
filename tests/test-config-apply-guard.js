@@ -366,6 +366,37 @@ async function checkServiceActionAlerts() {
         assert.equal(jobReads, jobStatus === 'busy' ? 0 : 2);
         assert.equal(listReads, phase ? 2 : 0);
     }
+
+    const alerts = [];
+    const servicePhases = ['queued', 'other|verifying', 'executing', 'executing', 'verifying', 'done'];
+    const firewallPhases = ['other|applying', 'building', 'building', 'applying', 'applied'];
+    let token, now = 0;
+    const run = createAction({
+        exec: async (_path, args) => {
+            token = args[1];
+            return { code: 0 };
+        },
+        read: async path => {
+            const phases = path === '/tmp/asclash-config-save.status-' + token ? servicePhases : firewallPhases;
+            const phase = phases.shift() || '';
+            return phase.includes('|') ? phase : token + '|' + phase;
+        }
+    }, { resolveDefault: (promise, fallback) => promise.catch(() => fallback) },
+    message => message, async () => true,
+    () => assert.fail('Valid dispatch rejected'), resolve => { now += 1000; resolve(); }, { now: () => now });
+    assert.equal(await run('restart', (message, tone) => alerts.push([message, tone]), 15000), true);
+    assert.deepEqual(servicePhases, []);
+    assert.deepEqual(firewallPhases, []);
+    assert.deepEqual(alerts, [
+        ['Sending the service command to the router…', 'pending'],
+        ['The router accepted the command. Waiting for the service operation to begin…', 'pending'],
+        ['Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.', 'pending'],
+        ['The service operation finished. Verifying its state in OpenWrt…', 'pending'],
+        ['Clash is running. Checking firewall lists…', 'pending'],
+        ['Preparing firewall lists. Checking provider data and the active policy…', 'pending'],
+        ['Applying firewall lists to nftables…', 'pending'],
+        ['Clash is running. Firewall lists are ready.', 'success']
+    ]);
 }
 
 async function checkRequestedApply() {

@@ -9,6 +9,8 @@ trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 sed -n -e '/^update_rules() {/,/^}/p' \
     -e '/^is_ipcidr_whitelist_mode() {/,/^}/p' \
     -e '/^live_fake_ip_policy_matches() {/,/^}/p' \
+    -e '/^set_list_progress() {/,/^}/p' \
+    -e '/^write_requested_list_progress() {/,/^}/p' \
     -e '/^run_requested_update() {/,/^}/p' \
     -e '/^run_update_cycle() {/,/^}/p' \
     -e '/^publish_fakeip_list_file() {/,/^}/p' \
@@ -243,6 +245,25 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     fi
     [ "$checked:$locked" = true:false ]
     [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-stale-core")" = 'stale-core|failed' ]
+)
+(
+    . "$TEST_DIR/update-function.sh"
+    ASCLASH_LIST_PROGRESS_FILE="$TEST_DIR/requested-list-progress"
+    ASCLASH_PROGRESS_ID=update-fixture
+    ASCLASH_UPDATE_DEFERRED=false
+    fixture_update() {
+        set_list_progress building
+        [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-$1")" = "$1|building" ] || return 1
+        set_list_progress applying
+        [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-$1")" = "$1|applying" ] || return 1
+        grep -q '^update-fixture|applying|' "$ASCLASH_LIST_PROGRESS_FILE" || return 1
+        set_list_progress applied
+        [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-$1")" = "$1|applying" ]
+    }
+    run_requested_update active-job fixture_update
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-active-job")" = 'active-job|applied' ]
+    set_list_progress building
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-active-job")" = 'active-job|applied' ]
 )
 (
     . "$TEST_DIR/update-function.sh"

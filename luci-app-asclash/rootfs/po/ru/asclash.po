@@ -602,6 +602,9 @@ msgstr "Ядро установлено. Служба Clash остановлен
 msgid "Checking kernel status..."
 msgstr "Проверка состояния ядра..."
 
+msgid "Checking latest version…"
+msgstr "Проверяем наличие обновления ядра…"
+
 msgid "Failed to check kernel status: %s"
 msgstr "Не удалось проверить состояние ядра: %s"
 
@@ -1912,6 +1915,27 @@ msgstr "Не удалось подтвердить запуск Clash. Пров�
 
 msgid "Clash is starting…"
 msgstr "Служба Clash запускается…"
+
+msgid "Sending the service command to the router…"
+msgstr "Передаём команду управления службой роутеру…"
+
+msgid "The router accepted the command. Waiting for the service operation to begin…"
+msgstr "Роутер принял команду. Ожидаем начала операции…"
+
+msgid "Clash is starting. Preparing the configuration, firewall and DNS."
+msgstr "Запускаем Clash. Подготавливаем конфигурацию, firewall и DNS."
+
+msgid "Clash is stopping. Restoring DNS and removing interception rules."
+msgstr "Останавливаем Clash. Восстанавливаем DNS и убираем правила перехвата."
+
+msgid "The service operation finished. Verifying its state in OpenWrt…"
+msgstr "Операция завершилась. Проверяем состояние службы в OpenWrt…"
+
+msgid "Preparing firewall lists. Checking provider data and the active policy…"
+msgstr "Подготавливаем списки firewall. Проверяем данные провайдеров правил и действующую политику…"
+
+msgid "Applying firewall lists to nftables…"
+msgstr "Применяем списки firewall в nftables…"
 
 msgid "Clash is stopping…"
 msgstr "Служба Clash останавливается…"

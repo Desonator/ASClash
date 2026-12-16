@@ -368,22 +368,28 @@ async function updateListsAfterReload(timeoutMs) {
     return waitForRequestedListUpdate(token, Date.now() + timeoutMs);
 }
 
-async function waitForRequestedListUpdate(token, deadline) {
+async function waitForRequestedListUpdate(token, deadline, onProgress) {
     while (Date.now() < deadline) {
         const status = await L.resolveDefault(fs.read(LIST_PROGRESS_PATH + '.status-' + token), '');
         const [job, phase] = status.trim().split('|');
-        if (job === token && ['applied', 'failed', 'deferred'].includes(phase))
-            return { phase };
+        if (job === token) {
+            if (['applied', 'failed', 'deferred'].includes(phase)) return { phase };
+            onProgress?.(phase);
+        }
         await new Promise(resolve => setTimeout(resolve, 750));
     }
     return null;
 }
 
-async function waitForServiceJob(token, deadline) {
+async function waitForServiceJob(token, deadline, onProgress) {
     while (Date.now() < deadline) {
         const status = await L.resolveDefault(fs.read('/tmp/asclash-config-save.status-' + token), '');
-        if (status.trim() === token + '|done') return true;
-        if (status.trim() === token + '|failed') return false;
+        const [job, phase] = status.trim().split('|');
+        if (job === token) {
+            if (phase === 'done') return true;
+            if (phase === 'failed') return false;
+            onProgress(phase);
+        }
         await new Promise(resolve => setTimeout(resolve, 750));
     }
     return false;
@@ -438,28 +444,48 @@ function createInlineAlert(light) {
 
 async function runClashServiceAction(action, show, timeoutMs = 90000) {
     const messages = {
-        start: [ _('Clash is starting…'), _('Could not confirm that Clash started. Check the system log.') ],
-        stop: [ _('Clash is stopping…'), _('Could not confirm that Clash stopped. Check the system log.') ],
+        start: [ _('Clash is starting. Preparing the configuration, firewall and DNS.'), _('Could not confirm that Clash started. Check the system log.') ],
+        stop: [ _('Clash is stopping. Restoring DNS and removing interception rules.'), _('Could not confirm that Clash stopped. Check the system log.') ],
         restart: [ _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.'),
             _('The Clash restart could not be confirmed. Check the system log.') ]
     };
-    const [pending, unconfirmed] = messages[action];
-    show(pending, 'pending');
+    const [executing, unconfirmed] = messages[action];
+    const serviceProgress = {
+        queued: _('The router accepted the command. Waiting for the service operation to begin…'),
+        executing,
+        verifying: _('The service operation finished. Verifying its state in OpenWrt…')
+    };
+    const firewallProgress = {
+        building: _('Preparing firewall lists. Checking provider data and the active policy…'),
+        applying: _('Applying firewall lists to nftables…')
+    };
+    let lastMessage;
+    const report = message => {
+        if (!message || message === lastMessage) return;
+        lastMessage = message;
+        show(message, 'pending');
+    };
+    report(_('Sending the service command to the router…'));
     try {
         const token = Date.now() + '-' + Math.random().toString(36).slice(2);
         const args = action === 'restart' ? ['restart-service', token, 'lists'] : ['service-job', token, action];
         // A disconnected RPC can still have dispatched the worker.
         const launch = await L.resolveDefault(fs.exec(CONFIG_SAVE_HELPER, args), null);
         if (launch && launch.code !== 0) throw configOperationError(launch, unconfirmed);
+        if (launch?.code === 0) report(serviceProgress.queued);
         const deadline = Date.now() + timeoutMs;
-        if (!await waitForServiceJob(token, deadline)) {
+        if (!await waitForServiceJob(token, deadline, phase => {
+            if (Object.hasOwn(serviceProgress, phase)) report(serviceProgress[phase]);
+        })) {
             show(unconfirmed, 'warning');
             return null;
         }
         let progress;
         if (action !== 'stop') {
-            show(_('Clash is running. Checking firewall lists…'), 'pending');
-            progress = await waitForRequestedListUpdate(token, deadline);
+            report(_('Clash is running. Checking firewall lists…'));
+            progress = await waitForRequestedListUpdate(token, deadline, phase => {
+                if (Object.hasOwn(firewallProgress, phase)) report(firewallProgress[phase]);
+            });
         }
         const running = await getClashRunning(null);
         if (running !== (action !== 'stop')) {

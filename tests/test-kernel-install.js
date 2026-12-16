@@ -174,7 +174,8 @@ const officialRepo = 'MetaCubeX/mihomo';
 const alternativeRepo = 'legiz-ru/Prizrak-Core';
 
 async function openKernelSection({ latestRelease, detectArchitecture = async () => 'arm64', installKernel,
-	installedStatus = async () => ({ installed: false }), getServiceState, runClashServiceAction }) {
+	installedStatus = async () => ({ installed: false }), readRepository = async () => officialRepo,
+	getServiceState, runClashServiceAction }) {
 	const elements = new Map();
 	const createElement = (tag, _attributes, children) => {
 		const element = {
@@ -213,36 +214,82 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 		installedStatus,
 		latestRelease,
 		installKernel,
-		readRepository: async () => officialRepo,
+		readRepository,
 		saveRepository: async () => {},
 		ui: { addNotification() {} }
 	};
 	const makeSection = new Function(...Object.keys(dependencies),
+		source.slice(source.indexOf('function normalizeVersion('), source.indexOf('function interceptionCounters(')) +
 		source.slice(end, source.lastIndexOf('return L.Class.extend(')) + '\nreturn createKernelManagementSection;');
 	makeSection(...Object.values(dependencies))({ append() {} });
 	await new Promise(setImmediate);
 	return elements;
 }
 
+async function checkInstalledKernelIndependentOfUpdates() {
+	let selectSource, finishRelease;
+	const pendingSource = new Promise(resolve => { selectSource = resolve; });
+	const pendingRelease = new Promise(resolve => { finishRelease = resolve; });
+	let installed = { installed: true, kind: 'Prizrak-Core', version: 'v1.19.35-r1', repo: alternativeRepo };
+	let releaseCalls = 0;
+	const elements = await openKernelSection({
+		readRepository: () => pendingSource,
+		installedStatus: async () => installed,
+		latestRelease: async () => {
+			if (++releaseCalls === 1) return pendingRelease;
+			throw new Error('GitHub unavailable');
+		}
+	});
+	const local = elements.get('Checking kernel status...');
+	const remote = elements.get('Checking latest version…');
+	const localRows = local.children;
+	assert.match(JSON.stringify(localRows), /Installed.*Prizrak-Core.*v1\.19\.35-r1.*arm64/);
+	assert.equal(releaseCalls, 0);
+	selectSource(alternativeRepo);
+	await new Promise(setImmediate);
+	assert.equal(releaseCalls, 1);
+	assert.equal(local.children, localRows);
+	assert.equal(remote.textContent, 'Checking latest version…');
+	finishRelease({ repo: alternativeRepo, version: 'v1.19.35-r1', compatible: true, url: 'https://example.test/core.gz' });
+	await new Promise(setImmediate);
+	assert.match(JSON.stringify(remote.children), /Latest Available.*v1\.19\.35-r1.*Kernel is up to date/);
+	assert.equal(local.children, localRows);
+
+	await elements.get('Refresh Status').click();
+	assert.match(JSON.stringify(remote.children), /Failed to check latest version/);
+	assert.equal(local.children, localRows);
+	installed = { installed: false };
+	await elements.get('Refresh Status').click();
+	assert.match(JSON.stringify(local.children), /Not Installed.*arm64/);
+	assert.doesNotMatch(JSON.stringify(local.children), /v1\.19\.35-r1/);
+}
+
 async function checkStaleReleaseRefresh() {
 	let finishOld;
 	const oldRelease = new Promise(resolve => { finishOld = resolve; });
+	let installedChecks = 0;
 	const elements = await openKernelSection({
-		installedStatus: async () => ({ installed: true, kind: 'Prizrak-Core', version: 'v1.19.34-r4' }),
+		installedStatus: async () => {
+			installedChecks++;
+			return { installed: true, kind: 'Prizrak-Core', version: 'v1.19.34-r4' };
+		},
 		latestRelease: repo => repo === officialRepo ? oldRelease : Promise.resolve({ repo, compatible: false })
 	});
 	const status = elements.get('Checking kernel status...');
+	const release = elements.get('Checking latest version…');
 	assert.match(JSON.stringify(status.children), /Installed.*Prizrak-Core.*v1\.19\.34-r4.*arm64/);
 	assert.doesNotMatch(JSON.stringify(status.children), /Latest Available|up to date/);
 	elements.get('source').value = 'prizrak';
 	await elements.get('Save release source').click();
 	const download = elements.get('Download Latest Kernel');
-	assert.match(JSON.stringify(status.children), /No compatible kernel binary/);
+	assert.match(JSON.stringify(release.children), /No compatible kernel binary/);
+	assert.equal(installedChecks, 1);
 	assert.equal(download.disabled, true);
 
 	finishOld({ repo: officialRepo, version: 'old-version', compatible: true });
 	await new Promise(setImmediate);
-	assert.match(JSON.stringify(status.children), /No compatible kernel binary/);
+	assert.match(JSON.stringify(release.children), /No compatible kernel binary/);
+	assert.doesNotMatch(JSON.stringify(release.children), /old-version/);
 	assert.equal(download.disabled, true);
 }
 
@@ -295,6 +342,7 @@ async function checkRepositorySave() {
 (async () => {
 	await checkKernelIdentity();
 	await checkDraftOnSourceSwitch();
+	await checkInstalledKernelIndependentOfUpdates();
 	await checkStaleReleaseRefresh();
 	await checkDownloadOnSourceSwitch();
 	await checkRepositorySave();

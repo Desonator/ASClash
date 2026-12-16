@@ -998,6 +998,9 @@ msgstr "内核进程已停止"
 msgid "Checking kernel status..."
 msgstr "正在检查内核状态..."
 
+msgid "Checking latest version…"
+msgstr "正在检查内核的最新版本…"
+
 msgid "Installed"
 msgstr "已安装"
 
@@ -1895,6 +1898,27 @@ msgstr "无法确认 Clash 已启动。请检查系统日志。"
 
 msgid "Clash is starting…"
 msgstr "Clash 正在启动…"
+
+msgid "Sending the service command to the router…"
+msgstr "正在向路由器发送服务命令…"
+
+msgid "The router accepted the command. Waiting for the service operation to begin…"
+msgstr "路由器已接受命令，正在等待服务操作开始…"
+
+msgid "Clash is starting. Preparing the configuration, firewall and DNS."
+msgstr "正在启动 Clash，并准备配置、防火墙和 DNS。"
+
+msgid "Clash is stopping. Restoring DNS and removing interception rules."
+msgstr "正在停止 Clash，并恢复 DNS 和移除流量拦截规则。"
+
+msgid "The service operation finished. Verifying its state in OpenWrt…"
+msgstr "服务操作已结束，正在 OpenWrt 中确认服务状态…"
+
+msgid "Preparing firewall lists. Checking provider data and the active policy…"
+msgstr "正在准备防火墙列表，并检查规则提供者数据和当前策略…"
+
+msgid "Applying firewall lists to nftables…"
+msgstr "正在将防火墙列表应用到 nftables…"
 
 msgid "Clash is stopping…"
 msgstr "Clash 正在停止…"

@@ -319,7 +319,10 @@ set_list_progress() {
     mkdir -p "$(dirname "$ASCLASH_LIST_PROGRESS_FILE")" 2>/dev/null || return 1
     local tmp_file="${ASCLASH_LIST_PROGRESS_FILE}.$$"
     printf '%s|%s|%s\n' "$ASCLASH_PROGRESS_ID" "$phase" "$updated_at" > "$tmp_file" || return 1
-    mv -f "$tmp_file" "$ASCLASH_LIST_PROGRESS_FILE"
+    mv -f "$tmp_file" "$ASCLASH_LIST_PROGRESS_FILE" || return 1
+    case "$phase:${ASCLASH_REQUESTED_PROGRESS_TOKEN:-}" in
+        building:?*|applying:?*) write_requested_list_progress "$ASCLASH_REQUESTED_PROGRESS_TOKEN" "$phase" || : ;;
+    esac
 }
 
 # /proc/uptime is monotonic and available on OpenWrt without GNU date.
@@ -6148,15 +6151,25 @@ run_periodic_update() {
     run_prepared_update update ready "${1:-}"
 }
 
+write_requested_list_progress() {
+    local token="$1" phase="$2" path tmp
+    path="$ASCLASH_LIST_PROGRESS_FILE.status-$token"
+    tmp=$(mktemp "$path.XXXXXX") || return 1
+    if ! printf '%s|%s\n' "$token" "$phase" > "$tmp" || ! mv -f "$tmp" "$path"; then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
 run_requested_update() {
-    local token="$1" phase path tmp
+    local token="$1" phase
     shift
     case "$token" in ''|*[!a-zA-Z0-9-]*) return 2 ;; esac
     [ "${#token}" -le 64 ] || return 2
     mkdir -p "${ASCLASH_LIST_PROGRESS_FILE%/*}" || return 1
     find "${ASCLASH_LIST_PROGRESS_FILE%/*}" -maxdepth 1 -type f \
         -name "${ASCLASH_LIST_PROGRESS_FILE##*/}.status-*" -mtime +0 -exec rm -f -- {} + 2>/dev/null
-    path="$ASCLASH_LIST_PROGRESS_FILE.status-$token"
+    local ASCLASH_REQUESTED_PROGRESS_TOKEN="$token"
 
     if ! "$@" "$token"; then
         phase=failed
@@ -6165,11 +6178,7 @@ run_requested_update() {
     else
         phase=applied
     fi
-    tmp=$(mktemp "$path.XXXXXX") || return 1
-    if ! printf '%s|%s\n' "$token" "$phase" > "$tmp" || ! mv -f "$tmp" "$path"; then
-        rm -f "$tmp"
-        return 1
-    fi
+    write_requested_list_progress "$token" "$phase" || return 1
     [ "$phase" != failed ]
 }
 
