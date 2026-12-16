@@ -81,43 +81,40 @@ async function runInstall(state, loseStartResponse) {
 }
 
 async function checkRestartButton() {
-	const start = source.indexOf("restartButton.addEventListener('click', async function()");
-	const end = source.indexOf('\n\treturn container;', start);
-	assert.ok(start >= 0 && end > start);
-	const bind = new Function('restartButton', 'view_asclash_utils', 'ui', 'E', '_', 'refresh',
-		source.slice(start, end));
-	const cases = [
-		{ restarted: false, running: true, phase: 'applied', tone: 'warning', checks: 0 },
-		{ restarted: true, running: true, phase: 'deferred', tone: 'warning', checks: 1 },
-		{ restarted: true, running: true, phase: 'failed', tone: 'warning', checks: 1 },
-		{ restarted: true, running: true, phase: null, tone: 'warning', checks: 1 },
-		{ restarted: true, running: false, phase: 'applied', tone: 'warning', checks: 1 },
-		{ restarted: true, running: true, phase: 'applied', tone: 'info', checks: 1 }
-	];
-	for (const test of cases) {
-		const notifications = [];
-		let runningChecks = 0;
-		let refreshes = 0;
-		const button = { disabled: false, addEventListener(_event, handler) { this.click = handler; } };
-		bind(button, {
-			restartCoreWithLists: async timeout => {
-				assert.equal(timeout, 90000);
-				assert.equal(button.disabled, true);
-				return { restarted: test.restarted, progress: test.phase ? { phase: test.phase } : null };
-			},
-			getClashRunning: async () => {
-				runningChecks++;
-				return test.running;
-			}
-		}, { addNotification(_title, text, tone) { notifications.push({ text, tone }); } },
-		(_tag, text) => text, text => text, async () => { refreshes++; });
-		await button.click();
-		assert.equal(notifications.at(-1).tone, test.tone);
-		assert.equal(notifications.some(({ text }) => text === 'Clash service restarted successfully.'), test.tone === 'info');
-		assert.equal(runningChecks, test.checks);
-		assert.equal(refreshes, test.tone === 'info' ? 1 : 0);
-		assert.equal(button.disabled, false);
-	}
+	let running = true;
+	let finish;
+	const calls = [];
+	const elements = await openKernelSection({
+		latestRelease: async () => null,
+		getServiceState: () => running,
+		runClashServiceAction: async (action, show) => {
+			calls.push(action);
+			show('Pending', 'pending');
+			if (action === 'stop') await new Promise(resolve => { finish = resolve; });
+			running = action !== 'stop';
+			show('Done', 'success');
+			return running;
+		}
+	});
+	const toggle = elements.get('Start Service');
+	const restart = elements.get('Restart Service');
+	assert.equal(toggle.textContent, 'Stop Service');
+	const stopping = toggle.click();
+	assert.equal(toggle.disabled, true);
+	assert.equal(restart.disabled, true);
+	assert.deepEqual(elements.get('service alerts'), { text: 'Pending', tone: 'pending' });
+	await restart.click();
+	assert.deepEqual(calls, ['stop']);
+	finish();
+	await stopping;
+	assert.equal(toggle.textContent, 'Start Service');
+	await toggle.click();
+	assert.equal(toggle.textContent, 'Stop Service');
+	await restart.click();
+	assert.deepEqual(calls, ['stop', 'start', 'restart']);
+	assert.deepEqual(elements.get('service alerts'), { text: 'Done', tone: 'success' });
+	assert.equal(restart.disabled, false);
+	assert.equal(toggle.disabled, false);
 }
 
 async function checkDraftOnSourceSwitch() {
@@ -177,11 +174,11 @@ const officialRepo = 'MetaCubeX/mihomo';
 const alternativeRepo = 'legiz-ru/Prizrak-Core';
 
 async function openKernelSection({ latestRelease, detectArchitecture = async () => 'arm64', installKernel,
-	installedStatus = async () => ({ installed: false }) }) {
+	installedStatus = async () => ({ installed: false }), getServiceState, runClashServiceAction }) {
 	const elements = new Map();
 	const createElement = (tag, _attributes, children) => {
 		const element = {
-			style: {}, isConnected: false, value: '', textContent: children,
+			style: {}, isConnected: !!getServiceState, value: '', textContent: children,
 			children: Array.isArray(children) ? children : [children],
 			append(...items) { this.children.push(...items); },
 			appendChild(item) { this.children.push(item); },
@@ -197,11 +194,20 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 		_: value => value.includes('%s') ? { format: text => value.replace('%s', text) } : value,
 		view_asclash_utils: {
 			isLightTheme: () => true,
+			createInlineAlert: () => {
+				const element = {};
+				elements.set('service alerts', element);
+				return { element, show: (text, tone) => Object.assign(element, { text, tone }) };
+			},
+			getClashRunning: async () => getServiceState(),
+			runClashServiceAction,
 			detectMihomoArchitecture: detectArchitecture,
 			findMihomoReleaseAsset: release => release?.compatible ? { browser_download_url: release.url } : null
 		},
 		coreIdentity: { coreIcon: () => '', coreName: kind => kind },
 		createKernelCandidatePanel: () => ({ panel: {}, refresh: async () => {} }),
+		document: { hidden: false },
+		updateRuntimeBadges: async () => ({ serviceRunning: getServiceState() }),
 		setTimeout: () => {}, setInterval: () => {},
 		OFFICIAL_REPO: officialRepo, PRIZRAK_REPO: alternativeRepo, PAUSED_REPO: 'paused/repo', REPO_PATTERN: /\//,
 		installedStatus,

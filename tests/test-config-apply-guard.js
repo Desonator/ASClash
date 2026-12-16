@@ -91,7 +91,7 @@ async function checkRestartLoopAlert() {
 
 async function checkRequestedListUpdate() {
     const start = utils.indexOf('async function updateListsAfterReload(');
-    const end = utils.indexOf('async function restartCoreWithLists(', start);
+    const end = utils.indexOf('async function waitForServiceJob(', start);
     const createUpdater = new Function('execDetached', 'fs', 'L', 'setTimeout', `
         const LIST_PROGRESS_PATH = '/tmp/clash/asclash-list-progress';
         ${utils.slice(start, end)}
@@ -120,33 +120,23 @@ async function checkRequestedListUpdate() {
 }
 
 async function checkFastManualRestart() {
-    const start = config.indexOf('async function restartService()');
+    const start = config.indexOf('async function runServiceAction(');
     const end = config.indexOf('function loadScript(', start);
     assert.ok(start >= 0 && end > start);
-    const createRestart = new Function('view_asclash_utils', 'getServiceStatus', 'ui', 'E', '_',
+    const createRestart = new Function('view_asclash_utils', 'getServiceStatus', 'serviceAlert', '_',
         'startStopButton', 'restartButton', serviceActionGuard + config.slice(start, end) + '\nreturn restartService;');
-    const notifications = [];
     const startStopButton = { disabled: false, textContent: 'Stop Service' };
     const restartButton = { disabled: false };
-    let pid = 101;
-    let statusChecks = 0;
     const restart = createRestart({
-        restartCoreWithLists: async timeout => {
-            assert.equal(timeout, 90000);
+        runClashServiceAction: async action => {
+            assert.equal(action, 'restart');
             assert.equal(startStopButton.disabled, true);
             assert.equal(restartButton.disabled, true);
-            pid = 202;
-            return { restarted: true, progress: { phase: 'applied' } };
+            return true;
         }
-    }, async () => {
-        statusChecks++;
-        assert.equal(pid, 202);
-        return true;
-    }, { addNotification(_title, text) { notifications.push(text); } }, (_tag, text) => text,
+    }, () => assert.fail('Re-read already confirmed state'), { show() {} },
     text => text, startStopButton, restartButton);
     await restart();
-    assert.equal(statusChecks, 1);
-    assert.equal(notifications.at(-1), 'Clash service restarted successfully.');
     assert.equal(startStopButton.textContent, 'Stop Service');
     assert.equal(startStopButton.disabled, false);
     assert.equal(restartButton.disabled, false);
@@ -162,6 +152,7 @@ async function checkManualActionsAreExclusive() {
     const createActions = new Function('fs', 'view_asclash_utils', 'ui', 'E', '_', 'startStopButton', 'restartButton',
         'validateAndStageConfig', 'editorButtons', 'L', 'setTimeout', 'window', `
         ${config.slice(start, end)}
+        const serviceAlert = { show() {} };
         const fakeIPBase = null, sourcePanel = { showEditorStatus() {} };
         updateConfigControls = () => { editorButtons.disabled = serviceActionInProgress; };
         ${config.slice(editorStart, editorEnd)}
@@ -227,14 +218,12 @@ async function checkManualActionsAreExclusive() {
                 await dispatch(args[3]).catch(error => assert.equal(error.message, 'Injected service action failure'));
                 return { code: 1, stderr: 'Injected worker failure' };
             }
-            assert.deepEqual(args, ['service-state', args[1]]);
-            return dispatch(args[1]);
+            assert.fail('Unexpected worker invocation: ' + args);
         } }, {
             getClashRunning: async () => running,
-            getListProgress: async () => '',
             writeFile: async () => { sourceWrites++; },
             discardStagedConfig: async () => {},
-            restartCoreWithLists: () => dispatch('restart')
+            runClashServiceAction: action => dispatch(action).catch(() => null)
         }, { addNotification() {} }, (_tag, text) => text,
         text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text,
         startStopButton, restartButton, scope => dispatch(scope === 'restart-worker' ? 'stage-restart-worker' : 'stage-reload'), editorButtons,
@@ -268,82 +257,122 @@ async function checkServiceStateTransaction() {
     const start = config.indexOf('async function runServiceAction(');
     const end = config.indexOf('async function restartService()', start);
     assert.ok(start >= 0 && end > start);
-    const createToggle = new Function('fs', 'view_asclash_utils', 'getServiceStatus', 'ui', 'E', '_',
+    const createToggle = new Function('view_asclash_utils', 'getServiceStatus', 'serviceAlert', '_',
         'startStopButton', 'restartButton', serviceActionGuard + config.slice(start, end) + '\nreturn toggleService;');
-    for (const { running, code, status, label, tone } of [
-        { running: null, label: 'Start Service', tone: 'error' },
-        { running: false, code: 75, label: 'Start Service', tone: 'error' },
-        { running: false, code: 1, status: 'unconfirmed', label: 'Start Service', tone: 'error' },
-        { running: false, code: 0, status: 'running', label: 'Stop Service', tone: 'info' },
-        { running: false, code: 1, status: 'running', label: 'Stop Service', tone: 'error' },
-        { running: true, code: 0, status: 'stopped', label: 'Start Service' },
-        { running: true, code: 1, status: 'unconfirmed', label: 'Stop Service', tone: 'error' }
+    for (const { running, result, after, label, tone } of [
+        { running: null, label: 'Start Service', tone: 'warning' },
+        { running: false, result: null, after: false, label: 'Start Service' },
+        { running: false, result: null, after: true, label: 'Stop Service' },
+        { running: false, result: true, label: 'Stop Service' },
+        { running: true, result: false, label: 'Start Service' },
+        { running: true, result: null, after: null, label: 'Stop Service' }
     ]) {
         const calls = [];
         const tones = [];
         const button = { disabled: false, textContent: running ? 'Stop Service' : 'Start Service' };
+        let reads = 0;
         const toggle = createToggle({
-            exec: async (path, args) => {
-                assert.equal(path, '/opt/clash/bin/asclash-config-save');
-                calls.push(args);
-                return { code, stdout: status };
+            runClashServiceAction: async action => {
+                calls.push(action);
+                return result;
             }
-        }, {
-            getListProgress: async () => '',
-            monitorListProgress() {},
-            waitForListProgress: async () => ({ phase: 'applied' })
         }, async fallback => {
             assert.equal(fallback, null);
-            return running;
+            return reads++ === 0 ? running : after;
         },
-        { addNotification(_title, _message, tone) { tones.push(tone); } }, (_tag, text) => text,
-        text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text, button, null);
+        { show(_message, tone) { tones.push(tone); } }, text => text, button, null);
         await toggle();
-        assert.deepEqual(calls, running === null ? [] : [['service-state', running ? 'stop' : 'start']]);
+        assert.deepEqual(calls, running === null ? [] : [running ? 'stop' : 'start']);
         assert.equal(tones.at(-1), tone);
         assert.equal(button.disabled, false);
         assert.equal(button.textContent, label);
     }
 }
 
-async function checkRequestedRestart() {
-    const start = utils.indexOf('async function waitForRequestedListUpdate(');
-    const end = utils.indexOf('async function watchListProgress(', start);
-    const createRestart = new Function('fs', 'L', 'setTimeout', `
+function checkInlineAlert() {
+    const start = utils.indexOf('function createInlineAlert(');
+    const end = utils.indexOf('async function runClashServiceAction(', start);
+    const createAlert = new Function('E', utils.slice(start, end) + '\nreturn createInlineAlert;')(
+        (tag, attrs) => {
+            assert.equal(tag, 'div');
+            assert.equal(attrs.role, 'status');
+            assert.equal(attrs['aria-atomic'], 'true');
+            return { hidden: Object.hasOwn(attrs, 'hidden'), style: {}, dataset: {} };
+        });
+    const light = createAlert(true);
+    const dark = createAlert(false);
+    assert.equal(light.element.hidden, true);
+    light.show('Checking firewall lists…');
+    assert.equal(light.element.hidden, false);
+    assert.equal(light.element.dataset.tone, 'pending');
+    light.show('Lists applied.', 'success');
+    dark.show('Lists applied.', 'success');
+    assert.notEqual(light.element.style.color, dark.element.style.color);
+    assert.equal(light.element.dataset.tone, 'success');
+    assert.equal(light.element.textContent, 'Lists applied.');
+    light.show('');
+    assert.equal(light.element.hidden, true);
+    assert.equal(light.element.textContent, '');
+}
+
+async function checkServiceActionAlerts() {
+    const readStart = utils.indexOf('async function waitForRequestedListUpdate(');
+    const alertStart = utils.indexOf('async function runClashServiceAction(');
+    const createAction = new Function('fs', 'L', '_', 'getClashRunning', 'configOperationError', 'setTimeout', 'Date', `
         const CONFIG_SAVE_HELPER = '/opt/clash/bin/asclash-config-save';
         const LIST_PROGRESS_PATH = '/tmp/clash/asclash-list-progress';
-        ${utils.slice(start, end)}
-        return restartCoreWithLists;
+        ${utils.slice(readStart, utils.indexOf('async function applyStagedConfigWithRestart(', readStart))}
+        ${utils.slice(alertStart, utils.indexOf('async function detectMihomoArchitecture(', alertStart))}
+        return runClashServiceAction;
     `);
+    for (const [action, jobStatus, phase, procd, expected, tones] of [
+        ['stop', 'done', null, false, false, ['pending', 'success']],
+        ['stop', 'done', null, true, null, ['pending', 'warning']],
+        ['start', 'done', 'applied', true, true, ['pending', 'pending', 'success']],
+        ['start', 'done', 'deferred', true, true, ['pending', 'pending', 'warning']],
+        ['start', 'done', 'missing', true, true, ['pending', 'pending', 'warning']],
+        ['restart', 'done', 'failed', true, true, ['pending', 'pending', 'warning']],
+        ['restart', 'failed', null, true, null, ['pending', 'warning']],
+        ['start', 'busy', null, false, null, ['pending', 'error']]
+    ]) {
+        const alerts = [];
+        let token, jobReads = 0, listReads = 0, now = 0;
+        const run = createAction({
+            exec: async (path, args) => {
+                assert.equal(path, '/opt/clash/bin/asclash-config-save');
+                token = args[1];
+                assert.deepEqual(args, action === 'restart' ? ['restart-service', token, 'lists'] :
+                    ['service-job', token, action]);
+                if (jobStatus === 'busy') return { code: 75, stderr: 'Busy' };
+                throw new Error('RPC response lost after dispatch');
+            },
+            read: async path => {
+                if (path === '/tmp/asclash-config-save.status-' + token) {
+                    assert.notEqual(jobStatus, 'busy', 'Polled after a rejected action');
+                    return ++jobReads === 1 ? 'other|done' : token + '|' + jobStatus;
+                }
+                assert.ok(phase, 'Unexpected list status read');
+                assert.equal(path, '/tmp/clash/asclash-list-progress.status-' + token);
+                assert.match(alerts.at(-1).message, /Checking firewall lists/);
+                return ++listReads === 1 || phase === 'missing' ? 'other|applied' : token + '|' + phase;
+            }
+        }, { resolveDefault: (promise, fallback) => promise.catch(() => fallback) },
+        message => message.includes('%s') ? { format: value => message.replace('%s', value) } : message,
+        async fallback => { assert.equal(fallback, null); return procd; },
+        launch => new Error(launch.stderr), resolve => { now += 1000; resolve(); }, { now: () => now });
+        assert.equal(await run(action, (message, tone) => alerts.push({ message, tone }), 2500), expected);
+        assert.deepEqual(alerts.map(alert => alert.tone), tones);
+        if (phase === 'missing') assert.match(alerts.at(-1).message, /list application could not be confirmed/);
+        assert.equal(jobReads, jobStatus === 'busy' ? 0 : 2);
+        assert.equal(listReads, phase ? 2 : 0);
+    }
+}
+
+async function checkRequestedApply() {
     const resolveDefault = { resolveDefault: (promise, fallback) => promise.catch(() => fallback) };
-    const rejected = createRestart({
-        exec: async () => ({ code: 1 }),
-        read: () => assert.fail('Polled after a rejected restart')
-    }, resolveDefault);
-    assert.deepEqual(await rejected(90000), { restarted: false });
-
     let token;
-    let restartReads = 0;
-    let listReads = 0;
-    const restart = createRestart({
-        exec: async (_path, args) => {
-            token = args[1];
-            assert.deepEqual(args, ['restart-service', token, 'lists']);
-            throw new Error('Lost RPC reply after dispatch');
-        },
-        read: async path => {
-            if (path === '/tmp/asclash-config-save.status-' + token)
-                return ++restartReads === 1 ? 'other|done' : token + '|done';
-            assert.equal(path, '/tmp/clash/asclash-list-progress.status-' + token);
-            return ++listReads === 1 ? 'other|applied' : token + '|failed';
-        }
-    }, resolveDefault, resolve => resolve());
-    assert.deepEqual(await restart(90000), { restarted: true, progress: { phase: 'failed' } });
-    assert.equal(restartReads, 2);
-    assert.equal(listReads, 2);
-
     const applyStart = utils.indexOf('async function applyStagedConfigWithRestart(');
-    const applyEnd = utils.indexOf('async function watchListProgress(', applyStart);
+    const applyEnd = utils.indexOf('function createInlineAlert(', applyStart);
     const createApply = new Function('fs', 'L', 'discardStagedConfig', 'waitForRequestedListUpdate', 'setTimeout',
         `const CONFIG_SAVE_HELPER = '/opt/clash/bin/asclash-config-save'; ${utils.slice(applyStart, applyEnd)}
         return applyStagedConfigWithRestart;`);
@@ -485,15 +514,14 @@ async function checkSavePairReply(reply) {
     assert.equal(cleaned, false);
 }
 
-function createSettingsForm(read, helpers, notifications = []) {
+function createSettingsForm(read, helpers) {
     const settings = fs.readFileSync(path.join(path.dirname(configPath), 'settings.js'), 'utf8');
-    return new Function('fs', 'view_asclash_utils', 'ui', 'E', '_',
+    return new Function('fs', 'view_asclash_utils', '_',
         'transformProxyMode', 'normalizeDhcpIPv4', 'removeLegacyDeviceDirectRules',
         settings.slice(settings.indexOf('const DEFAULT_DIRECT_SUBNETS'), settings.indexOf('function normalizeDhcpIPv4(')) +
         settings.slice(settings.indexOf('async function saveSettings('), settings.indexOf('// SECTION: System detection')) +
         '\nreturn { loadSettingsForm, saveSettings };')(
-        { read }, helpers, { addNotification: (_target, message) => notifications.push(message) },
-        (_tag, attrs, text) => text ?? attrs,
+        { read }, helpers,
         value => value.includes('%s') ? { format: text => value.replace('%s', text) } : value,
         yaml => yaml, ip => ip, yaml => yaml);
 }
@@ -583,7 +611,7 @@ async function checkSettingsFormSnapshot() {
             content = payload;
             revision = 'saved';
         }
-    }, notifications);
+    });
 
     const form = await loadSettingsForm();
     assert.equal(form.settings.proxyMode, 'mixed');
@@ -591,7 +619,7 @@ async function checkSettingsFormSnapshot() {
 
     content = 'PROXY_MODE=tun\n';
     revision = 'second';
-    assert.equal(await saveSettings(...settingsArgs, form.settingsRevision), false);
+    assert.equal(await saveSettings(...settingsArgs, form.settingsRevision, null, message => notifications.push(message)), false);
     assert.equal(content, 'PROXY_MODE=tun\n');
     assert.match(notifications.at(-1), /Reload the page/);
 
@@ -621,10 +649,12 @@ async function checkSettingsFormSnapshot() {
     await checkReload(async () => assert.fail('Reloaded a DNS loop'), 'old', 'applied', 'warning', 24);
     await checkRestartLoopAlert();
     await checkRequestedListUpdate();
-    await checkRequestedRestart();
+    await checkRequestedApply();
     await checkFastManualRestart();
     await checkManualActionsAreExclusive();
     await checkServiceStateTransaction();
+    checkInlineAlert();
+    await checkServiceActionAlerts();
     await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
     await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
     await checkSettingsReadFailure();

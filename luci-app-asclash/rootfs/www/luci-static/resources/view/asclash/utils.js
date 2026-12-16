@@ -360,31 +360,6 @@ async function waitForServiceStatus(getStatusFn, targetStatus, timeoutMs) {
     return false;
 }
 
-async function getListProgress() {
-    try {
-        return String(await L.resolveDefault(fs.read(LIST_PROGRESS_PATH), '')).trim();
-    } catch (_e) {
-        return '';
-    }
-}
-
-async function waitForListProgress(previous, timeoutMs, operationPrefix = "") {
-    const baseline = String(previous || '').trim();
-    const deadline = Date.now() + (timeoutMs || 75000);
-    while (Date.now() < deadline) {
-        const current = await getListProgress();
-        if (current && current !== baseline) {
-            const fields = current.split('|');
-            const operation = fields[0] || '';
-            const phase = fields[1] || '';
-            if (operation.startsWith(operationPrefix) && (phase === 'applied' || phase === 'failed' || phase === 'deferred'))
-                return { operation, phase };
-        }
-        await new Promise(resolve => setTimeout(resolve, 750));
-    }
-    return null;
-}
-
 async function updateListsAfterReload(timeoutMs) {
     const token = Date.now() + '-' + Math.random().toString(36).slice(2);
     const launch = await execDetached('/opt/clash/bin/clash-rules update ' + token);
@@ -404,22 +379,14 @@ async function waitForRequestedListUpdate(token, deadline) {
     return null;
 }
 
-async function restartCoreWithLists(timeoutMs) {
-    const token = Date.now() + '-' + Math.random().toString(36).slice(2);
-    const launch = await L.resolveDefault(fs.exec(CONFIG_SAVE_HELPER, ['restart-service', token, 'lists']), null);
-    if (launch && launch.code !== 0)
-        return { restarted: false };
-
-    const deadline = Date.now() + timeoutMs;
+async function waitForServiceJob(token, deadline) {
     while (Date.now() < deadline) {
         const status = await L.resolveDefault(fs.read('/tmp/asclash-config-save.status-' + token), '');
-        if (status.trim() === token + '|done')
-            return { restarted: true, progress: await waitForRequestedListUpdate(token, deadline) };
-        if (status.trim() === token + '|failed')
-            break;
+        if (status.trim() === token + '|done') return true;
+        if (status.trim() === token + '|failed') return false;
         await new Promise(resolve => setTimeout(resolve, 750));
     }
-    return { restarted: false };
+    return false;
 }
 
 async function applyStagedConfigWithRestart(tempPath, revision, timeoutMs) {
@@ -451,60 +418,69 @@ async function applyStagedConfigWithRestart(tempPath, revision, timeoutMs) {
     return { state: 'unknown' };
 }
 
-async function watchListProgress(previous, onProgress, timeoutMs) {
-    const deadline = Date.now() + (timeoutMs || 120000);
-    const baseline = String(previous || '').trim();
-    let last = baseline;
-    let lastOperation = '';
-    let lastPhase = '';
-    let quietUntil = 0;
+function createInlineAlert(light) {
+    const element = E('div', { role: 'status', 'aria-atomic': 'true', hidden: '',
+        style: 'box-sizing:border-box;margin:8px 0;padding:8px 12px;border-inline-start:4px solid;border-radius:4px;line-height:1.45;text-align:start;overflow-wrap:anywhere;white-space:pre-wrap;' });
+    const colors = {
+        pending: ['rgba(127,127,127,.13)', 'inherit', '#888'],
+        success: ['rgba(25,135,84,.16)', light ? '#145232' : '#9ee5bb', '#198754'],
+        warning: ['rgba(255,193,7,.13)', light ? '#856404' : '#fcd34d', '#ffc107'],
+        error: ['rgba(220,53,69,.13)', light ? '#842029' : '#ffb5be', '#dc3545']
+    };
+    return { element, show(message, tone = 'pending') {
+        const [background, color, borderInlineStartColor] = colors[tone];
+        Object.assign(element.style, { background, color, borderInlineStartColor });
+        element.dataset.tone = tone;
+        element.textContent = message;
+        element.hidden = !message;
+    } };
+}
 
-    while (Date.now() < deadline) {
-        const current = await getListProgress();
-        if (current && current !== last && current !== baseline) {
-            const fields = current.split('|');
-            const operation = fields[0] || '';
-            const phase = fields[1] || '';
-            if (operation !== lastOperation || phase !== lastPhase) {
-                lastOperation = operation;
-                lastPhase = phase;
-                if (typeof onProgress === 'function') onProgress({ operation, phase });
-            }
-            quietUntil = phase === 'applied' || phase === 'failed' || phase === 'deferred' ? Date.now() + 70000 : 0;
-            last = current;
+async function runClashServiceAction(action, show, timeoutMs = 90000) {
+    const messages = {
+        start: [ _('Clash is starting…'), _('Could not confirm that Clash started. Check the system log.') ],
+        stop: [ _('Clash is stopping…'), _('Could not confirm that Clash stopped. Check the system log.') ],
+        restart: [ _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.'),
+            _('The Clash restart could not be confirmed. Check the system log.') ]
+    };
+    const [pending, unconfirmed] = messages[action];
+    show(pending, 'pending');
+    try {
+        const token = Date.now() + '-' + Math.random().toString(36).slice(2);
+        const args = action === 'restart' ? ['restart-service', token, 'lists'] : ['service-job', token, action];
+        // A disconnected RPC can still have dispatched the worker.
+        const launch = await L.resolveDefault(fs.exec(CONFIG_SAVE_HELPER, args), null);
+        if (launch && launch.code !== 0) throw configOperationError(launch, unconfirmed);
+        const deadline = Date.now() + timeoutMs;
+        if (!await waitForServiceJob(token, deadline)) {
+            show(unconfirmed, 'warning');
+            return null;
         }
-
-        // A service-started callback may refresh provider-derived lists several
-        // seconds after the core is running. Keep watching briefly after a
-        // completed phase so LuCI can report that follow-up operation too.
-        if (quietUntil && Date.now() >= quietUntil) break;
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        let progress;
+        if (action !== 'stop') {
+            show(_('Clash is running. Checking firewall lists…'), 'pending');
+            progress = await waitForRequestedListUpdate(token, deadline);
+        }
+        const running = await getClashRunning(null);
+        if (running !== (action !== 'stop')) {
+            show(unconfirmed, 'warning');
+            return null;
+        }
+        if (!running)
+            show(_('Service is stopped'), 'success');
+        else if (progress?.phase === 'applied')
+            show(_('Clash is running. Firewall lists are ready.'), 'success');
+        else if (progress?.phase === 'deferred')
+            show(_('Clash is running. Firewall list application was deferred.'), 'warning');
+        else if (progress?.phase === 'failed')
+            show(_('Clash is running, but firewall list application failed. Check Diagnostics and the system log.'), 'warning');
+        else
+            show(_('The service started, but list application could not be confirmed yet. Check Diagnostics and the system log.'), 'warning');
+        return running;
+    } catch (error) {
+        show(_('Could not change the Clash service state: %s').format(error.message || String(error)), 'error');
+        return null;
     }
-
-    return last;
-}
-
-function notifyListProgress(progress) {
-    if (!progress) return;
-    if (progress.phase === 'building' || progress.phase === 'applying') return;
-
-    if (progress.phase === 'applied' && String(progress.operation || '').startsWith('start-'))
-        return;
-
-    const message = progress.phase === 'failed'
-        ? _('List generation or firewall application failed. Check Diagnostics and the system log.')
-        : progress.phase === 'deferred'
-            ? _('Firewall is not active; provider-derived firewall lists will be refreshed when Clash starts.')
-        : progress.phase === 'applied' && String(progress.operation || '').startsWith('post-start-')
-            ? _('Post-start provider refresh completed: firewall lists were updated after the core started. The earlier cached-list application was part of the same startup.')
-            : progress.phase === 'applied' ? _('Generated lists and firewall rules were applied successfully.') : null;
-    if (message)
-        ui.addNotification(null, E('p', message), progress.phase === 'failed' ? 'error' : progress.phase === 'applied' ? 'success' : 'info');
-}
-
-function monitorListProgress(previous) {
-    return watchListProgress(previous, notifyListProgress, 120000)
-        .catch(e => console.warn('Failed to monitor list progress:', e));
 }
 
 async function detectMihomoArchitecture() {
@@ -653,13 +629,10 @@ return L.Class.extend({
     formatClashLogMessage: formatClashLogMessage,
     getClashRunning: getClashRunning,
     waitForServiceStatus: waitForServiceStatus,
-    getListProgress: getListProgress,
-    waitForListProgress: waitForListProgress,
     updateListsAfterReload: updateListsAfterReload,
-    restartCoreWithLists: restartCoreWithLists,
     applyStagedConfigWithRestart: applyStagedConfigWithRestart,
-    watchListProgress: watchListProgress,
-    monitorListProgress: monitorListProgress,
+    createInlineAlert: createInlineAlert,
+    runClashServiceAction: runClashServiceAction,
     SERVICE_POLL_TIMEOUT_MS: SERVICE_POLL_TIMEOUT_MS,
 
     isLightTheme: function() {

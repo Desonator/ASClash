@@ -412,6 +412,7 @@ case "$1" in
         [ ! -e /proc/self/fd/8 ] || exit 2
         if flock -n "$work/source.flock" true; then exit 2; fi
         printf '%s\n' "$1" >> "$work/service-actions"
+        printf '%s\n' "${ASCLASH_RESTART_LIST_TOKEN:-}" > "$work/service-list-token"
         [ ! -f "$work/fail-$1" ] ;;
     restart)
         flock -n "$work/operation.flock" true || exit 1
@@ -484,7 +485,7 @@ grep -Fxq start "$work/service-actions"
 rm "$work/fail-start"
 : > "$work/service-actions"
 [ "$(sh "$work/worker" service-state start)" = running ]
-printf '%s\n' start enable > "$work/expected"
+printf '%s\n' start > "$work/expected"
 cmp "$work/expected" "$work/service-actions"
 
 : > "$work/service-actions"
@@ -501,8 +502,33 @@ rm "$work/ubus-fails"
 touch "$work/ubus-transient"
 printf '%s\n' '{}' > "$work/service-status"
 [ "$(sh "$work/worker" service-state stop)" = stopped ]
-printf '%s\n' stop disable > "$work/expected"
+printf '%s\n' stop > "$work/expected"
 cmp "$work/expected" "$work/service-actions"
+
+status=0
+flock "$work/source.flock" sh "$work/worker" service-job blocked-start start 2>"$work/error" || status=$?
+[ "$status" -eq 75 ]
+[ ! -e "$work/status-blocked-start" ]
+if sh "$work/worker" service-job no-boot-change enable; then exit 1; fi
+[ ! -e "$work/status-no-boot-change" ]
+
+: > "$work/service-actions"
+[ "$(sh "$work/worker" service-job manual-start start)" = started ]
+flock "$work/source.flock" true
+grep -Fxq 'manual-start|done' "$work/status-manual-start"
+grep -Fxq manual-start "$work/service-list-token"
+[ "$(sh "$work/worker" service-job manual-stop stop)" = started ]
+flock "$work/source.flock" true
+grep -Fxq 'manual-stop|done' "$work/status-manual-stop"
+[ -z "$(cat "$work/service-list-token")" ]
+printf '%s\n' start stop > "$work/expected"
+cmp "$work/expected" "$work/service-actions"
+
+touch "$work/ubus-fails"
+[ "$(sh "$work/worker" service-job unconfirmed-stop stop)" = started ]
+flock "$work/source.flock" true
+grep -Fxq 'unconfirmed-stop|failed' "$work/status-unconfirmed-stop"
+rm "$work/ubus-fails"
 
 # Exercise the real transaction with a mocked init/procd and sandboxed files.
 cat > "$work/init-clash" <<'MOCK'

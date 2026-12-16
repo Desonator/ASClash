@@ -105,6 +105,8 @@ async function testConfigurationRenderEntry() {
     const createView = new Function('view', 'view_asclash_utils', 'coreIdentity', 'dashboard', 'E', '_', config);
     const view = createView({ extend: methods => methods }, {
         bumpRpcTimeout() {},
+        isLightTheme: () => true,
+        createInlineAlert: () => ({ element: {} }),
         getClashRunning() { throw afterInitialization; }
     }, {}, {}, (tag, attributes, children) => ({ tag, attributes, children }), value => value);
     await assert.rejects(view.render(['mode: rule', { mode: 'manual', urlEnabled: false }, null, null]),

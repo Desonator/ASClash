@@ -8,6 +8,7 @@
 
 let startStopButton = null;
 let restartButton = null;
+let serviceAlert = null;
 let editor = null;
 let configApplyButtons = [];
 
@@ -28,19 +29,10 @@ const getServiceStatus = function(fallback) {
 };
 
 async function runServiceAction(action) {
-    const result = await fs.exec('/opt/clash/bin/asclash-config-save', ['service-state', action]);
-    const state = (result.stdout || '').trim();
-    if (startStopButton && (state === 'running' || state === 'stopped'))
-        startStopButton.textContent = state === 'running' ? _('Stop Service') : _('Start Service');
-    if (state === 'unconfirmed')
-        throw new Error(action === 'start' ? _('Could not confirm that Clash started. Check the system log.')
-            : _('Could not confirm that Clash stopped. Check the system log.'));
-    if (result.code !== 0)
-        throw new Error((result.stderr || result.stdout || '').trim() || 'exit ' + result.code);
-}
-
-function watchListProgress(previous) {
-	view_asclash_utils.monitorListProgress(previous);
+    const result = await view_asclash_utils.runClashServiceAction(action, serviceAlert.show);
+    const running = result ?? await getServiceStatus(null);
+    if (startStopButton && running !== null)
+        startStopButton.textContent = running ? _('Stop Service') : _('Start Service');
 }
 
 async function toggleService() {
@@ -48,21 +40,11 @@ async function toggleService() {
     setServiceActionInProgress(true);
     try {
         const running = await getServiceStatus(null);
-        if (running === null)
-            throw new Error(_('Could not read the Clash service status.'));
-        if (running) {
-            await runServiceAction('stop');
-        } else {
-            const progressBefore = await view_asclash_utils.getListProgress();
-            ui.addNotification(null, E('p', _('Clash is starting. Cached or currently available lists are applied first; provider-backed lists may be refreshed after the core starts.')), 'info');
-            await runServiceAction('start');
-            watchListProgress(progressBefore);
-            const progress = await view_asclash_utils.waitForListProgress(progressBefore, 90000);
-            if (!progress)
-                ui.addNotification(null, E('p', _('The service started, but list application could not be confirmed yet. Check Diagnostics and the system log.')), 'warning');
+        if (running === null) {
+            serviceAlert.show(_('Could not read the Clash service status.'), 'warning');
+            return;
         }
-    } catch (e) {
-        ui.addNotification(null, E('p', _('Could not change the Clash service state: %s').format(e.message)), 'error');
+        await runServiceAction(running ? 'stop' : 'start');
     } finally {
         setServiceActionInProgress(false);
     }
@@ -72,22 +54,7 @@ async function restartService() {
     if (serviceActionInProgress) return;
     setServiceActionInProgress(true);
     try {
-        ui.addNotification(null, E('p', _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.')), 'info');
-        const { restarted, progress } = await view_asclash_utils.restartCoreWithLists(90000);
-        if (!restarted || !await getServiceStatus()) {
-            ui.addNotification(null, E('p', _('The Clash restart could not be confirmed. Check the system log.')), 'warning');
-            return;
-        }
-
-        if (startStopButton) startStopButton.textContent = _('Stop Service');
-        if (progress?.phase === 'applied')
-            ui.addNotification(null, E('p', _('Clash service restarted successfully.')), 'info');
-        else if (progress?.phase === 'failed')
-            ui.addNotification(null, E('p', _('Clash restarted, but firewall list application failed. Check Diagnostics and the system log.')), 'warning');
-        else
-            ui.addNotification(null, E('p', _('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.')), 'warning');
-    } catch (e) {
-        ui.addNotification(null, E('p', _('Failed to restart Clash service: %s').format(e.message)), 'error');
+        await runServiceAction('restart');
     } finally {
         setServiceActionInProgress(false);
     }
@@ -297,19 +264,17 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         downloadStatus.hidden = false;
     }
     const activationStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status' });
-    const editorStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status' });
-    const editorListStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status' });
+    const editorAlert = view_asclash_utils.createInlineAlert(light);
+    const editorListAlert = view_asclash_utils.createInlineAlert(light);
+    const editorStatus = editorAlert.element;
+    const editorListStatus = editorListAlert.element;
     const previewStatus = E('div', { hidden: '', class: 'asclash-apply-status asclash-preview-status', 'data-tone': 'warning' }, previewControls);
     function showEditorStatus(message, tone) {
-        editorStatus.textContent = message;
-        editorStatus.dataset.tone = tone;
-        editorStatus.hidden = !message;
+        editorAlert.show(message, tone);
         showEditorListStatus('', 'pending');
     }
     function showEditorListStatus(message, tone) {
-        editorListStatus.textContent = message;
-        editorListStatus.dataset.tone = tone;
-        editorListStatus.hidden = !message;
+        editorListAlert.show(message, tone);
     }
     const fields = {};
     const rows = [
@@ -766,6 +731,7 @@ return view.extend({
     render: async function([config, sourceState, manual, remoteDraft, configRevision]) {
         editor = null;
         configApplyButtons = [];
+        serviceAlert = view_asclash_utils.createInlineAlert(view_asclash_utils.isLightTheme());
         let fakeIPBase = null, fakeIPRevision = 0;
         const remoteActive = sourceState.mode === 'remote';
         const urlEnabled = sourceState.urlEnabled === true || remoteActive;
@@ -1344,6 +1310,7 @@ return view.extend({
                     }, running ? _('Stop Service') : _('Start Service')))
                 ])
             ]),
+            serviceAlert.element,
             sourcePanel.source,
             sourcePanel.actions,
             editorSection,

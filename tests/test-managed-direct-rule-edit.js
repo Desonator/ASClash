@@ -146,36 +146,32 @@ checkRapidInterfaceModeSwitch();
 
 async function checkSettingsRestart() {
     const scope = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
-    const notifications = [];
+    const alerts = [];
     const checked = [{ value: 'wan' }];
-    let pending = true;
-    let token;
-    let readStatus;
+    const saveFeedback = [];
+    let result = null;
     let liveReject = false;
     const mocks = {
         fs: {
             exec: async (command, args) => {
-                if (command === '/usr/sbin/nft') {
-                    assert.deepEqual(args, ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']);
-                    return { code: 0, stdout: 'chain CLASH_MARK {\n' + (liveReject ? '\tudp dport 443 reject\n' : '') + '}' };
-                }
-                const [action, job] = args;
-                assert.equal(command, '/opt/clash/bin/asclash-config-save');
-                assert.equal(action, 'restart-service');
-                token = job;
-                throw new Error('RPC reply lost');
-            },
-            read: async file => {
-                assert.equal(file, '/tmp/asclash-config-save.status-' + token);
-                return readStatus();
+                assert.equal(command, '/usr/sbin/nft');
+                assert.deepEqual(args, ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']);
+                return { code: 0, stdout: 'chain CLASH_MARK {\n' + (liveReject ? '\tudp dport 443 reject\n' : '') + '}' };
             }
         },
         L: { resolveDefault: (promise, fallback) => promise.catch(() => fallback) },
         setTimeout: resolve => resolve(),
         _: value => value.includes('%s') ? { format: detail => value.replace('%s', detail) } : value,
         E: (_tag, attrs) => attrs,
-        ui: { addNotification: (_target, text) => notifications.push(text) },
-        showSaveFeedback: () => { pending = false; },
+        saveButton: { disabled: false },
+        serviceAlert: { show: (text, tone) => alerts.push({ text, tone }) },
+        view_asclash_utils: { runClashServiceAction: async (action, show) => {
+            assert.equal(action, 'restart');
+            assert.equal(mocks.saveButton.disabled, true);
+            show(result === true ? 'Firewall lists are ready' : 'Restart unconfirmed', result === true ? 'success' : 'warning');
+            return result;
+        } },
+        showSaveFeedback: () => saveFeedback.push('updated'),
         detectLanBridge: async () => 'br-lan', detectWanInterface: async () => 'wan',
         modeSelector: { querySelector: () => ({ value: 'exclude' }) },
         autoDetectOptions: { querySelector: () => ({ checked: false }) },
@@ -185,11 +181,11 @@ async function checkSettingsRestart() {
         } },
         updateCurrentStatus: (_mode, _lan, _wan, selected) => { assert.deepEqual(selected, ['wan-backup']); }
     };
-    const { restart, quicPolicyNeedsRestart } = new Function(...Object.keys(mocks),
+    const { restart, quicPolicyNeedsRestart, isPending } = new Function(...Object.keys(mocks),
         scope('async function quicPolicyNeedsRestart(', '// SECTION: Network interface helpers') +
         'let restartPending = true, detectedLanBridge, detectedWanInterface; const settings = { blockQuic: false };\n' +
         scope('        const restartButton =', '        const buttonContainer =') +
-        '\nreturn { restart: restartButton, quicPolicyNeedsRestart };')(...Object.values(mocks));
+        '\nreturn { restart: restartButton, quicPolicyNeedsRestart, isPending: () => restartPending };')(...Object.values(mocks));
 
     assert.equal(await quicPolicyNeedsRestart(false), false);
     assert.equal(await quicPolicyNeedsRestart(true), true);
@@ -198,21 +194,24 @@ async function checkSettingsRestart() {
     assert.equal(await quicPolicyNeedsRestart(true), false);
     liveReject = false;
 
-    let reads = 0;
-    readStatus = () => ++reads === 1 ? 'another-restart|done' : token + '|failed';
     await restart.click();
-    assert.equal(reads, 2);
-    assert.equal(pending, true);
-    assert.match(notifications.at(-1), /Failed to restart/);
+    assert.equal(isPending(), true);
+    assert.deepEqual(saveFeedback, []);
+    assert.equal(alerts.at(-1).tone, 'warning');
 
-    readStatus = () => {
-        checked[0].value = 'wan-backup';
-        return token + '|done';
-    };
+    result = true;
+    liveReject = true;
     await restart.click();
-    assert.equal(pending, false);
+    assert.equal(isPending(), true);
+    assert.deepEqual(saveFeedback, ['updated']);
+    liveReject = false;
+    checked[0].value = 'wan-backup';
+    await restart.click();
+    assert.equal(isPending(), false);
+    assert.deepEqual(saveFeedback, ['updated', 'updated']);
     assert.deepEqual(checked, [{ value: 'wan-backup' }]);
-    assert.equal(notifications.at(-1), 'Clash service restarted successfully.');
+    assert.equal(alerts.at(-1).tone, 'success');
+    assert.equal(mocks.saveButton.disabled, false);
 }
 
 (async () => {

@@ -1893,6 +1893,24 @@ msgstr "无法确认 Clash 已停止。请检查系统日志。"
 msgid "Could not confirm that Clash started. Check the system log."
 msgstr "无法确认 Clash 已启动。请检查系统日志。"
 
+msgid "Clash is starting…"
+msgstr "Clash 正在启动…"
+
+msgid "Clash is stopping…"
+msgstr "Clash 正在停止…"
+
+msgid "Clash is running. Checking firewall lists…"
+msgstr "Clash 已运行，正在检查防火墙列表…"
+
+msgid "Clash is running. Firewall lists are ready."
+msgstr "Clash 正在运行，防火墙列表已应用。"
+
+msgid "Clash is running. Firewall list application was deferred."
+msgstr "Clash 正在运行，防火墙列表的应用已推迟。"
+
+msgid "Clash is running, but firewall list application failed. Check Diagnostics and the system log."
+msgstr "Clash 正在运行，但未能应用防火墙列表。请检查诊断和系统日志。"
+
 msgid "Could not change the Clash service state: %s"
 msgstr "无法更改 Clash 服务状态：%s"
 

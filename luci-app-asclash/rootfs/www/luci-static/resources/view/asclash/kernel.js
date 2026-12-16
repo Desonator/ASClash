@@ -93,7 +93,7 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 	const now = Date.now();
 	const sampleDue = now - observation.checkedAt >= trafficPollInterval(observation.scope);
 	const [serviceRunning, kernelResult, firewall] = await Promise.all([
-		view_asclash_utils.getClashRunning(),
+		view_asclash_utils.getClashRunning(null),
 		fs.exec('/bin/sh', ['-c', findKernelProcess]).catch(() => ({ code: null })),
 		sampleDue ? fs.exec('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'traffic_observation']).catch(() => null) : null
 	]);
@@ -104,11 +104,11 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 	if (runtime !== null && runtime !== observation.runtime) {
 		Object.assign(observation, { runtime, previous: null, scope: 'sampling', accumulated: 'idle', checkedAt: 0 });
 	}
-	const serviceText = serviceRunning ? _('Service is running') : _('Service is stopped');
+	const serviceText = serviceRunning === null ? _('Unknown') : serviceRunning ? _('Service is running') : _('Service is stopped');
 	const kernelText = kernelRunning ? _('Kernel process is running') : _('Kernel process is stopped');
 	if (serviceBadge.textContent !== serviceText) serviceBadge.textContent = serviceText;
 	if (kernelBadge.textContent !== kernelText) kernelBadge.textContent = kernelText;
-	serviceBadge.style.backgroundColor = serviceRunning ? '#5cb85c' : '#d9534f';
+	serviceBadge.style.backgroundColor = serviceRunning === null ? '#626a74' : serviceRunning ? '#5cb85c' : '#d9534f';
 	kernelBadge.style.backgroundColor = kernelRunning ? '#5cb85c' : '#d9534f';
 	if (sampleDue) {
 		const counters = firewall?.code === 0 ? interceptionCounters(firewall.stdout || '') : null;
@@ -144,7 +144,7 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 	trafficBadge.style.cssText = badgeStyle + 'background-color:' + trafficColor + ';';
 	serviceBadge.dataset.initialized = 'true';
 	kernelBadge.dataset.initialized = 'true';
-	return { serviceRunning: !!serviceRunning, kernelRunning };
+	return { serviceRunning, kernelRunning };
 }
 
 async function installKernel(url, sourceRepo) {
@@ -437,7 +437,9 @@ function createKernelManagementSection(runtimeBadges) {
 	const downloadButton = E('button', { class: 'btn' }, _('Download Latest Kernel'));
 	const refreshButton = E('button', { class: 'btn' }, _('Refresh Status'));
 	const restartButton = E('button', { class: 'btn' }, _('Restart Service'));
-	const actions = E('div', { style: 'margin:10px 0 0;display:flex;justify-content:center;flex-wrap:wrap;gap:8px;' }, [downloadButton, refreshButton, restartButton]);
+	const startStopButton = E('button', { class: 'btn', disabled: '' }, _('Start Service'));
+	const serviceAlert = view_asclash_utils.createInlineAlert(light);
+	const actions = E('div', { style: 'margin:10px 0 0;display:flex;justify-content:center;flex-wrap:wrap;gap:8px;' }, [downloadButton, refreshButton, restartButton, startStopButton]);
 	const candidatePanel = createKernelCandidatePanel(refresh);
 
 	const notice = E('div', { style: `margin: 12px 0 6px; padding: 8px 12px; background: ${light ? '#fff3cd' : 'rgba(255,193,7,0.12)'}; border-left: 4px solid #ffc107; border-radius: 4px; font-size: 12px; color: ${light ? '#856404' : '#fcd34d'};` }, _('Restart Clash service after installing or updating the kernel'));
@@ -445,16 +447,31 @@ function createKernelManagementSection(runtimeBadges) {
 	container.appendChild(E('div', { style: 'display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:12px 0;' }, [
 		E('label', { class: 'cbi-value-title', style: 'width:auto;' }, _('Source for the next download')), sourceSelect, repoInput, saveButton
 	]));
-	container.append(status, notice, actions, candidatePanel.panel);
+	container.append(status, notice, actions, candidatePanel.panel, serviceAlert.element);
 
 	const observation = { checkedAt: 0, previous: null, scope: 'unknown' };
 	let badgesUpdating = false;
 	let trafficWarmupTimer;
+	let serviceRunning = null;
+	let serviceBusy = false;
+	let serviceRevision = 0;
+	function syncServiceButtons() {
+		startStopButton.textContent = serviceRunning === true ? _('Stop Service') : _('Start Service');
+		startStopButton.disabled = serviceBusy || serviceRunning === null;
+		restartButton.disabled = serviceBusy;
+	}
 	async function refreshRuntimeState() {
 		if (badgesUpdating || !container.isConnected || document.hidden) return;
 		badgesUpdating = true;
+		const revision = serviceRevision;
 		try {
-			await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation);
+			const state = await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation);
+			if (!serviceBusy && revision === serviceRevision) {
+				if (serviceRunning !== null && state.serviceRunning !== null && serviceRunning !== state.serviceRunning)
+					serviceAlert.show('');
+				serviceRunning = state.serviceRunning;
+				syncServiceButtons();
+			}
 		} finally {
 			badgesUpdating = false;
 			clearTimeout(trafficWarmupTimer);
@@ -562,7 +579,7 @@ function createKernelManagementSection(runtimeBadges) {
 		} finally { saveButton.disabled = false; }
 	});
 	downloadButton.addEventListener('click', async () => {
-		if (downloading) return;
+		if (downloading || serviceBusy) return;
 		const selectedRepo = repo;
 		downloading = true;
 		downloadButton.disabled = true;
@@ -581,30 +598,24 @@ function createKernelManagementSection(runtimeBadges) {
 		}
 	});
 	refreshButton.addEventListener('click', () => refresh());
-	restartButton.addEventListener('click', async function() {
-		this.disabled = true;
+	async function changeService(action) {
+		if (serviceBusy || downloading) return;
+		serviceRevision++;
+		serviceBusy = true;
+		syncServiceButtons();
 		try {
-			ui.addNotification(null, E('p', _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.')), 'info');
-			const { restarted, progress } = await view_asclash_utils.restartCoreWithLists(90000);
-			if (!restarted || !await view_asclash_utils.getClashRunning()) {
-				ui.addNotification(null, E('p', _('The Clash restart could not be confirmed. Check the system log.')), 'warning');
-				return;
-			}
-			if (progress?.phase === 'failed') {
-				ui.addNotification(null, E('p', _('Clash restarted, but firewall list application failed. Check Diagnostics and the system log.')), 'warning');
-				return;
-			}
-			if (progress?.phase !== 'applied') {
-				ui.addNotification(null, E('p', _('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.')), 'warning');
-				return;
-			}
-			ui.addNotification(null, E('p', _('Clash service restarted successfully.')), 'info');
-			await refresh();
-		} catch (e) {
-			ui.addNotification(null, E('p', _('Failed to restart Clash service: %s').format(e.message)), 'error');
+			const result = await view_asclash_utils.runClashServiceAction(action, serviceAlert.show);
+			serviceRunning = result ?? await view_asclash_utils.getClashRunning(null);
 		} finally {
-			this.disabled = false;
+			serviceRevision++;
+			serviceBusy = false;
+			syncServiceButtons();
+			refreshRuntimeState();
 		}
+	}
+	restartButton.addEventListener('click', () => changeService('restart'));
+	startStopButton.addEventListener('click', () => {
+		if (serviceRunning !== null) return changeService(serviceRunning ? 'stop' : 'start');
 	});
 	return container;
 }

@@ -18,23 +18,6 @@ async function quicPolicyNeedsRestart(blockQuic) {
     return rejected !== blockQuic;
 }
 
-async function restartSettingsService() {
-    const token = Date.now() + '-' + Math.random().toString(36).slice(2);
-    // The RPC reply can be lost after the worker accepts the request.
-    const response = await L.resolveDefault(fs.exec('/opt/clash/bin/asclash-config-save', ['restart-service', token]), null);
-    if (response && response.code !== 0)
-        throw view_asclash_utils.configOperationError(response, _('The Clash restart could not be confirmed. Check the system log.'));
-
-    const deadline = Date.now() + 90000;
-    while (Date.now() < deadline) {
-        const status = await L.resolveDefault(fs.read('/tmp/asclash-config-save.status-' + token), '');
-        if (status.trim() === token + '|done') return;
-        if (status.trim() === token + '|failed') break;
-        await new Promise(resolve => setTimeout(resolve, 750));
-    }
-    throw new Error(_('The Clash restart could not be confirmed. Check the system log.'));
-}
-
 // =============================================================================
 // SECTION: Network interface helpers
 // =============================================================================
@@ -669,7 +652,7 @@ function interfacesForMode(mode, settings, autoDetectEnabled) {
         ? [...manualList, detectedInterface] : manualList;
 }
 
-async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, settingsRevision, directSourcePorts = null) {
+async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, settingsRevision, directSourcePorts = null, reportError) {
     try {
         const current = await view_asclash_utils.configRevisions();
         if (current.settings !== settingsRevision)
@@ -746,12 +729,8 @@ HWID_DEVICE_OS=${hwidDeviceOS}
         if (updatedConfig !== configContent) {
             const configStage = await view_asclash_utils.stageValidatedConfig(updatedConfig);
             if (!configStage.ok) {
-                ui.addNotification(null, E('div', {}, [
-                    E('p', _('Updated Clash configuration failed validation; settings were not saved.')),
-                    E('pre', {
-                        'style': 'margin:6px 0 0;padding:0 0 0 10px;font-size:11px;line-height:1.45;font-family:monospace;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto;background:none;border:0;border-left:2px solid rgba(0,0,0,0.18);'
-                    }, configStage.detail || _('unknown error'))
-                ]), 'error');
+                reportError?.(_('Updated Clash configuration failed validation; settings were not saved.') +
+                    '\n' + (configStage.detail || _('unknown error')));
                 return false;
             }
             configPath = configStage.path;
@@ -769,7 +748,7 @@ HWID_DEVICE_OS=${hwidDeviceOS}
             needsRestart: updatedConfig !== configContent || runtimeValues(previousSettings) !== runtimeValues(settingsContent)
         };
     } catch (e) {
-        ui.addNotification(null, E('p', _('Failed to save settings: %s').format(e.message)), 'error');
+        reportError?.(_('Failed to save settings: %s').format(e.message));
         return false;
     }
 }
@@ -886,7 +865,6 @@ let PANEL_BORDER = '#ddd';
 let PANEL_BORDER_ITEM = '#ccc';
 let PANEL_STATUS_BG = '#f8f9fa';
 let PANEL_STATUS_GREEN = '#e8f5e8';
-let PANEL_STATUS_WARN = '#fff3cd';
 let PANEL_STATUS_TEXT_GREEN = '#155724';
 
 function createModeSelector(currentMode) {
@@ -2251,7 +2229,6 @@ return view.extend({
             PANEL_BORDER_ITEM = 'rgba(255,255,255,0.1)';
             PANEL_STATUS_BG = 'rgba(0,102,204,0.08)';
             PANEL_STATUS_GREEN = 'rgba(40,167,69,0.1)';
-            PANEL_STATUS_WARN = 'rgba(255,193,7,0.12)';
             PANEL_STATUS_TEXT_GREEN = '#75b798';
         }
 
@@ -2339,16 +2316,12 @@ return view.extend({
         });
 
         let restartPending = await quicPolicyNeedsRestart(settings.blockQuic);
-        const saveFeedback = E('div', {
-            role: 'status', hidden: '',
-            style: 'margin:0 0 12px;padding:8px 12px;border-inline-start:4px solid;border-radius:4px;text-align:start;'
-        });
+        const saveAlert = view_asclash_utils.createInlineAlert(light);
+        const serviceAlert = view_asclash_utils.createInlineAlert(light);
+        const showSaveError = message => saveAlert.show(message, 'error');
         function showSaveFeedback(message) {
-            saveFeedback.style.background = restartPending ? PANEL_STATUS_WARN : 'rgba(25,135,84,.14)';
-            saveFeedback.style.color = restartPending ? (light ? '#856404' : '#fcd34d') : (light ? '#145232' : '#9ee5bb');
-            saveFeedback.style.borderInlineStartColor = restartPending ? '#ffc107' : '#198754';
-            saveFeedback.textContent = restartPending ? _('Settings saved. Restart the Clash service to apply changes.') : message;
-            saveFeedback.hidden = false;
+            saveAlert.show(restartPending ? _('Settings saved. Restart the Clash service to apply changes.') : message,
+                restartPending ? 'warning' : 'success');
         }
         if (restartPending) showSaveFeedback('');
         const saveButton = E('button', {
@@ -2358,6 +2331,8 @@ return view.extend({
                 saveButton.disabled = true;
                 restartButton.disabled = true;
                 saveButton.textContent = _('Saving settings…');
+                saveAlert.show(_('Saving settings…'));
+                serviceAlert.show('');
                 try {
                     const mode = modeSelector.querySelector('input[name="interface_mode"]:checked').value;
                     const proxyModeSelect = document.getElementById('proxy-mode-select');
@@ -2380,16 +2355,18 @@ return view.extend({
                     const directSubnetsUrl = directSubnetsSection.requestedUrl();
                     const directSources = directSubnetsUrl.split(/\s+/).filter(Boolean);
                     if (directSources.length > 4 || !directSources.every(view_asclash_utils.githubSubnetListKey)) {
-                        ui.addNotification(null, E('p', _('Enter a public GitHub file URL.')), 'error');
+                        showSaveError(_('Enter a public GitHub file URL.'));
                         directSubnetsSection.url.focus();
                         return;
                     }
                     const directSourcePorts = directSourcePortsSection.getPorts();
-                    if (directSourcePorts === null) return;
+                    if (directSourcePorts === null) {
+                        showSaveError(_('Enter source ports from 1 to 65535.'));
+                        return;
+                    }
                     const directSubnets = directSubnetsSection.getSubnets();
-                    if (directSubnets === null) return;
-                    if (directSubnets.some(entry => !isValidDirectSubnet(entry))) {
-                        ui.addNotification(null, E('p', _('Enter valid IPv4 subnets with prefix lengths from 1 to 32.')), 'error');
+                    if (directSubnets === null || directSubnets.some(entry => !isValidDirectSubnet(entry))) {
+                        showSaveError(_('Enter valid IPv4 subnets with prefix lengths from 1 to 32.'));
                         subnetsInput.focus();
                         return;
                     }
@@ -2407,12 +2384,12 @@ return view.extend({
                                 return originalMacs !== currentMacs;
                             });
                             if (reservationChanged) {
-                                ui.addNotification(null, E('p', _('DHCP reservations changed while this page was open. Reload the page and select the device again.')), 'error');
+                                showSaveError(_('DHCP reservations changed while this page was open. Reload the page and select the device again.'));
                                 return;
                             }
                             managedDirectIPs = selectedDirectDevices.map(device => device.ip);
                         } catch (e) {
-                            ui.addNotification(null, E('p', _('Could not re-check DHCP reservations; settings were not saved.')), 'error');
+                            showSaveError(_('Could not re-check DHCP reservations; settings were not saved.'));
                             return;
                         }
                     }
@@ -2436,7 +2413,8 @@ return view.extend({
                         directSubnets.join(','),
                         directSubnetsUrl,
                         settingsRevision,
-                        directSourcePorts
+                        directSourcePorts,
+                        showSaveError
                     );
 
                     if (success) {
@@ -2449,6 +2427,8 @@ return view.extend({
                         if (modeSelector.querySelector('input[name="interface_mode"]:checked').value === mode)
                             updateCurrentStatus(mode, autoDetectLan, autoDetectWan, selected, detectedLanBridge, detectedWanInterface);
                     }
+                } catch (e) {
+                    showSaveError(_('Failed to save settings: %s').format(e.message));
                 } finally {
                     saveButton.disabled = false;
                     restartButton.disabled = false;
@@ -2475,10 +2455,12 @@ return view.extend({
         const restartButton = E('button', {
             'class': 'btn',
             'click': async function() {
+                if (restartButton.disabled || saveButton.disabled) return;
                 restartButton.disabled = true;
+                saveButton.disabled = true;
                 try {
-                    ui.addNotification(null, E('p', _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.')), 'info');
-                    await restartSettingsService();
+                    const running = await view_asclash_utils.runClashServiceAction('restart', serviceAlert.show);
+                    if (running !== true) return;
                     if (await quicPolicyNeedsRestart(settings.blockQuic)) {
                         restartPending = true;
                         showSaveFeedback('');
@@ -2486,10 +2468,9 @@ return view.extend({
                     }
                     if (restartPending) {
                         restartPending = false;
-                        showSaveFeedback(_('Clash service restarted successfully.'));
+                        showSaveFeedback('');
                     }
 
-                    ui.addNotification(null, E('p', _('Clash service restarted successfully.')), 'info');
                     try {
                         detectedLanBridge = await detectLanBridge();
                         detectedWanInterface = await detectWanInterface();
@@ -2503,17 +2484,18 @@ return view.extend({
                     const selected = Array.from(interfaceSelector.querySelectorAll('input[type="checkbox"]:checked'), checkbox => checkbox.value);
                     updateCurrentStatus(currentMode, currentAutoDetectLan, currentAutoDetectWan, selected, detectedLanBridge, detectedWanInterface);
                 } catch (e) {
-                    ui.addNotification(null, E('p', _('Failed to restart Clash service: %s').format(e.message)), 'error');
+                    serviceAlert.show(_('Failed to restart Clash service: %s').format(e.message), 'error');
                 } finally {
                     restartButton.disabled = false;
+                    saveButton.disabled = false;
                 }
             },
             'style': 'margin-left: 10px;'
         }, _('Restart Service'));
 
         const buttonContainer = E('div', { 'style': 'margin: 8px 0 20px; text-align: center;' }, [
-            saveFeedback,
-            saveButton, clearButton, restartButton
+            saveButton, clearButton, restartButton,
+            saveAlert.element, serviceAlert.element
         ]);
 
         function updateCurrentStatus(mode, autoDetectLan, autoDetectWan, manualInterfaces, detectedLan, detectedWan) {

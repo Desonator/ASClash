@@ -1910,6 +1910,24 @@ msgstr "Не удалось подтвердить остановку Clash. П�
 msgid "Could not confirm that Clash started. Check the system log."
 msgstr "Не удалось подтвердить запуск Clash. Проверьте системный журнал."
 
+msgid "Clash is starting…"
+msgstr "Служба Clash запускается…"
+
+msgid "Clash is stopping…"
+msgstr "Служба Clash останавливается…"
+
+msgid "Clash is running. Checking firewall lists…"
+msgstr "Служба Clash запущена. Проверяем списки межсетевого экрана…"
+
+msgid "Clash is running. Firewall lists are ready."
+msgstr "Служба Clash работает. Списки межсетевого экрана применены."
+
+msgid "Clash is running. Firewall list application was deferred."
+msgstr "Служба Clash работает. Применение списков межсетевого экрана отложено."
+
+msgid "Clash is running, but firewall list application failed. Check Diagnostics and the system log."
+msgstr "Служба Clash запущена. Не удалось применить списки межсетевого экрана. Проверьте «Диагностику» и системный журнал."
+
 msgid "Could not change the Clash service state: %s"
 msgstr "Не удалось изменить состояние службы Clash: %s"
 
