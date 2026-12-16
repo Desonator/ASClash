@@ -487,12 +487,23 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
     [ -s "$w/state/nft-rebuild-shape" ]
+    # A normal DIRECT replacement reorders declarations without changing any rule.
+    command nft -s -t list table inet clash > "$w/before-set-order"
+    render_bypass_set_replacement direct_subnets "$firewall_config_snapshot/direct-subnets" "$w/selective"
+    command nft -f "$w/selective/bypass-replacement.nft"
+    command nft -s -t list table inet clash > "$w/after-set-order"
+    if cmp -s "$w/before-set-order" "$w/after-set-order"; then
+        echo "DIRECT fixture did not reorder the live declarations" >&2; exit 1
+    fi
+    ASCLASH_PROFILE_FILE="$w/selective/profile"
+    : > "$ASCLASH_PROFILE_FILE"
     for file in "$firewall_config_snapshot/direct-subnets" "$FAKEIP_WHITELIST_IPS_FILE" "$w/state/fakeip_port_group_set_0123456789ab.cidr"; do
         printf "192.0.2.2\n" > "$file"
     done
     printf "selective-after\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     [ -n "$NFT_PREVIOUS_DELTA_GENERATION" ]
+    summarize_profile | grep -Fxq "nft|sets|changed|1"
     for name in direct_subnets proxy_servers fakeip_whitelist fp_0123456789ab; do
         command nft list set inet clash "$name" | grep -Fq "192.0.2.2"
     done
@@ -502,6 +513,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     [ "$NFT_PREVIOUS_DELTA_GENERATION" = "$old_generation" ]
     [ "$(grouped_nft_generation nft-generation)" = "$old_generation" ]
+    summarize_profile | grep -Fxq "nft|unchanged|identical|1"
     grep -Fq "\"Generation\":\"$old_generation\"" "$w/state/nft-set-digests"
     command nft add element inet clash direct_subnets "{ 198.51.100.17 }"
     foreign_generation=$(grouped_nft_generation nft-generation)
@@ -510,9 +522,33 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     grep -Fq "\"Generation\":\"$foreign_generation\"" "$w/state/nft-set-digests"
     [ "$(grouped_nft_generation nft-generation)" != "$foreign_generation" ]
     if command nft list set inet clash direct_subnets | grep -Fq "198.51.100.17"; then exit 1; fi
+    # Move the second rule to the head without adding or deleting any expression.
+    command nft -a -s list chain inet clash CLASH_MARK > "$w/mark-before"
+    awk '\''/# handle [0-9]+$/ && /^\t\t/ && ++rule == 2 {
+        print "delete rule inet clash CLASH_MARK handle " $NF
+        sub(/ # handle [0-9]+$/, "")
+        print "insert rule inet clash CLASH_MARK " $0
+    }'\'' "$w/mark-before" > "$w/reorder-rules.nft"
+    [ -s "$w/reorder-rules.nft" ]
+    command nft -f "$w/reorder-rules.nft"
+    : > "$ASCLASH_PROFILE_FILE"
+    apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
+    [ -z "$NFT_PREVIOUS_DELTA_GENERATION" ]
+    summarize_profile | grep -Fxq "nft|full|live-shape-changed|1"
+    publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+    remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
     command nft add chain inet clash structural_drift
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     [ -z "$NFT_PREVIOUS_DELTA_GENERATION" ]
     if command nft list chain inet clash structural_drift >/dev/null 2>&1; then exit 1; fi
+    publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+    remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
+    # An upgrade may leave a baseline in the previous two-field format.
+    cut -d " " -f2- "$w/state/nft-rebuild-shape" > "$w/old-baseline"
+    mv "$w/old-baseline" "$w/state/nft-rebuild-shape"
+    : > "$ASCLASH_PROFILE_FILE"
+    apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
+    [ -z "$NFT_PREVIOUS_DELTA_GENERATION" ]
+    summarize_profile | grep -Fxq "nft|full|baseline-format|1"
 ' sh "$work"
 echo 'Full nftables rebuild commits rules and fw4 hooks together, and preserves live state on failure.'

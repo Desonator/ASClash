@@ -109,7 +109,29 @@ nft_rebuild_live_shape() {
             command nft -s -t list table inet fw4 || return 1
         fi
     } > "$stage/live-structure" || return 1
-    sha256sum < "$stage/live-structure"
+    # nft may enumerate named sets in insertion order after a set replacement.
+    # Canonicalize only top-level clash set blocks, preserving every rule in order.
+    LC_ALL=C awk '
+        /^table inet clash \{$/ { clash = 1 }
+        clash && /^\tset [^[:space:]]+ \{$/ {
+            name = $2
+            for (i = count; i > 0 && names[i] > name; i--) names[i + 1] = names[i]
+            names[i + 1] = name
+            count++
+        }
+        name != "" {
+            sets[name] = sets[name] $0 "\n"
+            if (/^\t}$/) name = ""
+            next
+        }
+        /^}$/ { clash = 0 }
+        { print }
+        END {
+            if (name != "") exit 1
+            for (i = 1; i <= count; i++) printf "%s", sets[names[i]]
+        }
+    ' "$stage/live-structure" > "$stage/ordered-structure" || return 1
+    sha256sum < "$stage/ordered-structure"
 }
 
 remember_nft_rebuild_shape() {
@@ -119,20 +141,26 @@ remember_nft_rebuild_shape() {
         [ "$(grouped_nft_generation nft-generation)" = "$generation" ] &&
         fingerprint=$(nft_rebuild_live_shape "$stage") &&
         [ "$(grouped_nft_generation nft-generation)" = "$generation" ] &&
-        printf '%s %s\n' "$shape" "${fingerprint%% *}" > "$stage/baseline" &&
+        printf 'v2 %s %s\n' "$shape" "${fingerprint%% *}" > "$stage/baseline" &&
         mv -f "$stage/baseline" "$baseline" ||
         rm -f "$baseline"
 }
 
 prepare_nft_set_update() {
     local stage="$1" previous="$2" generation="$3" helper="$4"
-    local baseline=/tmp/clash/nft-rebuild-shape shape live current rc=0
+    local baseline=/tmp/clash/nft-rebuild-shape version shape live current rc=0
     local digests=/tmp/clash/nft-set-digests
-    read -r shape live < "$baseline" || return 6
+    nft_full_reason=baseline-format
+    read -r version shape live < "$baseline" && [ "$version" = v2 ] && [ -n "$live" ] || return 6
+    nft_full_reason=candidate-shape-changed
     [ "$(cat "$stage/shape")" = "$shape" ] || return 6
+    nft_full_reason=live-read-failed
     current=$(nft_rebuild_live_shape "$stage") || return 6
+    nft_full_reason=live-shape-changed
     [ "${current%% *}" = "$live" ] || return 6
+    nft_full_reason=live-read-failed
     command nft -a -t list table inet clash > "$stage/live-rules" || return 6
+    nft_full_reason=set-plan-unsupported
     GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-set-update "$stage/live-rules" "$shape" \
         "$stage/delta" "$stage/delta-reverse" /proc/meminfo "$digests" "$generation" \
         < "$stage/transaction" > "$stage/digests" || rc=$?
@@ -311,15 +339,23 @@ profile_run() {
     return "$profile_rc"
 }
 
+profile_nft_path() {
+    if [ -n "$ASCLASH_PROFILE_FILE" ]; then
+        printf 'nft|%s|%s\n' "$1" "$2" >> "$ASCLASH_PROFILE_FILE" || :
+    fi
+}
+
 summarize_profile() {
     if [ -f "$ASCLASH_PROFILE_FILE" ]; then
         awk -F'|' '
             $1 == "timing" { total[$2]+=$3; calls[$2]++; if ($4 != 0) errors[$2]++ }
             $1 == "cache" { cache[$2 FS $3]++ }
+            $1 == "nft" { nft[$2 FS $3]++ }
             $1 == "subscription" { subscription[$2]=$3 FS $4 }
             END {
                 for (stage in total) print "timing|" stage "|" total[stage] "|" calls[stage] "|" (errors[stage]+0)
                 for (key in cache) print "cache|" key "|" cache[key]
+                for (key in nft) print "nft|" key "|" nft[key]
                 for (key in subscription) print "subscription|" key "|" subscription[key]
             }
         ' "$ASCLASH_PROFILE_FILE"
@@ -3509,10 +3545,12 @@ apply_nft_rules_impl() {
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local device_bypass_sources="" device_bypass_interface=""
     local nft_rebuild_replace_table=false generation required tables classify="" delta=false expected_generation
+    local nft_full_reason=no-live-table
     if [ -s /tmp/clash/nft-rebuild-shape ]; then
         classify=classify
     fi
     if ! nft_rebuild_memory_available "${classify:+16384}"; then
+        profile_nft_path deferred low-memory
         warn "Full firewall rebuild deferred due to limited available memory"
         return 75
     fi
@@ -3574,8 +3612,15 @@ apply_nft_rules_impl() {
                     elif [ "$prepare_rc" -eq 6 ]; then
                         prepare_rc=0
                     fi
+                elif [ "$nft_rebuild_replace_table" = true ]; then
+                    if [ -z "$classify" ]; then
+                        nft_full_reason=missing-baseline
+                    else
+                        nft_full_reason=missing-candidate-shape
+                    fi
                 fi
                 if [ "$delta" = false ] && [ "$prepare_rc" -eq 0 ]; then
+                    profile_nft_path full "$nft_full_reason"
                     if GOMAXPROCS=1 GOGC=25 "$helper" compact-nft-rebuild \
                            < "$nft_rebuild_batch" > "$nft_rebuild_dir/compact" &&
                        mv -f "$nft_rebuild_dir/compact" "$nft_rebuild_batch" &&
@@ -3596,7 +3641,10 @@ apply_nft_rules_impl() {
                    { [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] ||
                      mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$nft_rebuild_dir/previous-whitelist"; }; then
                     if [ -s "$nft_rebuild_batch" ]; then
+                        if [ "$delta" = true ]; then profile_nft_path sets changed; fi
                         profile_run firewall_nft_commit command nft -f "$nft_rebuild_batch" || commit_rc=$?
+                    else
+                        profile_nft_path unchanged identical
                     fi
                     if [ "$commit_rc" -eq 0 ]; then
                         if [ "$delta" = true ]; then
@@ -3621,6 +3669,7 @@ apply_nft_rules_impl() {
     NFT_PREVIOUS_TABLE_SNAPSHOT=""
     NFT_PREVIOUS_TUN_FORWARD="false"
     if [ "$stage_rc" -eq 75 ] || [ "$prepare_rc" -eq 75 ]; then
+        profile_nft_path deferred low-memory
         warn "Full firewall rebuild deferred due to limited available memory"
         return 75
     fi
