@@ -76,12 +76,18 @@ start() {
     restore_dnsmasq() { record "restore${1:+:$1}"; [ "${dns_fail:-false}" = false ]; }
     remove_firewall_rules() { record firewall; [ "${firewall_fail:-false}" = false ]; }
     stop_device_bypass_dns() { record bypass; }
+    nft() { printf '%s\n' "${tables:-}"; }
 
     : > "$work/calls"
     for state in unregistered triggers-only; do
         recover_core
         [ ! -s "$work/calls" ]
     done
+    state=unregistered
+    tables='table inet clash' recover_core
+    printf '%s\n' firewall bypass restore > "$work/expected"
+    cmp "$work/expected" "$work/calls"
+    : > "$work/calls"
     touch "$DNS_BACKUP_FILE"
     for state in running retrying unknown-instance invalid; do
         recover_core
@@ -306,10 +312,23 @@ cmp "$work/expected" "$work/calls"
     cmp "$work/expected" "$work/calls"
 )
 (
-    eval "$(sed -n -e '/^main_dnsmasq_listener_pids() {/,/^}/p' -e '/^wait_for_main_dnsmasq() {/,/^}/p' "$script")"
+    eval "$(sed -n -e '/^forced_dns_lan_addresses() {/,/^}/p' \
+        -e '/^main_dnsmasq_listener_pids() {/,/^}/p' -e '/^wait_for_main_dnsmasq() {/,/^}/p' "$script")"
     uci() { printf '%s\n' 53; }
     sleep() { :; }
     netstat() { printf '%s\n' "$sockets"; }
+    nft() { [ -n "${rules:-}" ] && printf '%s\n' "$rules"; }
+    ip() {
+        case "${6:-}" in
+            br-lan) printf '%s\n' '7: br-lan inet 192.0.2.1/24 scope global br-lan' ;;
+            br-guest) printf '%s\n' '8: br-guest inet 198.51.100.1/24 scope global br-guest' ;;
+            '') printf '%s\n' '1: lo inet 127.0.0.1/8 scope host lo' \
+                    '7: br-lan inet 192.0.2.1/24 scope global br-lan' \
+                    '8: br-guest inet 198.51.100.1/24 scope global br-guest' \
+                    '9: wan inet 203.0.113.1/24 scope global wan' ;;
+            *) return 1 ;;
+        esac
+    }
     sockets='tcp 0 0 127.0.0.1:53 0.0.0.0:* LISTEN 11/dnsmasq
 udp 0 0 127.0.0.1:53 0.0.0.0:* 12/dnsmasq
 udp 0 0 127.0.0.1:1053 0.0.0.0:* 11/dnsmasq'
@@ -318,6 +337,21 @@ udp 0 0 127.0.0.1:1053 0.0.0.0:* 11/dnsmasq'
 udp 0 0 127.0.0.1:53 0.0.0.0:* 11/dnsmasq"
     if wait_for_main_dnsmasq " 11 "; then exit 1; fi
     wait_for_main_dnsmasq " 19 "
+    rules='iifname "br-lan" meta nfproto ipv4 udp dport 53 redirect to :53 comment "asclash-force-dns-udp"'
+    if wait_for_main_dnsmasq " "; then exit 1; fi
+    sockets="tcp 0 0 192.0.2.1:53 0.0.0.0:* LISTEN 11/dnsmasq
+udp 0 0 192.0.2.1:53 0.0.0.0:* 11/dnsmasq"
+    wait_for_main_dnsmasq " "
+    rules="$rules
+iifname \"br-guest\" meta nfproto ipv4 udp dport 53 redirect to :53 comment \"asclash-force-dns-udp\""
+    if wait_for_main_dnsmasq " "; then exit 1; fi
+    sockets="tcp 0 0 0.0.0.0:53 0.0.0.0:* LISTEN 11/dnsmasq
+udp 0 0 0.0.0.0:53 0.0.0.0:* 11/dnsmasq"
+    wait_for_main_dnsmasq " "
+    rules='iifname "wan" meta nfproto ipv4 udp dport 53 return comment "asclash-force-dns-excluded-interface"
+iifname "br-guest" meta nfproto ipv4 udp dport 53 return comment "asclash-force-dns-excluded-interface"
+meta nfproto ipv4 udp dport 53 redirect to :53 comment "asclash-force-dns-udp"'
+    [ "$(forced_dns_lan_addresses)" = 192.0.2.1 ]
 )
 (
     eval "$(sed -n -e '/^restart_dnsmasq() {/,/^}/p' -e '/^restore_dnsmasq() {/,/^}/p' "$script" |

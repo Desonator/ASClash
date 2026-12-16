@@ -973,28 +973,66 @@ activate_clash_dns() {
 	setup_dns_and_confirm_policy "$clash_dns_target"
 }
 
+forced_dns_lan_addresses() {
+	local rules interfaces excluded iface address
+	rules=$(nft -t list chain inet clash dns_redirect 2>/dev/null) || return 0
+	printf '%s\n' "$rules" | grep -q 'asclash-force-dns-udp' || return 0
+	interfaces=$(printf '%s\n' "$rules" | awk -F'"' '
+		/asclash-force-dns-udp/ && $1 ~ /iifname[[:space:]]*$/ && !seen[$2]++ { print $2 }
+	')
+	if [ -z "$interfaces" ]; then
+		excluded=$(printf '%s\n' "$rules" | awk -F'"' '/asclash-force-dns-excluded-interface/ { print $2 }')
+		ip -o -4 addr show | awk -v excluded="$excluded" '
+			BEGIN { skip["lo"] = 1; n = split(excluded, a); for (i = 1; i <= n; i++) skip[a[i]] = 1 }
+			$3 == "inet" && !skip[$2] && !seen[$2]++ { split($4, addr, "/"); print addr[1] }
+		'
+		return $?
+	fi
+	while IFS= read -r iface; do
+		address=$(ip -o -4 addr show dev "$iface" | awk '$3 == "inet" { split($4, a, "/"); print a[1]; exit }')
+		[ -n "$address" ] || return 1
+		printf '%s\n' "$address"
+	done <<EOF
+$interfaces
+EOF
+}
+
 main_dnsmasq_listener_pids() {
-	local port
+	local port required="${1:-}"
 	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
 	case "$port" in ''|0|*[!0-9]*) return 1 ;; esac
-	netstat -lnp 2>/dev/null | awk -v port="$port" '
+	netstat -lnp 2>/dev/null | awk -v port="$port" -v required="$required" '
 		$4 ~ ("^[0-9.]+:" port "$") && $NF ~ "^[0-9]+/dnsmasq$" {
 			endpoint=$4 SUBSEP $NF
 			if ($1 == "tcp" && $6 == "LISTEN") tcp[endpoint]=$NF
 			if ($1 == "udp") udp[endpoint]=1
 		}
 		END {
+			n = split(required, addresses, /[[:space:]]+/)
 			for (e in tcp) if (udp[e]) {
-				split(tcp[e], process, "/")
-				if (!seen[process[1]]++) print process[1]
+				split(e, fields, SUBSEP)
+				bound[fields[2], fields[1]] = 1
+				owners[fields[2]] = 1
+			}
+			for (owner in owners) {
+				ok = 1
+				for (i = 1; i <= n; i++) {
+					if (addresses[i] != "" && !bound[owner, "0.0.0.0:" port] &&
+					    !bound[owner, addresses[i] ":" port]) ok = 0
+				}
+				if (ok) { split(owner, process, "/"); print process[1] }
 			}
 		}'
 }
 
 wait_for_main_dnsmasq() {
-	local before="$1" attempt=0 pid pids
+	local before="$1" attempt=0 pid pids addresses
 	while [ "$attempt" -lt 5 ]; do
-		pids=$(main_dnsmasq_listener_pids) || return 1
+		if addresses=$(forced_dns_lan_addresses); then
+			pids=$(main_dnsmasq_listener_pids "$addresses") || return 1
+		else
+			pids=""
+		fi
 		# Do not count the old dnsmasq that still points to the core.
 		for pid in $pids; do
 			case "$before" in *" $pid "*) ;; *) return 0 ;; esac
@@ -1159,13 +1197,18 @@ recover_core() {
 			recover_wan
 			return $?
 		fi
-		[ -f "$DNS_BACKUP_FILE" ] || return 0
 		# An early startup failure can leave only the service triggers in
 		# procd. Make sure there is no instance before touching DNS.
 		if [ "$(printf '%s\n' "$status" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')" != '{}' ]; then
 			jsonfilter -s "$status" -e '@.clash' >/dev/null || return 0
 			instances=$(jsonfilter -s "$status" -e '@.clash.instances' | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')
 			case "$instances" in ''|'{}') ;; *) return 0 ;; esac
+		fi
+		if [ ! -f "$DNS_BACKUP_FILE" ]; then
+			# DNS may be disabled while ASClash still owns an active firewall.
+			local tables
+			tables=$(nft -t list tables) || return 1
+			printf '%s\n' "$tables" | grep -Fxq 'table inet clash' || return 0
 		fi
 		msg "WARNING: Clash has no registered instance; restoring normal networking"
 		if ! remove_firewall_rules || ! stop_device_bypass_dns; then
