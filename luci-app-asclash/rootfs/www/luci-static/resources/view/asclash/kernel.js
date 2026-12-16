@@ -439,22 +439,24 @@ function createKernelManagementSection() {
 		return refreshKernel();
 	});
 
-	const currentSource = E('code', { style: 'display:block;margin:4px 0 0 1em;white-space:normal;overflow-wrap:anywhere;font-weight:400;' });
+	const currentSource = E('code', { style: 'display:block;margin:0 0 8px;white-space:normal;overflow-wrap:anywhere;' });
 	const releaseSource = E('details', {
 		style: `margin-top:10px;min-width:0;border:1px solid ${border};border-radius:6px;background:rgba(127,127,127,.06);`
 	}, [
-		E('summary', { style: 'padding:8px 10px;cursor:pointer;font-weight:600;overflow-wrap:anywhere;' },
-			[_('Source for the next download'), currentSource]),
-		E('div', { style: rowStyle + `padding:8px 10px;border-top:1px solid ${border};` }, [sourceSelect, repoInput, saveButton])
+		E('summary', { style: 'padding:8px 10px;cursor:pointer;font-weight:600;overflow-wrap:anywhere;' }, _('Source for the next download')),
+		E('div', { style: `padding:8px 10px;border-top:1px solid ${border};` }, [
+			currentSource,
+			E('div', { style: rowStyle }, [sourceSelect, repoInput, saveButton])
+		])
 	]);
 	container.append(
 		E('section', { class: 'cbi-section', style: panelStyle }, [
 			E('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));align-items:center;gap:8px 14px;' }, [
 				E('div', { style: rowStyle + 'min-width:0;' }, [
 					E('h3', { style: 'margin:0 2px 0 0;' }, _('Clash Service')),
-					restartButton, startStopButton
+					serviceBadge, kernelBadge, trafficBadge
 				]),
-				E('div', { class: 'asclash-runtime-badges', style: rowStyle + 'min-width:0;' }, [serviceBadge, kernelBadge, trafficBadge])
+				E('div', { class: 'asclash-service-actions', style: rowStyle + 'min-width:0;' }, [restartButton, startStopButton])
 			]),
 			serviceAlert.element
 		]),
@@ -468,7 +470,7 @@ function createKernelManagementSection() {
 				kernelNotice.element, candidatePanel.panel
 			])
 		]),
-		E('style', {}, '.asclash-runtime-badges{justify-content:flex-end}@media(max-width:760px){.asclash-runtime-badges{justify-content:flex-start}}')
+		E('style', {}, '.asclash-service-actions{justify-content:flex-end}@media(max-width:760px){.asclash-service-actions{justify-content:flex-start}}')
 	);
 
 	const observation = { checkedAt: 0, previous: null, scope: 'unknown' };

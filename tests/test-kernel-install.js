@@ -254,8 +254,10 @@ async function checkServiceAndKernelLayout() {
 	});
 	const [service, kernel] = elements.get('kernel layout').children;
 	const [header, alert] = service.children;
-	assert.deepEqual(header.children[0].children, [elements.get('Clash Service'), elements.get('Restart Service'), elements.get('Start Service')]);
-	assert.equal(header.children[1].children.length, 3);
+	assert.equal(header.children[0].children[0], elements.get('Clash Service'));
+	assert.equal(header.children[0].children.length, 4);
+	assert.ok(header.children[0].children.slice(1).every(badge => badge.tag === 'span'));
+	assert.deepEqual(header.children[1].children, [elements.get('Restart Service'), elements.get('Start Service')]);
 	assert.equal(alert, elements.get('service alerts'));
 	assert.equal(kernel.children[0].textContent, 'Installed kernel');
 	assert.equal(kernel.children[1], elements.get('Checking kernel status...'));
@@ -264,9 +266,9 @@ async function checkServiceAndKernelLayout() {
 	const disclosure = updates.children[1];
 	assert.equal(disclosure.tag, 'details');
 	assert.equal(Object.hasOwn(disclosure.attributes, 'open'), false);
-	assert.equal(disclosure.children[0].children[0], 'Source for the next download');
-	assert.equal(disclosure.children[0].children[1].textContent, officialRepo);
-	assert.equal(disclosure.children[1].children[0], elements.get('source'));
+	assert.equal(disclosure.children[0].textContent, 'Source for the next download');
+	assert.equal(disclosure.children[1].children[0].textContent, officialRepo);
+	assert.equal(disclosure.children[1].children[1].children[0], elements.get('source'));
 	const download = elements.get('Download Latest Kernel');
 	assert.deepEqual(updates.children[2].children, [download, elements.get('Refresh Status')]);
 	assert.equal(updates.children[3], elements.get('kernel install alert'));
@@ -375,7 +377,7 @@ async function checkStaleReleaseRefresh() {
 	assert.doesNotMatch(JSON.stringify(status.children), /Latest Available|up to date/);
 	elements.get('source').value = 'prizrak';
 	await elements.get('Save release source').click();
-	assert.equal(elements.get('kernel layout').children[1].children[2].children[1].children[0].children[1].textContent, alternativeRepo);
+	assert.equal(elements.get('kernel layout').children[1].children[2].children[1].children[1].children[0].textContent, alternativeRepo);
 	const download = elements.get('Download Latest Kernel');
 	assert.match(JSON.stringify(release.children), /No compatible kernel binary/);
 	assert.equal(installedChecks, 1);
