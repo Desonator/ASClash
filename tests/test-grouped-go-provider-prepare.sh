@@ -7,19 +7,44 @@ rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 harness="$root/tests/helpers/run-grouped-generator-fixture.sh"
 mkdir -p "$w/providers" "$w/go/go"
 printf 'payload:\n  - 192.0.2.0/24 # example\n' > "$w/providers/plain.txt"
-printf 'payload:\n  - AND,((IP-CIDR,203.0.113.0/24),(IP-CIDR,203.0.113.0/25),(NETWORK,udp),(DST-PORT,50000))\n  - IP-CIDR,198.51.100.0/24,no-resolve\n' > "$w/providers/classical.yaml"
+cat > "$w/providers/classical.yaml" <<'EOF'
+payload:
+  - AND,((IP-CIDR,203.0.113.0/24),(IP-CIDR,203.0.113.0/25),(NETWORK,udp),(DST-PORT,50000))
+  - AND,((IP-CIDR,203.0.113.128/25),(NETWORK,udp),(DST-PORT,50000))
+  - AND,((IP-CIDR,203.0.113.128/25),(NETWORK,udp),(DST-PORT,50000))
+  - AND,((IP-CIDR,203.0.113.64/26),(NETWORK,tcp))
+  - AND,((IP-CIDR,10.0.0.0/24),(NETWORK,udp),(DST-PORT,50000))
+  - IP-CIDR,198.51.100.0/24,no-resolve
+EOF
 printf '%s\n' 'RULE-SET:plain|tcp|443|VPN' 'RULE-SET:classic|tcp|8443|VPN' > "$w/rules"
 printf '%s\n' 'plain|ipcidr|file|plain.txt' 'classic|classical|file|classical.yaml' > "$w/manifest"
 run() {
     TEST_PROXY_RULE_SET_NAMES=classic TEST_APPLY_GROUPED=1 sh "$harness" "$1" "$w/providers" "$w/rules" "$w/manifest" "$w/$2"
 }
 helper="$w/go/go/cidr-intersect"
-"${GO_BIN:-go}" build -o "$helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+"${GO_BIN:-go}" build -o "$helper.base" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+cat > "$helper" <<EOF
+#!/bin/sh
+set -eu
+if [ "\$1" = finalize-grouped ]; then
+    key=\$(printf '%s' udp_50000 | md5sum)
+    key=\${key%% *}
+    if [ "\$(grep -Fxc "\$key|udp|50000|proxy" "\$2/fakeip_port_groups")" -ne 1 ] ||
+       [ "\$(grep -Fxc "\$key|classic" "\$2/fakeip_port_provider_sources")" -ne 1 ]; then
+        echo 'Repeated CIDRs emitted duplicate grouped metadata' >&2
+        exit 1
+    fi
+    printf '%s\n' 203.0.113.0/25 203.0.113.128/25 | cmp - "\$2/fakeip_port_group_\$key.cidr"
+fi
+exec "$helper.base" "\$@"
+EOF
+chmod +x "$helper"
 run "$rules" go
 cp "$w/go/nft-apply-called" "$w/baseline"
 grep -q 'udp dport 50000' "$w/go/nft-apply-called"
+grep -Eq '^classic\|tcp\|\|[0-9]+\|set_[0-9a-f]+\|1$' "$w/go/runtime/fakeip_port_summary.txt"
 printf '192.0.2.128/25\n' > "$w/providers/plain.txt"
-mv "$helper" "$helper.real"
+mv "$helper.base" "$helper.real"
 cat > "$helper" <<'EOF'
 #!/bin/sh
 if [ "$#" -eq 0 ] || [ "$1:$2" = prepare-verified-provider:ipcidr ]; then echo partial; exit 3; fi

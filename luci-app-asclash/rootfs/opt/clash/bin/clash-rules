@@ -1427,7 +1427,8 @@ EOF
     # Scan referenced classical providers for embedded AND/IP-CIDR payload
     # rules. Their own NETWORK/DST-PORT conditions define the grouped target;
     # they are not assigned the ports from the outer RULE-SET rule.
-    local nested_source nested_filtered nested_counts provider_line provider_name behavior provider_type path provider_extra full_path nested_key nested_group provider_ui_key provider_ui_file nested_input nested_providers
+    local nested_source nested_filtered provider_line provider_name behavior provider_type path provider_extra full_path nested_key nested_group provider_ui_key provider_ui_file nested_input nested_providers
+    local nested_pair previous_pair
     nested_providers=$(select_rule_provider_rows "$providers" "$classical_candidates" selected) || return 1
     while IFS='|' read -r provider behavior provider_type path provider_extra; do
         [ "$behavior" = "classical" ] || continue
@@ -1443,7 +1444,6 @@ EOF
         provider_cache_key=$(printf '%s|%s|%s' "$provider" "$behavior" "$full_path" | md5sum 2>/dev/null | awk '{print $1}')
         nested_source="/tmp/clash/fakeip_nested_${provider_cache_key}.txt"
         nested_filtered="${nested_source}.filtered"
-        nested_counts="${nested_source}.counts"
         local nested_raw="${nested_source}.raw.$$"
         nested_input="$full_path"
         if [ -n "${grouped_source_capture_dir:-}" ] && [ ! -e "$grouped_source_capture_dir/failed" ]; then
@@ -1465,21 +1465,21 @@ EOF
             nested_rc=$?
         fi
         if [ "$nested_rc" -ne 0 ]; then
-            rm -f "$nested_raw" "$nested_source" "$nested_filtered" "$nested_counts"
+            rm -f "$nested_raw" "$nested_source" "$nested_filtered"
             [ "$nested_rc" -ne 3 ] || { rm -f "$auto_file"; return 1; }
             printf '%s|%s|parse-error\n' "$provider" "$full_path" >> "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
             continue
         fi
         mv -f "$nested_raw" "$nested_source" || {
             warn "Grouped nested CIDR publication failed for $provider; aborting generation"
-            rm -f "$nested_raw" "$nested_source" "$nested_filtered" "$nested_counts"
+            rm -f "$nested_raw" "$nested_source" "$nested_filtered"
             return 1
         }
         if [ -n "${grouped_source_capture_dir:-}" ]; then
             record_grouped_source_operand nested "$provider" "$nested_source" ||
                 touch "$grouped_source_capture_dir/failed"
         fi
-        [ -s "$nested_source" ] || { rm -f "$nested_source" "$nested_filtered" "$nested_counts"; continue; }
+        [ -s "$nested_source" ] || { rm -f "$nested_source" "$nested_filtered"; continue; }
         provider_ui_key=$(printf '%s' "$provider" | md5sum 2>/dev/null | awk '{print $1}')
         provider_ui_file="/tmp/clash/fakeip_provider_ui_${provider_ui_key}_nested.cidr"
         printf '%s|%s|nested\n' "$provider" "$provider_ui_key" >> "$provider_ui_map"
@@ -1487,25 +1487,27 @@ EOF
 
         awk -F'|' -v auto="$auto_file" '
             BEGIN { while ((getline x < auto) > 0) covered[x]=1; close(auto) }
-            NF >= 3 && !covered[$1] { print }
+            NF == 3 && !covered[$1] { print $2 FS $3 FS $1 }
         ' "$nested_source" > "$nested_filtered"
-        [ -s "$nested_filtered" ] || { rm -f "$nested_source" "$nested_filtered" "$nested_counts"; continue; }
-        sort -u "$nested_filtered" > "${nested_filtered}.sorted.$$" && mv -f "${nested_filtered}.sorted.$$" "$nested_filtered" || { rm -f "${nested_filtered}.sorted.$$"; return 1; }
+        [ -s "$nested_filtered" ] || { rm -f "$nested_source" "$nested_filtered"; continue; }
+        LC_ALL=C sort -u "$nested_filtered" > "${nested_filtered}.sorted.$$" && mv -f "${nested_filtered}.sorted.$$" "$nested_filtered" || { rm -f "${nested_filtered}.sorted.$$"; return 1; }
 
-        while IFS='|' read -r nested_cidr nested_network nested_ports; do
+        # The sort groups rows by network and ports. Hash and label each group once.
+        previous_pair=""
+        while IFS='|' read -r nested_network nested_ports nested_cidr; do
             [ -n "$nested_cidr" ] || continue
-            nested_key=$(printf '%s_%s' "$nested_network" "$nested_ports" | md5sum 2>/dev/null | awk '{print $1}')
-            nested_group="/tmp/clash/fakeip_port_group_${nested_key}.cidr"
+            nested_pair="$nested_network|$nested_ports"
+            if [ "$nested_pair" != "$previous_pair" ]; then
+                nested_key=$(printf '%s_%s' "$nested_network" "$nested_ports" | md5sum 2>/dev/null | awk '{print $1}')
+                nested_group="/tmp/clash/fakeip_port_group_${nested_key}.cidr"
+                printf '%s|%s|%s|proxy\n' "$nested_key" "$nested_network" "$nested_ports" >> "$metadata"
+                printf '%s|%s\n' "$nested_key" "$provider" >> "$source_map"
+                printf '%s|%s|%s|classical-payload\n' "$provider" "$nested_network" "$nested_ports" >> "$summary"
+                previous_pair="$nested_pair"
+            fi
             printf '%s\n' "$nested_cidr" >> "$nested_group"
-            printf '%s|%s|%s|proxy\n' "$nested_key" "$nested_network" "$nested_ports" >> "$metadata"
-            printf '%s|%s\n' "$nested_key" "$provider" >> "$source_map"
         done < "$nested_filtered"
-
-        awk -F'|' '{ k=$2 FS $3; n[k]++ } END { for (k in n) print k FS n[k] }' "$nested_filtered" > "$nested_counts"
-        while IFS='|' read -r nested_network nested_ports nested_count; do
-            printf '%s|%s|%s|classical-payload\n' "$provider" "$nested_network" "$nested_ports" >> "$summary"
-        done < "$nested_counts"
-        rm -f "$nested_source" "$nested_filtered" "$nested_counts"
+        rm -f "$nested_source" "$nested_filtered"
     done <<EOF
 $nested_providers
 EOF
