@@ -620,9 +620,6 @@ msgstr "服务正在重启…"
 msgid "Clash is starting. Cached or currently available lists are applied first; provider-backed lists may be refreshed after the core starts."
 msgstr "Clash 正在启动。首先应用缓存或当前可用的列表；核心启动后，基于 provider 的列表可能会刷新。"
 
-msgid "Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed."
-msgstr "Clash 正在重启。策略一致时复用防火墙列表，需要时重新生成。"
-
 msgid "Post-start provider refresh completed: firewall lists were updated after the core started. The earlier cached-list application was part of the same startup."
 msgstr "核心启动后已刷新 provider 列表并应用防火墙规则。此前应用缓存列表属于同一次启动流程。"
 
@@ -1899,32 +1896,95 @@ msgstr "无法确认 Clash 已启动。请检查系统日志。"
 msgid "Clash is starting…"
 msgstr "Clash 正在启动…"
 
-msgid "Sending the service command to the router…"
-msgstr "正在向路由器发送服务命令…"
+msgid "Service operation progress"
+msgstr "服务操作进度"
 
-msgid "The router accepted the command. Waiting for the service operation to begin…"
-msgstr "路由器已接受命令，正在等待服务操作开始…"
+msgid "%s of %s stages confirmed"
+msgstr "已确认 %s/%s 个阶段"
 
-msgid "Clash is starting. Preparing the configuration, firewall and DNS."
-msgstr "正在启动 Clash，并准备配置、防火墙和 DNS。"
+msgid "Applying firewall lists"
+msgstr "正在应用防火墙列表"
 
-msgid "Clash is stopping. Restoring DNS and removing interception rules."
-msgstr "正在停止 Clash，并恢复 DNS 和移除流量拦截规则。"
+msgid "Checking provider data and the active firewall policy."
+msgstr "正在检查规则提供者数据和当前防火墙策略。"
 
-msgid "The service operation finished. Verifying its state in OpenWrt…"
-msgstr "服务操作已结束，正在 OpenWrt 中确认服务状态…"
+msgid "Clash is restarting…"
+msgstr "正在重启 Clash…"
 
-msgid "Preparing firewall lists. Checking provider data and the active policy…"
-msgstr "正在准备防火墙列表，并检查规则提供者数据和当前策略…"
+msgid "Clash is running. Waiting for the result of the post-start list check."
+msgstr "Clash 已运行，正在等待启动后的列表检查结果。"
 
-msgid "Applying firewall lists to nftables…"
-msgstr "正在将防火墙列表应用到 nftables…"
+msgid "Command accepted"
+msgstr "命令已接受"
+
+msgid "Confirming Clash readiness"
+msgstr "正在确认 Clash 已就绪"
+
+msgid "Firewall lists are reused when the policy matches, or rebuilt when needed."
+msgstr "若防火墙策略一致，则复用现有列表。需要时会重新生成列表。"
+
+msgid "Firewall lists were prepared for nftables"
+msgstr "已为 nftables 准备防火墙列表"
+
+msgid "Last confirmed stage: %s"
+msgstr "最后确认的阶段：%s"
+
+msgid "No stage has been confirmed yet."
+msgstr "尚未确认任何阶段。"
+
+msgid "OpenWrt confirmed that Clash is running"
+msgstr "OpenWrt 已确认 Clash 正在运行"
+
+msgid "OpenWrt finished the operation and is checking the Clash process."
+msgstr "操作已结束，OpenWrt 正在检查 Clash 进程状态。"
+
+msgid "Preparing firewall lists"
+msgstr "正在准备防火墙列表"
+
+msgid "Preparing the configuration, firewall and DNS."
+msgstr "正在准备配置、防火墙和 DNS。"
+
+msgid "Restoring DNS and removing interception rules."
+msgstr "正在恢复 DNS 并移除流量拦截规则。"
+
+msgid "Sending command"
+msgstr "正在发送命令"
+
+msgid "Submitting a rules batch to nftables."
+msgstr "正在向 nftables 提交规则批次。"
+
+msgid "The firewall list check completed"
+msgstr "防火墙列表检查已完成"
+
+msgid "The firewall list check completed. Checking that Clash is still running."
+msgstr "防火墙列表检查已完成，正在确认 Clash 仍在运行。"
+
+msgid "The router accepted the command"
+msgstr "路由器已接受命令"
+
+msgid "The service operation finished"
+msgstr "服务操作已结束"
+
+msgid "Verifying service state"
+msgstr "正在确认服务状态"
+
+msgid "Waiting for OpenWrt to start the service operation."
+msgstr "正在等待 OpenWrt 开始执行服务操作。"
+
+msgid "Waiting for the firewall check"
+msgstr "正在等待防火墙检查"
+
+msgid "Waiting for the router to acknowledge the service command."
+msgstr "正在等待路由器确认收到服务命令。"
 
 msgid "Clash is stopping…"
 msgstr "Clash 正在停止…"
 
-msgid "Clash is running. Checking firewall lists…"
-msgstr "Clash 已运行，正在检查防火墙列表…"
+msgid "Clash is running. Firewall lists were updated after startup."
+msgstr "Clash 正在运行，防火墙列表已在启动后更新。"
+
+msgid "Clash is running. Active firewall lists were already up to date."
+msgstr "Clash 正在运行，现有防火墙列表已是最新状态。"
 
 msgid "Clash is running. Firewall lists are ready."
 msgstr "Clash 正在运行，防火墙列表已应用。"

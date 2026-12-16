@@ -371,8 +371,10 @@ async function updateListsAfterReload(timeoutMs) {
 async function waitForRequestedListUpdate(token, deadline, onProgress) {
     while (Date.now() < deadline) {
         const status = await L.resolveDefault(fs.read(LIST_PROGRESS_PATH + '.status-' + token), '');
-        const [job, phase] = status.trim().split('|');
+        const [job, phase, detail] = status.trim().split('|');
         if (job === token) {
+            if (phase === 'applied' && (detail === 'updated' || detail === 'unchanged'))
+                return { phase, detail };
             if (['applied', 'failed', 'deferred'].includes(phase)) return { phase };
             onProgress?.(phase);
         }
@@ -425,86 +427,126 @@ async function applyStagedConfigWithRestart(tempPath, revision, timeoutMs) {
 }
 
 function createInlineAlert(light) {
+    const label = E('span');
+    const explanation = E('div', { hidden: '', style: 'margin-top:2px;' });
+    const progress = E('progress', { max: 100, 'aria-label': _('Service operation progress'),
+        style: 'flex:1 1 6rem;min-width:0;max-width:100%;height:8px;' });
+    const progressLabel = E('span', { style: 'font-variant-numeric:tabular-nums;' });
+    const progressLine = E('div', { style: 'display:none;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:6px;' },
+        [progress, progressLabel]);
     const element = E('div', { role: 'status', 'aria-atomic': 'true', hidden: '',
-        style: 'box-sizing:border-box;margin:8px 0;padding:8px 12px;border-inline-start:4px solid;border-radius:4px;line-height:1.45;text-align:start;overflow-wrap:anywhere;white-space:pre-wrap;' });
+        style: 'box-sizing:border-box;margin:8px 0;padding:8px 12px;border-inline-start:4px solid;border-radius:4px;line-height:1.45;text-align:start;overflow-wrap:anywhere;white-space:pre-wrap;' },
+        [label, explanation, progressLine]);
     const colors = {
         pending: ['rgba(127,127,127,.13)', 'inherit', '#888'],
         success: ['rgba(25,135,84,.16)', light ? '#145232' : '#9ee5bb', '#198754'],
         warning: ['rgba(255,193,7,.13)', light ? '#856404' : '#fcd34d', '#ffc107'],
         error: ['rgba(220,53,69,.13)', light ? '#842029' : '#ffb5be', '#dc3545']
     };
-    return { element, show(message, tone = 'pending') {
+    return { element, show(message, tone = 'pending', { detail = '', completed, total } = {}) {
         const [background, color, borderInlineStartColor] = colors[tone];
         Object.assign(element.style, { background, color, borderInlineStartColor });
         element.dataset.tone = tone;
-        element.textContent = message;
+        label.textContent = message;
+        label.style.fontWeight = detail || total ? '700' : 'inherit';
+        explanation.textContent = detail;
+        explanation.hidden = !detail;
         element.hidden = !message;
+        progressLine.style.display = message && total ? 'flex' : 'none';
+        if (total) {
+            const percent = Math.round(completed * 100 / total);
+            progress.value = percent;
+            progress.style.accentColor = tone === 'success' ? '#198754' : light ? '#1765ad' : '#80c4ff';
+            progressLabel.textContent = percent + '% · ' + _('%s of %s stages confirmed').format(completed, total);
+        }
     } };
 }
 
 async function runClashServiceAction(action, show, timeoutMs = 90000) {
     const messages = {
-        start: [ _('Clash is starting. Preparing the configuration, firewall and DNS.'), _('Could not confirm that Clash started. Check the system log.') ],
-        stop: [ _('Clash is stopping. Restoring DNS and removing interception rules.'), _('Could not confirm that Clash stopped. Check the system log.') ],
-        restart: [ _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.'),
+        start: [_('Clash is starting…'), _('Preparing the configuration, firewall and DNS.'), _('Could not confirm that Clash started. Check the system log.')],
+        stop: [_('Clash is stopping…'), _('Restoring DNS and removing interception rules.'), _('Could not confirm that Clash stopped. Check the system log.')],
+        restart: [_('Clash is restarting…'), _('Firewall lists are reused when the policy matches, or rebuilt when needed.'),
             _('The Clash restart could not be confirmed. Check the system log.') ]
     };
-    const [executing, unconfirmed] = messages[action];
+    const [executing, executionDetail, unconfirmed] = messages[action];
+    const total = action === 'stop' ? 3 : 6;
+    const confirmations = [
+        _('No stage has been confirmed yet.'),
+        _('The router accepted the command'),
+        _('The service operation finished'),
+        _('OpenWrt confirmed that Clash is running'),
+        _('Firewall lists were prepared for nftables'),
+        _('The firewall list check completed')
+    ];
     const serviceProgress = {
-        queued: _('The router accepted the command. Waiting for the service operation to begin…'),
-        executing,
-        verifying: _('The service operation finished. Verifying its state in OpenWrt…')
+        queued: [_('Command accepted'), _('Waiting for OpenWrt to start the service operation.'), 1],
+        executing: [executing, executionDetail, 1],
+        verifying: [_('Verifying service state'), _('OpenWrt finished the operation and is checking the Clash process.'), 2]
     };
     const firewallProgress = {
-        building: _('Preparing firewall lists. Checking provider data and the active policy…'),
-        applying: _('Applying firewall lists to nftables…')
+        building: [_('Preparing firewall lists'), _('Checking provider data and the active firewall policy.'), 3],
+        applying: [_('Applying firewall lists'), _('Submitting a rules batch to nftables.'), 4]
     };
-    let lastMessage;
-    const report = message => {
-        if (!message || message === lastMessage) return;
-        lastMessage = message;
-        show(message, 'pending');
+    let lastStage, completed = 0;
+    const report = (stage, detail, confirmed = 0) => {
+        if (stage === lastStage) return;
+        lastStage = stage;
+        // One job may prepare additional lists after applying a first batch.
+        completed = Math.max(completed, confirmed);
+        show(stage, 'pending', { detail, completed, total });
     };
-    report(_('Sending the service command to the router…'));
+    const showIncomplete = (message, tone = 'warning') => {
+        const detail = completed ? _('Last confirmed stage: %s').format(confirmations[completed]) : confirmations[0];
+        show(message, tone, { detail });
+    };
+    const showSuccess = message => show(message, 'success', { completed: total, total });
+    report(_('Sending command'), _('Waiting for the router to acknowledge the service command.'));
     try {
         const token = Date.now() + '-' + Math.random().toString(36).slice(2);
         const args = action === 'restart' ? ['restart-service', token, 'lists'] : ['service-job', token, action];
         // A disconnected RPC can still have dispatched the worker.
         const launch = await L.resolveDefault(fs.exec(CONFIG_SAVE_HELPER, args), null);
         if (launch && launch.code !== 0) throw configOperationError(launch, unconfirmed);
-        if (launch?.code === 0) report(serviceProgress.queued);
+        if (launch?.code === 0) report(...serviceProgress.queued);
         const deadline = Date.now() + timeoutMs;
         if (!await waitForServiceJob(token, deadline, phase => {
-            if (Object.hasOwn(serviceProgress, phase)) report(serviceProgress[phase]);
+            if (Object.hasOwn(serviceProgress, phase)) report(...serviceProgress[phase]);
         })) {
-            show(unconfirmed, 'warning');
+            showIncomplete(unconfirmed);
             return null;
         }
         let progress;
         if (action !== 'stop') {
-            report(_('Clash is running. Checking firewall lists…'));
+            report(_('Waiting for the firewall check'), _('Clash is running. Waiting for the result of the post-start list check.'), 3);
             progress = await waitForRequestedListUpdate(token, deadline, phase => {
-                if (Object.hasOwn(firewallProgress, phase)) report(firewallProgress[phase]);
+                if (Object.hasOwn(firewallProgress, phase)) report(...firewallProgress[phase]);
             });
         }
+        if (progress?.phase === 'applied')
+            report(_('Confirming Clash readiness'), _('The firewall list check completed. Checking that Clash is still running.'), 5);
         const running = await getClashRunning(null);
         if (running !== (action !== 'stop')) {
-            show(unconfirmed, 'warning');
+            showIncomplete(unconfirmed);
             return null;
         }
         if (!running)
-            show(_('Service is stopped'), 'success');
-        else if (progress?.phase === 'applied')
-            show(_('Clash is running. Firewall lists are ready.'), 'success');
-        else if (progress?.phase === 'deferred')
-            show(_('Clash is running. Firewall list application was deferred.'), 'warning');
+            showSuccess(_('Service is stopped'));
+        else if (progress?.phase === 'applied') {
+            const result = {
+                updated: _('Clash is running. Firewall lists were updated after startup.'),
+                unchanged: _('Clash is running. Active firewall lists were already up to date.')
+            };
+            showSuccess(result[progress.detail] || _('Clash is running. Firewall lists are ready.'));
+        } else if (progress?.phase === 'deferred')
+            showIncomplete(_('Clash is running. Firewall list application was deferred.'));
         else if (progress?.phase === 'failed')
-            show(_('Clash is running, but firewall list application failed. Check Diagnostics and the system log.'), 'warning');
+            showIncomplete(_('Clash is running, but firewall list application failed. Check Diagnostics and the system log.'));
         else
-            show(_('The service started, but list application could not be confirmed yet. Check Diagnostics and the system log.'), 'warning');
+            showIncomplete(_('The service started, but list application could not be confirmed yet. Check Diagnostics and the system log.'));
         return running;
     } catch (error) {
-        show(_('Could not change the Clash service state: %s').format(error.message || String(error)), 'error');
+        showIncomplete(_('Could not change the Clash service state: %s').format(error.message || String(error)), 'error');
         return null;
     }
 }

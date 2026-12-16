@@ -292,27 +292,48 @@ async function checkServiceStateTransaction() {
 function checkInlineAlert() {
     const start = utils.indexOf('function createInlineAlert(');
     const end = utils.indexOf('async function runClashServiceAction(', start);
-    const createAlert = new Function('E', utils.slice(start, end) + '\nreturn createInlineAlert;')(
-        (tag, attrs) => {
-            assert.equal(tag, 'div');
-            assert.equal(attrs.role, 'status');
-            assert.equal(attrs['aria-atomic'], 'true');
-            return { hidden: Object.hasOwn(attrs, 'hidden'), style: {}, dataset: {} };
-        });
+    const createAlert = new Function('E', '_', utils.slice(start, end) + '\nreturn createInlineAlert;')(
+        (tag, attrs = {}, children = []) => ({
+            tag, attrs, children, hidden: Object.hasOwn(attrs, 'hidden'), style: {}, dataset: {}
+        }), message => message.includes('%s') ? {
+            format: (...values) => message.replace(/%s/g, () => values.shift())
+        } : message);
     const light = createAlert(true);
     const dark = createAlert(false);
+    const [label, explanation, progressLine] = light.element.children;
+    const [progress, caption] = progressLine.children;
+    assert.equal(light.element.attrs.role, 'status');
+    assert.equal(light.element.attrs['aria-atomic'], 'true');
+    assert.equal(progress.tag, 'progress');
+    assert.equal(progress.attrs.max, 100);
+    assert.equal(progress.attrs['aria-label'], 'Service operation progress');
     assert.equal(light.element.hidden, true);
     light.show('Checking firewall lists…');
     assert.equal(light.element.hidden, false);
     assert.equal(light.element.dataset.tone, 'pending');
-    light.show('Lists applied.', 'success');
+    assert.equal(progressLine.style.display, 'none');
+    light.show('Sending command', 'pending', { detail: 'Waiting for the router.', completed: 0, total: 6 });
+    assert.equal(progressLine.style.display, 'flex');
+    assert.equal(progress.value, 0);
+    assert.equal(caption.textContent, '0% · 0 of 6 stages confirmed');
+    assert.equal(label.style.fontWeight, '700');
+    assert.equal(explanation.textContent, 'Waiting for the router.');
+    assert.equal(explanation.hidden, false);
+    light.show('Lists applied.', 'success', { completed: 6, total: 6 });
     dark.show('Lists applied.', 'success');
     assert.notEqual(light.element.style.color, dark.element.style.color);
     assert.equal(light.element.dataset.tone, 'success');
-    assert.equal(light.element.textContent, 'Lists applied.');
+    assert.equal(label.textContent, 'Lists applied.');
+    assert.equal(progress.value, 100);
+    assert.equal(caption.textContent, '100% · 6 of 6 stages confirmed');
+    assert.equal(explanation.hidden, true);
+    light.show('Lists deferred.', 'warning', { detail: 'Last confirmed stage: Clash is running' });
+    assert.equal(progressLine.style.display, 'none');
+    assert.equal(label.textContent, 'Lists deferred.');
+    assert.equal(explanation.textContent, 'Last confirmed stage: Clash is running');
     light.show('');
     assert.equal(light.element.hidden, true);
-    assert.equal(light.element.textContent, '');
+    assert.equal(label.textContent, '');
 }
 
 async function checkServiceActionAlerts() {
@@ -325,15 +346,18 @@ async function checkServiceActionAlerts() {
         ${utils.slice(alertStart, utils.indexOf('async function detectMihomoArchitecture(', alertStart))}
         return runClashServiceAction;
     `);
-    for (const [action, jobStatus, phase, procd, expected, tones] of [
-        ['stop', 'done', null, false, false, ['pending', 'success']],
-        ['stop', 'done', null, true, null, ['pending', 'warning']],
-        ['start', 'done', 'applied', true, true, ['pending', 'pending', 'success']],
-        ['start', 'done', 'deferred', true, true, ['pending', 'pending', 'warning']],
-        ['start', 'done', 'missing', true, true, ['pending', 'pending', 'warning']],
-        ['restart', 'done', 'failed', true, true, ['pending', 'pending', 'warning']],
-        ['restart', 'failed', null, true, null, ['pending', 'warning']],
-        ['start', 'busy', null, false, null, ['pending', 'error']]
+    for (const [action, jobStatus, phase, procd, expected, pendingCounts, tone, finalMessage, lastStage] of [
+        ['stop', 'done', null, false, false, [0, 2], 'success', /Service is stopped/],
+        ['stop', 'done', null, true, null, [0, 2], 'warning', /stopped/, 'The service operation finished'],
+        ['start', 'done', 'applied', true, true, [0, 3, 5], 'success', /lists are ready/],
+        ['start', 'done', 'applied|other', true, true, [0, 3, 5], 'success', /lists are ready/],
+        ['start', 'done', 'applied|unchanged', true, true, [0, 3, 5], 'success', /already up to date/],
+        ['start', 'done', 'applied|updated', false, null, [0, 3, 5], 'warning', /started/, 'The firewall list check completed'],
+        ['start', 'done', 'deferred|updated', true, true, [0, 3], 'warning', /was deferred/, 'OpenWrt confirmed that Clash is running'],
+        ['start', 'done', 'missing', true, true, [0, 3], 'warning', /list application could not be confirmed/, 'OpenWrt confirmed that Clash is running'],
+        ['restart', 'done', 'failed', true, true, [0, 3], 'warning', /application failed/, 'OpenWrt confirmed that Clash is running'],
+        ['restart', 'failed', null, true, null, [0], 'warning', /restart could not be confirmed/],
+        ['start', 'busy', null, false, null, [0], 'error', /Busy/]
     ]) {
         const alerts = [];
         let token, jobReads = 0, listReads = 0, now = 0;
@@ -349,27 +373,41 @@ async function checkServiceActionAlerts() {
             read: async path => {
                 if (path === '/tmp/asclash-config-save.status-' + token) {
                     assert.notEqual(jobStatus, 'busy', 'Polled after a rejected action');
-                    return ++jobReads === 1 ? 'other|done' : token + '|' + jobStatus;
+                    if (++jobReads === 1) return 'other|done';
+                    if (action === 'stop' && jobReads === 2) return token + '|verifying';
+                    return token + '|' + jobStatus;
                 }
                 assert.ok(phase, 'Unexpected list status read');
                 assert.equal(path, '/tmp/clash/asclash-list-progress.status-' + token);
-                assert.match(alerts.at(-1).message, /Checking firewall lists/);
+                assert.equal(alerts.at(-1).message, 'Waiting for the firewall check');
                 return ++listReads === 1 || phase === 'missing' ? 'other|applied' : token + '|' + phase;
             }
         }, { resolveDefault: (promise, fallback) => promise.catch(() => fallback) },
         message => message.includes('%s') ? { format: value => message.replace('%s', value) } : message,
         async fallback => { assert.equal(fallback, null); return procd; },
         launch => new Error(launch.stderr), resolve => { now += 1000; resolve(); }, { now: () => now });
-        assert.equal(await run(action, (message, tone) => alerts.push({ message, tone }), 2500), expected);
-        assert.deepEqual(alerts.map(alert => alert.tone), tones);
-        if (phase === 'missing') assert.match(alerts.at(-1).message, /list application could not be confirmed/);
-        assert.equal(jobReads, jobStatus === 'busy' ? 0 : 2);
+        assert.equal(await run(action, (message, tone, progress) => alerts.push({ message, tone, ...progress }), 2500), expected);
+        const total = action === 'stop' ? 3 : 6;
+        const pending = alerts.slice(0, -1);
+        assert.deepEqual(pending.map(alert => alert.completed), pendingCounts);
+        assert.ok(pending.every(alert => alert.tone === 'pending' && alert.total === total && alert.detail));
+        const final = alerts.at(-1);
+        assert.equal(final.tone, tone);
+        assert.match(final.message, finalMessage);
+        if (tone === 'success') {
+            assert.equal(final.completed, total);
+            assert.equal(final.total, total);
+        } else {
+            assert.equal(final.total, undefined);
+            assert.equal(final.detail, lastStage ? 'Last confirmed stage: ' + lastStage : 'No stage has been confirmed yet.');
+        }
+        assert.equal(jobReads, jobStatus === 'busy' ? 0 : action === 'stop' ? 3 : 2);
         assert.equal(listReads, phase ? 2 : 0);
     }
 
     const alerts = [];
     const servicePhases = ['queued', 'other|verifying', 'executing', 'executing', 'verifying', 'done'];
-    const firewallPhases = ['other|applying', 'building', 'building', 'applying', 'applied'];
+    const firewallPhases = ['other|applying', 'building', 'building', 'applying', 'building', 'applying', 'applied|updated'];
     let token, now = 0;
     const run = createAction({
         exec: async (_path, args) => {
@@ -379,23 +417,26 @@ async function checkServiceActionAlerts() {
         read: async path => {
             const phases = path === '/tmp/asclash-config-save.status-' + token ? servicePhases : firewallPhases;
             const phase = phases.shift() || '';
-            return phase.includes('|') ? phase : token + '|' + phase;
+            return phase.startsWith('other|') ? phase : token + '|' + phase;
         }
     }, { resolveDefault: (promise, fallback) => promise.catch(() => fallback) },
     message => message, async () => true,
     () => assert.fail('Valid dispatch rejected'), resolve => { now += 1000; resolve(); }, { now: () => now });
-    assert.equal(await run('restart', (message, tone) => alerts.push([message, tone]), 15000), true);
+    assert.equal(await run('restart', (message, tone, { completed, detail }) => alerts.push([message, tone, completed, detail]), 15000), true);
     assert.deepEqual(servicePhases, []);
     assert.deepEqual(firewallPhases, []);
     assert.deepEqual(alerts, [
-        ['Sending the service command to the router…', 'pending'],
-        ['The router accepted the command. Waiting for the service operation to begin…', 'pending'],
-        ['Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.', 'pending'],
-        ['The service operation finished. Verifying its state in OpenWrt…', 'pending'],
-        ['Clash is running. Checking firewall lists…', 'pending'],
-        ['Preparing firewall lists. Checking provider data and the active policy…', 'pending'],
-        ['Applying firewall lists to nftables…', 'pending'],
-        ['Clash is running. Firewall lists are ready.', 'success']
+        ['Sending command', 'pending', 0, 'Waiting for the router to acknowledge the service command.'],
+        ['Command accepted', 'pending', 1, 'Waiting for OpenWrt to start the service operation.'],
+        ['Clash is restarting…', 'pending', 1, 'Firewall lists are reused when the policy matches, or rebuilt when needed.'],
+        ['Verifying service state', 'pending', 2, 'OpenWrt finished the operation and is checking the Clash process.'],
+        ['Waiting for the firewall check', 'pending', 3, 'Clash is running. Waiting for the result of the post-start list check.'],
+        ['Preparing firewall lists', 'pending', 3, 'Checking provider data and the active firewall policy.'],
+        ['Applying firewall lists', 'pending', 4, 'Submitting a rules batch to nftables.'],
+        ['Preparing firewall lists', 'pending', 4, 'Checking provider data and the active firewall policy.'],
+        ['Applying firewall lists', 'pending', 4, 'Submitting a rules batch to nftables.'],
+        ['Confirming Clash readiness', 'pending', 5, 'The firewall list check completed. Checking that Clash is still running.'],
+        ['Clash is running. Firewall lists were updated after startup.', 'success', 6, undefined]
     ]);
 }
 

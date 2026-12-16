@@ -207,6 +207,8 @@ nft() {
                 nft_stage_command "$@" >> "$nft_rebuild_batch" || rc=$? ;;
             *) command nft "$@" || rc=$? ;;
         esac
+    elif [ "$1" = -f ] && [ -n "${ASCLASH_REQUESTED_PROGRESS_TOKEN:-}" ]; then
+        submit_requested_list_batch command nft "$@" || rc=$?
     else
         command nft "$@" || rc=$?
     fi
@@ -321,7 +323,7 @@ set_list_progress() {
     printf '%s|%s|%s\n' "$ASCLASH_PROGRESS_ID" "$phase" "$updated_at" > "$tmp_file" || return 1
     mv -f "$tmp_file" "$ASCLASH_LIST_PROGRESS_FILE" || return 1
     case "$phase:${ASCLASH_REQUESTED_PROGRESS_TOKEN:-}" in
-        building:?*|applying:?*) write_requested_list_progress "$ASCLASH_REQUESTED_PROGRESS_TOKEN" "$phase" || : ;;
+        building:?*) write_requested_list_progress "$ASCLASH_REQUESTED_PROGRESS_TOKEN" "$phase" || : ;;
     esac
 }
 
@@ -3657,7 +3659,7 @@ apply_nft_rules_impl() {
                      mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$nft_rebuild_dir/previous-whitelist"; }; then
                     if [ -s "$nft_rebuild_batch" ]; then
                         if [ "$delta" = true ]; then profile_nft_path sets changed; fi
-                        profile_run firewall_nft_commit command nft -f "$nft_rebuild_batch" || commit_rc=$?
+                        profile_run firewall_nft_commit submit_requested_list_batch command nft -f "$nft_rebuild_batch" || commit_rc=$?
                     else
                         profile_nft_path unchanged identical
                     fi
@@ -5239,6 +5241,7 @@ apply_firewall_policy() {
         fi
         if ! publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"; then
             rebuild_confirmed=false
+            discard_requested_list_result
             rm -f "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" "$GROUPED_REFRESH_POLICY_FILE" \
                 "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied" /tmp/clash/grouped-parent.applied.json
             warn "Firewall applied but the rebuilt grouped policy could not be confirmed"
@@ -5328,10 +5331,12 @@ UCI_EOF
             if ! printf '%s\n' "$applied_whitelist" > "$digest_tmp" ||
                ! mv -f "$digest_tmp" "$FAKEIP_WHITELIST_DIGEST_FILE"; then
                 rm -f "$digest_tmp" "$FAKEIP_WHITELIST_DIGEST_FILE"
+                discard_requested_list_result
                 warn "Could not confirm the rebuilt Fake-IP whitelist"
             fi
         else
             rm -f "$FAKEIP_WHITELIST_DIGEST_FILE"
+            discard_requested_list_result
             warn "Could not verify the rebuilt Fake-IP whitelist"
         fi
         if [ -s "$FAKEIP_WHITELIST_DIGEST_FILE" ]; then
@@ -6152,17 +6157,31 @@ run_periodic_update() {
 }
 
 write_requested_list_progress() {
-    local token="$1" phase="$2" path tmp
+    local token="$1" phase="$2" detail="${3:-}" path tmp
     path="$ASCLASH_LIST_PROGRESS_FILE.status-$token"
     tmp=$(mktemp "$path.XXXXXX") || return 1
-    if ! printf '%s|%s\n' "$token" "$phase" > "$tmp" || ! mv -f "$tmp" "$path"; then
+    if ! printf '%s|%s%s\n' "$token" "$phase" "${detail:+|$detail}" > "$tmp" || ! mv -f "$tmp" "$path"; then
         rm -f "$tmp"
         return 1
     fi
 }
 
+discard_requested_list_result() {
+    [ -z "${ASCLASH_REQUESTED_LIST_RESULT:-}" ] || rm -f "$ASCLASH_REQUESTED_LIST_RESULT" || :
+}
+
+submit_requested_list_batch() {
+    if [ -n "${ASCLASH_REQUESTED_PROGRESS_TOKEN:-}" ]; then
+        write_requested_list_progress "$ASCLASH_REQUESTED_PROGRESS_TOKEN" applying || :
+    fi
+    "$@" || return $?
+    if [ -f "${ASCLASH_REQUESTED_LIST_RESULT:-}" ]; then
+        printf 'updated\n' > "$ASCLASH_REQUESTED_LIST_RESULT" || discard_requested_list_result
+    fi
+}
+
 run_requested_update() {
-    local token="$1" phase
+    local token="$1" phase recorded detail=""
     shift
     case "$token" in ''|*[!a-zA-Z0-9-]*) return 2 ;; esac
     [ "${#token}" -le 64 ] || return 2
@@ -6170,6 +6189,11 @@ run_requested_update() {
     find "${ASCLASH_LIST_PROGRESS_FILE%/*}" -maxdepth 1 -type f \
         -name "${ASCLASH_LIST_PROGRESS_FILE##*/}.status-*" -mtime +0 -exec rm -f -- {} + 2>/dev/null
     local ASCLASH_REQUESTED_PROGRESS_TOKEN="$token"
+    local ASCLASH_REQUESTED_LIST_RESULT=""
+    # A tmpfs marker remains visible to batch submissions made in subshells.
+    if [ "$1:${2:-}:${3:-}" = run_prepared_update:post-start:ready ]; then
+        ASCLASH_REQUESTED_LIST_RESULT=$(mktemp "$ASCLASH_LIST_PROGRESS_FILE.status-$token.result.XXXXXX") || ASCLASH_REQUESTED_LIST_RESULT=""
+    fi
 
     if ! "$@" "$token"; then
         phase=failed
@@ -6177,8 +6201,20 @@ run_requested_update() {
         phase=deferred
     else
         phase=applied
+        case "${ASCLASH_FAKEIP_STATE:-}:${ASCLASH_GROUPED_STATE:-}" in
+            fallback:*|partial:*|*:partial) ;;
+            *)
+                if [ -f "$ASCLASH_REQUESTED_LIST_RESULT" ]; then
+                    if [ ! -s "$ASCLASH_REQUESTED_LIST_RESULT" ]; then
+                        detail=unchanged
+                    elif IFS= read -r recorded < "$ASCLASH_REQUESTED_LIST_RESULT" && [ "$recorded" = updated ]; then
+                        detail=updated
+                    fi
+                fi ;;
+        esac
     fi
-    write_requested_list_progress "$token" "$phase" || return 1
+    discard_requested_list_result
+    write_requested_list_progress "$token" "$phase" "$detail" || return 1
     [ "$phase" != failed ]
 }
 

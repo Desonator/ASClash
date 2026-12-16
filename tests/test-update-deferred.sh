@@ -11,6 +11,8 @@ sed -n -e '/^update_rules() {/,/^}/p' \
     -e '/^live_fake_ip_policy_matches() {/,/^}/p' \
     -e '/^set_list_progress() {/,/^}/p' \
     -e '/^write_requested_list_progress() {/,/^}/p' \
+    -e '/^discard_requested_list_result() {/,/^}/p' \
+    -e '/^submit_requested_list_batch() {/,/^}/p' \
     -e '/^run_requested_update() {/,/^}/p' \
     -e '/^run_update_cycle() {/,/^}/p' \
     -e '/^publish_fakeip_list_file() {/,/^}/p' \
@@ -248,22 +250,59 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
 )
 (
     . "$TEST_DIR/update-function.sh"
+    sed -n -e '/^nft_stage_command() {/,/^}/p' -e '/^nft() {/,/^}/p' "$RULES_SCRIPT" > "$TEST_DIR/nft-functions.sh"
+    . "$TEST_DIR/nft-functions.sh"
+    mkdir "$TEST_DIR/nft-bin"
+    cat > "$TEST_DIR/nft-bin/nft" <<'EOF'
+#!/bin/sh
+[ "$*" != "-f $TEST_DIR/rejected-batch" ]
+EOF
+    chmod +x "$TEST_DIR/nft-bin/nft"
+    export TEST_DIR
+    PATH="$TEST_DIR/nft-bin:$PATH"
+    NFT_FAILURE_TRACKER=""
+    : > "$TEST_DIR/sample-batch"
     ASCLASH_LIST_PROGRESS_FILE="$TEST_DIR/requested-list-progress"
     ASCLASH_PROGRESS_ID=update-fixture
     ASCLASH_UPDATE_DEFERRED=false
-    fixture_update() {
+    run_prepared_update() {
+        local token="$3"
         set_list_progress building
-        [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-$1")" = "$1|building" ] || return 1
+        [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-$token")" = "$token|building" ] || return 1
         set_list_progress applying
-        [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-$1")" = "$1|applying" ] || return 1
+        [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-$token")" = "$token|building" ] || return 1
         grep -q '^update-fixture|applying|' "$ASCLASH_LIST_PROGRESS_FILE" || return 1
+        if [ "$token" = unchanged-job ]; then
+            nft -c -f "$TEST_DIR/sample-batch"
+            nft_rebuild_batch="$TEST_DIR/staged-batch" nft -f "$TEST_DIR/sample-batch"
+            [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-$token")" = "$token|building" ]
+            return $?
+        fi
+        if [ "$token" = failed-job ]; then
+            nft -f "$TEST_DIR/rejected-batch"
+            return $?
+        fi
+        (nft -f "$TEST_DIR/sample-batch") || return 1
         set_list_progress applied
-        [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-$1")" = "$1|applying" ]
+        [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-$token")" = "$token|applying" ] || return 1
+        if [ "$token" = deferred-job ]; then ASCLASH_UPDATE_DEFERRED=true; fi
+        if [ "$token" = unconfirmed-job ]; then discard_requested_list_result; fi
     }
-    run_requested_update active-job fixture_update
-    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-active-job")" = 'active-job|applied' ]
+    run_requested_update active-job run_prepared_update post-start ready
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-active-job")" = 'active-job|applied|updated' ]
+    run_requested_update unchanged-job run_prepared_update post-start ready
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-unchanged-job")" = 'unchanged-job|applied|unchanged' ]
+    run_requested_update timeout-job run_prepared_update post-start timeout
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-timeout-job")" = 'timeout-job|applied' ]
+    run_requested_update unconfirmed-job run_prepared_update post-start ready
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-unconfirmed-job")" = 'unconfirmed-job|applied' ]
+    if run_requested_update failed-job run_prepared_update post-start ready; then exit 1; fi
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-failed-job")" = 'failed-job|failed' ]
+    run_requested_update deferred-job run_prepared_update post-start ready
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-deferred-job")" = 'deferred-job|deferred' ]
     set_list_progress building
-    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-active-job")" = 'active-job|applied' ]
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-active-job")" = 'active-job|applied|updated' ]
+    [ -z "$(find "$TEST_DIR" -name '*.result.*' -print)" ]
 )
 (
     . "$TEST_DIR/update-function.sh"

@@ -680,9 +680,6 @@ msgstr "Служба перезапускается…"
 msgid "Clash is starting. Cached or currently available lists are applied first; provider-backed lists may be refreshed after the core starts."
 msgstr "Clash запускается. Сначала применяются кэшированные или уже доступные списки; после запуска ядра списки на основе провайдеров могут обновиться."
 
-msgid "Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed."
-msgstr "Clash перезапускается. Если политика совпадает, служба сохранит списки firewall, иначе пересоберёт их."
-
 msgid "Post-start provider refresh completed: firewall lists were updated after the core started. The earlier cached-list application was part of the same startup."
 msgstr "После запуска ядра списки на основе провайдеров обновлены, правила файрвола применены. Первичное применение кэшированных списков было частью того же запуска."
 
@@ -1916,32 +1913,95 @@ msgstr "Не удалось подтвердить запуск Clash. Пров�
 msgid "Clash is starting…"
 msgstr "Служба Clash запускается…"
 
-msgid "Sending the service command to the router…"
-msgstr "Передаём команду управления службой роутеру…"
+msgid "Service operation progress"
+msgstr "Ход операции со службой"
 
-msgid "The router accepted the command. Waiting for the service operation to begin…"
-msgstr "Роутер принял команду. Ожидаем начала операции…"
+msgid "%s of %s stages confirmed"
+msgstr "Подтверждено %s из %s этапов"
 
-msgid "Clash is starting. Preparing the configuration, firewall and DNS."
-msgstr "Запускаем Clash. Подготавливаем конфигурацию, firewall и DNS."
+msgid "Applying firewall lists"
+msgstr "Применяем списки firewall"
 
-msgid "Clash is stopping. Restoring DNS and removing interception rules."
-msgstr "Останавливаем Clash. Восстанавливаем DNS и убираем правила перехвата."
+msgid "Checking provider data and the active firewall policy."
+msgstr "Проверяем данные провайдеров правил и действующую политику firewall."
 
-msgid "The service operation finished. Verifying its state in OpenWrt…"
-msgstr "Операция завершилась. Проверяем состояние службы в OpenWrt…"
+msgid "Clash is restarting…"
+msgstr "Перезапускаем Clash…"
 
-msgid "Preparing firewall lists. Checking provider data and the active policy…"
-msgstr "Подготавливаем списки firewall. Проверяем данные провайдеров правил и действующую политику…"
+msgid "Clash is running. Waiting for the result of the post-start list check."
+msgstr "Clash запущен. Ожидаем результат проверки списков после запуска."
 
-msgid "Applying firewall lists to nftables…"
-msgstr "Применяем списки firewall в nftables…"
+msgid "Command accepted"
+msgstr "Команда принята"
+
+msgid "Confirming Clash readiness"
+msgstr "Подтверждаем готовность Clash"
+
+msgid "Firewall lists are reused when the policy matches, or rebuilt when needed."
+msgstr "Если текущая политика подходит, сохраняем действующие списки firewall. При необходимости собираем их заново."
+
+msgid "Firewall lists were prepared for nftables"
+msgstr "Списки firewall подготовлены для nftables"
+
+msgid "Last confirmed stage: %s"
+msgstr "Последний подтверждённый этап — %s"
+
+msgid "No stage has been confirmed yet."
+msgstr "Пока ни один этап не подтверждён."
+
+msgid "OpenWrt confirmed that Clash is running"
+msgstr "OpenWrt подтвердил запуск Clash"
+
+msgid "OpenWrt finished the operation and is checking the Clash process."
+msgstr "Операция завершилась. OpenWrt проверяет состояние процесса Clash."
+
+msgid "Preparing firewall lists"
+msgstr "Подготавливаем списки firewall"
+
+msgid "Preparing the configuration, firewall and DNS."
+msgstr "Подготавливаем конфигурацию, firewall и DNS."
+
+msgid "Restoring DNS and removing interception rules."
+msgstr "Восстанавливаем DNS и убираем правила перехвата."
+
+msgid "Sending command"
+msgstr "Отправляем команду"
+
+msgid "Submitting a rules batch to nftables."
+msgstr "Отправляем пакет правил в nftables."
+
+msgid "The firewall list check completed"
+msgstr "Проверка списков firewall завершена"
+
+msgid "The firewall list check completed. Checking that Clash is still running."
+msgstr "Проверка списков завершилась. Убеждаемся, что Clash продолжает работать."
+
+msgid "The router accepted the command"
+msgstr "Роутер принял команду"
+
+msgid "The service operation finished"
+msgstr "Операция со службой завершилась"
+
+msgid "Verifying service state"
+msgstr "Проверяем состояние службы"
+
+msgid "Waiting for OpenWrt to start the service operation."
+msgstr "Ожидаем, пока OpenWrt начнёт операцию со службой."
+
+msgid "Waiting for the firewall check"
+msgstr "Ожидаем проверку firewall"
+
+msgid "Waiting for the router to acknowledge the service command."
+msgstr "Ожидаем подтверждения, что роутер принял команду."
 
 msgid "Clash is stopping…"
 msgstr "Служба Clash останавливается…"
 
-msgid "Clash is running. Checking firewall lists…"
-msgstr "Служба Clash запущена. Проверяем списки межсетевого экрана…"
+msgid "Clash is running. Firewall lists were updated after startup."
+msgstr "Служба Clash работает. Списки firewall обновлены после запуска."
+
+msgid "Clash is running. Active firewall lists were already up to date."
+msgstr "Служба Clash работает. Действующие списки firewall уже актуальны."
 
 msgid "Clash is running. Firewall lists are ready."
 msgstr "Служба Clash работает. Списки межсетевого экрана применены."
