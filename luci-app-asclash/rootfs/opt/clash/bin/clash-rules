@@ -5505,33 +5505,29 @@ capture_grouped_refresh_policy() (
     if [ -n "$table" ]; then
         awk '$2 != "clash-tun:"' "$stage/links" > "$stage/restart-links" &&
         awk '$2 != "clash-tun"' "$stage/addresses" > "$stage/restart-addresses" &&
-        ip -4 route show table all proto "$TUN_RESTART_GUARD_PROTOCOL" > "$stage/guard-routes" &&
-        awk -v table="$table" -v mode="$mode" '
+        awk -v table="$table" -v mode="$mode" -v guard_proto="$TUN_RESTART_GUARD_PROTOCOL" '
             {
-                device=""; routing_table=""; metric=""; route=""
+                device=""; routing_table=""; metric=""; proto=""; route=""
                 for (i=1; i<=NF; i++) {
                     if ($i=="table" && i<NF) routing_table=$(++i)
                     else {
                         if ($i=="dev") device=$(i+1)
                         if ($i=="metric") metric=$(i+1)
+                        if ($i=="proto") proto=$(i+1)
                         route=route (route=="" ? "" : " ") $i
                     }
                 }
-                if (FILENAME == ARGV[1]) {
-                    if (routing_table==table && $1=="unreachable" && $2=="default" && metric=="42760")
-                        guard[$0]=1
-                    next
-                }
                 if (device=="clash-tun") next
-                if ($0 in guard) next
                 if (routing_table==table) {
+                    # Unfiltered ip output retains the route protocol. If a
+                    # local alias hides the numeric ID, keep it in the check.
+                    if ($1=="unreachable" && $2=="default" && metric=="42760" && proto==guard_proto) next
                     if (mode=="tun" && route ~ /^local default dev lo( scope host)?( linkdown)?( metric 0)?$/) next
                     if (mode!="tun" && route ~ /^unreachable default( metric 0)?$/) next
                 }
                 print
             }
-        ' "$stage/guard-routes" "$stage/routes" > "$stage/restart-routes" &&
-        rm -f "$stage/guard-routes" || exit 1
+        ' "$stage/routes" > "$stage/restart-routes" || exit 1
     fi
     (
         cd "$stage" || exit 1

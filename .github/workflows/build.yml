@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       release-tag:
@@ -79,6 +82,7 @@ jobs:
           node -e 'JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/rpcd/acl.d/luci-app-asclash.json", "utf8")); JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/luci/menu.d/luci-app-asclash.json", "utf8"));'
 
   build:
+    if: github.event_name != 'pull_request'
     needs: validate
     name: OpenWrt ${{ matrix.version }} (${{ matrix.pkg_format }}, ${{ matrix.package_arch }})
     runs-on: ubuntu-22.04

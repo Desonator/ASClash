@@ -345,6 +345,25 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         ip link set br-lan up
         nsenter -t "$peer" -n ip addr add 203.0.113.3/24 dev audit-peer
         nsenter -t "$peer" -n ip link set audit-peer up
+        nsenter -t "$peer" -n ip route add 198.18.0.9/32 via 203.0.113.1
+        for block_quic in true false true; do
+            BLOCK_QUIC="$block_quic" apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+            publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+            rm -rf "$NFT_REBUILD_PENDING"
+            command nft add chain inet clash audit_quic "{ type filter hook prerouting priority -140; policy accept; }"
+            command nft add rule inet clash audit_quic ip daddr 198.18.0.9 udp dport 443 meta mark "$MARK_TUN_UDP" counter
+            printf quic | nsenter -t "$peer" -n nc -u -w 1 198.18.0.9 443 >/dev/null 2>&1 || :
+            live=$(command nft list chain inet clash CLASH_MARK)
+            observed=$(command nft list chain inet clash audit_quic)
+            if [ "$block_quic" = true ]; then
+                printf "%s\n" "$live" | grep -Eq "udp dport 443 reject"
+                printf "%s\n" "$observed" | grep -Fq "counter packets 0 bytes 0"
+            else
+                if printf "%s\n" "$live" | grep -Eq "udp dport 443 reject"; then exit 1; fi
+                printf "%s\n" "$observed" | grep -Eq "counter packets [1-9][0-9]* "
+            fi
+        done
+        echo "QUIC policy toggling blocks UDP/443 or passes it with the interception mark"
         mkdir "$w/direct-snapshot"
         printf "203.0.113.1/32\n" > "$w/direct-snapshot/direct-subnets"
         firewall_config_snapshot="$w/direct-snapshot" apply_nft_rules_impl "" 198.18.0.0/15 whitelist

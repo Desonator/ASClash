@@ -139,12 +139,6 @@ ip() {
                 esac
             fi
             ;;
-        "-4 route show table all proto $TUN_RESTART_GUARD_PROTOCOL")
-            [ "${FAIL_GUARD_READ:-0}" -eq 0 ] || return 1
-            if [ "${TUN_GONE:-0}" -eq 1 ]; then
-                printf 'unreachable default table %s proto %s metric 42760\n' "$TUN_TABLE" "$TUN_RESTART_GUARD_PROTOCOL"
-            fi
-            ;;
         *) printf '%s\n' "$*" ;;
     esac
 }
@@ -159,8 +153,46 @@ for mode in mixed redirect_tun tun; do
     if [ "$mode" != mixed ]; then
         FOREIGN_FALLBACK=1 check_restart_reuse_shadow | grep -Fq 'live policy changed: restart-routes'
     fi
-    if FAIL_GUARD_READ=1 check_restart_reuse_shadow true >/dev/null; then exit 1; fi
 done
+
+unshare -Urn sh -eu -c '
+    . "$1/functions"
+    ASCLASH_OPERATION_LOCK_HELD=true TABLE_TPROXY=100 TABLE_TUN_UDP=101
+    CONFIG_FILE="$1/config" SETTINGS_FILE="$1/settings" SUBSCRIPTION_CACHE_FILE="$1/subscription"
+    uci() { printf "%s\n" "$*"; }
+    capture_live_grouped_evidence() { nft -s -t list table inet clash > "$1"; }
+    nft add table inet fw4
+    nft add table inet clash
+    ip link set lo up
+    ip link add clash-tun type dummy
+    ip link set clash-tun up
+    ip route add default dev clash-tun table 100
+    ip -4 rule add pref 1000 fwmark 0x1 table 100
+
+    capture_reuse_view() {
+        capture_grouped_refresh_policy > "$1/raw" &&
+            restart_reuse_policy_view tun "$1/raw"
+    }
+    capture_reuse_view "$1" > "$1/kernel-baseline"
+    ip route add unreachable default table 101
+    capture_reuse_view "$1" > "$1/kernel-current"
+    if cmp -s "$1/kernel-baseline" "$1/kernel-current"; then exit 1; fi
+    ip route del unreachable default table 101
+
+    ip route add unreachable default table 100 proto static metric 42760
+    capture_reuse_view "$1" > "$1/kernel-current"
+    if cmp -s "$1/kernel-baseline" "$1/kernel-current"; then exit 1; fi
+    ip route del unreachable default table 100 proto static metric 42760
+
+    ip route add unreachable default table 100 proto "$TUN_RESTART_GUARD_PROTOCOL" metric 42760
+    ip link del clash-tun
+    ip route add local default dev lo table 100
+    capture_reuse_view "$1" > "$1/kernel-current"
+    cmp "$1/kernel-baseline" "$1/kernel-current"
+    ip route append unreachable default table 100 proto static metric 42760
+    capture_reuse_view "$1" > "$1/kernel-current"
+    if cmp -s "$1/kernel-baseline" "$1/kernel-current"; then exit 1; fi
+' sh "$work"
 
 get_config_redirect_port() { printf '%s\n' 17893; }
 get_config_tproxy_port() { printf '%s\n' 7894; }
