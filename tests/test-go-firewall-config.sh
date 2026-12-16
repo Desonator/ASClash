@@ -346,7 +346,12 @@ grep -Eq '^go\|\|[0-9]+$' "$work/config-parser.txt"
 for artifact in fake-ip providers proxy-providers auto-providers plain-cidrs grouped-inputs grouped-rules grouped-diagnostics; do
     cmp "$work/multiline-snapshot/$artifact" "$firewall_config_snapshot/$artifact"
 done
-printf '%s\n' 'x-dns: &shared_dns {enable: true}' 'dns:' '  <<: *shared_dns' > "$CONFIG_FILE"
+printf '%s\n' 'x-dns: &shared_dns {enable: true, enhanced-mode: fake-ip, fake-ip-filter-mode: blacklist}' \
+    'dns:' '  <<: *shared_dns' '  fake-ip-filter-mode: rule' > "$CONFIG_FILE"
+prepare_firewall_config_snapshot "$work/helper"
+[ "$(extract_fake_ip_config)" = '198.18.0.0/15|rule' ]
+
+printf '%s\n' 'dns:' '  <<: *missing' > "$CONFIG_FILE"
 if prepare_firewall_config_snapshot "$work/helper"; then
     echo 'Unsupported YAML merge reached the Shell fallback' >&2
     exit 1
@@ -371,6 +376,18 @@ apply_firewall_policy_with_capture() {
 apply_status=0
 if start_unlocked; then exit 1; fi
 [ ! -e "$work/start-snapshot" ]
+for invalid in duplicate multi-document; do
+    printf '%s\n' 'dns: {enable: true, enhanced-mode: fake-ip}' > "$CONFIG_FILE"
+    if [ "$invalid" = multi-document ]; then
+        printf '%s\n' '---' >> "$CONFIG_FILE"
+    fi
+    printf '%s\n' 'dns: {enable: false}' >> "$CONFIG_FILE"
+    if start_unlocked; then
+        echo "$invalid YAML reached startup" >&2
+        exit 1
+    fi
+    [ ! -e "$work/start-snapshot" ]
+done
 printf '%s\n' 'rules: ["IP-CIDR,192.0.2.0/24,PROXY"' > "$CONFIG_FILE"
 if start_unlocked; then
     echo 'Malformed flow configuration reached startup' >&2

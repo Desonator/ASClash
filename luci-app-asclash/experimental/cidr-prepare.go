@@ -2148,6 +2148,135 @@ func expandFirewallFlow(key, value string, indent int, sequence bool) ([]string,
 	return lines, nil
 }
 
+func firewallMergeKey(key string) bool {
+	switch strings.TrimSpace(key) {
+	case "<<", "!!merge <<", "!!merge '<<'", `!!merge "<<"`:
+		return true
+	}
+	return false
+}
+
+// Resolve a mapping without decoding the rest of the configuration.
+func mergeFirewallFields(fields map[string][]string, kind, value string, anchors map[string]*firewallAnchor, active map[*firewallAnchor]bool, budget *int) error {
+	sources := []string{value}
+	if strings.HasPrefix(value, "[") {
+		var ok bool
+		sources, ok = flowItems(value, '[', ']')
+		if !ok {
+			return firewallAliasError{kind}
+		}
+	}
+	for _, source := range sources {
+		var anchor *firewallAnchor
+		var lines []string
+		var err error
+		switch {
+		case strings.HasPrefix(source, "*"):
+			anchor = anchors[source[1:]]
+			if anchor == nil || active[anchor] {
+				return firewallAliasError{kind}
+			}
+			lines, err = anchor.expand(kind, 0, false)
+		case strings.HasPrefix(source, "{"):
+			lines, err = expandFirewallFlow(kind, source, 0, false)
+		default:
+			return firewallAliasError{kind}
+		}
+		if err != nil {
+			return firewallAliasError{kind}
+		}
+		for _, line := range lines {
+			*budget -= len(line)
+		}
+		if *budget < 0 {
+			return firewallAliasError{kind}
+		}
+		local := make(map[string][]string)
+		var nested []string
+		for i := 1; i < len(lines); {
+			start := i
+			i++
+			for i < len(lines) {
+				child := strings.TrimLeft(lines[i], " ")
+				indent := len(lines[i]) - len(child)
+				if indent == 2 && !strings.HasPrefix(child, "- ") {
+					break
+				}
+				i++
+			}
+			key, _, ok := strings.Cut(strings.TrimSpace(lines[start]), ":")
+			if !ok {
+				return firewallAliasError{kind}
+			}
+			key = strings.TrimSpace(key)
+			if firewallMergeKey(key) {
+				if nested != nil {
+					return firewallAliasError{kind}
+				}
+				nested = lines[start:i]
+				continue
+			}
+			key = configScalar(key)
+			if _, duplicate := local[key]; duplicate {
+				return firewallAliasError{kind}
+			}
+			local[key] = lines[start:i]
+		}
+		if nested != nil {
+			_, merge, _ := strings.Cut(nested[0], ":")
+			merge = strings.TrimSpace(merge)
+			if merge == "" {
+				var items []string
+				for _, line := range nested[1:] {
+					item, ok := strings.CutPrefix(strings.TrimSpace(line), "- ")
+					if !ok {
+						return firewallAliasError{kind}
+					}
+					items = append(items, item)
+				}
+				merge = "[" + strings.Join(items, ",") + "]"
+			}
+			if anchor != nil {
+				active[anchor] = true
+			}
+			err = mergeFirewallFields(local, kind, merge, anchors, active, budget)
+			if anchor != nil {
+				delete(active, anchor)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		for key, lines := range local {
+			if _, exists := fields[key]; !exists {
+				fields[key] = lines
+			}
+		}
+	}
+	return nil
+}
+
+func setFirewallProviderField(provider *configProvider, key, value string, subscription bool) {
+	switch key {
+	case "behavior":
+		if value == "" {
+			value = "classical"
+		}
+		provider.Behavior = value
+	case "type":
+		if value == "" {
+			value = "http"
+		}
+		provider.Type = value
+	case "path":
+		provider.Path = value
+	case "interval":
+		if subscription {
+			provider.Interval = value
+		}
+	}
+}
+
 // readFirewallConfig projects the sections consumed by the
 // firewall. Unknown sections are opaque and the input is never rewritten.
 func readFirewallConfig(input io.Reader) (firewallConfig, error) {
@@ -2168,15 +2297,135 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 	var openAnchors []*firewallAnchor
 	const anchorLimit = 1024 * 1024
 	var anchorBytes, aliasBytes int
-	for len(pending) != 0 || scanner.Scan() {
+	var dnsDefaults map[string][]string
+	dnsFields := make(map[string]bool)
+	rootFields := make(map[string]bool)
+	var mergeItems []string
+	var mergeIndent int
+	dnsMergeSeen, documentStarted, documentEnded, firstLine := false, false, false, true
+	loadDefaults := func(value string) error {
+		if anchorBytes > anchorLimit {
+			return firewallAliasError{section}
+		}
+		kind := "provider"
+		if section == "dns" {
+			kind = section
+		}
+		fields := make(map[string][]string)
+		budget := anchorLimit - aliasBytes
+		err := mergeFirewallFields(fields, kind, value, anchors, make(map[*firewallAnchor]bool), &budget)
+		aliasBytes = anchorLimit - budget
+		if err != nil {
+			return firewallAliasError{section}
+		}
+		if section == "dns" {
+			dnsDefaults = fields
+			return nil
+		}
+		provider := &(*providers)[len(*providers)-1]
+		for _, key := range []string{"type", "behavior", "path", "interval"} {
+			lines := fields[key]
+			if providerFields[key] || len(lines) == 0 {
+				continue
+			}
+			_, raw, _ := strings.Cut(lines[0], ":")
+			raw = strings.TrimSpace(raw)
+			if strings.HasPrefix(raw, "*") {
+				anchor := anchors[raw[1:]]
+				if anchor == nil || anchor.value == "" || strings.ContainsAny(anchor.value[:1], "[{&*!|>") {
+					return firewallAliasError{section}
+				}
+				raw = anchor.value
+			}
+			setFirewallProviderField(provider, key, configScalar(raw), section == "proxy-providers")
+		}
+		return nil
+	}
+	finishMerge := func() error {
+		mergeIndent = 0
+		if len(mergeItems) == 0 {
+			return firewallAliasError{section}
+		}
+		err := loadDefaults("[" + strings.Join(mergeItems, ",") + "]")
+		mergeItems = nil
+		return err
+	}
+	for {
 		var source string
 		fromScanner := len(pending) == 0
 		if !fromScanner {
 			source, pending = pending[0], pending[1:]
-		} else {
+		} else if scanner.Scan() {
 			source = scanner.Text()
+			if firstLine {
+				source = strings.TrimPrefix(source, "\ufeff")
+				firstLine = false
+			}
+			if documentEnded {
+				line := strings.TrimSpace(source)
+				if line != "" && !strings.HasPrefix(line, "#") {
+					return result, errors.New("unexpected content after YAML document")
+				}
+				continue
+			}
+			if source != "" && source[0] != ' ' && source[0] != '#' {
+				line := strings.TrimSpace(stripConfigComment(source))
+				switch {
+				case line == "---" || strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "---\t"):
+					if documentStarted {
+						return result, errors.New("expected one YAML document")
+					}
+					if line != "---" {
+						return result, errors.New("expected a block YAML mapping after document start")
+					}
+					documentStarted = true
+					continue
+				case line == "...":
+					documentStarted, documentEnded = true, true
+					continue
+				}
+				if line != "" && !strings.HasPrefix(line, "%") {
+					documentStarted = true
+				}
+			}
+		} else {
+			if mergeIndent != 0 {
+				if err := finishMerge(); err != nil {
+					return result, err
+				}
+			}
+			if dnsDefaults == nil {
+				break
+			}
+			for _, key := range []string{"enable", "enhanced-mode", "fake-ip-range", "fake-ip-filter-mode", "fake-ip-filter"} {
+				if !dnsFields[key] {
+					pending = append(pending, dnsDefaults[key]...)
+				}
+			}
+			dnsDefaults = nil
+			section, fieldIndent, filterIndent = "dns", 0, 0
+			continue
 		}
-		if len(openAnchors) != 0 || strings.ContainsAny(source, "{[&*") || strings.Contains(source, "<<:") {
+		if mergeIndent != 0 {
+			raw := stripConfigComment(source)
+			line := strings.TrimSpace(raw)
+			if line == "" {
+				continue
+			}
+			if item, ok := strings.CutPrefix(line, "- "); ok && len(raw)-len(strings.TrimLeft(raw, " ")) >= mergeIndent {
+				aliasBytes += len(item)
+				if aliasBytes > anchorLimit {
+					return result, firewallAliasError{section}
+				}
+				mergeItems = append(mergeItems, item)
+				continue
+			}
+			if err := finishMerge(); err != nil {
+				return result, err
+			}
+		}
+		if len(openAnchors) != 0 || strings.ContainsAny(source, "{[&*") ||
+			strings.Contains(source, "<<:") || (section != "rules" && strings.Contains(source, "!!merge")) {
 			raw := stripConfigComment(source)
 			indent := len(raw) - len(strings.TrimLeft(raw, " "))
 			name, value, mapping := strings.Cut(strings.TrimSpace(raw), ":")
@@ -2227,43 +2476,26 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 			dnsScalar := dnsField && (key == "enable" || key == "enhanced-mode" || key == "fake-ip-range" || key == "fake-ip-filter-mode")
 			providerScalar := providerSection && indent > fieldIndent &&
 				(key == "type" || key == "behavior" || key == "path" || (section == "proxy-providers" && key == "interval"))
-			if mapping && key == "<<" && indent > 0 &&
-				(providerSection || (section == "dns" && (fieldIndent == 0 || indent == fieldIndent))) {
-				if !providerSection || indent <= fieldIndent ||
-					(childrenIndent != 0 && indent != childrenIndent) || len(*providers) == 0 ||
-					!strings.HasPrefix(value, "*") || anchorBytes > anchorLimit {
-					return result, firewallAliasError{section}
-				}
-				anchor := anchors[value[1:]]
-				if anchor == nil {
-					return result, firewallAliasError{section}
-				}
-				lines, err := anchor.expand("provider", indent-2, false)
-				if err != nil {
-					return result, err
-				}
-				var inherited []string
-				for _, line := range lines[1:] {
-					child := strings.TrimLeft(line, " ")
-					if len(line)-len(child) != indent {
-						continue
-					}
-					field, _, ok := strings.Cut(child, ":")
-					field = configScalar(field)
-					if !ok || field == "<<" {
+			if mapping && firewallMergeKey(name) && (dnsField || (providerSection && indent > 0)) {
+				if dnsField {
+					if dnsMergeSeen {
 						return result, firewallAliasError{section}
 					}
-					if (field == "behavior" || field == "type" || field == "path" ||
-						(section == "proxy-providers" && field == "interval")) && !providerFields[field] {
-						inherited = append(inherited, line)
-						aliasBytes += len(line)
+					dnsMergeSeen = true
+				} else {
+					if indent <= fieldIndent || (childrenIndent != 0 && indent != childrenIndent) ||
+						len(*providers) == 0 || providerFields["<<"] {
+						return result, firewallAliasError{section}
 					}
+					childrenIndent = indent
+					providerFields["<<"] = true
 				}
-				if aliasBytes > anchorLimit {
-					return result, firewallAliasError{section}
-				}
-				pending = append(inherited, pending...)
 				result.flowConfig = true
+				if value == "" {
+					mergeIndent = indent
+				} else if err := loadDefaults(value); err != nil {
+					return result, err
+				}
 				continue
 			}
 			if mapping && selection && strings.HasPrefix(value, "*") {
@@ -2399,6 +2631,12 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 		key, value, mapping := strings.Cut(line, ":")
 		key, value = configScalar(key), strings.TrimSpace(value)
 		if indent == 0 {
+			if mapping {
+				if rootFields[key] {
+					return result, fmt.Errorf("duplicate YAML key %q", key)
+				}
+				rootFields[key] = true
+			}
 			section, fieldIndent, childrenIndent, filterIndent = "", 0, 0, 0
 			proxyItemIndent, proxyFieldIndent = -1, -1
 			providers = &result.Providers
@@ -2438,6 +2676,10 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 			if indent != fieldIndent {
 				continue
 			}
+			if dnsFields[key] {
+				return result, fmt.Errorf("duplicate DNS key %q", key)
+			}
+			dnsFields[key] = true
 			value = configScalar(value)
 			switch key {
 			case "enable":
@@ -2478,24 +2720,12 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 				value = configScalar(value)
 			}
 			switch key {
-			case "behavior":
-				providerFields[key] = true
-				if value != "" {
-					provider.Behavior = value
+			case "type", "behavior", "path", "interval":
+				if providerFields[key] {
+					return result, fmt.Errorf("duplicate provider key %q", key)
 				}
-			case "type":
 				providerFields[key] = true
-				if value != "" {
-					provider.Type = value
-				}
-			case "path":
-				providerFields[key] = true
-				provider.Path = value
-			case "interval":
-				if section == "proxy-providers" {
-					providerFields[key] = true
-					provider.Interval = value
-				}
+				setFirewallProviderField(provider, key, value, section == "proxy-providers")
 			}
 		}
 	}

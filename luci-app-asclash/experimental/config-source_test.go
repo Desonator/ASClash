@@ -467,11 +467,14 @@ func TestSourceMergePreservesLargePlainRuleBlock(t *testing.T) {
 	if yaml.Unmarshal(fast, &fastDoc) != nil || yaml.Unmarshal(full, &fullDoc) != nil || !reflect.DeepEqual(fastDoc, fullDoc) {
 		t.Fatal("fast merge changed the effective configuration")
 	}
-	for _, suffix := range []string{"'rules': ['MATCH,DIRECT']\n", "  # ASCLASH:PROXY-MODE-END\n", "  - &rule MATCH,DIRECT\n"} {
+	for _, suffix := range []string{"  # ASCLASH:PROXY-MODE-END\n", "  - &rule MATCH,DIRECT\n"} {
 		_, detached, err := sourceSettingsYAML([]byte("mode: rule\n"+block+suffix), true)
 		if err != nil || detached.reduced != nil {
 			t.Fatalf("ambiguous input did not use the full parser: %q, %v", suffix, err)
 		}
+	}
+	if _, _, err := sourceSettingsYAML([]byte("mode: rule\n"+block+"'rules': ['MATCH,DIRECT']\n"), true); err == nil {
+		t.Fatal("duplicate rules key was accepted after detaching the first block")
 	}
 }
 
@@ -509,6 +512,37 @@ func TestSourceEnabledDNSKeepsLocalListener(t *testing.T) {
 		if err != nil || !bytes.Contains(result, []byte("dns:\n")) || !bytes.Contains(result, []byte(input.address)) {
 			t.Errorf("%s: %s (%v)", input.dns, result, err)
 		}
+	}
+}
+
+func TestSourceDNSListenerWithInheritedSettings(t *testing.T) {
+	current := []byte("defaults: &active {listen: '127.0.0.1:5353'}\ndns: {<<: *active, enable: true}\n")
+	for _, tc := range []struct{ name, source, port string }{
+		{"fill from inherited active listener", "shared: &dns {enable: true}\ndns: *dns\n", "5353"},
+		{"keep inherited source listener", "shared: &dns {enable: true, listen: '127.0.0.1:1053'}\ndns: {<<: *dns}\n", "1053"},
+		{"replace explicitly empty listener", "shared: &dns {enable: true, listen: '127.0.0.1:1053'}\ndns: {<<: *dns, listen: ''}\n", "5353"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := mergeSourceSettings([]byte(tc.source), current, configSourceProfile{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec, err := dnsListenerSpec(bytes.NewReader(out))
+			if err != nil || spec != "127.0.0.1|127.0.0.1|"+tc.port {
+				t.Fatalf("listener = %q, %v\n%s", spec, err, out)
+			}
+			before, err := sourceYAMLMapping([]byte(tc.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := sourceYAMLMapping(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !sameSourceYAMLValue(sourceYAMLField(before, "shared"), sourceYAMLField(after, "shared")) {
+				t.Fatalf("config merge modified the shared DNS anchor\n%s", out)
+			}
+		})
 	}
 }
 

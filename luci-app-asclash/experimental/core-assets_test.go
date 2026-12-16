@@ -316,8 +316,9 @@ shared: *provider
 				t.Fatalf("unexpected effective asset: %+v", asset)
 			}
 			firewall, err := readFirewallConfig(bytes.NewReader(out))
-			if err != nil || len(firewall.Providers) != 1 || firewall.Providers[0].Path != "./"+asset.Path {
-				t.Fatalf("firewall selected a different provider path: %+v, %v\n%s", firewall.Providers, err, out)
+			if err != nil || len(firewall.Providers) != 1 || firewall.Providers[0].Path != "./"+asset.Path ||
+				firewall.Providers[0].Type != "http" || firewall.Providers[0].Behavior != "ipcidr" {
+				t.Fatalf("firewall interpreted the normalized provider differently: %+v, %v\n%s", firewall.Providers, err, out)
 			}
 			root, err := sourceYAMLMapping(out)
 			if err != nil {

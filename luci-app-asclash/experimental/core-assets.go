@@ -155,9 +155,7 @@ func collectCoreAssetsNode(root *yaml.Node, geo coreGeoHints) ([]coreAsset, bool
 				if entry.Kind == yaml.AliasNode || entry.Anchor != "" {
 					// Keep shared definitions intact. Only this provider
 					// gets the path override, even when it owns the anchor.
-					entry = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
-						{Kind: yaml.ScalarNode, Tag: "!!merge", Value: "<<"}, entry,
-					}}
+					entry = sourceMappingOverride(entry)
 					providers.Content[i] = entry
 					prior = nil
 				}

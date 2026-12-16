@@ -241,7 +241,24 @@ func sourceYAMLMapping(data []byte) (*yaml.Node, error) {
 		document.Content[0].Kind != yaml.MappingNode || decoder.Decode(new(yaml.Node)) != io.EOF {
 		return nil, errors.New("source must return one YAML mapping")
 	}
-	return document.Content[0], nil
+	root := document.Content[0]
+	for _, mapping := range []*yaml.Node{root, sourceYAMLField(root, "dns")} {
+		if mapping == nil || mapping.Kind != yaml.MappingNode {
+			continue
+		}
+		keys := make(map[string]bool)
+		for i := 0; i < len(mapping.Content); i += 2 {
+			key := mapping.Content[i]
+			if key.Kind != yaml.ScalarNode {
+				continue
+			}
+			if keys[key.Value] {
+				return nil, fmt.Errorf("duplicate YAML key %q", key.Value)
+			}
+			keys[key.Value] = true
+		}
+	}
+	return root, nil
 }
 
 func sourceYAMLField(node *yaml.Node, key string) *yaml.Node {
@@ -254,6 +271,16 @@ func sourceYAMLField(node *yaml.Node, key string) *yaml.Node {
 		}
 	}
 	return nil
+}
+
+// A local override must not change any other uses of the anchored mapping.
+func sourceMappingOverride(node *yaml.Node) *yaml.Node {
+	if node.Kind != yaml.AliasNode && node.Anchor == "" {
+		return node
+	}
+	return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!merge", Value: "<<"}, node,
+	}}
 }
 
 func sourceReplaceField(node *yaml.Node, key string, value *yaml.Node) {
@@ -573,19 +600,38 @@ func mergeSourceSettingsWithRules(downloaded, current []byte, profile configSour
 		}
 	}
 	// dnsmasq needs a local IPv4 listener when the source enables Mihomo DNS.
-	if dns := sourceYAMLField(source, "dns"); dns != nil && dns.Kind == yaml.MappingNode {
-		enable := sourceYAMLField(dns, "enable")
-		if enable != nil && strings.EqualFold(enable.Value, "true") {
+	if dns := sourceYAMLField(source, "dns"); dns != nil {
+		var next struct {
+			Enable bool
+			Listen string
+		}
+		if err := dns.Decode(&next); err != nil {
+			return nil, errors.New("could not read DNS settings in source YAML")
+		}
+		if next.Enable && dns.Kind == yaml.MappingNode {
 			dns.Style &^= yaml.FlowStyle
-			if listen := sourceYAMLField(dns, "listen"); listen == nil || strings.TrimSpace(listen.Value) == "" {
-				listen = sourceYAMLField(sourceYAMLField(active, "dns"), "listen")
-				if listen == nil || listen.Kind != yaml.ScalarNode || strings.TrimSpace(listen.Value) == "" {
-					listen = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "127.0.0.1:7874"}
+		}
+		if next.Enable && strings.TrimSpace(next.Listen) == "" {
+			var previous struct{ Listen string }
+			if activeDNS := sourceYAMLField(active, "dns"); activeDNS != nil {
+				if err := activeDNS.Decode(&previous); err != nil {
+					return nil, errors.New("could not read active DNS settings")
 				}
-				previous := sourceYAMLField(dns, "listen")
-				sourceReplaceField(dns, "listen", listen)
-				noteReplacedSourceField(sourceYAMLKey(dns, "listen"), "dns.listen", previous, listen)
 			}
+			address := previous.Listen
+			if strings.TrimSpace(address) == "" {
+				address = "127.0.0.1:7874"
+			}
+			localDNS := sourceMappingOverride(dns)
+			localDNS.Style &^= yaml.FlowStyle
+			listen := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: address}
+			old := sourceYAMLField(localDNS, "listen")
+			if old != nil {
+				listen.HeadComment, listen.LineComment, listen.FootComment = old.HeadComment, old.LineComment, old.FootComment
+			}
+			sourceReplaceField(localDNS, "listen", listen)
+			sourceReplaceField(source, "dns", localDNS)
+			noteReplacedSourceField(sourceYAMLKey(localDNS, "listen"), "dns.listen", old, listen)
 		}
 	}
 	var entries []*yaml.Node

@@ -39,6 +39,9 @@ func dnsListenerSpec(input io.Reader, managedDNS ...string) (string, error) {
 	if err := dec.Decode(&config); err != nil {
 		return "", errors.New("could not read DNS listener from YAML")
 	}
+	if dec.Decode(new(yaml.Node)) != io.EOF {
+		return "", errors.New("expected one YAML document")
+	}
 	if !config.DNS.Enable {
 		return "", nil
 	}
