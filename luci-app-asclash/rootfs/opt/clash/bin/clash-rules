@@ -3929,7 +3929,7 @@ replace_proxy_servers() (
 # counters. Compare again under the operation lock before using any DNS result.
 proxy_dns_refresh_inputs() (
     local providers="$firewall_config_snapshot/subscription-providers"
-    local base name path interval file digest pathkey routes routes6 resolver settings
+    local base name path interval file digest routes routes6 resolver settings
     [ -r "$providers" ] || exit 1
     cmp -s "$CONFIG_FILE" "$firewall_config_snapshot/source" || exit 1
     if [ -e "$SETTINGS_FILE" ]; then
@@ -3953,6 +3953,7 @@ proxy_dns_refresh_inputs() (
         printf '%s %s\n' "$file" "$digest"
     done
     base=$(get_providers_base_dir) || exit 1
+    set --
     while IFS='|' read -r name path interval; do
         [ -n "$name" ] || continue
         case "$path" in
@@ -3960,10 +3961,12 @@ proxy_dns_refresh_inputs() (
             *) file="$base/${path#./}" ;;
         esac
         [ -f "$file" ] && [ -s "$file" ] || exit 1
-        digest=$(sha256sum < "$file") || exit 1
-        pathkey=$(printf '%s\n' "$file" | sha256sum) || exit 1
-        printf 'provider=%s %s\n' "$pathkey" "$digest"
+        set -- "$@" "$file"
     done < "$providers"
+    [ "$#" -gt 0 ] || exit 0
+    # Fingerprint both filenames and contents without writing paths to the snapshot.
+    digest=$(sha256sum "$@") || exit 1
+    printf '%s\n' "$digest" | sha256sum
 )
 
 prepare_proxy_dns_refresh() (

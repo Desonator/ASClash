@@ -34,6 +34,38 @@ get_providers_base_dir() { printf '%s\n' "$tmp"; }
 grouped_nft_generation() { [ "$1" = nft-generation ] || return 2; cat "$tmp/generation"; }
 msg() { :; }
 warn() { :; }
+(
+    firewall_config_snapshot="$tmp/projection"
+    cp "$CONFIG_FILE" "$firewall_config_snapshot/source"
+    printf 'first|./provider|300\nsecond|./provider two|300\n' > "$firewall_config_snapshot/subscription-providers"
+    cp "$tmp/provider" "$tmp/provider two"
+    sha256sum() {
+        if [ "$#" -gt 0 ]; then
+            printf '%s\n' "$@" >> "$tmp/batch-args"
+            if [ "${fail_batch:-false}" = true ]; then
+                command sha256sum "$1"
+                return 1
+            fi
+        fi
+        command sha256sum "$@"
+    }
+    proxy_dns_refresh_inputs > "$tmp/input-before"
+    printf '%s\n' "$tmp/provider" "$tmp/provider two" > "$tmp/expected-args"
+    if ! cmp -s "$tmp/expected-args" "$tmp/batch-args"; then
+        echo 'Provider fingerprints were not read in one batch' >&2
+        exit 1
+    fi
+    if grep -Fq "$tmp/provider" "$tmp/input-before"; then exit 1; fi
+    cp "$tmp/provider two" "$tmp/provider three"
+    sed 's/provider two/provider three/' "$firewall_config_snapshot/subscription-providers" > "$tmp/renamed"
+    mv "$tmp/renamed" "$firewall_config_snapshot/subscription-providers"
+    proxy_dns_refresh_inputs > "$tmp/input-path-change"
+    if cmp -s "$tmp/input-before" "$tmp/input-path-change"; then exit 1; fi
+    printf new-content > "$tmp/provider three"
+    proxy_dns_refresh_inputs > "$tmp/input-content-change"
+    if cmp -s "$tmp/input-path-change" "$tmp/input-content-change"; then exit 1; fi
+    if fail_batch=true proxy_dns_refresh_inputs > "$tmp/input-failed"; then exit 1; fi
+)
 prepare_firewall_config_snapshot() {
     firewall_config_snapshot=$(mktemp -d "$tmp/projection/project.XXXXXX")
     cp "$CONFIG_FILE" "$firewall_config_snapshot/source"
