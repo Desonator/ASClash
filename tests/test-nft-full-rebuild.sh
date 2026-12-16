@@ -515,9 +515,19 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     [ "$(grouped_nft_generation nft-generation)" = "$old_generation" ]
     summarize_profile | grep -Fxq "nft|unchanged|identical|1"
     grep -Fq "\"Generation\":\"$old_generation\"" "$w/state/nft-set-digests"
+    cp "$w/state/nft-rebuild-shape" "$w/unchanged-baseline"
+    (
+        nft_rebuild_live_shape() { return 1; }
+        remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
+    )
+    cmp "$w/unchanged-baseline" "$w/state/nft-rebuild-shape"
     command nft add element inet clash direct_subnets "{ 198.51.100.17 }"
     foreign_generation=$(grouped_nft_generation nft-generation)
     [ "$foreign_generation" != "$old_generation" ]
+    remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
+    [ ! -e "$w/state/nft-rebuild-shape" ]
+    # Restore the earlier structure baseline to exercise set-only drift recovery.
+    mv "$w/unchanged-baseline" "$w/state/nft-rebuild-shape"
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     grep -Fq "\"Generation\":\"$foreign_generation\"" "$w/state/nft-set-digests"
     [ "$(grouped_nft_generation nft-generation)" != "$foreign_generation" ]

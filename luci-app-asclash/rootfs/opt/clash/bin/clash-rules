@@ -137,13 +137,18 @@ nft_rebuild_live_shape() {
 remember_nft_rebuild_shape() {
     local stage="$1" baseline=/tmp/clash/nft-rebuild-shape shape generation fingerprint
     [ -s "$stage/shape" ] && [ -s "$stage/expected-generation" ] &&
-        shape=$(cat "$stage/shape") && generation=$(cat "$stage/expected-generation") &&
-        [ "$(grouped_nft_generation nft-generation)" = "$generation" ] &&
-        fingerprint=$(nft_rebuild_live_shape "$stage") &&
-        [ "$(grouped_nft_generation nft-generation)" = "$generation" ] &&
-        printf 'v2 %s %s\n' "$shape" "${fingerprint%% *}" > "$stage/baseline" &&
-        mv -f "$stage/baseline" "$baseline" ||
-        rm -f "$baseline"
+        generation=$(cat "$stage/expected-generation") &&
+        [ "$(grouped_nft_generation nft-generation)" = "$generation" ] && {
+            # The set planner already verified the saved shape at this generation.
+            if [ "$NFT_PREVIOUS_DELTA_GENERATION" = "$generation" ] && [ -s "$baseline" ] &&
+               [ -f "$stage/transaction" ] && [ ! -s "$stage/transaction" ]; then
+                return 0
+            fi
+            shape=$(cat "$stage/shape") && fingerprint=$(nft_rebuild_live_shape "$stage") &&
+                [ "$(grouped_nft_generation nft-generation)" = "$generation" ] &&
+                printf 'v2 %s %s\n' "$shape" "${fingerprint%% *}" > "$stage/baseline" &&
+                mv -f "$stage/baseline" "$baseline"
+        } || rm -f "$baseline"
 }
 
 prepare_nft_set_update() {
