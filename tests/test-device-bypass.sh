@@ -191,7 +191,7 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "
     grep -Fxq -- --server=203.0.113.53 "$work/dns-args"
     if grep -Eq '^--all-servers$|^--server=192\.0\.2\.53$' "$work/dns-args"; then exit 1; fi
     ubus() { printf '%s\n' 127.0.0.1 192.0.2.1; }
-    if TEST_SELECTED=false start_service; then
+    if ( TEST_SELECTED=false start_service ); then
         echo 'unusable WAN DNS candidates were accepted' >&2
         exit 1
     fi

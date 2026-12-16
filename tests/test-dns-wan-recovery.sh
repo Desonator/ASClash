@@ -115,12 +115,23 @@ recover_core
 probe=0
 recover_core
 [ ! -s "$work/calls" ] && [ ! -e "$DNS_HEALTH_FILE" ]
+# A policy-only response must reset the failure count without switching DNS.
 probe=2
 recover_core
+probe=3
+recover_core
+[ ! -s "$work/calls" ] && [ ! -e "$DNS_HEALTH_FILE" ]
+probe=2
+recover_core
+[ ! -s "$work/calls" ] && [ -f "$DNS_BACKUP_FILE" ]
 recover_core
 recover_core
 expect_calls restore
 [ ! -e "$DNS_BACKUP_FILE" ]
+probe=3
+recover_core
+expect_calls restore
+[ ! -e "$DNS_BACKUP_FILE" ] && [ -f "$DNS_HEALTH_FILE" ]
 probe=0
 recover_core
 expect_calls restore "attach $clash_dns_target"
