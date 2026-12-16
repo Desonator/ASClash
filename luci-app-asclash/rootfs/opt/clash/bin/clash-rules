@@ -2929,12 +2929,17 @@ wan_dns_listener_status() {
 apply_nft_device_bypass() {
     [ -n "$device_bypass_sources" ] || return 0
     local fake_ip_range="$1" existing="${2:-false}" source proto
+    local jump_handle="${3:-}"
     local guard_exists=false
     if [ "$existing" = true ] && nft list chain inet clash device_bypass_dns_input >/dev/null 2>&1; then
         guard_exists=true
     fi
     {
         if [ "$existing" = true ]; then
+            if [ -n "$jump_handle" ]; then
+                printf 'replace rule inet clash mangle handle %s iifname "%s" jump device_bypass\n' \
+                    "$jump_handle" "$device_bypass_interface"
+            fi
             printf '%s\n' 'flush chain inet clash device_bypass' 'flush chain inet clash device_bypass_dns'
         else
             printf '%s\n' 'add chain inet clash device_bypass'
@@ -2991,6 +2996,7 @@ disable_device_bypass_unlocked() {
 recover_device_bypass_unlocked() {
     local pid="$1" listener fake_ip_config fake_ip_range="" existing=false
     local device_bypass_sources="" device_bypass_interface=""
+    local mangle jump old_interface jump_handle="" args
     local marker=/tmp/clash/device-bypass.suspended
     [ -f "$marker" ] || return 0
     if grep -Fxq wan-only "$marker"; then return 1; fi
@@ -3003,10 +3009,25 @@ recover_device_bypass_unlocked() {
     fake_ip_config=$(extract_fake_ip_config) || return 1
     [ -z "$fake_ip_config" ] || fake_ip_range="${fake_ip_config%|*}"
     if nft list chain inet clash device_bypass >/dev/null 2>&1; then
-        nft list chain inet clash mangle | grep -Fq "iifname \"$device_bypass_interface\" jump device_bypass" || return 1
+        mangle=$(nft -a list chain inet clash mangle) || return 1
+        jump=$(printf '%s\n' "$mangle" | awk '
+            NF == 7 && $1 == "iifname" && $2 ~ /^"[a-zA-Z0-9_.-]+"$/ &&
+                $3 == "jump" && $4 == "device_bypass" && $5 == "#" &&
+                $6 == "handle" && $7 ~ /^[0-9]+$/ { count++; iface=$2; handle=$7 }
+            END {
+                if (count != 1) exit 1
+                print substr(iface, 2, length(iface)-2), handle
+            }
+        ') || return 1
+        old_interface=${jump% *}
+        if [ "$old_interface" != "$device_bypass_interface" ]; then
+            args=$(asclash_bypass_dns_owned "$listener") || return 1
+            printf '%s\n' "$args" | grep -Fxq -- "--interface=$device_bypass_interface" || return 1
+            jump_handle=${jump##* }
+        fi
         existing=true
     fi
-    if apply_nft_device_bypass "$fake_ip_range" "$existing" && rm -f "$marker"; then
+    if apply_nft_device_bypass "$fake_ip_range" "$existing" "$jump_handle" && rm -f "$marker"; then
         rm -f "$GROUPED_REFRESH_POLICY_FILE"
         msg "Separate DNS recovered; device bypass resumed"
         return 0

@@ -333,8 +333,21 @@ unshare -Urn sh -eu -c '
         printf "tcp 0 0 0.0.0.0:1053 0.0.0.0:* LISTEN 123/%s\n" "${TEST_DAEMON:-dnsmasq}"
         printf "udp 0 0 0.0.0.0:1053 0.0.0.0:* 123/%s\n" "${TEST_DAEMON:-dnsmasq}"
     }
-    asclash_bypass_dns_owned() { [ "$1" = 123 ] && [ "${TEST_FOREIGN_DNS:-false}" != true ]; }
-    nft() { command "$nft_bin" "$@"; }
+    asclash_bypass_dns_owned() {
+        [ "$1" = 123 ] && [ "${TEST_FOREIGN_DNS:-false}" != true ] || return 1
+        printf "%s\n" "--interface=${TEST_DNS_INTERFACE:-router0}"
+    }
+    nft() {
+        if [ "${TEST_REJECT_REPLACE:-false}" = true ] && [ "$*" = "-f -" ]; then
+            cat > "$w/test-batch"
+            if grep -q "^replace rule inet clash mangle " "$w/test-batch"; then
+                printf "%s\n" "delete chain inet clash nonexistent_for_test" >> "$w/test-batch"
+            fi
+            command "$nft_bin" "$@" < "$w/test-batch"
+        else
+            command "$nft_bin" "$@"
+        fi
+    }
     if TEST_FOREIGN_DNS=true prepare_device_bypass; then
         echo "unrelated dnsmasq accepted" >&2; exit 1
     fi
@@ -425,6 +438,40 @@ unshare -Urn sh -eu -c '
         for protocol in udp tcp; do
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 203.0.113.4
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.3 public.test 198.18.0.4
+        done
+        disable_device_bypass_unlocked
+        if TEST_LAN=router1 recover_device_bypass_unlocked 123; then
+            echo "DIRECT moved to a LAN without its DNS listener" >&2; exit 1
+        fi
+        nft list chain inet clash mangle | grep -Fq "iifname \"router0\" jump device_bypass"
+        kill "$dns_pid"
+        wait "$dns_pid" 2>/dev/null || :
+        ip link set router0 down
+        ip link set router0 name router1
+        ip link set router1 up
+        start_dns --port=1053 --interface=router1 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
+        if TEST_LAN=router1 TEST_DNS_INTERFACE=router1 TEST_REJECT_REPLACE=true \
+            recover_device_bypass_unlocked 123 2>"$w/replace-failed"; then
+            echo "DIRECT recovered despite a rejected nft transaction" >&2; exit 1
+        fi
+        [ -e "$w/suspended" ]
+        nft list chain inet clash mangle | grep -Fq "iifname \"router0\" jump device_bypass"
+        if nft list chain inet clash device_bypass_dns | grep -q "redirect"; then exit 1; fi
+        if ! TEST_LAN=router1 TEST_DNS_INTERFACE=router1 recover_device_bypass_unlocked 123; then
+            echo "DIRECT did not recover on the changed LAN with its DNS listener" >&2; exit 1
+        fi
+        grep -Fq nonexistent_for_test "$w/replace-failed"
+        [ ! -e "$w/suspended" ]
+        nft list chain inet clash mangle | grep -E "jump device_bypass|comment \"control\"" > "$w/mangle-rules"
+        [ "$(wc -l < "$w/mangle-rules")" -eq 2 ]
+        head -n 1 "$w/mangle-rules" | grep -Fq "iifname \"router1\" jump device_bypass"
+        tail -n 1 "$w/mangle-rules" | grep -Fq "comment \"control\""
+        for protocol in udp tcp; do
+            nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 203.0.113.4
+            nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.3 public.test 198.18.0.4
+            if nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 203.0.113.4 192.0.2.1:1053 2>/dev/null; then
+                echo "Changed LAN accessed the bypass DNS directly ($protocol)" >&2; exit 1
+            fi
         done
         kill "$dns_pid"
         wait "$dns_pid" 2>/dev/null || :
