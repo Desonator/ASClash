@@ -248,10 +248,10 @@ function compareASClashVersions(left, right) {
     return a.rc === b.rc ? 0 : a.rc > b.rc ? 1 : -1;
 }
 
-function createASClashUpdateSection() {
+function createASClashUpdateSection(serviceControls, serviceAlert) {
     const currentVersion = view_asclash_utils.ASCLASH_VERSION;
     const statusFile = '/tmp/asclash-update.status';
-    const section = E('div', { 'class': 'cbi-section', 'style': 'margin:8px 0 4px;padding:0;' });
+    const section = E('div', { 'class': 'cbi-section', 'style': 'margin:8px 0 12px;padding:0;' });
     const status = E('span', {
         'role': 'img', 'aria-live': 'polite', 'style': 'display:inline-block;font-size:16px;line-height:1;'
     });
@@ -411,9 +411,11 @@ function createASClashUpdateSection() {
         E('h2', { 'style': 'margin:0;' }, 'ASClash v' + currentVersion),
         status,
         checkButton,
-        updateButton
+        updateButton,
+        ...serviceControls
     ]));
     section.appendChild(updateAlert.element);
+    section.appendChild(serviceAlert);
 
     setTimeout(async () => {
         const phase = await pollUpdateStatus();
@@ -671,6 +673,8 @@ return view.extend({
             : 'background:rgba(15,18,23,0.42);border:1px solid rgba(190,205,225,0.16);border-radius:5px;padding:8px 12px;margin-top:8px;';
 
         const style = E('style', {}, `
+            .asclash-service-actions { margin-inline-start:auto; }
+            @media (max-width:760px) { .asclash-service-actions { margin-inline-start:0; } }
             .asclash-smart-nodes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px; }
             @media (max-width:640px) { .asclash-smart-nodes { grid-template-columns:repeat(2,minmax(0,1fr)); } }
             @media (max-width:340px) { .asclash-smart-nodes { grid-template-columns:minmax(0,1fr); } }
@@ -918,10 +922,11 @@ return view.extend({
         const directCard = buildDirectStatusCard();
         const directContainer = E('div', {}, directCard ? [directCard] : []);
         const firewallContainer = E('div', {}, buildFirewallSections());
+        const { kernelSection, serviceControls, serviceAlert } = view_asclash_kernel.createKernelManagementSection();
         const root = E('div', {}, [
             style,
-            createASClashUpdateSection(),
-            view_asclash_kernel.createKernelManagementSection(),
+            createASClashUpdateSection(serviceControls, serviceAlert),
+            kernelSection,
             createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights),
             directContainer,
             firewallContainer,

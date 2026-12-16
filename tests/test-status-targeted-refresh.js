@@ -92,12 +92,22 @@ async function simulatePackageUpdate(initialPhase) {
         },
         compareASClashVersions: (a, b) => a.localeCompare(b),
         _: (label) => ({ format: () => label }),
-        E: () => ({ isConnected: true, style: {}, addEventListener(event, callback) { if (event === "click") clicks.push(callback); }, appendChild() {}, setAttribute() {} }),
+        E: (tag, _attrs, children = []) => ({
+            tag, children, isConnected: true, style: {},
+            addEventListener(event, callback) { if (event === "click") clicks.push(callback); },
+            appendChild(child) { this.children.push(child); },
+            setAttribute() {}
+        }),
         setTimeout: (callback) => timers.push(callback),
         setInterval: (callback) => { poll = callback; return 1; },
         clearInterval() { poll = null; }
     });
-    renderUpdateSection({});
+    const badges = {}, actions = {}, serviceAlert = {};
+    const [header, , alert] = renderUpdateSection([badges, actions], serviceAlert).children;
+    assert.equal(header.children[0].children, 'ASClash v4.8.6.1');
+    assert.equal(header.children[1].tag, 'span');
+    assert.deepEqual(Array.from(header.children.slice(4)), [badges, actions]);
+    assert.equal(alert, serviceAlert);
     await timers.shift()();
     return {
         async complete() {

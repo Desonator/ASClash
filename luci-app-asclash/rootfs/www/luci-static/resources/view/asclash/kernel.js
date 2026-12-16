@@ -395,7 +395,6 @@ function createKernelManagementSection() {
 	const panelStyle = `min-width:0;margin:0 0 12px;padding:10px 12px;border:1px solid ${border};border-radius:6px;background:${card};color:${text};`;
 	const rowStyle = 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;';
 	const buttonStyle = 'max-width:100%;white-space:normal;text-align:center;';
-	const container = E('div');
 	const serviceBadge = E('span', { 'aria-live': 'polite' }, _('Checking...'));
 	const kernelBadge = E('span', { 'aria-live': 'polite' }, _('Checking...'));
 	const trafficBadge = E('span', {
@@ -438,29 +437,20 @@ function createKernelManagementSection() {
 			sourceAlert.element
 		])
 	]);
-	container.append(
-		E('section', { class: 'cbi-section', style: panelStyle }, [
-			E('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));align-items:center;gap:8px 14px;' }, [
-				E('div', { style: rowStyle + 'min-width:0;' }, [
-					E('h3', { style: 'margin:0 2px 0 0;' }, _('Clash Service')),
-					serviceBadge, kernelBadge, trafficBadge
-				]),
-				E('div', { class: 'asclash-service-actions', style: rowStyle + 'min-width:0;' }, [restartButton, startStopButton])
-			]),
-			serviceAlert.element
-		]),
-		E('section', { class: 'cbi-section', style: panelStyle }, [
-			E('h3', { style: 'margin:0 0 8px;' }, _('Installed kernel')),
-			installedContent,
-			E('div', { style: `margin-top:10px;padding-top:10px;border-top:1px solid ${border};min-width:0;` }, [
-				releaseContent,
-				releaseSource,
-				E('div', { style: rowStyle + 'justify-content:center;text-align:center;margin-top:10px;' }, [downloadButton, refreshButton]),
-				kernelNotice.element, candidatePanel.panel
-			])
-		]),
-		E('style', {}, '.asclash-service-actions{justify-content:flex-end}@media(max-width:760px){.asclash-service-actions{justify-content:flex-start}}')
-	);
+	const serviceControls = [
+		E('div', { style: rowStyle + 'min-width:0;' }, [serviceBadge, kernelBadge, trafficBadge]),
+		E('div', { class: 'asclash-service-actions', style: rowStyle + 'min-width:0;' }, [restartButton, startStopButton])
+	];
+	const kernelSection = E('section', { class: 'cbi-section', style: panelStyle }, [
+		E('h3', { style: 'margin:0 0 8px;' }, _('Installed kernel')),
+		installedContent,
+		E('div', { style: `margin-top:10px;padding-top:10px;border-top:1px solid ${border};min-width:0;` }, [
+			releaseContent,
+			releaseSource,
+			E('div', { style: rowStyle + 'justify-content:center;text-align:center;margin-top:10px;' }, [downloadButton, refreshButton]),
+			kernelNotice.element, candidatePanel.panel
+		])
+	]);
 
 	const observation = { checkedAt: 0, previous: null, scope: 'unknown' };
 	let badgesUpdating = false;
@@ -482,7 +472,7 @@ function createKernelManagementSection() {
 		}
 	}
 	async function refreshRuntimeState() {
-		if (badgesUpdating || !container.isConnected || document.hidden) return;
+		if (badgesUpdating || !kernelSection.isConnected || document.hidden) return;
 		badgesUpdating = true;
 		const revision = serviceRevision;
 		try {
@@ -503,7 +493,7 @@ function createKernelManagementSection() {
 	}
 	setTimeout(refreshRuntimeState, 0);
 	const badgePollTimer = setInterval(() => {
-		if (!container.isConnected) {
+		if (!kernelSection.isConnected) {
 			clearInterval(badgePollTimer);
 			clearTimeout(trafficWarmupTimer);
 			return;
@@ -689,7 +679,7 @@ function createKernelManagementSection() {
 	startStopButton.addEventListener('click', () => {
 		if (serviceRunning !== null) return changeService(serviceRunning ? 'stop' : 'start');
 	});
-	return container;
+	return { kernelSection, serviceControls, serviceAlert: serviceAlert.element };
 }
 
 return L.Class.extend({ createKernelManagementSection: createKernelManagementSection });

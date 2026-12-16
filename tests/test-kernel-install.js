@@ -252,16 +252,15 @@ async function checkServiceAndKernelLayout() {
 		},
 		runClashServiceAction: async action => {
 			serviceActions.push(action);
-			return (running = true);
+			return (running = action !== 'stop');
 		}
 	});
-	const [service, kernel] = elements.get('kernel layout').children;
-	const [header, alert] = service.children;
-	assert.equal(header.children[0].children[0], elements.get('Clash Service'));
-	assert.equal(header.children[0].children.length, 4);
-	assert.ok(header.children[0].children.slice(1).every(badge => badge.tag === 'span'));
-	assert.deepEqual(header.children[1].children, [elements.get('Restart Service'), elements.get('Start Service')]);
-	assert.equal(alert, elements.get('service alerts'));
+	const { kernelSection: kernel, serviceControls: [badges, actions], serviceAlert } = elements.get('kernel layout');
+	assert.equal(elements.has('Clash Service'), false);
+	assert.equal(badges.children.length, 3);
+	assert.ok(badges.children.every(badge => badge.tag === 'span'));
+	assert.deepEqual(actions.children, [elements.get('Restart Service'), elements.get('Start Service')]);
+	assert.equal(serviceAlert, elements.get('service alerts'));
 	assert.equal(kernel.children[0].textContent, 'Installed kernel');
 	assert.equal(kernel.children[1], elements.get('Checking kernel status...'));
 	const updates = kernel.children[2];
@@ -300,10 +299,13 @@ async function checkServiceAndKernelLayout() {
 	assert.deepEqual(serviceActions, ['start']);
 	assert.equal(elements.get('kernel install alert').tone, 'success');
 	assert.match(elements.get('kernel install alert').text, /startup was confirmed/);
-	running = false;
+	const toggle = actions.children[1];
+	assert.equal(toggle.textContent, 'Stop Service');
+	await toggle.click();
+	assert.equal(toggle.textContent, 'Start Service');
 	await elements.get('candidate applied')();
 	assert.match(elements.get('kernel install alert').text, /Start the Clash service/);
-	assert.deepEqual(serviceActions, ['start']);
+	assert.deepEqual(serviceActions, ['start', 'stop']);
 }
 
 async function checkUnavailableKernelStatus() {
@@ -380,7 +382,8 @@ async function checkStaleReleaseRefresh() {
 	assert.doesNotMatch(JSON.stringify(status.children), /Latest Available|up to date/);
 	elements.get('source').value = 'prizrak';
 	await elements.get('Save release source').click();
-	assert.equal(elements.get('kernel layout').children[1].children[2].children[1].children[1].children[0].textContent, alternativeRepo);
+	const kernel = elements.get('kernel layout').kernelSection;
+	assert.equal(kernel.children[2].children[1].children[1].children[0].textContent, alternativeRepo);
 	const download = elements.get('Download Latest Kernel');
 	assert.match(JSON.stringify(release.children), /No compatible kernel binary/);
 	assert.equal(installedChecks, 1);
