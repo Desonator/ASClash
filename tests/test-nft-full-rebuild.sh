@@ -64,6 +64,9 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     PROXY_MODE=mixed
     repair_forward_rules
     ! command nft list table inet fw4 | grep -q asclash-fwd
+    command nft add table inet clash
+    if repair_forward_rules; then echo "unrecognized live policy accepted" >&2; exit 1; fi
+    command nft delete table inet clash
     apply_nft_rules_impl "" 198.18.0.0/15 whitelist
     for transport in udp tcp; do
         command nft list chain inet clash dns_redirect |
@@ -195,7 +198,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     handle=$(command nft -a list chain inet fw4 forward |
         sed -n "s/.*oifname.*asclash-fwd.*# handle //p")
     command nft delete rule inet fw4 forward handle "$handle"
-    if validate_forward_state; then echo "incomplete TUN hooks accepted" >&2; exit 1; fi
+    if PROXY_MODE=tproxy validate_forward_state; then echo "incomplete TUN hooks accepted" >&2; exit 1; fi
     command nft add rule inet fw4 forward oifname clash-tun drop comment asclash-fwd
     if validate_forward_state; then echo "invalid TUN hook accepted" >&2; exit 1; fi
     command nft -s list table inet fw4 > "$w/partial-fw4"
@@ -204,7 +207,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     fi
     command nft -s list table inet fw4 > "$w/failed-fw4"
     cmp "$w/partial-fw4" "$w/failed-fw4"
-    FAIL_NFT_COMMIT_ONCE="$w/retry-triggered" repair_forward_rules_after_reload
+    PROXY_MODE=tproxy FAIL_NFT_COMMIT_ONCE="$w/retry-triggered" repair_forward_rules_after_reload
     [ -f "$w/retry-triggered" ]
     validate_forward_state
     command nft flush table inet fw4

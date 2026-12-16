@@ -3095,13 +3095,15 @@ teardown_nft_tun_forward_rules() {
 #
 # Used by service_started() and can be called directly: clash-rules validate_forward
 validate_forward_state() {
-    load_all_settings_once
-    case "$PROXY_MODE" in
+    local mode="${1:-}" table=fw4 rules
+    if [ -z "$mode" ]; then
+        mode=$(active_nft_proxy_mode) || return 1
+    fi
+    case "$mode" in
         "tun"|"mixed"|redirect_tun) ;;
         *) return 0 ;;
     esac
 
-    local table=fw4 rules
     if ! rules=$(nft -s -t list table inet fw4 2>/dev/null); then
         table=clash
         rules=$(nft -s -t list table inet clash 2>/dev/null) || return 1
@@ -3136,14 +3138,21 @@ repair_forward_rules_after_reload() {
 }
 
 repair_forward_rules_unlocked() (
-    load_all_settings_once
+    local PROXY_MODE tables
+    if ! PROXY_MODE=$(active_nft_proxy_mode); then
+        # fw4 can reload while ASClash is stopped. If a policy exists but
+        # cannot be read or recognized, let the reload hook retry.
+        tables=$(nft -t list tables) || exit 1
+        if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then
+            exit 1
+        fi
+        exit 0
+    fi
     case "$PROXY_MODE" in
         "tun"|"mixed"|redirect_tun) ;;
         *) return 0 ;;
     esac
-    hash nft 2>/dev/null || exit 1
-    nft -t list table inet clash >/dev/null 2>&1 || exit 0
-    validate_forward_state && exit 0
+    validate_forward_state "$PROXY_MODE" && exit 0
 
     local stage nft_rebuild_batch NFT_FAILURE_TRACKER chain
     stage=$(mktemp -d /tmp/clash/.forward-repair.XXXXXX) || exit 1
@@ -3161,7 +3170,7 @@ repair_forward_rules_unlocked() (
         done
     fi
     if apply_nft_tun_forward_rules && [ ! -e "$NFT_FAILURE_TRACKER" ] &&
-       command nft -f "$nft_rebuild_batch" && validate_forward_state; then
+       command nft -f "$nft_rebuild_batch" && validate_forward_state "$PROXY_MODE"; then
         msg "TUN forward firewall rules restored"
         exit 0
     fi
@@ -4700,8 +4709,10 @@ active_nft_proxy_mode() {
 }
 
 tun_route_setup_unlocked() {
-    local PROXY_MODE
-    PROXY_MODE=$(active_nft_proxy_mode) || return 0
+    local PROXY_MODE="${1:-}"
+    if [ -z "$PROXY_MODE" ]; then
+        PROXY_MODE=$(active_nft_proxy_mode) || return 0
+    fi
     case "$PROXY_MODE" in tun|mixed|redirect_tun) ;; *) return 0 ;; esac
     pidof clash >/dev/null 2>&1 || {
         msg "TUN route setup skipped because the Clash core is not running"
@@ -4781,8 +4792,7 @@ policy_route_exists() {
 validate_policy_routing_state() {
     local report="${1:-}" mode="${2:-}"
     if [ -z "$mode" ]; then
-        load_all_settings_once
-        mode="$PROXY_MODE"
+        mode=$(active_nft_proxy_mode) || return 1
     fi
     check_policy_route() {
         if ! policy_rule_exists "$1" "$2" "$3"; then
@@ -4815,18 +4825,18 @@ validate_policy_routing_state() {
 }
 
 repair_policy_routing_state() {
-    load_all_settings_once
-    nft -t list table inet clash >/dev/null 2>&1 || return 1
-    validate_policy_routing_state && return 0
+    local PROXY_MODE
+    PROXY_MODE=$(active_nft_proxy_mode) || return 1
+    validate_policy_routing_state quiet "$PROXY_MODE" && return 0
     case "$PROXY_MODE" in
         "tun"|"mixed"|redirect_tun)
-            tun_route_setup_unlocked || return 1
+            tun_route_setup_unlocked "$PROXY_MODE" || return 1
             ;;
         *)
             setup_routing_rules || return 1
             ;;
     esac
-    validate_policy_routing_state
+    validate_policy_routing_state quiet "$PROXY_MODE"
 }
 
 # =============================================================================
@@ -5637,7 +5647,7 @@ restart_reuse_tun_guard() {
     esac
     case "$operation" in
         hold)
-            validate_policy_routing_state &&
+            validate_policy_routing_state quiet "$mode" &&
                 ip route replace unreachable default table "$table" metric 42760
             ;;
         abort)
@@ -5654,7 +5664,7 @@ restart_reuse_tun_guard() {
             '
             ;;
         release)
-            validate_policy_routing_state &&
+            validate_policy_routing_state quiet "$mode" &&
                 ip route del unreachable default table "$table" metric 42760 || return 1
             case "$mode" in
                 tun) ip route del unreachable default table "$TABLE_TUN_UDP" metric 0 2>/dev/null || : ;;

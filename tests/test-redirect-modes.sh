@@ -9,7 +9,7 @@ for fn in get_config_redirect_port apply_nft_tcp_redirect apply_nft_tproxy_proxy
     apply_nft_marking_mangle setup_routing_rules teardown_routing_rules \
     active_nft_proxy_mode tun_route_fallback_unlocked tun_route_setup_unlocked \
     tun_route_ensure_policy_state tun_route_ensure_rule validate_policy_routing_state \
-    policy_route_exists policy_rule_exists; do
+    repair_policy_routing_state policy_route_exists policy_rule_exists; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done > "$work/functions"
 sed -n '/^snapshot_nft_policy_routes() (/,/^)/p' "$rules" >> "$work/functions"
@@ -115,6 +115,18 @@ unshare -Urn sh -eu -c '
     nft delete table inet clash
     nft -f "$1/redirect_tun.nft"
     [ "$(active_nft_proxy_mode)" = redirect_tun ]
+    PROXY_MODE=redirect_tun
+    setup_routing_rules
+    PROXY_MODE=tproxy
+    saved_mode=tproxy
+    validate_policy_routing_state
+    repair_policy_routing_state
+    ip -4 rule show | grep -Fq "fwmark 0x3 lookup 101"
+    if policy_rule_exists 0x1 100 1000; then exit 1; fi
+    ip -4 route del default dev clash-tun table 101
+    if validate_policy_routing_state; then exit 1; fi
+    repair_policy_routing_state
+    ip -4 route get 203.0.113.4 mark 0x3 | grep -Fq "dev clash-tun table 101"
 ' sh "$work"
 printf '%s\n' 'TCP REDIRECT and both UDP paths passed nftables validation.'
 
