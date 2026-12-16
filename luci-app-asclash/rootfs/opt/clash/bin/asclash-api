@@ -11,6 +11,47 @@ if [ "${1:-}" = core-identity ]; then
 	exec /opt/clash/lib/grouped-go/cidr-intersect core-identity
 fi
 
+if [ "${1:-}" = dns-diagnostics ]; then
+	[ "$#" -eq 1 ] || exit 2
+	helper=/opt/clash/lib/grouped-go/cidr-intersect
+	settings=/opt/clash/settings
+	dnsmasq='dhcp.@dnsmasq[0]'
+	main=unavailable
+	if uci -q get "$dnsmasq" >/dev/null; then
+		if [ "$(uci -q get "$dnsmasq.disabled")" = 1 ]; then
+			main=disabled
+		else
+			main_port=$(uci -q get "$dnsmasq.port") || main_port=53
+			listen=$(uci -q get "$dnsmasq.listen_address") || listen=
+			main_address=127.0.0.1
+			if [ -n "$listen" ]; then
+				main_address=$(printf '%s\n' "$listen" | awk '
+					{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) { print $i; exit } }')
+				[ "$main_address" != 0.0.0.0 ] || main_address=127.0.0.1
+			fi
+			main="$main_address:${main_port:-53}"
+		fi
+	fi
+	core=unavailable
+	if spec=$(GOMAXPROCS=1 GOGC=25 "$helper" dns-listener config "$CONFIG_FILE"); then
+		if [ -z "$spec" ]; then
+			core=disabled
+		else
+			probe=${spec#*|}
+			core="${probe%|*}:${probe##*|}"
+		fi
+	fi
+	wan=unavailable
+	if [ -r "$settings" ]; then
+		if grep -Eq '^WAN_DNS_ENABLED=true$|^DEVICE_BYPASS_IPS=.+$' "$settings"; then
+			wan=$(/opt/clash/bin/clash-rules diagnostic-bypass-dns-target) || wan=unavailable
+		else
+			wan=disabled
+		fi
+	fi
+	GOMAXPROCS=1 GOGC=25 exec "$helper" dns-listener diagnostics "$main" "$core" "$wan"
+fi
+
 validate_encoded_segment() {
 	[ -n "$1" ] || return 1
 	printf '%s' "$1" | awk '

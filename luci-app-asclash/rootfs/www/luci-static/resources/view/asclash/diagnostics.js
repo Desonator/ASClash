@@ -426,6 +426,104 @@ function parseListDiagnostics(text) {
 	return report;
 }
 
+function parseDNSDiagnostics(text) {
+	const targets = new Map();
+	for (const line of text.split('\n')) {
+		const [kind, name, value, outcome, ms] = line.split('|');
+		if (kind === 'target' && ['main', 'core', 'wan'].includes(name))
+			targets.set(name, { address: value, probes: [] });
+		else if (kind === 'probe' && targets.has(name) && ['udp', 'tcp'].includes(value) && /^\d+$/.test(ms))
+			targets.get(name).probes.push({ transport: value.toUpperCase(), outcome, ms: Number(ms) });
+	}
+	return targets;
+}
+
+function parseApplyDiagnostics(text) {
+	const [time, operation, phase, result, token] = text.trim().split('|');
+	return /^\d+$/.test(time) && ['restart', 'reload', 'source'].includes(operation) && phase && result
+		? { time: Number(time), operation, phase, result, token: /^[\w-]{1,64}$/.test(token || '') ? token : '' } : null;
+}
+
+function dnsProbeCard() {
+	const names = { main: _('Main dnsmasq'), core: _('Mihomo DNS'), wan: _('WAN / DIRECT DNS') };
+	const result = E('div', { role: 'status' }, Object.values(names).map(name =>
+		E('div', { class: 'asclash-diagnostics-row' }, [E('strong', {}, name), statePill('unknown')])));
+	const button = E('button', { type: 'button', class: 'btn cbi-button-action' }, _('Test DNS from the router'));
+	const outcomes = { answer: _('DNS query answered'), empty: _('Reply without an answer'), truncated: _('Truncated reply'),
+		invalid: _('Invalid DNS reply'), 'no-reply': _('No DNS reply') };
+	button.addEventListener('click', async () => {
+		button.disabled = true;
+		result.textContent = _('Checking…');
+		try {
+			const reply = await command('/opt/clash/bin/asclash-api', ['dns-diagnostics']);
+			const targets = parseDNSDiagnostics(reply.output);
+			if (!reply.ok || targets.size !== 3) {
+				result.textContent = _('Diagnostics refresh failed');
+				return;
+			}
+			result.replaceChildren(...Array.from(targets, ([name, target]) => E('div', { class: 'asclash-diagnostics-row' }, [
+				E('strong', {}, names[name]),
+				E('span', {}, target.address === 'disabled' ? _('Disabled') :
+					target.address === 'unavailable' ? _('Not checked') : target.address),
+				...target.probes.map(probe => E('span', { 'data-state': probe.outcome === 'answer' ? 'ok' : 'warning' },
+					_('%s · %s · %d ms').format(probe.transport,
+						/^rcode-\d+$/.test(probe.outcome) ? _('DNS response code %s').format(probe.outcome.slice(6)) :
+							outcomes[probe.outcome] || _('Not checked'), probe.ms)))
+			])));
+		} finally {
+			button.disabled = false;
+		}
+	});
+	return card(_('DNS listener checks'), E('div', {}, [
+		E('p', {}, _('Queries run on the router for example.com and may receive a cached or Fake-IP answer. Test from a LAN client to verify interception.')),
+		button, result
+	]));
+}
+
+function applyDiagnosticsCard() {
+	return card(_('Last configuration application'), detailsPane(_('Show application and startup details'), async () => {
+		const [raw, profile] = await Promise.all([read('/tmp/asclash-config-apply.last'), read('/tmp/clash/asclash-startup-diagnostics.txt')]);
+		const apply = parseApplyDiagnostics(raw);
+		const startup = parseListDiagnostics(profile);
+		const operations = { restart: _('Save & Restart core'), reload: _('Save and reload without restarting'), source: _('Apply configuration source') };
+		const phases = { validation: _('Configuration validation'), commit: _('Saving configuration'), startup: _('Clash startup'),
+			'dns-checks': _('Checking startup DNS'), 'core-checks': _('Kernel configuration test'),
+			'firewall-checks': _('Checking firewall configuration'), 'runtime-checks': _('Checking Clash data listeners and routing'),
+			api: _('Mihomo API'), 'draft-loaded': _('Checking the saved URL configuration'),
+			validated: _('Applying the selected configuration'), restarting: _('Restarting Clash with the selected configuration'),
+			'rolling-back': _('Restoring the previous configuration'), activated: _('The selected configuration was activated') };
+		const results = { 'dns-port-conflict': _('DNS port conflict'), 'dns-loop': _('DNS forwarding loop'),
+			'config-memory': _('Insufficient available memory'), 'rolled-back': _('Previous configuration restored'),
+			'rollback-failed': _('Rollback failed'), 'rollback-service-failed': _('Could not restore the service state'),
+			invalid: _('Configuration validation failed'), conflict: _('Configuration changed while it was being applied') };
+		const content = [apply ? E('div', { class: 'asclash-diagnostics-row' }, [
+			E('strong', {}, operations[apply.operation]), E('span', {}, compactDate(apply.time)),
+			apply.result === 'done' ? statePill('ok', apply.operation === 'reload' ? _('Mihomo accepted the reload') : _('Completed')) :
+				apply.result === 'unknown' ? statePill('unknown', _('Result could not be confirmed')) :
+					statePill('error', results[apply.result] || _('Failed')),
+			E('span', {}, phases[apply.phase] || _('Not checked'))
+		]) : E('p', {}, _('No recorded configuration application.'))];
+		if (apply?.token && apply.result === 'done') {
+			const [token, phase] = (await read(FILES.listProgress + '.status-' + apply.token)).trim().split('|');
+			const states = { applied: ['ok', _('Applied')], failed: ['error', _('Failed')],
+				deferred: ['warning', _('Deferred')], building: ['pending', _('Building')], applying: ['pending', _('Applying')] };
+			const status = token === apply.token && Object.hasOwn(states, phase) ? statePill(...states[phase]) : statePill('unknown');
+			content.push(E('div', { class: 'asclash-diagnostics-row' }, [_('Rule-list generation and application'), status]));
+		}
+		if (startup.cycle.time) {
+			content.push(E('h4', {}, _('Last firewall startup profile')));
+			const states = { complete: ['ok', _('Completed')], deferred: ['warning', _('Deferred')], failed: ['error', _('Failed')] };
+			content.push(E('div', { class: 'asclash-diagnostics-row' }, [
+				compactDate(startup.cycle.time), Object.hasOwn(states, startup.cycle.phase)
+					? statePill(...states[startup.cycle.phase]) : statePill('unknown')
+			]));
+			content.push(E('div', {}, startup.performance.timings.map(row => E('div', {},
+				performanceStageLabel(row.stage) + ': ' + _('%d ms · Calls: %d · Errors: %d').format(row.ms, row.calls, row.errors)))));
+		}
+		return content;
+	}, null, 'asclash-diagnostics-detail-card'));
+}
+
 function providerIssueNote(state, issues) {
 	if (!issues.length || !['fallback', 'partial', 'error'].includes(state)) return null;
 	const title = state === 'fallback'
@@ -923,21 +1021,6 @@ return view.extend({
 		});
 
 
-		const wanDnsResult = E('span', { role: 'status' });
-		const wanDnsProbe = data.wanDnsEnabled && data.wanDns ? E('button', {
-			type: 'button', class: 'cbi-button',
-			click: async function(event) {
-				const button = event.currentTarget;
-				button.disabled = true;
-				wanDnsResult.textContent = _('Checking…');
-				try {
-					const result = await command('/opt/clash/bin/clash-rules', ['wan-dns-probe']);
-					wanDnsResult.textContent = result.ok ? _('DNS query answered') : _('DNS query failed');
-				} finally {
-					button.disabled = false;
-				}
-			}
-		}, _('Test WAN DNS')) : null;
 		const bypassSuspended = (files[FILES.deviceBypassState] || '').trim() === 'suspended';
 		const bypassConfigured = data.bypass.length > 0;
 		const bypassReady = row => !bypassSuspended && data.listener === true &&
@@ -980,12 +1063,11 @@ return view.extend({
 							!data.wanDnsChecked ? statePill('unknown', _('Not checked')) :
 								statusPill(!!data.wanDns, _('Active'), _('Missing'))
 					]),
-					...(wanDnsProbe ? [
+					...(data.wanDnsEnabled && data.wanDns ? [
 						E('div', { class: 'asclash-diagnostics-row' }, E('code', {}, data.wanDns[1])),
 						...(data.wanDns[2] ? [
 							E('div', { class: 'asclash-diagnostics-row' }, _('Upstream DNS: %s').format(data.wanDns[2].split(',').join(', ')))
-						] : []),
-						E('div', { class: 'asclash-diagnostics-row' }, [wanDnsProbe, wanDnsResult])
+						] : [])
 					] : [])
 				])
 			]),
@@ -1030,12 +1112,12 @@ return view.extend({
 			[_('Rule-list generation and application'), statePill(listsState, listsState === 'ok' ? listsStatus : undefined)]
 		];
 		const overview = card(_('Overall status'), E('div', {}, [
-			E('div', { class: 'asclash-diagnostics-overview' }, overviewItems.map(([label, badge]) =>
-				E('div', {}, [E('span', { class: 'asclash-diagnostics-label' }, label), badge]))),
-			attention.length ? E('ul', { style: 'margin:10px 0 0;padding-inline-start:1.3em;' },
+			attention.length ? E('ul', { style: 'margin:0 0 10px;padding-inline-start:1.3em;' },
 				attention.map(([tone, label, detail]) => E('li', { style: 'margin:4px 0;overflow-wrap:anywhere;' }, [
 					statePill(tone), ' ', E('strong', {}, label), ' · ', detail
-				]))) : null
+				]))) : null,
+			E('div', { class: 'asclash-diagnostics-overview' }, overviewItems.map(([label, badge]) =>
+				E('div', {}, [E('span', { class: 'asclash-diagnostics-label' }, label), badge])))
 		].filter(Boolean)));
 		return { overview, modeCard, listsCard, dnsCard, proxyMode };
 	},
@@ -1052,7 +1134,10 @@ return view.extend({
 				core.detected ? [coreIdentity.coreName(core.kind), core.version].filter(Boolean).join(' ') : _('Unknown'));
 		};
 		refreshCore();
-		const refresh = E('button', { class: 'btn', click: () => Promise.all([refreshDiagnostics(true), refreshCore()]) }, _('Refresh diagnostics'));
+		const applyReport = applyDiagnosticsCard();
+		const refresh = E('button', { class: 'btn', click: () => Promise.all([
+			refreshDiagnostics(true), refreshCore(), applyReport.lastElementChild.refreshDiagnosticsContent()
+		]) }, _('Refresh diagnostics'));
 		const autoRefresh = E('input', { type: 'checkbox' });
 		autoRefresh.checked = true;
 		const probeResult = E('p', { 'aria-live': 'polite' });
@@ -1162,7 +1247,8 @@ return view.extend({
 					refresh
 				])
 			]),
-			lastCheck, installedCore, slots.overview, slots.modeCard, slots.dnsCard, slots.listsCard, probeCard, journal, view_asclash_utils.createVersionFooter()
+			lastCheck, slots.overview, installedCore, slots.modeCard, slots.dnsCard, dnsProbeCard(),
+			slots.listsCard, applyReport, probeCard, journal, view_asclash_utils.createVersionFooter()
 		]);
 		const update = (data, manualRefresh) => {
 			const sections = this.renderSections(data);

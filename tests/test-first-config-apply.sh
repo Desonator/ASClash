@@ -10,6 +10,7 @@ export PATH="$work/bin:$PATH"
 chmod 700 "$work"
 sed -e "s|^CLASH_DIR=/opt/clash$|CLASH_DIR=$ROOT|" \
     -e "s|^STATUS_FILE=/tmp/asclash-config-save.status$|STATUS_FILE=$work/status|" \
+    -e "s|/tmp/asclash-config-apply.last|$work/apply-last|g" \
     -e "s|^LOCK_FILE=/var/run/asclash-rules.flock$|LOCK_FILE=$work/rules.lock|" \
     -e "s|^SOURCE_LOCK_FILE=/var/run/asclash-config-source.flock$|SOURCE_LOCK_FILE=$work/source.lock|" \
     -e "s|/etc/init.d/clash |$work/service |g" "$SOURCE" > "$work/save"
@@ -73,6 +74,8 @@ run() {
         if [ "$i" -gt 80 ]; then cat "$work/status-$name"; cat "$ROOT/service-actions" 2>/dev/null || :; exit 1; fi
         sleep 0.05
     done
+    grep -Eq "^[0-9]+\|restart\|[^|]+\|[^|]+\|$name$" "$work/apply-last"
+    flock "$work/source.lock" true
 }
 run ok 'mode: rule' '' 'done\|'
 [ -f "$ROOT/config.yaml" ] && [ "$(cat "$ROOT/service-actions")" = start ]
@@ -85,4 +88,5 @@ run concurrent 'mode: rule' change 'rollback-failed$'
 grep -qx 'mode: direct' "$ROOT/config.yaml"
 run dns-conflict 'mode: rule' dns-conflict 'dns-port-conflict$'
 [ ! -e "$ROOT/config.yaml" ] && [ ! -e "$ROOT/service-actions" ]
+grep -Eq '^[0-9]+\|restart\|dns-checks\|dns-port-conflict\|dns-conflict$' "$work/apply-last"
 echo '5 first-apply cases passed'

@@ -3555,3 +3555,111 @@ msgstr "Восстановление предыдущих настроек фа�
 
 msgid "Time left to confirm: %s s. The previous settings are restored if you do not confirm."
 msgstr "До подтверждения осталось %s с. Без подтверждения восстановятся прежние настройки."
+
+msgid "%s · %s · %d ms"
+msgstr "%s · %s · %d мс"
+
+msgid "Applied"
+msgstr "Применено"
+
+msgid "Apply configuration source"
+msgstr "Применение источника конфигурации"
+
+msgid "Clash startup"
+msgstr "Запуск Clash"
+
+msgid "Completed"
+msgstr "Завершено"
+
+msgid "Configuration changed while it was being applied"
+msgstr "Конфигурация изменилась во время применения"
+
+msgid "Checking firewall configuration"
+msgstr "Проверка конфигурации файрвола"
+
+msgid "Kernel configuration test"
+msgstr "Проверка конфигурации ядром"
+
+msgid "Configuration validation"
+msgstr "Проверка конфигурации"
+
+msgid "Configuration validation failed"
+msgstr "Проверка конфигурации завершилась ошибкой"
+
+msgid "Could not restore the service state"
+msgstr "Не удалось восстановить состояние службы"
+
+msgid "DNS forwarding loop"
+msgstr "Петля перенаправления DNS"
+
+msgid "DNS listener checks"
+msgstr "Проверка DNS-слушателей"
+
+msgid "DNS port conflict"
+msgstr "Конфликт порта DNS"
+
+msgid "DNS response code %s"
+msgstr "Код ответа DNS %s"
+
+msgid "Deferred"
+msgstr "Отложено"
+
+msgid "Failed"
+msgstr "Ошибка"
+
+msgid "Insufficient available memory"
+msgstr "Недостаточно доступной памяти"
+
+msgid "Invalid DNS reply"
+msgstr "Некорректный ответ DNS"
+
+msgid "Last configuration application"
+msgstr "Последнее применение конфигурации"
+
+msgid "Last firewall startup profile"
+msgstr "Последний отчёт о запуске firewall"
+
+msgid "Main dnsmasq"
+msgstr "Основной dnsmasq"
+
+msgid "Mihomo DNS"
+msgstr "DNS Mihomo"
+
+msgid "No DNS reply"
+msgstr "Нет ответа DNS"
+
+msgid "No recorded configuration application."
+msgstr "Применение конфигурации ещё не записано."
+
+msgid "Previous configuration restored"
+msgstr "Предыдущая конфигурация восстановлена"
+
+msgid "Queries run on the router for example.com and may receive a cached or Fake-IP answer. Test from a LAN client to verify interception."
+msgstr "Роутер запрашивает example.com. Ответ может прийти из кэша или содержать Fake-IP. Для проверки перехвата выполните запрос с клиента LAN."
+
+msgid "Reply without an answer"
+msgstr "Ответ без записей"
+
+msgid "Rollback failed"
+msgstr "Не удалось выполнить откат"
+
+msgid "Saving configuration"
+msgstr "Сохранение конфигурации"
+
+msgid "Show application and startup details"
+msgstr "Показать детали применения и запуска"
+
+msgid "Test DNS from the router"
+msgstr "Проверить DNS с роутера"
+
+msgid "Truncated reply"
+msgstr "Усечённый ответ"
+
+msgid "WAN / DIRECT DNS"
+msgstr "DNS через WAN / DIRECT"
+
+msgid "Mihomo accepted the reload"
+msgstr "Mihomo принял команду перезагрузки"
+
+msgid "Result could not be confirmed"
+msgstr "Результат не удалось подтвердить"

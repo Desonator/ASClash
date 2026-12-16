@@ -14,6 +14,7 @@ SH
 sed -e "s@/opt/clash@$work@g" \
     -e "s@/tmp/luci-indexcache@$work/luci-indexcache@g" \
     -e "s@/tmp/asclash-config-save.status@$work/status@g" \
+    -e "s@/tmp/asclash-config-apply.last@$work/apply-last@g" \
     -e "s@/tmp/asclash-config-source.status@$work/source-status@g" \
     -e "s@/var/run/asclash-config-source.flock@$work/source.flock@g" \
     -e "s@/var/run/asclash-rules.flock@$work/operation.flock@g" \
@@ -249,10 +250,13 @@ chmod +x "$work/worker"
 status=0
 sh "$work/reload" "$new_revision" || status=$?
 [ "$status" -eq 12 ]
+grep -Eq '^[0-9]+\|reload\|validation\|failed\|$' "$work/apply-last"
+cp "$work/apply-last" "$work/reload-last"
 snapshot
 status=0
 flock "$work/operation.flock" sh "$work/reload" "$config_revision" || status=$?
 [ "$status" -eq 11 ]
+cmp "$work/reload-last" "$work/apply-last"
 
 cat > "$work/bin/nft" <<'EOF'
 #!/bin/sh
@@ -613,13 +617,16 @@ for action in commit-manual-config commit-settings save-pair; do
 done
 [ "$(apply_job stale-edit good stale)" = 'stale-edit|conflict' ]
 [ "$(apply_job invalid-edit reject-core "$old")" = 'invalid-edit|invalid' ]
+grep -Eq '^[0-9]+\|restart\|core-checks\|invalid\|invalid-edit$' "$work/apply-last"
 [ "$(TEST_GEO_CONFIG_OOM=true apply_job geo-memory good "$old")" = 'geo-memory|config-memory' ]
 [ "$(cat "$work/config.yaml")" = old ]
 [ ! -e "$work/apply-actions" ]
 [ "$(apply_job apply-good good "$old")" = "apply-good|done|$(sh "$work/worker" config-revision)|none" ]
+grep -Eq '^[0-9]+\|restart\|startup\|done\|apply-good$' "$work/apply-last"
 [ "$(cat "$work/config.yaml")" = good ]
 good=$(sh "$work/worker" config-revision)
 [ "$(apply_job apply-broken broken "$good")" = 'apply-broken|rolled-back' ]
+grep -Eq '^[0-9]+\|restart\|startup\|rolled-back\|apply-broken$' "$work/apply-last"
 [ "$(cat "$work/config.yaml")" = good ]
 printf '%s\n' 'apply-good:good' 'apply-broken:broken' 'rollback:good' > "$work/expected"
 cmp "$work/expected" "$work/apply-actions"

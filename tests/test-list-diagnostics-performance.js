@@ -14,6 +14,50 @@ assert.deepStrictEqual(report.performance.cache, [{ stage: 'provider', outcome: 
 assert.equal(report.fakeip.state, 'applied');
 assert.deepStrictEqual(parse('subscription|servers|12|3\nsubscription|dns|2|1').performance.subscription, { servers: { total: 12, unique: 3 }, dns: { total: 2, unique: 1 } });
 assert.deepStrictEqual(parse('fakeip|applied|false').performance, { timings: [], cache: [], subscription: {} });
+const parseManual = new Function(source.slice(start, end) + '\nreturn { parseDNSDiagnostics, parseApplyDiagnostics };')();
+const dnsProbe = parseManual.parseDNSDiagnostics('target|main|127.0.0.1:53\nprobe|main|udp|answer|3\nprobe|main|tcp|no-reply|1000\ntarget|core|unavailable\ntarget|wan|disabled');
+assert.deepStrictEqual(dnsProbe.get('main').probes, [
+	{ transport: 'UDP', outcome: 'answer', ms: 3 }, { transport: 'TCP', outcome: 'no-reply', ms: 1000 }
+]);
+assert.equal(dnsProbe.get('wan').address, 'disabled');
+assert.deepStrictEqual(parseManual.parseApplyDiagnostics('1700000000|restart|dns-checks|rolled-back|abc-123'), {
+	time: 1700000000, operation: 'restart', phase: 'dns-checks', result: 'rolled-back', token: 'abc-123'
+});
+assert.equal(parseManual.parseApplyDiagnostics(''), null);
+assert.equal(parseManual.parseApplyDiagnostics('1700000000|restart|startup|done|../status').token, '');
+
+async function checkManualDiagnostics() {
+	const requests = [];
+	const E = (tag, attrs = {}, children = []) => ({
+		tag, attrs, children,
+		addEventListener(name, callback) { this[name] = callback; },
+		replaceChildren(...items) { this.children = items; }
+	});
+	const command = async (path, args) => {
+		requests.push([path, ...args]);
+		return { ok: true, output: 'target|main|127.0.0.1:53\nprobe|main|tcp|answer|4\ntarget|core|disabled\ntarget|wan|disabled' };
+	};
+	const read = async path => {
+		requests.push(path);
+		if (path.endsWith('.last')) return '1700000000|restart|startup|done|abc-123';
+		if (path.endsWith('.status-abc-123')) return 'different-token|applied';
+		return '';
+	};
+	const create = new Function('E', '_', 'command', 'read', 'card', 'statePill', 'detailsPane', 'compactDate', 'FILES',
+		source.slice(start, end) + '\nreturn { dnsProbeCard, applyDiagnosticsCard };');
+	const blocks = create(E, value => Object.assign(new String(value), { format: (...args) => value.replace(/%[ds]/g, () => args.shift()) }),
+		command, read, (title, body) => body, (state, label) => ({ state, label }), (title, load) => ({ load }),
+		String, { listProgress: '/tmp/clash/asclash-list-progress' });
+	const [, button, result] = blocks.dnsProbeCard().children;
+	const report = blocks.applyDiagnosticsCard();
+	assert.deepStrictEqual(requests, [], 'Rendering must not run any manual diagnostics');
+	await button.click();
+	assert.deepStrictEqual(requests, [['/opt/clash/bin/asclash-api', 'dns-diagnostics']]);
+	assert.match(JSON.stringify(result.children), /TCP.*4 ms/);
+	const contents = await report.load();
+	assert.equal(requests.at(-1), '/tmp/clash/asclash-list-progress.status-abc-123');
+	assert.equal(contents[1].children[1].state, 'unknown', 'An unrelated firewall run must not confirm this application');
+}
 console.log('Performance diagnostics and legacy reports parsed correctly.');
 
 const groupedStart = source.indexOf('function hasActiveGroupedRules(');
@@ -160,7 +204,7 @@ async function checkPolling() {
 	for (const bypass of [[], refreshed.bypass]) {
 		const sections = diagnostics.renderSections({ ...refreshed, bypass });
 		for (const section of Object.values(sections)) assertNoNullChildren(section);
-		const overview = sections.overview.children[1].children[0];
+		const overview = sections.overview.children[1].children.at(-1);
 		assert(overview.children.every(item => item.children[0].attrs.class === 'asclash-diagnostics-label'));
 	}
 	const stopped = {
@@ -172,7 +216,8 @@ async function checkPolling() {
 		},
 		dnsRedirect: { ok: true, code: 0, output: forcedDnsRules }
 	};
-	const overviewBadges = data => diagnostics.renderSections(data).overview.children[1].children[0]
+	assert.equal(diagnostics.renderSections(stopped).overview.children[1].children[0].tag, 'ul');
+	const overviewBadges = data => diagnostics.renderSections(data).overview.children[1].children.at(-1)
 		.children.map(item => item.children[1]);
 	const stoppedBadges = overviewBadges(stopped);
 	assert.deepStrictEqual(stoppedBadges.map(badge => String(badge.children)),
@@ -299,7 +344,7 @@ async function checkPolling() {
 	assert.strictEqual(String(overviewBadges(dnsUnavailable)[3].children), 'Not checked');
 	console.log('Diagnostics polling, cached summaries and DIRECT counters passed.');
 }
-checkPolling().catch(error => {
+checkManualDiagnostics().then(checkPolling).catch(error => {
 	console.error(error);
 	process.exitCode = 1;
 });

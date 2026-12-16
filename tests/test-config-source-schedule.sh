@@ -13,6 +13,7 @@ sed -e "s|^CLASH_DIR=/opt/clash$|CLASH_DIR=$work/clash|" \
     -e "s|/etc/init.d/cron|$work/bin/cron|g" \
     -e "s|/var/run/asclash-|$work/asclash-|g" \
     -e "s|/tmp/asclash-config-source.status|$work/source.status|g" \
+    -e "s|/tmp/asclash-config-apply.last|$work/apply-last|g" \
     -e "s|/tmp/asclash-source-daily-attempt|$work/attempt|g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-config-save" > "$work/worker"
 cat > "$work/bin/jsonfilter" <<'EOF'

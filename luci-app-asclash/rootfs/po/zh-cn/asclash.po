@@ -2786,3 +2786,111 @@ msgstr "正在恢复之前的防火墙设置…"
 
 msgid "Time left to confirm: %s s. The previous settings are restored if you do not confirm."
 msgstr "剩余确认时间：%s 秒。未确认时将恢复之前的设置。"
+
+msgid "%s · %s · %d ms"
+msgstr "%s · %s · %d 毫秒"
+
+msgid "Applied"
+msgstr "已应用"
+
+msgid "Apply configuration source"
+msgstr "应用配置来源"
+
+msgid "Clash startup"
+msgstr "启动 Clash"
+
+msgid "Completed"
+msgstr "已完成"
+
+msgid "Configuration changed while it was being applied"
+msgstr "应用期间配置已更改"
+
+msgid "Checking firewall configuration"
+msgstr "正在检查防火墙配置"
+
+msgid "Kernel configuration test"
+msgstr "内核配置测试"
+
+msgid "Configuration validation"
+msgstr "验证配置"
+
+msgid "Configuration validation failed"
+msgstr "配置验证失败"
+
+msgid "Could not restore the service state"
+msgstr "无法恢复服务状态"
+
+msgid "DNS forwarding loop"
+msgstr "DNS 转发环路"
+
+msgid "DNS listener checks"
+msgstr "DNS 监听器检查"
+
+msgid "DNS port conflict"
+msgstr "DNS 端口冲突"
+
+msgid "DNS response code %s"
+msgstr "DNS 响应代码 %s"
+
+msgid "Deferred"
+msgstr "已推迟"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Insufficient available memory"
+msgstr "可用内存不足"
+
+msgid "Invalid DNS reply"
+msgstr "无效的 DNS 响应"
+
+msgid "Last configuration application"
+msgstr "上次应用配置"
+
+msgid "Last firewall startup profile"
+msgstr "上次防火墙启动报告"
+
+msgid "Main dnsmasq"
+msgstr "主 dnsmasq"
+
+msgid "Mihomo DNS"
+msgstr "Mihomo DNS"
+
+msgid "No DNS reply"
+msgstr "无 DNS 响应"
+
+msgid "No recorded configuration application."
+msgstr "尚无应用配置的记录。"
+
+msgid "Previous configuration restored"
+msgstr "已恢复之前的配置"
+
+msgid "Queries run on the router for example.com and may receive a cached or Fake-IP answer. Test from a LAN client to verify interception."
+msgstr "路由器查询 example.com，可能收到缓存或 Fake-IP 响应。请从 LAN 客户端验证流量接管。"
+
+msgid "Reply without an answer"
+msgstr "响应中没有记录"
+
+msgid "Rollback failed"
+msgstr "回滚失败"
+
+msgid "Saving configuration"
+msgstr "保存配置"
+
+msgid "Show application and startup details"
+msgstr "显示应用和启动详情"
+
+msgid "Test DNS from the router"
+msgstr "从路由器测试 DNS"
+
+msgid "Truncated reply"
+msgstr "响应已截断"
+
+msgid "WAN / DIRECT DNS"
+msgstr "WAN / DIRECT DNS"
+
+msgid "Mihomo accepted the reload"
+msgstr "Mihomo 已接受重载"
+
+msgid "Result could not be confirmed"
+msgstr "无法确认结果"

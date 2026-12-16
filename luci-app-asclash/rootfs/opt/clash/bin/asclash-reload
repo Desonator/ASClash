@@ -11,6 +11,14 @@ flock -n 8 || {
 }
 exec 7>>/var/run/asclash-rules.flock || exit 11
 flock -n 7 || exit 11
+apply_phase=validation
+apply_result=failed
+auth_config=
+finish() {
+    [ -z "$auth_config" ] || rm -f "$auth_config"
+    /opt/clash/bin/asclash-config-save report-reload "$apply_phase" "$apply_result" >/dev/null 2>&1 || :
+}
+trap finish EXIT
 [ -r "$CONFIG_FILE" ] || exit 1
 if [ -f /tmp/clash/.meow-runtime.yaml ]; then
     printf '%s\n' 'meow configuration changes require a service restart' >&2
@@ -71,7 +79,6 @@ esac
 
 umask 077
 auth_config=$(mktemp /tmp/asclash-reload.XXXXXX) || exit 1
-trap 'rm -f "$auth_config"' 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -86,9 +93,17 @@ fi
 
 tls_option=""
 [ "$protocol" = "https" ] && tls_option="-k"
-curl --silent --show-error --noproxy '*' --connect-timeout 2 --max-time 15 \
+apply_phase=api
+apply_result=unknown
+reply=$(curl --silent --show-error --noproxy '*' --connect-timeout 2 --max-time 15 \
 	$tls_option --config "$auth_config" -X PUT -H 'Content-Type: application/json' \
 	--data '{"path":"","payload":""}' --write-out '\n%{http_code}' \
-	"$protocol://$address/configs?force=true"
+	"$protocol://$address/configs?force=true")
 curl_status=$?
+printf '%s' "$reply"
 [ "$curl_status" -eq 0 ] || exit 10
+case "${reply##*
+}" in
+    200|204) apply_result=done ;;
+    4[0-9][0-9]) apply_result=failed ;;
+esac
