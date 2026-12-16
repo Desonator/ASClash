@@ -105,7 +105,7 @@ start_service() {
     if [ -n "${ASCLASH_BYPASS_DNS_RECOVER_DEVICE:-}" ]; then
         # A LAN recovery attempt may only publish a usable LAN listener.
         [ "$bypass_dns_interface" = "$ASCLASH_BYPASS_DNS_RECOVER_DEVICE" ] &&
-            grep -Fxq wan-only "$marker" 2>/dev/null || exit 1
+            grep -Eq '^(wan-only|suspended)$' "$marker" 2>/dev/null || exit 1
     fi
     if [ "$bypass_dns_wan_only" = true ]; then
         # Drop the LAN DNS redirects before replacing the LAN listener.

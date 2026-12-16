@@ -80,7 +80,7 @@ refresh_wan_dns() {
 
 recover_lan_dns() {
     local marker=/tmp/clash/device-bypass.suspended device lan remaining=12
-    grep -Fxq wan-only "$marker" 2>/dev/null || return 0
+    grep -Eq '^(wan-only|suspended)$' "$marker" 2>/dev/null || return 0
     /opt/clash/bin/clash-rules device-bypass-selected || return 0
     device=${DEVICE:-}
     if [ -z "$device" ] && [ -n "${INTERFACE:-}" ]; then
@@ -94,7 +94,7 @@ recover_lan_dns() {
         exec 6>>/var/run/asclash-lan-dns-recover.flock || exit 1
         flock -n 6 || exit 0
         # The LAN event can precede the primary dnsmasq's local answers.
-        while grep -Fxq wan-only "$marker" 2>/dev/null &&
+        while grep -Eq '^(wan-only|suspended)$' "$marker" 2>/dev/null &&
             pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1; do
             ASCLASH_BYPASS_DNS_RECOVER_DEVICE="$device" /opt/clash/bin/asclash-bypass-dns start && exit 0
             [ "$remaining" -gt 0 ] || exit 0

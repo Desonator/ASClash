@@ -133,7 +133,7 @@ sed '/^# WAN ifup can arrive/,$d' "$hotplug" |
                 : > "$work/lan-dns-ready"
                 return 1
             fi
-            printf '%s\n' suspended > "$work/hotplug-suspended"
+            rm -f "$work/hotplug-suspended"
         else
             printf '%s\n' "$1" >> "$work/hotplug-calls"
         fi
@@ -166,7 +166,19 @@ sed '/^# WAN ifup can arrive/,$d' "$hotplug" |
     (ACTION=ifupdate INTERFACE=home DEVICE= DIRECT_SELECTED=true; . "$work/hotplug")
     printf '%s\n' 'start br-home' 'start br-home' 'start br-home' > "$work/lan-expected"
     cmp "$work/lan-expected" "$work/lan-calls"
-    [ "$(cat "$work/hotplug-suspended")" = suspended ]
+    [ ! -e "$work/hotplug-suspended" ]
+    printf '%s\n' WAN_DNS_ENABLED=false > "$work/hotplug-settings"
+    for lan_action in ifup ifupdate; do
+        printf '%s\n' suspended > "$work/hotplug-suspended"
+        rm -f "$work/lan-calls" "$work/lan-dns-ready"
+        (ACTION="$lan_action" INTERFACE=home DEVICE=br-home DIRECT_SELECTED=true LAN_DNS_DELAYED=true; . "$work/hotplug")
+        if [ -e "$work/hotplug-suspended" ]; then
+            echo "Suspended bypass did not recover on LAN $lan_action with WAN DNS disabled" >&2
+            exit 1
+        fi
+        printf '%s\n' 'start br-home' 'start br-home' > "$work/lan-expected"
+        cmp "$work/lan-expected" "$work/lan-calls"
+    done
     cmp "$work/hotplug-expected" "$work/hotplug-calls"
 )
 sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^bypass_dns_lan_parameters() {/,/^}/p' \
@@ -260,8 +272,13 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^bypass_dns_lan_parameters()
     grep -Fxq -- --interface=br-lan "$work/dns-args"
     sed -i '/^WAN_DNS_ENABLED=/d' "$work/settings"
     rm "$work/dns-args"
-    if ( TEST_LOCAL_UNAVAILABLE=true start_service ); then exit 1; fi
+    if ( ASCLASH_BYPASS_DNS_RECOVER_DEVICE=br-lan TEST_LOCAL_UNAVAILABLE=true start_service ); then exit 1; fi
     [ ! -e "$work/dns-args" ]
+    [ "$(cat "$work/suspended")" = suspended ]
+    ASCLASH_BYPASS_DNS_RECOVER_DEVICE=br-lan start_service
+    grep -Fxq -- --interface=br-lan "$work/dns-args"
+    grep -Fxq -- --except-interface=lo "$work/dns-args"
+    if grep -Fxq -- --listen-address=127.0.0.1 "$work/dns-args"; then exit 1; fi
     printf '%s\n' WAN_DNS_ENABLED=true > "$work/settings"
     ubus() { printf '%s\n' 192.0.2.53 203.0.113.53 192.0.2.53; }
     TEST_SELECTED=false start_service
