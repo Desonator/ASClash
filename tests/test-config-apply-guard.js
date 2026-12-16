@@ -13,6 +13,9 @@ const dnsLoopWarning = config.match(/const dnsLoopWarning = .*?;/)[0];
 assert.ok(config.includes("previousRevision === 'missing' ? '' : await fs.read('/opt/clash/config.yaml')"));
 assert.ok(config.includes('previousRevision !== editorBaseRevision || previousConfig !== editorBaseConfig'));
 const serviceActionGuard = config.slice(config.indexOf('let serviceActionInProgress ='), config.indexOf('const getServiceStatus ='));
+const operationProgressSource = utils.slice(utils.indexOf('function createOperationProgress('), utils.indexOf('async function runClashServiceAction('));
+const translate = value => value.includes('%s') ? { format: (...args) => value.replace(/%s/g, () => args.shift()) } : value;
+const createOperationProgress = new Function('_', operationProgressSource + '\nreturn createOperationProgress;')(translate);
 
 for (const operation of ['saveAndRestartCore', 'saveAndReloadConfig']) {
     const start = config.indexOf(`const ${operation} = async function()`);
@@ -42,7 +45,7 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
     const reload = new Function('fs', 'view_asclash_utils', 'validateAndStageConfig', 'getServiceStatus', 'ui', 'E', '_', 'statuses',
         `${serviceActionGuard}
         const startStopButton = null, restartButton = null;
-        let editorBaseConfig = 'old', editorBaseRevision = 'old-revision'; const fakeIPBase = null; const sourcePanel = { showEditorStatus(_message, tone) { statuses.push(tone); } };
+        let editorBaseConfig = 'old', editorBaseRevision = 'old-revision'; const fakeIPBase = null; const sourcePanel = { showEditorStatus(message, tone, data) { statuses.push({ message, tone, ...data }); } };
         const updateEditStatus = () => {};
         ${dnsLoopWarning}
         ${config.slice(reloadStart, reloadEnd)}
@@ -55,17 +58,33 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
             return reply();
         } },
         {
+            createOperationProgress,
             commitStagedConfig: async (_path, revision) => { revisions.push(revision); disk = 'new'; return 'new-revision'; },
             writeConfigFileChecked: async (_path, previous, revision) => { revisions.push(revision); disk = previous; },
             discardStagedConfig: async () => { discarded = true; },
-            updateListsAfterReload: async () => ({ phase: firewallPhase })
+            updateListsAfterReload: async (_timeout, onProgress) => {
+                onProgress('building');
+                onProgress('applying');
+                assert.ok(statuses.every(status => status.tone === 'pending' && status.completed < status.total));
+                return { phase: firewallPhase };
+            }
         },
         async () => ({ value: 'new', previousConfig: 'old', previousRevision: 'old-revision', stagedPath: '/staged' }),
         async () => true,
-        { addNotification() { assert.fail('Unexpected global notification'); } }, () => {}, value => ({ format: () => value }), statuses);
+        { addNotification() { assert.fail('Unexpected global notification'); } }, () => {}, translate, statuses);
     await reload();
-    assert.equal(statuses[0], 'pending');
-    assert.equal(statuses.at(-1), expectedTone);
+    assert.equal(statuses[0].tone, 'pending');
+    assert.equal(statuses[0].completed, 0);
+    const final = statuses.at(-1);
+    assert.equal(final.tone, expectedTone);
+    if (expectedTone === 'success') {
+        assert.equal(final.completed, 7);
+        assert.equal(final.total, 7);
+        assert.ok(statuses.some(status => status.message === 'Applying firewall lists'));
+    } else {
+        assert.equal(final.total, undefined);
+        assert.match(final.detail, /Last confirmed stage/);
+    }
     assert.equal(disk, expectedDisk);
     const expectedRevisions = expectedDisk === 'old' ? ['old-revision', 'new-revision'] : ['old-revision'];
     assert.deepEqual(revisions, policyCode === 0 ? expectedRevisions : []);
@@ -79,7 +98,7 @@ async function checkRestartLoopAlert() {
     const alerts = [];
     const action = new Function('view_asclash_utils', '_', 'sourcePanel', 'validateAndStageConfig', 'fakeIPBase', 'serviceActionInProgress', 'setServiceActionInProgress',
         config.slice(start, end) + '\nreturn saveAndRestartCore;')(
-        { applyStagedConfigWithRestart: async () => ({ state: 'dns-loop' }) },
+        { createOperationProgress, applyStagedConfigWithRestart: async () => ({ state: 'dns-loop' }) },
         x => x,
         { showEditorStatus(message, tone) { alerts.push({ message, tone }); } },
         async () => ({ stagedPath: '/staged', previousRevision: 'old' }),
@@ -104,6 +123,7 @@ async function checkRequestedListUpdate() {
 
     let token;
     let reads = 0;
+    const statuses = ['other-update|building', 'building', 'applying', 'deferred'];
     const update = createUpdater(async command => {
         const match = /^\/opt\/clash\/bin\/clash-rules update ([a-z0-9-]+)$/.exec(command);
         assert.ok(match);
@@ -112,11 +132,14 @@ async function checkRequestedListUpdate() {
     }, {
         read: async statusPath => {
             assert.equal(statusPath, '/tmp/clash/asclash-list-progress.status-' + token);
-            return ++reads === 1 ? 'other-update|applied' : token + '|deferred';
+            const status = statuses[reads++];
+            return status.includes('|') ? status : token + '|' + status;
         }
     }, { resolveDefault: promise => promise }, resolve => resolve());
-    assert.deepEqual(await update(90000), { phase: 'deferred' });
-    assert.equal(reads, 2);
+    const stages = [];
+    assert.deepEqual(await update(90000, phase => stages.push(phase)), { phase: 'deferred' });
+    assert.deepEqual(stages, ['building', 'applying']);
+    assert.equal(reads, statuses.length);
 }
 
 async function checkFastManualRestart() {
@@ -150,7 +173,7 @@ async function checkManualActionsAreExclusive() {
     const sourceStart = config.indexOf('const run = action => async () =>');
     const sourceEnd = config.indexOf('const download =', sourceStart);
     const createActions = new Function('fs', 'view_asclash_utils', 'ui', 'E', '_', 'startStopButton', 'restartButton',
-        'validateAndStageConfig', 'editorButtons', 'L', 'setTimeout', 'window', `
+        'validateAndStageConfig', 'editorButtons', 'L', 'setTimeout', 'window', 'editorFeedback', `
         ${config.slice(start, end)}
         const serviceAlert = { show() {} };
         const fakeIPBase = null, sourcePanel = { showEditorStatus() {} };
@@ -159,6 +182,7 @@ async function checkManualActionsAreExclusive() {
         let busy = false;
         const fields = {}, scheduleMode = { value: 'never' };
         const activationStatus = { dataset: {} }, editorStatus = { dataset: {} };
+        const showEditorStatus = (message, tone) => editorFeedback.push({ message, tone });
         const canApply = () => true, readManual = () => 'mode: rule', updateControls = updateConfigControls;
         const helper = '/opt/clash/bin/asclash-config-save';
         ${config.slice(sourceStart, sourceEnd)}
@@ -177,6 +201,7 @@ async function checkManualActionsAreExclusive() {
         { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'unknown' }
     ]) {
         const calls = [];
+        const editorFeedback = [];
         let markDispatched;
         let finish;
         const dispatched = new Promise(resolve => { markDispatched = resolve; });
@@ -221,6 +246,7 @@ async function checkManualActionsAreExclusive() {
             assert.fail('Unexpected worker invocation: ' + args);
         } }, {
             getClashRunning: async () => running,
+            createOperationProgress,
             writeFile: async () => { sourceWrites++; },
             discardStagedConfig: async () => {},
             runClashServiceAction: action => dispatch(action).catch(() => null)
@@ -228,7 +254,7 @@ async function checkManualActionsAreExclusive() {
         text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text,
         startStopButton, restartButton, scope => dispatch(scope === 'restart-worker' ? 'stage-restart-worker' : 'stage-reload'), editorButtons,
         { resolveDefault: (promise, fallback) => promise.catch(() => fallback) }, resolve => resolve(),
-        { location: { reload() { reloads++; } } });
+        { location: { reload() { reloads++; } } }, editorFeedback);
 
         const firstAction = actions[first]();
         await dispatched;
@@ -243,6 +269,8 @@ async function checkManualActionsAreExclusive() {
             await Promise.all([firstAction, ...competing]);
         }
         assert.deepEqual(calls, [firstCommand]);
+        if (first === 'activateLocal')
+            assert.deepEqual(editorFeedback.map(event => event.tone), ['pending', 'warning']);
         assert.equal(sourceWrites, first === 'activateLocal' || first === 'activateRemote' ? 1 : 0);
         assert.equal(statusReads, slowResult ? 90 : 0);
         assert.equal(jobStatusReads, slowResult ? 3 : 0);
@@ -343,6 +371,7 @@ async function checkServiceActionAlerts() {
         const CONFIG_SAVE_HELPER = '/opt/clash/bin/asclash-config-save';
         const LIST_PROGRESS_PATH = '/tmp/clash/asclash-list-progress';
         ${utils.slice(readStart, utils.indexOf('async function applyStagedConfigWithRestart(', readStart))}
+        ${operationProgressSource}
         ${utils.slice(alertStart, utils.indexOf('async function detectMihomoArchitecture(', alertStart))}
         return runClashServiceAction;
     `);
@@ -469,11 +498,17 @@ async function checkRequestedApply() {
             return ++reads === 1 ? 'other|done' : token + '|done|' + nextRevision;
         }
     }, resolveDefault, () => assert.fail('Removed a job input after lost RPC'),
-    async job => { assert.equal(job, token); return { phase: 'applied' }; }, resolve => resolve());
+    async (job, _deadline, onProgress) => {
+        assert.equal(job, token);
+        onProgress('building');
+        return { phase: 'applied' };
+    }, resolve => resolve());
     const ready = await apply('/stage', 'old', 1000);
     assert.equal(ready.state, 'done');
     assert.equal(ready.revision, nextRevision);
-    assert.deepEqual(await ready.waitForLists(), { phase: 'applied' });
+    const reported = [];
+    assert.deepEqual(await ready.waitForLists(phase => reported.push(phase)), { phase: 'applied' });
+    assert.deepEqual(reported, ['building']);
 
     const noLists = createApply({
         exec: async (_path, args) => { token = args[1]; return { code: 0 }; },
@@ -494,6 +529,7 @@ async function checkRequestedApply() {
         ${config.slice(editorStart, editorEnd)}
         return saveAndRestartCore;
     `)({
+        createOperationProgress,
         commitStagedConfig: () => assert.fail('The browser must not write active YAML before restart'),
         applyStagedConfigWithRestart: async (...args) => {
             assert.deepEqual(args, ['/staged', 'old-revision', 90000]);
@@ -518,36 +554,47 @@ async function checkRequestedApply() {
             ${config.slice(editorStart, editorEnd)}
             return saveAndRestartCore;
         `)({
+            createOperationProgress,
             applyStagedConfigWithRestart: async () => ({
                 state: 'done', revision: nextRevision,
-                waitForLists: selective ? () => { began(); return listResult; } : null
+                waitForLists: selective ? onProgress => {
+                    onProgress('building');
+                    onProgress('applying');
+                    began();
+                    return listResult;
+                } : null
             })
         }, async () => ({ stagedPath: '/staged', previousRevision: 'old', value: 'new YAML' }), {
             updateControls() {},
-            showEditorStatus(message, tone) { events.push(['core', tone, message]); },
-            showEditorListStatus(message, tone) { events.push(['lists', tone, message]); }
+            showEditorStatus(message, tone, data) { events.push({ message, tone, ...data }); }
         }, async () => true, value => value);
 
         const task = action();
         if (selective) {
             await waitingForLists;
-            assert.deepEqual(events.map(e => e.slice(0, 2)),
-                [['core', 'pending'], ['core', 'success'], ['lists', 'pending']]);
+            assert.ok(events.every(e => e.tone === 'pending' && e.completed < e.total));
+            assert.equal(events.at(-1).message, 'Applying firewall lists');
             resolved(completion);
         }
         await task;
-        assert.match(events[1][2], /Configuration applied.*Clash is running/);
-        assert.doesNotMatch(events[1][2], /lists/i);
-        if (selective) {
-            assert.deepEqual(events.at(-1).slice(0, 2),
-                ['lists', completion?.phase === 'applied' ? 'success' : 'warning']);
+        const final = events.at(-1);
+        assert.equal(events.filter(event => event.tone !== 'pending').length, 1);
+        if (!selective || completion?.phase === 'applied') {
+            assert.equal(final.tone, 'success');
+            assert.equal(final.completed, selective ? 4 : 3);
+            assert.equal(final.total, final.completed);
+            assert.match(final.message, /Configuration applied.*Clash is running/);
+            if (!selective) assert.doesNotMatch(final.message, /lists/i);
         } else {
-            assert.deepEqual(events.map(e => e.slice(0, 2)), [['core', 'pending'], ['core', 'success']]);
+            assert.equal(final.tone, 'warning');
+            assert.equal(final.total, undefined);
+            assert.match(final.detail, /Last confirmed stage.*Clash restarted/);
         }
     }
     await checkEditorOrder(false);
     await checkEditorOrder(true, { phase: 'applied' });
     await checkEditorOrder(true, { phase: 'failed' });
+    await checkEditorOrder(true, { phase: 'deferred' });
     await checkEditorOrder(true, null);
 }
 

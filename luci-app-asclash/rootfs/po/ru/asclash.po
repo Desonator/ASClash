@@ -1952,6 +1952,24 @@ msgstr "Служба Clash запускается…"
 msgid "Service operation progress"
 msgstr "Ход операции со службой"
 
+msgid "Configuration applied. Clash is running and firewall lists are up to date."
+msgstr "Конфигурация применена. Clash работает, списки firewall актуальны."
+
+msgid "Mihomo accepted the configuration"
+msgstr "Mihomo принял конфигурацию"
+
+msgid "The Fake-IP policy was checked"
+msgstr "Политика Fake-IP проверена"
+
+msgid "The configuration was applied and Clash restarted"
+msgstr "Конфигурация применена, Clash перезапущен"
+
+msgid "The configuration was saved"
+msgstr "Конфигурация сохранена"
+
+msgid "The configuration was validated"
+msgstr "Конфигурация прошла проверку"
+
 msgid "%s of %s stages confirmed"
 msgstr "Подтверждено %s из %s этапов"
 

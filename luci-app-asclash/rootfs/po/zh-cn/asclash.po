@@ -1935,6 +1935,24 @@ msgstr "Clash 正在启动…"
 msgid "Service operation progress"
 msgstr "服务操作进度"
 
+msgid "Configuration applied. Clash is running and firewall lists are up to date."
+msgstr "配置已应用。Clash 正在运行，防火墙列表已是最新状态。"
+
+msgid "Mihomo accepted the configuration"
+msgstr "Mihomo 已接受配置"
+
+msgid "The Fake-IP policy was checked"
+msgstr "Fake-IP 策略已检查"
+
+msgid "The configuration was applied and Clash restarted"
+msgstr "配置已应用，Clash 已重启"
+
+msgid "The configuration was saved"
+msgstr "配置已保存"
+
+msgid "The configuration was validated"
+msgstr "配置已通过验证"
+
 msgid "%s of %s stages confirmed"
 msgstr "已确认 %s/%s 个阶段"
 

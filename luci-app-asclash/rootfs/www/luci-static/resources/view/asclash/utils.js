@@ -360,12 +360,12 @@ async function waitForServiceStatus(getStatusFn, targetStatus, timeoutMs) {
     return false;
 }
 
-async function updateListsAfterReload(timeoutMs) {
+async function updateListsAfterReload(timeoutMs, onProgress) {
     const token = Date.now() + '-' + Math.random().toString(36).slice(2);
     const launch = await execDetached('/opt/clash/bin/clash-rules update ' + token);
     if (launch.code !== 0)
         return { phase: 'failed' };
-    return waitForRequestedListUpdate(token, Date.now() + timeoutMs);
+    return waitForRequestedListUpdate(token, Date.now() + timeoutMs, onProgress);
 }
 
 async function waitForRequestedListUpdate(token, deadline, onProgress) {
@@ -416,7 +416,7 @@ async function applyStagedConfigWithRestart(tempPath, revision, timeoutMs) {
                 return {
                     state,
                     revision: next,
-                    waitForLists: listMode === 'none' ? null : () => waitForRequestedListUpdate(token, deadline)
+                    waitForLists: listMode === 'none' ? null : onProgress => waitForRequestedListUpdate(token, deadline, onProgress)
                 };
             }
             return { state: state === 'done' ? 'unknown' : state };
@@ -462,6 +462,32 @@ function createInlineAlert(light) {
     } };
 }
 
+function createOperationProgress(show, confirmations, total = confirmations.length + 1) {
+    let lastStage, completed = 0;
+    const report = (stage, detail, confirmed = 0) => {
+        if (stage === lastStage && completed >= confirmed) return;
+        lastStage = stage;
+        completed = Math.max(completed, confirmed);
+        show(stage, 'pending', { detail, completed, total });
+    };
+    return {
+        report,
+        firewall(phase, confirmed, applying = confirmed) {
+            if (phase === 'building')
+                report(_('Preparing firewall lists'), _('Checking provider data and the active firewall policy.'), confirmed);
+            else if (phase === 'applying')
+                report(_('Applying firewall lists'), _('Submitting a rules batch to nftables.'), applying);
+        },
+        showIncomplete(message, tone = 'warning') {
+            const detail = completed ? _('Last confirmed stage: %s').format(confirmations[completed - 1]) : _('No stage has been confirmed yet.');
+            show(message, tone, { detail });
+        },
+        showSuccess(message, confirmedTotal = total) {
+            show(message, 'success', { completed: confirmedTotal, total: confirmedTotal });
+        }
+    };
+}
+
 async function runClashServiceAction(action, show, timeoutMs = 90000) {
     const messages = {
         start: [_('Clash is starting…'), _('Preparing the configuration, firewall and DNS.'), _('Could not confirm that Clash started. Check the system log.')],
@@ -472,7 +498,6 @@ async function runClashServiceAction(action, show, timeoutMs = 90000) {
     const [executing, executionDetail, unconfirmed] = messages[action];
     const total = action === 'stop' ? 3 : 6;
     const confirmations = [
-        _('No stage has been confirmed yet.'),
         _('The router accepted the command'),
         _('The service operation finished'),
         _('OpenWrt confirmed that Clash is running'),
@@ -484,23 +509,7 @@ async function runClashServiceAction(action, show, timeoutMs = 90000) {
         executing: [executing, executionDetail, 1],
         verifying: [_('Verifying service state'), _('OpenWrt finished the operation and is checking the Clash process.'), 2]
     };
-    const firewallProgress = {
-        building: [_('Preparing firewall lists'), _('Checking provider data and the active firewall policy.'), 3],
-        applying: [_('Applying firewall lists'), _('Submitting a rules batch to nftables.'), 4]
-    };
-    let lastStage, completed = 0;
-    const report = (stage, detail, confirmed = 0) => {
-        if (stage === lastStage) return;
-        lastStage = stage;
-        // One job may prepare additional lists after applying a first batch.
-        completed = Math.max(completed, confirmed);
-        show(stage, 'pending', { detail, completed, total });
-    };
-    const showIncomplete = (message, tone = 'warning') => {
-        const detail = completed ? _('Last confirmed stage: %s').format(confirmations[completed]) : confirmations[0];
-        show(message, tone, { detail });
-    };
-    const showSuccess = message => show(message, 'success', { completed: total, total });
+    const { report, firewall, showIncomplete, showSuccess } = createOperationProgress(show, confirmations, total);
     report(_('Sending command'), _('Waiting for the router to acknowledge the service command.'));
     try {
         const token = Date.now() + '-' + Math.random().toString(36).slice(2);
@@ -519,9 +528,7 @@ async function runClashServiceAction(action, show, timeoutMs = 90000) {
         let progress;
         if (action !== 'stop') {
             report(_('Waiting for the firewall check'), _('Clash is running. Waiting for the result of the post-start list check.'), 3);
-            progress = await waitForRequestedListUpdate(token, deadline, phase => {
-                if (Object.hasOwn(firewallProgress, phase)) report(...firewallProgress[phase]);
-            });
+            progress = await waitForRequestedListUpdate(token, deadline, phase => firewall(phase, 3, 4));
         }
         if (progress?.phase === 'applied')
             report(_('Confirming Clash readiness'), _('The firewall list check completed. Checking that Clash is still running.'), 5);
@@ -700,6 +707,7 @@ return L.Class.extend({
     updateListsAfterReload: updateListsAfterReload,
     applyStagedConfigWithRestart: applyStagedConfigWithRestart,
     createInlineAlert: createInlineAlert,
+    createOperationProgress: createOperationProgress,
     runClashServiceAction: runClashServiceAction,
     SERVICE_POLL_TIMEOUT_MS: SERVICE_POLL_TIMEOUT_MS,
 
