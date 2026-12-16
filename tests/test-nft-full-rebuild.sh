@@ -65,6 +65,10 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     repair_forward_rules
     ! command nft list table inet fw4 | grep -q asclash-fwd
     apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+    for transport in udp tcp; do
+        command nft list chain inet clash dns_redirect |
+            grep -q "iifname \"lo\".*$transport dport 53.*return"
+    done
     # A provider can populate the initially empty set without a full rebuild.
     [ ! -s "$FAKEIP_WHITELIST_IPS_FILE" ]
     for chain in CLASH_MARK output; do

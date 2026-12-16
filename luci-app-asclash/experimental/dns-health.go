@@ -45,31 +45,35 @@ func freshDNSRoundTrip(target, zone string) bool {
 		query = append(query, label...)
 	}
 	query = append(query, 0, 0, 16, 0, 1) // TXT, IN.
-	conn, err := net.DialTimeout("tcp", target, time.Second)
+	return freshDNSReplyOK(query, dnsTCPRoundTrip(target, query, time.Second))
+}
+
+func dnsTCPRoundTrip(target string, query []byte, timeout time.Duration) []byte {
+	conn, err := net.DialTimeout("tcp4", target, timeout)
 	if err != nil {
-		return false
+		return nil
 	}
 	defer conn.Close()
-	if conn.SetDeadline(time.Now().Add(time.Second)) != nil {
-		return false
+	if conn.SetDeadline(time.Now().Add(timeout)) != nil {
+		return nil
 	}
 	frame := binary.BigEndian.AppendUint16(nil, uint16(len(query)))
 	if _, err = conn.Write(append(frame, query...)); err != nil {
-		return false
+		return nil
 	}
 	var size [2]byte
 	if _, err = io.ReadFull(conn, size[:]); err != nil {
-		return false
+		return nil
 	}
 	n := int(binary.BigEndian.Uint16(size[:]))
 	if n < 12 || n > 4096 {
-		return false
+		return nil
 	}
 	reply := make([]byte, n)
 	if _, err = io.ReadFull(conn, reply); err != nil {
-		return false
+		return nil
 	}
-	return freshDNSReplyOK(query, reply)
+	return reply
 }
 
 // Only skip a wire name: following compression pointers is unnecessary

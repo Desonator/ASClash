@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -130,6 +131,14 @@ func dnsListenerFileSpec(file *os.File, info os.FileInfo, dnsmasqPort ...string)
 }
 
 func runDNSListener(args []string, output io.Writer) error {
+	if len(args) >= 3 && args[0] == "ready" {
+		for _, host := range args[2:] {
+			if err := probeLocalDNSListener(host, args[1]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if len(args) == 3 && args[0] == "upstream-fresh" {
 		return probeFreshCoreDNSUpstream(args[1], args[2])
 	}
@@ -188,7 +197,46 @@ func runDNSListener(args []string, output io.Writer) error {
 			return conn.Close()
 		}
 	}
-	return errors.New("usage: dns-listener config FILE [MANAGED_PORT] | probe tcp|udp IPv4 PORT")
+	return errors.New("usage: dns-listener config FILE [MANAGED_PORT] | probe tcp|udp IPv4 PORT | ready PORT IPv4 [IPv4 ...]")
+}
+
+func probeLocalDNSListener(host, port string) error {
+	address, err := netip.ParseAddr(host)
+	number, portErr := strconv.ParseUint(port, 10, 16)
+	if err != nil || !address.Is4() || portErr != nil || number == 0 {
+		return errors.New("invalid local DNS listener")
+	}
+	target := net.JoinHostPort(host, port)
+	const timeout = 200 * time.Millisecond
+	// A non-recursive localhost query checks the listener even if upstream DNS is down.
+	query := []byte{0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+		9, 'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't', 0, 0, 1, 0, 1}
+	if _, err := rand.Read(query[:2]); err != nil {
+		return err
+	}
+	matches := func(reply []byte) bool {
+		return len(reply) >= 12 && bytes.Equal(reply[:2], query[:2]) && reply[2]&0xf8 == 0x80
+	}
+	conn, err := net.DialTimeout("udp4", target, timeout)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return err
+	}
+	if _, err := conn.Write(query); err != nil {
+		return err
+	}
+	var packet [512]byte
+	n, err := conn.Read(packet[:])
+	if err != nil || !matches(packet[:n]) {
+		return errors.New("local DNS listener did not answer over UDP")
+	}
+	if !matches(dnsTCPRoundTrip(target, query, timeout)) {
+		return errors.New("local DNS listener did not answer over TCP")
+	}
+	return nil
 }
 
 func probeCoreDNSUpstream(host, port string) error {

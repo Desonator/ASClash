@@ -1026,7 +1026,8 @@ main_dnsmasq_listener_pids() {
 }
 
 wait_for_main_dnsmasq() {
-	local before="$1" attempt=0 pid pids addresses
+	local before="$1" attempt=0 pid pids addresses port
+	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
 	while [ "$attempt" -lt 5 ]; do
 		if addresses=$(forced_dns_lan_addresses); then
 			pids=$(main_dnsmasq_listener_pids "$addresses") || return 1
@@ -1035,7 +1036,13 @@ wait_for_main_dnsmasq() {
 		fi
 		# Do not count the old dnsmasq that still points to the core.
 		for pid in $pids; do
-			case "$before" in *" $pid "*) ;; *) return 0 ;; esac
+			case "$before" in *" $pid "*) continue ;; esac
+			# Wildcard sockets can still discard queries for interfaces excluded by dnsmasq.
+			if [ -z "$addresses" ] ||
+			   GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener ready "$port" $addresses; then
+				return 0
+			fi
+			break
 		done
 		attempt=$((attempt + 1))
 		sleep 1
@@ -1206,9 +1213,14 @@ recover_core() {
 		fi
 		if [ ! -f "$DNS_BACKUP_FILE" ]; then
 			# DNS may be disabled while ASClash still owns an active firewall.
-			local tables
+			local tables bypass
 			tables=$(nft -t list tables) || return 1
-			printf '%s\n' "$tables" | grep -Fxq 'table inet clash' || return 0
+			if ! printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then
+				bypass=$(ubus call service list '{"name":"asclash-bypass-dns"}') || return 1
+				printf '%s\n' "$bypass" | grep -q '"asclash-bypass-dns"[[:space:]]*:' || return 0
+				stop_device_bypass_dns
+				return $?
+			fi
 		fi
 		msg "WARNING: Clash has no registered instance; restoring normal networking"
 		if ! remove_firewall_rules || ! stop_device_bypass_dns; then

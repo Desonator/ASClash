@@ -51,6 +51,14 @@ start() {
     procd_lock() { locked=true; }
     ubus() {
         [ "${locked:-false}" = true ] && [ "$state" != unavailable ] || return 1
+        if [ "$3" = list ] && [ "$4" = '{"name":"asclash-bypass-dns"}' ]; then
+            if [ "${bypass_registered:-false}" = true ]; then
+                printf '%s\n' '{"asclash-bypass-dns":{}}'
+            else
+                printf '%s\n' '{}'
+            fi
+            return 0
+        fi
         case "$3:$state" in
             delete:failed)
                 [ "$4" = '{"name":"clash"}' ] || return 1
@@ -75,7 +83,7 @@ start() {
     }
     restore_dnsmasq() { record "restore${1:+:$1}"; [ "${dns_fail:-false}" = false ]; }
     remove_firewall_rules() { record firewall; [ "${firewall_fail:-false}" = false ]; }
-    stop_device_bypass_dns() { record bypass; }
+    stop_device_bypass_dns() { record bypass; [ "${bypass_fail:-false}" = false ]; }
     nft() { printf '%s\n' "${tables:-}"; }
 
     : > "$work/calls"
@@ -86,6 +94,11 @@ start() {
     state=unregistered
     tables='table inet clash' recover_core
     printf '%s\n' firewall bypass restore > "$work/expected"
+    cmp "$work/expected" "$work/calls"
+    : > "$work/calls"
+    if tables='table inet clash' bypass_fail=true recover_core; then exit 1; fi
+    bypass_registered=true recover_core
+    printf '%s\n' firewall bypass restore:keep-backup bypass > "$work/expected"
     cmp "$work/expected" "$work/calls"
     : > "$work/calls"
     touch "$DNS_BACKUP_FILE"
@@ -318,6 +331,13 @@ cmp "$work/expected" "$work/calls"
     sleep() { :; }
     netstat() { printf '%s\n' "$sockets"; }
     nft() { [ -n "${rules:-}" ] && printf '%s\n' "$rules"; }
+    mkdir -p "$CLASH_DIR/lib/grouped-go"
+    cat > "$CLASH_DIR/lib/grouped-go/cidr-intersect" <<'EOF'
+#!/bin/sh
+[ "$1 $2 $3 $4" = 'dns-listener ready 53 192.0.2.1' ] &&
+[ "${LAN_DNS_DOWN:-false}" = false ]
+EOF
+    chmod +x "$CLASH_DIR/lib/grouped-go/cidr-intersect"
     ip() {
         case "${6:-}" in
             br-lan) printf '%s\n' '7: br-lan inet 192.0.2.1/24 scope global br-lan' ;;
@@ -347,6 +367,7 @@ iifname \"br-guest\" meta nfproto ipv4 udp dport 53 redirect to :53 comment \"as
     if wait_for_main_dnsmasq " "; then exit 1; fi
     sockets="tcp 0 0 0.0.0.0:53 0.0.0.0:* LISTEN 11/dnsmasq
 udp 0 0 0.0.0.0:53 0.0.0.0:* 11/dnsmasq"
+    if LAN_DNS_DOWN=true wait_for_main_dnsmasq " "; then exit 1; fi
     wait_for_main_dnsmasq " "
     rules='iifname "wan" meta nfproto ipv4 udp dport 53 return comment "asclash-force-dns-excluded-interface"
 iifname "br-guest" meta nfproto ipv4 udp dport 53 return comment "asclash-force-dns-excluded-interface"

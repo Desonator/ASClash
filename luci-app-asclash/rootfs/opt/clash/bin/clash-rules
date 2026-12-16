@@ -2687,10 +2687,14 @@ apply_nft_force_dns_redirect() {
     nft add chain inet clash dns_redirect '{ type nat hook prerouting priority -101; policy accept; }'
     nft add rule inet clash dns_redirect meta nfproto ipv4 meta l4proto udp ct original proto-dst 53 ct status dnat counter return comment "asclash-force-dns-existing-dnat"
     nft add rule inet clash dns_redirect meta nfproto ipv4 meta l4proto tcp ct original proto-dst 53 ct status dnat counter return comment "asclash-force-dns-existing-dnat"
-    nft add rule inet clash dns_redirect iifname "clash-tun" meta nfproto ipv4 udp dport 53 counter return comment "asclash-force-dns-excluded-interface"
-    nft add rule inet clash dns_redirect iifname "clash-tun" meta nfproto ipv4 tcp dport 53 counter return comment "asclash-force-dns-excluded-interface"
-
     local interfaces iface wan_interface
+    # Locally generated DNS, including readiness queries to a LAN address,
+    # must reach the chosen listener without another redirect on loopback.
+    for iface in lo clash-tun; do
+        nft add rule inet clash dns_redirect iifname "$iface" meta nfproto ipv4 udp dport 53 counter return comment "asclash-force-dns-excluded-interface"
+        nft add rule inet clash dns_redirect iifname "$iface" meta nfproto ipv4 tcp dport 53 counter return comment "asclash-force-dns-excluded-interface"
+    done
+
     # Never expose a DNS redirect on the WAN, even if it was manually selected
     # or WAN auto-detection is disabled for proxy processing.
     wan_interface=$(get_wan_interface true)
@@ -2712,7 +2716,7 @@ apply_nft_force_dns_redirect() {
             interfaces=$(printf '%s\n%s\n' "$interfaces" "$wan_interface" | grep -v '^$' | sort -u)
         fi
         for iface in $interfaces; do
-            [ "$iface" = "$wan_interface" ] && continue
+            case "$iface" in lo|clash-tun|"$wan_interface") continue ;; esac
             [ -n "$iface" ] || continue
             nft add rule inet clash dns_redirect iifname "$iface" meta nfproto ipv4 udp dport 53 counter return comment "asclash-force-dns-excluded-interface"
             nft add rule inet clash dns_redirect iifname "$iface" meta nfproto ipv4 tcp dport 53 counter return comment "asclash-force-dns-excluded-interface"
