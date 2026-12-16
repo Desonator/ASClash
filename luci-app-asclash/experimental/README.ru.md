@@ -29,6 +29,8 @@
 
 Точки входа OpenWrt — [init-скрипт](../rootfs/etc/init.d/clash), [обработчик конфигурации](../rootfs/opt/clash/bin/asclash-config-save) и другие [скрипты пакета](../rootfs/opt/clash/bin/). [Makefile](../Makefile) собирает помощник с тегом `listparser` и выбирает целевую архитектуру.
 
+[Вкладка «Диагностика»](../rootfs/www/luci-static/resources/view/asclash/diagnostics.js) вызывает `asclash-api dns-diagnostics` по кнопке. Команда определяет доступные локальные слушатели и возвращает результаты запросов `example.com` по UDP и TCP. Отчёт о применении загружается при раскрытии и связывает статус списков firewall с идентификатором операции. Эти сценарии и фоновый опрос покрывает [регрессия диагностики](../../tests/test-list-diagnostics-performance.js).
+
 ## Диагностика сгруппированных правил AND
 
 [grouped-and-short-lock.sh](grouped-and-short-lock.sh) собирает данные с временной блокировкой. [grouped-and-snapshot.sh](grouped-and-snapshot.sh) копирует файлы из манифеста и сверяет контрольные суммы до и после копирования. [grouped-and-collect-input.sh](grouped-and-collect-input.sh) сохраняет данные конфигурации, правил и провайдеров. Отдельные скрипты проверяют [снимок](grouped-and-verify-snapshot.sh), [кэш провайдеров](grouped-and-verify-provider-cache.sh) и [входные данные](grouped-and-verify-evidence.sh). Перед публикацией снимка проверьте, нет ли в нём URL подписок и учётных данных.
