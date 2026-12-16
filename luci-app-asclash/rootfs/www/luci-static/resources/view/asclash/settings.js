@@ -952,12 +952,15 @@ function createFlowOffloadControls() {
     const states = {
         checking: ['pending', _('Checking and reloading the firewall…')],
         ready: ['warning', _('Check connectivity and confirm within 45 seconds. The previous settings are restored if you do not confirm.')],
+        committing: ['pending', _('Saving the confirmed firewall settings…')],
+        'rolling-back': ['pending', _('Restoring the previous firewall settings…')],
         reverted: ['warning', _('Confirmation expired. Previous settings restored.')],
         busy: ['warning', _('Save or discard pending firewall edits before applying flow offload.')],
         failed: ['error', _('Flow offload could not be applied. Previous settings retained or restored.')],
         restore_failed: ['error', _('Firewall reload failed during rollback. Check the system log.')],
         applied: ['success', _('Flow offload settings saved.')]
     };
+    const pendingStates = ['ready', 'checking', 'committing', 'rolling-back'];
     const preview = E('span', { role: 'status', style: SETTINGS_DESCRIPTION_STYLE +
         'margin-inline-start:auto;padding:3px 8px;border:1px solid ' + PANEL_BORDER +
         ';border-radius:4px;background:' + PANEL_STATUS_BG + ';color:' + PANEL_TEXT + ';overflow-wrap:anywhere;'
@@ -969,7 +972,7 @@ function createFlowOffloadControls() {
     let progress = newProgress();
     const mode = E('select', { id: 'asclash-flow-offload', class: 'cbi-input-select', 'aria-labelledby': 'asclash-flow-offload-title' },
         Object.keys(modes).map(key => E('option', { value: key }, modes[key])));
-    let timer, busy = false, retryUntil = 0, syncSelection = true, status;
+    let timer, busy = false, confirming = false, retryUntil = 0, syncSelection = true, status;
     const check = E('button', { type: 'button', class: 'btn', click: () => action('check', mode.value) }, _('Check support'));
     const apply = E('button', { type: 'button', class: 'btn', click: () => action('apply', mode.value) }, _('Test and apply'));
     const confirm = E('button', { type: 'button', class: 'btn', style: 'display:none;', click: () => action('confirm') }, _('Keep settings'));
@@ -990,10 +993,10 @@ function createFlowOffloadControls() {
     function updateStatus() {
         if (!status) return;
         const { configured, active, trial } = status;
-        if (trial === 'checking')
-            preview.textContent = _('Checking…');
-        else if (trial === 'ready')
+        if (trial === 'ready' && !confirming)
             preview.textContent = _('Awaiting confirmation');
+        else if (pendingStates.includes(trial))
+            preview.textContent = _('Checking…');
         else if (mode.value !== configured)
             preview.textContent = _('Unsaved changes');
         else if (configured !== active)
@@ -1004,12 +1007,12 @@ function createFlowOffloadControls() {
     }
 
     function setControls(trial) {
-        const pending = trial === 'ready' || trial === 'checking';
+        const pending = pendingStates.includes(trial);
         mode.disabled = pending || !status;
         check.disabled = pending || busy || !status;
         apply.disabled = pending || busy || !status;
         confirm.disabled = busy;
-        confirm.style.display = trial === 'ready' ? '' : 'none';
+        confirm.style.display = trial === 'ready' && !confirming ? '' : 'none';
     }
 
     async function refresh(showTrial = true) {
@@ -1025,16 +1028,24 @@ function createFlowOffloadControls() {
             updateStatus();
             if (showTrial && Object.hasOwn(states, fields.trial)) {
                 const [tone, message] = states[fields.trial];
-                if (fields.trial === 'checking') progress.report(message);
-                else if (fields.trial === 'ready') progress.report(_('Awaiting confirmation'), message, 1);
+                if (fields.trial === 'ready') {
+                    const seconds = fields.remaining ? Number(fields.remaining) : NaN;
+                    const detail = Number.isInteger(seconds) && seconds >= 0 && seconds <= 45
+                        ? _('Time left to confirm: %s s. The previous settings are restored if you do not confirm.').format(seconds)
+                        : message;
+                    if (confirming) progress.report(states.committing[1], '', 1);
+                    else progress.report(_('Awaiting confirmation'), detail, 1);
+                } else if (fields.trial === 'committing') progress.report(message, '', 1);
+                else if (tone === 'pending') progress.report(message);
                 else if (fields.trial === 'applied') progress.showSuccess(message);
                 else progress.showIncomplete(message, tone);
             }
             setControls(fields.trial);
-            if (fields.trial === 'checking' || fields.trial === 'ready') {
+            if (pendingStates.includes(fields.trial)) {
                 if (!retryUntil) retryUntil = Date.now() + 60000;
                 timer = setTimeout(() => { if (panel.isConnected) refresh(); }, 1000);
             } else {
+                confirming = false;
                 retryUntil = 0;
             }
         } catch (_error) {
@@ -1055,7 +1066,7 @@ function createFlowOffloadControls() {
             progress = newProgress();
             progress.report(states.checking[1]);
         } else {
-            progress.report(_('Saving the confirmed firewall settings…'), '', 1);
+            progress.report(states.committing[1], '', 1);
         }
         if (command === 'apply') {
             syncSelection = true;
@@ -1066,6 +1077,7 @@ function createFlowOffloadControls() {
             const response = await fs.exec(helper, value ? [command, value] : [command]);
             if (response.code !== 0) throw new Error();
             accepted = true;
+            if (command === 'confirm') confirming = true;
             if (command === 'check') {
                 result.show(_('Firewall precheck passed. Hardware acceleration is confirmed only on a forwarded connection.'), 'success');
                 return;

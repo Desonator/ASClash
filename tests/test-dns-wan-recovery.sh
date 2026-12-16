@@ -5,6 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 init="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 sed -n -e '/^complete_clash_start() {/,/^}/p' -e '/^activate_clash_dns() {/,/^}/p' \
+    -e '/^report_clash_startup() {/,/^}/p' \
     -e '/^recover_wan() {/,/^}/p' -e '/^recover_core() {/,/^}/p' \
     -e '/^recover_running_dns() {/,/^}/p' -e '/^dns_health_record() (/,/^)/p' \
     -e '/^dnsmasq_settings_fingerprint() {/,/^}/p' "$init" > "$work/functions"
@@ -94,7 +95,15 @@ probe=1
 [ ! -e "$DNS_COLD_RETRY" ]
 action=restart
 probe=2
+ASCLASH_SERVICE_JOB_STATUS="$work/clash.status-xyz"
+printf '%s\n' 'xyz|executing' > "$ASCLASH_SERVICE_JOB_STATUS"
+runtime=unready
 ! complete_clash_start
+grep -Fxq 'xyz|runtime-checks' "$ASCLASH_SERVICE_JOB_STATUS"
+runtime=ready
+! complete_clash_start
+grep -Fxq 'xyz|dns-checks' "$ASCLASH_SERVICE_JOB_STATUS"
+unset ASCLASH_SERVICE_JOB_STATUS
 [ ! -e "$DNS_COLD_RETRY" ]
 action=boot
 ! complete_clash_start

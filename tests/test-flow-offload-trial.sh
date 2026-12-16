@@ -64,8 +64,11 @@ grep -Fq 'flags offload' "$work/probe"
 [ ! -e "$work/pending" ] && [ ! -e "$work/reloads" ]
 run apply hardware
 wait_for ready
+remaining=$(printf '%s\n' "$status_output" | sed -n 's/^remaining|//p')
+[ "$remaining" -ge 0 ] && [ "$remaining" -le 45 ]
 run confirm
 wait_for applied
+if printf '%s\n' "$status_output" | grep -q '^remaining|'; then exit 1; fi
 assert_hardware_active
 # The worker has already written its result but still holds the trial directory.
 mkdir "$work/state/trial"

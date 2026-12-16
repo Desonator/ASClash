@@ -944,11 +944,24 @@ service_started() {
 	return "$rc"
 }
 
+report_clash_startup() {
+	local status="${ASCLASH_SERVICE_JOB_STATUS:-}" token tmp
+	[ -n "$status" ] || return 0
+	token="${status##*.status-}"
+	[ -f "$status" ] || return 0
+	tmp=$(mktemp "$status.XXXXXX") || return 0
+	if ! { printf '%s|%s\n' "$token" "$1" > "$tmp" && mv -f "$tmp" "$status"; }; then
+		rm -f "$tmp"
+	fi
+	return 0
+}
+
 complete_clash_start() {
 	local clash_runtime_pid="" clash_dns_status=0 auto_retry=false
 	# rc.common calls this after submitting the instance to procd.
 	[ "${clash_start_prepared:-false}" = true ] || return 1
-	if ! { wait_for_clash_runtime && activate_clash_dns &&
+	report_clash_startup runtime-checks
+	if ! { wait_for_clash_runtime && report_clash_startup dns-checks && activate_clash_dns &&
 	       { [ "${keep_firewall:-false}" != true ] || "$CLASH_RULES" restart-reuse-tun-guard release; }; }; then
 		[ "${keep_firewall:-false}" != true ] || return 1
 		msg "ERROR: Clash startup checks failed, stopping Clash and restoring DNS"

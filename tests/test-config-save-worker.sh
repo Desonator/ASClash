@@ -399,6 +399,9 @@ grep -Fxq false "$work/.config-source-url-enabled"
 printf '%s\n' 'slow|queued' > "$work/source-status-slow"
 [ "$(flock "$work/source.flock" sh "$work/worker" source job-status slow)" = 'slow|queued' ]
 [ "$(sh "$work/worker" source job-status slow)" = 'slow|unknown' ]
+printf '%s\n' 'slow|queued|rolling-back' > "$work/source-status-slow"
+[ "$(flock "$work/source.flock" sh "$work/worker" source job-status slow)" = 'slow|queued|rolling-back' ]
+[ "$(sh "$work/worker" source job-status slow)" = 'slow|unknown|rolling-back' ]
 [ "$(sh "$work/worker" source job-status missing)" = 'missing|unknown' ]
 printf '%s\n' 'slow|done' > "$work/source-status-slow"
 [ "$(flock "$work/source.flock" sh "$work/worker" source job-status slow)" = 'slow|done' ]
@@ -428,6 +431,11 @@ case "$1" in
             [ "$status" -eq 75 ] || exit 1
         fi
         printf '%s\n' "${ASCLASH_RESTART_LIST_TOKEN:-}" > "$work/restart-list-token"
+        if [ -f "$work/dns-start-fails" ]; then
+            [ "$ASCLASH_SERVICE_JOB_STATUS" = "$work/status-dns-failure" ] || exit 2
+            printf '%s\n' 'dns-failure|dns-checks' > "$ASCLASH_SERVICE_JOB_STATUS"
+            exit 1
+        fi
         [ ! -f "$work/restart-fails" ] ;;
     running)
         if [ -n "${TEST_SERVICE_JOB_TOKEN:-}" ]; then
@@ -461,6 +469,12 @@ grep -Fxq 'first-restart|failed' "$work/status-first-restart"
 [ "$(cat "$work/source-start-during-restart")" = 75 ]
 [ ! -e "$work/source-status-during-restart" ]
 [ -f "$work/settings.tmp-source-during-restart" ]
+rm "$work/settings.tmp-source-during-restart"
+touch "$work/dns-start-fails"
+[ "$(sh "$work/worker" restart-service dns-failure lists)" = started ]
+flock "$work/source.flock" true
+grep -Fxq 'dns-failure|failed|dns-checks' "$work/status-dns-failure"
+rm "$work/dns-start-fails"
 
 cat > "$work/bin/ubus" <<'EOF'
 #!/bin/sh
@@ -537,7 +551,7 @@ cmp "$work/expected" "$work/service-actions"
 touch "$work/ubus-fails"
 [ "$(sh "$work/worker" service-job unconfirmed-stop stop)" = started ]
 flock "$work/source.flock" true
-grep -Fxq 'unconfirmed-stop|failed' "$work/status-unconfirmed-stop"
+grep -Fxq 'unconfirmed-stop|failed|verifying' "$work/status-unconfirmed-stop"
 rm "$work/ubus-fails"
 
 # Exercise the real transaction with a mocked init/procd and sandboxed files.

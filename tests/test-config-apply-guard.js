@@ -328,12 +328,22 @@ async function checkSourceOperationProgress() {
         const fields = { url: { value: 'https://example.org/config.yaml' }, dailyAt: { value: '07:30' } };
         const scheduleMode = { value: 'daily' };
         const helper = '/opt/clash/bin/asclash-config-save';
-        const [downloadAlert, scheduleAlert] = alerts;
+        const [downloadAlert, scheduleAlert, activationAlert] = alerts;
+        const setServiceActionInProgress = () => {};
         ${config.slice(start, end)}
         return run;
     `);
-    for (const [action, outcome] of [['remote-download', 'done'], ['schedule', 'done'], ['remote-download', 'Rejected YAML']]) {
-        const events = { 'remote-download': [], schedule: [] };
+    for (const [action, replies, counts, outcome, lastConfirmed] of [
+        ['remote-download', ['queued|fetching', 'queued|downloaded', 'queued|validated', 'done|validated'],
+            [0, 1, 1, 2, 3, 4], 'done'],
+        ['schedule', ['done'], [0, 1, 2], 'done'],
+        ['remote-download', ['Rejected YAML|downloaded'],
+            [0, 1, 2], 'Rejected YAML', 'The YAML download finished'],
+        ['remote', ['queued|draft-loaded', 'queued|validated', 'queued|restarting',
+            'Activation failed|rolling-back'], [0, 1, 2, 3, 3, 3],
+            'Activation failed', 'The YAML passed core and firewall validation']
+    ]) {
+        const events = { 'remote-download': [], schedule: [], remote: [] };
         const alerts = Object.values(events).map(list => ({ show: (message, tone, options) => list.push({ message, tone, options }) }));
         let token, statusReads = 0, previews = 0;
         const run = createRun({
@@ -345,7 +355,7 @@ async function checkSourceOperationProgress() {
             },
             async read() {
                 statusReads++;
-                return statusReads === 1 ? 'stale-token|done' : token + '|' + outcome;
+                return statusReads === 1 ? 'stale-token|done' : token + '|' + replies[statusReads - 2];
             }
         }, {
             createOperationProgress,
@@ -355,19 +365,18 @@ async function checkSourceOperationProgress() {
         async () => { previews++; });
 
         await run(action)();
-        assert.equal(statusReads, 2);
+        assert.equal(statusReads, replies.length + 1);
         assert.equal(previews, action === 'remote-download' && outcome === 'done' ? 1 : 0);
-        const [initial, accepted, result] = events[action];
-        assert.equal(events[action === 'remote-download' ? 'schedule' : 'remote-download'].length, 0);
-        assert.deepEqual(initial.options, { detail: undefined, completed: 0, total: 2 });
-        assert.equal(accepted.options.completed, 1);
+        const result = events[action].at(-1);
+        assert.ok(Object.entries(events).every(([area, list]) => area === action || list.length === 0));
+        assert.deepEqual(events[action].filter(event => event.options.total).map(event => event.options.completed), counts);
         if (outcome === 'done') {
             assert.equal(result.tone, 'success');
-            assert.equal(result.options.completed, 2);
+            assert.equal(result.options.completed, result.options.total);
         } else {
-            assert.equal(result.tone, 'error');
+            assert.equal(result.tone, action === 'remote' ? 'warning' : 'error');
             assert.equal(result.message, outcome);
-            assert.equal(result.options.detail, 'Last confirmed stage: The router accepted the command');
+            assert.equal(result.options.detail, 'Last confirmed stage: ' + lastConfirmed);
         }
     }
 }
@@ -433,14 +442,16 @@ async function checkServiceActionAlerts() {
     for (const [action, jobStatus, phase, procd, expected, pendingCounts, tone, finalMessage, lastStage] of [
         ['stop', 'done', null, false, false, [0, 2], 'success', /Service is stopped/],
         ['stop', 'done', null, true, null, [0, 2], 'warning', /stopped/, 'The service operation finished'],
-        ['start', 'done', 'applied', true, true, [0, 3, 5], 'success', /lists are ready/],
-        ['start', 'done', 'applied|other', true, true, [0, 3, 5], 'success', /lists are ready/],
-        ['start', 'done', 'applied|unchanged', true, true, [0, 3, 5], 'success', /already up to date/],
-        ['start', 'done', 'applied|updated', false, null, [0, 3, 5], 'warning', /started/, 'The firewall list check completed'],
-        ['start', 'done', 'deferred|updated', true, true, [0, 3], 'warning', /was deferred/, 'OpenWrt confirmed that Clash is running'],
-        ['start', 'done', 'missing', true, true, [0, 3], 'warning', /list application could not be confirmed/, 'OpenWrt confirmed that Clash is running'],
-        ['restart', 'done', 'failed', true, true, [0, 3], 'warning', /application failed/, 'OpenWrt confirmed that Clash is running'],
+        ['stop', 'failed|verifying', null, true, null, [0, 2], 'warning', /stopped/, 'The service operation finished'],
+        ['start', 'done', 'applied', true, true, [0, 5, 7], 'success', /lists are ready/],
+        ['start', 'done', 'applied|other', true, true, [0, 5, 7], 'success', /lists are ready/],
+        ['start', 'done', 'applied|unchanged', true, true, [0, 5, 7], 'success', /already up to date/],
+        ['start', 'done', 'applied|updated', false, null, [0, 5, 7], 'warning', /started/, 'The firewall list check completed'],
+        ['start', 'done', 'deferred|updated', true, true, [0, 5], 'warning', /was deferred/, 'OpenWrt confirmed that Clash is running'],
+        ['start', 'done', 'missing', true, true, [0, 5], 'warning', /list application could not be confirmed/, 'OpenWrt confirmed that Clash is running'],
+        ['restart', 'done', 'failed', true, true, [0, 5], 'warning', /application failed/, 'OpenWrt confirmed that Clash is running'],
         ['restart', 'failed', null, true, null, [0], 'warning', /restart could not be confirmed/],
+        ['restart', 'failed|dns-checks', null, true, null, [0, 3], 'warning', /restart could not be confirmed/, 'Clash data listeners and routing were verified'],
         ['start', 'busy', null, false, null, [0], 'error', /Busy/]
     ]) {
         const alerts = [];
@@ -471,7 +482,7 @@ async function checkServiceActionAlerts() {
         async fallback => { assert.equal(fallback, null); return procd; },
         launch => new Error(launch.stderr), resolve => { now += 1000; resolve(); }, { now: () => now });
         assert.equal(await run(action, (message, tone, progress) => alerts.push({ message, tone, ...progress }), 2500), expected);
-        const total = action === 'stop' ? 3 : 6;
+        const total = action === 'stop' ? 3 : 8;
         const pending = alerts.slice(0, -1);
         assert.deepEqual(pending.map(alert => alert.completed), pendingCounts);
         assert.ok(pending.every(alert => alert.tone === 'pending' && alert.total === total && alert.detail));
@@ -490,7 +501,7 @@ async function checkServiceActionAlerts() {
     }
 
     const alerts = [];
-    const servicePhases = ['queued', 'other|verifying', 'executing', 'executing', 'verifying', 'done'];
+    const servicePhases = ['queued', 'other|verifying', 'executing', 'executing', 'runtime-checks', 'dns-checks', 'verifying', 'done'];
     const firewallPhases = ['other|applying', 'building', 'building', 'applying', 'building', 'applying', 'applied|updated'];
     let token, now = 0;
     const run = createAction({
@@ -506,21 +517,23 @@ async function checkServiceActionAlerts() {
     }, { resolveDefault: (promise, fallback) => promise.catch(() => fallback) },
     message => message, async () => true,
     () => assert.fail('Valid dispatch rejected'), resolve => { now += 1000; resolve(); }, { now: () => now });
-    assert.equal(await run('restart', (message, tone, { completed, detail }) => alerts.push([message, tone, completed, detail]), 15000), true);
+    assert.equal(await run('restart', (message, tone, { completed, detail }) => alerts.push([message, tone, completed, detail]), 20000), true);
     assert.deepEqual(servicePhases, []);
     assert.deepEqual(firewallPhases, []);
     assert.deepEqual(alerts, [
         ['Sending command', 'pending', 0, 'Waiting for the router to acknowledge the service command.'],
         ['Command accepted', 'pending', 1, 'Waiting for OpenWrt to start the service operation.'],
         ['Clash is restarting…', 'pending', 1, 'Firewall lists are reused when the policy matches, or rebuilt when needed.'],
-        ['Verifying service state', 'pending', 2, 'OpenWrt finished the operation and is checking the Clash process.'],
-        ['Waiting for the firewall check', 'pending', 3, 'Clash is running. Waiting for the result of the post-start list check.'],
-        ['Preparing firewall lists', 'pending', 3, 'Checking provider data and the active firewall policy.'],
-        ['Applying firewall lists', 'pending', 4, 'Submitting a rules batch to nftables.'],
-        ['Preparing firewall lists', 'pending', 4, 'Checking provider data and the active firewall policy.'],
-        ['Applying firewall lists', 'pending', 4, 'Submitting a rules batch to nftables.'],
-        ['Confirming Clash readiness', 'pending', 5, 'The firewall list check completed. Checking that Clash is still running.'],
-        ['Clash is running. Firewall lists were updated after startup.', 'success', 6, undefined]
+        ['Checking Clash data listeners and routing', 'pending', 2, ''],
+        ['Checking startup DNS', 'pending', 3, 'Completing DNS setup for the active configuration.'],
+        ['Verifying service state', 'pending', 4, 'OpenWrt finished the operation and is checking the Clash process.'],
+        ['Waiting for the firewall check', 'pending', 5, 'Clash is running. Waiting for the result of the post-start list check.'],
+        ['Preparing firewall lists', 'pending', 5, 'Checking provider data and the active firewall policy.'],
+        ['Applying firewall lists', 'pending', 6, 'Submitting a rules batch to nftables.'],
+        ['Preparing firewall lists', 'pending', 6, 'Checking provider data and the active firewall policy.'],
+        ['Applying firewall lists', 'pending', 6, 'Submitting a rules batch to nftables.'],
+        ['Confirming Clash readiness', 'pending', 7, 'The firewall list check completed. Checking that Clash is still running.'],
+        ['Clash is running. Firewall lists were updated after startup.', 'success', 8, undefined]
     ]);
 }
 

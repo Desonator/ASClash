@@ -578,7 +578,7 @@ if [ "${1:-}" = restart-service ] || [ "${1:-}" = service-job ]; then
         case "${3:-}" in lists|start) ASCLASH_RESTART_LIST_TOKEN="$token" ;; esac
         export ASCLASH_RESTART_LIST_TOKEN
         write_status executing || :
-        if /etc/init.d/clash "$action" 8>&-; then
+        if ASCLASH_SERVICE_JOB_STATUS="$STATUS_FILE" /etc/init.d/clash "$action" 8>&-; then
             write_status verifying || :
             if { if [ "$action" = stop ]; then
                      wait_for_clash_service_state stopped 8>&-
@@ -589,7 +589,11 @@ if [ "${1:-}" = restart-service ] || [ "${1:-}" = service-job ]; then
                 exit $?
             fi
         fi
-        write_status failed
+        last=$(cat "$STATUS_FILE" 2>/dev/null) || last=
+        case "$last" in
+            "$token|runtime-checks"|"$token|dns-checks"|"$token|verifying") write_status "failed|${last#*|}" ;;
+            *) write_status failed ;;
+        esac
     ) </dev/null >/dev/null 2>&1 &
     printf '%s\n' started
     exit 0
@@ -605,16 +609,17 @@ if [ "${1:-}" = source ]; then
             [ "${#token}" -le 64 ] || exit 2
             status_file="/tmp/asclash-config-source.status-$token"
             status=$(cat "$status_file" 2>/dev/null) || status=
-            case "$status" in "$token|queued"|'') ;; *) printf '%s\n' "$status"; exit 0 ;; esac
+            case "$status" in "$token|queued"|"$token|queued|"*|'') ;; *) printf '%s\n' "$status"; exit 0 ;; esac
             exec 8>>"$SOURCE_LOCK_FILE" || exit 1
             if ! flock -n 8; then
-                printf '%s|queued\n' "$token"
+                printf '%s\n' "${status:-$token|queued}"
                 exit 0
             fi
             # Re-read under the lock in case the worker just published its result.
             status=$(cat "$status_file" 2>/dev/null) || status=
             case "$status" in
                 "$token|queued"|'') printf '%s|unknown\n' "$token" ;;
+                "$token|queued|"*) printf '%s|unknown|%s\n' "$token" "${status#*|queued|}" ;;
                 *) printf '%s\n' "$status" ;;
             esac
             exit 0
@@ -639,16 +644,25 @@ if [ "${1:-}" = source ]; then
             esac
             exec 8>>"$SOURCE_LOCK_FILE" || exit 1
             flock -n 8 || { printf '%s\n' 'Another source configuration operation is running' >&2; exit 75; }
+            [ ! -e "/tmp/asclash-config-source.status-$token" ] || exit 1
             queue_status /tmp/asclash-config-source.status || {
                 printf '%s\n' 'Could not write configuration source job status' >&2
                 exit 1
             }
             (
                 trap '' HUP
+                case "$action" in
+                    remote|remote-download) export ASCLASH_SOURCE_JOB_STATUS="$STATUS_FILE" ;;
+                esac
                 result=$("$helper" config-source "$action" < "$5" 8>&- 2>&1) && result=done
                 rm -f "$5"
                 result=$(printf '%s' "$result" | tr '\r\n|' '   ' | cut -c1-240)
-                write_status "${result:-Source configuration worker failed without a diagnostic}"
+                last=$(cat "$STATUS_FILE" 2>/dev/null) || last=
+                case "$last" in
+                    "$token|queued|"*) phase="${last#*|queued|}" ;;
+                    *) phase= ;;
+                esac
+                write_status "${result:-Source configuration worker failed without a diagnostic}${phase:+|$phase}"
             ) </dev/null >/dev/null 2>&1 &
             printf '%s\n' started
             exit 0

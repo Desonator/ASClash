@@ -1108,6 +1108,22 @@ func preserveManualSourceFormatting(original, candidate []byte) []byte {
 	return candidate
 }
 
+func reportSourceProgress(phase string) {
+	path := os.Getenv("ASCLASH_SOURCE_JOB_STATUS")
+	if path == "" {
+		return
+	}
+	token, ok := strings.CutPrefix(filepath.Base(path), "asclash-config-source.status-")
+	if !ok || token == "" {
+		return
+	}
+	// Observability must not affect validation, activation or rollback.
+	_ = writeListFile(path, func(file *os.File) error {
+		_, err := fmt.Fprintf(file, "%s|queued|%s\n", token, phase)
+		return err
+	})
+}
+
 func applySourceConfig(action, statePath string, state configSourceState, profile configSourceProfile, downloadedYAML string) (resultErr error) {
 	attempt := sourceAttempt{}
 	if action == "tick" {
@@ -1167,6 +1183,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		requestProfile := resolveSubscriptionProfile(profile)
 		body := []byte(downloadedYAML)
 		if len(body) == 0 {
+			reportSourceProgress("fetching")
 			var fetchErr error
 			body, fetchErr = fetchSourceCandidate(requestProfile, core, current)
 			if fetchErr != nil {
@@ -1175,6 +1192,11 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			}
 		} else if err := requestProfile.validate(); err != nil {
 			return err
+		}
+		if action == "remote" {
+			reportSourceProgress("draft-loaded")
+		} else {
+			reportSourceProgress("downloaded")
 		}
 		if err := checkConfigYAMLMemory(int64(len(body)), availableConfigRAM); err != nil {
 			attempt.Result = "validation-failed"
@@ -1238,6 +1260,9 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		}
 		return errors.New("source rejected by core or firewall validation")
 	}
+	if action == "remote" || action == "remote-download" {
+		reportSourceProgress("validated")
+	}
 	switch action {
 	case "check":
 		return nil
@@ -1285,6 +1310,9 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			sourceConfigRevision(linkTarget, candidate), current, next, runApplyCommand)
 	}
 	if err == nil && (action == "manual" || action == "remote") {
+		if action == "remote" {
+			reportSourceProgress("activated")
+		}
 		_ = os.Remove(sourceAttemptFile)
 		if runSourceCommand(worker, "source", "sync-cron") != nil {
 			return errors.New("configuration is active; could not update its schedule")
@@ -1365,6 +1393,7 @@ func commitSourceTransaction(dir, worker, statePath, stage, revision, nextRev st
 	}
 	var failure string
 	if running {
+		reportSourceProgress("restarting")
 		switch {
 		case runCommand(service, "restart") != nil:
 			failure = "Clash restart failed"
@@ -1379,6 +1408,7 @@ func commitSourceTransaction(dir, worker, statePath, stage, revision, nextRev st
 		}
 		failure = "could not save configuration source state"
 	}
+	reportSourceProgress("rolling-back")
 	if revision == "missing" {
 		if err := runCommand(worker, "rollback-initial-source", nextRev); err != nil {
 			if sourceRevisionConflict(err) {

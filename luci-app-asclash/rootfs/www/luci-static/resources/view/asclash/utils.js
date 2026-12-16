@@ -386,10 +386,13 @@ async function waitForRequestedListUpdate(token, deadline, onProgress) {
 async function waitForServiceJob(token, deadline, onProgress) {
     while (Date.now() < deadline) {
         const status = await L.resolveDefault(fs.read('/tmp/asclash-config-save.status-' + token), '');
-        const [job, phase] = status.trim().split('|');
+        const [job, phase, lastPhase] = status.trim().split('|');
         if (job === token) {
             if (phase === 'done') return true;
-            if (phase === 'failed') return false;
+            if (phase === 'failed') {
+                if (lastPhase) onProgress(lastPhase);
+                return false;
+            }
             onProgress(phase);
         }
         await new Promise(resolve => setTimeout(resolve, 750));
@@ -463,10 +466,11 @@ function createInlineAlert(light) {
 }
 
 function createOperationProgress(show, confirmations, total = confirmations.length + 1) {
-    let lastStage, completed = 0;
+    let lastStage, lastDetail, completed = 0;
     const report = (stage, detail, confirmed = 0) => {
-        if (stage === lastStage && completed >= confirmed) return;
+        if (stage === lastStage && detail === lastDetail && completed >= confirmed) return;
         lastStage = stage;
+        lastDetail = detail;
         completed = Math.max(completed, confirmed);
         show(stage, 'pending', { detail, completed, total });
     };
@@ -496,20 +500,23 @@ async function runClashServiceAction(action, show, timeoutMs = 90000) {
             _('The Clash restart could not be confirmed. Check the system log.') ]
     };
     const [executing, executionDetail, unconfirmed] = messages[action];
-    const total = action === 'stop' ? 3 : 6;
-    const confirmations = [
-        _('The router accepted the command'),
-        _('The service operation finished'),
-        _('OpenWrt confirmed that Clash is running'),
-        _('Firewall lists were prepared for nftables'),
-        _('The firewall list check completed')
-    ];
+    const stopping = action === 'stop';
+    const confirmations = [_('The router accepted the command')];
+    if (!stopping)
+        confirmations.push(_('Clash configuration and initial firewall are ready'),
+            _('Clash data listeners and routing were verified'));
+    confirmations.push(_('The service operation finished'));
+    if (!stopping)
+        confirmations.push(_('OpenWrt confirmed that Clash is running'),
+            _('Firewall lists were prepared for nftables'), _('The firewall list check completed'));
     const serviceProgress = {
         queued: [_('Command accepted'), _('Waiting for OpenWrt to start the service operation.'), 1],
         executing: [executing, executionDetail, 1],
-        verifying: [_('Verifying service state'), _('OpenWrt finished the operation and is checking the Clash process.'), 2]
+        'runtime-checks': [_('Checking Clash data listeners and routing'), '', 2],
+        'dns-checks': [_('Checking startup DNS'), _('Completing DNS setup for the active configuration.'), 3],
+        verifying: [_('Verifying service state'), _('OpenWrt finished the operation and is checking the Clash process.'), stopping ? 2 : 4]
     };
-    const { report, firewall, showIncomplete, showSuccess } = createOperationProgress(show, confirmations, total);
+    const { report, firewall, showIncomplete, showSuccess } = createOperationProgress(show, confirmations);
     report(_('Sending command'), _('Waiting for the router to acknowledge the service command.'));
     try {
         const token = Date.now() + '-' + Math.random().toString(36).slice(2);
@@ -526,14 +533,14 @@ async function runClashServiceAction(action, show, timeoutMs = 90000) {
             return null;
         }
         let progress;
-        if (action !== 'stop') {
-            report(_('Waiting for the firewall check'), _('Clash is running. Waiting for the result of the post-start list check.'), 3);
-            progress = await waitForRequestedListUpdate(token, deadline, phase => firewall(phase, 3, 4));
+        if (!stopping) {
+            report(_('Waiting for the firewall check'), _('Clash is running. Waiting for the result of the post-start list check.'), 5);
+            progress = await waitForRequestedListUpdate(token, deadline, phase => firewall(phase, 5, 6));
         }
         if (progress?.phase === 'applied')
-            report(_('Confirming Clash readiness'), _('The firewall list check completed. Checking that Clash is still running.'), 5);
+            report(_('Confirming Clash readiness'), _('The firewall list check completed. Checking that Clash is still running.'), 7);
         const running = await getClashRunning(null);
-        if (running !== (action !== 'stop')) {
+        if (running !== !stopping) {
             showIncomplete(unconfirmed);
             return null;
         }

@@ -202,6 +202,8 @@ func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
 	for _, failure := range []string{"restart", "runtime", "state"} {
 		t.Run(failure, func(t *testing.T) {
 			dir := t.TempDir()
+			progress := filepath.Join(dir, "asclash-config-source.status-test")
+			t.Setenv("ASCLASH_SOURCE_JOB_STATUS", progress)
 			old, next := []byte("previous YAML"), []byte("replacement YAML")
 			config := filepath.Join(dir, "config.yaml")
 			target := filepath.Join(dir, "user.yaml")
@@ -230,6 +232,14 @@ func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
 				}
 				if args[0] == "restart" {
 					restarts++
+					want := "test|queued|restarting\n"
+					if restarts == 2 {
+						want = "test|queued|rolling-back\n"
+					}
+					got, err := os.ReadFile(progress)
+					if err != nil || string(got) != want {
+						t.Fatalf("restart %d progress = %q, %v; want %q", restarts, got, err, want)
+					}
 					if failure == "restart" && restarts == 1 {
 						return errors.New("restart failed")
 					}

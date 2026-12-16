@@ -44,6 +44,9 @@ EOF
 cat > "$work/clash/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$work/ticks"
+case "${ASCLASH_SOURCE_JOB_STATUS:-}" in
+    */source.status-first) printf '%s\n' 'first|queued|validated' > "$ASCLASH_SOURCE_JOB_STATUS" ;;
+esac
 EOF
 chmod +x "$work/bin/"* "$work/clash/lib/grouped-go/cidr-intersect"
 
@@ -130,10 +133,9 @@ for token in first second; do
     reply=$(flock "$work/asclash-rules.flock" sh "$work/worker" source start "$token" remote-download "$stage")
     [ "$reply" = started ]
     flock "$work/asclash-config-source.flock" true
-    grep -Fxq "$token|done" "$work/source.status-$token"
     [ ! -e "$stage" ]
 done
-grep -Fxq 'first|done' "$work/source.status-first"
+[ "$(sh "$work/worker" source job-status first)" = 'first|done|validated' ]
 grep -Fxq 'second|done' "$work/source.status-second"
 [ ! -e "$work/source.status-expired" ]
 

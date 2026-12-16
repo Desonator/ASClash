@@ -248,7 +248,7 @@ async function checkFlowOffloadControls() {
         utils.slice(utils.indexOf('function createOperationProgress('), utils.indexOf('async function runClashServiceAction(')) +
         '\nreturn createOperationProgress;')(translate);
     const events = [], calls = [], elements = new Map();
-    let configured = 'software', trial = '';
+    let configured = 'software', trial = '', remaining = 40, poll;
     const start = source.indexOf('function createFlowOffloadControls(');
     const end = source.indexOf('function createProxyModeSection(', start);
     const create = new Function('E', '_', 'fs', 'view_asclash_utils', 'settingsFaq', 'setTimeout', 'clearTimeout', `
@@ -258,21 +258,20 @@ async function checkFlowOffloadControls() {
         return createFlowOffloadControls();
     `);
     create((tag, attrs, children) => {
-        const node = { tag, attrs, children, style: {}, addEventListener(event, callback) { this[event] = callback; } };
+        const node = { tag, attrs, children, style: {}, isConnected: true, addEventListener(event, callback) { this[event] = callback; } };
         if (typeof children === 'string') elements.set(children, node);
         if (tag === 'select') elements.set('mode', node);
         return node;
     }, translate, { async exec(_path, args) {
         calls.push(args);
-        if (args[0] === 'status') return { code: 0, stdout: `configured|${configured}\nactive|${configured}\ntrial|${trial}` };
+        if (args[0] === 'status') return { code: 0, stdout: `configured|${configured}\nactive|${configured}\ntrial|${trial}\nremaining|${remaining}` };
         if (args[0] === 'apply') { configured = args[1]; trial = 'ready'; }
-        if (args[0] === 'confirm') trial = 'applied';
         return { code: 0 };
     } }, {
         isLightTheme: () => true,
         createInlineAlert: () => ({ element: {}, show: (message, tone, data) => events.push({ message, tone, ...data }) }),
         createOperationProgress
-    }, () => ({}), () => 0, () => {});
+    }, () => ({}), callback => { poll = callback; return 1; }, () => {});
     await new Promise(setImmediate);
     const mode = elements.get('mode');
     assert.deepEqual(mode.children.map(option => option.attrs.value), ['off', 'software', 'hardware']);
@@ -284,14 +283,44 @@ async function checkFlowOffloadControls() {
     assert.equal(mode.disabled, true);
     assert.deepEqual(events.at(-1), {
         message: 'Awaiting confirmation', tone: 'pending',
-        detail: 'Check connectivity and confirm within 45 seconds. The previous settings are restored if you do not confirm.',
+        detail: 'Time left to confirm: 40 s. The previous settings are restored if you do not confirm.',
         completed: 1, total: 2
     });
-    await elements.get('Keep settings').attrs.click();
+    remaining = 39;
+    poll();
+    await new Promise(setImmediate);
+    assert.match(events.at(-1).detail, /39 s/);
+    assert.equal(events.at(-1).completed, 1);
+    const keep = elements.get('Keep settings');
+    await keep.attrs.click();
     assert.deepEqual(calls.at(-2), ['confirm']);
+    assert.equal(keep.style.display, 'none');
+    assert.equal(events.at(-1).message, 'Saving the confirmed firewall settings…');
+    assert.equal(events.at(-1).completed, 1);
+    trial = 'applied';
+    poll();
+    await new Promise(setImmediate);
     assert.equal(events.at(-1).tone, 'success');
     assert.equal(events.at(-1).completed, 2);
     assert.equal(mode.disabled, false);
+
+    mode.value = 'software';
+    mode.change();
+    remaining = '';
+    await elements.get('Test and apply').attrs.click();
+    assert.match(events.at(-1).detail, /within 45 seconds/);
+    trial = 'rolling-back';
+    poll();
+    await new Promise(setImmediate);
+    assert.equal(mode.disabled, true);
+    assert.equal(events.at(-1).message, 'Restoring the previous firewall settings…');
+    trial = 'reverted';
+    configured = 'hardware';
+    poll();
+    await new Promise(setImmediate);
+    assert.equal(events.at(-1).tone, 'warning');
+    assert.equal(events.at(-1).detail, 'Last confirmed stage: The firewall passed validation and was reloaded');
+    assert.equal(mode.value, 'hardware');
 }
 
 (async () => {

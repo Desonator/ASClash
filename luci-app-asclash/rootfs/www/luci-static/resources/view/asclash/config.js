@@ -303,8 +303,28 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         const activatesSource = action === 'manual' || action === 'remote';
         const showFeedback = action === 'remote-download' ? downloadAlert.show
             : action === 'remote' ? activationAlert.show : action === 'schedule' ? scheduleAlert.show : showEditorStatus;
-        const progress = view_asclash_utils.createOperationProgress(showFeedback, [_('The router accepted the command')]);
+        const confirmations = [_('The router accepted the command')];
+        if (action === 'remote-download')
+            confirmations.push(_('The YAML download finished'), _('The YAML passed core and firewall validation'));
+        else if (action === 'remote')
+            confirmations.push(_('The saved URL draft was loaded'), _('The YAML passed core and firewall validation'),
+                _('The selected configuration was activated'));
+        const progress = view_asclash_utils.createOperationProgress(showFeedback, confirmations);
         const waiting = () => progress.report(_('Command accepted'), _('Waiting for the router to finish the configuration operation.'), 1);
+        const stages = action === 'remote-download' ? {
+            fetching: [_('Downloading URL configuration'), '', 1],
+            downloaded: [_('Checking downloaded YAML'), '', 2],
+            validated: [_('Saving the URL configuration preview'), '', 3]
+        } : action === 'remote' ? {
+            'draft-loaded': [_('Checking the saved URL configuration'), '', 2],
+            validated: [_('Applying the selected configuration'), '', 3],
+            restarting: [_('Restarting Clash with the selected configuration'), '', 3],
+            'rolling-back': [_('Restoring the previous configuration'), '', 3],
+            activated: [_('Saving the schedule and clearing the URL draft'), '', 4]
+        } : {};
+        const reportSourceStage = stage => {
+            if (Object.hasOwn(stages, stage)) progress.report(...stages[stage]);
+        };
         busy = true;
         if (activatesSource) setServiceActionInProgress(true);
         else updateControls();
@@ -364,12 +384,17 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                     const reply = await L.resolveDefault(fs.exec(helper, ['source', 'job-status', token]), null);
                     status = reply?.code === 0 ? (reply.stdout || '') : '';
                 }
-                const [job, outcome] = status.trim().split('|');
-                if (job === token && outcome === 'queued' && attempt < 90) waiting();
-                if (job === token && outcome !== 'queued') {
-                    if (outcome === 'unknown') throw new Error(unknownResult);
-                    if (outcome !== 'done') throw new Error(outcome || _('Configuration source operation failed'));
-                    break;
+                const [job, outcome, lastStage] = status.trim().split('|');
+                if (job === token && outcome) {
+                    if (outcome === 'queued') {
+                        if (lastStage) reportSourceStage(lastStage);
+                        else if (attempt < 90) waiting();
+                    } else {
+                        reportSourceStage(lastStage);
+                        if (outcome === 'unknown') throw new Error(unknownResult);
+                        if (outcome !== 'done') throw new Error(outcome);
+                        break;
+                    }
                 }
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }

@@ -3498,3 +3498,60 @@ msgstr "Проверить снова"
 
 msgid "dnsmasq can also use system DNS servers. Some queries may bypass the core DNS and its Fake-IP policy."
 msgstr "dnsmasq может также использовать системные DNS-серверы. Часть запросов может пройти мимо DNS ядра и его политики Fake-IP."
+
+msgid "The YAML download finished"
+msgstr "YAML загружен"
+
+msgid "The YAML passed core and firewall validation"
+msgstr "YAML прошёл проверку ядра и файрвола"
+
+msgid "The saved URL draft was loaded"
+msgstr "Черновик конфигурации по URL загружен"
+
+msgid "The selected configuration was activated"
+msgstr "Выбранная конфигурация активирована"
+
+msgid "Downloading URL configuration"
+msgstr "Загрузка конфигурации по URL"
+
+msgid "Checking downloaded YAML"
+msgstr "Проверка загруженного YAML"
+
+msgid "Saving the URL configuration preview"
+msgstr "Сохранение предпросмотра конфигурации"
+
+msgid "Checking the saved URL configuration"
+msgstr "Проверка сохранённой конфигурации по URL"
+
+msgid "Applying the selected configuration"
+msgstr "Применение выбранной конфигурации"
+
+msgid "Restarting Clash with the selected configuration"
+msgstr "Перезапуск Clash с выбранной конфигурацией"
+
+msgid "Restoring the previous configuration"
+msgstr "Восстановление предыдущей конфигурации"
+
+msgid "Saving the schedule and clearing the URL draft"
+msgstr "Сохранение расписания и удаление черновика"
+
+msgid "Clash configuration and initial firewall are ready"
+msgstr "Конфигурация и начальные правила файрвола готовы"
+
+msgid "Clash data listeners and routing were verified"
+msgstr "Слушатели трафика Clash и маршрутизация проверены"
+
+msgid "Checking Clash data listeners and routing"
+msgstr "Проверка слушателей трафика Clash и маршрутизации"
+
+msgid "Checking startup DNS"
+msgstr "Проверка DNS при запуске"
+
+msgid "Completing DNS setup for the active configuration."
+msgstr "Завершается настройка DNS для активной конфигурации."
+
+msgid "Restoring the previous firewall settings…"
+msgstr "Восстановление предыдущих настроек файрвола…"
+
+msgid "Time left to confirm: %s s. The previous settings are restored if you do not confirm."
+msgstr "До подтверждения осталось %s с. Без подтверждения восстановятся прежние настройки."
