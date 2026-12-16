@@ -5505,25 +5505,33 @@ capture_grouped_refresh_policy() (
     if [ -n "$table" ]; then
         awk '$2 != "clash-tun:"' "$stage/links" > "$stage/restart-links" &&
         awk '$2 != "clash-tun"' "$stage/addresses" > "$stage/restart-addresses" &&
-        awk -v table="$table" -v tcp_table="$TABLE_TPROXY" -v udp_table="$TABLE_TUN_UDP" '
+        ip -4 route show table all proto "$TUN_RESTART_GUARD_PROTOCOL" > "$stage/guard-routes" &&
+        awk -v table="$table" -v mode="$mode" '
             {
-                device=""; routing_table=""; metric=""
-                for (i=1; i<NF; i++) {
-                    if ($i=="dev") device=$(i+1)
-                    if ($i=="table") routing_table=$(i+1)
-                    if ($i=="metric") metric=$(i+1)
+                device=""; routing_table=""; metric=""; route=""
+                for (i=1; i<=NF; i++) {
+                    if ($i=="table" && i<NF) routing_table=$(++i)
+                    else {
+                        if ($i=="dev") device=$(i+1)
+                        if ($i=="metric") metric=$(i+1)
+                        route=route (route=="" ? "" : " ") $i
+                    }
+                }
+                if (FILENAME == ARGV[1]) {
+                    if (routing_table==table && $1=="unreachable" && $2=="default" && metric=="42760")
+                        guard[$0]=1
+                    next
                 }
                 if (device=="clash-tun") next
-                # The TUN removal hook installs both reserved-table fallbacks.
-                if ($2=="default" && (metric=="" || metric=="0") && routing_table==tcp_table &&
-                    $1=="local" && device=="lo") next
-                if ($2=="default" && (metric=="" || metric=="0") && routing_table==udp_table &&
-                    $1=="unreachable" && device=="") next
-                if ($2=="default" && metric=="42760" && routing_table==table &&
-                    $1=="unreachable" && device=="") next
+                if ($0 in guard) next
+                if (routing_table==table) {
+                    if (mode=="tun" && route ~ /^local default dev lo( scope host)?( linkdown)?( metric 0)?$/) next
+                    if (mode!="tun" && route ~ /^unreachable default( metric 0)?$/) next
+                }
                 print
             }
-        ' "$stage/routes" > "$stage/restart-routes" || exit 1
+        ' "$stage/guard-routes" "$stage/routes" > "$stage/restart-routes" &&
+        rm -f "$stage/guard-routes" || exit 1
     fi
     (
         cd "$stage" || exit 1

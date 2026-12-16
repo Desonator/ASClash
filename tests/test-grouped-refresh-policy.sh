@@ -4,7 +4,8 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-sed -n -e '/^capture_grouped_refresh_policy() (/,/^)/p' \
+sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
+    -e '/^capture_grouped_refresh_policy() (/,/^)/p' \
     -e '/^changed_firewall_policy_components() {/,/^}/p' \
     -e '/^restart_reuse_policy_view() {/,/^}/p' \
     -e '/^core_listeners_ready() {/,/^}/p' \
@@ -113,13 +114,36 @@ ip() {
             ;;
         '-4 route show table all')
             printf 'default via %s dev pppoe-wan\n' "${WAN_GATEWAY:-192.0.2.254}"
-            if [ "${TUN_GONE:-0}" -eq 1 ]; then
-                printf 'local default dev lo table 100 scope host\nunreachable default table 101\n'
-                printf 'unreachable default table %s metric 42760\n' "${TUN_TABLE:-101}"
-            else
-                printf 'default dev clash-tun table %s\n' "${TUN_TABLE:-101}"
+            if [ "$mode" = mixed ]; then
+                printf 'local default dev lo table 100 scope host\n'
             fi
-            [ "${FOREIGN_DEFAULT:-0}" -eq 0 ] || printf 'unreachable default table 100 metric 40000\n'
+            if [ "${TUN_GONE:-0}" -eq 1 ]; then
+                case "$mode" in
+                    tun) printf 'local default dev lo table 100 scope host\n' ;;
+                    *) printf 'unreachable default table 101\n' ;;
+                esac
+                printf 'unreachable default table %s proto %s metric 42760\n' "$TUN_TABLE" "$TUN_RESTART_GUARD_PROTOCOL"
+            else
+                printf 'default dev clash-tun table %s\n' "$TUN_TABLE"
+            fi
+            if [ "${FOREIGN_DEFAULT:-0}" -eq 1 ]; then
+                printf 'unreachable default table 100 metric 40000\n'
+            fi
+            if [ "${FOREIGN_GUARD:-0}" -eq 1 ]; then
+                printf 'unreachable default table %s proto static metric 42760\n' "$TUN_TABLE"
+            fi
+            if [ "${FOREIGN_FALLBACK:-0}" -eq 1 ]; then
+                case "$mode" in
+                    tun) printf 'unreachable default table 101\n' ;;
+                    redirect_tun) printf 'local default dev lo table 100 scope host\n' ;;
+                esac
+            fi
+            ;;
+        "-4 route show table all proto $TUN_RESTART_GUARD_PROTOCOL")
+            [ "${FAIL_GUARD_READ:-0}" -eq 0 ] || return 1
+            if [ "${TUN_GONE:-0}" -eq 1 ]; then
+                printf 'unreachable default table %s proto %s metric 42760\n' "$TUN_TABLE" "$TUN_RESTART_GUARD_PROTOCOL"
+            fi
             ;;
         *) printf '%s\n' "$*" ;;
     esac
@@ -131,6 +155,11 @@ for mode in mixed redirect_tun tun; do
     TUN_GONE=1 check_restart_reuse_shadow true | grep -Fq 'candidate (sources and live policy match)'
     TUN_GONE=1 WAN_GATEWAY=192.0.2.250 check_restart_reuse_shadow | grep -Fq 'live policy changed: restart-routes'
     if TUN_GONE=1 FOREIGN_DEFAULT=1 check_restart_reuse_shadow true >/dev/null; then exit 1; fi
+    FOREIGN_GUARD=1 check_restart_reuse_shadow | grep -Fq 'live policy changed: restart-routes'
+    if [ "$mode" != mixed ]; then
+        FOREIGN_FALLBACK=1 check_restart_reuse_shadow | grep -Fq 'live policy changed: restart-routes'
+    fi
+    if FAIL_GUARD_READ=1 check_restart_reuse_shadow true >/dev/null; then exit 1; fi
 done
 
 get_config_redirect_port() { printf '%s\n' 17893; }
