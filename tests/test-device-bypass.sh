@@ -7,12 +7,28 @@ rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 init="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 watch="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns-watch"
 sed -e "s@/usr/sbin/dnsmasq@$work/failing-dnsmasq@g" -e "s@/opt/clash/bin/clash-rules@$work/rules-probe@g" "$watch" > "$work/watch"
-printf '%s\n' '#!/bin/sh' 'exit 7' > "$work/failing-dnsmasq"
+printf '%s\n' '#!/bin/sh' "touch '$work/dnsmasq-started'" 'exit 7' > "$work/failing-dnsmasq"
 printf '%s\n' '#!/bin/sh' 'test "$1" = device-bypass-failed' "printf 'called\\n' > '$work/watcher-call'" > "$work/rules-probe"
 chmod +x "$work/failing-dnsmasq" "$work/rules-probe"
+mkdir -p "$work/mock-bin"
+cat > "$work/mock-bin/nft" <<'EOF'
+#!/bin/sh
+if [ "$*" = '-f -' ]; then
+    cat >/dev/null
+    exit "${TEST_GUARD_RC:-0}"
+fi
+[ "$1 $2" = 'delete table' ]
+EOF
+chmod +x "$work/mock-bin/nft"
 rc=0
-sh "$work/watch" --interface=br-lan || rc=$?
+PATH="$work/mock-bin:$PATH" sh "$work/watch" --interface=br-lan --port=1053 || rc=$?
 [ "$rc" -eq 7 ] && [ "$(cat "$work/watcher-call")" = called ]
+rm "$work/watcher-call" "$work/dnsmasq-started"
+rc=0
+TEST_GUARD_RC=1 PATH="$work/mock-bin:$PATH" sh "$work/watch" --interface=br-lan --port=1053 || rc=$?
+[ "$rc" -eq 1 ]
+[ "$(cat "$work/watcher-call")" = called ]
+[ ! -e "$work/dnsmasq-started" ]
 rm "$work/watcher-call"
 rc=0
 sh "$work/watch" --listen-address=127.0.0.1 || rc=$?

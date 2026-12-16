@@ -1,34 +1,60 @@
 #!/bin/sh
 
-/usr/sbin/dnsmasq "$@" &
-child=$!
+lan=false
+port=
+for arg do
+    case "$arg" in
+        --interface=*) lan=true ;;
+        --port=*) port=${arg#--port=} ;;
+    esac
+done
+
+guard_table=
+if [ "$lan" = true ]; then
+    case "$port" in ''|0*|*[!0-9]*|??????*) exit 1 ;; esac
+    [ "$port" -gt 53 ] && [ "$port" -le 65535 ] || exit 1
+    guard_table=asclash_dns_guard_$$
+    # Keep this guard outside inet clash so firewall rebuilds and teardown
+    # cannot remove it while dnsmasq is listening. Test the original port
+    # before the selected clients' DNS redirects run at priority -102.
+    if ! nft -f - <<EOF
+create table inet $guard_table
+add chain inet $guard_table prerouting { type filter hook prerouting priority -103; policy accept; }
+add rule inet $guard_table prerouting iifname != "lo" fib daddr type local meta l4proto { tcp, udp } th dport $port counter drop
+EOF
+    then
+        /opt/clash/bin/clash-rules device-bypass-failed
+        exit 1
+    fi
+fi
+
+remove_guard() {
+    [ -z "$guard_table" ] || nft delete table inet "$guard_table"
+}
+
+child=
 stop_child() {
-    trap - HUP INT TERM
+    trap '' HUP INT TERM
+    # A signal during launch can arrive before the PID is assigned.
+    # Keep the guard if there is no child we can stop and wait for.
+    [ -n "$child" ] || exit 1
     kill "$child" 2>/dev/null || :
     wait "$child" 2>/dev/null || :
-    exit 0
+    remove_guard
+    exit $?
 }
 trap stop_child HUP INT TERM
-for arg do
-    case "$arg" in
-        --interface=*)
-            if [ -e /tmp/clash/device-bypass.suspended ]; then
-                /opt/clash/bin/clash-rules device-bypass-recover "$child" </dev/null &
-            fi
-            break
-            ;;
-    esac
-done
+/usr/sbin/dnsmasq "$@" &
+child=$!
+if [ "$lan" = true ] && [ -e /tmp/clash/device-bypass.suspended ]; then
+    /opt/clash/bin/clash-rules device-bypass-recover "$child" </dev/null &
+fi
 wait "$child"
 rc=$?
-for arg do
-    case "$arg" in
-        --listen-address=127.0.0.1) break ;;
-        --interface=*)
-            /opt/clash/bin/clash-rules device-bypass-failed
-            break
-            ;;
-    esac
-done
+child=
+remove_guard
+if [ "$lan" = true ]; then
+    /opt/clash/bin/clash-rules device-bypass-failed
+fi
 [ "$rc" -ne 0 ] || rc=1
 exit "$rc"
