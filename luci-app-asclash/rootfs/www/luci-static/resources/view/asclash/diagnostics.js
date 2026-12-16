@@ -636,6 +636,38 @@ function readForcedDnsRules() {
 	return command('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'dns_redirect']);
 }
 
+function forcedDnsIngressRisk(redirect, firewall) {
+	const lines = String(redirect || '').split('\n');
+	const interfaces = line => {
+		const match = line.match(/\biifname\s+(?:"([^"]+)"|\{([^}]*)\})/);
+		return match?.[1] ? [match[1]] : Array.from((match?.[2] || '').matchAll(/"([^"]+)"/g), entry => entry[1]);
+	};
+	const eligible = lines.filter(line => /"asclash-force-dns-(?:udp|tcp)"/.test(line));
+	if (!eligible.length) return false;
+	const selected = new Set(eligible.flatMap(interfaces));
+	const excluded = new Set(lines.filter(line => line.includes('"asclash-force-dns-excluded-interface"')).flatMap(interfaces));
+	const catchesAll = eligible.some(line => !/\biifname\b/.test(line));
+	const affected = line => /\biifname\b/.test(line)
+		? interfaces(line).some(name => !excluded.has(name) && (selected.has(name) || catchesAll))
+		: true;
+	const chains = new Map(Array.from(String(firewall || '').matchAll(/^\s*chain\s+(\w+)\s*\{\s*\n([\s\S]*?)^\s*\}/gm),
+		([, name, body]) => [name, body.split('\n')]));
+	const input = chains.get('input') || [];
+	const isIPv4 = line => !/\b(?:ip6|ipv6)\b/.test(line);
+	const dnsPort = (line, transport) => new RegExp(`\\b(?:${transport}|th) dport 53(?:\\s|$)`).test(line) &&
+		(!/\bmeta l4proto\s+(?:udp|tcp)\b/.test(line) || line.includes('meta l4proto ' + transport));
+	const canAcceptDns = (line, transport) => isIPv4(line) && /\baccept(?:\s|$)/.test(line) &&
+		(!/\bdport\b/.test(line) || dnsPort(line, transport));
+	return ['udp', 'tcp'].some(transport => input.some(line => {
+		if (!isIPv4(line) || !affected(line)) return false;
+		if (dnsPort(line, transport) && /\b(?:drop|reject)(?:\s|$)/.test(line)) return true;
+		const zone = line.match(/\b(?:jump|goto)\s+(input_\w+)\b/)?.[1];
+		const zoneRules = chains.get(zone) || [];
+		return zoneRules.some(rule => /\b(?:jump|goto)\s+(?:drop|reject)_from_/.test(rule)) &&
+			!zoneRules.some(rule => canAcceptDns(rule, transport));
+	}));
+}
+
 const routingCommands = {
 	route100: ['route', 'show', 'table', '100'],
 	route101: ['route', 'show', 'table', '101'],
@@ -680,11 +712,13 @@ return view.extend({
 				.some(path => previous.files[path] !== files[path]);
 		const addresses = bypassAddresses(files[FILES.settings]);
 		const wanDnsEnabled = /^WAN_DNS_ENABLED=true\r?$/m.test(files[FILES.settings] || '');
-		const [bypass, dnsUpstream, groupedChain, summaryValues] = await Promise.all([
+		const [bypass, dnsUpstream, groupedChain, fw4DnsInput, summaryValues] = await Promise.all([
 			addresses.length || wanDnsEnabled ? command('/opt/clash/bin/clash-rules', ['device-bypass-status']) : null,
 			serviceRunning === true ? command('/opt/clash/bin/clash-rules', ['dns-upstream-status']) : null,
 			markChain.ok && /\bjump\s+CLASH_GROUPED\b/.test(markChain.output)
 				? command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_GROUPED']) : null,
+			serviceRunning === true && dnsRedirect?.ok && forcedDnsConfigured(files[FILES.settings])
+				? command('/usr/sbin/nft', ['-s', '-t', 'list', 'table', 'inet', 'fw4']) : null,
 			Promise.all(summaries.map(path => summariesChanged || previous.files[path] == null
 				? fs.read(path).catch(error => error?.name === 'NotFoundError' ? '' : null)
 				: previous.files[path]))
@@ -695,6 +729,7 @@ return view.extend({
 		const previousBypass = new Map((previous?.bypass || []).map(row => [row.address, row]));
 		return { files, nft, rules, ...routing, serviceRunning,
 			whitelistSet, markChain, groupedChain, dnsRedirect, api, checkedAt: new Date().toLocaleString(),
+			forcedDnsIngressRisk: fw4DnsInput?.ok && forcedDnsIngressRisk(dnsRedirect.output, fw4DnsInput.output),
 			bypass: bypassCounters(addresses, directRules, redirectRules).map(row => ({ ...row, previous: previousBypass.get(row.address) })),
 			listener: bypass?.ok ? /^listener\|active$/m.test(directRules) : null,
 			wanDnsEnabled, wanDnsChecked: bypass?.ok === true, wanDns,
@@ -722,9 +757,9 @@ return view.extend({
 		const forceDnsState = files[FILES.settings] == null ? _('Not checked') : !forceDnsEnabled ? _('Disabled')
 			: serviceRunning === false ? _('Service stopped')
 			: serviceRunning == null || dnsRedirect?.code == null ? _('Not checked')
-			: forceDnsRulesActive ? _('Active') : _('Rules missing');
+			: forceDnsRulesActive ? (data.forcedDnsIngressRisk ? _('Check firewall input') : _('Redirect rules installed')) : _('Rules missing');
 		const forceDnsTone = files[FILES.settings] == null ? 'unknown' : forceDnsEnabled && serviceRunning === true && dnsRedirect?.code != null
-			? (forceDnsRulesActive ? 'ok' : 'warning') : forceDnsEnabled ? 'unknown' : 'disabled';
+			? (forceDnsRulesActive && !data.forcedDnsIngressRisk ? 'ok' : 'warning') : forceDnsEnabled ? 'unknown' : 'disabled';
 		const forceDnsStatusPill = statePill(forceDnsTone, forceDnsState);
 		forceDnsStatusPill.id = 'asclash-force-dns-status';
 		const forceDnsCounterText = E('div', { id: 'asclash-force-dns-counters', class: 'asclash-diagnostics-dns-counters' },
@@ -920,6 +955,8 @@ return view.extend({
 			]
 		};
 		const dnsCard = card(_('DNS and device bypass'), E('div', {}, [
+			...(data.forcedDnsIngressRisk ? [E('p', { class: 'alert-message warning' },
+				_('An input rule or zone policy may block redirected DNS. Check TCP and UDP port 53 from a client on the affected network.'))] : []),
 			...(data.competingDnsUpstream ? [E('p', { class: 'alert-message warning' },
 				_('dnsmasq has another global DNS server. Some queries may bypass the core DNS and its Fake-IP policy.'))] : []),
 			E('div', { class: 'asclash-diagnostics-grid' }, [

@@ -58,3 +58,33 @@ for state in read_error delete_error absent present; do
     esac
 done
 printf '%s\n' 'Firewall stop preserves routing and policy state on nft read/delete failures.'
+
+sed -n -e '/^recover_orphaned_policy_routes() {/,/^}/p' \
+    -e '/^snapshot_nft_policy_routes() (/,/^)/p' \
+    -e '/^policy_rule_exists() {/,/^}/p' \
+    "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/orphan-functions"
+unshare -Urn sh -eu -c '
+    . "$1"
+    TABLE_TPROXY=100 TABLE_TUN_UDP=101
+    MARK_TPROXY=0x1 MARK_TUN_UDP=0x3
+    PREF_TPROXY=1000 PREF_TUN_UDP=1001
+    warn() { printf "%s\n" "$*" >&2; }
+    ip rule add pref 1000 fwmark 0x1 table 100
+    ip rule add pref 1000 from 192.0.2.0/24 fwmark 0x1 table 100
+    ip rule add pref 1001 fwmark 0x3 table 101
+    ip route add local default dev lo table 100
+    ip route add unreachable default table 101
+    ip route add unreachable default metric 99 table 101
+    ip route add unreachable 198.51.100.0/24 table 100
+    nft add table inet clash
+    if recover_orphaned_policy_routes; then exit 1; fi
+    policy_rule_exists 0x1 100 1000
+    nft delete table inet clash
+    recover_orphaned_policy_routes
+    if ip -4 route show table 101 | grep -Eq "^unreachable default[[:space:]]*$"; then exit 1; fi
+    ip rule show | grep -Fq "from 192.0.2.0/24 fwmark 0x1 lookup 100"
+    ip route show table 101 | grep -Fq "unreachable default metric 99"
+    ip route show table 100 | grep -Fq "unreachable 198.51.100.0/24"
+    recover_orphaned_policy_routes
+' sh "$work/orphan-functions"
+printf '%s\n' 'Orphaned policy routes cleaned without touching foreign rules.'

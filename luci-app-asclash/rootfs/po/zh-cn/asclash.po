@@ -1379,6 +1379,15 @@ msgstr "将 ASClash 处理接口上的客户端 DNS 请求重定向到路由器�
 msgid "Forced DNS"
 msgstr "强制 DNS"
 
+msgid "Check firewall input"
+msgstr "检查防火墙入站规则"
+
+msgid "Redirect rules installed"
+msgstr "重定向规则已安装"
+
+msgid "An input rule or zone policy may block redirected DNS. Check TCP and UDP port 53 from a client on the affected network."
+msgstr "入站规则或区域策略可能阻止重定向后的 DNS。请在受影响网络的客户端上检查 TCP 和 UDP 端口 53。"
+
 msgid "Active"
 msgstr "已启用"
 

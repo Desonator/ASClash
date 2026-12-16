@@ -41,7 +41,9 @@ let failSettings = false;
 let packets = 8;
 let routingMode = '';
 let dnsRulesAvailable = true;
-const forcedDnsRules = 'comment "asclash-force-dns-udp"\ncomment "asclash-force-dns-tcp"';
+const forcedDnsRules = 'iifname "br-guest" udp dport 53 redirect to :53 comment "asclash-force-dns-udp"\n' +
+	'iifname "br-guest" tcp dport 53 redirect to :53 comment "asclash-force-dns-tcp"';
+let fw4DnsRules = '';
 let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
 const mockFs = {
 	async read(file) {
@@ -64,6 +66,7 @@ const mockFs = {
 			if (!dnsRulesAvailable) throw new Error('RPC unavailable');
 			return { code: 0, stdout: forcedDnsRules };
 		}
+		if (args.join(' ') === '-s -t list table inet fw4') return { code: 0, stdout: fw4DnsRules };
 		if (routingMode && file === '/sbin/ip') {
 			if (args[0] === 'rule') return { code: 0, stdout: '1000: from all fwmark 0x1 lookup 100\n1001: from all fwmark 0x3 lookup 101' };
 			if (args[0] === 'route') {
@@ -177,7 +180,7 @@ async function checkPolling() {
 		.map(badge => String(badge.children)), Array(5).fill('Not checked'));
 	const runningBadges = overviewBadges({ ...stopped, serviceRunning: true });
 	assert.strictEqual(String(runningBadges[1].children), 'Problem');
-	assert.strictEqual(String(runningBadges[3].children), 'Active');
+	assert.strictEqual(String(runningBadges[3].children), 'Redirect rules installed');
 	assert.strictEqual(String(runningBadges[4].children), 'Check in progress');
 	assert.strictEqual(runningBadges[4].attrs['data-tone'], 'pending');
 	const unavailable = { ok: false, code: null, output: "", error: "RPC unavailable" };
@@ -262,7 +265,16 @@ async function checkPolling() {
 	calls.length = 0;
 	const dnsEnabled = await diagnostics.load(previous);
 	assert.strictEqual(calls.filter(call => call.endsWith(' dns_redirect')).length, 1);
-	assert.strictEqual(String(overviewBadges(dnsEnabled)[3].children), 'Active');
+	assert.strictEqual(String(overviewBadges(dnsEnabled)[3].children), 'Redirect rules installed');
+	fw4DnsRules = 'table inet fw4 {\nchain input {\n' +
+		'iifname "br-guest" jump input_guest\n}\nchain input_guest {\n' +
+		'jump reject_from_guest\n}\n}';
+	const restrictedDns = await diagnostics.load(dnsEnabled);
+	assert.strictEqual(String(overviewBadges(restrictedDns)[3].children), 'Check firewall input');
+	fw4DnsRules = fw4DnsRules.replace('jump reject_from_guest',
+		'udp dport 53 accept\ntcp dport 53 accept\njump reject_from_guest');
+	const allowedDns = await diagnostics.load(dnsEnabled);
+	assert.strictEqual(String(overviewBadges(allowedDns)[3].children), 'Redirect rules installed');
 	calls.length = 0;
 	await findRawDetails(diagnostics.renderSections(dnsEnabled).modeCard).diagnosticsContent();
 	assert(!calls.some(call => call.endsWith(' dns_redirect')));

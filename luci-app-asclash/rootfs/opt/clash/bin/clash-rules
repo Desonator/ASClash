@@ -3321,10 +3321,10 @@ snapshot_nft_policy_routes() (
             continue
         }
         printf '%s\n' "$routes" | awk -v table="$table" '
-            /^local default dev lo( |$)/ { print table "|local" }
-            /^default dev clash-tun( |$)/ { print table "|tun" }
-            /^unreachable default$/ { print table "|unreachable" }
-            /^unreachable default metric 42760( |$)/ { print table "|guard" }
+            /^local default dev lo( scope host)?( linkdown)?[[:space:]]*$/ { print table "|local" }
+            /^default dev clash-tun( scope link)?( linkdown)?[[:space:]]*$/ { print table "|tun" }
+            /^unreachable default[[:space:]]*$/ { print table "|unreachable" }
+            /^unreachable default metric 42760[[:space:]]*$/ { print table "|guard" }
         '
     done
     if policy_rule_exists "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY"; then
@@ -4095,6 +4095,39 @@ teardown_routing_rules() {
     # accumulated from unclean restarts are fully removed.
     while ip rule del pref "$PREF_TPROXY" fwmark "$MARK_TPROXY" table "$TABLE_TPROXY" 2>/dev/null; do :; done
     while ip rule del pref "$PREF_TUN_UDP" fwmark "$MARK_TUN_UDP" table "$TABLE_TUN_UDP" 2>/dev/null; do :; done
+}
+
+recover_orphaned_policy_routes() {
+    local tables routes table entry mark preference
+    tables=$(nft -t list tables) || return 1
+    # A firewall rebuild may have completed while recovery waited for the operation lock.
+    if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then return 1; fi
+    ip -4 rule show >/dev/null || return 1
+    routes=$(snapshot_nft_policy_routes) || return 1
+    [ -n "$routes" ] || return 0
+    while IFS='|' read -r table entry; do
+        case "$entry" in
+            local) ip -4 route del local default dev lo metric 0 table "$table" || return 1 ;;
+            tun) ip -4 route del default dev clash-tun metric 0 table "$table" || return 1 ;;
+            unreachable) ip -4 route del unreachable default metric 0 table "$table" || return 1 ;;
+            guard) ip -4 route del unreachable default metric 42760 table "$table" || return 1 ;;
+            rule)
+                if [ "$table" = "$TABLE_TPROXY" ]; then
+                    mark="$MARK_TPROXY" preference="$PREF_TPROXY"
+                else
+                    mark="$MARK_TUN_UDP" preference="$PREF_TUN_UDP"
+                fi
+                while policy_rule_exists "$mark" "$table" "$preference"; do
+                    ip -4 rule del pref "$preference" from all fwmark "$mark" table "$table" || return 1
+                done
+                ;;
+        esac
+    done <<EOF
+$routes
+EOF
+    ip -4 rule show >/dev/null || return 1
+    routes=$(snapshot_nft_policy_routes) || return 1
+    [ -z "$routes" ] || { warn "ASClash policy routes are still present after recovery"; return 1; }
 }
 
 # Atomically refresh the fakeip whitelist IP-CIDR nftables set contents
@@ -6414,6 +6447,9 @@ case "$1" in
         ;;
     stop)
         stop
+        ;;
+    recover-orphaned-policy-routes)
+        with_operation_lock recover_orphaned_policy_routes
         ;;
     restart)
         restart

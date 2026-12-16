@@ -85,6 +85,12 @@ start() {
     remove_firewall_rules() { record firewall; [ "${firewall_fail:-false}" = false ]; }
     stop_device_bypass_dns() { record bypass; [ "${bypass_fail:-false}" = false ]; }
     nft() { printf '%s\n' "${tables:-}"; }
+    mock_clash_rules() {
+        [ "$*" = recover-orphaned-policy-routes ] || return 1
+        if [ "${orphan_routes:-false}" = true ]; then record orphan-routes; fi
+        [ "${orphan_routes_fail:-false}" = false ]
+    }
+    CLASH_RULES=mock_clash_rules
 
     : > "$work/calls"
     for state in unregistered triggers-only; do
@@ -97,8 +103,8 @@ start() {
     cmp "$work/expected" "$work/calls"
     : > "$work/calls"
     if tables='table inet clash' bypass_fail=true recover_core; then exit 1; fi
-    bypass_registered=true recover_core
-    printf '%s\n' firewall bypass restore:keep-backup bypass > "$work/expected"
+    bypass_registered=true orphan_routes=true recover_core
+    printf '%s\n' firewall bypass restore:keep-backup orphan-routes bypass > "$work/expected"
     cmp "$work/expected" "$work/calls"
     : > "$work/calls"
     touch "$DNS_BACKUP_FILE"

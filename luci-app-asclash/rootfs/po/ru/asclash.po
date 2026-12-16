@@ -1395,6 +1395,15 @@ msgstr "Перенаправляет DNS-запросы клиентов с об
 msgid "Forced DNS"
 msgstr "Принудительный DNS"
 
+msgid "Check firewall input"
+msgstr "Проверьте входящие правила firewall"
+
+msgid "Redirect rules installed"
+msgstr "Правила перенаправления установлены"
+
+msgid "An input rule or zone policy may block redirected DNS. Check TCP and UDP port 53 from a client on the affected network."
+msgstr "Входящее правило или политика зоны могут блокировать перенаправленный DNS. Проверьте порт 53 по TCP и UDP с клиента в этой сети."
+
 msgid "Active"
 msgstr "Активен"
 

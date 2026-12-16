@@ -1216,10 +1216,12 @@ recover_core() {
 			local tables bypass
 			tables=$(nft -t list tables) || return 1
 			if ! printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then
+				"$CLASH_RULES" recover-orphaned-policy-routes || cleanup_failed=1
 				bypass=$(ubus call service list '{"name":"asclash-bypass-dns"}') || return 1
-				printf '%s\n' "$bypass" | grep -q '"asclash-bypass-dns"[[:space:]]*:' || return 0
-				stop_device_bypass_dns
-				return $?
+				if printf '%s\n' "$bypass" | grep -q '"asclash-bypass-dns"[[:space:]]*:'; then
+					stop_device_bypass_dns || cleanup_failed=1
+				fi
+				return "$cleanup_failed"
 			fi
 		fi
 		msg "WARNING: Clash has no registered instance; restoring normal networking"
