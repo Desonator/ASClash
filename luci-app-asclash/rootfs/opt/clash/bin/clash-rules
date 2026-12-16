@@ -251,6 +251,7 @@ TABLE_TPROXY="100"
 TABLE_TUN_UDP="101"
 PREF_TPROXY="1000"
 PREF_TUN_UDP="1001"
+TUN_RESTART_GUARD_PROTOCOL=242
 # Tables 100/101 and rule priorities 1000/1001 are reserved for ASClash.
 # Keep these IDs unique if adding another policy-routing service to the router.
 
@@ -3322,8 +3323,26 @@ rollback_nft_rules() {
     return 1
 }
 
+restart_tun_guard_tables() {
+    local routes
+    # Kernel protocol filtering keeps the guard identifiable across commands
+    # and does not depend on local names for routing protocols.
+    routes=$(ip -4 route show table all proto "$TUN_RESTART_GUARD_PROTOCOL") || return 1
+    printf '%s\n' "$routes" | awk -v tcp="$TABLE_TPROXY" -v udp="$TABLE_TUN_UDP" '
+        $1 == "unreachable" && $2 == "default" {
+            table = metric = ""
+            for (i = 3; i < NF; i++) {
+                if ($i == "table") table = $(i+1)
+                if ($i == "metric") metric = $(i+1)
+            }
+            if ((table == tcp || table == udp) && metric == 42760) print table
+        }'
+}
+
 snapshot_nft_policy_routes() (
     local table routes
+    local guards
+    guards=$(restart_tun_guard_tables) || exit 1
     for table in "$TABLE_TPROXY" "$TABLE_TUN_UDP"; do
         routes=$(ip -4 route show table "$table" 2>/dev/null) || {
             # An unused routing table does not exist until the first route is added.
@@ -3333,9 +3352,11 @@ snapshot_nft_policy_routes() (
             /^local default dev lo( scope host)?( linkdown)?[[:space:]]*$/ { print table "|local" }
             /^default dev clash-tun( scope link)?( linkdown)?[[:space:]]*$/ { print table "|tun" }
             /^unreachable default[[:space:]]*$/ { print table "|unreachable" }
-            /^unreachable default metric 42760[[:space:]]*$/ { print table "|guard" }
         '
     done
+    if [ -n "$guards" ]; then
+        printf '%s\n' "$guards" | sed 's/$/|guard/'
+    fi
     if policy_rule_exists "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY"; then
         printf '%s|rule\n' "$TABLE_TPROXY"
     fi
@@ -3352,7 +3373,7 @@ restore_nft_policy_routes() {
             local) ip -4 route replace local default dev lo table "$table" || rc=1 ;;
             tun) ip -4 route replace default dev clash-tun table "$table" || rc=1 ;;
             unreachable) ip -4 route replace unreachable default table "$table" || rc=1 ;;
-            guard) ip -4 route replace unreachable default metric 42760 table "$table" || rc=1 ;;
+            guard) ip -4 route add unreachable default metric 42760 table "$table" proto "$TUN_RESTART_GUARD_PROTOCOL" || rc=1 ;;
             rule)
                 case "$table" in
                     "$TABLE_TPROXY") ip -4 rule add pref "$PREF_TPROXY" fwmark "$MARK_TPROXY" table "$table" || rc=1 ;;
@@ -4098,7 +4119,7 @@ teardown_routing_rules() {
             local) ip -4 route del local default dev lo metric 0 table "$table" || return 1 ;;
             tun) ip -4 route del default dev clash-tun metric 0 table "$table" || return 1 ;;
             unreachable) ip -4 route del unreachable default metric 0 table "$table" || return 1 ;;
-            guard) ip -4 route del unreachable default metric 42760 table "$table" || return 1 ;;
+            guard) ip -4 route del unreachable default metric 42760 table "$table" proto "$TUN_RESTART_GUARD_PROTOCOL" || return 1 ;;
             rule)
                 if [ "$table" = "$TABLE_TPROXY" ]; then
                     mark="$MARK_TPROXY" preference="$PREF_TPROXY"
@@ -5646,36 +5667,36 @@ core_listeners_ready() {
 }
 
 restart_reuse_tun_guard() {
-    local operation="$1" mode table
-    mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") || return 1
-    case "$mode" in
-        tun) table="$TABLE_TPROXY" ;;
-        mixed|redirect_tun) table="$TABLE_TUN_UDP" ;;
-        tproxy|redirect_tproxy) return 0 ;;
-        *) return 1 ;;
-    esac
+    local operation="$1" mode table guards remaining
+    guards=$(restart_tun_guard_tables) || return 1
     case "$operation" in
         hold)
+            [ -z "$guards" ] || return 1
+            mode=$(active_nft_proxy_mode) || return 1
+            case "$mode" in
+                tun) table="$TABLE_TPROXY" ;;
+                mixed|redirect_tun) table="$TABLE_TUN_UDP" ;;
+                *) return 0 ;;
+            esac
             validate_policy_routing_state quiet "$mode" &&
-                ip route replace unreachable default table "$table" metric 42760
+                ip -4 route add unreachable default table "$table" metric 42760 proto "$TUN_RESTART_GUARD_PROTOCOL"
             ;;
-        abort)
+        abort|release)
+            [ -n "$guards" ] || return 0
             # The interface remove event may still be queued. Ensure the
             # permanent fallback exists before dropping the temporary guard.
-            local routes
-            tun_route_fallback_unlocked || return 1
-            ip route del unreachable default table "$table" metric 42760 2>/dev/null && return 0
-            routes=$(ip route show table "$table" 2>/dev/null) || return 1
-            printf '%s\n' "$routes" | awk '
-                $1 == "unreachable" && $2 == "default" {
-                    for (i=3; i<NF; i++) if ($i == "metric" && $(i+1) == 42760) found=1
-                }
-                END { exit found }
-            '
-            ;;
-        release)
-            validate_policy_routing_state quiet "$mode" &&
-                ip route del unreachable default table "$table" metric 42760
+            if [ "$operation" = abort ]; then
+                tun_route_fallback_unlocked || return 1
+            else
+                validate_policy_routing_state || return 1
+            fi
+            for table in $guards; do
+                ip -4 route del unreachable default table "$table" metric 42760 proto "$TUN_RESTART_GUARD_PROTOCOL" 2>/dev/null && continue
+                remaining=$(restart_tun_guard_tables) || return 1
+                if printf '%s\n' "$remaining" | grep -Fxq "$table"; then
+                    return 1
+                fi
+            done
             ;;
         *) return 1 ;;
     esac

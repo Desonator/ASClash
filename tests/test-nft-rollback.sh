@@ -74,6 +74,8 @@ grep -Fxq 'ip -4 rule add pref 1001 fwmark 0x3 table 101' "$TEST_DIR/nft-calls"
 # Exercise the real route snapshot/restore on every mode without touching
 # the host network. Keep a foreign route and rule as negative controls.
 sed -n \
+    -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
+    -e '/^restart_tun_guard_tables() {/,/^}/p' \
     -e '/^snapshot_nft_policy_routes() (/,/^)/p' \
     -e '/^restore_nft_policy_routes() {/,/^}/p' \
     -e '/^setup_routing_rules() {/,/^}/p' \
@@ -88,11 +90,15 @@ unshare -Urn sh -eu -c '
     ip link add clash-tun type dummy
     ip link set clash-tun up
     ip -4 route add blackhole 192.0.2.0/24 table 101
+    ip -4 route add unreachable default table 101 metric 42760
     ip -4 rule add pref 900 fwmark 0x9 table 101
     for mode in redirect_tproxy tproxy mixed tun redirect_tun; do
         PROXY_MODE=$mode
         setup_routing_rules
+        ip -4 route add unreachable default table 100 metric 42760 proto "$TUN_RESTART_GUARD_PROTOCOL"
         snapshot_nft_policy_routes > "$w/before"
+        grep -Fxq "100|guard" "$w/before"
+        ! grep -Fxq "101|guard" "$w/before"
         ip -4 rule show > "$w/rules-before"
         ip -4 route show table all > "$w/routes-before"
         PROXY_MODE=tun
@@ -106,6 +112,7 @@ unshare -Urn sh -eu -c '
         cmp "$w/routes-sorted-before" "$w/routes-sorted-after"
         grep -q "blackhole 192.0.2.0/24" "$w/routes-after"
         grep -q "^900:" "$w/rules-after"
+        ip -4 route del unreachable default table 100 metric 42760 proto "$TUN_RESTART_GUARD_PROTOCOL"
         printf "Rollback routing parity: %s\n" "$mode"
     done
 ' sh "$TEST_DIR"

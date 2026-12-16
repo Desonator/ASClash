@@ -23,6 +23,8 @@ extract_function() {
 	extract_function tun_route_ensure_rule
 	extract_function setup_routing_rules
 	extract_function teardown_routing_rules
+	sed -n '/^TUN_RESTART_GUARD_PROTOCOL=/p' "$RULES_SCRIPT"
+	extract_function restart_tun_guard_tables
 	sed -n '/^snapshot_nft_policy_routes() (/,/^)/p' "$RULES_SCRIPT"
 	extract_function tun_route_ensure_policy_state
 	extract_function active_nft_proxy_mode
