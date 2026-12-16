@@ -114,7 +114,7 @@ start_unlocked
 restart_unlocked
 run_update_cycle update ready
 with_firewall_config_snapshot report update_fakeip_whitelist_sets
-grep -Fq 'elements = { 192.0.2.1/32 };' "$work/plain-applied"
+grep -Fxq 'add element inet clash fakeip_whitelist { 192.0.2.1/32 }' "$work/plain-applied"
 cp "$work/plain-applied" "$work/plain-before"
 with_firewall_config_snapshot quiet rule_provider_files_ready --report
 with_firewall_config_snapshot quiet capture_restart_reuse_sources > "$work/reuse"

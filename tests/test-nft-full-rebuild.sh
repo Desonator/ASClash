@@ -19,7 +19,8 @@ case "$*" in
     *" -e "*|" -e "*|"-e "*) echo "Unexpected nft transaction echo" >&2; exit 1 ;;
 esac
 if [ "${batch##*/}" = transaction ]; then
-    if grep -Eq '^add element inet clash (direct_subnets|proxy_servers|fakeip_whitelist|fp_[0-9a-f]+) ' "$batch"; then
+    if grep -Fxq 'add table inet clash' "$batch" &&
+       grep -Eq '^add element inet clash (direct_subnets|proxy_servers|fakeip_whitelist|fp_[0-9a-f]+) ' "$batch"; then
         echo "Full rebuild submitted standalone additions to an ASClash set" >&2
         exit 1
     fi
@@ -507,6 +508,14 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     for name in direct_subnets proxy_servers fakeip_whitelist fp_0123456789ab; do
         command nft list set inet clash "$name" | grep -Fq "192.0.2.2"
     done
+    # Apply the actual inverse before publishing the new baseline.
+    command nft -f "$NFT_PREVIOUS_TABLE_SNAPSHOT"
+    for name in direct_subnets proxy_servers fakeip_whitelist fp_0123456789ab; do
+        command nft list set inet clash "$name" | grep -Fq "192.0.2.1"
+    done
+    : > "$ASCLASH_PROFILE_FILE"
+    apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
+    [ -n "$NFT_PREVIOUS_DELTA_GENERATION" ]
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
     old_generation=$(grouped_nft_generation nft-generation)

@@ -1029,17 +1029,17 @@ func writeNftSetUpdate(output io.Writer, changes []nftSetChange, rules []nftSetR
 		if rollback {
 			intervals = change.before
 		}
-		fmt.Fprintf(w, "delete set inet clash %s\ncreate set inet clash %s { %s", change.name, change.name, nftIntervalSetOptions)
+		fmt.Fprintf(w, "delete set inet clash %s\ncreate set inet clash %s { %s }\n", change.name, change.name, nftIntervalSetOptions)
+		// nftables 1.0.2 silently drops elements embedded in create set.
+		if len(intervals) == 0 {
+			continue
+		}
+		fmt.Fprintf(w, "add element inet clash %s { ", change.name)
 		for index, interval := range intervals {
-			if index == 0 {
-				w.WriteString(" elements = { ")
-			} else {
+			if index != 0 {
 				w.WriteString(", ")
 			}
 			w.Write(appendNFTIPv4Interval(storage[:0], interval))
-		}
-		if len(intervals) != 0 {
-			w.WriteString(" };")
 		}
 		w.WriteString(" }\n")
 	}

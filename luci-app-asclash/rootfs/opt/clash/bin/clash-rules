@@ -6267,15 +6267,17 @@ render_bypass_set_replacement() {
             printf 'replace rule inet clash %s handle %s ip %s @%s %s\n' "$chain" "$handle" "$field" "$temporary_set" "$expression" || return 1
         done < "$work/bypass-rules"
         printf 'delete set inet clash %s\n' "$set_name" || return 1
-        awk -v set_name="$set_name" 'BEGIN { printf "create set inet clash %s { type ipv4_addr; flags interval; auto-merge;", set_name }
-             NF {
+        printf 'create set inet clash %s { type ipv4_addr; flags interval; auto-merge; }\n' "$set_name" || return 1
+        # nftables 1.0.2 silently drops elements embedded in create set.
+        awk -v set_name="$set_name" 'NF {
                  if ($0 !~ /^[0-9.][0-9.\/-]*$/) { invalid = 1; exit 1 }
-                 printf "%s%s", n++ ? ", " : " elements = { ", $0
+                 if (!n++) printf "add element inet clash %s { ", set_name
+                 else printf ", "
+                 printf "%s", $0
              }
              END {
                  if (invalid) exit 1
-                 if (n) printf " };"
-                 print " }"
+                 if (n) print " }"
              }' "$entries" || return 1
         while read -r chain handle field expression; do
             printf 'replace rule inet clash %s handle %s ip %s @%s %s\n' "$chain" "$handle" "$field" "$set_name" "$expression" || return 1

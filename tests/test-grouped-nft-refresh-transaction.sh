@@ -52,6 +52,10 @@ sed -n '/^run_grouped_nft_batch() (/,/^)/p' "$rules" |
 unshare -Urn sh -eu -c '
     w=$1
     nft=$2
+    capture_table() {
+        "$nft" -a -j -s list table inet clash > "$w/$1.json"
+        "$nft" -a -t list table inet clash > "$w/$1.text"
+    }
     "$nft" -f "$w/initial"
     "$nft" -f "$w/seed"
     nft() { command "$nft" "$@"; }
@@ -77,22 +81,23 @@ unshare -Urn sh -eu -c '
         "$nft" list set inet clash "$set" > "$w/incremental-$set"
     done
     "$nft" list set inet clash fakeip_whitelist | grep -Fq "192.0.2.0/25"
-    "$nft" -j -s list set inet clash fakeip_whitelist > "$w/live-whitelist"
-    "$w/helper" verify-fakeip-whitelist "$w/new-whitelist" < "$w/live-whitelist"
-    if "$w/helper" verify-fakeip-whitelist "$w/old-whitelist" < "$w/live-whitelist" 2>/dev/null; then
+    "$nft" -a -j -s list set inet clash fakeip_whitelist > "$w/live-whitelist"
+    "$nft" -a -t list set inet clash fakeip_whitelist > "$w/live-whitelist.text"
+    "$w/helper" verify-fakeip-whitelist "$w/new-whitelist" "$w/live-whitelist.text" < "$w/live-whitelist"
+    if "$w/helper" verify-fakeip-whitelist "$w/old-whitelist" "$w/live-whitelist.text" < "$w/live-whitelist" 2>/dev/null; then
         echo "Old CIDRs were accepted as the live whitelist" >&2
         exit 1
     fi
     "$nft" "add set inet clash audit_concat { type ipv4_addr . inet_service; }"
-    "$nft" -j -s list table inet clash > "$w/live-table"
+    capture_table live-table
     "$nft" delete set inet clash audit_concat
-    "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/parent-before.json" < "$w/live-table"
+    "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/parent-before.json" "$w/live-table.text" < "$w/live-table.json"
     "$nft" "add set inet clash direct_subnets { type ipv4_addr; flags interval; auto-merge; }"
     "$nft" "add element inet clash direct_subnets { 198.51.100.0/24 }"
     "$nft" -j -s list table inet clash > "$w/direct-before.json"
     "$nft" flush set inet clash direct_subnets
-    "$nft" -j -s list table inet clash > "$w/direct-after.json"
-    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/direct-before.json" < "$w/direct-after.json"; then
+    capture_table direct-after
+    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/direct-before.json" "$w/direct-after.text" < "$w/direct-after.json"; then
         echo "Grouped confirmation ignored changes to the live DIRECT set" >&2
         exit 1
     fi
@@ -100,8 +105,8 @@ unshare -Urn sh -eu -c '
     handle=$("$nft" -a list chain inet clash CLASH_MARK | awk "/jump CLASH_GROUPED/ {print \$NF}")
     "$nft" delete rule inet clash CLASH_MARK handle "$handle"
     "$nft" insert rule inet clash CLASH_MARK jump CLASH_GROUPED
-    "$nft" -j -s list table inet clash > "$w/moved-jump"
-    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/parent-before.json" < "$w/moved-jump" 2>/dev/null; then
+    capture_table moved-jump
+    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "$w/parent-before.json" "$w/moved-jump.text" < "$w/moved-jump.json" 2>/dev/null; then
         echo "Grouped jump moved ahead of bypass was accepted" >&2
         exit 1
     fi
@@ -109,15 +114,15 @@ unshare -Urn sh -eu -c '
     grep "^add rule inet clash CLASH_MARK " "$w/initial" | "$nft" -f -
     for verdict in jump goto; do
         "$nft" insert rule inet clash CLASH_MARK ip daddr 192.0.2.1 "$verdict" CLASH_GROUPED comment duplicate-jump
-        "$nft" -j -s list table inet clash > "$w/duplicate-jump"
-        if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" < "$w/duplicate-jump" 2>/dev/null; then
+        capture_table duplicate-jump
+        if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "" "$w/duplicate-jump.text" < "$w/duplicate-jump.json" 2>/dev/null; then
             echo "An extra grouped $verdict was accepted" >&2
             exit 1
         fi
         handle=$("$nft" -a list chain inet clash CLASH_MARK | awk "/duplicate-jump/ {print \$NF}")
         "$nft" delete rule inet clash CLASH_MARK handle "$handle"
     done
-    if "$w/helper" verify-grouped-policy "$w/old" "$w/new-whitelist" < "$w/live-table" 2>/dev/null; then
+    if "$w/helper" verify-grouped-policy "$w/old" "$w/new-whitelist" "" "$w/live-table.text" < "$w/live-table.json" 2>/dev/null; then
         echo "Old grouped sets were accepted as the live sets" >&2
         exit 1
     fi
@@ -131,8 +136,8 @@ unshare -Urn sh -eu -c '
             order) tac "$w/grouped-rules" ;;
         esac > "$w/modified-rules"
         "$nft" -f "$w/modified-rules"
-        "$nft" -j -s list table inet clash > "$w/modified-table"
-        if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" < "$w/modified-table" 2>/dev/null; then
+        capture_table modified-table
+        if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "" "$w/modified-table.text" < "$w/modified-table.json" 2>/dev/null; then
             echo "Modified grouped $drift was accepted" >&2
             exit 1
         fi
@@ -231,8 +236,8 @@ unshare -Urn sh -eu -c '
     "$nft" "add set inet clash fp_0123456789ab { type ipv4_addr; flags interval; size 1; }"
     "$nft" "add element inet clash fp_0123456789ab { 192.0.2.128/25 }"
     "$nft" -f "$w/grouped-rules"
-    "$nft" -j -s list table inet clash > "$w/limited-grouped"
-    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" < "$w/limited-grouped" 2> "$w/verify-error"; then exit 1; fi
+    capture_table limited-grouped
+    if "$w/helper" verify-grouped-policy "$w/new" "$w/new-whitelist" "" "$w/limited-grouped.text" < "$w/limited-grouped.json" 2> "$w/verify-error"; then exit 1; fi
     grep -Fq "live fp_0123456789ab set has an unexpected size limit: 1" "$w/verify-error"
 ' sh "$work" "${NFT_BIN:-nft}"
 echo 'Grouped nft replacement, removal, rollback and rebuild parity passed.'

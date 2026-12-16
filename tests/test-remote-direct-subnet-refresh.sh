@@ -152,7 +152,8 @@ grep -Fxq new "$work/cache"
 [ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
 grep -Fxq 'delete set inet clash direct_subnets' "$work/applied"
 grep -Fxq 'replace rule inet clash output handle 6 ip daddr @direct_subnets return' "$work/applied"
-grep -Fxq 'create set inet clash direct_subnets { type ipv4_addr; flags interval; auto-merge; elements = { 192.0.2.0/24 }; }' "$work/applied"
+grep -Fxq 'create set inet clash direct_subnets { type ipv4_addr; flags interval; auto-merge; }' "$work/applied"
+grep -Fxq 'add element inet clash direct_subnets { 192.0.2.0/24 }' "$work/applied"
 
 # A cache hit must pass the same readback.
 printf '%s\n' cached > "$work/stage/candidate"
@@ -166,7 +167,7 @@ grep -Fxq cached "$work/cache"
 printf '%s\n' 'add element inet clash direct_subnets { 198.51.100.0/24 }' > "$work/applied"
 printf '%s\n' cached > "$work/stage/candidate"
 publish_direct_subnets "$source" "$work/stage/candidate" "$work/stage" ready
-grep -Fq 'elements = { 192.0.2.0/24 };' "$work/applied"
+grep -Fxq 'add element inet clash direct_subnets { 192.0.2.0/24 }' "$work/applied"
 grep -Fxq cached "$work/cache"
 
 printf '%s\n' unpublished > "$work/stage/candidate"
@@ -177,7 +178,7 @@ grep -Fq 'set applied but the cache could not be published' "$work/publish-error
 if drift_after_apply=1 publish_direct_subnets "$source" "$work/cache" "$work/stage" recover; then exit 1; fi
 [ -f "$DIRECT_SUBNETS_PENDING_FILE" ]
 reject_publish=1 expected_during_readback=cached publish_direct_subnets "$source" "$work/cache" "$work/stage" recover
-grep -Fq 'elements = { 198.51.100.0/24 };' "$work/applied"
+grep -Fxq 'add element inet clash direct_subnets { 198.51.100.0/24 }' "$work/applied"
 grep -Fxq cached "$work/cache"
 [ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
 : > "$DIRECT_SUBNETS_PENDING_FILE"

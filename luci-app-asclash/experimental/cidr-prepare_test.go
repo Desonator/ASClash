@@ -342,8 +342,8 @@ func TestPlanNftSetUpdatePreservesRulesAndBuildsInverse(t *testing.T) {
 	if !strings.Contains(forward.String(), "@asclash_delta_direct_subnets ip daddr @asclash_delta_proxy_servers") ||
 		!strings.Contains(forward.String(), `comment "@fakeip_whitelist"`) ||
 		!strings.Contains(forward.String(), "counter packets 15 bytes 600") ||
-		!strings.Contains(forward.String(), "elements = { 192.0.2.2 }") ||
-		!strings.Contains(reverse.String(), "elements = { 192.0.2.1 }") {
+		!strings.Contains(forward.String(), "add element inet clash direct_subnets { 192.0.2.2 }") ||
+		!strings.Contains(reverse.String(), "add element inet clash direct_subnets { 192.0.2.1 }") {
 		t.Fatalf("unexpected forward or reverse transaction: %s\n%s", &forward, &reverse)
 	}
 	forward.Reset()
