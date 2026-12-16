@@ -122,12 +122,25 @@ sed -n '/^dns_upstream_status() {/,/^}/p' "$CLASH_DIR/bin/clash-rules" |
         -e "s@/opt/clash/lib/@$CLASH_DIR/lib/@g" > "$TEST_DIR/status.sh"
 . "$TEST_DIR/status.sh"
 printf '%s\n' 'DNS_SERVER=127.0.0.1#7874' > "$TEST_DIR/status-backup"
-uci() { printf '%s\n' "$servers"; }
+uci() {
+    case "$3" in
+        *.server) printf '%s\n' "$servers" ;;
+        *.noresolv) [ -n "$noresolv" ] && printf '%s\n' "$noresolv" ;;
+    esac
+}
+noresolv=1
 for selector in /#/ '/*/' /./; do
     servers="127.0.0.1#7874 ${selector}127.0.0.1#1053"
     [ "$(dns_upstream_status)" = competing-upstream ]
 done
 servers='127.0.0.1#7874 /lan/192.168.1.1'
 [ -z "$(dns_upstream_status)" ]
+noresolv=
+[ "$(dns_upstream_status)" = system-resolver-enabled ]
+noresolv=0
+servers="$servers 9.9.9.9"
+[ "$(dns_upstream_status)" = 'competing-upstream
+system-resolver-enabled' ]
+noresolv=1
 servers='9.9.9.9'
 [ "$(dns_upstream_status)" = managed-upstream-missing ]

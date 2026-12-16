@@ -733,7 +733,7 @@ return view.extend({
 			bypass: bypassCounters(addresses, directRules, redirectRules).map(row => ({ ...row, previous: previousBypass.get(row.address) })),
 			listener: bypass?.ok ? /^listener\|active$/m.test(directRules) : null,
 			wanDnsEnabled, wanDnsChecked: bypass?.ok === true, wanDns,
-			dnsUpstreamIssue: dnsUpstream?.ok ? dnsUpstream.output : null };
+			dnsUpstreamIssues: dnsUpstream?.ok ? dnsUpstream.output.split('\n') : [] };
 	},
 
 	renderSections: function(data) {
@@ -954,8 +954,12 @@ return view.extend({
 				E('p', {}, _('The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use Test WAN DNS to check whether the listener can resolve a name.'))
 			]
 		};
-		const dnsUpstreamMissing = data.dnsUpstreamIssue === 'managed-upstream-missing';
-		const competingDnsUpstream = data.dnsUpstreamIssue === 'competing-upstream';
+		const dnsUpstreamIssues = data.dnsUpstreamIssues || [];
+		const dnsUpstreamMissing = dnsUpstreamIssues.includes('managed-upstream-missing');
+		const competingDnsUpstream = dnsUpstreamIssues.includes('competing-upstream');
+		const systemDnsWarning = dnsUpstreamIssues.includes('system-resolver-enabled')
+			? _('dnsmasq can also use system DNS servers. Some queries may bypass the core DNS and its Fake-IP policy.')
+			: null;
 		const dnsCard = card(_('DNS and device bypass'), E('div', {}, [
 			...(data.forcedDnsIngressRisk ? [E('p', { class: 'alert-message warning' },
 				_('An input rule or zone policy may block redirected DNS. Check TCP and UDP port 53 from a client on the affected network.'))] : []),
@@ -963,6 +967,7 @@ return view.extend({
 				_('The Mihomo DNS server is missing from dnsmasq.'))] : []),
 			...(competingDnsUpstream ? [E('p', { class: 'alert-message warning' },
 				_('dnsmasq has another global DNS server. Some queries may bypass the core DNS and its Fake-IP policy.'))] : []),
+			...(systemDnsWarning ? [E('p', { class: 'alert-message warning' }, systemDnsWarning)] : []),
 			E('div', { class: 'asclash-diagnostics-grid' }, [
 				E('div', { class: 'asclash-diagnostics-tile' }, [
 					E('div', { class: 'asclash-diagnostics-row' }, [_('Forced DNS'), forceDnsStatusPill]),
@@ -1010,6 +1015,7 @@ return view.extend({
 			if (forceDnsTone === 'warning') attention.push(['warning', _('Forced DNS'), forceDnsState]);
 			if (dnsUpstreamMissing) attention.push(['warning', _('DNS and device bypass'), _('The Mihomo DNS server is missing from dnsmasq.')]);
 			if (competingDnsUpstream) attention.push(['warning', _('DNS and device bypass'), _('Another global DNS upstream is configured')]);
+			if (systemDnsWarning) attention.push(['warning', _('DNS and device bypass'), systemDnsWarning]);
 			if (data.wanDnsEnabled && data.wanDnsChecked && !data.wanDns)
 				attention.push(['warning', _('DNS via WAN'), _('Missing')]);
 			if (bypassConfigured && data.listener !== null && !bypassHealthy)

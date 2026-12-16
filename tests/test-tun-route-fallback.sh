@@ -20,7 +20,7 @@ extract_function() {
 	extract_function acquire_update_lock
 	extract_function release_update_lock
 	extract_function with_operation_lock
-	extract_function tun_route_reset_rule
+	extract_function tun_route_ensure_rule
 	extract_function setup_routing_rules
 	extract_function teardown_routing_rules
 	sed -n '/^snapshot_nft_policy_routes() (/,/^)/p' "$RULES_SCRIPT"

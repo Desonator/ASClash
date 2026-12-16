@@ -3315,3 +3315,6 @@ msgstr "Настройки временно недоступны. Подожди
 
 msgid "Check again"
 msgstr "Проверить снова"
+
+msgid "dnsmasq can also use system DNS servers. Some queries may bypass the core DNS and its Fake-IP policy."
+msgstr "dnsmasq может также использовать системные DNS-серверы. Часть запросов может пройти мимо DNS ядра и его политики Fake-IP."

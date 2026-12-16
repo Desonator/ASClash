@@ -2546,3 +2546,6 @@ msgstr "设置暂时无法访问。请稍候再检查。打开此页面不会更
 
 msgid "Check again"
 msgstr "再次检查"
+
+msgid "dnsmasq can also use system DNS servers. Some queries may bypass the core DNS and its Fake-IP policy."
+msgstr "dnsmasq 也可以使用系统 DNS 服务器。部分查询可能绕过内核 DNS 及其 Fake-IP 策略。"

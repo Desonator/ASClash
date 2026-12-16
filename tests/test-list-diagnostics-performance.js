@@ -277,13 +277,17 @@ async function checkPolling() {
 		'udp dport 53 accept\ntcp dport 53 accept\njump reject_from_guest');
 	const allowedDns = await diagnostics.load(dnsEnabled);
 	assert.strictEqual(String(overviewBadges(allowedDns)[3].children), 'Redirect rules installed');
-	for (const [issue, warning] of [
-		['managed-upstream-missing', 'The Mihomo DNS server is missing from dnsmasq.'],
-		['competing-upstream', 'Another global DNS upstream is configured']
+	for (const [issues, warnings] of [
+		['managed-upstream-missing', ['The Mihomo DNS server is missing from dnsmasq.']],
+		['competing-upstream\nsystem-resolver-enabled', [
+			'Another global DNS upstream is configured',
+			'dnsmasq can also use system DNS servers.'
+		]]
 	]) {
-		dnsUpstreamStatus = issue;
+		dnsUpstreamStatus = issues;
 		const status = await diagnostics.load(allowedDns);
-		assert(JSON.stringify(diagnostics.renderSections(status)).includes(warning));
+		const rendered = JSON.stringify(diagnostics.renderSections(status));
+		for (const warning of warnings) assert(rendered.includes(warning));
 	}
 	dnsUpstreamStatus = '';
 	calls.length = 0;

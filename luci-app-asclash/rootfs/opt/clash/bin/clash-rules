@@ -4649,28 +4649,30 @@ update_fakeip_whitelist_sets() {
 # Add/replace the TUN device route in its policy routing table.
 # Called by init.d service_started() after the TUN interface is confirmed UP.
 # This must run after setup_routing_rules() has already added the ip rules.
-tun_route_reset_rule() {
+tun_route_ensure_rule() {
     local mark="$1"
     local table="$2"
     local pref="$3"
-    # Keep a single deterministic rule entry: drop all duplicates and re-add one.
-    while ip rule del pref "$pref" fwmark "$mark" table "$table" 2>/dev/null; do :; done
-    ip rule add pref "$pref" fwmark "$mark" table "$table" 2>/dev/null || return 1
+    policy_rule_exists "$mark" "$table" "$pref" && return 0
+    if ! ip -4 rule add pref "$pref" fwmark "$mark" table "$table"; then
+        warn "Could not restore TUN policy rule: priority=$pref mark=$mark table=$table"
+        return 1
+    fi
 }
 
 tun_route_ensure_policy_state() {
     case "$PROXY_MODE" in
         "tun")
             ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
-            tun_route_reset_rule "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY"
+            tun_route_ensure_rule "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY"
             ;;
         "mixed"|redirect_tun)
             if [ "$PROXY_MODE" = mixed ]; then
                 ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
-                tun_route_reset_rule "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" || return 1
+                tun_route_ensure_rule "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" || return 1
             fi
             ip route replace unreachable default table "$TABLE_TUN_UDP" 2>/dev/null || return 1
-            tun_route_reset_rule "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" || return 1
+            tun_route_ensure_rule "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" || return 1
             ;;
     esac
 }
@@ -5996,7 +5998,7 @@ run_requested_update() {
 }
 
 dns_upstream_status() {
-    local target servers general
+    local target servers general noresolv
     target=$(sed -n 's/^DNS_SERVER=//p' /opt/clash/.dns_backup 2>/dev/null | head -n 1)
     [ -n "$target" ] || return 0
     . /opt/clash/lib/asclash-dns-listener.sh || return 1
@@ -6009,6 +6011,10 @@ dns_upstream_status() {
         printf '%s\n' 'managed-upstream-missing'
     elif [ "$general" != "$target" ]; then
         printf '%s\n' 'competing-upstream'
+    fi
+    noresolv=$(uci -q get 'dhcp.@dnsmasq[0].noresolv') || noresolv=""
+    if [ "$noresolv" != 1 ]; then
+        printf '%s\n' 'system-resolver-enabled'
     fi
 }
 
@@ -6508,7 +6514,6 @@ case "$1" in
         tun_route_fallback
         ;;
     validate_policy)
-        # TUN hotplug can temporarily remove a rule while restoring it.
         if with_operation_lock validate_policy_routing_state report; then
             msg "Policy routing state is healthy"
             exit 0

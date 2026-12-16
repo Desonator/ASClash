@@ -63,6 +63,7 @@ sed -n -e '/^recover_orphaned_policy_routes() {/,/^}/p' \
     -e '/^teardown_routing_rules() {/,/^}/p' \
     -e '/^snapshot_nft_policy_routes() (/,/^)/p' \
     -e '/^policy_rule_exists() {/,/^}/p' \
+    -e '/^tun_route_ensure_rule() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/orphan-functions"
 unshare -Urn sh -eu -c '
     . "$1"
@@ -72,6 +73,9 @@ unshare -Urn sh -eu -c '
     warn() { printf "%s\n" "$*" >&2; }
     ip rule add pref 1000 fwmark 0x1 table 100
     ip rule add pref 1000 from 192.0.2.0/24 fwmark 0x1 table 100
+    before=$(ip -4 rule show)
+    tun_route_ensure_rule 0x1 100 1000
+    [ "$(ip -4 rule show)" = "$before" ]
     ip rule add pref 1001 fwmark 0x3 table 101
     ip route add local default dev lo table 100
     ip route add unreachable default table 101
@@ -90,5 +94,11 @@ unshare -Urn sh -eu -c '
     teardown_routing_rules
     ip rule show | grep -Fq "from 192.0.2.0/24 fwmark 0x1 lookup 100"
     ip route show table 101 | grep -Fq "unreachable default metric 99"
+    if tun_route_ensure_rule 0x1 100 1000 2>/dev/null; then
+        policy_rule_exists 0x1 100 1000
+    fi
+    ip -4 rule show | grep -Fq "from 192.0.2.0/24 fwmark 0x1 lookup 100"
+    tun_route_ensure_rule 0x3 101 1001
+    policy_rule_exists 0x3 101 1001
 ' sh "$work/orphan-functions"
-printf '%s\n' 'Orphaned policy routes cleaned without touching foreign rules.'
+printf '%s\n' 'Policy route cleanup and TUN recovery preserve foreign rules.'
