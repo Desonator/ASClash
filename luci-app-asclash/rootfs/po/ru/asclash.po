@@ -1934,8 +1934,8 @@ msgstr "Как читать диагностику DNS"
 msgid "Forced DNS counts traffic affected by the TCP/UDP port 53 firewall rules. Bypass counters show why traffic skipped those rules. These counters do not measure DNS response time or DoH and DoT."
 msgstr "Счётчики принудительного DNS показывают трафик, учтённый правилами firewall для TCP/UDP на порту 53. Счётчики обхода показывают, почему пакет миновал перенаправление. По ним нельзя оценить время ответа DNS или трафик DoH и DoT."
 
-msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use Test WAN DNS to check whether the listener can resolve a name."
-msgstr "Адрес loopback относится к локальному слушателю DNS через WAN. Список вышестоящих серверов показывает, куда слушатель передаёт запросы. Кнопка «Проверить DNS через WAN» проверяет, может ли слушатель разрешить имя."
+msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use the DNS listener checks to test the response."
+msgstr "Адрес loopback принадлежит локальному слушателю DNS через WAN. Список вышестоящих серверов показывает, куда слушатель передаёт запросы. Проверить ответ можно в блоке «Проверка DNS-слушателей»."
 
 msgid "Could not read the Clash service status."
 msgstr "Не удалось получить состояние службы Clash."
@@ -3556,8 +3556,8 @@ msgstr "Восстановление предыдущих настроек фа�
 msgid "Time left to confirm: %s s. The previous settings are restored if you do not confirm."
 msgstr "До подтверждения осталось %s с. Без подтверждения восстановятся прежние настройки."
 
-msgid "%s · %s · %d ms"
-msgstr "%s · %s · %d мс"
+msgid "%d ms"
+msgstr "%d мс"
 
 msgid "Applied"
 msgstr "Применено"

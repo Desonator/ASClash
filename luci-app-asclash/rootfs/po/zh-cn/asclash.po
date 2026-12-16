@@ -1917,8 +1917,8 @@ msgstr "如何解读 DNS 诊断"
 msgid "Forced DNS counts traffic affected by the TCP/UDP port 53 firewall rules. Bypass counters show why traffic skipped those rules. These counters do not measure DNS response time or DoH and DoT."
 msgstr "强制 DNS 计数器显示 TCP/UDP 53 端口防火墙规则统计的流量。绕过计数器说明数据包为何跳过重定向。这些计数器不衡量 DNS 响应时间，也不统计 DoH 或 DoT。"
 
-msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use Test WAN DNS to check whether the listener can resolve a name."
-msgstr "环回地址属于本地 WAN DNS 监听器。上游列表显示监听器将查询转发到哪里。使用“测试 WAN DNS”检查该监听器能否解析域名。"
+msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use the DNS listener checks to test the response."
+msgstr "环回地址属于本地 WAN DNS 监听器。上游列表显示查询转发到哪里。可通过 DNS 监听器检查测试响应。"
 
 msgid "Could not read the Clash service status."
 msgstr "无法读取 Clash 服务状态。"
@@ -2787,8 +2787,8 @@ msgstr "正在恢复之前的防火墙设置…"
 msgid "Time left to confirm: %s s. The previous settings are restored if you do not confirm."
 msgstr "剩余确认时间：%s 秒。未确认时将恢复之前的设置。"
 
-msgid "%s · %s · %d ms"
-msgstr "%s · %s · %d 毫秒"
+msgid "%d ms"
+msgstr "%d 毫秒"
 
 msgid "Applied"
 msgstr "已应用"

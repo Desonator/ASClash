@@ -29,13 +29,15 @@ assert.equal(parseManual.parseApplyDiagnostics('1700000000|restart|startup|done|
 async function checkManualDiagnostics() {
 	const requests = [];
 	const E = (tag, attrs = {}, children = []) => ({
-		tag, attrs, children,
+		tag, attrs, children, dataset: {},
 		addEventListener(name, callback) { this[name] = callback; },
 		replaceChildren(...items) { this.children = items; }
 	});
+	let malformed = false;
 	const command = async (path, args) => {
 		requests.push([path, ...args]);
-		return { ok: true, output: 'target|main|127.0.0.1:53\nprobe|main|tcp|answer|4\ntarget|core|disabled\ntarget|wan|disabled' };
+		return { ok: true, output: malformed ? '' :
+			'target|wan|127.0.0.1:1053\nprobe|wan|tcp|answer|4\nprobe|wan|udp|truncated|1\ntarget|main|unavailable\ntarget|core|disabled' };
 	};
 	const read = async path => {
 		requests.push(path);
@@ -48,12 +50,29 @@ async function checkManualDiagnostics() {
 	const blocks = create(E, value => Object.assign(new String(value), { format: (...args) => value.replace(/%[ds]/g, () => args.shift()) }),
 		command, read, (title, body) => body, (state, label) => ({ state, label }), (title, load) => ({ load }),
 		String, { listProgress: '/tmp/clash/asclash-list-progress' });
-	const [, button, result] = blocks.dnsProbeCard().children;
+	const [, actions, result] = blocks.dnsProbeCard().children;
+	const [button, status] = actions.children;
 	const report = blocks.applyDiagnosticsCard();
 	assert.deepStrictEqual(requests, [], 'Rendering must not run any manual diagnostics');
+	assert.equal(button.attrs.type, 'button');
+	assert.equal(status.attrs.role, 'status');
+	assert.equal(result.tag, 'ul');
+	assert.equal(result.children.length, 3);
 	await button.click();
 	assert.deepStrictEqual(requests, [['/opt/clash/bin/asclash-api', 'dns-diagnostics']]);
-	assert.match(JSON.stringify(result.children), /TCP.*4 ms/);
+	assert.deepStrictEqual(result.children.map(row => String(row.children[0].children[0].children)),
+		['Main dnsmasq', 'Mihomo DNS', 'WAN / DIRECT DNS'], 'Listener order must remain fixed');
+	assert.equal(result.children[1].children[0].children[1].state, 'disabled');
+	const transports = result.children[2].children[1].children;
+	assert.match(JSON.stringify(transports[0]), /UDP.*1 ms.*Truncated reply/);
+	assert.equal(transports[0].children[1].attrs['data-state'], 'warning');
+	assert.match(JSON.stringify(transports[1]), /TCP.*4 ms.*DNS query answered/);
+	assert.equal(status.dataset.state, 'ok');
+	malformed = true;
+	await button.click();
+	assert.equal(status.dataset.state, 'error');
+	assert.equal(button.disabled, false);
+	assert.equal(result.children[2].children.length, 1, 'A failed probe must clear stale transport results');
 	const contents = await report.load();
 	assert.equal(requests.at(-1), '/tmp/clash/asclash-list-progress.status-abc-123');
 	assert.equal(contents[1].children[1].state, 'unknown', 'An unrelated firewall run must not confirm this application');
