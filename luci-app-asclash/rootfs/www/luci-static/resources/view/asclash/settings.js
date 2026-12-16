@@ -948,7 +948,7 @@ function createModeSelector(currentMode) {
 
 function createFlowOffloadControls() {
     const helper = '/opt/clash/bin/asclash-offload';
-    const modes = { keep: _('Use OpenWrt settings'), off: _('Disabled'), software: _('Software'), hardware: _('Hardware') };
+    const modes = { off: _('Disabled'), software: _('Software'), hardware: _('Hardware') };
     const states = {
         checking: ['pending', _('Checking and reloading the firewall…')],
         ready: ['warning', _('Check connectivity and confirm within 45 seconds. The previous settings are restored if you do not confirm.')],
@@ -962,23 +962,11 @@ function createFlowOffloadControls() {
         'margin-inline-start:auto;padding:3px 8px;border:1px solid ' + PANEL_BORDER +
         ';border-radius:4px;background:' + PANEL_STATUS_BG + ';color:' + PANEL_TEXT + ';overflow-wrap:anywhere;'
     }, _('Not checked'));
-    const light = view_asclash_utils.isLightTheme();
-    const result = E('div', { role: 'status', hidden: '',
-        style: 'margin-top:8px;padding:8px 12px;border-inline-start:4px solid;border-radius:4px;text-align:center;overflow-wrap:anywhere;' });
-    const tones = {
-        pending: ['rgba(127,127,127,.13)', 'inherit', '#888'],
-        success: ['rgba(25,135,84,.14)', light ? '#145232' : '#9ee5bb', '#198754'],
-        warning: ['rgba(255,193,7,.13)', light ? '#856404' : '#fcd34d', '#ffc107'],
-        error: ['rgba(220,53,69,.13)', light ? '#842029' : '#ffc0c7', '#dc3545']
-    };
-    function showResult(tone, message) {
-        const [background, color, accent] = tones[tone];
-        result.style.background = background;
-        result.style.color = color;
-        result.style.borderInlineStartColor = accent;
-        result.textContent = message;
-        result.hidden = !message;
-    }
+    const result = view_asclash_utils.createInlineAlert(view_asclash_utils.isLightTheme());
+    const newProgress = () => view_asclash_utils.createOperationProgress(result.show, [
+        _('The firewall passed validation and was reloaded')
+    ]);
+    let progress = newProgress();
     const mode = E('select', { id: 'asclash-flow-offload', class: 'cbi-input-select', 'aria-labelledby': 'asclash-flow-offload-title' },
         Object.keys(modes).map(key => E('option', { value: key }, modes[key])));
     let timer, busy = false, retryUntil = 0, syncSelection = true, status;
@@ -992,11 +980,11 @@ function createFlowOffloadControls() {
                 E('p', {}, _('Flow offload reduces CPU work for established forwarded connections. Software offload uses the Linux fast path. Hardware offload can use the router’s network hardware, where supported.')),
                 E('p', {}, _('An already offloaded connection can keep using the previous path after firewall rules change. Reconnect the client application to test the new rules.')),
                 E('p', {}, _('Check support validates the firewall and tests a flowtable without applying it. To confirm hardware acceleration, observe a forwarded connection after enabling it.')),
-                E('p', {}, _('Use OpenWrt settings leaves the firewall unchanged. After testing a new mode, confirm it within 45 seconds to save it.'))
+                E('p', {}, _('The selector starts at the mode configured in OpenWrt. After testing a new mode, confirm it within 45 seconds to save it.'))
             ])),
         E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE }, _('Flow offload accelerates forwarded traffic and changes the router-wide OpenWrt firewall setting. In ASClash, enable it only when using Fake-IP with an explicit fake-ip-filter-mode: blacklist, whitelist, or rule. In other modes, including Fake-IP without an explicit filter mode, choose Disabled so acceleration does not bypass ASClash interception rules.')),
         E('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center' }, [mode, check, apply, confirm, preview]),
-        result
+        result.element
     ]);
 
     function updateStatus() {
@@ -1017,25 +1005,31 @@ function createFlowOffloadControls() {
 
     function setControls(trial) {
         const pending = trial === 'ready' || trial === 'checking';
-        mode.disabled = pending;
-        check.disabled = pending || busy;
-        apply.disabled = pending || busy || mode.value === 'keep';
+        mode.disabled = pending || !status;
+        check.disabled = pending || busy || !status;
+        apply.disabled = pending || busy || !status;
         confirm.disabled = busy;
         confirm.style.display = trial === 'ready' ? '' : 'none';
     }
 
-    async function refresh() {
+    async function refresh(showTrial = true) {
         clearTimeout(timer);
         try {
             const response = await fs.exec(helper, ['status']);
             if (response.code !== 0) throw new Error();
             const fields = Object.fromEntries(response.stdout.trim().split('\n').map(line => line.split('|', 2)));
-            if (syncSelection && Object.hasOwn(modes, fields.configured))
+            if (!Object.hasOwn(modes, fields.configured)) throw new Error();
+            if (syncSelection)
                 mode.value = fields.configured;
             status = fields;
             updateStatus();
-            if (fields.trial && Object.hasOwn(states, fields.trial))
-                showResult(...states[fields.trial]);
+            if (showTrial && Object.hasOwn(states, fields.trial)) {
+                const [tone, message] = states[fields.trial];
+                if (fields.trial === 'checking') progress.report(message);
+                else if (fields.trial === 'ready') progress.report(_('Awaiting confirmation'), message, 1);
+                else if (fields.trial === 'applied') progress.showSuccess(message);
+                else progress.showIncomplete(message, tone);
+            }
             setControls(fields.trial);
             if (fields.trial === 'checking' || fields.trial === 'ready') {
                 if (!retryUntil) retryUntil = Date.now() + 60000;
@@ -1055,7 +1049,14 @@ function createFlowOffloadControls() {
     async function action(command, value) {
         if (busy) return;
         busy = true;
-        showResult('pending', command === 'check' ? _('Checking…') : states.checking[1]);
+        let accepted = false;
+        if (command === 'check') result.show(_('Checking…'));
+        else if (command === 'apply') {
+            progress = newProgress();
+            progress.report(states.checking[1]);
+        } else {
+            progress.report(_('Saving the confirmed firewall settings…'), '', 1);
+        }
         if (command === 'apply') {
             syncSelection = true;
             retryUntil = Date.now() + 60000;
@@ -1064,23 +1065,26 @@ function createFlowOffloadControls() {
         try {
             const response = await fs.exec(helper, value ? [command, value] : [command]);
             if (response.code !== 0) throw new Error();
+            accepted = true;
             if (command === 'check') {
-                showResult('success', _('Firewall precheck passed. Hardware acceleration is confirmed only on a forwarded connection.'));
+                result.show(_('Firewall precheck passed. Hardware acceleration is confirmed only on a forwarded connection.'), 'success');
                 return;
             }
         } catch (_error) {
-            showResult('error', command === 'check' ? _('Firewall precheck failed or the selected mode is unavailable.')
-                : _('Could not complete the action. Check the current firewall state.'));
+            if (command === 'check')
+                result.show(_('Firewall precheck failed or the selected mode is unavailable.'), 'error');
+            else
+                progress.showIncomplete(_('Could not complete the action. Check the current firewall state.'), 'error');
         } finally {
             busy = false;
             if (command === 'check') setControls();
-            else await refresh();
+            else await refresh(accepted);
         }
     }
 
     mode.addEventListener('change', () => {
         syncSelection = false;
-        showResult('pending', '');
+        result.show('');
         updateStatus();
         setControls();
     });
@@ -1701,13 +1705,13 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
         placeholder: 'https://github.com/owner/repo/blob/main/direct-subnets.txt',
         style: 'flex:1 1 20rem;min-width:0;max-width:100%;'
     });
-    const cacheStatus = E('div', { class: 'cbi-section-descr asclash-subnet-source-status', 'aria-live': 'polite' });
+    const cacheAlert = view_asclash_utils.createInlineAlert(view_asclash_utils.isLightTheme());
     const sourceRows = E('div', { class: 'asclash-subnet-source-rows' });
     const downloadTarget = 'asclash-direct-subnet-download';
     const downloadFrame = E('iframe', { name: downloadTarget, hidden: '', title: _('Download subnet list') });
     downloadFrame.addEventListener('load', () => {
         const response = downloadFrame.contentDocument?.body?.textContent.trim();
-        if (response) ui.addNotification(null, E('p', {}, _('Could not download the cached subnet list. Update the source and retry.')), 'error');
+        if (response) cacheAlert.show(_('Could not download the cached subnet list. Update the source and retry.'), 'error');
     });
     const addSource = E('button', { type: 'button', class: 'btn', click: saveSource }, _('Add'));
     let currentUrl = savedUrl;
@@ -1750,7 +1754,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
                             if (url.disabled) return;
                             url.disabled = true;
                             updateButton();
-                            cacheStatus.textContent = _('Updating GitHub subnet list…');
+                            cacheAlert.show(_('Updating GitHub subnet list…'));
                             try {
                                 const result = await fs.exec('/opt/clash/bin/clash-rules', ['refresh-direct-subnets', 'source', source]);
                                 if (result.code !== 0) {
@@ -1758,13 +1762,11 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
                                     throw new Error(detail.includes('domain/geosite MRS')
                                         ? _('This MRS file contains domains (geosite). Use an IP-CIDR or geoip list.') : detail);
                                 }
+                                cacheAlert.show(_('GitHub subnet list is ready.'), 'success');
                             } catch (error) {
-                                ui.addNotification(null, E('p', {}, [
-                                    _('Could not update the GitHub subnet list. The previous list remains in use.'),
-                                    error.message ? ' ' + error.message : ''
-                                ]), 'error');
+                                cacheAlert.show(_('Could not update the GitHub subnet list. The previous list remains in use.'), 'error',
+                                    { detail: error.message || '' });
                             } finally {
-                                cacheStatus.textContent = '';
                                 url.disabled = false;
                                 updateButton();
                             }
@@ -1778,7 +1780,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
                             sources = sources.filter(item => item !== source);
                             renderSources();
                             updateButton();
-                            cacheStatus.textContent = _('Restart Clash service after saving changes');
+                            cacheAlert.show(_('Restart Clash service after saving changes'), 'warning');
                             url.focus();
                         }
                     }, '×')
@@ -1794,6 +1796,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
         const requested = [...sources, pending].join(' ');
         url.disabled = true;
         updateButton();
+        cacheAlert.show(_('Saving the GitHub subnet link…'));
         try {
             const path = '/opt/clash/settings';
             const { content: settings, revisions } = await readSettingsSnapshot();
@@ -1811,12 +1814,10 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
             currentUrl = requested;
             sources = requested.split(' ');
             url.value = '';
-            cacheStatus.textContent = '';
+            cacheAlert.show(_('GitHub subnet link saved.'), 'success');
             renderSources();
         } catch (error) {
-            ui.addNotification(null, E('p', {}, [
-                _('Could not save the GitHub subnet link.'), error.message ? ' ' + error.message : ''
-            ]), 'error');
+            cacheAlert.show(_('Could not save the GitHub subnet link.'), 'error', { detail: error.message || '' });
         } finally {
             url.disabled = false;
             updateButton();
@@ -1855,7 +1856,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
             ])),
         E('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, [url, addSource]),
         E('div', { class: 'cbi-section-descr' }, _('Add a link, then use the refresh button next to that source to download it.')),
-        sourceRows, cacheStatus, downloadFrame
+        sourceRows, cacheAlert.element, downloadFrame
     ]);
     return {
         cards: [manualCard, githubCard], input, url, requestedUrl,
@@ -1866,7 +1867,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
             currentUrl = value;
             sources = uniqueGithubSubnetLists(value);
             url.value = '';
-            cacheStatus.textContent = '';
+            cacheAlert.show('');
             updateButton();
             renderSources();
         }
@@ -2580,7 +2581,7 @@ return view.extend({
         const view = E([
             E('style', {}, `
                 .asclash-subnet-source-rows { display:grid;gap:6px;min-width:0; }
-                .asclash-subnet-source-rows:empty, .asclash-subnet-source-status:empty { display:none; }
+                .asclash-subnet-source-rows:empty { display:none; }
                 .asclash-settings-subsection {
                     border-top:1px solid ${PANEL_BORDER}; margin:12px 0 0; padding-top:10px;
                 }

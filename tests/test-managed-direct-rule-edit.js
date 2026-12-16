@@ -241,9 +241,63 @@ function checkInterfaceClearPlacement() {
 		[[false, 'default'], [false, 'auto']]);
 }
 
+async function checkFlowOffloadControls() {
+    const utils = fs.readFileSync(path.join(path.dirname(sourcePath), 'utils.js'), 'utf8');
+    const translate = key => key.includes('%s') ? { format: (...args) => key.replace(/%s/g, () => args.shift()) } : key;
+    const createOperationProgress = new Function('_',
+        utils.slice(utils.indexOf('function createOperationProgress('), utils.indexOf('async function runClashServiceAction(')) +
+        '\nreturn createOperationProgress;')(translate);
+    const events = [], calls = [], elements = new Map();
+    let configured = 'software', trial = '';
+    const start = source.indexOf('function createFlowOffloadControls(');
+    const end = source.indexOf('function createProxyModeSection(', start);
+    const create = new Function('E', '_', 'fs', 'view_asclash_utils', 'settingsFaq', 'setTimeout', 'clearTimeout', `
+        const SETTINGS_DESCRIPTION_STYLE = '', SETTINGS_SUBHEADING_STYLE = '',
+            PANEL_BORDER = '', PANEL_STATUS_BG = '', PANEL_TEXT = '';
+        ${source.slice(start, end)}
+        return createFlowOffloadControls();
+    `);
+    create((tag, attrs, children) => {
+        const node = { tag, attrs, children, style: {}, addEventListener(event, callback) { this[event] = callback; } };
+        if (typeof children === 'string') elements.set(children, node);
+        if (tag === 'select') elements.set('mode', node);
+        return node;
+    }, translate, { async exec(_path, args) {
+        calls.push(args);
+        if (args[0] === 'status') return { code: 0, stdout: `configured|${configured}\nactive|${configured}\ntrial|${trial}` };
+        if (args[0] === 'apply') { configured = args[1]; trial = 'ready'; }
+        if (args[0] === 'confirm') trial = 'applied';
+        return { code: 0 };
+    } }, {
+        isLightTheme: () => true,
+        createInlineAlert: () => ({ element: {}, show: (message, tone, data) => events.push({ message, tone, ...data }) }),
+        createOperationProgress
+    }, () => ({}), () => 0, () => {});
+    await new Promise(setImmediate);
+    const mode = elements.get('mode');
+    assert.deepEqual(mode.children.map(option => option.attrs.value), ['off', 'software', 'hardware']);
+    assert.equal(mode.value, 'software');
+    mode.value = 'hardware';
+    mode.change();
+    await elements.get('Test and apply').attrs.click();
+    assert.deepEqual(calls.at(-2), ['apply', 'hardware']);
+    assert.equal(mode.disabled, true);
+    assert.deepEqual(events.at(-1), {
+        message: 'Awaiting confirmation', tone: 'pending',
+        detail: 'Check connectivity and confirm within 45 seconds. The previous settings are restored if you do not confirm.',
+        completed: 1, total: 2
+    });
+    await elements.get('Keep settings').attrs.click();
+    assert.deepEqual(calls.at(-2), ['confirm']);
+    assert.equal(events.at(-1).tone, 'success');
+    assert.equal(events.at(-1).completed, 2);
+    assert.equal(mode.disabled, false);
+}
+
 (async () => {
 	checkInterfaceClearPlacement();
 	await checkSettingsRestart();
+	await checkFlowOffloadControls();
 	const devices = await helpers.getPermanentDhcpDevices();
 	if (devices.length !== 1 || devices[0].ip !== '192.168.1.110')
 		throw new Error('DHCP host parsing included an ignored or invalid reservation');

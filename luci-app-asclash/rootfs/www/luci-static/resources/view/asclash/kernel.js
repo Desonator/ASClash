@@ -1,7 +1,6 @@
 'use strict';
 'require view';
 'require fs';
-'require ui';
 'require view.asclash.utils';
 
 'require view.asclash.coreidentity as coreIdentity';
@@ -204,26 +203,11 @@ async function runKernelJob(token, args) {
 	throw new Error(_('Kernel installation status is unavailable. Check the system log before retrying.'));
 }
 
-function createKernelCandidatePanel(onApplied) {
+function createKernelCandidatePanel(onApplied, onDiscarded) {
 	const helper = '/opt/clash/bin/asclash-kernel-install';
 	const currentPath = '/opt/clash/config.yaml';
 	const backupPath = '/opt/clash/.kernel-last-config.yaml';
-	const status = E('div', { role: 'status', hidden: '',
-		style: 'margin-top:10px;padding:8px 12px;border-inline-start:4px solid;border-radius:4px;text-align:center;overflow-wrap:anywhere;' });
-	const light = view_asclash_utils.isLightTheme();
-	const tones = {
-		pending: ['rgba(127,127,127,.13)', 'inherit', '#888'],
-		success: ['rgba(25,135,84,.14)', light ? '#145232' : '#9ee5bb', '#198754'],
-		error: ['rgba(220,53,69,.13)', light ? '#842029' : '#ffc0c7', '#dc3545']
-	};
-	function showStatus(message, tone = 'pending') {
-		const [background, color, accent] = tones[tone];
-		status.style.background = background;
-		status.style.color = color;
-		status.style.borderInlineStartColor = accent;
-		status.textContent = message;
-		status.hidden = !message;
-	}
+	const { element: status, show: showStatus } = view_asclash_utils.createInlineAlert(view_asclash_utils.isLightTheme());
 	const editor = E('textarea', { class: 'cbi-input-text', spellcheck: 'false',
 		'aria-label': _('Configuration draft for the candidate kernel'), style: 'display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box;min-height:16rem;resize:vertical;overflow:auto;font-family:monospace;' });
 	const downloadYaml = (data, filename) => {
@@ -282,7 +266,7 @@ function createKernelCandidatePanel(onApplied) {
 			const result = await fs.exec(helper, ['discard', pending]);
 			if (result.code !== 0) throw new Error();
 			await refresh(selected);
-			ui.addNotification(null, E('p', _('Prepared kernel update discarded.')), 'info');
+			onDiscarded();
 		} catch (_error) {
 			showStatus(_('Could not discard the prepared update. Refresh the status and retry.'), 'error');
 		} finally {
@@ -434,9 +418,13 @@ function createKernelManagementSection() {
 	const startStopButton = E('button', { type: 'button', class: 'btn', style: buttonStyle, disabled: '' }, _('Start Service'));
 	const serviceAlert = view_asclash_utils.createInlineAlert(light);
 	const kernelNotice = view_asclash_utils.createInlineAlert(light);
+	const sourceAlert = view_asclash_utils.createInlineAlert(light);
 	const candidatePanel = createKernelCandidatePanel(async () => {
 		await updateKernelNotice();
 		return refreshKernel();
+	}, () => {
+		kernelStartRequired = false;
+		kernelNotice.show(_('Prepared kernel update discarded.'), 'success');
 	});
 
 	const currentSource = E('code', { style: 'display:block;margin:0 0 8px;white-space:normal;overflow-wrap:anywhere;' });
@@ -446,7 +434,8 @@ function createKernelManagementSection() {
 		E('summary', { style: 'padding:8px 10px;cursor:pointer;font-weight:600;overflow-wrap:anywhere;' }, _('Source for the next download')),
 		E('div', { style: `padding:8px 10px;border-top:1px solid ${border};` }, [
 			currentSource,
-			E('div', { style: rowStyle }, [sourceSelect, repoInput, saveButton])
+			E('div', { style: rowStyle }, [sourceSelect, repoInput, saveButton]),
+			sourceAlert.element
 		])
 	]);
 	container.append(
@@ -634,11 +623,11 @@ function createKernelManagementSection() {
 		const nextRepo = sourceSelect.value === 'official' ? OFFICIAL_REPO
 			: sourceSelect.value === 'prizrak' ? PRIZRAK_REPO : repoInput.value.trim();
 		if (nextRepo.toLowerCase() === PAUSED_REPO) {
-			ui.addNotification(null, E('p', _('Meow-rs downloads are paused. Select and save another source.')), 'warning');
+			sourceAlert.show(_('Meow-rs downloads are paused. Select and save another source.'), 'warning');
 			return;
 		}
 		if (!REPO_PATTERN.test(nextRepo)) {
-			ui.addNotification(null, E('p', _('Enter a GitHub repository as owner/repository.')), 'error');
+			sourceAlert.show(_('Enter a GitHub repository as owner/repository.'), 'error');
 			return;
 		}
 		saveButton.disabled = true;
@@ -646,10 +635,10 @@ function createKernelManagementSection() {
 			await saveRepository(nextRepo);
 			repo = nextRepo;
 			currentSource.textContent = repo;
-			ui.addNotification(null, E('p', _('Release source saved: %s').format(repo)), 'success');
+			sourceAlert.show(_('Release source saved: %s').format(repo), 'success');
 			await refresh();
 		} catch (e) {
-			ui.addNotification(null, E('p', _('Failed to save release source: %s').format(e.message)), 'error');
+			sourceAlert.show(_('Failed to save release source: %s').format(e.message), 'error');
 		} finally { saveButton.disabled = false; }
 	});
 	downloadButton.addEventListener('click', async () => {

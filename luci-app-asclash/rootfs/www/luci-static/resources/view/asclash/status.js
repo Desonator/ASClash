@@ -257,6 +257,11 @@ function createASClashUpdateSection() {
     });
     const checkButton = E('button', { 'class': 'btn', 'style': 'margin:0;display:none;' }, _('Check for updates'));
     const updateButton = E('button', { 'class': 'btn cbi-button-action', 'style': 'margin:0;display:none;' }, _('Update ASClash'));
+    const updateAlert = view_asclash_utils.createInlineAlert(view_asclash_utils.isLightTheme());
+    const newProgress = () => view_asclash_utils.createOperationProgress(updateAlert.show, [
+        _('The router accepted the command'), _('The ASClash package was downloaded')
+    ]);
+    let progress = newProgress();
     let updateAvailable = false;
     let pollTimer = null;
     let pollInProgress = false;
@@ -325,6 +330,7 @@ function createASClashUpdateSection() {
             if (phase === 'queued' || phase === 'downloading') {
                 updateObserved = true;
                 setStatus('📥', _('Downloading ASClash package…'));
+                progress.report(_('Downloading ASClash package…'), '', 1);
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
@@ -332,6 +338,7 @@ function createASClashUpdateSection() {
             } else if (phase === 'installing') {
                 updateObserved = true;
                 setStatus('🛠️', _('Installing ASClash update…'));
+                progress.report(_('Installing ASClash update…'), '', 2);
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
@@ -344,6 +351,7 @@ function createASClashUpdateSection() {
                     setStatus('🎉', _('ASClash updated to v%s. Reloading page…').format(version));
                 else
                     setStatus('✅', _('ASClash is up to date.'));
+                progress.showSuccess(needsReload ? _('ASClash updated to v%s. Reloading page…').format(version) : _('ASClash is up to date.'));
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
@@ -355,6 +363,7 @@ function createASClashUpdateSection() {
                 stopPolling();
             } else if (phase === 'failed') {
                 setStatus('❌', _('ASClash update failed. Check the system log.'));
+                progress.showIncomplete(_('ASClash update failed. Check the system log.'), 'error');
                 showAction(checkButton, true);
                 showAction(updateButton, false);
                 checkButton.disabled = false;
@@ -374,6 +383,8 @@ function createASClashUpdateSection() {
 
     async function startUpdate() {
         if (!updateAvailable) return;
+        progress = newProgress();
+        progress.report(_('Starting ASClash update…'));
         checkButton.disabled = true;
         updateButton.disabled = true;
         setStatus('⏳', _('Starting ASClash update…'));
@@ -387,6 +398,7 @@ function createASClashUpdateSection() {
             await pollUpdateStatus();
         } catch (_error) {
             setStatus('❌', _('ASClash update failed. Check the system log.'));
+            progress.showIncomplete(_('ASClash update failed. Check the system log.'), 'error');
             checkButton.disabled = false;
             showAction(checkButton, true);
             showAction(updateButton, false);
@@ -401,6 +413,7 @@ function createASClashUpdateSection() {
         checkButton,
         updateButton
     ]));
+    section.appendChild(updateAlert.element);
 
     setTimeout(async () => {
         const phase = await pollUpdateStatus();

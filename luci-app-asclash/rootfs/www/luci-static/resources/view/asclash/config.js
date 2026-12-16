@@ -3,7 +3,6 @@
 'require fs';
 'require view.asclash.coreidentity as coreIdentity';
 'require view.asclash.dashboard as dashboard';
-'require ui';
 'require view.asclash.utils';
 
 let startStopButton = null;
@@ -247,23 +246,9 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const profile = state.draft || state.profile || {};
     const light = view_asclash_utils.isLightTheme();
     const helper = '/opt/clash/bin/asclash-config-save';
-    const downloadStatus = E('div', {
-        role: 'status', hidden: '',
-        style: 'box-sizing:border-box;padding:8px 10px;border-inline-start:4px solid;border-radius:4px;line-height:1.45;overflow-wrap:anywhere;'
-    });
-    const downloadStyles = {
-        pending: ['rgba(127,127,127,.13)', 'inherit', '#888'],
-        success: ['rgba(25,135,84,.16)', light ? '#145232' : '#9ee5bb', '#198754'],
-        error: ['rgba(255,193,7,.13)', light ? '#856404' : '#fcd34d', '#ffc107']
-    };
-    function showDownloadStatus(tone) {
-        const [background, color, accent] = downloadStyles[tone];
-        downloadStatus.style.background = background;
-        downloadStatus.style.color = color;
-        downloadStatus.style.borderInlineStartColor = accent;
-        downloadStatus.hidden = false;
-    }
-    const activationStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status' });
+    const downloadAlert = view_asclash_utils.createInlineAlert(light);
+    const activationAlert = view_asclash_utils.createInlineAlert(light);
+    const scheduleAlert = view_asclash_utils.createInlineAlert(light);
     const editorAlert = view_asclash_utils.createInlineAlert(light);
     const editorStatus = editorAlert.element;
     const previewStatus = E('div', { hidden: '', class: 'asclash-apply-status asclash-preview-status', 'data-tone': 'warning' }, previewControls);
@@ -316,27 +301,17 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const run = action => async () => {
         if (busy || serviceActionInProgress || !canApply(action)) return;
         const activatesSource = action === 'manual' || action === 'remote';
-        const feedback = action === 'remote-download' ? downloadStatus
-            : (action === 'remote' || action === 'schedule' ? activationStatus : editorStatus);
-        const showFeedback = (message, tone) => {
-            if (feedback === editorStatus) {
-                showEditorStatus(message, tone);
-                return;
-            }
-            feedback.textContent = message;
-            if (action === 'remote-download') showDownloadStatus(tone);
-            else {
-                feedback.dataset.tone = tone;
-                feedback.hidden = false;
-            }
-        };
+        const showFeedback = action === 'remote-download' ? downloadAlert.show
+            : action === 'remote' ? activationAlert.show : action === 'schedule' ? scheduleAlert.show : showEditorStatus;
+        const progress = view_asclash_utils.createOperationProgress(showFeedback, [_('The router accepted the command')]);
+        const waiting = () => progress.report(_('Command accepted'), _('Waiting for the router to finish the configuration operation.'), 1);
         busy = true;
         if (activatesSource) setServiceActionInProgress(true);
         else updateControls();
-        showFeedback(action === 'remote-download' ? _('Downloading and checking the URL configuration…')
+        progress.report(action === 'remote-download' ? _('Downloading and checking the URL configuration…')
             : action === 'schedule' ? _('Saving the update schedule…')
             : (action === 'manual-save' ? _('Checking and saving the local draft…')
-                : _('Checking and applying the selected configuration…')), 'pending');
+                : _('Checking and applying the selected configuration…')));
         let stage, manualContent;
         try {
             const token = Date.now() + '-' + Math.random().toString(36).slice(2);
@@ -375,6 +350,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             const acknowledged = String(result?.stdout || '').trim() === 'started';
             if (!acknowledged && result?.code != null && result.code !== 0)
                 throw new Error(String(result.stderr || result.stdout || '').trim() || _('Could not start the configuration source worker (exit %s).').format(result.code));
+            if (acknowledged || result?.code === 0) waiting();
             stage = null;
             const unknownResult = _('Configuration source result is unknown. Reload the page to check.');
             for (let attempt = 0; ; attempt++) {
@@ -384,11 +360,12 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                 } else {
                     if (!activatesSource) throw new Error(unknownResult);
                     if (attempt === 90)
-                        showFeedback(_('Configuration activation is taking longer than expected. Waiting for the result…'), 'pending');
+                        progress.report(_('Configuration activation is taking longer than expected. Waiting for the result…'));
                     const reply = await L.resolveDefault(fs.exec(helper, ['source', 'job-status', token]), null);
                     status = reply?.code === 0 ? (reply.stdout || '') : '';
                 }
                 const [job, outcome] = status.trim().split('|');
+                if (job === token && outcome === 'queued' && attempt < 90) waiting();
                 if (job === token && outcome !== 'queued') {
                     if (outcome === 'unknown') throw new Error(unknownResult);
                     if (outcome !== 'done') throw new Error(outcome || _('Configuration source operation failed'));
@@ -397,17 +374,17 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }
             if (activatesSource) {
-                showFeedback(_('Configuration applied. Refreshing status…'), 'success');
+                progress.showSuccess(_('Configuration applied. Refreshing status…'));
                 window.location.reload();
                 return;
             }
             if (action === 'manual-save') manualSaved(manualContent);
             if (action === 'remote-download') await remoteSaved();
-            showFeedback(action === 'remote-download' ? _('Configuration downloaded and validated. The preview is ready to review.')
+            progress.showSuccess(action === 'remote-download' ? _('Configuration downloaded and validated. The preview is ready to review.')
                 : action === 'schedule' ? _('Update schedule saved.')
-                : _('Configuration saved. The running service has not changed.'), 'success');
+                : _('Configuration saved. The running service has not changed.'));
         } catch (e) {
-            showFeedback(localizeConfigSourceError(e.message || String(e)), action === 'remote-download' ? 'error' : 'warning');
+            progress.showIncomplete(localizeConfigSourceError(e.message || String(e)), action === 'remote-download' ? 'error' : 'warning');
         } finally {
             if (stage) await view_asclash_utils.discardStagedConfig(stage);
             busy = false;
@@ -522,7 +499,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const sourceRowStyle = 'display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;min-width:0;';
     const remoteFields = E('div', { style: 'gap:10px;margin-top:8px;min-width:0;' }, [
         E('div', { style: sourceRowStyle }, [rows[0], download]),
-        downloadStatus,
+        downloadAlert.element,
         E('div', { style: 'display:grid;gap:6px;min-width:0;padding-top:10px;border-top:1px solid rgba(127,127,127,.3);' }, [
             E('div', { style: sourceRowStyle }, [
                 E('div', { style: 'display:grid;gap:4px;min-width:0;flex:0 1 17rem;' }, [
@@ -531,12 +508,13 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                 ...rows.slice(1),
                 routerClock,
                 saveSchedule
-            ])
+            ]),
+            scheduleAlert.element
         ])
     ]);
     const remoteActions = E('div', { style: 'text-align:center;' }, [
         E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [copy, activateRemote]),
-        activationStatus
+        activationAlert.element
     ]);
     const localActions = E('div', { style: 'text-align:center;' }, [
         E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [...(urlEnabled && additionalLocalButtons.length === 0 ? [save, activateLocal] : additionalLocalButtons)]),
@@ -613,7 +591,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         body
     ]);
     const actions = E('div', { style: 'margin:10px 0;' }, [remoteActions, localActions]);
-    return { source, actions, updateControls, showEditorStatus };
+    return { source, actions, updateControls, showEditorStatus, showActivationStatus: activationAlert.show };
 }
 
 function compareFakeIPEntries(current, proposed) {
@@ -1282,7 +1260,7 @@ return view.extend({
                 if (action === 'manual' || action === 'manual-save') return editor && manualBuffer !== null && fakeIPBase === null;
                 if (action === 'remote' && manualBuffer !== null &&
                     manualBuffer.trim() !== initialManual.trim()) {
-                    ui.addNotification(null, E('p', _('Save manual changes before switching configuration source.')), 'warning');
+                    sourcePanel.showActivationStatus(_('Save manual changes before switching configuration source.'), 'warning');
                     return false;
                 }
                 return true;

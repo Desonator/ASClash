@@ -1952,6 +1952,30 @@ msgstr "Служба Clash запускается…"
 msgid "Service operation progress"
 msgstr "Ход операции со службой"
 
+msgid "GitHub subnet link saved."
+msgstr "Ссылка на список подсетей GitHub сохранена."
+
+msgid "GitHub subnet list is ready."
+msgstr "Список подсетей GitHub готов."
+
+msgid "Saving the GitHub subnet link…"
+msgstr "Сохраняем ссылку на список подсетей GitHub…"
+
+msgid "Saving the confirmed firewall settings…"
+msgstr "Сохраняем подтверждённые настройки firewall…"
+
+msgid "The ASClash package was downloaded"
+msgstr "Пакет ASClash загружен"
+
+msgid "The firewall passed validation and was reloaded"
+msgstr "Firewall прошёл проверку и был перезагружен"
+
+msgid "The selector starts at the mode configured in OpenWrt. After testing a new mode, confirm it within 45 seconds to save it."
+msgstr "По умолчанию выбран режим, настроенный в OpenWrt. После проверки нового режима подтвердите его в течение 45 секунд, чтобы сохранить."
+
+msgid "Waiting for the router to finish the configuration operation."
+msgstr "Ожидаем, пока роутер завершит операцию с конфигурацией."
+
 msgid "Configuration applied. Clash is running and firewall lists are up to date."
 msgstr "Конфигурация применена. Clash работает, списки firewall актуальны."
 

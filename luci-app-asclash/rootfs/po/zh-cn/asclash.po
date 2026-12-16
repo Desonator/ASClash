@@ -1935,6 +1935,30 @@ msgstr "Clash 正在启动…"
 msgid "Service operation progress"
 msgstr "服务操作进度"
 
+msgid "GitHub subnet link saved."
+msgstr "GitHub 子网列表链接已保存。"
+
+msgid "GitHub subnet list is ready."
+msgstr "GitHub 子网列表已就绪。"
+
+msgid "Saving the GitHub subnet link…"
+msgstr "正在保存 GitHub 子网列表链接…"
+
+msgid "Saving the confirmed firewall settings…"
+msgstr "正在保存已确认的防火墙设置…"
+
+msgid "The ASClash package was downloaded"
+msgstr "ASClash 软件包已下载"
+
+msgid "The firewall passed validation and was reloaded"
+msgstr "防火墙已通过验证并重新加载"
+
+msgid "The selector starts at the mode configured in OpenWrt. After testing a new mode, confirm it within 45 seconds to save it."
+msgstr "初始选择为 OpenWrt 当前配置的模式。测试新模式后，请在 45 秒内确认以保存。"
+
+msgid "Waiting for the router to finish the configuration operation."
+msgstr "正在等待路由器完成配置操作。"
+
 msgid "Configuration applied. Clash is running and firewall lists are up to date."
 msgstr "配置已应用。Clash 正在运行，防火墙列表已是最新状态。"
 

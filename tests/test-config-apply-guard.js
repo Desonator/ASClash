@@ -181,8 +181,8 @@ async function checkManualActionsAreExclusive() {
         ${config.slice(editorStart, editorEnd)}
         let busy = false;
         const fields = {}, scheduleMode = { value: 'never' };
-        const activationStatus = { dataset: {} }, editorStatus = { dataset: {} };
         const showEditorStatus = (message, tone) => editorFeedback.push({ message, tone });
+        const activationAlert = { show: showEditorStatus }, scheduleAlert = activationAlert, downloadAlert = activationAlert;
         const canApply = () => true, readManual = () => 'mode: rule', updateControls = updateConfigControls;
         const helper = '/opt/clash/bin/asclash-config-save';
         ${config.slice(sourceStart, sourceEnd)}
@@ -271,6 +271,8 @@ async function checkManualActionsAreExclusive() {
         assert.deepEqual(calls, [firstCommand]);
         if (first === 'activateLocal')
             assert.deepEqual(editorFeedback.map(event => event.tone), ['pending', 'warning']);
+        if (first === 'activateRemote' && slowResult === 'done')
+            assert.deepEqual(editorFeedback.map(event => event.tone), ['pending', 'pending', 'pending', 'success']);
         assert.equal(sourceWrites, first === 'activateLocal' || first === 'activateRemote' ? 1 : 0);
         assert.equal(statusReads, slowResult ? 90 : 0);
         assert.equal(jobStatusReads, slowResult ? 3 : 0);
@@ -314,6 +316,59 @@ async function checkServiceStateTransaction() {
         assert.equal(tones.at(-1), tone);
         assert.equal(button.disabled, false);
         assert.equal(button.textContent, label);
+    }
+}
+
+async function checkSourceOperationProgress() {
+    const start = config.indexOf('const run = action => async () =>');
+    const end = config.indexOf('const download =', start);
+    const createRun = new Function('fs', 'view_asclash_utils', '_', 'L', 'setTimeout', 'alerts', 'remoteSaved', `
+        let busy = false;
+        const serviceActionInProgress = false, canApply = () => true, updateControls = () => {};
+        const fields = { url: { value: 'https://example.org/config.yaml' }, dailyAt: { value: '07:30' } };
+        const scheduleMode = { value: 'daily' };
+        const helper = '/opt/clash/bin/asclash-config-save';
+        const [downloadAlert, scheduleAlert] = alerts;
+        ${config.slice(start, end)}
+        return run;
+    `);
+    for (const [action, outcome] of [['remote-download', 'done'], ['schedule', 'done'], ['remote-download', 'Rejected YAML']]) {
+        const events = { 'remote-download': [], schedule: [] };
+        const alerts = Object.values(events).map(list => ({ show: (message, tone, options) => list.push({ message, tone, options }) }));
+        let token, statusReads = 0, previews = 0;
+        const run = createRun({
+            async exec(_path, args) {
+                assert.deepEqual(args.slice(0, 2), ['source', 'start']);
+                token = args[2];
+                assert.equal(args[3], action);
+                return { code: 0, stdout: 'started' };
+            },
+            async read() {
+                statusReads++;
+                return statusReads === 1 ? 'stale-token|done' : token + '|' + outcome;
+            }
+        }, {
+            createOperationProgress,
+            async writeFile(_path, data) { assert.equal(JSON.parse(data).dailyAt, '07:30'); }
+        }, message => message.includes('%s') ? { format: value => message.replace('%s', value) } : message,
+        { resolveDefault: (promise, fallback) => promise.catch(() => fallback) }, resolve => resolve(), alerts,
+        async () => { previews++; });
+
+        await run(action)();
+        assert.equal(statusReads, 2);
+        assert.equal(previews, action === 'remote-download' && outcome === 'done' ? 1 : 0);
+        const [initial, accepted, result] = events[action];
+        assert.equal(events[action === 'remote-download' ? 'schedule' : 'remote-download'].length, 0);
+        assert.deepEqual(initial.options, { detail: undefined, completed: 0, total: 2 });
+        assert.equal(accepted.options.completed, 1);
+        if (outcome === 'done') {
+            assert.equal(result.tone, 'success');
+            assert.equal(result.options.completed, 2);
+        } else {
+            assert.equal(result.tone, 'error');
+            assert.equal(result.message, outcome);
+            assert.equal(result.options.detail, 'Last confirmed stage: The router accepted the command');
+        }
     }
 }
 
@@ -791,6 +846,7 @@ async function checkSettingsFormSnapshot() {
     await checkRequestedApply();
     await checkFastManualRestart();
     await checkManualActionsAreExclusive();
+    await checkSourceOperationProgress();
     await checkServiceStateTransaction();
     checkInlineAlert();
     await checkServiceActionAlerts();

@@ -144,7 +144,8 @@ async function checkDraftOnSourceSwitch() {
 		'\nreturn createKernelCandidatePanel();');
 	const translate = value => value.includes('%s') ? { format: text => value.replace('%s', text) } : value;
 	const panel = makePanel(fsMock, createElement, translate,
-		{ isLightTheme: () => true, writeFile: async () => {}, discardStagedConfig: async () => {} },
+		{ isLightTheme: () => true, createInlineAlert: () => ({ element: createElement('div', {}), show() {} }),
+		  writeFile: async () => {}, discardStagedConfig: async () => {} },
 		async (_token, args) => { jobs.push(args); return 'checked'; }, 'paused/repo');
 	const check = buttons.get('Save and check draft');
 	const activate = buttons.get('Switch kernel and configuration');
@@ -197,9 +198,11 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 			isLightTheme: () => true,
 			createInlineAlert: () => {
 				const element = {};
-				const notice = elements.has('service alerts');
+				const key = !elements.has('service alerts') ? 'service alerts'
+					: !elements.has('kernel install alert') ? 'kernel install alert' : 'release source alert';
+				const notice = key !== 'service alerts';
 				if (notice) element.hidden = true;
-				elements.set(notice ? 'kernel install alert' : 'service alerts', element);
+				elements.set(key, element);
 				return { element, show: (text, tone) => {
 					Object.assign(element, { text, tone });
 					if (notice) element.hidden = !text;
