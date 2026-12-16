@@ -92,6 +92,10 @@ func TestOnlyManagedDNSLoop(t *testing.T) {
 		wantLoop        bool
 	}{
 		{"default", "53", "nameserver: [127.0.0.1]", true},
+		{"IPv4 loopback with implicit port", "53", "nameserver: [127.0.0.2]", true},
+		{"IPv4 loopback TCP with custom port", "8053", "nameserver: ['tcp://127.255.0.1:8053']", true},
+		{"non-loopback IPv4", "53", "nameserver: ['udp://128.0.0.1:53']", false},
+		{"IPv6 loopback", "53", "nameserver: ['udp://[::1]:53']", false},
 		{"managed", "53", "nameserver: ['udp://127.0.0.1:53', 'tcp://127.0.0.1:53']", true},
 		{"custom managed port", "8053", "nameserver: ['127.0.0.1:8053']", true},
 		{"separate WAN resolver", "53", "nameserver: ['udp://127.0.0.1:1053']", false},

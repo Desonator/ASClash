@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +24,7 @@ import (
 
 // Decode the DNS section, not the provider paths. Check only a known local loop.
 // The probe address differs from the bind address for a wildcard listener.
-func dnsListenerSpec(input io.Reader, dnsmasqPort ...string) (string, error) {
+func dnsListenerSpec(input io.Reader, managedDNS ...string) (string, error) {
 	var config struct {
 		DNS struct {
 			Enable           bool
@@ -64,9 +65,13 @@ func dnsListenerSpec(input io.Reader, dnsmasqPort ...string) (string, error) {
 		probe = netip.MustParseAddr("127.0.0.1")
 	}
 	spec := fmt.Sprintf("%s|%s|%d", address, probe, port)
-	if len(dnsmasqPort) == 1 && dnsmasqPort[0] != "" && len(config.DNS.Fallback) == 0 &&
+	var listenAddresses []string
+	if len(managedDNS) == 2 {
+		listenAddresses = strings.Fields(managedDNS[1])
+	}
+	if len(managedDNS) > 0 && managedDNS[0] != "" && len(config.DNS.Fallback) == 0 &&
 		len(config.DNS.NameserverPolicy) == 0 && len(config.DNS.DirectNameserver) == 0 &&
-		onlyManagedDNS(config.DNS.Nameserver, dnsmasqPort[0]) {
+		onlyManagedDNS(config.DNS.Nameserver, managedDNS[0], listenAddresses) {
 		return "loop|" + spec, nil
 	}
 	return spec, nil
@@ -74,10 +79,11 @@ func dnsListenerSpec(input io.Reader, dnsmasqPort ...string) (string, error) {
 
 // Only literal IPv4 loopback TCP/UDP DNS to the managed port is conclusive.
 // Do not resolve names or interpret encrypted URLs, routing fragments or policies.
-func onlyManagedDNS(servers []string, port string) bool {
+func onlyManagedDNS(servers []string, port string, addresses []string) bool {
 	if len(servers) == 0 {
 		return false
 	}
+	wildcard := len(addresses) == 0 || slices.Contains(addresses, "0.0.0.0")
 	for _, server := range servers {
 		server = strings.TrimSpace(server)
 		if strings.Contains(server, "://") {
@@ -89,10 +95,17 @@ func onlyManagedDNS(servers []string, port string) bool {
 			}
 			server = endpoint.Host
 		}
-		if server == "127.0.0.1" {
-			server += ":53"
+		host, upstreamPort := server, "53"
+		if strings.Contains(server, ":") {
+			var err error
+			host, upstreamPort, err = net.SplitHostPort(server)
+			if err != nil {
+				return false
+			}
 		}
-		if server != "127.0.0.1:"+port {
+		address, err := netip.ParseAddr(host)
+		if err != nil || !address.Is4() || !address.IsLoopback() || upstreamPort != port ||
+			(!wildcard && !slices.Contains(addresses, address.String())) {
 			return false
 		}
 	}
@@ -118,16 +131,16 @@ func dnsReducedReader(file io.ReaderAt, size int64) (io.Reader, bool) {
 		io.NewSectionReader(file, int64(end), size-int64(end))), true
 }
 
-func dnsListenerFileSpec(file *os.File, info os.FileInfo, dnsmasqPort ...string) (string, error) {
+func dnsListenerFileSpec(file *os.File, info os.FileInfo, managedDNS ...string) (string, error) {
 	if reduced, ok := dnsReducedReader(file, info.Size()); ok {
-		if spec, err := dnsListenerSpec(reduced, dnsmasqPort...); err == nil {
+		if spec, err := dnsListenerSpec(reduced, managedDNS...); err == nil {
 			// Same open file, and no result reused across config revisions.
 			if after, err := file.Stat(); err == nil && after.Size() == info.Size() && after.ModTime().Equal(info.ModTime()) {
 				return spec, nil
 			}
 		}
 	}
-	return dnsListenerSpec(file, dnsmasqPort...)
+	return dnsListenerSpec(file, managedDNS...)
 }
 
 func runDNSListener(args []string, output io.Writer) error {
@@ -154,7 +167,7 @@ func runDNSListener(args []string, output io.Writer) error {
 		return err
 	}
 
-	if (len(args) == 2 || len(args) == 3) && args[0] == "config" {
+	if len(args) >= 2 && len(args) <= 4 && args[0] == "config" {
 		file, err := os.Open(args[1])
 		if err != nil {
 			return errors.New("could not open configuration for the DNS listener check")
@@ -197,7 +210,7 @@ func runDNSListener(args []string, output io.Writer) error {
 			return conn.Close()
 		}
 	}
-	return errors.New("usage: dns-listener config FILE [MANAGED_PORT] | probe tcp|udp IPv4 PORT | ready PORT IPv4 [IPv4 ...]")
+	return errors.New("usage: dns-listener config FILE [MANAGED_PORT [LISTEN_ADDRESSES]] | probe tcp|udp IPv4 PORT | ready PORT IPv4 [IPv4 ...]")
 }
 
 func probeLocalDNSListener(host, port string) error {

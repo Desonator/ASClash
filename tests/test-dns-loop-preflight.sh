@@ -21,9 +21,9 @@ uci() {
     esac
 }
 expect() {
-    local wanted="$1" upstream="$2" actual=0
-    printf "dns:\n  enable: true\n  listen: '127.0.0.1:7874'\n  nameserver: ['udp://127.0.0.1:%s']\n" \
-        "$upstream" > "$work/config.yaml"
+    local wanted="$1" upstream="$2" host="${3:-127.0.0.1}" actual=0
+    printf "dns:\n  enable: true\n  listen: '127.0.0.1:7874'\n  nameserver: ['udp://%s:%s']\n" \
+        "$host" "$upstream" > "$work/config.yaml"
     asclash_dns_spec "$work/config.yaml" >"$work/spec" 2>"$work/err" || actual=$?
     [ "$actual" -eq "$wanted" ] || { printf "expected %s got %s for %s\n" "$wanted" "$actual" "$upstream"; cat "$work/spec" "$work/err"; return 1; }
     if [ "$wanted" -eq 24 ]; then
@@ -41,6 +41,13 @@ PORT=0 expect 0 53
 PRIMARY=no expect 0 53
 DISABLED=1 expect 0 53
 LISTEN_ADDRESS=192.0.2.1 expect 0 53
+LISTEN_ADDRESS=127.0.0.1 expect 24 53
+expect 24 53 127.0.0.2
+LISTEN_ADDRESS=0.0.0.0 expect 24 53 127.0.0.2
+LISTEN_ADDRESS=127.0.0.1 expect 0 53 127.0.0.2
+LISTEN_ADDRESS='192.0.2.1 127.0.0.2' expect 24 53 127.0.0.2
+PORT=8053 LISTEN_ADDRESS=127.0.0.2 expect 24 8053 127.0.0.2
+LISTEN_ADDRESS=127.0.0.2 expect 0 1053 127.0.0.2
 SERVERS='192.0.2.53' expect 24 53
 SERVERS='127.0.0.1#7874 192.0.2.53' expect 24 53
 SERVERS='/lan/192.0.2.53' expect 24 53

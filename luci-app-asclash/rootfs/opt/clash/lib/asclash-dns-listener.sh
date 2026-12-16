@@ -6,16 +6,16 @@ asclash_general_dns_servers() {
 }
 
 asclash_dns_spec() {
-    local section='dhcp.@dnsmasq[0]' port= spec
-    # setup_dns owns only the first dnsmasq instance. Do not infer a loop
-    # for an absent/disabled instance or a custom loopback binding.
+    local section='dhcp.@dnsmasq[0]' port= addresses= spec
+    # setup_dns owns only the first dnsmasq instance. Pass its address list
+    # separately so explicit bindings are checked against the core upstreams.
     if uci -q get "$section" >/dev/null &&
-       [ "$(uci -q get "$section.disabled" || :)" != 1 ] &&
-       [ -z "$(uci -q get "$section.listen_address" || :)" ]; then
+       [ "$(uci -q get "$section.disabled" || :)" != 1 ]; then
         port=$(uci -q get "$section.port" || printf 53)
         case "$port" in 0|*[!0-9]*) port= ;; esac
+        addresses=$(uci -q get "$section.listen_address" || :)
     fi
-    spec=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener config "$1" "$port") || return 1
+    spec=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener config "$1" "$port" "$addresses") || return 1
     case "$spec" in
         loop\|*) ;;
         *) printf '%s' "$spec"; return 0 ;;
