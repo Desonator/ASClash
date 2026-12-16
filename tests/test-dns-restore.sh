@@ -7,7 +7,8 @@ TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
 sed -n -e '/^restore_dns() {/,/^}/p' -e '/^restore_dnsmasq() {/,/^}/p' "$INIT_SCRIPT" > "$TEST_DIR/restore.sh"
-sed -n -e '/^write_dns_backup() {/,/^}/p' -e '/^setup_dns() {/,/^}/p' "$INIT_SCRIPT" >> "$TEST_DIR/restore.sh"
+sed -n -e '/^write_dns_backup() {/,/^}/p' -e '/^general_dns_servers() {/,/^}/p' \
+    -e '/^setup_dns() {/,/^}/p' -e '/^dns_settings_match() {/,/^}/p' "$INIT_SCRIPT" >> "$TEST_DIR/restore.sh"
 
 cat > "$TEST_DIR/test.sh" <<'EOF'
 #!/bin/sh
@@ -40,6 +41,7 @@ uci() {
       DNS_SERVERS=$(printf '%s\n' "$DNS_SERVERS" | tr ' ' '\n' |
         grep -F -x -v "$value" | paste -sd ' ' -)
       ;;
+    add_list) DNS_SERVERS="${DNS_SERVERS:+$DNS_SERVERS }${2#*=}" ;;
     set)
       case "$2" in
         dhcp.@dnsmasq\[0\].cachesize=*) DNS_CACHESIZE=${2#*=} ;;
@@ -62,6 +64,14 @@ if [ "${7:-false}" = true ]; then
   DNS_NORESOLV=0
   setup_dns '127.0.0.1#7874'
   grep -Fxq 'DNS_SERVER_OWNED=0' "$DNS_BACKUP_FILE"
+  dns_settings_match '127.0.0.1#7874'
+  case "$3" in
+    */lan/*)
+      [ "$DNS_SERVERS" = '/lan/192.168.1.1 127.0.0.1#7874' ]
+      setup_dns '127.0.0.1#7874'
+      [ "$DNS_SERVERS" = '/lan/192.168.1.1 127.0.0.1#7874' ]
+      ;;
+  esac
 fi
 if [ "${6:-false}" = true ]; then
   if restore_dnsmasq; then
@@ -100,5 +110,8 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/external-backup" '9.9.9
 
 sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/existing-default" \
 	'127.0.0.1#7874' false '127.0.0.1#7874' false true
+sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/shared-wan" \
+	'/lan/192.168.1.1 127.0.0.1#1053 127.0.0.1#7874 /#/9.9.9.9 /*/9.9.9.10 /./9.9.9.11' false \
+	'/lan/192.168.1.1 127.0.0.1#1053 127.0.0.1#7874 /#/9.9.9.9 /*/9.9.9.10 /./9.9.9.11' true true
 
 printf '%s\n' 'DNS restore ownership and backup-retention tests passed.'

@@ -2163,7 +2163,6 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 	proxyItemIndent, proxyFieldIndent := -1, -1
 	var providerFields map[string]bool
 	providers := &result.Providers
-	var inGroupedRules bool
 	var pending []string
 	var anchors map[string]*firewallAnchor
 	var openAnchors []*firewallAnchor
@@ -2312,20 +2311,6 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 				source, pending = lines[0], append(lines[1:], pending...)
 			}
 		}
-		// Match the section boundaries of the original grouped extractor.
-		switch {
-		case strings.TrimRight(source, space) == "rules:":
-			inGroupedRules = true
-		case source != "" && !strings.ContainsRune(space, rune(source[0])) && strings.IndexByte(source[1:], ':') >= 0:
-			inGroupedRules = false
-		case inGroupedRules:
-			item, _, _ := strings.Cut(source, "#")
-			item, found := strings.CutPrefix(strings.Trim(item, space), "-")
-			item = strings.TrimLeft(item, space)
-			if found && strings.HasPrefix(item, "AND,") {
-				result.groupedInputs = append(result.groupedInputs, item)
-			}
-		}
 		raw := stripConfigComment(source)
 		line := strings.Trim(raw, space)
 		if line == "" {
@@ -2395,13 +2380,17 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 			}
 		}
 		if line == "-" || strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "-\t") {
-			legacyLine, _, _ := strings.Cut(strings.TrimSpace(source), "#")
-			legacyItem := strings.TrimSpace(legacyLine[1:])
 			if section == "rules" {
-				result.Rules = append(result.Rules, configScalar(strings.TrimSpace(line[1:])))
-				result.firewallRules = append(result.firewallRules, legacyItem)
+				rule := configScalar(strings.TrimSpace(line[1:]))
+				result.Rules = append(result.Rules, rule)
+				result.firewallRules = append(result.firewallRules, rule)
+				if strings.HasPrefix(rule, "AND,") {
+					result.groupedInputs = append(result.groupedInputs, rule)
+				}
 				continue
 			}
+			legacyLine, _, _ := strings.Cut(strings.TrimSpace(source), "#")
+			legacyItem := strings.TrimSpace(legacyLine[1:])
 			if section == "dns" && filterIndent > 0 && indent >= filterIndent {
 				result.fakeIPFilter = append(result.fakeIPFilter, strings.Trim(legacyItem, "'\""))
 				continue

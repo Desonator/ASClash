@@ -820,9 +820,32 @@ proxy-groups:
 			"AND,((IP-CIDR,192.0.2.0/24),(NETWORK,tcp),(DST-PORT,443)),PROXY",
 			"DOMAIN,example.test,group #1",
 		},
+		groupedInputs: []string{"AND,((IP-CIDR,192.0.2.0/24),(NETWORK,tcp),(DST-PORT,443)),PROXY"},
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("readFirewallConfig = %#v, %v; want %#v", got, err, want)
+	}
+}
+
+func TestFirewallRulesUseDecodedRuleScalars(t *testing.T) {
+	input := `dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-filter-mode: rule
+rules:
+  - 'IP-CIDR,192.0.2.0/24,PROXY,no-resolve' # comment
+  - "AND,((NETWORK,udp),(DST-PORT,443),(IP-CIDR,203.0.113.0/24,no-resolve)),QUIC"
+`
+	config, err := readFirewallConfig(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.deriveRules()
+	if !reflect.DeepEqual(config.PlainCIDRs, []string{"192.0.2.0/24"}) {
+		t.Fatalf("plain CIDRs = %v", config.PlainCIDRs)
+	}
+	if !reflect.DeepEqual(config.GroupedRules, []string{"IP-CIDR:203.0.113.0/24|udp|443|QUIC"}) {
+		t.Fatalf("grouped rules = %v", config.GroupedRules)
 	}
 }
 

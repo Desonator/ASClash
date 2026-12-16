@@ -73,7 +73,7 @@ start() {
             *) return 1 ;;
         esac
     }
-    restore_dnsmasq() { record restore; [ "${dns_fail:-false}" = false ]; }
+    restore_dnsmasq() { record "restore${1:+:$1}"; [ "${dns_fail:-false}" = false ]; }
     remove_firewall_rules() { record firewall; [ "${firewall_fail:-false}" = false ]; }
     stop_device_bypass_dns() { record bypass; }
 
@@ -92,9 +92,15 @@ start() {
 
     for state in unregistered triggers-only; do
         recover_core
-        [ "$(cat "$work/calls")" = restore ]
+        printf '%s\n' firewall bypass restore > "$work/expected"
+        cmp "$work/expected" "$work/calls"
         : > "$work/calls"
     done
+    state=unregistered
+    if firewall_fail=true recover_core; then exit 1; fi
+    printf '%s\n' firewall restore:keep-backup > "$work/expected"
+    cmp "$work/expected" "$work/calls"
+    : > "$work/calls"
 
     state=failed
     if dns_fail=true recover_core; then exit 1; fi
@@ -314,6 +320,25 @@ udp 0 0 127.0.0.1:53 0.0.0.0:* 11/dnsmasq"
     wait_for_main_dnsmasq " 19 "
 )
 (
+    eval "$(sed -n -e '/^restart_dnsmasq() {/,/^}/p' -e '/^restore_dnsmasq() {/,/^}/p' "$script" |
+        sed 's@/etc/init.d/dnsmasq@mock_dnsmasq_init@g')"
+    DNS_BACKUP_FILE="$work/dns-ready-backup"
+    : > "$DNS_BACKUP_FILE"
+    uci() { printf '%s\n' "${port:-53}"; }
+    main_dnsmasq_listener_pids() { printf '%s\n' 41; }
+    wait_for_main_dnsmasq() { [ "$1" = " 41 " ] && [ "${ready:-false}" = true ]; }
+    mock_dnsmasq_init() { [ "$1" = restart ]; }
+    restore_dns() { :; }
+    if restart_dnsmasq || restore_dnsmasq; then exit 1; fi
+    [ -f "$DNS_BACKUP_FILE" ]
+    ready=true restore_dnsmasq keep-backup
+    [ -f "$DNS_BACKUP_FILE" ]
+    ready=true restore_dnsmasq
+    [ ! -f "$DNS_BACKUP_FILE" ]
+    if port=0 restart_dnsmasq; then exit 1; fi
+    port=0 restart_dnsmasq allow-disabled
+)
+(
     : > "$work/calls"
     stop() { record unexpected-stop; }
     if ASCLASH_TEST_PREFLIGHT_STATUS=1 restart; then exit 1; fi
@@ -404,6 +429,8 @@ cmp "$work/expected" "$work/calls"
     eval "$(sed -n '/^apply_dns_and_confirm_policy() (/,/^)/p' "$script" |
         sed -e "s@/tmp/clash/grouped-refresh-policy.sources@$work/reuse.sources@g"             -e "s@/tmp/clash/.startup-dns@$work/.startup-dns@g")"
     printf '%s\n' fixture > "$work/reuse.sources"
+    DNS_BACKUP_FILE="$work/reuse.dns.backup"
+    printf '%s\n' 'DNS_SUPPRESSED_SERVER=192.0.2.53' > "$DNS_BACKUP_FILE"
     : > "$work/calls"
     changed=false
     uci() {
@@ -413,7 +440,9 @@ cmp "$work/expected" "$work/calls"
         else
             printf '\toption cachesize %s\n\toption noresolv %s\n' "'150'" "'0'"
         fi
-        printf "\tlist server '192.0.2.53'\n"
+        if [ "$changed" = true ]; then
+            printf "\tlist server '192.0.2.53'\n"
+        fi
         printf "config dhcp 'lan'\n\toption interface 'lan'\n"
         if [ "$changed" = true ] && [ "${unrelated:-false}" = true ]; then
             printf "\toption leasetime '1h'\n"
@@ -433,5 +462,9 @@ cmp "$work/expected" "$work/calls"
     : > "$work/calls"
     unrelated=true apply_dns_and_confirm_policy restore 127.0.0.1#7874
     [ ! -s "$work/calls" ]
+    if matching=false apply_dns_and_confirm_policy setup 127.0.0.1#7874; then
+        echo 'DNS setup succeeded despite a failed readback' >&2
+        exit 1
+    fi
 )
 printf '%s\n' 'DNS restart and readiness ordering passed.'

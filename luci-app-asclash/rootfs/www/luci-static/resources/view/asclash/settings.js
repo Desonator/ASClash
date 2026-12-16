@@ -9,6 +9,15 @@
 
 view_asclash_utils.bumpRpcTimeout();
 
+async function quicPolicyNeedsRestart(blockQuic) {
+    const result = await L.resolveDefault(fs.exec('/usr/sbin/nft',
+        ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']), null);
+    if (!result || result.code !== 0 || !/\bchain CLASH_MARK\s*\{/.test(result.stdout || ''))
+        return false;
+    const rejected = /^\s*udp dport 443 reject\s*$/m.test(result.stdout);
+    return rejected !== blockQuic;
+}
+
 async function restartSettingsService() {
     const token = Date.now() + '-' + Math.random().toString(36).slice(2);
     // The RPC reply can be lost after the worker accepts the request.
@@ -2329,7 +2338,7 @@ return view.extend({
             });
         });
 
-        let restartPending = false;
+        let restartPending = await quicPolicyNeedsRestart(settings.blockQuic);
         const saveFeedback = E('div', {
             role: 'status', hidden: '',
             style: 'margin:0 0 12px;padding:8px 12px;border-inline-start:4px solid;border-radius:4px;text-align:start;'
@@ -2341,6 +2350,7 @@ return view.extend({
             saveFeedback.textContent = restartPending ? _('Settings saved. Restart the Clash service to apply changes.') : message;
             saveFeedback.hidden = false;
         }
+        if (restartPending) showSaveFeedback('');
         const saveButton = E('button', {
             'class': 'btn',
             'click': async function() {
@@ -2432,6 +2442,7 @@ return view.extend({
                     if (success) {
                         if (success.settingsRevision) settingsBaseline.revision = success.settingsRevision;
                         Object.assign(settings, success.interfaceSettings);
+                        settings.blockQuic = blockQuic;
                         restartPending ||= success.needsRestart;
                         showSaveFeedback(success.changed ? _('Settings saved.') : _('No settings or configuration changes to save.'));
                         directSubnetsSection.saved(directSubnetsUrl);
@@ -2468,6 +2479,11 @@ return view.extend({
                 try {
                     ui.addNotification(null, E('p', _('Clash is restarting. Firewall lists are reused when the policy matches, or rebuilt when needed.')), 'info');
                     await restartSettingsService();
+                    if (await quicPolicyNeedsRestart(settings.blockQuic)) {
+                        restartPending = true;
+                        showSaveFeedback('');
+                        return;
+                    }
                     if (restartPending) {
                         restartPending = false;
                         showSaveFeedback(_('Clash service restarted successfully.'));

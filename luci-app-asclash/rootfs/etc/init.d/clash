@@ -141,12 +141,19 @@ write_dns_backup() {
 	fi
 }
 
+general_dns_servers() {
+	# These selectors match every domain, unlike the unqualified-name selector "//".
+	awk -F/ 'NF && $0 !~ /^\// { print; next }
+		{ for (i = 2; i < NF; i++) if ($i == "#" || $i == "*" || $i == ".") { print; break } }'
+}
+
 setup_dns() {
-	local dns_server="$1" dns_server_owned
+	local dns_server="$1" dns_server_owned servers
 
 	# Check if the server is already added
 	local existing_server
-	existing_server=$(uci -q get dhcp.@dnsmasq[0].server | tr ' ' '\n' | grep -Fx "$dns_server" || :)
+	servers=$(uci -q get dhcp.@dnsmasq[0].server | tr ' ' '\n')
+	existing_server=$(printf '%s\n' "$servers" | grep -Fx "$dns_server" || :)
 	dns_server_owned=1
 	if [ -n "$existing_server" ]; then
 		dns_server_owned=0
@@ -172,6 +179,35 @@ setup_dns() {
 			return 1
 		fi
 	fi
+
+	local general suppressed server backup_update saved_servers
+	general=$(printf '%s\n' "$servers" | general_dns_servers)
+	suppressed=$(printf '%s\n' "$general" | awk -v target="$dns_server" 'NF && $0 != target')
+	if [ -n "$suppressed" ]; then
+		# Record every removal before changing UCI. Keep earlier entries across retries.
+		saved_servers="$suppressed"
+		if grep -Fxq 'DNS_SERVER_OWNED=0' "$DNS_BACKUP_FILE" &&
+		   ! grep -q '^DNS_SUPPRESSED_SERVER=' "$DNS_BACKUP_FILE"; then
+			# Retain the position of a pre-existing Mihomo server under strict-order.
+			saved_servers="$general"
+		fi
+		backup_update="${DNS_BACKUP_FILE}.tmp.$$"
+		if ! cp -p "$DNS_BACKUP_FILE" "$backup_update" ||
+		   ! printf '%s\n' "$saved_servers" | awk '
+				FILENAME != "-" { seen[$0] = 1; next }
+				!seen["DNS_SUPPRESSED_SERVER=" $0]++ { print "DNS_SUPPRESSED_SERVER=" $0 }
+		   ' "$DNS_BACKUP_FILE" - >> "$backup_update" ||
+		   ! mv -f "$backup_update" "$DNS_BACKUP_FILE"; then
+			rm -f "$backup_update"
+			return 1
+		fi
+	fi
+	while IFS= read -r server; do
+		[ -n "$server" ] || continue
+		uci del_list dhcp.@dnsmasq[0].server="$server" || return 1
+	done <<EOF
+$suppressed
+EOF
 
 	if [ -z "$existing_server" ]; then
 		uci add_list dhcp.@dnsmasq[0].server="$dns_server" || {
@@ -236,6 +272,27 @@ restore_dns() {
 	if [ "$legacy_dns_server_owned" = "1" ] && printf '%s\n' "$servers" | grep -F -x -q "$legacy_dns_server"; then
 		uci del_list dhcp.@dnsmasq[0].server="$legacy_dns_server" 2>/dev/null
 	fi
+	local suppressed server present
+	suppressed=$(sed -n 's/^DNS_SUPPRESSED_SERVER=//p' "$DNS_BACKUP_FILE")
+	if [ -n "$suppressed" ]; then
+		present=$(printf '%s\n' "$servers" | awk -v saved="$suppressed" '
+			BEGIN { n = split(saved, entries, "\n"); for (i = 1; i <= n; i++) wanted[entries[i]] = 1 }
+			$0 in wanted
+		')
+		if [ "$present" != "$suppressed" ]; then
+			while IFS= read -r server; do
+				[ -n "$server" ] || continue
+				uci del_list dhcp.@dnsmasq[0].server="$server" || return 1
+			done <<EOF
+$present
+EOF
+			while IFS= read -r server; do
+				uci add_list dhcp.@dnsmasq[0].server="$server" || return 1
+			done <<EOF
+$suppressed
+EOF
+		fi
+	fi
 
 	# Restore the exact original values captured before modifying dnsmasq.
 	local orig_cachesize=""
@@ -281,6 +338,12 @@ restore_dns() {
 		msg "WARNING: Legacy ASClash DNS upstream is still present after restore; backup retained"
 		return 1
 	fi
+	while IFS= read -r server; do
+		[ -n "$server" ] || continue
+		printf '%s\n' "$restored_servers" | grep -Fxq "$server" || return 1
+	done <<EOF
+$suppressed
+EOF
 }
 
 # Function to apply firewall rules
@@ -313,20 +376,29 @@ remove_firewall_rules() {
 
 # Function to restart dnsmasq
 restart_dnsmasq() {
-	local output
-	if output=$(/etc/init.d/dnsmasq restart 2>&1); then
-		msg "DEBUG: dnsmasq restarted successfully"
-		return 0
-	else
+	local output old_pids port
+	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
+	if [ "$port" = 0 ] && [ "${1:-}" != allow-disabled ]; then
+		msg "ERROR: Main dnsmasq has DNS disabled"
+		return 1
+	fi
+	old_pids=$(main_dnsmasq_listener_pids | tr '\n' ' ')
+	if ! output=$(/etc/init.d/dnsmasq restart 2>&1); then
 		msg "ERROR: Failed to restart dnsmasq${output:+: $output}"
 		return 1
 	fi
+	if [ "$port" != 0 ] && ! wait_for_main_dnsmasq " $old_pids"; then
+		msg "ERROR: Main dnsmasq did not open its TCP and UDP DNS listeners after restart"
+		return 1
+	fi
+	msg "DEBUG: dnsmasq restarted successfully"
 }
 
 restore_dnsmasq() {
 	[ -f "$DNS_BACKUP_FILE" ] || return 0
 	restore_dns || return 1
-	restart_dnsmasq || return 1
+	restart_dnsmasq allow-disabled || return 1
+	[ "${1:-}" != keep-backup ] || return 0
 	if ! rm -f "$DNS_BACKUP_FILE"; then
 		msg "WARNING: DNS settings were restored, but the ownership backup could not be removed"
 		return 1
@@ -339,7 +411,7 @@ dns_settings_match() {
 		grep -Fxq "DNS_SERVER=$1" "$DNS_BACKUP_FILE" &&
 		[ "$(uci -q get dhcp.@dnsmasq[0].cachesize)" = 0 ] &&
 		[ "$(uci -q get dhcp.@dnsmasq[0].noresolv)" = 1 ] &&
-		uci -q get dhcp.@dnsmasq[0].server | tr ' ' '\n' | grep -Fxq "$1"
+		[ "$(uci -q get dhcp.@dnsmasq[0].server | tr ' ' '\n' | general_dns_servers)" = "$1" ]
 }
 
 dns_core_answering() {
@@ -938,21 +1010,27 @@ setup_dns_and_confirm_policy() {
 }
 
 apply_dns_and_confirm_policy() (
-	local operation="$1" target="$2" stage="" before after snapshot old_dnsmasq
+	local operation="$1" target="$2" stage="" before after snapshot
 	if [ -s /tmp/clash/grouped-refresh-policy.sources ] &&
 	   stage=$(mktemp -d /tmp/clash/.startup-dns.XXXXXX); then
 		trap 'rm -rf "$stage"' EXIT
 		uci export dhcp > "$stage/before" || rm -f "$stage/before"
 	fi
+	if [ "$operation" = restore ] && [ -n "$stage" ] && [ -f "$DNS_BACKUP_FILE" ]; then
+		sed -n 's/^DNS_SUPPRESSED_SERVER=//p' "$DNS_BACKUP_FILE" > "$stage/suppressed" ||
+			rm -f "$stage/before"
+	fi
 	case "$operation" in
 		setup)
 			setup_dns "$target" && restart_dnsmasq || return 1
-			dns_settings_match "$target" || return 0
+			dns_settings_match "$target" || return 1
+			if [ -n "$stage" ]; then
+				sed -n 's/^DNS_SUPPRESSED_SERVER=//p' "$DNS_BACKUP_FILE" > "$stage/suppressed" ||
+					rm -f "$stage/before"
+			fi
 			;;
 		restore)
-			old_dnsmasq=$(main_dnsmasq_listener_pids | tr '\n' ' ')
-			restore_dnsmasq || return 1
-			if ! wait_for_main_dnsmasq " $old_dnsmasq"; then
+			if ! restore_dnsmasq; then
 				# The old core is still running. Restore its DNS route if the
 				# handoff failed, then abort the restart.
 				setup_dns "$target" && restart_dnsmasq || :
@@ -963,14 +1041,18 @@ apply_dns_and_confirm_policy() (
 	esac
 	if [ -n "$stage" ] && [ -f "$stage/before" ] &&
 	   uci export dhcp > "$stage/after"; then
+		# Only ignore the DNS fields and server entries actually owned by this handoff.
+		{ printf '%s\n' "$target"; [ ! -f "$stage/suppressed" ] || cat "$stage/suppressed"; } > "$stage/managed" ||
+			return 0
 		for snapshot in before after; do
-			awk -v server="'$target'" '
+			awk '
+				NR == FNR { managed["\047" $0 "\047"] = 1; next }
 				$1 == "config" { dns = ($2 == "dnsmasq" && ++dns_sections == 1) }
 				dns && ($1 == "option" || $1 == "list") &&
-					(($2 == "server" && $3 == server && NF == 3) ||
+					(($2 == "server" && NF == 3 && ($3 in managed)) ||
 					 $2 == "cachesize" || $2 == "noresolv") { next }
 				{ print }
-			' "$stage/$snapshot" > "$stage/$snapshot.other" || return 0
+			' "$stage/managed" "$stage/$snapshot" > "$stage/$snapshot.other" || return 0
 		done
 		if cmp -s "$stage/before.other" "$stage/after.other"; then
 			before=$(sha256sum < "$stage/before") && after=$(sha256sum < "$stage/after") &&
@@ -1085,7 +1167,12 @@ recover_core() {
 			instances=$(jsonfilter -s "$status" -e '@.clash.instances' | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')
 			case "$instances" in ''|'{}') ;; *) return 0 ;; esac
 		fi
-		msg "WARNING: Clash has no registered instance; restoring DNS"
+		msg "WARNING: Clash has no registered instance; restoring normal networking"
+		if ! remove_firewall_rules || ! stop_device_bypass_dns; then
+			# Keep the marker so the next recovery pass retries firewall cleanup.
+			restore_dnsmasq keep-backup || :
+			return 1
+		fi
 		restore_dnsmasq
 		return $?
 	fi

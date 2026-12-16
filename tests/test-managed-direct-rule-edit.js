@@ -151,9 +151,15 @@ async function checkSettingsRestart() {
     let pending = true;
     let token;
     let readStatus;
+    let liveReject = false;
     const mocks = {
         fs: {
-            exec: async (command, [action, job]) => {
+            exec: async (command, args) => {
+                if (command === '/usr/sbin/nft') {
+                    assert.deepEqual(args, ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']);
+                    return { code: 0, stdout: 'chain CLASH_MARK {\n' + (liveReject ? '\tudp dport 443 reject\n' : '') + '}' };
+                }
+                const [action, job] = args;
                 assert.equal(command, '/opt/clash/bin/asclash-config-save');
                 assert.equal(action, 'restart-service');
                 token = job;
@@ -179,11 +185,18 @@ async function checkSettingsRestart() {
         } },
         updateCurrentStatus: (_mode, _lan, _wan, selected) => { assert.deepEqual(selected, ['wan-backup']); }
     };
-    const restart = new Function(...Object.keys(mocks),
-        scope('async function restartSettingsService(', '// SECTION: Network interface helpers') +
-        'let restartPending = true, detectedLanBridge, detectedWanInterface;\n' +
+    const { restart, quicPolicyNeedsRestart } = new Function(...Object.keys(mocks),
+        scope('async function quicPolicyNeedsRestart(', '// SECTION: Network interface helpers') +
+        'let restartPending = true, detectedLanBridge, detectedWanInterface; const settings = { blockQuic: false };\n' +
         scope('        const restartButton =', '        const buttonContainer =') +
-        '\nreturn restartButton;')(...Object.values(mocks));
+        '\nreturn { restart: restartButton, quicPolicyNeedsRestart };')(...Object.values(mocks));
+
+    assert.equal(await quicPolicyNeedsRestart(false), false);
+    assert.equal(await quicPolicyNeedsRestart(true), true);
+    liveReject = true;
+    assert.equal(await quicPolicyNeedsRestart(false), true);
+    assert.equal(await quicPolicyNeedsRestart(true), false);
+    liveReject = false;
 
     let reads = 0;
     readStatus = () => ++reads === 1 ? 'another-restart|done' : token + '|failed';
