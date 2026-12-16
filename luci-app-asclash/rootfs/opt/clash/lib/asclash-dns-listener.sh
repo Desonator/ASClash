@@ -6,7 +6,7 @@ asclash_general_dns_servers() {
 }
 
 asclash_dns_spec() {
-    local section='dhcp.@dnsmasq[0]' port= spec current previous= servers server
+    local section='dhcp.@dnsmasq[0]' port= spec
     # setup_dns owns only the first dnsmasq instance. Do not infer a loop
     # for an absent/disabled instance or a custom loopback binding.
     if uci -q get "$section" >/dev/null &&
@@ -17,23 +17,12 @@ asclash_dns_spec() {
     fi
     spec=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener config "$1" "$port") || return 1
     case "$spec" in
-        loop\|*) spec=${spec#loop|} ;;
+        loop\|*) ;;
         *) printf '%s' "$spec"; return 0 ;;
     esac
 
-    current=$(asclash_dns_target "$spec")
-    local backup="$CLASH_DIR/.dns_backup"
-    if [ -r "$backup" ] && grep -Fxq 'DNS_SERVER_OWNED=1' "$backup"; then
-        previous=$(sed -n 's/^DNS_SERVER=//p' "$backup" | head -n 1)
-    fi
-    servers=$(uci -q get "$section.server" || :)
-    for server in $servers; do
-        # An independent admin-configured server makes the loop ambiguous.
-        if [ "$server" != "$current" ] && [ "$server" != "$previous" ]; then
-            printf '%s' "$spec"
-            return 0
-        fi
-    done
+    # setup_dns replaces the main dnsmasq's general upstreams with Mihomo.
+    # An upstream that answers before the switch cannot break the resulting loop.
     printf 'DNS loop: Mihomo uses the main dnsmasq on 127.0.0.1:%s, which forwards queries back to Mihomo. Set an independent upstream in dns.nameserver. If DNS via WAN is enabled, use the separate address shown in Settings (default: udp://127.0.0.1:1053).\n' "$port" >&2
     return 24
 }
