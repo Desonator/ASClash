@@ -29,6 +29,78 @@ run_with_timeout 1 sh -c 'trap "" TERM; printf "%s\n" "partial output"; exec sle
 grep -Fxq 'partial output' "$work/timeout"
 
 for dir in "$work"/asclash-timeout.*; do [ ! -e "$dir" ]; done
+
+# Let the watchdog start only after the parent has tried to cancel it.
+awk '
+    /^[[:space:]]*local timer=/ {
+        print "        while [ ! -e \"$DNS_TIMEOUT_CANCEL_SENT\" ]; do command sleep 1; done"
+    }
+    { print }
+' "$work/function" > "$work/late-watchdog"
+(
+    . "$work/late-watchdog"
+    DNS_TIMEOUT_CANCEL_SENT="$work/cancel-sent"
+    DNS_TIMEOUT_LATE_TIMER="$work/late-timer"
+    kill() {
+        if [ "$#" -eq 1 ]; then
+            : > "$DNS_TIMEOUT_CANCEL_SENT"
+        else
+            command kill "$@"
+        fi
+    }
+    sleep() {
+        : > "$DNS_TIMEOUT_LATE_TIMER"
+        exec sleep "$@"
+    }
+    run_with_timeout 2 printf '%s\n' OK > "$work/late-output"
+    grep -Fxq OK "$work/late-output"
+    if [ -e "$DNS_TIMEOUT_LATE_TIMER" ]; then
+        echo 'DNS watchdog started a timer after the parent cancelled it' >&2
+        exit 1
+    fi
+)
+
+# Deliver cancellation after starting sleep but before recording its PID.
+awk '
+    /^[[:space:]]*timer=\$!$/ {
+        print "        started_timer=$!"
+        print "        printf \"%s\\n\" \"$started_timer\" > \"$DNS_TIMEOUT_TIMER_TRACE\""
+        print "        read -r self rest < /proc/self/stat"
+        print "        kill -TERM \"$self\""
+    }
+    { print }
+' "$work/function" > "$work/early-cancel"
+(
+    . "$work/early-cancel"
+    DNS_TIMEOUT_TIMER_TRACE="$work/timer-pid"
+    run_with_timeout 8 sh -c 'sleep 1; printf "%s\n" OK' > "$work/early-output"
+    grep -Fxq OK "$work/early-output"
+    timer_pid=$(cat "$work/timer-pid")
+    state=$(awk '{print $3}' "/proc/$timer_pid/stat" 2>/dev/null) || state=
+    if [ -n "$state" ] && [ "$state" != Z ]; then
+        kill "$timer_pid" 2>/dev/null || :
+        echo 'Cancelling DNS watchdog before PID assignment left its timer running' >&2
+        exit 1
+    fi
+)
+(
+    DNS_TIMEOUT_READY="$work/ready"
+    sleep() {
+        trap '' TERM
+        read -r timer_pid rest < /proc/self/stat
+        printf '%s\n' "$timer_pid" > "$DNS_TIMEOUT_READY"
+        exec sleep "$@"
+    }
+    run_with_timeout 8 sh -c 'while [ ! -s "$1" ]; do :; done; printf "%s\n" OK' sh "$DNS_TIMEOUT_READY" > "$work/ready-output"
+    grep -Fxq OK "$work/ready-output"
+    timer_pid=$(cat "$work/ready")
+    state=$(awk '{print $3}' "/proc/$timer_pid/stat" 2>/dev/null) || state=
+    if [ -n "$state" ] && [ "$state" != Z ]; then
+        kill -KILL "$timer_pid" 2>/dev/null || :
+        echo 'Cancelling DNS watchdog left a timer that ignored TERM running' >&2
+        exit 1
+    fi
+)
 echo 'DNS command timeout tests passed.'
 
 # BusyBox can print the resolver address and valid-looking partial answers.

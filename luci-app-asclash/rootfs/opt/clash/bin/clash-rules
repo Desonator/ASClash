@@ -672,7 +672,11 @@ run_with_timeout() (
     local work child="" watchdog="" rc=0
     work=$(mktemp -d "${TMPDIR:-/tmp}/asclash-timeout.XXXXXX") || exit 1
     trap '
-        [ -z "$watchdog" ] || kill "$watchdog" 2>/dev/null || :
+        if [ -n "$watchdog" ]; then
+            : > "$work/cancelled"
+            kill "$watchdog" 2>/dev/null || :
+            wait "$watchdog" 2>/dev/null || :
+        fi
         [ -z "$child" ] || kill -KILL "$child" 2>/dev/null || :
         rm -rf "$work"
     ' 0
@@ -682,10 +686,20 @@ run_with_timeout() (
     child=$!
     (
         local timer=""
-        trap '[ -z "$timer" ] || kill "$timer" 2>/dev/null; exit 0' TERM
+        trap '
+            : > "$work/cancelled"
+            if [ -n "$timer" ]; then
+                kill -KILL "$timer" 2>/dev/null || :
+                wait "$timer" 2>/dev/null || :
+                exit 0
+            fi
+        ' TERM
+        # A fast command can finish before the watchdog starts or records its timer.
+        [ ! -e "$work/cancelled" ] || exit 0
         sleep "$timeout_secs" &
         timer=$!
-        if wait "$timer"; then
+        [ ! -e "$work/cancelled" ] || kill -KILL "$timer" 2>/dev/null || :
+        if wait "$timer" && [ ! -e "$work/cancelled" ]; then
             : > "$work/timed-out"
             kill -KILL "$child" 2>/dev/null
         fi
@@ -694,6 +708,7 @@ run_with_timeout() (
 
     wait "$child" 2>/dev/null || rc=$?
     child=""
+    : > "$work/cancelled"
     kill "$watchdog" 2>/dev/null || :
     wait "$watchdog" 2>/dev/null || :
     watchdog=""
