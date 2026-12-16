@@ -332,7 +332,9 @@ cmp "$work/expected" "$work/calls"
 )
 (
     eval "$(sed -n -e '/^forced_dns_lan_addresses() {/,/^}/p' \
-        -e '/^main_dnsmasq_listener_pids() {/,/^}/p' -e '/^wait_for_main_dnsmasq() {/,/^}/p' "$script")"
+        -e '/^main_dnsmasq_listeners() {/,/^}/p' -e '/^dns_upstream_health() {/,/^}/p' \
+        -e '/^check_dnsmasq_upstream() {/,/^}/p' \
+        -e '/^wait_for_main_dnsmasq() {/,/^}/p' "$script")"
     uci() { printf '%s\n' 53; }
     sleep() { :; }
     netstat() { printf '%s\n' "$sockets"; }
@@ -340,8 +342,12 @@ cmp "$work/expected" "$work/calls"
     mkdir -p "$CLASH_DIR/lib/grouped-go"
     cat > "$CLASH_DIR/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
-[ "$1 $2 $3 $4" = 'dns-listener ready 53 192.0.2.1' ] &&
-[ "${LAN_DNS_DOWN:-false}" = false ]
+case "$1 $2 $3 $4" in
+    'dns-listener ready 53 192.0.2.1') [ "${LAN_DNS_DOWN:-false}" = false ] ;;
+    "dns-listener upstream-health ${CHECK_ENDPOINT:-192.0.2.1} 53") printf '%s\n' "${DNS_HEALTH:-healthy}" ;;
+    'dns-listener upstream-health 127.0.0.1 7874') printf '%s\n' "${CORE_DNS_HEALTH:-healthy}" ;;
+    *) exit 1 ;;
+esac
 EOF
     chmod +x "$CLASH_DIR/lib/grouped-go/cidr-intersect"
     ip() {
@@ -366,6 +372,19 @@ udp 0 0 127.0.0.1:53 0.0.0.0:* 11/dnsmasq"
     sockets="tcp 0 0 192.0.2.1:53 0.0.0.0:* LISTEN 11/dnsmasq
 udp 0 0 192.0.2.1:53 0.0.0.0:* 11/dnsmasq"
     wait_for_main_dnsmasq " "
+    rc=0
+    DNS_HEALTH=failed wait_for_main_dnsmasq " " check-upstream || rc=$?
+    [ "$rc" = 2 ]
+    DNS_HEALTH=inconclusive wait_for_main_dnsmasq " " check-upstream
+    DNS_HEALTH=inconclusive wait_for_main_dnsmasq " " check-upstream '127.0.0.1#7874'
+    rc=0
+    DNS_HEALTH=inconclusive CORE_DNS_HEALTH=inconclusive \
+        wait_for_main_dnsmasq " " check-upstream '127.0.0.1#7874' || rc=$?
+    [ "$rc" = 2 ]
+    DNS_HEALTH=healthy wait_for_main_dnsmasq " " check-upstream
+    rc=0
+    rules='' DNS_HEALTH=failed wait_for_main_dnsmasq " " check-upstream || rc=$?
+    [ "$rc" = 2 ]
     rules="$rules
 iifname \"br-guest\" meta nfproto ipv4 udp dport 53 redirect to :53 comment \"asclash-force-dns-udp\""
     if wait_for_main_dnsmasq " "; then exit 1; fi
@@ -390,7 +409,7 @@ meta nfproto ipv4 udp dport 53 redirect to :53 comment "asclash-force-dns-udp"'
     DNS_BACKUP_FILE="$work/dns-ready-backup"
     : > "$DNS_BACKUP_FILE"
     uci() { printf '%s\n' "${port:-53}"; }
-    main_dnsmasq_listener_pids() { printf '%s\n' 41; }
+    main_dnsmasq_listeners() { printf '%s\n' 41; }
     wait_for_main_dnsmasq() { [ "$1" = " 41 " ] && [ "${ready:-false}" = true ]; }
     mock_dnsmasq_init() { [ "$1" = restart ]; }
     restore_dns() { :; }
@@ -498,6 +517,7 @@ cmp "$work/expected" "$work/calls"
     printf '%s\n' 'DNS_SUPPRESSED_SERVER=192.0.2.53' > "$DNS_BACKUP_FILE"
     : > "$work/calls"
     changed=false
+    dns_upstream_health() { printf '%s\n' inconclusive; }
     uci() {
         printf '%s\n' "config dnsmasq 'main'"
         if [ "$changed" = false ]; then
@@ -514,7 +534,7 @@ cmp "$work/expected" "$work/calls"
         fi
     }
     tr() { command tr "$@"; }
-    main_dnsmasq_listener_pids() { printf '%s\n' 41; }
+    main_dnsmasq_listeners() { printf '%s\n' 41; }
     wait_for_main_dnsmasq() { [ "$1" = " 41 " ]; }
     restore_dnsmasq() { changed=true; }
     mock_reuse_rules() {

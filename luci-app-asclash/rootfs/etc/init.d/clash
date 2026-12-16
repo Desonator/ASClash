@@ -375,20 +375,30 @@ remove_firewall_rules() {
 
 # Function to restart dnsmasq
 restart_dnsmasq() {
-	local output old_pids port
+	local output old_pids port rc=0
 	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
 	if [ "$port" = 0 ] && [ "${1:-}" != allow-disabled ]; then
 		msg "ERROR: Main dnsmasq has DNS disabled"
 		return 1
 	fi
-	old_pids=$(main_dnsmasq_listener_pids | tr '\n' ' ')
+	old_pids=$(main_dnsmasq_listeners | tr '\n' ' ')
 	if ! output=$(/etc/init.d/dnsmasq restart 2>&1); then
 		msg "ERROR: Failed to restart dnsmasq${output:+: $output}"
 		return 1
 	fi
-	if [ "$port" != 0 ] && ! wait_for_main_dnsmasq " $old_pids"; then
-		msg "ERROR: Main dnsmasq did not open its TCP and UDP DNS listeners after restart"
-		return 1
+	if [ "$port" != 0 ]; then
+		wait_for_main_dnsmasq " $old_pids" "${1:-}" "${2:-}" || rc=$?
+		case "$rc" in
+			0) ;;
+			2)
+				msg "ERROR: Main dnsmasq could not resolve external DNS after switching to Mihomo"
+				return 2
+				;;
+			*)
+				msg "ERROR: Main dnsmasq did not open its TCP and UDP DNS listeners after restart"
+				return 1
+				;;
+		esac
 	fi
 	msg "DEBUG: dnsmasq restarted successfully"
 }
@@ -413,13 +423,18 @@ dns_settings_match() {
 		[ "$(uci -q get dhcp.@dnsmasq[0].server | tr ' ' '\n' | general_dns_servers)" = "$1" ]
 }
 
+dns_upstream_health() {
+	local target="$1"
+	GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener upstream-health "${target%#*}" "${target##*#}" 2>/dev/null
+}
+
 dns_core_answering() {
 	local target="$1" pid="$2" probe="${3:-upstream}"
 	asclash_dns_socket_table ready "${target%#*}" "${target##*#}" "$pid" >/dev/null || return 1
 	# REFUSED or an empty policy reply is not evidence of an outage.
 	if [ "$probe" = upstream-fresh ]; then
 		local health
-		health=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener upstream-health "${target%#*}" "${target##*#}" 2>/dev/null) ||
+		health=$(dns_upstream_health "$target") ||
 			return 3
 		[ "$(asclash_dns_core_pid)" = "$pid" ] || return 1
 		case "$health" in
@@ -995,11 +1010,11 @@ forced_dns_lan_addresses() {
 		}'
 }
 
-main_dnsmasq_listener_pids() {
-	local port required="${1:-}"
+main_dnsmasq_listeners() {
+	local port required="${1:-}" selected_pid="${2:-}"
 	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
 	case "$port" in ''|0|*[!0-9]*) return 1 ;; esac
-	netstat -lnp 2>/dev/null | awk -v port="$port" -v required="$required" '
+	netstat -lnp 2>/dev/null | awk -v port="$port" -v required="$required" -v selected_pid="$selected_pid" '
 		$4 ~ ("^[0-9.]+:" port "$") && $NF ~ "^[0-9]+/dnsmasq$" {
 			endpoint=$4 SUBSEP $NF
 			if ($1 == "tcp" && $6 == "LISTEN") tcp[endpoint]=$NF
@@ -1009,6 +1024,14 @@ main_dnsmasq_listener_pids() {
 			n = split(required, addresses, /[[:space:]]+/)
 			for (e in tcp) if (udp[e]) {
 				split(e, fields, SUBSEP)
+				if (selected_pid != "") {
+					split(fields[2], process, "/")
+					if (process[1] == selected_pid) {
+						sub(/:[0-9]+$/, "", fields[1])
+						print fields[1]
+					}
+					continue
+				}
 				bound[fields[2], fields[1]] = 1
 				owners[fields[2]] = 1
 			}
@@ -1023,12 +1046,41 @@ main_dnsmasq_listener_pids() {
 		}'
 }
 
+check_dnsmasq_upstream() {
+	local port="$1" pid="$2" required="$3" addresses="$3" verified_core="$4" address health
+	local helper="$CLASH_DIR/lib/grouped-go/cidr-intersect"
+	if [ -z "$addresses" ]; then
+		addresses=$(main_dnsmasq_listeners "" "$pid") || return 0
+	fi
+	for address in $addresses; do
+		# When forced DNS is off, first find a listener that answers locally.
+		[ "$address" != 0.0.0.0 ] || address=127.0.0.1
+		if [ -z "$required" ] &&
+		   ! GOMAXPROCS=1 GOGC=25 "$helper" dns-listener ready "$port" "$address"; then
+			continue
+		fi
+		health=$(dns_upstream_health "$address#$port") || return 0
+		case "$health" in
+			failed) return 2 ;;
+			inconclusive)
+				# A refusal from dnsmasq alone can be policy. Check whether
+				# Mihomo itself lost a previously verified upstream.
+				if [ -n "$verified_core" ]; then
+					health=$(dns_upstream_health "$verified_core") || return 0
+					case "$health" in failed|inconclusive) return 2 ;; esac
+				fi
+				;;
+		esac
+		return 0
+	done
+}
+
 wait_for_main_dnsmasq() {
-	local before="$1" attempt=0 pid pids addresses port
+	local before="$1" verify="${2:-}" verified_core="${3:-}" attempt=0 pid pids addresses port
 	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
 	while [ "$attempt" -lt 5 ]; do
 		if addresses=$(forced_dns_lan_addresses); then
-			pids=$(main_dnsmasq_listener_pids "$addresses") || return 1
+			pids=$(main_dnsmasq_listeners "$addresses") || return 1
 		else
 			pids=""
 		fi
@@ -1038,6 +1090,9 @@ wait_for_main_dnsmasq() {
 			# Wildcard sockets can still discard queries for interfaces excluded by dnsmasq.
 			if [ -z "$addresses" ] ||
 			   GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener ready "$port" $addresses; then
+				if [ "$verify" = check-upstream ]; then
+					check_dnsmasq_upstream "$port" "$pid" "$addresses" "$verified_core" || return $?
+				fi
 				return 0
 			fi
 			break
@@ -1053,7 +1108,8 @@ setup_dns_and_confirm_policy() {
 }
 
 apply_dns_and_confirm_policy() (
-	local operation="$1" target="$2" stage="" before after snapshot
+	local operation="$1" target="$2" stage="" before after snapshot restart_rc=0
+	local verified_core=""
 	if [ -s /tmp/clash/grouped-refresh-policy.sources ] &&
 	   stage=$(mktemp -d /tmp/clash/.startup-dns.XXXXXX); then
 		trap 'rm -rf "$stage"' EXIT
@@ -1065,7 +1121,15 @@ apply_dns_and_confirm_policy() (
 	fi
 	case "$operation" in
 		setup)
-			setup_dns "$target" && restart_dnsmasq || return 1
+			if [ "$(dns_upstream_health "$target")" = healthy ]; then
+				verified_core="$target"
+			fi
+			setup_dns "$target" || return 1
+			restart_dnsmasq check-upstream "$verified_core" || restart_rc=$?
+			if [ "$restart_rc" = 2 ] && dns_settings_match "$target"; then
+				restore_dnsmasq || msg "ERROR: Could not restore dnsmasq after the upstream check failed"
+			fi
+			[ "$restart_rc" = 0 ] || return 1
 			dns_settings_match "$target" || return 1
 			if [ -n "$stage" ]; then
 				sed -n 's/^DNS_SUPPRESSED_SERVER=//p' "$DNS_BACKUP_FILE" > "$stage/suppressed" ||
