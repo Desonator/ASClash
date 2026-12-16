@@ -1069,6 +1069,7 @@ main_dnsmasq_listeners() {
 
 check_dnsmasq_upstream() {
 	local port="$1" pid="$2" required="$3" addresses="$3" verified_core="$4" address health
+	local inconclusive=false
 	local helper="$CLASH_DIR/lib/grouped-go/cidr-intersect"
 	if [ -z "$addresses" ]; then
 		addresses=$(main_dnsmasq_listeners "" "$pid") || return 0
@@ -1080,20 +1081,23 @@ check_dnsmasq_upstream() {
 		   ! GOMAXPROCS=1 GOGC=25 "$helper" dns-listener ready "$port" "$address"; then
 			continue
 		fi
-		health=$(dns_upstream_health "$address#$port") || return 0
+		health=$(dns_upstream_health "$address#$port") || health=""
 		case "$health" in
-			failed) return 2 ;;
-			inconclusive)
-				# A refusal from dnsmasq alone can be policy. Check whether
-				# Mihomo itself lost a previously verified upstream.
-				if [ -n "$verified_core" ]; then
-					health=$(dns_upstream_health "$verified_core") || return 0
-					case "$health" in failed|inconclusive) return 2 ;; esac
-				fi
+			failed)
+				msg "ERROR: External DNS check failed on dnsmasq at $address:$port"
+				return 2
 				;;
+			inconclusive) inconclusive=true ;;
 		esac
-		return 0
+		[ -n "$required" ] || break
 	done
+	# A refusal from dnsmasq alone can be policy. Check whether Mihomo
+	# lost its previously verified upstream after probing the LAN addresses.
+	if [ "$inconclusive" = true ] && [ -n "$verified_core" ]; then
+		health=$(dns_upstream_health "$verified_core") || return 0
+		case "$health" in failed|inconclusive) return 2 ;; esac
+	fi
+	return 0
 }
 
 wait_for_main_dnsmasq() {

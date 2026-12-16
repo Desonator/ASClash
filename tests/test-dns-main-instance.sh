@@ -18,6 +18,15 @@ printf 'PPid:\t79\n' > "$work/proc/80/status"
 cat > "$work/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "${0%/lib/grouped-go/cidr-intersect}/queries"
+case "$*" in
+    'dns-listener upstream-health 192.0.2.1 53')
+        [ "${FIRST_HEALTH:-healthy}" != unavailable ] || exit 1
+        printf '%s\n' "${FIRST_HEALTH:-healthy}" ;;
+    'dns-listener upstream-health 192.0.2.2 53')
+        printf '%s\n' "${SECOND_HEALTH:-healthy}" ;;
+    'dns-listener upstream-health 127.0.0.1 7874')
+        printf '%s\n' healthy ;;
+esac
 EOF
 chmod +x "$work/lib/grouped-go/cidr-intersect"
 
@@ -72,4 +81,30 @@ cmp "$work/expected" "$work/queries"
 TEST_PRIMARY_SECTION=main
 TEST_OWNER=42
 wait_for_main_dnsmasq " "
+
+# Both LAN addresses belong to the managed instance. A working first address
+# must not hide a failed second address, even if the first probe was unavailable.
+sockets="$(listener 192.0.2.1 42)
+$(listener 192.0.2.2 42)"
+forced_dns_lan_addresses() { printf '%s\n' 192.0.2.1 192.0.2.2; }
+msg() { :; }
+for first in healthy unavailable inconclusive; do
+    : > "$work/queries"
+    rc=0
+    FIRST_HEALTH="$first" SECOND_HEALTH=failed wait_for_main_dnsmasq " " check-upstream || rc=$?
+    if [ "$rc" != 2 ]; then
+        echo 'Readiness ignored an upstream failure on the second required LAN address' >&2
+        exit 1
+    fi
+    printf '%s\n' 'dns-listener ready 53 192.0.2.1 192.0.2.2' \
+        'dns-listener upstream-health 192.0.2.1 53' \
+        'dns-listener upstream-health 192.0.2.2 53' > "$work/expected"
+    cmp "$work/expected" "$work/queries"
+done
+
+: > "$work/queries"
+FIRST_HEALTH=inconclusive SECOND_HEALTH=inconclusive \
+    wait_for_main_dnsmasq " " check-upstream '127.0.0.1#7874'
+printf '%s\n' 'dns-listener upstream-health 127.0.0.1 7874' >> "$work/expected"
+cmp "$work/expected" "$work/queries"
 echo 'Readiness and upstream probing use only the dnsmasq instance for the first UCI section.'
