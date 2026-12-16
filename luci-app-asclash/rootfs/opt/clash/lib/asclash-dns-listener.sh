@@ -6,7 +6,7 @@ asclash_general_dns_servers() {
 }
 
 asclash_dns_spec() {
-    local section='dhcp.@dnsmasq[0]' port= addresses= spec
+    local section='dhcp.@dnsmasq[0]' port= addresses= local_addresses= network_addresses spec
     # setup_dns owns only the first dnsmasq instance. Pass its address list
     # separately so explicit bindings are checked against the core upstreams.
     if uci -q get "$section" >/dev/null &&
@@ -14,8 +14,17 @@ asclash_dns_spec() {
         port=$(uci -q get "$section.port" || printf 53)
         case "$port" in 0|*[!0-9]*) port= ;; esac
         addresses=$(uci -q get "$section.listen_address" || :)
+        # Without interface restrictions, a bound address that currently
+        # belongs to this router can also point back to the managed dnsmasq.
+        if [ -n "$port" ] &&
+           [ -z "$(uci -q get "$section.interface" || :)" ] &&
+           [ -z "$(uci -q get "$section.notinterface" || :)" ] &&
+           network_addresses=$(ip -o -4 addr show 2>/dev/null); then
+            local_addresses=$(printf '%s\n' "$network_addresses" |
+                awk '$3 == "inet" { split($4, address, "/"); print address[1] }')
+        fi
     fi
-    spec=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener config "$1" "$port" "$addresses") || return 1
+    spec=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener config "$1" "$port" "$addresses" "$local_addresses") || return 1
     case "$spec" in
         loop\|*) ;;
         *) printf '%s' "$spec"; return 0 ;;
@@ -23,7 +32,7 @@ asclash_dns_spec() {
 
     # setup_dns replaces the main dnsmasq's general upstreams with Mihomo.
     # An upstream that answers before the switch cannot break the resulting loop.
-    printf 'DNS loop: Mihomo uses the main dnsmasq on 127.0.0.1:%s, which forwards queries back to Mihomo. Set an independent upstream in dns.nameserver. If DNS via WAN is enabled, use the separate address shown in Settings (default: udp://127.0.0.1:1053).\n' "$port" >&2
+    printf 'DNS loop: Mihomo uses the main dnsmasq on port %s, which forwards queries back to Mihomo. Set an independent upstream in dns.nameserver. If DNS via WAN is enabled, use the separate address shown in Settings (default: udp://127.0.0.1:1053).\n' "$port" >&2
     return 24
 }
 

@@ -15,10 +15,18 @@ uci() {
         'dhcp.@dnsmasq[0]') test "${PRIMARY:-yes}" = yes ;;
         *.disabled) printf '%s\n' "${DISABLED:-0}" ;;
         *.listen_address) [ -n "${LISTEN_ADDRESS:-}" ] && printf '%s\n' "$LISTEN_ADDRESS" ;;
+        *.interface) [ -n "${DNS_INTERFACE:-}" ] && printf '%s\n' "$DNS_INTERFACE" ;;
+        *.notinterface) [ -n "${DNS_EXCLUDED_INTERFACE:-}" ] && printf '%s\n' "$DNS_EXCLUDED_INTERFACE" ;;
         *.port) test -n "${PORT:-}" && printf '%s\n' "$PORT" ;;
         *.server) printf '%s\n' "${SERVERS:-}" ;;
         *) return 1 ;;
     esac
+}
+ip() {
+    [ "$*" = '-o -4 addr show' ] && [ "${IP_FAIL:-0}" = 0 ] || return 1
+    printf '%s\n' '1: lo inet 127.0.0.1/8 scope host lo' \
+        '2: br-lan inet 192.0.2.1/24 scope global br-lan' \
+        '3: wan inet 198.51.100.12/24 scope global wan'
 }
 expect() {
     local wanted="$1" upstream="$2" host="${3:-127.0.0.1}" actual=0
@@ -48,6 +56,17 @@ LISTEN_ADDRESS=127.0.0.1 expect 0 53 127.0.0.2
 LISTEN_ADDRESS='192.0.2.1 127.0.0.2' expect 24 53 127.0.0.2
 PORT=8053 LISTEN_ADDRESS=127.0.0.2 expect 24 8053 127.0.0.2
 LISTEN_ADDRESS=127.0.0.2 expect 0 1053 127.0.0.2
+LISTEN_ADDRESS=192.0.2.1 expect 24 53 192.0.2.1
+LISTEN_ADDRESS=192.0.2.1 expect 0 53 198.51.100.12
+LISTEN_ADDRESS=192.0.2.53 expect 0 53 192.0.2.53
+expect 24 53 192.0.2.1
+LISTEN_ADDRESS=0.0.0.0 expect 24 53 192.0.2.1
+expect 0 53 192.0.2.53
+expect 0 1053 192.0.2.1
+DNS_INTERFACE=lan expect 0 53 198.51.100.12
+DNS_EXCLUDED_INTERFACE=wan expect 0 53 198.51.100.12
+IP_FAIL=1 expect 0 53 192.0.2.1
+IP_FAIL=1 expect 24 53
 SERVERS='192.0.2.53' expect 24 53
 SERVERS='127.0.0.1#7874 192.0.2.53' expect 24 53
 SERVERS='/lan/192.0.2.53' expect 24 53
