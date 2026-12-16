@@ -214,7 +214,35 @@ async function checkSettingsRestart() {
     assert.equal(mocks.saveButton.disabled, false);
 }
 
+function checkInterfaceClearPlacement() {
+	const start = source.indexOf('        const clearButton =');
+	const end = source.indexOf('        function updateCurrentStatus(', start);
+	const entries = [false, true].map(automatic => ({
+		checked: true,
+		nextElementSibling: { querySelector: () => automatic, style: { borderColor: automatic ? 'auto' : 'selected' } }
+	}));
+	const selector = {
+		querySelectorAll(query) {
+			assert.equal(query, 'input[type="checkbox"]:checked');
+			return entries.filter(entry => entry.checked);
+		},
+		appendChild(child) { this.clear = child; }
+	};
+	const makeButtons = new Function('E', '_', 'interfaceSelector', 'saveButton', 'saveAlert', 'serviceAlert',
+		`const PANEL_BORDER_ITEM = 'default', PANEL_ITEM_BG = 'background', PANEL_TEXT = 'text';
+		${source.slice(start, end)}
+		return buttonContainer;`);
+	const actions = makeButtons((tag, attrs, children) => ({ tag, attrs, children }), text => text,
+		selector, { children: 'Save Settings' }, { element: {} }, { element: {} });
+	assert.equal(selector.clear.children, 'Clear All Interfaces');
+	assert.deepEqual(actions.children[0].children.map(button => button.children), ['Save Settings', 'Restart Service']);
+	selector.clear.attrs.click();
+	assert.deepEqual(entries.map(entry => [entry.checked, entry.nextElementSibling.style.borderColor]),
+		[[false, 'default'], [false, 'auto']]);
+}
+
 (async () => {
+	checkInterfaceClearPlacement();
 	await checkSettingsRestart();
 	const devices = await helpers.getPermanentDhcpDevices();
 	if (devices.length !== 1 || devices[0].ip !== '192.168.1.110')

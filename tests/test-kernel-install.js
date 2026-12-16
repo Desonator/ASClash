@@ -177,10 +177,10 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 	installedStatus = async () => ({ installed: false }), readRepository = async () => officialRepo,
 	getServiceState, runClashServiceAction }) {
 	const elements = new Map();
-	const createElement = (tag, _attributes, children) => {
+	const createElement = (tag, attributes = {}, children) => {
 		const element = {
-			style: {}, isConnected: !!getServiceState, value: '', textContent: children,
-			children: Array.isArray(children) ? children : [children],
+			tag, attributes, style: {}, isConnected: !!getServiceState, value: '', textContent: children,
+			children: Array.isArray(children) ? children : children === undefined ? [] : [children],
 			append(...items) { this.children.push(...items); },
 			appendChild(item) { this.children.push(item); },
 			replaceChildren(...items) { this.children = items; },
@@ -197,10 +197,15 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 			isLightTheme: () => true,
 			createInlineAlert: () => {
 				const element = {};
-				elements.set('service alerts', element);
-				return { element, show: (text, tone) => Object.assign(element, { text, tone }) };
+				const notice = elements.has('service alerts');
+				if (notice) element.hidden = true;
+				elements.set(notice ? 'kernel install alert' : 'service alerts', element);
+				return { element, show: (text, tone) => {
+					Object.assign(element, { text, tone });
+					if (notice) element.hidden = !text;
+				} };
 			},
-			getClashRunning: async () => getServiceState(),
+			getClashRunning: async () => getServiceState?.() ?? null,
 			runClashServiceAction,
 			detectMihomoArchitecture: detectArchitecture,
 			findMihomoReleaseAsset: release => release?.compatible ? { browser_download_url: release.url } : null
@@ -221,9 +226,62 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 	const makeSection = new Function(...Object.keys(dependencies),
 		source.slice(source.indexOf('function normalizeVersion('), source.indexOf('function interceptionCounters(')) +
 		source.slice(end, source.lastIndexOf('return L.Class.extend(')) + '\nreturn createKernelManagementSection;');
-	makeSection(...Object.values(dependencies))({ append() {} });
+	elements.set('kernel layout', makeSection(...Object.values(dependencies))());
 	await new Promise(setImmediate);
 	return elements;
+}
+
+async function checkServiceAndKernelLayout() {
+	let running = false;
+	let installResult = 'pending';
+	const elements = await openKernelSection({
+		getServiceState: () => running,
+		latestRelease: async repo => ({ repo, version: 'v1', compatible: true, url: 'https://example.test/core.gz' }),
+		installKernel: async () => installResult,
+		runClashServiceAction: async () => (running = true)
+	});
+	const [service, kernel] = elements.get('kernel layout').children;
+	assert.equal(service.children[0].textContent, 'Clash Service');
+	assert.equal(service.children[1].children.length, 3);
+	assert.deepEqual(service.children[2].children, [elements.get('Restart Service'), elements.get('Start Service')]);
+	assert.equal(service.children[3], elements.get('service alerts'));
+	assert.equal(kernel.children[0].textContent, 'Installed kernel');
+	assert.equal(kernel.children[1], elements.get('Checking kernel status...'));
+	const updates = kernel.children[2];
+	assert.equal(updates.children[0].textContent, 'Kernel updates');
+	assert.equal(updates.children[1], elements.get('Checking latest version…'));
+	const disclosure = updates.children[3];
+	assert.equal(disclosure.tag, 'details');
+	assert.equal(Object.hasOwn(disclosure.attributes, 'open'), false);
+	assert.equal(disclosure.children[0].textContent, 'Source for the next download');
+	assert.equal(disclosure.children[1].children[0], elements.get('source'));
+	const download = elements.get('Download Latest Kernel');
+	await download.click();
+	assert.equal(elements.get('kernel install alert').text, undefined);
+	installResult = 'done';
+	await download.click();
+	assert.equal(elements.get('kernel install alert').tone, 'warning');
+	await elements.get('Start Service').click();
+	assert.equal(elements.get('kernel install alert').text, '');
+}
+
+async function checkUnavailableKernelStatus() {
+	const start = source.indexOf('async function updateRuntimeBadges(');
+	const end = source.indexOf('async function installKernel(', start);
+	const build = new Function('fs', '_', 'view_asclash_utils', 'trafficPollInterval', 'interceptionCounters',
+		source.slice(start, end) + '\nreturn updateRuntimeBadges;');
+	const badge = () => ({ style: {}, dataset: {} });
+	for (const [code, expected, message] of [
+		[1, false, 'Kernel process is stopped'],
+		[null, null, 'Kernel process status unavailable']
+	]) {
+		const service = badge(), kernel = badge(), traffic = badge();
+		const update = build({ exec: async () => ({ code }) }, text => text,
+			{ getClashRunning: async () => null }, () => 30000, () => null);
+		assert.equal((await update(service, kernel, traffic, { checkedAt: Date.now() })).kernelRunning, expected);
+		assert.equal(service.textContent, 'Service status unavailable');
+		assert.equal(kernel.textContent, message);
+	}
 }
 
 async function checkInstalledKernelIndependentOfUpdates() {
@@ -391,6 +449,8 @@ async function checkRepositorySave() {
 	await runInstall('done', true);
 	await assert.rejects(runInstall('failed', false), /Kernel installation failed/);
 	await checkRestartButton();
+	await checkServiceAndKernelLayout();
+	await checkUnavailableKernelStatus();
 
 	console.log('Kernel install status and lost RPC response tests passed.');
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -248,7 +248,7 @@ function compareASClashVersions(left, right) {
     return a.rc === b.rc ? 0 : a.rc > b.rc ? 1 : -1;
 }
 
-function createASClashUpdateSection(runtimeBadges) {
+function createASClashUpdateSection() {
     const currentVersion = view_asclash_utils.ASCLASH_VERSION;
     const statusFile = '/tmp/asclash-update.status';
     const section = E('div', { 'class': 'cbi-section', 'style': 'margin:8px 0 4px;padding:0;' });
@@ -398,7 +398,6 @@ function createASClashUpdateSection(runtimeBadges) {
     section.appendChild(E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
         E('h2', { 'style': 'margin:0;' }, 'ASClash v' + currentVersion),
         status,
-        runtimeBadges,
         checkButton,
         updateButton
     ]));
@@ -906,11 +905,10 @@ return view.extend({
         const directCard = buildDirectStatusCard();
         const directContainer = E('div', {}, directCard ? [directCard] : []);
         const firewallContainer = E('div', {}, buildFirewallSections());
-        const runtimeBadges = E('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' });
         const root = E('div', {}, [
             style,
-            createASClashUpdateSection(runtimeBadges),
-            view_asclash_kernel.createKernelManagementSection(runtimeBadges),
+            createASClashUpdateSection(),
+            view_asclash_kernel.createKernelManagementSection(),
             createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights),
             directContainer,
             firewallContainer,

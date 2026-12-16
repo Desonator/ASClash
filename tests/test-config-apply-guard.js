@@ -551,6 +551,26 @@ async function checkRequestedApply() {
     await checkEditorOrder(true, null);
 }
 
+function checkEditorStatus() {
+    const start = config.indexOf('function updateEditorTitle()');
+    const end = config.indexOf('let fakeIPPreviewYAML', start);
+    const renderStatus = new Function('_', 'editorMode', 'remoteActive', 'remoteDraft', 'editorBaseConfig',
+        'initialManual', 'manualBuffer', 'editor', `
+        const editorTitle = {}, editStatus = {}, remoteNotice = {};
+        ${config.slice(start, end)}
+        updateEditorTitle();
+        return [editorTitle.textContent, editStatus.hidden ? null : editStatus.textContent];
+    `);
+    const describe = (mode, remoteActive, remoteDraft, initial, edited) => renderStatus(text => text,
+        mode, remoteActive, remoteDraft, 'active YAML', initial, initial, edited === undefined ? null : { getValue: () => edited });
+    assert.deepEqual(describe('manual', false, null, 'active YAML'), ['Local configuration', null]);
+    assert.deepEqual(describe('manual', false, null, 'active YAML', 'edited YAML'), ['Local draft', 'Unsaved changes']);
+    assert.deepEqual(describe('manual', false, null, 'saved YAML'), ['Local draft', 'Saved draft · not applied']);
+    assert.deepEqual(describe('manual', true, null, 'active YAML'), ['Local draft', 'Saved draft · not applied']);
+    assert.deepEqual(describe('remote', true, null, 'saved YAML'), ['Active URL configuration', null]);
+    assert.deepEqual(describe('remote', true, { yaml: 'new URL YAML' }, 'saved YAML'), ['URL configuration preview', null]);
+}
+
 async function checkRetargetedEditor() {
     const start = config.indexOf('const validateAndStageConfig =');
     const end = config.indexOf('const saveAndRestartCore =', start);
@@ -733,6 +753,7 @@ async function checkSettingsFormSnapshot() {
     await checkSettingsKeepsCurrentReleaseSource();
     await checkSettingsFormSnapshot();
     await checkDirectSourcePortSettings();
+    checkEditorStatus();
     await checkRetargetedEditor();
     console.log('Config staging, reload rejection and lost RPC response checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

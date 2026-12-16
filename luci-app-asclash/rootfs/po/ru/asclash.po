@@ -602,6 +602,30 @@ msgstr "Ядро установлено. Служба Clash остановлен
 msgid "Checking kernel status..."
 msgstr "Проверка состояния ядра..."
 
+msgid "Active URL configuration"
+msgstr "Активная конфигурация по URL"
+
+msgid "Clash Service"
+msgstr "Служба Clash"
+
+msgid "Installed kernel"
+msgstr "Установленное ядро"
+
+msgid "Kernel installed. Start the Clash service to use it."
+msgstr "Ядро установлено. Запустите службу Clash, чтобы его использовать."
+
+msgid "Kernel process status unavailable"
+msgstr "Статус процесса ядра недоступен"
+
+msgid "Kernel updates"
+msgstr "Обновления ядра"
+
+msgid "Saved draft · not applied"
+msgstr "Черновик сохранён · не применён"
+
+msgid "Service status unavailable"
+msgstr "Статус службы недоступен"
+
 msgid "Checking latest version…"
 msgstr "Проверяем наличие обновления ядра…"
 

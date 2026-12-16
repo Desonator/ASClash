@@ -2438,19 +2438,22 @@ return view.extend({
         }, _('Save Settings'));
 
         const clearButton = E('button', {
+            'type': 'button',
             'class': 'btn',
-            'style': 'margin-left: 10px;',
+            'style': 'max-width:100%;white-space:normal;',
             'click': function() {
-                const checkboxes = interfaceSelector.querySelectorAll('input[type="checkbox"]');
+                const checkboxes = interfaceSelector.querySelectorAll('input[type="checkbox"]:checked');
                 checkboxes.forEach(function(cb) {
                     cb.checked = false;
                     const label = cb.nextElementSibling;
+                    if (label.querySelector('.auto-indicator')) return;
                     label.style.borderColor = PANEL_BORDER_ITEM;
                     label.style.backgroundColor = PANEL_ITEM_BG;
                     label.style.color = PANEL_TEXT;
                 });
             }
         }, _('Clear All Interfaces'));
+        interfaceSelector.appendChild(clearButton);
 
         const restartButton = E('button', {
             'class': 'btn',
@@ -2489,12 +2492,11 @@ return view.extend({
                     restartButton.disabled = false;
                     saveButton.disabled = false;
                 }
-            },
-            'style': 'margin-left: 10px;'
+            }
         }, _('Restart Service'));
 
         const buttonContainer = E('div', { 'style': 'margin: 8px 0 20px; text-align: center;' }, [
-            saveButton, clearButton, restartButton,
+            E('div', { style: 'display:flex;flex-wrap:wrap;justify-content:center;gap:8px;' }, [saveButton, restartButton]),
             saveAlert.element, serviceAlert.element
         ]);
 

@@ -744,12 +744,11 @@ return view.extend({
         let editorMode = sourceState.mode;
         let manualBuffer = manual ?? (remoteActive ? null : config);
         if (remoteDraft) sourceState.draft = remoteDraft;
-        const editStatus = E('span', { role: 'status', class: 'cbi-section-descr' });
-        editStatus.hidden = remoteActive;
+        const activeConfigStatus = E('span', {}, remoteActive ? _('Source configuration is active') : _('Manual configuration is active'));
+        const editStatus = E('span', { role: 'status', hidden: '' });
         let initialManual = manualBuffer ?? '';
         const updateEditStatus = saved => {
             if (saved !== undefined) initialManual = saved;
-            editStatus.textContent = editor.getValue().trim() !== initialManual.trim() ? _('Unsaved changes') : '';
             updateEditorTitle();
         };
         const [running, installed] = await Promise.all([getServiceStatus(), coreIdentity.installedStatus()]);
@@ -990,8 +989,7 @@ return view.extend({
         const additionalLocalButtons = !remoteActive && (manual === null || manual === config) ? configApplyButtons : [];
         const noticeStyle = 'margin:0 0 10px;padding:8px 10px;border-inline-start:3px solid #1684d6;' +
             'border-radius:4px;background:rgba(127,127,127,.08);line-height:1.45;';
-        const remoteNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle },
-            _('URL configuration preview (read-only). Copy it to the local editor to make changes.'));
+        const remoteNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle });
         const localNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle }, additionalLocalButtons.length ? [
             ...(installed.kind === 'meow' ? [] : [E('div', {}, [
                 E('strong', {}, _('Save and reload without restarting')), ' — ',
@@ -1007,15 +1005,22 @@ return view.extend({
         const editorTitle = E('h3', { class: 'asclash-editor-title', style: 'margin:0;font-size:1.05em;text-align:left;' });
         function updateEditorTitle() {
             if (editorMode === 'remote') {
-                editorTitle.textContent = _('URL configuration preview');
+                editorTitle.textContent = remoteDraft ? _('URL configuration preview') : _('Active URL configuration');
+                remoteNotice.textContent = remoteDraft
+                    ? _('URL configuration preview (read-only). Copy it to the local editor to make changes.')
+                    : _('Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML.');
+                editStatus.hidden = true;
                 if (remoteDraft?.downloaded) {
                     const date = new Date(remoteDraft.downloaded * 1000).toLocaleString();
                     editorTitle.textContent += ' · ' + date;
                 }
             } else {
-                const modified = (editor?.getValue() ?? manualBuffer ?? '').trim() !== initialManual.trim();
-                editorTitle.textContent = modified || remoteActive || (manual !== null && manual !== config)
-                    ? _('Local draft') : _('Local configuration');
+                const value = (editor?.getValue() ?? manualBuffer ?? '').trim();
+                const modified = value !== initialManual.trim();
+                const draft = remoteActive || value !== (editorBaseConfig ?? '').trim();
+                editorTitle.textContent = modified || draft ? _('Local draft') : _('Local configuration');
+                editStatus.textContent = modified ? _('Unsaved changes') : draft ? _('Saved draft · not applied') : '';
+                editStatus.hidden = !editStatus.textContent;
             }
         }
         let fakeIPPreviewYAML;
@@ -1225,9 +1230,10 @@ return view.extend({
 
             `),
             E('div', { class: 'asclash-editor-header' }, [editorTitle, fakeIPActions]),
+            E('div', { class: 'cbi-section-descr', style: 'display:flex;flex-wrap:wrap;gap:4px 12px;margin:0 0 8px;' },
+                [activeConfigStatus, editStatus]),
             localNotice, remoteNotice, fakeIPNotice,
-            E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
-            E('div', { style: 'margin-top:4px;' }, [editStatus])
+            E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' })
         ]);
         function pickMode(mode) {
             if (mode !== editorMode) finishFakeIPPreview(false);
@@ -1235,7 +1241,6 @@ return view.extend({
             editorMode = mode;
             fakeIPActions.hidden = !sourceState.fakeIPAssistant || mode !== 'manual';
             const remote = mode === 'remote';
-            editStatus.hidden = remote;
             editorSection.hidden = remote ? !remoteActive && !remoteDraft : manualBuffer === null;
             remoteNotice.hidden = !remote;
             localNotice.hidden = remote;
