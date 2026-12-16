@@ -210,6 +210,8 @@ jobs:
 
           package="${built_packages[0]}"
           filename="${package##*/}"
+          contents=$(mktemp -d)
+          helper=opt/clash/lib/grouped-go/cidr-intersect
           if [[ ${{ matrix.pkg_format }} == apk ]]; then
             metadata=$(mktemp)
             "$SDK_HOME/staging_dir/host/bin/apk" adbdump "$package" > "$metadata"
@@ -221,8 +223,18 @@ jobs:
               exit 1
             fi
             filename="${filename%.apk}_${{ matrix.package_arch }}.apk"
+            "$SDK_HOME/staging_dir/host/bin/apk" extract --allow-untrusted --destination "$contents" "$package"
           elif [[ "$filename" != *_${{ matrix.package_arch }}.ipk ]]; then
             echo "Unexpected IPK architecture: $filename" >&2
+            exit 1
+          else
+            mkdir -p "$contents/${helper%/*}"
+            tar -xzOf "$package" ./data.tar.gz | tar -xzOf - "./$helper" > "$contents/$helper"
+          fi
+          if ! LC_ALL=C readelf -SW "$contents/$helper" > "$contents/elf-sections" 2> "$contents/elf-errors" ||
+             [[ -s "$contents/elf-errors" ]] || ! grep -Eq '[[:space:]]\.shstrtab[[:space:]]' "$contents/elf-sections"; then
+            echo "Invalid ELF section table in packaged cidr-intersect" >&2
+            cat "$contents/elf-errors" >&2
             exit 1
           fi
           cp -v "$package" "$GITHUB_WORKSPACE/$filename"

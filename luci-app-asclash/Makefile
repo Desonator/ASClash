@@ -27,6 +27,9 @@ ASCLASH_GOARCH:=$(ASCLASH_GOARCH_$(ARCH_PACKAGES))
 
 include $(INCLUDE_DIR)/package.mk
 
+# Go already strips cidr-intersect with -s -w. Preserve its ELF section table.
+RSTRIP:=:
+
 define Package/$(PKG_NAME)
 	SECTION:=luci
 	CATEGORY:=LuCI
