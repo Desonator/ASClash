@@ -336,6 +336,8 @@ cmp "$work/expected" "$work/calls"
         -e '/^check_dnsmasq_upstream() {/,/^}/p' \
         -e '/^wait_for_main_dnsmasq() {/,/^}/p' "$script")"
     uci() { printf '%s\n' 53; }
+    main_dnsmasq_instance_pid() { printf '%s\n' 11; }
+    dnsmasq_is_instance_process() { [ "$1" = "$2" ]; }
     sleep() { :; }
     netstat() { printf '%s\n' "$sockets"; }
     nft() { [ -n "${rules:-}" ] && printf '%s\n' "$rules"; }

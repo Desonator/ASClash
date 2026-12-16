@@ -1010,6 +1010,27 @@ forced_dns_lan_addresses() {
 		}'
 }
 
+main_dnsmasq_instance_pid() {
+	local section instance status pid
+	section=$(uci -q -X show 'dhcp.@dnsmasq[0]') || return 1
+	# procd uses the UCI section name, including for anonymous sections.
+	instance=$(printf '%s\n' "$section" | sed -n '1s/^dhcp\.\([[:alnum:]_]\{1,\}\)=dnsmasq$/\1/p')
+	[ -n "$instance" ] || return 1
+	status=$(ubus call service list '{"name":"dnsmasq"}') || return 1
+	pid=$(jsonfilter -s "$status" -e "@.dnsmasq.instances[\"$instance\"].pid") || return 1
+	case "$pid" in ''|*[!0-9]*|0|1) return 1 ;; esac
+	printf '%s\n' "$pid"
+}
+
+dnsmasq_is_instance_process() {
+	local pid="$1" instance_pid="$2"
+	# With ujail, procd reports the supervisor and the sockets belong to its child.
+	while [ "$pid" != "$instance_pid" ]; do
+		case "$pid" in ''|*[!0-9]*|0|1) return 1 ;; esac
+		pid=$(awk '/^PPid:/ { print $2; exit }' "/proc/$pid/status" 2>/dev/null) || return 1
+	done
+}
+
 main_dnsmasq_listeners() {
 	local port required="${1:-}" selected_pid="${2:-}"
 	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
@@ -1077,9 +1098,10 @@ check_dnsmasq_upstream() {
 
 wait_for_main_dnsmasq() {
 	local before="$1" verify="${2:-}" verified_core="${3:-}" attempt=0 pid pids addresses port
+	local instance_pid
 	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
 	while [ "$attempt" -lt 5 ]; do
-		if addresses=$(forced_dns_lan_addresses); then
+		if instance_pid=$(main_dnsmasq_instance_pid) && addresses=$(forced_dns_lan_addresses); then
 			pids=$(main_dnsmasq_listeners "$addresses") || return 1
 		else
 			pids=""
@@ -1087,6 +1109,7 @@ wait_for_main_dnsmasq() {
 		# Do not count the old dnsmasq that still points to the core.
 		for pid in $pids; do
 			case "$before" in *" $pid "*) continue ;; esac
+			dnsmasq_is_instance_process "$pid" "$instance_pid" || continue
 			# Wildcard sockets can still discard queries for interfaces excluded by dnsmasq.
 			if [ -z "$addresses" ] ||
 			   GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener ready "$port" $addresses; then
