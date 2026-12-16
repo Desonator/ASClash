@@ -28,12 +28,17 @@ ubus() { [ "$4" = '{"name":"asclash-bypass-dns"}' ]; echo 456; }
 jsonfilter() { cat; }
 netstat() { emit_sockets 127.0.0.1 123; }
 [ "$(wan_dns_listener_status)" = 'wan-dns|127.0.0.1:1053|192.0.2.53' ]
+if wan_dns_listener_status loopback; then exit 1; fi
+owned_args --listen-address=127.0.0.1
+wan_dns_listener_status loopback >/dev/null
+owned_args
 netstat() { emit_sockets 127.0.0.1 124; }
 if wan_dns_listener_status; then exit 1; fi
 netstat() { emit_sockets 127.0.0.1 123 124; }
 if wan_dns_listener_status; then exit 1; fi
 netstat() { emit_sockets 127.0.0.1 124; emit_sockets 0.0.0.0 123; }
 wan_dns_listener_status >/dev/null
+if wan_dns_listener_status loopback; then exit 1; fi
 owned_args --except-interface=lo
 if wan_dns_listener_status; then exit 1; fi
 netstat() { :; }

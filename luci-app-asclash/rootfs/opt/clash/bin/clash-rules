@@ -2908,14 +2908,18 @@ asclash_bypass_dns_owned() {
 }
 
 wan_dns_listener_status() {
-    local pid args="" upstream address
-    for address in 127.0.0.1 0.0.0.0; do
+    local pid args="" upstream address addresses='127.0.0.1 0.0.0.0'
+    [ "${1:-}" != loopback ] || addresses=127.0.0.1
+    for address in $addresses; do
         pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" "$address" pid) || continue
         if args=$(asclash_bypass_dns_owned "$pid"); then break; fi
         args=
     done
     [ -n "$args" ] || return 1
     if printf '%s\n' "$args" | grep -Fxq -- --except-interface=lo; then return 1; fi
+    if [ "${1:-}" = loopback ]; then
+        printf '%s\n' "$args" | grep -Fxq -- --listen-address=127.0.0.1 || return 1
+    fi
     upstream=$(printf '%s\n' "$args" | awk -F= '
         $1 == "--server" && $2 ~ /^[0-9.]+$/ { printf "%s%s", separator, $2; separator = "," }
     ')
@@ -2961,7 +2965,11 @@ apply_nft_device_bypass() {
 }
 
 disable_device_bypass_unlocked() {
-    printf 'suspended\n' > /tmp/clash/device-bypass.suspended || return 1
+    local marker=/tmp/clash/device-bypass.suspended reason=suspended
+    if [ "${1:-}" = wan-only ] || grep -Fxq wan-only "$marker" 2>/dev/null; then
+        reason=wan-only
+    fi
+    mkdir -p "${marker%/*}" && printf '%s\n' "$reason" > "$marker" || return 1
     nft list chain inet clash device_bypass >/dev/null 2>&1 || return 0
     local guard_exists=false
     nft list chain inet clash device_bypass_dns_input >/dev/null 2>&1 && guard_exists=true
@@ -2973,11 +2981,11 @@ disable_device_bypass_unlocked() {
                 "$DEVICE_BYPASS_DNS_PORT"
         fi
     } | nft -f -; then
-        warn "Separate DNS exited and the device bypass could not be disabled"
+        warn "Device bypass could not be suspended"
         return 1
     fi
     rm -f "$GROUPED_REFRESH_POLICY_FILE"
-    warn "Separate DNS exited; selected devices returned to the ordinary firewall policy"
+    warn "Device bypass suspended; selected devices returned to the ordinary firewall policy"
 }
 
 recover_device_bypass_unlocked() {
@@ -2985,6 +2993,7 @@ recover_device_bypass_unlocked() {
     local device_bypass_sources="" device_bypass_interface=""
     local marker=/tmp/clash/device-bypass.suspended
     [ -f "$marker" ] || return 0
+    if grep -Fxq wan-only "$marker"; then return 1; fi
     nft -t list table inet clash >/dev/null 2>&1 || return 0
     load_all_settings_once
     listener=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid) || return 1
@@ -6446,7 +6455,8 @@ case "$1" in
         exit $?
         ;;
     device-bypass-failed)
-        with_operation_lock disable_device_bypass_unlocked
+        load_all_settings_once
+        with_operation_lock disable_device_bypass_unlocked "${2:-}"
         exit $?
         ;;
     device-bypass-recover)
@@ -6497,7 +6507,7 @@ case "$1" in
         ;;
     wan-dns-ready)
         load_all_settings_once
-        wan_dns_listener_status >/dev/null
+        wan_dns_listener_status "${2:-}" >/dev/null
         exit $?
         ;;
     start)

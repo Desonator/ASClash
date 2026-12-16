@@ -71,10 +71,18 @@ $candidates
 EOF
     [ -n "$bypass_dns_upstreams" ] || return 1
 
-    if ! /opt/clash/bin/clash-rules device-bypass-selected >/dev/null 2>&1; then
-        grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings || return 1
-        return 0
+    if /opt/clash/bin/clash-rules device-bypass-selected >/dev/null 2>&1; then
+        if bypass_dns_lan_parameters "$addresses"; then
+            return 0
+        fi
+        bypass_dns_interface=
+        bypass_dns_wan_only=true
     fi
+    grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings
+}
+
+bypass_dns_lan_parameters() {
+    local addresses="$1" main_port
     bypass_dns_interface=$(/opt/clash/bin/clash-rules device-bypass-interface) || return 1
     case "$bypass_dns_interface" in ''|lo|clash-tun|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
     bypass_dns_domain=$(uci -q get 'dhcp.@dnsmasq[0].domain') || return 1
@@ -82,7 +90,6 @@ EOF
     # Only delegate the zone when the primary dnsmasq is configured to answer
     # it locally, including negative answers, without consulting Mihomo.
     [ "$(uci -q get 'dhcp.@dnsmasq[0].local')" = "/$bypass_dns_domain/" ] || return 1
-    local main_port
     main_port=$(uci -q get 'dhcp.@dnsmasq[0].port') || main_port=53
     [ "$main_port" = 53 ] || return 1
     bypass_dns_server=$(bypass_dns_local_server "$addresses") || return 1
@@ -90,10 +97,17 @@ EOF
 
 start_service() {
     local bypass_dns_port bypass_dns_upstreams bypass_dns_interface='' bypass_dns_domain bypass_dns_server upstream
+    local bypass_dns_wan_only=false marker=/tmp/clash/device-bypass.suspended
     # rc.common publishes a replacement even if start_service returns
     # nonzero. Exit the invocation before submitting an empty instance
     # list when netifd temporarily has no route or DNS during reconnect.
     bypass_dns_parameters || exit 1
+    if [ "$bypass_dns_wan_only" = true ]; then
+        # Drop the LAN DNS redirects before replacing the LAN listener.
+        /opt/clash/bin/clash-rules device-bypass-failed wan-only || exit 1
+    elif [ -n "$bypass_dns_interface" ] && grep -Fxq wan-only "$marker" 2>/dev/null; then
+        printf 'suspended\n' > "$marker" || exit 1
+    fi
     set -- /opt/clash/bin/asclash-bypass-dns-watch --keep-in-foreground --conf-file=/dev/null \
         --pid-file=/var/run/asclash-bypass-dns.pid --no-resolv --no-hosts --cache-size=0 \
         "--port=$bypass_dns_port"

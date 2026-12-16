@@ -476,18 +476,22 @@ wait_for_core_dns() {
 
 start_device_bypass_dns() {
     local selected=false wan_dns=false attempt=0
+    local marker=/tmp/clash/device-bypass.suspended
     "$CLASH_RULES" device-bypass-selected >/dev/null 2>&1 && selected=true
     grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE" && wan_dns=true
     if [ "$selected" = false ]; then
-        rm -f /tmp/clash/device-bypass.suspended
+        rm -f "$marker"
         [ "$wan_dns" = true ] || return 0
     fi
     "$BYPASS_DNS_INIT" start || return 1
     while [ "$attempt" -lt 5 ]; do
-        if { [ "$selected" = true ] && "$CLASH_RULES" device-bypass-ready >/dev/null 2>&1; } ||
-           { [ "$selected" = false ] && "$CLASH_RULES" wan-dns-ready >/dev/null 2>&1; }; then
-            rm -f /tmp/clash/device-bypass.suspended
-            return $?
+        if [ "$selected" = true ] && ! grep -Fxq wan-only "$marker" 2>/dev/null; then
+            if "$CLASH_RULES" device-bypass-ready >/dev/null 2>&1; then
+                rm -f "$marker"
+                return $?
+            fi
+        elif [ "$wan_dns" = true ] && "$CLASH_RULES" wan-dns-ready loopback >/dev/null 2>&1; then
+            return 0
         fi
         attempt=$((attempt + 1))
         sleep 1

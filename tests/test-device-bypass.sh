@@ -61,7 +61,8 @@ sed -n -e '/^start_device_bypass_dns() {/,/^}/p' -e '/^stop_device_bypass_dns() 
     clash_rules() {
         case "$1" in
             device-bypass-selected) [ "${TEST_SELECTED:-false}" = true ] ;;
-            device-bypass-ready|wan-dns-ready) [ "${TEST_DNS_READY:-false}" = true ] ;;
+            device-bypass-ready) [ "${TEST_DNS_READY:-false}" = true ] ;;
+            wan-dns-ready) [ "${TEST_WAN_READY:-false}" = true ] ;;
         esac
     }
     sleep() { :; }
@@ -69,7 +70,7 @@ sed -n -e '/^start_device_bypass_dns() {/,/^}/p' -e '/^stop_device_bypass_dns() 
     start_device_bypass_dns
     [ ! -e "$work/calls" ]
     printf '%s\n' WAN_DNS_ENABLED=true > "$SETTINGS_FILE"
-    TEST_DNS_READY=true start_device_bypass_dns
+    TEST_WAN_READY=true start_device_bypass_dns
     [ "$(cat "$work/calls")" = start ]
     rm "$work/calls"
     : > "$SETTINGS_FILE"
@@ -84,6 +85,15 @@ sed -n -e '/^start_device_bypass_dns() {/,/^}/p' -e '/^stop_device_bypass_dns() 
     TEST_SELECTED=true TEST_DNS_READY=true start_device_bypass_dns
     [ "$(cat "$work/calls")" = start ]
     [ ! -e "$work/suspended" ]
+    : > "$work/calls"
+    printf '%s\n' WAN_DNS_ENABLED=true > "$SETTINGS_FILE"
+    printf '%s\n' wan-only > "$work/suspended"
+    TEST_SELECTED=true TEST_DNS_READY=true TEST_WAN_READY=true start_device_bypass_dns
+    [ "$(cat "$work/calls")" = start ]
+    if [ "$(cat "$work/suspended" 2>/dev/null)" != wan-only ]; then
+        echo 'Startup re-enabled device bypass while WAN DNS was loopback-only' >&2
+        exit 1
+    fi
     UBUS_RESULT=4 stop_device_bypass_dns
     UBUS_RESULT=252 stop_device_bypass_dns
     [ ! -e "$work/messages" ]
@@ -118,8 +128,10 @@ sed '/^# WAN ifup can arrive/,$d' "$hotplug" |
     printf '%s\n' start start start start > "$work/hotplug-expected"
     cmp "$work/hotplug-expected" "$work/hotplug-calls"
 )
-sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "$dns_init" |
-    sed -e "s@/opt/clash/settings@$work/settings@g" -e 's@/opt/clash/bin/clash-rules@clash_rules@g' > "$work/dns-parameters"
+sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^bypass_dns_lan_parameters() {/,/^}/p' \
+    -e '/^start_service() {/,/^}/p' "$dns_init" |
+    sed -e "s@/opt/clash/settings@$work/settings@g" -e 's@/opt/clash/bin/clash-rules@clash_rules@g' \
+        -e "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" > "$work/dns-parameters"
 (
     . "$work/dns-parameters"
     bypass_dns_local_server() { printf '%s\n' "${TEST_LOCAL_DNS:-127.0.0.1}"; }
@@ -138,12 +150,15 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "
         case "$1" in
             device-bypass-selected) [ "${TEST_SELECTED:-true}" = true ] ;;
             device-bypass-interface) printf '%s\n' br-lan ;;
+            device-bypass-failed)
+                [ "$2" = wan-only ] && [ "${TEST_SUSPEND_FAILS:-false}" = false ] || return 1
+                printf '%s\n' "$2" > "$work/suspended" ;;
         esac
     }
     uci() {
         case "$3" in
             *.domain) printf '%s\n' lan ;;
-            *.local) printf '%s\n' /lan/ ;;
+            *.local) [ "${TEST_LOCAL_UNAVAILABLE:-false}" = false ] && printf '%s\n' /lan/ ;;
             *.port) printf '%s\n' 53 ;;
         esac
     }
@@ -183,6 +198,25 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "
     grep -Fxq -- --bind-interfaces "$work/dns-args"
     grep -Fxq -- --port=2053 "$work/dns-args"
     if grep -Eq '^--interface=|^--server=/' "$work/dns-args"; then exit 1; fi
+    rm -f "$work/dns-args" "$work/suspended"
+    if ! ( TEST_LOCAL_UNAVAILABLE=true start_service ); then
+        echo 'Unavailable LAN zone prevented explicitly enabled loopback WAN DNS' >&2
+        exit 1
+    fi
+    [ "$(cat "$work/suspended")" = wan-only ]
+    grep -Fxq -- --listen-address=127.0.0.1 "$work/dns-args"
+    grep -Fxq -- --server=192.0.2.53 "$work/dns-args"
+    if grep -Eq '^--interface=|^--server=/' "$work/dns-args"; then exit 1; fi
+    rm "$work/dns-args"
+    if ( TEST_LOCAL_UNAVAILABLE=true TEST_SUSPEND_FAILS=true start_service ); then exit 1; fi
+    [ ! -e "$work/dns-args" ]
+    start_service
+    [ "$(cat "$work/suspended")" = suspended ]
+    grep -Fxq -- --interface=br-lan "$work/dns-args"
+    sed -i '/^WAN_DNS_ENABLED=/d' "$work/settings"
+    rm "$work/dns-args"
+    if ( TEST_LOCAL_UNAVAILABLE=true start_service ); then exit 1; fi
+    [ ! -e "$work/dns-args" ]
     printf '%s\n' WAN_DNS_ENABLED=true > "$work/settings"
     ubus() { printf '%s\n' 192.0.2.53 203.0.113.53 192.0.2.53; }
     TEST_SELECTED=false start_service
@@ -305,8 +339,10 @@ unshare -Urn sh -eu -c '
         warn() { :; }
         GROUPED_REFRESH_POLICY_FILE="$w/grouped-baseline"
         touch "$GROUPED_REFRESH_POLICY_FILE"
+        disable_device_bypass_unlocked wan-only
+        [ "$(cat "$w/suspended")" = wan-only ] && [ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
         disable_device_bypass_unlocked
-        [ -e "$w/suspended" ] && [ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
+        [ "$(cat "$w/suspended")" = wan-only ]
         for protocol in udp tcp; do
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 198.18.0.4
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.3 public.test 198.18.0.4
@@ -315,6 +351,10 @@ unshare -Urn sh -eu -c '
         load_all_settings_once() { :; }
         extract_fake_ip_config() { printf "198.18.0.0/15|whitelist\n"; }
         msg() { :; }
+        if recover_device_bypass_unlocked 123; then
+            echo "DIRECT recovered while WAN DNS was configured as loopback-only" >&2; exit 1
+        fi
+        printf "%s\n" suspended > "$w/suspended"
         if recover_device_bypass_unlocked 321; then
             echo "DIRECT recovered using an unrelated DNS process" >&2; exit 1
         fi
