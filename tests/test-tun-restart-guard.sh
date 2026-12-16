@@ -11,6 +11,7 @@ TABLE_TUN_UDP=102
 SETTINGS_FILE="$work/settings"
 printf '%s\n' PROXY_MODE=mixed > "$SETTINGS_FILE"
 validate_policy_routing_state() { [ "${ROUTING_OK:-false}" = true ]; }
+tun_route_fallback_unlocked() { [ "${FALLBACK_FAILS:-false}" = false ]; }
 ip() {
     case "$*" in
         'route replace unreachable default table 102 metric 42760') touch "$work/guard-installed" ;;
@@ -33,8 +34,62 @@ if restart_reuse_tun_guard release; then exit 1; fi
 [ -f "$work/guard-installed" ]
 if DELETE_FAILS=true restart_reuse_tun_guard abort; then exit 1; fi
 [ -f "$work/guard-installed" ]
+if FALLBACK_FAILS=true restart_reuse_tun_guard abort; then exit 1; fi
+[ -f "$work/guard-installed" ]
 restart_reuse_tun_guard abort
 [ ! -e "$work/guard-installed" ]
 restart_reuse_tun_guard abort
 if READ_FAILS=true restart_reuse_tun_guard abort; then exit 1; fi
-echo 'Aborted TUN restart removes only the temporary route, including on degraded routing.'
+sed -n -e '/^active_nft_proxy_mode() {/,/^}/p' \
+    -e '/^tun_route_fallback_unlocked() {/,/^}/p' \
+    -e '/^validate_policy_routing_state() {/,/^}/p' \
+    -e '/^policy_route_exists() {/,/^}/p' \
+    -e '/^policy_rule_exists() {/,/^}/p' \
+    "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" >> "$work/guard"
+printf '%s\n' PROXY_MODE=redirect_tun > "$SETTINGS_FILE"
+unshare -Urn sh -eu -c '
+    . "$1/guard"
+    SETTINGS_FILE="$1/settings"
+    msg() { :; }
+    warn() { printf "%s\n" "$*" >&2; }
+    TABLE_TPROXY=100 TABLE_TUN_UDP=101 PREF_TPROXY=1000 PREF_TUN_UDP=1001
+    MARK_TPROXY=0x1 MARK_TUN_UDP=0x3
+    nft add table inet clash
+    nft add chain inet clash proxy "{ type filter hook prerouting priority -100; policy accept; }"
+    nft add chain inet clash tcp_redirect_prerouting "{ type nat hook prerouting priority -99; policy accept; }"
+    ip link set lo up
+    ip link add wan-test type dummy
+    ip link set wan-test up
+    ip route add default dev wan-test
+    ip rule add pref 1001 fwmark 0x3 table 101
+    ip rule add pref 1400 fwmark 0x42 table 100
+    ip route add local default dev lo table 100
+
+    bring_up_tun() {
+        ip link add clash-tun type dummy
+        ip link set clash-tun up
+        ip route replace default dev clash-tun table 101
+        restart_reuse_tun_guard hold
+    }
+
+    for remove_event in first queued; do
+        bring_up_tun
+        ip link del clash-tun
+        if [ "$remove_event" = first ]; then
+            tun_route_fallback_unlocked
+            ip route show table 101 | grep -Eq "^unreachable default[[:space:]]*$"
+        fi
+        restart_reuse_tun_guard abort
+        ip route show table 101 | grep -Eq "^unreachable default[[:space:]]*$"
+        if ip route get 198.51.100.19 mark 0x3 2>/dev/null; then
+            echo "Marked traffic escaped through the main table after abort" >&2
+            exit 1
+        fi
+    done
+
+    bring_up_tun
+    restart_reuse_tun_guard release
+    if ip route show table 101 | grep -Fq "metric 42760"; then exit 1; fi
+    ip route get 203.0.113.14 mark 0x42 | grep -Fq "dev lo table 100"
+' sh "$work"
+echo 'TUN restart abort preserves the permanent fallback and release preserves foreign routes.'

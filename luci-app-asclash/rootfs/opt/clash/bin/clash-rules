@@ -4740,10 +4740,14 @@ tun_route_setup() {
 }
 
 tun_route_fallback_unlocked() {
-    local mode table fallback
+    local mode table fallback attributes=""
     mode=$(active_nft_proxy_mode) || return 0
     case "$mode" in
-        tun) table="$TABLE_TPROXY"; fallback="local default dev lo" ;;
+        tun)
+            table="$TABLE_TPROXY"
+            fallback="local default dev lo"
+            attributes="( scope host)?( linkdown)?"
+            ;;
         mixed|redirect_tun) table="$TABLE_TUN_UDP"; fallback="unreachable default" ;;
         *) return 0 ;;
     esac
@@ -4751,7 +4755,12 @@ tun_route_fallback_unlocked() {
         # A queued remove can arrive after the replacement device is up.
         return 0
     fi
-    policy_route_exists "$table" "$fallback" && return 0
+    # The temporary restart guard has a nonzero metric and may be removed
+    # before a replacement TUN device is ready.
+    if ip -4 route show table "$table" 2>/dev/null |
+        grep -Eq "^$fallback${attributes}[[:space:]]*$"; then
+        return 0
+    fi
     # The words in fallback are fixed route arguments. Add leaves any existing
     # default route intact if it conflicts with the fallback.
     if ! ip -4 route add $fallback table "$table"; then
@@ -5651,9 +5660,10 @@ restart_reuse_tun_guard() {
                 ip route replace unreachable default table "$table" metric 42760
             ;;
         abort)
-            # Only remove the temporary guard. Unlike release after a
-            # successful start, abort must work even with degraded routing.
+            # The interface remove event may still be queued. Ensure the
+            # permanent fallback exists before dropping the temporary guard.
             local routes
+            tun_route_fallback_unlocked || return 1
             ip route del unreachable default table "$table" metric 42760 2>/dev/null && return 0
             routes=$(ip route show table "$table" 2>/dev/null) || return 1
             printf '%s\n' "$routes" | awk '
@@ -5665,11 +5675,7 @@ restart_reuse_tun_guard() {
             ;;
         release)
             validate_policy_routing_state quiet "$mode" &&
-                ip route del unreachable default table "$table" metric 42760 || return 1
-            case "$mode" in
-                tun) ip route del unreachable default table "$TABLE_TUN_UDP" metric 0 2>/dev/null || : ;;
-                redirect_tun) ip route del local default dev lo table "$TABLE_TPROXY" metric 0 2>/dev/null || : ;;
-            esac
+                ip route del unreachable default table "$table" metric 42760
             ;;
         *) return 1 ;;
     esac
