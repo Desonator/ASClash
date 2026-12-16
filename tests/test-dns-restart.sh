@@ -331,8 +331,8 @@ cmp "$work/expected" "$work/calls"
     cmp "$work/expected" "$work/calls"
 )
 (
-    eval "$(sed -n -e '/^forced_dns_lan_addresses() {/,/^}/p' \
-        -e '/^main_dnsmasq_listeners() {/,/^}/p' -e '/^dns_upstream_health() {/,/^}/p' \
+    eval "$(sed -n '/^main_dnsmasq_listeners() {/,/^}/p' "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
+        sed -n -e '/^forced_dns_lan_addresses() {/,/^}/p' -e '/^dns_upstream_health() {/,/^}/p' \
         -e '/^check_dnsmasq_upstream() {/,/^}/p' \
         -e '/^wait_for_main_dnsmasq() {/,/^}/p' "$script")"
     uci() { printf '%s\n' 53; }

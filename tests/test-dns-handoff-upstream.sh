@@ -11,6 +11,9 @@ sed -n -e '/^restart_dnsmasq() {/,/^}/p' \
 . "$work/functions"
 
 DNS_BACKUP_FILE="$work/backup"
+CLASH_DIR="$work"
+mkdir -p "$CLASH_DIR/lib"
+: > "$CLASH_DIR/lib/asclash-dns-listener.sh"
 log() { printf '%s\n' "$*" >> "$work/calls"; }
 msg() { :; }
 uci() { printf '%s\n' 53; }

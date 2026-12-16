@@ -3,12 +3,13 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n -e '/^main_dnsmasq_instance_pid() {/,/^}/p' \
-    -e '/^dnsmasq_is_instance_process() {/,/^}/p' \
-    -e '/^main_dnsmasq_listeners() {/,/^}/p' \
-    -e '/^dns_upstream_health() {/,/^}/p' \
-    -e '/^check_dnsmasq_upstream() {/,/^}/p' \
-    -e '/^wait_for_main_dnsmasq() {/,/^}/p' "$root/luci-app-asclash/rootfs/etc/init.d/clash" |
+{
+    sed -n -e '/^main_dnsmasq_instance_pid() {/,/^}/p' \
+        -e '/^dnsmasq_is_instance_process() {/,/^}/p' \
+        -e '/^main_dnsmasq_listeners() {/,/^}/p' "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
+    sed -n -e '/^dns_upstream_health() {/,/^}/p' -e '/^check_dnsmasq_upstream() {/,/^}/p' \
+        -e '/^wait_for_main_dnsmasq() {/,/^}/p' "$root/luci-app-asclash/rootfs/etc/init.d/clash"
+} |
     sed "s@/proc/\$pid/status@$work/proc/\$pid/status@g" > "$work/functions"
 . "$work/functions"
 CLASH_DIR="$work"

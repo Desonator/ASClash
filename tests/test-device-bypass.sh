@@ -122,6 +122,7 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "
     sed -e "s@/opt/clash/settings@$work/settings@g" -e 's@/opt/clash/bin/clash-rules@clash_rules@g' > "$work/dns-parameters"
 (
     . "$work/dns-parameters"
+    bypass_dns_local_server() { printf '%s\n' "${TEST_LOCAL_DNS:-127.0.0.1}"; }
     : > "$work/settings"
     ubus() { printf '%s\n' 2001:db8::53 127.0.0.1 192.0.2.1 203.0.113.53; }
     jsonfilter() { cat; }
@@ -174,6 +175,8 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^start_service() {/,/^}/p' "
     start_service
     grep -Fxq -- --interface=br-lan "$work/dns-args"
     grep -Fxq -- '--server=/lan/127.0.0.1#53' "$work/dns-args"
+    TEST_LOCAL_DNS=192.0.2.1 start_service
+    grep -Fxq -- '--server=/lan/192.0.2.1#53' "$work/dns-args"
     if grep -Fxq -- --except-interface=lo "$work/dns-args"; then exit 1; fi
     TEST_SELECTED=false start_service
     grep -Fxq -- --listen-address=127.0.0.1 "$work/dns-args"

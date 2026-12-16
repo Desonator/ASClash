@@ -124,3 +124,60 @@ asclash_dns_target() {
     local target="${1#*|}"
     printf '%s#%s\n' "${target%|*}" "${target##*|}"
 }
+
+main_dnsmasq_instance_pid() {
+	local section instance status pid
+	section=$(uci -q -X show 'dhcp.@dnsmasq[0]') || return 1
+	# procd uses the UCI section name, including for anonymous sections.
+	instance=$(printf '%s\n' "$section" | sed -n '1s/^dhcp\.\([[:alnum:]_]\{1,\}\)=dnsmasq$/\1/p')
+	[ -n "$instance" ] || return 1
+	status=$(ubus call service list '{"name":"dnsmasq"}') || return 1
+	pid=$(jsonfilter -s "$status" -e "@.dnsmasq.instances[\"$instance\"].pid") || return 1
+	case "$pid" in ''|*[!0-9]*|0|1) return 1 ;; esac
+	printf '%s\n' "$pid"
+}
+
+dnsmasq_is_instance_process() {
+	local pid="$1" instance_pid="$2"
+	# With ujail, procd reports the supervisor and the sockets belong to its child.
+	while [ "$pid" != "$instance_pid" ]; do
+		case "$pid" in ''|*[!0-9]*|0|1) return 1 ;; esac
+		pid=$(awk '/^PPid:/ { print $2; exit }' "/proc/$pid/status" 2>/dev/null) || return 1
+	done
+}
+
+main_dnsmasq_listeners() {
+	local port required="${1:-}" selected_pid="${2:-}"
+	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
+	case "$port" in ''|0|*[!0-9]*) return 1 ;; esac
+	netstat -lnp 2>/dev/null | awk -v port="$port" -v required="$required" -v selected_pid="$selected_pid" '
+		$4 ~ ("^[0-9.]+:" port "$") && $NF ~ "^[0-9]+/dnsmasq$" {
+			endpoint=$4 SUBSEP $NF
+			if ($1 == "tcp" && $6 == "LISTEN") tcp[endpoint]=$NF
+			if ($1 == "udp") udp[endpoint]=1
+		}
+		END {
+			n = split(required, addresses, /[[:space:]]+/)
+			for (e in tcp) if (udp[e]) {
+				split(e, fields, SUBSEP)
+				if (selected_pid != "") {
+					split(fields[2], process, "/")
+					if (process[1] == selected_pid) {
+						sub(/:[0-9]+$/, "", fields[1])
+						print fields[1]
+					}
+					continue
+				}
+				bound[fields[2], fields[1]] = 1
+				owners[fields[2]] = 1
+			}
+			for (owner in owners) {
+				ok = 1
+				for (i = 1; i <= n; i++) {
+					if (addresses[i] != "" && !bound[owner, "0.0.0.0:" port] &&
+					    !bound[owner, addresses[i] ":" port]) ok = 0
+				}
+				if (ok) { split(owner, process, "/"); print process[1] }
+			}
+		}'
+}

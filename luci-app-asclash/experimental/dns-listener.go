@@ -160,6 +160,9 @@ func runDNSListener(args []string, output io.Writer) error {
 		}
 		return nil
 	}
+	if len(args) == 4 && args[0] == "local-zone" {
+		return probeLocalDNSListener(args[1], args[2], args[3])
+	}
 	if len(args) == 3 && args[0] == "upstream-fresh" {
 		return probeFreshCoreDNSUpstream(args[1], args[2])
 	}
@@ -218,10 +221,10 @@ func runDNSListener(args []string, output io.Writer) error {
 			return conn.Close()
 		}
 	}
-	return errors.New("usage: dns-listener config FILE [MANAGED_PORT [LISTEN_ADDRESSES [LOCAL_ADDRESSES]]] | probe tcp|udp IPv4 PORT | ready PORT IPv4 [IPv4 ...]")
+	return errors.New("usage: dns-listener config FILE [MANAGED_PORT [LISTEN_ADDRESSES [LOCAL_ADDRESSES]]] | probe tcp|udp IPv4 PORT | ready PORT IPv4 [IPv4 ...] | local-zone IPv4 PORT DOMAIN")
 }
 
-func probeLocalDNSListener(host, port string) error {
+func probeLocalDNSListener(host, port string, zone ...string) error {
 	address, err := netip.ParseAddr(host)
 	number, portErr := strconv.ParseUint(port, 10, 16)
 	if err != nil || !address.Is4() || portErr != nil || number == 0 {
@@ -229,13 +232,32 @@ func probeLocalDNSListener(host, port string) error {
 	}
 	target := net.JoinHostPort(host, port)
 	const timeout = 200 * time.Millisecond
-	// A non-recursive localhost query checks the listener even if upstream DNS is down.
-	query := []byte{0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
-		9, 'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't', 0, 0, 1, 0, 1}
+	name := "localhost"
+	if len(zone) != 0 {
+		name = "asclash-local-check." + strings.TrimSuffix(zone[0], ".")
+	}
+	if len(name) > 253 {
+		return errors.New("invalid local DNS name")
+	}
+	// Do not request recursion. The local answer must work without external DNS.
+	query := make([]byte, 12, 64)
+	query[5] = 1
+	for _, label := range strings.Split(name, ".") {
+		if len(label) == 0 || len(label) > 63 {
+			return errors.New("invalid local DNS label")
+		}
+		query = append(query, byte(len(label)))
+		query = append(query, label...)
+	}
+	query = append(query, 0, 0, 1, 0, 1)
 	if _, err := rand.Read(query[:2]); err != nil {
 		return err
 	}
 	matches := func(reply []byte) bool {
+		if len(zone) != 0 {
+			return matchesDNSHealthReply(query, reply) && reply[2]&0x02 == 0 &&
+				(reply[3]&15 == 0 || reply[3]&15 == 3)
+		}
 		return len(reply) >= 12 && bytes.Equal(reply[:2], query[:2]) && reply[2]&0xf8 == 0x80
 	}
 	conn, err := net.DialTimeout("udp4", target, timeout)
