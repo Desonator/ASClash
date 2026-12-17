@@ -528,7 +528,7 @@ validate_clash_config() {
 		printf '%s\n' "$output" >&2
 		return "$result"
 	fi
-	msg "Mihomo configuration validated"
+	msg "DEBUG: Mihomo configuration validated"
 	[ -n "$output" ] || return 0
 	printf '%s\n' "$output" | awk -v debug="${ASCLASH_LOG_LEVEL:-}" '
 		/^WARN\[[^]]+\][[:space:]]+.+ provider is Classical, only matching it contain domain rule[[:space:]]*$/ { next }
@@ -877,7 +877,8 @@ wait_for_firewall_providers() {
 		if [ "$pending" != "$previous" ]; then
 			now=$(provider_wait_uptime) || now=$started
 			elapsed=$((now - started))
-			msg "Firewall providers pending after ${elapsed}s: $pending"
+			[ -n "$previous" ] || msg "Firewall lists waiting for providers"
+			msg "DEBUG: Firewall providers pending after ${elapsed}s: $pending"
 			previous=$pending
 		fi
 		sleep 2
@@ -887,9 +888,9 @@ wait_for_firewall_providers() {
 	now=$(provider_wait_uptime) || now=$started
 	elapsed=$((now - started))
 	if [ "$outcome" = ready ]; then
-		msg "Firewall providers ready after ${elapsed}s; starting list update"
+		msg "DEBUG: Firewall providers ready after ${elapsed}s; starting list update"
 	else
-		msg "Firewall provider wait timed out after ${elapsed}s: $previous; starting list update"
+		msg "WARNING: Firewall provider wait timed out after ${elapsed}s; updating lists with available providers"
 	fi
 	if [ -n "${ASCLASH_RESTART_LIST_TOKEN:-}" ]; then
 		ASCLASH_POST_START_PID="$requested_pid" "$CLASH_RULES" post-start-update "$outcome" "$ASCLASH_RESTART_LIST_TOKEN"
@@ -962,7 +963,7 @@ report_clash_startup() {
 }
 
 complete_clash_start() {
-	local clash_runtime_pid="" clash_dns_status=0 auto_retry=false
+	local clash_runtime_pid="" clash_dns_status=0 auto_retry=false dns_mode=system
 	# rc.common calls this after submitting the instance to procd.
 	[ "${clash_start_prepared:-false}" = true ] || return 1
 	report_clash_startup runtime-checks
@@ -977,7 +978,8 @@ complete_clash_start() {
 		fi
 		return 1
 	fi
-	msg "Clash service ready: data listeners, routing and DNS checks passed"
+	[ -z "${clash_dns_target:-}" ] || dns_mode=Mihomo
+	msg "Clash service ready: data listeners and routing verified; DNS mode=$dns_mode"
 
 	# Firewall preparation in start_service() runs before procd launches Mihomo,
 	# so rule-provider files on the tmpfs-backed ruleset path may not exist yet.

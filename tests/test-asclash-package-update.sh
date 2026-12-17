@@ -155,14 +155,17 @@ case "$1" in
         [ ! -e "/proc/$$/fd/9" ] || exit 91
         [ -f "$3" ] || exit 92
         printf '%s\n' add >> "$TEST_DIR/installs"
-        if [ -f "$TEST_DIR/fail" ]; then exit 7; fi
+        if [ -f "$TEST_DIR/fail" ]; then
+            printf '%s\n' 'Package manager detail 1' 'Package manager detail 2'
+            exit 7
+        fi
         if [ -f "$TEST_DIR/hold" ]; then sleep 1; fi
         ;;
     list) printf '%s\n' 'luci-app-asclash 4.8.2.46-r1' ;;
     *) exit 2 ;;
 esac
 STUB
-printf '%s\n' '#!/bin/sh' 'exit 0' > "$TEST_DIR/bin/logger"
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$TEST_DIR/journal"' > "$TEST_DIR/bin/logger"
 chmod +x "$TEST_DIR/bin/"*
 PATH="$TEST_DIR/bin:$PATH"
 export PATH
@@ -183,6 +186,10 @@ wait_for_status done
 : > "$TEST_DIR/fail"
 [ "$(sh "$TEST_DIR/worker" start)" = started ]
 wait_for_status failed
+grep -Fxq -- "-p daemon.err -t asclash-update ASClash 4.8.2.46 installation failed (apk exit 7); see $TEST_DIR/install.log" "$TEST_DIR/journal"
+[ "$(grep -c 'daemon.err' "$TEST_DIR/journal")" -eq 1 ]
+[ "$(grep -c '^Package manager detail' "$TEST_DIR/install.log")" -eq 2 ]
+if grep -q 'Package manager detail' "$TEST_DIR/journal"; then exit 1; fi
 rm "$TEST_DIR/fail"
 [ "$(sh "$TEST_DIR/worker" start)" = started ]
 wait_for_status done

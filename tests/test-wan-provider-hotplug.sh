@@ -161,9 +161,8 @@ printf '%s\n' 'GET /providers/proxies' 'PUT /providers/proxies/Subscription' \
     'GET /providers/rules' 'PUT /providers/rules/Remote' > "$work/expected"
 cmp "$work/expected" "$work/http"
 [ "$(grep -Fxc wan-update "$work/local")" -eq 2 ]
-grep -Fq 'PUT /providers/proxies/Subscription failed (HTTP 502)' "$work/messages"
-grep -Fq 'PUT /providers/rules/Remote failed (curl exit 28)' "$work/messages"
-grep -Fq 'Local update deferred' "$work/messages"
+grep -Fxq -- '-p daemon.warn -t clash-hotplug WAN update (iface=wan): proxies: 0 ok, 1 failed (first failure: HTTP 502); rules: 0 ok, 1 failed (first failure: curl exit 28); local firewall and proxy cache: deferred' "$work/messages"
+[ "$(wc -l < "$work/messages")" -eq 1 ]
 rm -f "$work/http" "$work/local" "$work/messages"
 cat > "$work/bin/sleep" <<'EOF'
 #!/bin/sh
@@ -173,20 +172,22 @@ fi
 EOF
 LOCAL_FIXTURE=temporary PROXY_FIXTURE=temporary ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 cmp "$work/expected" "$work/http"
-grep -Fq 'HTTP provider update (proxies): 1 ok, 0 failed' "$work/messages"
+grep -Fq 'proxies: 1 ok, 0 failed; rules: 0 ok, 1 failed' "$work/messages"
 [ "$(grep -Fxc wan-update "$work/local")" -eq 2 ]
-grep -Fq 'Local firewall and subscription update completed' "$work/messages"
+grep -Fq 'local firewall and proxy cache: completed' "$work/messages"
+if grep -Eq '503|fixture-secret|Subscription' "$work/messages"; then exit 1; fi
 rm -f "$work/http" "$work/local" "$work/messages"
 LOCAL_FIXTURE=failure PROXY_FIXTURE=unauthorized ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 [ "$(grep -Fc 'PUT /providers/proxies/Subscription' "$work/http")" -eq 1 ]
-grep -Fq 'PUT /providers/proxies/Subscription failed (HTTP 401)' "$work/messages"
+grep -Fq 'proxies: 0 ok, 1 failed (first failure: HTTP 401)' "$work/messages"
 [ "$(cat "$work/local")" = wan-update ]
-grep -Fq 'Local firewall and subscription update failed (exit 1)' "$work/messages"
+grep -Fq 'local firewall and proxy cache: failed (exit 1)' "$work/messages"
+grep -q '^-p daemon.err ' "$work/messages"
 rm -f "$work/http" "$work/local" "$work/messages"
 LOCAL_FIXTURE=persistent DROP_ROUTE_DURING_RETRY=1 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 printf '%s\n' 'GET /providers/proxies' 'PUT /providers/proxies/Subscription' | cmp - "$work/http"
 [ ! -e "$work/local" ]
-grep -Fq 'Stopping the provider update because the uplink changed' "$work/messages"
+grep -Fq 'WAN update cancelled: uplink changed' "$work/messages"
 [ -e "$work/route-missing" ]
 rm -f "$work/route-missing"
 
@@ -257,7 +258,7 @@ EOF
 cmp "$work/expected" "$work/http"
 [ "$(cat "$work/local")" = wan-update ]
 [ ! -e "$work/pending" ]
-grep -Fq 'WAN default route appeared after ifup' "$work/messages"
+grep -Fq 'WAN update (iface=wan):' "$work/messages"
 ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 cmp "$work/expected" "$work/http"
 [ "$(cat "$work/local")" = wan-update ]
@@ -313,7 +314,7 @@ for n in 1 2 3 4 5; do
 done
 { printf '%s\n' 'GET /providers/proxies'; cat "$work/expected"; } | cmp - "$work/http"
 [ "$(cat "$work/local")" = wan-update ]
-grep -Fq 'WAN up (iface=backup dev=pppoe-backup)' "$work/messages"
+grep -Fq 'WAN update (iface=backup):' "$work/messages"
 flock -w 2 "$work/uplink-pppoe-backup.flock" true
 
 # The queued event may lose its route before getting the common lock.
@@ -380,5 +381,5 @@ printf '%s\n' '#!/bin/sh' 'exit 0' > "$work/bin/sleep"
 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 [ ! -e "$work/http" ]
 [ "$(cat "$work/local")" = wan-update ]
-grep -Fq 'skipping automatic provider refresh' "$work/messages"
+grep -Fq 'providers skipped: API controller is not loopback-bound' "$work/messages"
 echo 'WAN provider hotplug selects HTTP providers, coalesces events and reports partial failures.'

@@ -56,7 +56,8 @@ cat > "$work/new" <<'EOF'
 # new
 case " $* " in *" -t "*) [ ! -e "$fixture/fail-validation" ] ;; *) exit 0 ;; esac
 EOF
-chmod +x "$work/bin/curl" "$work/init"
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$fixture/journal"' > "$work/bin/logger"
+chmod +x "$work/bin/curl" "$work/bin/logger" "$work/init"
 export PATH="$work/bin:$PATH"
 settings="$work/clash/settings"
 if sh "$work/worker" set-repository owner/repo; then exit 1; fi
@@ -141,6 +142,7 @@ fi
 rm "$work/running"
 touch "$work/fail-firewall-validation"
 run_job bad-firewall pending configuration
+grep -Fxq -- '-p daemon.info -t asclash-kernel-install Kernel prepared; activation is waiting for configuration' "$work/journal"
 [ "$(sh "$work/worker" pending)" = 'bad-firewall|MetaCubeX/mihomo|false' ]
 cmp "$work/old" "$target"
 [ "$(cat "$work/clash/config.yaml")" = 'current YAML' ]
@@ -216,6 +218,7 @@ touch "$work/fail-start"
 mv "$draft" "$work/clash/config.yaml.tmp-kernel-bad-launch"
 sh "$work/worker" activate bad-launch bad-config "$work/clash/config.yaml.tmp-kernel-bad-launch" "$revision"
 wait_job bad-launch failed start
+grep -Fq -- '-p daemon.err -t asclash-kernel-install Kernel installation failed at start;' "$work/journal"
 [ "$(readlink "$work/clash/config.yaml")" = custom.yaml ]
 [ "$(cat "$work/clash/custom.yaml")" = 'current YAML' ]
 [ "$(cat "$work/clash/config.yaml")" = 'current YAML' ]
@@ -231,6 +234,7 @@ rm "$work/fail-start"
 mv "$work/clash/config.yaml.tmp-kernel-bad-launch" "$work/clash/config.yaml.tmp-kernel-good-during-service"
 sh "$work/worker" activate good-during-service bad-config "$work/clash/config.yaml.tmp-kernel-good-during-service" "$revision"
 wait_job good-during-service done
+grep -Fxq -- '-p daemon.info -t asclash-kernel-install Kernel installed and Clash restarted' "$work/journal"
 [ "$(readlink "$work/clash/config.yaml")" = custom.yaml ]
 [ "$(cat "$work/clash/custom.yaml")" = 'new YAML' ]
 cmp "$work/new" "$target"

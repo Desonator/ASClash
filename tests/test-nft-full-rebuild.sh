@@ -485,6 +485,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     done
     printf "selective-before\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
     apply_nft_rules_impl 192.0.2.1 198.18.0.0/15 whitelist
+    [ "$firewall_nft_result" = full ]
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
     [ -s "$w/state/nft-rebuild-shape" ]
@@ -503,6 +504,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     done
     printf "selective-after\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
+    [ "$firewall_nft_result" = sets ]
     [ -n "$NFT_PREVIOUS_DELTA_GENERATION" ]
     summarize_profile | grep -Fxq "nft|sets|changed|1"
     for name in direct_subnets proxy_servers fakeip_whitelist fp_0123456789ab; do
@@ -520,6 +522,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
     old_generation=$(grouped_nft_generation nft-generation)
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
+    [ "$firewall_nft_result" = unchanged ]
     [ "$NFT_PREVIOUS_DELTA_GENERATION" = "$old_generation" ]
     [ "$(grouped_nft_generation nft-generation)" = "$old_generation" ]
     summarize_profile | grep -Fxq "nft|unchanged|identical|1"

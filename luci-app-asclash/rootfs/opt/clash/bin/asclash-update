@@ -7,9 +7,10 @@ API_URL="https://api.github.com/repos/Desonator/ASClash/releases/latest"
 STATUS_FILE="/tmp/asclash-update.status"
 LOCK_FILE="/var/run/asclash-package-update.flock"
 LOG_TAG="asclash-update"
+INSTALL_LOG_FILE="/tmp/asclash-update-install.log"
 
 log() {
-	logger -t "$LOG_TAG" "$*"
+	logger -p "daemon.$1" -t "$LOG_TAG" "$2"
 }
 
 write_status() {
@@ -128,12 +129,12 @@ run_update() {
 	trap 'write_status failed "$version"; exit 1' INT TERM
 	format=$(get_package_format) || {
 		write_status failed ""
-		log "No supported OpenWrt package manager found"
+		log err "No supported OpenWrt package manager found"
 		return 1
 	}
 	release=$(fetch_latest_release) || {
 		write_status failed ""
-		log "Could not resolve the latest ASClash package"
+		log err "Could not resolve the latest ASClash package"
 		return 1
 	}
 	version=${release%%|*}
@@ -141,38 +142,36 @@ run_update() {
 	write_status downloading "$version" || return 1
 	if ! package_dir=$(mktemp -d /tmp/luci-app-asclash-update.XXXXXX); then
 		write_status failed "$version"
+		log err "Could not stage ASClash $version for installation"
 		return 1
 	fi
 	package_file="$package_dir/luci-app-asclash.$format"
 	if ! curl -fLsS --retry 2 --connect-timeout 15 --max-time 300 "$url" -o "$package_file"; then
 		rm -f "$package_file"
 		write_status failed "$version"
-		log "Download failed for ASClash $version"
+		log err "Download failed for ASClash $version"
 		return 1
 	fi
 	write_status installing "$version" || { rm -f "$package_file"; return 1; }
 	if [ "$format" = "apk" ]; then
-		apk add --allow-untrusted "$package_file" >/tmp/asclash-update-install.log 2>&1 9>&-
+		apk add --allow-untrusted "$package_file" >"$INSTALL_LOG_FILE" 2>&1 9>&-
 	else
-		opkg install "$package_file" >/tmp/asclash-update-install.log 2>&1 9>&-
+		opkg install "$package_file" >"$INSTALL_LOG_FILE" 2>&1 9>&-
 	fi
 	local install_result=$?
 	rm -f "$package_file"
 	if [ "$install_result" -ne 0 ]; then
 		write_status failed "$version"
-		while IFS= read -r line; do
-			[ -n "$line" ] && log "package manager: $line"
-		done < /tmp/asclash-update-install.log
-		log "Package manager failed installing ASClash $version"
+		log err "ASClash $version installation failed ($format exit $install_result); see $INSTALL_LOG_FILE"
 		return "$install_result"
 	fi
 	if ! package_install_confirmed "$format" "$url"; then
 		write_status failed "$version"
-		log "Package manager returned success but the requested ASClash version could not be confirmed"
+		log err "Could not confirm installation of ASClash $version; see $INSTALL_LOG_FILE"
 		return 1
 	fi
 	write_status done "$version" || return 1
-	log "ASClash package updated to $version; Mihomo was not changed"
+	log info "ASClash package updated to $version"
 }
 
 case "${1:-}" in

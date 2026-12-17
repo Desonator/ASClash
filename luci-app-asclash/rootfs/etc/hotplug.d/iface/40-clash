@@ -215,11 +215,14 @@ trap 'exit 143' TERM
 # ---------------------------------------------------------------------------
 # Logging helpers
 # ---------------------------------------------------------------------------
-msg()  { logger -p daemon.info -t clash-hotplug "$*"; }
-warn() { logger -p daemon.warn -t clash-hotplug "$*"; }
+log() { logger -p "daemon.$1" -t clash-hotplug "$2"; }
+debug() {
+    [ "${ASCLASH_LOG_LEVEL:-}" = debug ] || return 0
+    log debug "$1"
+}
 
 if [ "$ACTION" = ifup ]; then
-    msg "WAN up (iface=$INTERFACE dev=$DEVICE), scheduling provider update"
+    debug "WAN up (iface=$INTERFACE dev=$DEVICE), scheduling provider update"
     # Allow the uplink to settle before updating remote providers.
     sleep 10
 fi
@@ -235,7 +238,7 @@ elif [ -d "$pending_failover" ] && [ "$(default_route_device)" = "$DEVICE" ]; th
     rmdir "$pending_failover" || exit 1
 fi
 if [ "$ACTION" = ifupdate ]; then
-    msg "WAN default route appeared after ifup; running the deferred provider update"
+    debug "WAN default route appeared after ifup; running the deferred provider update"
 fi
 
 # ---------------------------------------------------------------------------
@@ -264,7 +267,7 @@ prepare_provider_api() {
     esac
     case "$API_PROTOCOL://$api_controller" in
         http://127.0.0.1:*|https://127.0.0.1:*|http://\[::1\]:*|https://\[::1\]:*) ;;
-        *) warn "API controller is not loopback-bound; skipping automatic provider refresh"; return 1 ;;
+        *) provider_api_issue="API controller is not loopback-bound"; return 1 ;;
     esac
     API="$API_PROTOCOL://$api_controller"
     CURL_TLS_OPTION=""
@@ -278,7 +281,7 @@ prepare_provider_api() {
     carriage_return=$(printf '\r')
     case "$secret" in
         *"$newline"*|*"$carriage_return"*)
-            warn "API secret contains a line break; skipping provider refresh"
+            provider_api_issue="API secret contains a line break"
             return 1
             ;;
     esac
@@ -294,21 +297,23 @@ stop_if_wan_changed() {
     if { [ "$INTERFACE" != wan ] || [ ! -f "$reconnect_wan" ]; } && has_uplink_route; then
         return 0
     fi
-    msg "Stopping the provider update because the uplink changed"
+    log info "WAN update cancelled: uplink changed (iface=$INTERFACE)"
     exit 0
 }
 
 api_request() {
     local method="$1" path="$2" output="$3" timeout="$4" status rc=0
     stop_if_wan_changed
+    api_error=""
     status=$(curl -s --noproxy '*' --path-as-is --connect-timeout 2 --max-time "$timeout" \
         $CURL_TLS_OPTION --config "$AUTH_CONFIG" -X "$method" \
         -o "$output" -w '%{http_code}' "${API}${path}" 2>/dev/null) || rc=$?
     case "$rc:$status" in
         0:2[0-9][0-9]) return 0 ;;
-        0:[0-9][0-9][0-9]) warn "$method $path failed (HTTP $status)" ;;
-        *) warn "$method $path failed (curl exit $rc)" ;;
+        0:[0-9][0-9][0-9]) api_error="HTTP $status" ;;
+        *) api_error="curl exit $rc" ;;
     esac
+    debug "Provider API $method ${path%/*} failed ($api_error)"
     case "$rc:$status" in
         0:5[0-9][0-9]|7:*|28:*|52:*|56:*) return 75 ;;
     esac
@@ -316,12 +321,15 @@ api_request() {
 }
 
 update_http_providers() {
-    local kind="$1" names name ok=0 failed=0 rc retry_available=1
+    local kind="$1" names name ok=0 failed=0 rc retry_available=1 first_error=""
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local response="$update_work/response"
-    api_request GET "/providers/$kind" "$response" 10 || return 1
+    if ! api_request GET "/providers/$kind" "$response" 10; then
+        provider_summary="list unavailable ($api_error)"
+        return 1
+    fi
     if ! names=$("$helper" http-provider-paths < "$response" 2>/dev/null); then
-        warn "Could not read the $kind provider list"
+        provider_summary="invalid provider list"
         return 1
     fi
     while IFS= read -r name; do
@@ -333,7 +341,7 @@ update_http_providers() {
             stop_if_wan_changed
             sleep 3
             if pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1; then
-                msg "Retrying the proxy provider update after a temporary failure"
+                debug "Retrying the proxy provider update after a temporary failure"
                 rc=0
                 api_request PUT "/providers/$kind/$name" /dev/null 15 || rc=$?
             fi
@@ -342,20 +350,26 @@ update_http_providers() {
             ok=$((ok + 1))
         else
             failed=$((failed + 1))
+            [ -n "$first_error" ] || first_error="$api_error"
         fi
     done <<EOF
 $names
 EOF
-    msg "HTTP provider update ($kind): $ok ok, $failed failed"
+    provider_summary="$ok ok, $failed failed${first_error:+ (first failure: $first_error)}"
     [ "$failed" -eq 0 ]
 }
 
 provider_result=0
+provider_api_issue="could not prepare local provider API"
+provider_summary=""
 if prepare_provider_api; then
     update_http_providers proxies || provider_result=1
+    proxy_summary="$provider_summary"
     update_http_providers rules || provider_result=1
+    remote_summary="proxies: $proxy_summary; rules: $provider_summary"
 else
     provider_result=1
+    remote_summary="providers skipped: $provider_api_issue"
 fi
 
 # Reconcile the local lists even if a remote provider failed. The cache
@@ -368,18 +382,16 @@ if [ "$update_result" -eq 75 ]; then
     sleep 5
     stop_if_wan_changed
     if pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1; then
-        msg "Retrying the deferred local WAN update"
+        debug "Retrying the deferred local WAN update"
         update_result=0
         /opt/clash/bin/clash-rules wan-update >/dev/null 2>&1 || update_result=$?
     fi
 fi
+priority=info
+[ "$provider_result" -eq 0 ] || priority=warn
 case "$update_result" in
-    0) msg "Local firewall and subscription update completed" ;;
-    75) msg "Local update deferred: firewall policy unavailable or another update is running" ;;
-    *) warn "Local firewall and subscription update failed (exit $update_result)" ;;
+    0) local_summary="completed" ;;
+    75) priority=warn; local_summary="deferred" ;;
+    *) priority=err; local_summary="failed (exit $update_result)" ;;
 esac
-if [ "$provider_result" -eq 0 ] && [ "$update_result" -eq 0 ]; then
-    msg "WAN provider update complete"
-else
-    warn "WAN provider update completed with errors or a deferred local update"
-fi
+log "$priority" "WAN update (iface=$INTERFACE): $remote_summary; local firewall and proxy cache: $local_summary"

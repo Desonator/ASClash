@@ -3,7 +3,7 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n '/^stop_service() {/,/^}/p; /^abort_clash_stop() {/,/^}/p' \
+sed -n '/^stop_service() {/,/^}/p; /^abort_clash_stop() {/,/^}/p; /^complete_clash_start() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/etc/init.d/clash" > "$work/stop"
 sed -n '/^warn() {/,/^}/p' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/warn"
 . "$work/stop"
@@ -31,6 +31,15 @@ grep -Fxq 'Clash firewall and DNS cleanup complete' "$work/log"
 if (restore_fails=true stop_service) > "$work/log"; then exit 1; fi
 grep -Fq 'ERROR: DNS could not be restored' "$work/log"
 if grep -q 'cleanup complete' "$work/log"; then exit 1; fi
+
+report_clash_startup() { :; }
+wait_for_clash_runtime() { :; }
+activate_clash_dns() { :; }
+CLASH_RULES="$work/no-rules"
+clash_start_prepared=true keep_firewall=false clash_dns_target= complete_clash_start > "$work/log"
+grep -Fxq 'Clash service ready: data listeners and routing verified; DNS mode=system' "$work/log"
+clash_start_prepared=true keep_firewall=false clash_dns_target=127.0.0.1:7874 complete_clash_start > "$work/log"
+grep -Fxq 'Clash service ready: data listeners and routing verified; DNS mode=Mihomo' "$work/log"
 
 warn 'Temporary firewall degradation' > "$work/log"
 warn 'CRITICAL: Could not roll back the nftables set update' >> "$work/log"
