@@ -14,6 +14,7 @@ sed -n -e '/^recover_watch_sync() {/,/^}/p' -e '/^recover_watch_stop() {/,/^}/p'
 . "$work/functions"
 DNS_COLD_RETRY="$work/cold"
 DNS_BACKUP_FILE="$work/backup"
+RECOVERY_STATUS_FILE="$work/status"
 procd_lock() { locked=true; }
 recover_core() {
     printf '%s\n' pass >> "$work/empty-core-checks"
@@ -42,7 +43,7 @@ recover_watch_sync
 [ ! -e "$work/start" ]
 [ "$(cat "$work/empty-core-checks")" = pass ]
 cleanup_fails=true recover_watch_sync
-grep -Fq '/opt/clash/bin/asclash-recovery-watch' "$work/start"
+grep -Fq '"/opt/clash/bin/asclash-recovery-watch","60"' "$work/start"
 rm "$work/start"
 recover_watch_stop
 [ ! -e "$work/stop" ]
@@ -60,22 +61,24 @@ for state in "$DNS_COLD_RETRY" "$DNS_BACKUP_FILE"; do
 done
 [ "$(wc -l < "$work/empty-core-checks")" -eq 2 ]
 watch=registered
+touch "$RECOVERY_STATUS_FILE"
 recover_watch_stop
 [ -f "$work/stop" ]
+[ ! -e "$RECOVERY_STATUS_FILE" ]
 
 # Exercise the packaged worker entry point with a local mock init action and
 # short sleeps, including a failed probe. It must continue without stderr spam.
-sed -e "s|/etc/init.d/clash|$work/init|" -e 's/sleep 60/sleep 0.1/' \
+sed -e "s|/etc/init.d/clash|$work/init|" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-recovery-watch" > "$work/watch"
 cat > "$work/init" <<'MOCK'
 #!/bin/sh
-[ "$1" = recover_core ] || exit 99
+[ "$*" = 'recover_core watch' ] || exit 99
 echo tick >> "$work/ticks"
 echo ignored deliberately >&2
 exit 1
 MOCK
 chmod 755 "$work/init"
-sh "$work/watch" >"$work/output" 2>&1 &
+sh "$work/watch" 0.1 >"$work/output" 2>&1 &
 timer=$!
 n=0
 until [ -f "$work/ticks" ] && [ "$(wc -l < "$work/ticks")" -ge 2 ]; do

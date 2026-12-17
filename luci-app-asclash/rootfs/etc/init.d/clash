@@ -19,6 +19,7 @@ PROXY_PROVIDERS_LINK="${CLASH_DIR}/proxy_providers"
 DNS_BACKUP_FILE="/opt/clash/.dns_backup"
 DNS_COLD_RETRY="/var/run/asclash-dns-cold-retry"
 DNS_HEALTH_FILE="/var/run/asclash-dns-health"
+RECOVERY_STATUS_FILE="/tmp/asclash-recovery-status"
 CONFIG_UPGRADE_BACKUP="${CLASH_DIR}/.config.yaml.upgrade.bak"
 SETTINGS_FILE="${CLASH_DIR}/settings"
 USE_TMPFS_RULES="true"
@@ -1238,6 +1239,7 @@ recover_running_dns() {
 			return 1
 		fi
 		rm -f "$DNS_HEALTH_FILE" || return 1
+		recovery_event=dns-restored
 		msg "Mihomo upstream DNS recovered; restored forwarding to $target"
 		return 0
 	fi
@@ -1263,6 +1265,7 @@ recover_running_dns() {
 	restore_dnsmasq || return 1
 	current_settings=$(dnsmasq_settings_fingerprint) || return 1
 	dns_health_record fallback "$pid" "$target" "$current_settings" || return 1
+	recovery_event=dns-fallback
 	msg "WARNING: Mihomo DNS failed twice; using normal dnsmasq until upstream recovers"
 }
 
@@ -1284,19 +1287,50 @@ recover_watch_sync() {
 				;;
 		esac
 	fi
-	ubus call service set '{"name":"asclash-recovery","instances":{"timer":{"command":["/opt/clash/bin/asclash-recovery-watch"],"respawn":[3600,5,5]}}}' >/dev/null
+	ubus call service set '{"name":"asclash-recovery","instances":{"timer":{"command":["/opt/clash/bin/asclash-recovery-watch","60"],"respawn":[3600,5,5]}}}' >/dev/null
 }
 
 recover_watch_stop() {
 	local status registration
 	status=$(ubus call service list '{"name":"asclash-recovery"}') || return 1
 	registration=$(jsonfilter -s "$status" -e '@["asclash-recovery"]') || registration=""
-	[ -n "$registration" ] || return 0
-	ubus call service delete '{"name":"asclash-recovery"}' >/dev/null
+	if [ -n "$registration" ]; then
+		ubus call service delete '{"name":"asclash-recovery"}' >/dev/null || return 1
+	fi
+	rm -f "$RECOVERY_STATUS_FILE"
+}
+
+recover_watch_check() {
+	local recovery_event="" event_time="" ignored rc=0 watch_state=monitoring now tmp
+	# recover_core takes the service lock for the rest of this invocation.
+	recover_core || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		watch_state=error
+	elif [ -f "$DNS_COLD_RETRY" ]; then
+		watch_state=waiting-wan
+	elif [ -f "$DNS_HEALTH_FILE" ] && grep -q '^fallback ' "$DNS_HEALTH_FILE"; then
+		watch_state=dns-fallback
+	fi
+	now=$(date +%s) || return "$rc"
+	if [ -n "$recovery_event" ]; then
+		event_time="$now"
+	elif [ -f "$RECOVERY_STATUS_FILE" ]; then
+		IFS='|' read -r ignored ignored event_time recovery_event < "$RECOVERY_STATUS_FILE" || :
+	fi
+	tmp=$(mktemp "${RECOVERY_STATUS_FILE}.XXXXXX") || return "$rc"
+	if ! printf '%s|%s|%s|%s\n' "$now" "$watch_state" "$event_time" "$recovery_event" > "$tmp" ||
+	   ! mv -f "$tmp" "$RECOVERY_STATUS_FILE"; then
+		rm -f "$tmp"
+	fi
+	return "$rc"
 }
 
 recover_core() {
 	local status running respawn instances cleanup_failed=0
+	if [ "${1:-}" = watch ]; then
+		recover_watch_check
+		return $?
+	fi
 	# Use the same lock as the normal start and stop actions. Read the
 	# status after locking so a queued check cannot undo a successful start.
 	procd_lock
@@ -1310,8 +1344,9 @@ recover_core() {
 	if [ -z "$running" ]; then
 		if [ "${action:-}" = recover_core ] && [ -f "$DNS_COLD_RETRY" ] &&
 		   [ ! -f "$DNS_BACKUP_FILE" ]; then
-			recover_wan
-			return $?
+			recover_wan || return $?
+			[ -f "$DNS_COLD_RETRY" ] || recovery_event=wan-retry
+			return 0
 		fi
 		# An early startup failure can leave only the service triggers in
 		# procd. Make sure there is no instance before touching DNS.
@@ -1339,8 +1374,9 @@ recover_core() {
 			restore_dnsmasq keep-backup || :
 			return 1
 		fi
-		restore_dnsmasq
-		return $?
+		restore_dnsmasq || return $?
+		recovery_event=network-restored
+		return 0
 	fi
 	[ "$running" = false ] || return 0
 	# procd keeps the respawn object while retries are active and removes
@@ -1357,7 +1393,8 @@ recover_core() {
 		cleanup_failed=1
 	fi
 	[ "$cleanup_failed" -eq 0 ] || return 1
-	ubus call service delete '{"name":"clash"}'
+	ubus call service delete '{"name":"clash"}' || return $?
+	recovery_event=network-restored
 }
 
 service_triggers() {

@@ -1,6 +1,7 @@
 #!/bin/sh
 # procd runs one timer, separately from the core it monitors.
 child=
+interval=${1:-60}
 stop_timer() {
 	if [ -n "$child" ]; then
 		kill "$child" 2>/dev/null || :
@@ -11,12 +12,12 @@ stop_timer() {
 trap stop_timer INT TERM
 
 while :; do
-	sleep 60 &
+	sleep "$interval" &
 	child=$!
 	wait "$child" || exit 1
 	# The init action shares the service lock with start, stop and WAN
 	# recovery. It logs real state transitions to syslog itself.
-	/etc/init.d/clash recover_core >/dev/null 2>&1 &
+	/etc/init.d/clash recover_core watch >/dev/null 2>&1 &
 	child=$!
 	wait "$child" || :
 	child=

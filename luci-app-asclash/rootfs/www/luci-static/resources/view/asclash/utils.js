@@ -380,6 +380,34 @@ async function getClashRunning(fallback = false) {
     }
 }
 
+async function getRecoveryStatus() {
+    try {
+        const services = await callServiceList('asclash-recovery');
+        if (services?.['asclash-recovery']?.instances?.timer?.running !== true)
+            return { state: 'inactive' };
+        const raw = await L.resolveDefault(fs.read('/tmp/asclash-recovery-status'), '');
+        const [checkedAt, state, eventAt, event] = raw.trim().split('|');
+        return { state: ['waiting-wan', 'dns-fallback', 'error'].includes(state) ? state : 'monitoring',
+            checkedAt: Number(checkedAt) || 0, eventAt: Number(eventAt) || 0, event };
+    } catch (_error) {
+        return { state: 'unknown' };
+    }
+}
+
+function recoveryStatusLabel(status, serviceRunning) {
+    const labels = {
+        inactive: _('Recovery monitor inactive'),
+        unknown: _('Recovery status unavailable'),
+        monitoring: _('Recovery monitoring active'),
+        'waiting-wan': _('Waiting for WAN'),
+        'dns-fallback': _('Using dnsmasq fallback'),
+        error: _('Recovery check failed')
+    };
+    if (status.state === 'monitoring' && serviceRunning === false && status.event === 'network-restored')
+        return _('Interception released after failure');
+    return labels[status.state];
+}
+
 async function waitForServiceStatus(getStatusFn, targetStatus, timeoutMs) {
     const deadline = Date.now() + (timeoutMs || SERVICE_POLL_TIMEOUT_MS);
     while (Date.now() < deadline) {
@@ -747,6 +775,8 @@ return L.Class.extend({
     isClashLogError,
     isClashLogWarning,
     getClashRunning: getClashRunning,
+    getRecoveryStatus,
+    recoveryStatusLabel,
     waitForServiceStatus: waitForServiceStatus,
     updateListsAfterReload: updateListsAfterReload,
     applyStagedConfigWithRestart: applyStagedConfigWithRestart,
