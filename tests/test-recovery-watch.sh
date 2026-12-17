@@ -1,0 +1,93 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+timer=
+cleanup() {
+    if [ -n "$timer" ]; then kill "$timer" 2>/dev/null || :; wait "$timer" || :; fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+export work
+script="$root/luci-app-asclash/rootfs/etc/init.d/clash"
+sed -n -e '/^recover_watch_sync() {/,/^}/p' -e '/^recover_watch_stop() {/,/^}/p' "$script" > "$work/functions"
+. "$work/functions"
+DNS_COLD_RETRY="$work/cold"
+DNS_BACKUP_FILE="$work/backup"
+procd_lock() { locked=true; }
+recover_core() {
+    printf '%s\n' pass >> "$work/empty-core-checks"
+    [ "${cleanup_fails:-false}" = false ]
+}
+ubus() {
+    case "$3:$4" in
+        'list:{"name":"clash"}') [ "$locked" = true ]; printf '%s\n' "$core" ;;
+        'list:{"name":"asclash-recovery"}') printf '%s\n' "$watch" ;;
+        'set:{"name":"asclash-recovery",'*) printf '%s\n' "$4" > "$work/start" ;;
+        'delete:{"name":"asclash-recovery"}') : > "$work/stop" ;;
+        *) return 1 ;;
+    esac
+}
+jsonfilter() {
+    case "$2:$4" in
+        'running:@.clash.instances.*.running') echo true ;;
+        'retrying:@.clash.instances.*.running') echo false ;;
+        'registered:@["asclash-recovery"]') echo '{}' ;;
+        *) return 1 ;;
+    esac
+}
+core=absent
+watch=unregistered
+recover_watch_sync
+[ ! -e "$work/start" ]
+[ "$(cat "$work/empty-core-checks")" = pass ]
+cleanup_fails=true recover_watch_sync
+grep -Fq '/opt/clash/bin/asclash-recovery-watch' "$work/start"
+rm "$work/start"
+recover_watch_stop
+[ ! -e "$work/stop" ]
+for core in running retrying; do
+    recover_watch_sync
+    grep -Fq '/opt/clash/bin/asclash-recovery-watch' "$work/start"
+    rm "$work/start"
+done
+core=absent
+for state in "$DNS_COLD_RETRY" "$DNS_BACKUP_FILE"; do
+    : > "$state"
+    recover_watch_sync
+    [ -f "$work/start" ]
+    rm "$work/start" "$state"
+done
+[ "$(wc -l < "$work/empty-core-checks")" -eq 2 ]
+watch=registered
+recover_watch_stop
+[ -f "$work/stop" ]
+
+# Exercise the packaged worker entry point with a local mock init action and
+# short sleeps, including a failed probe. It must continue without stderr spam.
+sed -e "s|/etc/init.d/clash|$work/init|" -e 's/sleep 60/sleep 0.1/' \
+    "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-recovery-watch" > "$work/watch"
+cat > "$work/init" <<'MOCK'
+#!/bin/sh
+[ "$1" = recover_core ] || exit 99
+echo tick >> "$work/ticks"
+echo ignored deliberately >&2
+exit 1
+MOCK
+chmod 755 "$work/init"
+sh "$work/watch" >"$work/output" 2>&1 &
+timer=$!
+n=0
+until [ -f "$work/ticks" ] && [ "$(wc -l < "$work/ticks")" -ge 2 ]; do
+    n=$((n+1))
+    [ "$n" -lt 50 ]
+    sleep 0.05
+done
+kill "$timer"
+wait "$timer"
+timer=
+ticks=$(wc -l < "$work/ticks")
+sleep 0.25
+[ "$(wc -l < "$work/ticks")" = "$ticks" ]
+[ ! -s "$work/output" ]
+printf '%s\n' 'Recovery monitor registration, separate lifecycle and quiet repeating worker passed.'

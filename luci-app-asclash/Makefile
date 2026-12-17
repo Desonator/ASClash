@@ -90,6 +90,7 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/clash-rules $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-bypass-dns $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-bypass-dns-watch $(1)/opt/clash/bin/
+	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-recovery-watch $(1)/opt/clash/bin/
 	$(Package/Install/GoIntersect)
 	$(INSTALL_DIR) $(1)/opt/clash/lib
 	$(INSTALL_DATA) ./rootfs/opt/clash/lib/yaml-scalar.sh $(1)/opt/clash/lib/
@@ -276,20 +277,46 @@ fi
 		/etc/init.d/clash disable 2>/dev/null || true
 	fi
 
-	# Ensure the list refresh and crashed-core recovery jobs exist.
+	# Arm the procd timer on upgrades even if the running core is kept.
+	/etc/init.d/clash recover_watch_sync || exit 1
+	# Retain the firewall list refresh; migrate only our exact old job.
 	CRON_FILE="/etc/crontabs/root"
 	CRON_RULES="*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1"
 	CRON_RECOVER="* * * * * [ -x /etc/init.d/clash ] && /etc/init.d/clash recover_core >/dev/null 2>&1"
 
-	[ -f "$$CRON_FILE" ] || touch "$$CRON_FILE"
-	CRON_CHANGED=0
-	for CRON_LINE in "$$CRON_RULES" "$$CRON_RECOVER"; do
-		if ! grep -Fxq "$$CRON_LINE" "$$CRON_FILE" 2>/dev/null; then
-			printf '%s\n' "$$CRON_LINE" >> "$$CRON_FILE" || exit 1
-			CRON_CHANGED=1
+	(
+		exec 9>>/var/run/asclash-source-cron.flock || exit 1
+		flock 9 || exit 1
+		[ -f "$$CRON_FILE" ] || touch "$$CRON_FILE" || exit 1
+		CRON_SNAPSHOT=""
+		CRON_STAGE=""
+		CRON_PUBLISHED=""
+		trap 'rm -f "$$CRON_SNAPSHOT" "$$CRON_STAGE" "$$CRON_PUBLISHED"' EXIT
+		CRON_SNAPSHOT="$$(mktemp "$$CRON_FILE.asclash-prev.XXXXXX")" || exit 1
+		CRON_STAGE="$$(mktemp "$$CRON_FILE.asclash.XXXXXX")" || exit 1
+		cp -p "$$CRON_FILE" "$$CRON_SNAPSHOT" || exit 1
+		cp -p "$$CRON_SNAPSHOT" "$$CRON_STAGE" || exit 1
+		awk -v obsolete="$$CRON_RECOVER" -v rules="$$CRON_RULES" '
+			$$0 == obsolete { next }
+			$$0 == rules { seen = 1 }
+			{ print }
+			END { if (!seen) print rules }
+		' "$$CRON_SNAPSHOT" > "$$CRON_STAGE" || exit 1
+		if ! cmp -s "$$CRON_STAGE" "$$CRON_SNAPSHOT"; then
+			CRON_PUBLISHED="$$(mktemp "$$CRON_FILE.asclash-published.XXXXXX")" || exit 1
+			cp -p "$$CRON_STAGE" "$$CRON_PUBLISHED" || exit 1
+			cmp -s "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
+			mv -f "$$CRON_STAGE" "$$CRON_FILE" || exit 1
+			if ! /etc/init.d/cron restart >/dev/null 2>&1; then
+				# Restore only our own write, preserving any concurrent edit.
+				if cmp -s "$$CRON_PUBLISHED" "$$CRON_FILE"; then
+					mv -f "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
+					/etc/init.d/cron restart >/dev/null 2>&1 || :
+				fi
+				exit 1
+			fi
 		fi
-	done
-	[ "$$CRON_CHANGED" -eq 0 ] || /etc/init.d/cron restart >/dev/null 2>&1 || true
+	) || exit 1
 	/opt/clash/bin/asclash-config-save source sync-cron || exit 1
 }
 exit 0
@@ -302,6 +329,7 @@ define Package/$(PKG_NAME)/postrm
 [ "$${PKG_UPGRADE:-}" != "1" ] || exit 0
 [ "$${1:-}" != "upgrade" ] || exit 0
 [ -n "$$IPKG_INSTROOT" ] || {
+	ubus call service delete '{"name":"asclash-recovery"}' >/dev/null 2>&1 || true
 	# Remove the exact cron entries emitted by ASClash releases.
 	CRON_FILE="/etc/crontabs/root"
 	(

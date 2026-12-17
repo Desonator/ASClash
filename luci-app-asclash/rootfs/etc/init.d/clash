@@ -6,6 +6,7 @@ USE_PROCD=1
 
 extra_command "recover_core" "Restore normal networking after a Clash startup or runtime failure"
 extra_command "recover_wan" "Retry a DNS-blocked cold start when WAN returns"
+extra_command "recover_watch_sync" "Ensure the running core or pending recovery is monitored"
 
 CLASH_DIR="/opt/clash"
 CLASH_BIN="${CLASH_DIR}/bin/clash"
@@ -703,6 +704,11 @@ stop_service() {
 		*:true) msg "DNS cleanup complete; keeping firewall policy for restart" ;;
 		*) msg "Clash firewall and DNS cleanup complete" ;;
 	esac
+	# Internal stops (including the DNS-blocked cold start) are followed by
+	# a start/recovery decision. Only the user's stop disarms the watcher.
+	if [ "${action:-}" = stop ]; then
+		recover_watch_stop || msg "WARNING: Could not stop the DNS recovery timer"
+	fi
 
 	# Avoid a spurious procd delete error on an explicit stop of an absent service.
 	if [ "${action:-}" = stop ] && [ "$#" -eq 0 ] &&
@@ -947,6 +953,7 @@ service_started() {
 			core_assets_finish rollback || msg "ERROR: Clash asset rollback failed"
 		fi
 	fi
+	recover_watch_sync || msg "WARNING: Could not start the DNS recovery timer"
 	return "$rc"
 }
 
@@ -1257,6 +1264,35 @@ recover_running_dns() {
 	current_settings=$(dnsmasq_settings_fingerprint) || return 1
 	dns_health_record fallback "$pid" "$target" "$current_settings" || return 1
 	msg "WARNING: Mihomo DNS failed twice; using normal dnsmasq until upstream recovers"
+}
+
+# Keep the timer in a separate procd service. A watcher registered as
+# another Clash instance would look like a live core and would be stopped
+# by the very startup failure it needs to recover.
+recover_watch_sync() {
+	local status running
+	procd_lock
+	if [ ! -f "$DNS_COLD_RETRY" ] && [ ! -f "$DNS_BACKUP_FILE" ]; then
+		status=$(ubus call service list '{"name":"clash"}') || return 1
+		running=$(jsonfilter -s "$status" -e '@.clash.instances.*.running') || running=""
+		case "$running" in
+			true|false) ;;
+			*)
+				# The old cron job also cleaned up orphaned routes when
+				# the core and both DNS markers were already gone.
+				recover_core && return 0
+				;;
+		esac
+	fi
+	ubus call service set '{"name":"asclash-recovery","instances":{"timer":{"command":["/opt/clash/bin/asclash-recovery-watch"],"respawn":[3600,5,5]}}}' >/dev/null
+}
+
+recover_watch_stop() {
+	local status registration
+	status=$(ubus call service list '{"name":"asclash-recovery"}') || return 1
+	registration=$(jsonfilter -s "$status" -e '@["asclash-recovery"]') || registration=""
+	[ -n "$registration" ] || return 0
+	ubus call service delete '{"name":"asclash-recovery"}' >/dev/null
 }
 
 recover_core() {

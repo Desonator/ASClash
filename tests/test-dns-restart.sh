@@ -27,6 +27,8 @@ record() { printf '%s\n' "$1" >> "$work/calls"; }
 msg() { :; }
 dns_settings_match() { [ -n "$1" ] && [ "${matching:-false}" = true ]; }
 pidof() { :; }
+recover_watch_sync() { :; }
+recover_watch_stop() { :; }
 remove_firewall_rules() { :; }
 stop_device_bypass_dns() { :; }
 restore_dnsmasq() { record restore; }
