@@ -18,6 +18,8 @@ Your `config.yaml` determines what happens to connections that reach Mihomo. Dev
 
 **Explore:** [Features](#what-the-asclash-fork-adds) · [Technical reference](#technical-reference) · [Maintenance](#updates-backups-and-removal)
 
+**By task** · [Interception](#capture) · [Bypass](#bypass) · [DNS](#dns) · [Refresh lists](#refresh) · [Inside OpenWrt](#os)
+
 ## Quick start
 
 > [!NOTE]
@@ -110,11 +112,20 @@ The FAQs are expanded for this screenshot. In LuCI, they are collapsed by defaul
 ### What traffic reaches Mihomo
 
 ```mermaid
-flowchart LR
-    A{"Intercepted by ASClash?"}
-    A -->|Yes| B["To Mihomo"]
-    A -->|No| C["Bypass the core"]
+flowchart TD
+    A["New LAN flow · IPv4 TCP/UDP"] --> B{"Applicable exception?"}
+    B -->|Yes| D["Bypass the core"]
+    B -->|No| C{"Interception mode"}
+    C -->|General| M["Core evaluates rules"]
+    C -->|Selective| F{"Fake-IP or CIDR / AND match?"}
+    F -->|Yes| M
+    F -->|No| D
+    M --> R["DIRECT, proxy or another action"]
+    style M fill:#115e59,color:#fff
+    style D fill:#334155,color:#fff
 ```
+
+This diagram covers eligible connections on managed interfaces after system exclusions. Source-port bypass does not apply to Fake-IP destinations.
 
 **DNS and interception.** DNS determines which address the client receives. ASClash separately decides whether to intercept the connection to that address. A connection to a real IPv4 address can reach Mihomo even if the client connects directly by IP without a DNS lookup.
 
@@ -144,11 +155,16 @@ ASClash is based on the [SSClash LuCI application by ZeroChaos](https://github.c
 
 ### Network and interception
 
+<a id="capture"></a>
+
 #### Selective interception and rule lists
 
 Choose which interfaces ASClash handles and how it intercepts TCP and UDP. Five combinations of Tproxy, Redir and Tun let you use one method for both protocols or handle them separately.
 
-ASClash builds interception lists from eligible CIDRs in your configuration and providers. Plain IP-CIDR rules match the destination address. Supported AND rules can narrow the match by protocol or port. This is useful when several services share a network and only some connections should reach Mihomo. The Status tab shows the applied lists, sources, conditions and entry counts.
+ASClash automatically builds selective IP-CIDR interception lists from the core configuration, supported `rules` and the `rule-providers` they reference. Plain IP-CIDR rules match the destination address. Supported AND rules can narrow the match by protocol or port. This is useful when several services share a network and only some connections should reach Mihomo. The Status tab shows the applied lists, sources, conditions and entry counts.
+
+> [!IMPORTANT]
+> Manage interception rules in the core configuration. Generated lists are internal ASClash data. Use [bypass settings](#bypass) to exclude traffic.
 
 | Mode | TCP | UDP |
 | --- | --- | --- |
@@ -173,6 +189,13 @@ For Tun, ASClash sets `tun.device: clash-tun` and disables `auto-route`, `auto-r
 
 When applying a Redir mode through LuCI, ASClash adds the `asclash-redir` TCP listener on `0.0.0.0:17893` and creates `listeners:` if needed. Leaving Redir removes the managed block between `ASCLASH:TCP-REDIRECT-BEGIN` and `ASCLASH:TCP-REDIRECT-END`. Custom listeners keep their header, even if ASClash originally created it. Redir accepts an existing block-style YAML list or an empty `listeners: []` list.
 
+<details>
+<summary>⚙️ OpenWrt · Tun / Redir</summary>
+
+After switching modes, the [OpenWrt service](luci-app-asclash/rootfs/etc/init.d/clash) needs to start the core with the matching listeners. Use `ip link show clash-tun` to inspect the interface only in Tun modes.
+
+</details>
+
 </details>
 
 <details>
@@ -180,8 +203,8 @@ When applying a Redir mode through LuCI, ASClash adds the `asclash-redir` TCP li
 
 <br>
 
-- For Tun modes, ASClash manages `clash-tun` and its routes. Mihomo's automatic routing and redirection for that interface are disabled. Redir accepts intercepted TCP connections on a local router listener. Tproxy preserves the original destination.
-- In `blacklist`, `whitelist` and `rule` modes, ASClash extends interception with eligible CIDRs from `rules` and providers. Manual entries outside `AUTO-BEGIN` / `AUTO-END` in `/opt/clash/lst/fakeip-whitelist-ipcidr.txt` are preserved.
+- A plain `IP-CIDR` specifies a destination network. `RULE-SET` references a provider by name.
+- A port-specific `AND` rule cannot narrow a separate unconditional match for the same network. Check both tables on Status.
 - Grouped AND supports IPv4 destinations from `IP-CIDR` or `RULE-SET` with `NETWORK`, `DST-PORT`, or both. Multiple CIDR operands intersect. This parser skips interception rules with `SRC-IP-CIDR`, `SRC-PORT`, or a final action of `DIRECT`, `REJECT`, `REJECT-DROP` or `PASS`.
 
 Example `rules` excerpt with protocol-only and destination-port-only conditions. Replace `VPN` with your proxy group name.
@@ -194,7 +217,19 @@ rules:
 
 A row on the Status tab can omit the protocol or port when the rule restricts only the other field. When both conditions are present, the destination, protocol and port must all match. Multiple conditions can share a CIDR set. The counters show the source CIDRs used to build the set.
 
-Set `AUTO_FAKEIP_WHITELIST="false"` in `/opt/clash/settings` to manage the unconditional list manually. This turns off automatic updates of its generated block. For grouped rule experiments, `GROUPED_FAKEIP_PORT_RULES_DRY_RUN="true"` generates the output without applying the grouped rules. This setting changes the active interception policy at startup and is intended for testing.
+<details>
+<summary><strong>⚙️ OpenWrt · from rule to packet</strong></summary>
+
+Consider two hypothetical connections to the same address in the second example on ports 443 and 80. Only the first matches this condition. Other rules may still intercept the second. Status shows set contents. Check packet counters in Diagnostics.
+
+```sh
+nft list table inet clash
+ip -4 rule show
+```
+
+[Set preparation and nftables transaction](luci-app-asclash/experimental/README.md#pipeline)
+
+</details>
 
 </details>
 
@@ -227,11 +262,15 @@ The observed selective interception badge uses LAN traffic. After startup, it ne
 
 </details>
 
+<a id="bypass"></a>
+
 #### Direct access for devices and traffic that bypasses the core
 
 Give a phone, TV or other device with a permanent DHCP reservation direct access from LuCI. Its IPv4 traffic on the managed LAN bypasses Mihomo and uses a separate DNS path. The device can then use ordinary OpenWrt routing.
 
 Under Settings → Traffic that bypasses the core, add **Subnets** manually or use the **GitHub subnet list**. Both sources define destination-based exceptions and work in every ASClash DNS mode. Bypass takes precedence over overlapping interception rules. If a GitHub source fails to refresh, ASClash keeps the last successful copy.
+
+**Source ports** let you bypass TCP, UDP or both for a selected client port. [Inspect the policy](#os).
 
 <details>
 <summary><strong>Bypass precedence, caching and scope</strong></summary>
@@ -242,9 +281,16 @@ Under Settings → Traffic that bypasses the core, add **Subnets** manually or u
 - **Source ports.** Under Settings → Traffic that bypasses the core → Source ports, add a port and choose TCP, UDP, or both. For example, `6881` with UDP selected bypasses the core for managed IPv4 traffic **from UDP source port 6881** to real addresses. The destination port is not checked. Fake-IP destinations still go through the core. Traffic using other ports or protocols does not match this exception, so it does not cover an entire torrent client. Save settings and restart Clash. If you previously used YAML `SRC-PORT` rules for bypass, move the relevant ports to LuCI: YAML rules are now handled only by the core.
 - **Direct access for devices** uses permanent DHCP reservations selected in LuCI. Selected IPv4 devices on the detected LAN bypass Mihomo and use a separate DNS path. A `DIRECT` rule in YAML takes effect inside Mihomo if the connection reaches the core.
 
+<details>
+<summary>⚙️ OpenWrt · GitHub import and cache</summary>
+
 Public GitHub file links include `blob`, `raw` and supported GitHub links through jsDelivr. ASClash reads IP-CIDR MRS with its built-in Go decoder. Each source has its own cached copy. Status shows the imported source lists, while the built-in service subnets are edited in Settings.
 
 </details>
+
+</details>
+
+<a id="dns"></a>
 
 #### Client DNS and WAN DNS
 
@@ -259,11 +305,16 @@ WAN DNS provides a local address for reaching WAN resolvers. The same DNS servic
 
 When Mihomo DNS is active, the service points dnsmasq at its listener and restores the previous DNS settings on a full stop. **Forced DNS** redirects eligible client IPv4 TCP/UDP requests to router port 53. **Block DoT and DoQ** blocks TCP/UDP 853 for managed LAN clients except direct-access devices. This option leaves HTTPS-based DoH untouched. Android can report a connectivity failure if its Private DNS hostname is configured in strict mode.
 
-**WAN DNS** exposes a shared local listener using WAN resolvers. The same DNS service is used for direct-access devices. To use it from Mihomo, explicitly add `udp://127.0.0.1:1053` to the appropriate DNS list in your YAML. Port `1053` is the default. You can set `DEVICE_BYPASS_DNS_PORT` in `/opt/clash/settings` and override the automatically selected resolvers with `DEVICE_BYPASS_DNS_UPSTREAM`.
+**WAN DNS** exposes a shared local listener using WAN resolvers. The same DNS service is used for direct-access devices. To use it from Mihomo, explicitly add `udp://127.0.0.1:1053` to the appropriate DNS list in your YAML. Port `1053` is the default.
+
+<details>
+<summary>⚙️ OpenWrt · dnsmasq</summary>
 
 ASClash waits for Mihomo's DNS listener before pointing dnsmasq at it, and disables dnsmasq caching with `cachesize=0`. With Mihomo DNS disabled, the previous dnsmasq upstream is retained or restored. Redirection includes client requests to manually configured IPv4 resolvers on port 53. Router-originated queries and incoming WAN traffic are excluded.
 
 For direct-access devices, the main dnsmasq instance still handles local names. If the dedicated DNS service becomes unavailable, ASClash suspends device bypass and the regular network policy applies. Adding WAN DNS to Mihomo's `nameserver` gives Mihomo another resolver even when the others are available. It does not switch clients to WAN DNS by itself when the core stops.
+
+</details>
 
 </details>
 
@@ -281,9 +332,16 @@ The YAML editor validates the configuration with the installed core. You can sav
 <br>
 
 - The app update check looks for a single compatible package in the latest stable release. It matches the release version, package extension and exact OpenWrt architecture. LuCI reports when there is no matching asset.
-- The selected source is stored in `MIHOMO_RELEASE_REPO`. ASClash checks the installed build's origin separately. The installer checks that the downloaded binary runs and validates the YAML and firewall configuration. If the current YAML fails validation, the installed core stays in place and LuCI shows the new candidate. If activation fails, the installer attempts to restore the previous binary, YAML and service state. YAML and API compatibility depends on the core.
+- ASClash checks the installed build’s origin separately from the selected update source. The installer checks that the downloaded binary runs and validates the YAML and firewall configuration. If the current YAML fails validation, the installed core stays in place and LuCI shows the new candidate. If activation fails, the installer attempts to restore the previous binary, YAML and service state. YAML and API compatibility depends on the core.
 - A candidate draft is saved with the original revision of the working YAML. LuCI keeps unsaved text if you switch sources and return to the same candidate. If the working YAML changes, download the draft, load the current configuration and reapply your edits.
 - The editor validates YAML with the installed binary. Saving checks the original revision, including the resolved destination when `config.yaml` is a symbolic link. A save updates the link target. API reload requires a running core and a local controller. Use save and restart for listener, interception mode or Tun changes.
+
+<details>
+<summary>⚙️ OpenWrt · Candidate validation</summary>
+
+The [installer](luci-app-asclash/rootfs/opt/clash/bin/asclash-kernel-install) checks the candidate before switching. See the [runtime files](#os) for staging and YAML backup locations.
+
+</details>
 
 </details>
 
@@ -298,7 +356,12 @@ Select **Open Dashboard** in Configuration to open the dashboard served by the c
 
 The helper reads the active `config.yaml`. `external-ui` enables the dashboard, and `external-controller-tls` and `external-controller` supply HTTPS and HTTP addresses. LuCI builds a link to `/ui/` and prefers HTTPS. It considers HTTP from YAML if the HTTPS address is unsuitable for the browser, such as a loopback listener or a blocked port. For a listener on all interfaces, LuCI uses the hostname you used to open it. This choice happens before navigation. The browser checks network reachability and the certificate when it opens the page.
 
+<details>
+<summary>⚙️ OpenWrt · external-ui</summary>
+
 The core handles downloads from `external-ui-url`. The sample configuration uses `./ui` and the Zashboard archive. Set your own directory and URL in YAML to use a different dashboard. Use a `secret` for controller access and restrict access to trusted networks.
+
+</details>
 
 </details>
 
@@ -319,7 +382,12 @@ When applying a profile, ASClash prepares geo databases and HTTP rule sets ahead
 4. Select **Make configuration active** to apply the downloaded YAML. Applying it restarts Clash if the service is running. If application fails, ASClash attempts to restore the previous configuration.
 5. To edit the download, select **Copy to local editor**. To return to the manual profile, select **Local configuration** and make it active. Return to the local profile before disabling URL downloads.
 
+<details>
+<summary>⚙️ OpenWrt · YAML validation</summary>
+
 ASClash inserts its managed proxy-mode and Tun stack settings during YAML preparation. Validation checks the installed core and ASClash firewall requirements. The HTTPS source must return a complete YAML configuration supported by your core. You can save the active URL's schedule separately. Manual mode and switching to the local configuration remove the ASClash URL update job and preserve user cron entries. ASClash revalidates scheduled downloads and the original revision, restarts a running Clash when the YAML changes, and shows the latest result in the source card. Identical YAML updates the timestamp without restarting if the working configuration stayed the same during the download.
+
+</details>
 
 </details>
 
@@ -333,6 +401,13 @@ Enable the Fake-IP assistant under **Settings → Additional Settings** to previ
 <br>
 
 The assistant uses domain rules and references to providers. Supported IPv4 firewall rules are handled separately by ASClash. The reverse Rule policy suggests `real-ip` for eligible DIRECT domains and `MATCH,fake-ip` for the rest. Connections made directly to an IPv4 address still depend on firewall interception rules. URL profiles keep the filter supplied by their source.
+
+<details>
+<summary>⚙️ OpenWrt · Fake-IP</summary>
+
+The [preview helper](luci-app-asclash/experimental/fakeip-preview.go) prepares a proposal for the LuCI editor. Viewing it leaves live nftables rules unchanged.
+
+</details>
 
 </details>
 
@@ -359,6 +434,13 @@ For a custom **AX6S** template in Remnawave, set the device model to `AX6S`, ena
 
 [Remnawave device limits and HWID](https://docs.rw/features/hwid-device-limit/) · [Remnawave response rules](https://docs.rw/learn-en/routing-rules/)
 
+<details>
+<summary>⚙️ OpenWrt · HTTP</summary>
+
+The [downloader](luci-app-asclash/experimental/config-source.go) uses the profile in `/opt/clash/.subscription-profile.json`. Hiding the card preserves delivery settings. Redact HWID and subscription URLs from shared reports.
+
+</details>
+
 </details>
 
 ### Diagnostics and performance
@@ -368,6 +450,23 @@ For a custom **AX6S** template in Remnawave, set the device model to `AX6S`, ena
 LuCI shows whether the service is running, whether the API responds, and whether the live firewall, routes and interfaces match the selected mode. The interception badge reflects observed LAN traffic. Diagnostics also reports DNS, bypass and the most recent rule-list cycle. The log provides details about failures and the last startup.
 
 If a provider is temporarily unavailable, ASClash can retain the last complete set. A failure while preparing or applying a new policy preserves the working firewall. A regular restart can reuse existing rules and dnsmasq when checks confirm that they still fit the new startup.
+
+<a id="refresh"></a>
+
+**Manual list refresh.** With the service running, use SSH on the router to start the same check that cron runs every 30 minutes.
+
+```sh
+/opt/clash/bin/clash-rules update
+```
+
+<details>
+<summary><strong>How to verify a refresh</strong></summary>
+
+Check the latest cycle in Diagnostics, then inspect sources and conditions on Status. This command processes available provider data. Unchanged inputs can produce the same counts. Refreshing a subscription is a separate operation.
+
+[How OpenWrt applies changes](#os)
+
+</details>
 
 <details>
 <summary><strong>How to read diagnostics and logs</strong></summary>
@@ -382,9 +481,14 @@ In **DNS listener checks**, select **Test DNS from the router**. ASClash queries
 
 Open **Last configuration application** to see the recorded operation result, the latest firewall startup timings and the list status when it can be confirmed for that operation.
 
+<details>
+<summary>⚙️ OpenWrt · TPROXY</summary>
+
 The TPROXY reception test observes client TCP connections in TPROXY and MIXED modes. Open a new connection from a LAN client and transfer data while the test runs. The test covers TCP only.
 
 Use the Log tab to filter by source and severity, pause updates, or copy visible entries. Look at `clash` and `clash-rules` for startup failures, and include `clash-hotplug` for interface reconnection issues.
+
+</details>
 
 </details>
 
@@ -418,6 +522,13 @@ With a compatible core, enable the Smart weights display in Additional Settings 
 
 LuCI requests weights through the installed core's API. Support for `type: smart` comes from the core. LuCI hides the Smart card if the installed build lacks the weights API.
 
+<details>
+<summary>⚙️ OpenWrt · Smart API</summary>
+
+The [Status view](luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/status.js) displays core data. Check the connection chain in the dashboard to identify the selected node. Weights alone cannot identify the route of a particular request.
+
+</details>
+
 </details>
 
 #### Flow offload
@@ -435,6 +546,17 @@ LuCI requests weights through the installed core's API. Support for `type: smart
 **Flow offload** controls OpenWrt's software or hardware flow acceleration. The support check validates whether the firewall policy can be prepared. Confirm actual hardware acceleration on a forwarded connection. Confirm a trial change in LuCI before it times out and rolls back.
 
 You have 45 seconds to confirm a trial. Check a fresh connection after changing modes, since established flows can keep their previous path. Hardware support depends on the device, driver and firmware.
+
+<details>
+<summary>⚙️ OpenWrt · UCI / firewall4</summary>
+
+The [offload helper](luci-app-asclash/rootfs/opt/clash/bin/asclash-offload) reads `flow_offloading` and `flow_offloading_hw` in the `defaults` section. This command reports configuration only. It does not measure CPU use.
+
+```sh
+uci show firewall | grep '\.flow_offloading'
+```
+
+</details>
 
 </details>
 
@@ -471,7 +593,11 @@ Smart weights visibility, subscription profile visibility, diagnostics visibilit
 | **Diagnostics** | Inspect core, DNS, firewall and routing status, run DNS probes, and review configuration application and list processing reports. |
 | **Log** | Read service and core messages and copy the visible log. |
 
+<a id="os"></a>
+
 ## Technical reference
+
+**On the router** · [Service](luci-app-asclash/rootfs/etc/init.d/clash) → [rules and routes](luci-app-asclash/rootfs/opt/clash/bin/clash-rules) → [LuCI diagnostics](luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/diagnostics.js)
 
 Use this section to find configuration files, understand when the firewall is rebuilt, and investigate failures. For everyday installation, start with Quick start and the LuCI tasks above.
 
@@ -507,7 +633,7 @@ On a full start, the service validates the configuration, prepares the firewall 
 
 The complete `inet clash` policy and required `fw4` hooks are submitted in a single transaction. ASClash can update just the sets when safe and rebuilds the complete policy when necessary. A parse, generation or transaction error stops the update. If a provider is unavailable, ASClash retains the last complete set when present. Diagnostics shows the latest cycle, including cache hits and nested timings. Nested timings should not be added together.
 
-A regular restart can keep the current firewall policy and dnsmasq when the configuration and live state pass reuse checks. A full `stop` restores DNS and removes ASClash rules. To force a full rebuild for one restart, use `ASCLASH_RESTART_REUSE=false /etc/init.d/clash restart`.
+A regular restart can keep the current firewall policy and dnsmasq when the configuration and live state pass reuse checks. A full `stop` restores DNS and removes ASClash rules.
 
 The parsed-provider cache uses file contents and parsing parameters as its key. It holds up to 64 entries and 16 MiB. A valid empty result is distinct from a read or parse failure. Large lists and intermediate batches live in `/tmp/clash`. Temporary sets and live state are separate from user files under `/opt/clash`.
 
