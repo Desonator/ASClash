@@ -4,19 +4,35 @@
 
 OpenWrt packages build the Go code in this directory as `cidr-intersect` and install it under `/opt/clash/lib/grouped-go/`. ASClash invokes it for configuration, list preparation and validation. The `grouped-and-*.sh` scripts are inspection tools for development and regression fixtures.
 
+<a id="pipeline"></a>
+
 ## Firewall input and provider lists
 
 The helper reads the firewall-relevant parts of the core's YAML and prepares IPv4 interception data when Fake-IP DNS is active and the configuration explicitly selects `blacklist`, `whitelist` or `rule`. Otherwise the firewall snapshot omits the derived interception lists. Direct-subnet bypass preparation has its own input and still runs. The running policy stays in place when preparation fails.
 
-<details>
-<summary>How grouped AND inputs become nftables rules</summary>
+| Input | Effect |
+| --- | --- |
+| Core configuration | Supported `rules` and referenced `rule-providers` determine automatically generated selective IP-CIDR interception lists. These are internal ASClash data. |
+| LuCI settings | Manual subnets, GitHub subnet lists, source ports and device bypass define independent exceptions. |
 
-1. [cidr-prepare.go](cidr-prepare.go) reads the firewall projection and identifies inline CIDRs, matching rule providers and source-port bypass rules.
+<details>
+<summary>Checking a refresh</summary>
+
+Manage interception in the core configuration. Run `/opt/clash/bin/clash-rules update` to start the regular cycle. Compare sources and conditions on Status with the last cycle in Diagnostics. If a provider is unavailable, check whether the last complete set was retained.
+
+<details>
+<summary>⚙️ From input to nftables transaction</summary>
+
+1. [cidr-prepare.go](cidr-prepare.go) reads the firewall projection and identifies inline CIDRs, matching rule providers and separately reads source-port bypass from ASClash settings. YAML `SRC-PORT` rules stay in the core.
 2. [list-parser.go](list-parser.go) decodes provider input, including supported IP-CIDR MRS lists. Provider preparation distinguishes a successfully parsed empty list from a read or parse failure.
 3. Grouped AND intersects multiple IPv4 operands when required and associates the result with its protocol and destination-port conditions. The renderer can share a CIDR set across multiple conditions and merge adjacent intervals. Source CIDR counts remain available for reporting.
 4. [clash-rules](../rootfs/opt/clash/bin/clash-rules) handles the operation lock, decides whether to update sets or rebuild the policy, and applies the nftables transaction. The Go command returns data and generated rules to this caller.
 
 </details>
+
+</details>
+
+**Internal mechanisms.** Generating AND output without applying it is a debugging mode. Restart tests can also bypass policy reuse. Both alter service behavior and are outside the LuCI settings. The capture scripts below are development tools.
 
 ## Configuration, DNS and LuCI
 
