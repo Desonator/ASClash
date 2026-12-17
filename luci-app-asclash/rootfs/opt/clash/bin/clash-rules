@@ -6254,6 +6254,9 @@ run_requested_update() {
     fi
     discard_requested_list_result
     write_requested_list_progress "$token" "$phase" "$detail" || return 1
+    if [ "$1:$phase" = run_periodic_update:applied ]; then
+        msg "Manual rule-list check completed: CIDR=${ASCLASH_FAKEIP_STATE:-unknown} AND=${ASCLASH_GROUPED_STATE:-unknown}" || :
+    fi
     [ "$phase" != failed ]
 }
 

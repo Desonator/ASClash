@@ -14,6 +14,7 @@ sed -n -e '/^update_rules() {/,/^}/p' \
     -e '/^discard_requested_list_result() {/,/^}/p' \
     -e '/^submit_requested_list_batch() {/,/^}/p' \
     -e '/^run_requested_update() {/,/^}/p' \
+    -e '/^run_periodic_update() {/,/^}/p' \
     -e '/^run_update_cycle() {/,/^}/p' \
     -e '/^publish_fakeip_list_file() {/,/^}/p' \
     -e '/^refresh_fakeip_whitelist_file_impl() {/,/^}/p' \
@@ -247,6 +248,43 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     fi
     [ "$checked:$locked" = true:false ]
     [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-stale-core")" = 'stale-core|failed' ]
+)
+(
+    . "$TEST_DIR/update-function.sh"
+    sed -n '/^msg() {/,/^}/p' "$RULES_SCRIPT" > "$TEST_DIR/journal-functions.sh"
+    . "$TEST_DIR/journal-functions.sh"
+    ASCLASH_LIST_PROGRESS_FILE="$TEST_DIR/journal-progress"
+    CLASH_RULES_QUIET=0
+    ASCLASH_LOG_LEVEL=info
+    journal="$TEST_DIR/journal"
+    logger() { printf '%s\n' "$*" >> "$journal"; }
+    refresh_direct_subnets() { return 3; }
+    run_prepared_update() {
+        ASCLASH_UPDATE_DEFERRED=false
+        ASCLASH_FAKEIP_STATE=applied
+        ASCLASH_GROUPED_STATE=applied
+        case "$3" in
+            manual-retained) ASCLASH_FAKEIP_STATE=fallback; ASCLASH_GROUPED_STATE=partial ;;
+            manual-deferred) ASCLASH_UPDATE_DEFERRED=true ;;
+            manual-failed) return 1 ;;
+        esac
+    }
+
+    run_periodic_update
+    run_requested_update after-start run_prepared_update post-start ready
+    run_requested_update manual-deferred run_periodic_update
+    if run_requested_update manual-failed run_periodic_update; then exit 1; fi
+    [ ! -e "$journal" ]
+
+    run_requested_update manual-ok run_periodic_update
+    run_requested_update manual-retained run_periodic_update
+    [ "$(cat "$ASCLASH_LIST_PROGRESS_FILE.status-manual-ok")" = 'manual-ok|applied' ]
+    sed 's/clash-rules\[[0-9]*\]/clash-rules/' "$journal" > "$TEST_DIR/journal-normalized"
+    cat > "$TEST_DIR/journal-expected" <<'EOF'
+-p daemon.info -st clash-rules Manual rule-list check completed: CIDR=applied AND=applied
+-p daemon.info -st clash-rules Manual rule-list check completed: CIDR=fallback AND=partial
+EOF
+    cmp "$TEST_DIR/journal-expected" "$TEST_DIR/journal-normalized"
 )
 (
     . "$TEST_DIR/update-function.sh"
