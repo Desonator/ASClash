@@ -995,6 +995,42 @@ msgstr "内核进程已停止"
 msgid "Checking kernel status..."
 msgstr "正在检查内核状态..."
 
+msgid "Active URL configuration"
+msgstr "当前生效的 URL 配置"
+
+msgid "Clash Service"
+msgstr "Clash 服务"
+
+msgid "Installed kernel"
+msgstr "已安装的内核"
+
+msgid "Kernel installed. Start the Clash service to use it."
+msgstr "内核已安装。启动 Clash 服务即可使用。"
+
+msgid "Checking the selected release…"
+msgstr "正在检查所选版本…"
+
+msgid "Installing the kernel. A running Clash service will restart automatically…"
+msgstr "正在安装内核。如果 Clash 正在运行，安装程序将自动重启服务…"
+
+msgid "Kernel installed. Could not confirm the Clash service status."
+msgstr "内核已安装，但无法确认 Clash 服务状态。"
+
+msgid "Kernel installed. Clash startup was confirmed."
+msgstr "内核已安装，并已确认 Clash 启动。"
+
+msgid "Kernel process status unavailable"
+msgstr "无法获取内核进程状态"
+
+msgid "Kernel updates"
+msgstr "内核更新"
+
+msgid "Saved draft · not applied"
+msgstr "草稿已保存 · 尚未应用"
+
+msgid "Service status unavailable"
+msgstr "无法获取服务状态"
+
 msgid "Checking latest version…"
 msgstr "正在检查内核的最新版本…"
 
@@ -1881,8 +1917,8 @@ msgstr "如何解读 DNS 诊断"
 msgid "Forced DNS counts traffic affected by the TCP/UDP port 53 firewall rules. Bypass counters show why traffic skipped those rules. These counters do not measure DNS response time or DoH and DoT."
 msgstr "强制 DNS 计数器显示 TCP/UDP 53 端口防火墙规则统计的流量。绕过计数器说明数据包为何跳过重定向。这些计数器不衡量 DNS 响应时间，也不统计 DoH 或 DoT。"
 
-msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use Test WAN DNS to check whether the listener can resolve a name."
-msgstr "环回地址属于本地 WAN DNS 监听器。上游列表显示监听器将查询转发到哪里。使用“测试 WAN DNS”检查该监听器能否解析域名。"
+msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use the DNS listener checks to test the response."
+msgstr "环回地址属于本地 WAN DNS 监听器。上游列表显示查询转发到哪里。可通过 DNS 监听器检查测试响应。"
 
 msgid "Could not read the Clash service status."
 msgstr "无法读取 Clash 服务状态。"
@@ -1898,6 +1934,48 @@ msgstr "Clash 正在启动…"
 
 msgid "Service operation progress"
 msgstr "服务操作进度"
+
+msgid "GitHub subnet link saved."
+msgstr "GitHub 子网列表链接已保存。"
+
+msgid "GitHub subnet list is ready."
+msgstr "GitHub 子网列表已就绪。"
+
+msgid "Saving the GitHub subnet link…"
+msgstr "正在保存 GitHub 子网列表链接…"
+
+msgid "Saving the confirmed firewall settings…"
+msgstr "正在保存已确认的防火墙设置…"
+
+msgid "The ASClash package was downloaded"
+msgstr "ASClash 软件包已下载"
+
+msgid "The firewall passed validation and was reloaded"
+msgstr "防火墙已通过验证并重新加载"
+
+msgid "The selector starts at the mode configured in OpenWrt. After testing a new mode, confirm it within 45 seconds to save it."
+msgstr "初始选择为 OpenWrt 当前配置的模式。测试新模式后，请在 45 秒内确认以保存。"
+
+msgid "Waiting for the router to finish the configuration operation."
+msgstr "正在等待路由器完成配置操作。"
+
+msgid "Configuration applied. Clash is running and firewall lists are up to date."
+msgstr "配置已应用。Clash 正在运行，防火墙列表已是最新状态。"
+
+msgid "Mihomo accepted the configuration"
+msgstr "Mihomo 已接受配置"
+
+msgid "The Fake-IP policy was checked"
+msgstr "Fake-IP 策略已检查"
+
+msgid "The configuration was applied and Clash restarted"
+msgstr "配置已应用，Clash 已重启"
+
+msgid "The configuration was saved"
+msgstr "配置已保存"
+
+msgid "The configuration was validated"
+msgstr "配置已通过验证"
 
 msgid "%s of %s stages confirmed"
 msgstr "已确认 %s/%s 个阶段"
@@ -2651,3 +2729,168 @@ msgstr "再次检查"
 
 msgid "dnsmasq can also use system DNS servers. Some queries may bypass the core DNS and its Fake-IP policy."
 msgstr "dnsmasq 也可以使用系统 DNS 服务器。部分查询可能绕过内核 DNS 及其 Fake-IP 策略。"
+
+msgid "The YAML download finished"
+msgstr "YAML 下载完成"
+
+msgid "The YAML passed core and firewall validation"
+msgstr "YAML 已通过内核和防火墙验证"
+
+msgid "The saved URL draft was loaded"
+msgstr "已读取保存的 URL 配置草稿"
+
+msgid "The selected configuration was activated"
+msgstr "所选配置已激活"
+
+msgid "Downloading URL configuration"
+msgstr "正在下载 URL 配置"
+
+msgid "Checking downloaded YAML"
+msgstr "正在检查下载的 YAML"
+
+msgid "Saving the URL configuration preview"
+msgstr "正在保存 URL 配置预览"
+
+msgid "Checking the saved URL configuration"
+msgstr "正在检查保存的 URL 配置"
+
+msgid "Applying the selected configuration"
+msgstr "正在应用所选配置"
+
+msgid "Restarting Clash with the selected configuration"
+msgstr "正在使用所选配置重启 Clash"
+
+msgid "Restoring the previous configuration"
+msgstr "正在恢复之前的配置"
+
+msgid "Saving the schedule and clearing the URL draft"
+msgstr "正在保存计划并清除 URL 草稿"
+
+msgid "Clash configuration and initial firewall are ready"
+msgstr "Clash 配置和初始防火墙规则已就绪"
+
+msgid "Clash data listeners and routing were verified"
+msgstr "Clash 流量监听和路由已验证"
+
+msgid "Checking Clash data listeners and routing"
+msgstr "正在检查 Clash 流量监听和路由"
+
+msgid "Checking startup DNS"
+msgstr "正在检查启动时的 DNS"
+
+msgid "Completing DNS setup for the active configuration."
+msgstr "正在完成当前配置的 DNS 设置。"
+
+msgid "Restoring the previous firewall settings…"
+msgstr "正在恢复之前的防火墙设置…"
+
+msgid "Time left to confirm: %s s. The previous settings are restored if you do not confirm."
+msgstr "剩余确认时间：%s 秒。未确认时将恢复之前的设置。"
+
+msgid "%d ms"
+msgstr "%d 毫秒"
+
+msgid "Applied"
+msgstr "已应用"
+
+msgid "Apply configuration source"
+msgstr "应用配置来源"
+
+msgid "Clash startup"
+msgstr "启动 Clash"
+
+msgid "Completed"
+msgstr "已完成"
+
+msgid "Configuration changed while it was being applied"
+msgstr "应用期间配置已更改"
+
+msgid "Checking firewall configuration"
+msgstr "正在检查防火墙配置"
+
+msgid "Kernel configuration test"
+msgstr "内核配置测试"
+
+msgid "Configuration validation"
+msgstr "验证配置"
+
+msgid "Configuration validation failed"
+msgstr "配置验证失败"
+
+msgid "Could not restore the service state"
+msgstr "无法恢复服务状态"
+
+msgid "DNS forwarding loop"
+msgstr "DNS 转发环路"
+
+msgid "DNS listener checks"
+msgstr "DNS 监听器检查"
+
+msgid "DNS port conflict"
+msgstr "DNS 端口冲突"
+
+msgid "DNS response code %s"
+msgstr "DNS 响应代码 %s"
+
+msgid "Deferred"
+msgstr "已推迟"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Insufficient available memory"
+msgstr "可用内存不足"
+
+msgid "Invalid DNS reply"
+msgstr "无效的 DNS 响应"
+
+msgid "Last configuration application"
+msgstr "上次应用配置"
+
+msgid "Last firewall startup profile"
+msgstr "上次防火墙启动报告"
+
+msgid "Main dnsmasq"
+msgstr "主 dnsmasq"
+
+msgid "Mihomo DNS"
+msgstr "Mihomo DNS"
+
+msgid "No DNS reply"
+msgstr "无 DNS 响应"
+
+msgid "No recorded configuration application."
+msgstr "尚无应用配置的记录。"
+
+msgid "Previous configuration restored"
+msgstr "已恢复之前的配置"
+
+msgid "Queries run on the router for example.com and may receive a cached or Fake-IP answer. Test from a LAN client to verify interception."
+msgstr "路由器查询 example.com，可能收到缓存或 Fake-IP 响应。请从 LAN 客户端验证流量接管。"
+
+msgid "Reply without an answer"
+msgstr "响应中没有记录"
+
+msgid "Rollback failed"
+msgstr "回滚失败"
+
+msgid "Saving configuration"
+msgstr "保存配置"
+
+msgid "Show application and startup details"
+msgstr "显示应用和启动详情"
+
+msgid "Test DNS from the router"
+msgstr "从路由器测试 DNS"
+
+msgid "Truncated reply"
+msgstr "响应已截断"
+
+msgid "WAN / DIRECT DNS"
+msgstr "WAN / DIRECT DNS"
+
+msgid "Mihomo accepted the reload"
+msgstr "Mihomo 已接受重载"
+
+msgid "Result could not be confirmed"
+msgstr "无法确认结果"

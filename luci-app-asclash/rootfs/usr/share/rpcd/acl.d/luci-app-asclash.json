@@ -39,6 +39,8 @@
                 "/opt/clash/.luci-fakeip-assistant": [ "read" ],
                 "/opt/clash/.luci-fakeip-capture-rest": [ "read" ],
                 "/tmp/clash/asclash-list-diagnostics.txt": [ "read" ],
+                "/tmp/clash/asclash-startup-diagnostics.txt": [ "read" ],
+                "/tmp/asclash-config-apply.last": [ "read" ],
                 "/tmp/clash/asclash-config-parser.txt": [ "read" ],
                 "/tmp/clash/fakeip_port_missing_sources.txt": [ "read" ],
                 "/proc/net/dev": [ "read" ],

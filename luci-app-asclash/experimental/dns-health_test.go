@@ -7,8 +7,59 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"strings"
 	"testing"
+	"time"
 )
+
+func TestDNSDiagnosticsChecksUDPAndTCPOnlyOnRouter(t *testing.T) {
+	tcp, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	target := tcp.Addr().String()
+	udp, err := net.ListenPacket("udp4", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	go func() {
+		buf := make([]byte, 128)
+		n, peer, err := udp.ReadFrom(buf)
+		if err == nil {
+			_, _ = udp.WriteTo(fixtureDNSResponse(buf[:n], 0, 1, []byte{192, 0, 2, 5}), peer)
+		}
+	}()
+	go func() {
+		conn, err := tcp.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(time.Second))
+		var frame [2]byte
+		if _, err := io.ReadFull(conn, frame[:]); err != nil {
+			return
+		}
+		query := make([]byte, binary.BigEndian.Uint16(frame[:]))
+		if _, err := io.ReadFull(conn, query); err != nil {
+			return
+		}
+		answer := fixtureDNSResponse(query, 2, 0, nil)
+		_, _ = conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(answer))), answer...))
+	}()
+	var out bytes.Buffer
+	if err := writeDNSDiagnostics(&out, []string{target, "disabled", "192.0.2.99:53"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"target|main|" + target, "probe|main|udp|answer|", "probe|main|tcp|rcode-2|",
+		"target|core|disabled", "target|wan|unavailable"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in %s", want, out.String())
+		}
+	}
+}
 
 func fixtureDNSResponse(query []byte, rcode byte, kind uint16, data []byte) []byte {
 	reply := bytes.Clone(query)

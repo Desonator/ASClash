@@ -426,6 +426,123 @@ function parseListDiagnostics(text) {
 	return report;
 }
 
+function parseDNSDiagnostics(text) {
+	const targets = new Map();
+	for (const line of text.split('\n')) {
+		const [kind, name, value, outcome, ms] = line.split('|');
+		if (kind === 'target' && ['main', 'core', 'wan'].includes(name))
+			targets.set(name, { address: value, probes: [] });
+		else if (kind === 'probe' && targets.has(name) && ['udp', 'tcp'].includes(value) && /^\d+$/.test(ms))
+			targets.get(name).probes.push({ transport: value.toUpperCase(), outcome, ms: Number(ms) });
+	}
+	return targets;
+}
+
+function parseApplyDiagnostics(text) {
+	const [time, operation, phase, result, token] = text.trim().split('|');
+	return /^\d+$/.test(time) && ['restart', 'reload', 'source'].includes(operation) && phase && result
+		? { time: Number(time), operation, phase, result, token: /^[\w-]{1,64}$/.test(token || '') ? token : '' } : null;
+}
+
+function dnsProbeCard() {
+	const names = { main: _('Main dnsmasq'), core: _('Mihomo DNS'), wan: _('WAN / DIRECT DNS') };
+	const outcomes = { answer: _('DNS query answered'), empty: _('Reply without an answer'), truncated: _('Truncated reply'),
+		invalid: _('Invalid DNS reply'), 'no-reply': _('No DNS reply') };
+	const rows = targets => Object.entries(names).map(([name, label]) => {
+		const target = targets?.get(name);
+		const address = target?.address;
+		const active = address && address !== 'disabled' && address !== 'unavailable';
+		return E('li', { class: 'asclash-diagnostics-probe-row' }, [
+			E('div', { class: 'asclash-diagnostics-probe-target' }, [
+				E('strong', {}, label),
+				active ? E('code', {}, address) : statePill(address === 'disabled' ? 'disabled' : 'unknown')
+			]),
+			active ? E('div', { class: 'asclash-diagnostics-probe-transports' }, ['UDP', 'TCP'].map(transport => {
+				const probe = target.probes.find(item => item.transport === transport);
+				const outcome = probe?.outcome;
+				const description = /^rcode-\d+$/.test(outcome) ? _('DNS response code %s').format(outcome.slice(6)) :
+					outcomes[outcome] || _('Not checked');
+				return E('div', { class: 'asclash-diagnostics-probe-transport' }, [
+					E('div', { class: 'asclash-diagnostics-row' }, [E('strong', {}, transport),
+						probe ? E('span', {}, _('%d ms').format(probe.ms)) : null].filter(Boolean)),
+					E('span', { 'data-state': !probe ? 'unknown' : outcome === 'answer' ? 'ok' : 'warning' }, description)
+				]);
+			})) : null
+		].filter(Boolean));
+	});
+	const result = E('ul', { class: 'asclash-diagnostics-probe-results' }, rows());
+	const status = E('div', { role: 'status', class: 'asclash-diagnostics-probe-status' });
+	const button = E('button', { type: 'button', class: 'btn cbi-button-action' }, _('Test DNS from the router'));
+	button.addEventListener('click', async () => {
+		button.disabled = true;
+		status.textContent = _('Checking…');
+		status.dataset.state = 'pending';
+		try {
+			const reply = await command('/opt/clash/bin/asclash-api', ['dns-diagnostics']);
+			const targets = parseDNSDiagnostics(reply.output);
+			if (!reply.ok || targets.size !== 3) throw new Error('DNS diagnostics failed');
+			result.replaceChildren(...rows(targets));
+			status.textContent = _('Completed');
+			status.dataset.state = 'ok';
+		} catch (_e) {
+			result.replaceChildren(...rows());
+			status.textContent = _('Diagnostics refresh failed');
+			status.dataset.state = 'error';
+		} finally {
+			button.disabled = false;
+		}
+	});
+	return card(_('DNS listener checks'), E('div', { class: 'asclash-diagnostics-content' }, [
+		E('p', { class: 'cbi-section-descr' }, _('Queries run on the router for example.com and may receive a cached or Fake-IP answer. Test from a LAN client to verify interception.')),
+		E('div', { class: 'asclash-diagnostics-actions' }, [button, status]),
+		result
+	]));
+}
+
+function applyDiagnosticsCard() {
+	return card(_('Last configuration application'), detailsPane(_('Show application and startup details'), async () => {
+		const [raw, profile] = await Promise.all([read('/tmp/asclash-config-apply.last'), read('/tmp/clash/asclash-startup-diagnostics.txt')]);
+		const apply = parseApplyDiagnostics(raw);
+		const startup = parseListDiagnostics(profile);
+		const operations = { restart: _('Save & Restart core'), reload: _('Save and reload without restarting'), source: _('Apply configuration source') };
+		const phases = { validation: _('Configuration validation'), commit: _('Saving configuration'), startup: _('Clash startup'),
+			'dns-checks': _('Checking startup DNS'), 'core-checks': _('Kernel configuration test'),
+			'firewall-checks': _('Checking firewall configuration'), 'runtime-checks': _('Checking Clash data listeners and routing'),
+			api: _('Mihomo API'), 'draft-loaded': _('Checking the saved URL configuration'),
+			validated: _('Applying the selected configuration'), restarting: _('Restarting Clash with the selected configuration'),
+			'rolling-back': _('Restoring the previous configuration'), activated: _('The selected configuration was activated') };
+		const results = { 'dns-port-conflict': _('DNS port conflict'), 'dns-loop': _('DNS forwarding loop'),
+			'config-memory': _('Insufficient available memory'), 'rolled-back': _('Previous configuration restored'),
+			'rollback-failed': _('Rollback failed'), 'rollback-service-failed': _('Could not restore the service state'),
+			invalid: _('Configuration validation failed'), conflict: _('Configuration changed while it was being applied') };
+		const content = [apply ? E('div', { class: 'asclash-diagnostics-row' }, [
+			E('strong', {}, operations[apply.operation]), E('span', {}, compactDate(apply.time)),
+			apply.result === 'done' ? statePill('ok', apply.operation === 'reload' ? _('Mihomo accepted the reload') : _('Completed')) :
+				apply.result === 'unknown' ? statePill('unknown', _('Result could not be confirmed')) :
+					statePill('error', results[apply.result] || _('Failed')),
+			E('span', {}, phases[apply.phase] || _('Not checked'))
+		]) : E('p', {}, _('No recorded configuration application.'))];
+		if (apply?.token && apply.result === 'done') {
+			const [token, phase] = (await read(FILES.listProgress + '.status-' + apply.token)).trim().split('|');
+			const states = { applied: ['ok', _('Applied')], failed: ['error', _('Failed')],
+				deferred: ['warning', _('Deferred')], building: ['pending', _('Building')], applying: ['pending', _('Applying')] };
+			const status = token === apply.token && Object.hasOwn(states, phase) ? statePill(...states[phase]) : statePill('unknown');
+			content.push(E('div', { class: 'asclash-diagnostics-row' }, [_('Rule-list generation and application'), status]));
+		}
+		if (startup.cycle.time) {
+			content.push(E('h4', {}, _('Last firewall startup profile')));
+			const states = { complete: ['ok', _('Completed')], deferred: ['warning', _('Deferred')], failed: ['error', _('Failed')] };
+			content.push(E('div', { class: 'asclash-diagnostics-row' }, [
+				compactDate(startup.cycle.time), Object.hasOwn(states, startup.cycle.phase)
+					? statePill(...states[startup.cycle.phase]) : statePill('unknown')
+			]));
+			content.push(E('div', {}, startup.performance.timings.map(row => E('div', {},
+				performanceStageLabel(row.stage) + ': ' + _('%d ms · Calls: %d · Errors: %d').format(row.ms, row.calls, row.errors)))));
+		}
+		return content;
+	}, null, 'asclash-diagnostics-detail-card'));
+}
+
 function providerIssueNote(state, issues) {
 	if (!issues.length || !['fallback', 'partial', 'error'].includes(state)) return null;
 	const title = state === 'fallback'
@@ -494,17 +611,12 @@ function compactDate(timestamp) {
 }
 
 function listSection(title, state, statusText, metrics, note) {
-	const stateColor = state === 'ok' ? '#198754' : state === 'error' ? '#b42336' : state === 'warning' ? '#b7791f' : state === 'pending' ? '#28558c' : '#667085';
-	const children = [
-		E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;' }, [
-		E('h4', { 'style': 'margin:0;text-align:left;font-size:14px;line-height:18px;font-weight:600;' }, title),
-			E('span', { 'style': `display:inline-block;padding:3px 8px;border-radius:12px;background:${stateColor};color:#fff;font-size:12px;line-height:14px;font-weight:600;` }, statusText)
+	return E('div', { class: 'asclash-diagnostics-tile asclash-diagnostics-content' }, [
+		E('div', { class: 'asclash-diagnostics-actions' }, [
+			E('h4', {}, title), statePill(state, statusText)
 		]),
-		E('div', { 'style': 'margin-top:7px;' }, metrics)
-	];
-	if (note)
-		children.push(E('div', { 'style': 'margin:6px 0 0;' }, note));
-	return E('div', { 'style': 'padding:8px 10px;border:1px solid rgba(127,127,127,.25);border-radius:5px;text-align:left;' }, children);
+		E('div', {}, metrics), note
+	].filter(Boolean));
 }
 
 function hasActiveGroupedRules(markChain, groupedChain) {
@@ -544,7 +656,7 @@ function bypassCounters(addresses, acceptRules, dnsRules) {
 
 function detailsPane(title, content, heading, className) {
 	const body = E('div');
-	const details = E('details', { class: heading ? 'asclash-diagnostics-help' : className || '' }, [
+	const details = E('details', { class: heading ? 'asclash-diagnostics-help' : className || 'asclash-diagnostics-detail-card' }, [
 		E('summary', { 'data-diagnostics-label': title }, heading ? [heading, E('span', { class: 'asclash-diagnostics-help-label' }, title)] : title),
 		body
 	]);
@@ -923,21 +1035,6 @@ return view.extend({
 		});
 
 
-		const wanDnsResult = E('span', { role: 'status' });
-		const wanDnsProbe = data.wanDnsEnabled && data.wanDns ? E('button', {
-			type: 'button', class: 'cbi-button',
-			click: async function(event) {
-				const button = event.currentTarget;
-				button.disabled = true;
-				wanDnsResult.textContent = _('Checking…');
-				try {
-					const result = await command('/opt/clash/bin/clash-rules', ['wan-dns-probe']);
-					wanDnsResult.textContent = result.ok ? _('DNS query answered') : _('DNS query failed');
-				} finally {
-					button.disabled = false;
-				}
-			}
-		}, _('Test WAN DNS')) : null;
 		const bypassSuspended = (files[FILES.deviceBypassState] || '').trim() === 'suspended';
 		const bypassConfigured = data.bypass.length > 0;
 		const bypassReady = row => !bypassSuspended && data.listener === true &&
@@ -951,7 +1048,7 @@ return view.extend({
 			title: _('How to read DNS diagnostics'),
 			content: () => [
 				E('p', {}, _('Forced DNS counters show matches for the TCP and UDP port 53 rules. Bypass counters show why packets skipped redirection. A counter increase confirms a firewall match; it does not confirm a DNS answer or measure encrypted DNS.')),
-				E('p', {}, _('The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use Test WAN DNS to check whether the listener can resolve a name.'))
+				E('p', {}, _('The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use the DNS listener checks to test the response.'))
 			]
 		};
 		const dnsUpstreamIssues = data.dnsUpstreamIssues || [];
@@ -980,12 +1077,11 @@ return view.extend({
 							!data.wanDnsChecked ? statePill('unknown', _('Not checked')) :
 								statusPill(!!data.wanDns, _('Active'), _('Missing'))
 					]),
-					...(wanDnsProbe ? [
+					...(data.wanDnsEnabled && data.wanDns ? [
 						E('div', { class: 'asclash-diagnostics-row' }, E('code', {}, data.wanDns[1])),
 						...(data.wanDns[2] ? [
 							E('div', { class: 'asclash-diagnostics-row' }, _('Upstream DNS: %s').format(data.wanDns[2].split(',').join(', ')))
-						] : []),
-						E('div', { class: 'asclash-diagnostics-row' }, [wanDnsProbe, wanDnsResult])
+						] : [])
 					] : [])
 				])
 			]),
@@ -1030,12 +1126,12 @@ return view.extend({
 			[_('Rule-list generation and application'), statePill(listsState, listsState === 'ok' ? listsStatus : undefined)]
 		];
 		const overview = card(_('Overall status'), E('div', {}, [
-			E('div', { class: 'asclash-diagnostics-overview' }, overviewItems.map(([label, badge]) =>
-				E('div', {}, [E('span', { class: 'asclash-diagnostics-label' }, label), badge]))),
-			attention.length ? E('ul', { style: 'margin:10px 0 0;padding-inline-start:1.3em;' },
+			attention.length ? E('ul', { style: 'margin:0 0 10px;padding-inline-start:1.3em;' },
 				attention.map(([tone, label, detail]) => E('li', { style: 'margin:4px 0;overflow-wrap:anywhere;' }, [
 					statePill(tone), ' ', E('strong', {}, label), ' · ', detail
-				]))) : null
+				]))) : null,
+			E('div', { class: 'asclash-diagnostics-overview' }, overviewItems.map(([label, badge]) =>
+				E('div', {}, [E('span', { class: 'asclash-diagnostics-label' }, label), badge])))
 		].filter(Boolean)));
 		return { overview, modeCard, listsCard, dnsCard, proxyMode };
 	},
@@ -1052,11 +1148,14 @@ return view.extend({
 				core.detected ? [coreIdentity.coreName(core.kind), core.version].filter(Boolean).join(' ') : _('Unknown'));
 		};
 		refreshCore();
-		const refresh = E('button', { class: 'btn', click: () => Promise.all([refreshDiagnostics(true), refreshCore()]) }, _('Refresh diagnostics'));
+		const applyReport = applyDiagnosticsCard();
+		const refresh = E('button', { type: 'button', class: 'btn', click: () => Promise.all([
+			refreshDiagnostics(true), refreshCore(), applyReport.lastElementChild.refreshDiagnosticsContent()
+		]) }, _('Refresh diagnostics'));
 		const autoRefresh = E('input', { type: 'checkbox' });
 		autoRefresh.checked = true;
-		const probeResult = E('p', { 'aria-live': 'polite' });
-		const probe = E('button', { class: 'btn', click: async () => {
+		const probeResult = E('div', { role: 'status' });
+		const probe = E('button', { type: 'button', class: 'btn cbi-button-action', click: async () => {
 			probing = true;
 			probe.disabled = true;
 			try {
@@ -1072,17 +1171,21 @@ return view.extend({
 				probe.disabled = false;
 			}
 		} }, _('Test TPROXY reception'));
-		const probeCard = card(_('TPROXY reception test'), E('div', {}, [
+		const probeCard = card(_('TPROXY reception test'), E('div', { class: 'asclash-diagnostics-content' }, [
 			E('p', { class: 'cbi-section-descr' }, _('Open a new TCP connection from a LAN device while the test is running.')),
-			probe, probeResult
+			E('div', { class: 'asclash-diagnostics-actions' }, [probe, probeResult])
 		]), null, {
 			title: _('FAQ'),
 			content: () => [E('p', {}, _('This check helps verify that Mihomo accepts client TCP traffic redirected through TPROXY, including on kernels or firmware with possible transparent-proxy compatibility issues. It observes current connections only; it does not generate traffic or change firewall rules, and it does not test UDP/QUIC.'))]
 		});
 		const journal = card(_('Recent parser and firewall messages'), detailsPane(
 			_('Historical log messages (not used for current list status)'), async () => {
-				const result = await command('/sbin/logread', ['-e', 'clash-rules']);
-				const warnings = result.output.split(/\r?\n/).filter(line => /skip|invalid|warning|error|failed|exceed|refus/i.test(line)).slice(-30).map(formatDiagnosticLogLine);
+				const result = await command('/sbin/logread', ['-e', 'clash']);
+				const warnings = result.output.split(/\r?\n/).filter(line => {
+					const entry = view_asclash_utils.parseClashLogEntry(line);
+					return entry && (entry.source === 'clash-rules' || entry.source === 'asclash-fw4') &&
+						(view_asclash_utils.isClashLogWarning(entry.level) || view_asclash_utils.isClashLogError(entry.level));
+				}).slice(-30).map(formatDiagnosticLogLine);
 				return warnings.length ? [E('pre', {}, warnings.join('\n'))] : [E('p', {},
 					result.code == null ? _('Diagnostics refresh failed') : _('No parser or firewall warnings found in the current system log buffer.'))];
 			}));
@@ -1090,7 +1193,35 @@ return view.extend({
 		const light = view_asclash_utils.isLightTheme();
 		const root = E('div', { class: 'asclash-diagnostics' }, [
 			E('style', {}, `
-				.asclash-diagnostics { min-width:0; }
+				.asclash-diagnostics { min-width:0; overflow-wrap:anywhere; }
+				.asclash-diagnostics-toolbar, .asclash-diagnostics-actions, .asclash-diagnostics-meta {
+					display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px;
+				}
+				.asclash-diagnostics-toolbar { justify-content:space-between; margin-bottom:6px; }
+				.asclash-diagnostics-toolbar h2, .asclash-diagnostics-meta > div,
+				.asclash-diagnostics-content > p, .asclash-diagnostics-content h4 { margin:0; }
+				.asclash-diagnostics-toolbar label { display:inline-flex; align-items:center; gap:6px; }
+				.asclash-diagnostics-actions button { max-width:100%; white-space:normal; text-align:center; }
+				.asclash-diagnostics-content { display:grid; gap:8px; min-width:0; }
+				.asclash-diagnostics .asclash-diagnostics-probe-results {
+					display:grid; gap:6px; margin:0; padding:0; list-style:none;
+				}
+				.asclash-diagnostics-probe-row {
+					display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:8px 12px;
+					padding:9px 10px; border:1px solid rgba(127,127,127,.25); border-radius:5px;
+				}
+				.asclash-diagnostics-probe-target { display:flex; flex-direction:column; align-items:flex-start; gap:4px; }
+				.asclash-diagnostics-probe-target code { max-width:100%; white-space:normal; }
+				.asclash-diagnostics-probe-transports {
+					display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 10px;
+				}
+				.asclash-diagnostics-probe-transport {
+					min-width:0; border-inline-start:1px solid rgba(127,127,127,.35); padding-inline-start:10px;
+				}
+				.asclash-diagnostics-actions [role=status]:empty { display:none; }
+				@media (max-width:640px) {
+					.asclash-diagnostics-probe-row { grid-template-columns:minmax(0,1fr); }
+				}
 				.asclash-diagnostics-card {
 					box-sizing:border-box; min-width:0; margin:10px 0; padding:10px 12px;
 					border:1px solid rgba(127,127,127,.35); border-radius:6px; text-align:left;
@@ -1122,6 +1253,7 @@ return view.extend({
 				.asclash-diagnostics-list-status { border-inline-start:1px solid rgba(127,127,127,.55); padding-inline-start:10px; }
 				.asclash-diagnostics-grid, .asclash-diagnostics-list-grid { margin:6px 0; }
 				.asclash-diagnostics-row { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
+				.asclash-diagnostics-content > .asclash-diagnostics-actions:has(> h4) { justify-content:space-between; }
 				.asclash-diagnostics-tile > .asclash-diagnostics-row + .asclash-diagnostics-row { margin-top:6px; }
 				.asclash-diagnostics-dns-counters { display:grid; gap:6px; margin-top:6px; }
 				.asclash-diagnostics-dns-counters ul { margin:2px 0 0; padding-inline-start:1.25em; }
@@ -1155,14 +1287,16 @@ return view.extend({
 				.asclash-diagnostics [data-state=ok] { color:${light ? '#146c43' : '#89dbad'}; }
 				.asclash-diagnostics [data-state=warning] { color:${light ? '#794808' : '#f4c57c'}; }
 			`),
-			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, [
-				E('h2', { style: 'margin:0' }, _('Diagnostics')),
-				E('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;' }, [
-					E('label', { style: 'display:inline-flex;align-items:center;gap:6px;' }, [autoRefresh, _('Automatic refresh')]),
+			E('div', { class: 'asclash-diagnostics-toolbar' }, [
+				E('h2', {}, _('Diagnostics')),
+				E('div', { class: 'asclash-diagnostics-actions' }, [
+					E('label', {}, [autoRefresh, _('Automatic refresh')]),
 					refresh
 				])
 			]),
-			lastCheck, installedCore, slots.overview, slots.modeCard, slots.dnsCard, slots.listsCard, probeCard, journal, view_asclash_utils.createVersionFooter()
+			E('div', { class: 'asclash-diagnostics-meta' }, [lastCheck, installedCore]),
+			slots.overview, slots.modeCard, probeCard, slots.dnsCard, dnsProbeCard(),
+			slots.listsCard, applyReport, journal, view_asclash_utils.createVersionFooter()
 		]);
 		const update = (data, manualRefresh) => {
 			const sections = this.renderSections(data);

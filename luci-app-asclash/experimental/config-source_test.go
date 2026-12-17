@@ -12,9 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestSourceProviderURLReplacementIsolatesCache(t *testing.T) {
@@ -202,6 +205,8 @@ func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
 	for _, failure := range []string{"restart", "runtime", "state"} {
 		t.Run(failure, func(t *testing.T) {
 			dir := t.TempDir()
+			progress := filepath.Join(dir, "asclash-config-source.status-test")
+			t.Setenv("ASCLASH_SOURCE_JOB_STATUS", progress)
 			old, next := []byte("previous YAML"), []byte("replacement YAML")
 			config := filepath.Join(dir, "config.yaml")
 			target := filepath.Join(dir, "user.yaml")
@@ -230,6 +235,14 @@ func TestSourceTransactionRestoresAfterRestartFailure(t *testing.T) {
 				}
 				if args[0] == "restart" {
 					restarts++
+					want := "test|queued|restarting\n"
+					if restarts == 2 {
+						want = "test|queued|rolling-back\n"
+					}
+					got, err := os.ReadFile(progress)
+					if err != nil || string(got) != want {
+						t.Fatalf("restart %d progress = %q, %v; want %q", restarts, got, err, want)
+					}
 					if failure == "restart" && restarts == 1 {
 						return errors.New("restart failed")
 					}
@@ -433,6 +446,57 @@ func TestSourceMergeAndFirewallProjection(t *testing.T) {
 	}
 }
 
+func TestSourceMergePreservesLargePlainRuleBlock(t *testing.T) {
+	block := "rules:\n" + strings.Repeat("  - DOMAIN-SUFFIX,example.test,DIRECT\n", 8000) +
+		"  # keep this observation\n  - AND,((GEOIP,CN),(GEOSITE,cn)),DIRECT\n"
+	source := []byte("mode: rule\ncustom-extension: {item: true}\n" + block + "dns: {enable: true}\n")
+	current := []byte("tproxy-port: 7894\nrouting-mark: 2\n" + block)
+	_, compact, err := sourceSettingsYAML(source, true)
+	if err != nil || compact.reduced == nil {
+		t.Fatalf("plain rule block was not detached: %v", err)
+	}
+	fast, err := mergeSourceSettings(source, current, configSourceProfile{})
+	if err != nil || !bytes.Contains(fast, []byte(block)) {
+		t.Fatalf("source rules were not preserved byte for byte: %v", err)
+	}
+	full, err := mergeSourceSettingsWithRules(source, current, configSourceProfile{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fastDoc, fullDoc any
+	if yaml.Unmarshal(fast, &fastDoc) != nil || yaml.Unmarshal(full, &fullDoc) != nil || !reflect.DeepEqual(fastDoc, fullDoc) {
+		t.Fatal("fast merge changed the effective configuration")
+	}
+	for _, suffix := range []string{"  # ASCLASH:PROXY-MODE-END\n", "  - &rule MATCH,DIRECT\n"} {
+		_, detached, err := sourceSettingsYAML([]byte("mode: rule\n"+block+suffix), true)
+		if err != nil || detached.reduced != nil {
+			t.Fatalf("ambiguous input did not use the full parser: %q, %v", suffix, err)
+		}
+	}
+	if _, _, err := sourceSettingsYAML([]byte("mode: rule\n"+block+"'rules': ['MATCH,DIRECT']\n"), true); err == nil {
+		t.Fatal("duplicate rules key was accepted after detaching the first block")
+	}
+}
+
+func TestSourceMergeChecksSizeAfterRestoringRuleBlock(t *testing.T) {
+	const prefix = "mode: rule\nrules:\n"
+	const rule = "  - DOMAIN-SUFFIX,example.test,DIRECT\n"
+	source := []byte(prefix + strings.Repeat(rule, (configSourceLimit-len(prefix))/len(rule)))
+	_, compact, err := sourceSettingsYAML(source, true)
+	if err != nil || compact.reduced == nil {
+		t.Fatalf("large source did not use the compact parser: %v", err)
+	}
+	unchanged, err := mergeSourceSettings(source, []byte("mode: rule\n"), configSourceProfile{})
+	if err != nil || !bytes.Equal(unchanged, source) {
+		t.Fatalf("source within the size limit was not preserved: %v", err)
+	}
+	current := []byte("tproxy-port: 7894\ntun: {enable: true, stack: system, device: clash-tun}\n")
+	_, err = mergeSourceSettings(source, current, configSourceProfile{})
+	if err == nil || err.Error() != "could not prepare source YAML" {
+		t.Fatalf("restored source over the size limit was not rejected: %v", err)
+	}
+}
+
 func TestSourceEnabledDNSKeepsLocalListener(t *testing.T) {
 	fallback, err := mergeSourceSettings([]byte("dns: {enable: true}\n"), []byte("mode: rule\n"), configSourceProfile{})
 	if err != nil || !bytes.Contains(fallback, []byte("127.0.0.1:7874")) {
@@ -448,6 +512,37 @@ func TestSourceEnabledDNSKeepsLocalListener(t *testing.T) {
 		if err != nil || !bytes.Contains(result, []byte("dns:\n")) || !bytes.Contains(result, []byte(input.address)) {
 			t.Errorf("%s: %s (%v)", input.dns, result, err)
 		}
+	}
+}
+
+func TestSourceDNSListenerWithInheritedSettings(t *testing.T) {
+	current := []byte("defaults: &active {listen: '127.0.0.1:5353'}\ndns: {<<: *active, enable: true}\n")
+	for _, tc := range []struct{ name, source, port string }{
+		{"fill from inherited active listener", "shared: &dns {enable: true}\ndns: *dns\n", "5353"},
+		{"keep inherited source listener", "shared: &dns {enable: true, listen: '127.0.0.1:1053'}\ndns: {<<: *dns}\n", "1053"},
+		{"replace explicitly empty listener", "shared: &dns {enable: true, listen: '127.0.0.1:1053'}\ndns: {<<: *dns, listen: ''}\n", "5353"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := mergeSourceSettings([]byte(tc.source), current, configSourceProfile{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec, err := dnsListenerSpec(bytes.NewReader(out))
+			if err != nil || spec != "127.0.0.1|127.0.0.1|"+tc.port {
+				t.Fatalf("listener = %q, %v\n%s", spec, err, out)
+			}
+			before, err := sourceYAMLMapping([]byte(tc.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := sourceYAMLMapping(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !sameSourceYAMLValue(sourceYAMLField(before, "shared"), sourceYAMLField(after, "shared")) {
+				t.Fatalf("config merge modified the shared DNS anchor\n%s", out)
+			}
+		})
 	}
 }
 

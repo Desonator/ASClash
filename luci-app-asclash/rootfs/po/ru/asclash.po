@@ -602,6 +602,42 @@ msgstr "Ядро установлено. Служба Clash остановлен
 msgid "Checking kernel status..."
 msgstr "Проверка состояния ядра..."
 
+msgid "Active URL configuration"
+msgstr "Активная конфигурация по URL"
+
+msgid "Clash Service"
+msgstr "Служба Clash"
+
+msgid "Installed kernel"
+msgstr "Установленное ядро"
+
+msgid "Kernel installed. Start the Clash service to use it."
+msgstr "Ядро установлено. Запустите службу Clash, чтобы его использовать."
+
+msgid "Checking the selected release…"
+msgstr "Проверяем выбранный релиз…"
+
+msgid "Installing the kernel. A running Clash service will restart automatically…"
+msgstr "Устанавливаем ядро. Если Clash запущен, установщик перезапустит службу…"
+
+msgid "Kernel installed. Could not confirm the Clash service status."
+msgstr "Ядро установлено. Не удалось подтвердить состояние службы Clash."
+
+msgid "Kernel installed. Clash startup was confirmed."
+msgstr "Ядро установлено. Запуск Clash подтверждён."
+
+msgid "Kernel process status unavailable"
+msgstr "Статус процесса ядра недоступен"
+
+msgid "Kernel updates"
+msgstr "Обновления ядра"
+
+msgid "Saved draft · not applied"
+msgstr "Черновик сохранён · не применён"
+
+msgid "Service status unavailable"
+msgstr "Статус службы недоступен"
+
 msgid "Checking latest version…"
 msgstr "Проверяем наличие обновления ядра…"
 
@@ -1898,8 +1934,8 @@ msgstr "Как читать диагностику DNS"
 msgid "Forced DNS counts traffic affected by the TCP/UDP port 53 firewall rules. Bypass counters show why traffic skipped those rules. These counters do not measure DNS response time or DoH and DoT."
 msgstr "Счётчики принудительного DNS показывают трафик, учтённый правилами firewall для TCP/UDP на порту 53. Счётчики обхода показывают, почему пакет миновал перенаправление. По ним нельзя оценить время ответа DNS или трафик DoH и DoT."
 
-msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use Test WAN DNS to check whether the listener can resolve a name."
-msgstr "Адрес loopback относится к локальному слушателю DNS через WAN. Список вышестоящих серверов показывает, куда слушатель передаёт запросы. Кнопка «Проверить DNS через WAN» проверяет, может ли слушатель разрешить имя."
+msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use the DNS listener checks to test the response."
+msgstr "Адрес loopback принадлежит локальному слушателю DNS через WAN. Список вышестоящих серверов показывает, куда слушатель передаёт запросы. Проверить ответ можно в блоке «Проверка DNS-слушателей»."
 
 msgid "Could not read the Clash service status."
 msgstr "Не удалось получить состояние службы Clash."
@@ -1915,6 +1951,48 @@ msgstr "Служба Clash запускается…"
 
 msgid "Service operation progress"
 msgstr "Ход операции со службой"
+
+msgid "GitHub subnet link saved."
+msgstr "Ссылка на список подсетей GitHub сохранена."
+
+msgid "GitHub subnet list is ready."
+msgstr "Список подсетей GitHub готов."
+
+msgid "Saving the GitHub subnet link…"
+msgstr "Сохраняем ссылку на список подсетей GitHub…"
+
+msgid "Saving the confirmed firewall settings…"
+msgstr "Сохраняем подтверждённые настройки firewall…"
+
+msgid "The ASClash package was downloaded"
+msgstr "Пакет ASClash загружен"
+
+msgid "The firewall passed validation and was reloaded"
+msgstr "Firewall прошёл проверку и был перезагружен"
+
+msgid "The selector starts at the mode configured in OpenWrt. After testing a new mode, confirm it within 45 seconds to save it."
+msgstr "По умолчанию выбран режим, настроенный в OpenWrt. После проверки нового режима подтвердите его в течение 45 секунд, чтобы сохранить."
+
+msgid "Waiting for the router to finish the configuration operation."
+msgstr "Ожидаем, пока роутер завершит операцию с конфигурацией."
+
+msgid "Configuration applied. Clash is running and firewall lists are up to date."
+msgstr "Конфигурация применена. Clash работает, списки firewall актуальны."
+
+msgid "Mihomo accepted the configuration"
+msgstr "Mihomo принял конфигурацию"
+
+msgid "The Fake-IP policy was checked"
+msgstr "Политика Fake-IP проверена"
+
+msgid "The configuration was applied and Clash restarted"
+msgstr "Конфигурация применена, Clash перезапущен"
+
+msgid "The configuration was saved"
+msgstr "Конфигурация сохранена"
+
+msgid "The configuration was validated"
+msgstr "Конфигурация прошла проверку"
 
 msgid "%s of %s stages confirmed"
 msgstr "Подтверждено %s из %s этапов"
@@ -3420,3 +3498,168 @@ msgstr "Проверить снова"
 
 msgid "dnsmasq can also use system DNS servers. Some queries may bypass the core DNS and its Fake-IP policy."
 msgstr "dnsmasq может также использовать системные DNS-серверы. Часть запросов может пройти мимо DNS ядра и его политики Fake-IP."
+
+msgid "The YAML download finished"
+msgstr "YAML загружен"
+
+msgid "The YAML passed core and firewall validation"
+msgstr "YAML прошёл проверку ядра и файрвола"
+
+msgid "The saved URL draft was loaded"
+msgstr "Черновик конфигурации по URL загружен"
+
+msgid "The selected configuration was activated"
+msgstr "Выбранная конфигурация активирована"
+
+msgid "Downloading URL configuration"
+msgstr "Загрузка конфигурации по URL"
+
+msgid "Checking downloaded YAML"
+msgstr "Проверка загруженного YAML"
+
+msgid "Saving the URL configuration preview"
+msgstr "Сохранение предпросмотра конфигурации"
+
+msgid "Checking the saved URL configuration"
+msgstr "Проверка сохранённой конфигурации по URL"
+
+msgid "Applying the selected configuration"
+msgstr "Применение выбранной конфигурации"
+
+msgid "Restarting Clash with the selected configuration"
+msgstr "Перезапуск Clash с выбранной конфигурацией"
+
+msgid "Restoring the previous configuration"
+msgstr "Восстановление предыдущей конфигурации"
+
+msgid "Saving the schedule and clearing the URL draft"
+msgstr "Сохранение расписания и удаление черновика"
+
+msgid "Clash configuration and initial firewall are ready"
+msgstr "Конфигурация и начальные правила файрвола готовы"
+
+msgid "Clash data listeners and routing were verified"
+msgstr "Слушатели трафика Clash и маршрутизация проверены"
+
+msgid "Checking Clash data listeners and routing"
+msgstr "Проверка слушателей трафика Clash и маршрутизации"
+
+msgid "Checking startup DNS"
+msgstr "Проверка DNS при запуске"
+
+msgid "Completing DNS setup for the active configuration."
+msgstr "Завершается настройка DNS для активной конфигурации."
+
+msgid "Restoring the previous firewall settings…"
+msgstr "Восстановление предыдущих настроек файрвола…"
+
+msgid "Time left to confirm: %s s. The previous settings are restored if you do not confirm."
+msgstr "До подтверждения осталось %s с. Без подтверждения восстановятся прежние настройки."
+
+msgid "%d ms"
+msgstr "%d мс"
+
+msgid "Applied"
+msgstr "Применено"
+
+msgid "Apply configuration source"
+msgstr "Применение источника конфигурации"
+
+msgid "Clash startup"
+msgstr "Запуск Clash"
+
+msgid "Completed"
+msgstr "Завершено"
+
+msgid "Configuration changed while it was being applied"
+msgstr "Конфигурация изменилась во время применения"
+
+msgid "Checking firewall configuration"
+msgstr "Проверка конфигурации файрвола"
+
+msgid "Kernel configuration test"
+msgstr "Проверка конфигурации ядром"
+
+msgid "Configuration validation"
+msgstr "Проверка конфигурации"
+
+msgid "Configuration validation failed"
+msgstr "Проверка конфигурации завершилась ошибкой"
+
+msgid "Could not restore the service state"
+msgstr "Не удалось восстановить состояние службы"
+
+msgid "DNS forwarding loop"
+msgstr "Петля перенаправления DNS"
+
+msgid "DNS listener checks"
+msgstr "Проверка DNS-слушателей"
+
+msgid "DNS port conflict"
+msgstr "Конфликт порта DNS"
+
+msgid "DNS response code %s"
+msgstr "Код ответа DNS %s"
+
+msgid "Deferred"
+msgstr "Отложено"
+
+msgid "Failed"
+msgstr "Ошибка"
+
+msgid "Insufficient available memory"
+msgstr "Недостаточно доступной памяти"
+
+msgid "Invalid DNS reply"
+msgstr "Некорректный ответ DNS"
+
+msgid "Last configuration application"
+msgstr "Последнее применение конфигурации"
+
+msgid "Last firewall startup profile"
+msgstr "Последний отчёт о запуске firewall"
+
+msgid "Main dnsmasq"
+msgstr "Основной dnsmasq"
+
+msgid "Mihomo DNS"
+msgstr "DNS Mihomo"
+
+msgid "No DNS reply"
+msgstr "Нет ответа DNS"
+
+msgid "No recorded configuration application."
+msgstr "Применение конфигурации ещё не записано."
+
+msgid "Previous configuration restored"
+msgstr "Предыдущая конфигурация восстановлена"
+
+msgid "Queries run on the router for example.com and may receive a cached or Fake-IP answer. Test from a LAN client to verify interception."
+msgstr "Роутер запрашивает example.com. Ответ может прийти из кэша или содержать Fake-IP. Для проверки перехвата выполните запрос с клиента LAN."
+
+msgid "Reply without an answer"
+msgstr "Ответ без записей"
+
+msgid "Rollback failed"
+msgstr "Не удалось выполнить откат"
+
+msgid "Saving configuration"
+msgstr "Сохранение конфигурации"
+
+msgid "Show application and startup details"
+msgstr "Показать детали применения и запуска"
+
+msgid "Test DNS from the router"
+msgstr "Проверить DNS с роутера"
+
+msgid "Truncated reply"
+msgstr "Усечённый ответ"
+
+msgid "WAN / DIRECT DNS"
+msgstr "DNS через WAN / DIRECT"
+
+msgid "Mihomo accepted the reload"
+msgstr "Mihomo принял команду перезагрузки"
+
+msgid "Result could not be confirmed"
+msgstr "Результат не удалось подтвердить"

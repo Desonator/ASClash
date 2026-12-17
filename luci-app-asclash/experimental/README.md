@@ -39,6 +39,8 @@ The OpenWrt entry points are [the init script](../rootfs/etc/init.d/clash), [the
 
 </details>
 
+The [Diagnostics view](../rootfs/www/luci-static/resources/view/asclash/diagnostics.js) runs `asclash-api dns-diagnostics` only when requested. It reads the available local endpoints and reports fixed `example.com` queries over UDP and TCP. Application details load when opened and associate firewall list progress with the operation token. The [diagnostics regression](../../tests/test-list-diagnostics-performance.js) covers both paths and the background polling.
+
 ## Grouped AND inspection
 
 The inspection scripts capture the inputs and outputs of the same rule generation so regressions can be reproduced with a fixture.

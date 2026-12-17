@@ -148,7 +148,7 @@ rc=0
 TEST_POLICY=changed try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 2 ]
 [ ! -e "$work/submitted" ]
-grep -Fxq 'Grouped atomic refresh skipped: policy-changed (routes)' "$work/messages"
+grep -Fxq 'DEBUG: Grouped atomic refresh skipped: policy-changed (routes)' "$work/messages"
 rc=0
 TEST_PRECOMMIT_DRIFT=true try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 1 ]

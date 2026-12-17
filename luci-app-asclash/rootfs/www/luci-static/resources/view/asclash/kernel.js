@@ -1,7 +1,6 @@
 'use strict';
 'require view';
 'require fs';
-'require ui';
 'require view.asclash.utils';
 
 'require view.asclash.coreidentity as coreIdentity';
@@ -72,13 +71,6 @@ function trafficPollInterval(scope) {
 }
 
 async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation) {
-	const badgeStyle = 'display:inline-block;padding:3px 8px;border-radius:3px;font-size:12px;font-weight:600;color:#fff;margin:0;';
-	if (!serviceBadge.dataset.initialized) {
-		serviceBadge.textContent = _('Checking...');
-		kernelBadge.textContent = _('Checking...');
-		serviceBadge.style.cssText = badgeStyle + 'background-color:#777;';
-		kernelBadge.style.cssText = badgeStyle + 'background-color:#777;';
-	}
 	const kernelExecutable = '/opt/clash/bin/clash';
 	const findKernelProcess = `for exe in /proc/[0-9]*/exe; do
 		[ "$(readlink "$exe" 2>/dev/null)" = "${kernelExecutable}" ] || continue
@@ -97,19 +89,19 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 		fs.exec('/bin/sh', ['-c', findKernelProcess]).catch(() => ({ code: null })),
 		sampleDue ? fs.exec('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'traffic_observation']).catch(() => null) : null
 	]);
-	const kernelRunning = kernelResult.code === 0;
-	const runtime = kernelRunning || kernelResult.code === 1
+	const kernelRunning = kernelResult.code === 0 ? true : kernelResult.code === 1 ? false : null;
+	const runtime = kernelRunning !== null
 		? JSON.stringify([serviceRunning, kernelRunning, kernelResult.stdout?.trim()])
 		: null;
 	if (runtime !== null && runtime !== observation.runtime) {
 		Object.assign(observation, { runtime, previous: null, scope: 'sampling', accumulated: 'idle', checkedAt: 0 });
 	}
-	const serviceText = serviceRunning === null ? _('Unknown') : serviceRunning ? _('Service is running') : _('Service is stopped');
-	const kernelText = kernelRunning ? _('Kernel process is running') : _('Kernel process is stopped');
+	const serviceText = serviceRunning === null ? _('Service status unavailable') : serviceRunning ? _('Service is running') : _('Service is stopped');
+	const kernelText = kernelRunning === null ? _('Kernel process status unavailable') : kernelRunning ? _('Kernel process is running') : _('Kernel process is stopped');
 	if (serviceBadge.textContent !== serviceText) serviceBadge.textContent = serviceText;
 	if (kernelBadge.textContent !== kernelText) kernelBadge.textContent = kernelText;
-	serviceBadge.style.backgroundColor = serviceRunning === null ? '#626a74' : serviceRunning ? '#5cb85c' : '#d9534f';
-	kernelBadge.style.backgroundColor = kernelRunning ? '#5cb85c' : '#d9534f';
+	serviceBadge.style.backgroundColor = serviceRunning === null ? '#626a74' : serviceRunning ? '#237044' : '#a8333c';
+	kernelBadge.style.backgroundColor = kernelRunning === null ? '#626a74' : kernelRunning ? '#237044' : '#a8333c';
 	if (sampleDue) {
 		const counters = firewall?.code === 0 ? interceptionCounters(firewall.stdout || '') : null;
 		if (counters) {
@@ -141,17 +133,13 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 	};
 	const [trafficText, trafficColor] = trafficStates[scope];
 	if (trafficBadge.textContent !== trafficText) trafficBadge.textContent = trafficText;
-	trafficBadge.style.cssText = badgeStyle + 'background-color:' + trafficColor + ';';
-	serviceBadge.dataset.initialized = 'true';
-	kernelBadge.dataset.initialized = 'true';
+	trafficBadge.style.backgroundColor = trafficColor;
 	return { serviceRunning, kernelRunning };
 }
 
 async function installKernel(url, sourceRepo) {
 	const token = Date.now() + '-' + Math.random().toString(36).slice(2);
-	const result = await runKernelJob(token, ['start', token, sourceRepo, url]);
-	if (result === 'done') ui.addNotification(null, E('p', _('Kernel installed successfully.')), 'info');
-	return result;
+	return runKernelJob(token, ['start', token, sourceRepo, url]);
 }
 
 async function runKernelJob(token, args) {
@@ -206,26 +194,11 @@ async function runKernelJob(token, args) {
 	throw new Error(_('Kernel installation status is unavailable. Check the system log before retrying.'));
 }
 
-function createKernelCandidatePanel(onApplied) {
+function createKernelCandidatePanel(onApplied, onDiscarded) {
 	const helper = '/opt/clash/bin/asclash-kernel-install';
 	const currentPath = '/opt/clash/config.yaml';
 	const backupPath = '/opt/clash/.kernel-last-config.yaml';
-	const status = E('div', { role: 'status', hidden: '',
-		style: 'margin-top:10px;padding:8px 12px;border-inline-start:4px solid;border-radius:4px;text-align:center;overflow-wrap:anywhere;' });
-	const light = view_asclash_utils.isLightTheme();
-	const tones = {
-		pending: ['rgba(127,127,127,.13)', 'inherit', '#888'],
-		success: ['rgba(25,135,84,.14)', light ? '#145232' : '#9ee5bb', '#198754'],
-		error: ['rgba(220,53,69,.13)', light ? '#842029' : '#ffc0c7', '#dc3545']
-	};
-	function showStatus(message, tone = 'pending') {
-		const [background, color, accent] = tones[tone];
-		status.style.background = background;
-		status.style.color = color;
-		status.style.borderInlineStartColor = accent;
-		status.textContent = message;
-		status.hidden = !message;
-	}
+	const { element: status, show: showStatus } = view_asclash_utils.createInlineAlert(view_asclash_utils.isLightTheme());
 	const editor = E('textarea', { class: 'cbi-input-text', spellcheck: 'false',
 		'aria-label': _('Configuration draft for the candidate kernel'), style: 'display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box;min-height:16rem;resize:vertical;overflow:auto;font-family:monospace;' });
 	const downloadYaml = (data, filename) => {
@@ -284,7 +257,7 @@ function createKernelCandidatePanel(onApplied) {
 			const result = await fs.exec(helper, ['discard', pending]);
 			if (result.code !== 0) throw new Error();
 			await refresh(selected);
-			ui.addNotification(null, E('p', _('Prepared kernel update discarded.')), 'info');
+			onDiscarded();
 		} catch (_error) {
 			showStatus(_('Could not discard the prepared update. Refresh the status and retry.'), 'error');
 		} finally {
@@ -313,7 +286,6 @@ function createKernelCandidatePanel(onApplied) {
 				verified = yaml;
 				showStatus(_('Draft saved and validated. You can now switch kernels.'), 'success');
 			} else if (state === 'done') {
-				ui.addNotification(null, E('p', _('Kernel installed successfully.')), 'info');
 				await onApplied();
 			}
 		} catch (error) {
@@ -406,49 +378,77 @@ function createKernelCandidatePanel(onApplied) {
 	return { panel, refresh };
 }
 
-function createKernelManagementSection(runtimeBadges) {
+function createKernelManagementSection() {
 	const light = view_asclash_utils.isLightTheme();
 	const text = light ? '#1f2937' : '#d1d5db';
-	const muted = light ? '#4b5563' : '#9ca3af';
 	const card = light ? '#f9f9f9' : 'rgba(255,255,255,0.04)';
 	const border = light ? '#ddd' : '#444';
-	const container = E('section', {
-		'class': 'cbi-section',
-		style: `margin:0 0 12px;padding:6px 12px 12px;border:1px solid ${border};border-radius:6px;background:${card};`
-	});
-	const serviceBadge = E('span', { 'aria-live': 'polite' }, _('Checking...'));
-	const kernelBadge = E('span', { 'aria-live': 'polite' }, _('Checking...'));
+	const panelStyle = `min-width:0;margin:0 0 12px;padding:10px 12px;border:1px solid ${border};border-radius:6px;background:${card};color:${text};`;
+	const rowStyle = 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;';
+	const buttonStyle = 'max-width:100%;white-space:normal;text-align:center;';
+	const pendingBadgeStyle = 'display:inline-block;padding:3px 8px;border-radius:3px;font-size:12px;font-weight:600;color:#fff;margin:0;background-color:#777;';
+	const serviceBadge = E('span', { 'aria-live': 'polite', style: pendingBadgeStyle }, _('Checking...'));
+	const kernelBadge = E('span', { 'aria-live': 'polite', style: pendingBadgeStyle }, _('Checking...'));
 	const trafficBadge = E('span', {
 		'aria-live': 'polite',
+		style: pendingBadgeStyle,
 		title: _('Open a new IPv4 connection from a LAN device to collect a sample. Selective interception requires observing both marked traffic and bypass. Firewall marks do not confirm delivery to Mihomo.')
 	}, _('Checking traffic interception…'));
-	container.appendChild(E('h3', { style: 'margin:0;' }, _('Mihomo Kernel Management')));
-	runtimeBadges.append(serviceBadge, kernelBadge, trafficBadge);
-	container.appendChild(E('div', { 'class': 'cbi-section-descr' }, _('Download and manage the Mihomo (Clash Meta) kernel binary.')));
-	const sourceSelect = E('select', { 'class': 'cbi-input-select' }, [
+	const sourceSelect = E('select', { class: 'cbi-input-select', 'aria-label': _('Source for the next download'),
+		style: 'max-width:100%;min-width:0;' }, [
 		E('option', { value: 'official' }, _('Official Mihomo')),
 		E('option', { value: 'prizrak' }, _('Prizrak-Core')),
 		E('option', { value: 'custom' }, _('Custom GitHub release'))
 	]);
 	const repoInput = E('input', { type: 'text', class: 'cbi-input-text', placeholder: _('owner/repository'), style: 'flex:0 1 14rem;min-width:0;max-width:100%;' });
-	const saveButton = E('button', { class: 'btn' }, _('Save release source'));
-	const status = E('div', { style: `margin:8px 0 0;padding-top:8px;border-top:1px solid ${border};color:${text};` });
+	const saveButton = E('button', { type: 'button', class: 'btn', style: buttonStyle }, _('Save release source'));
 	const installedContent = E('div', {}, _('Checking kernel status...'));
 	const releaseContent = E('div', { role: 'status' }, _('Checking latest version…'));
-	const downloadButton = E('button', { class: 'btn', disabled: '' }, _('Download Latest Kernel'));
-	const refreshButton = E('button', { class: 'btn' }, _('Refresh Status'));
-	const restartButton = E('button', { class: 'btn' }, _('Restart Service'));
-	const startStopButton = E('button', { class: 'btn', disabled: '' }, _('Start Service'));
+	const downloadButton = E('button', { type: 'button', class: 'btn', style: buttonStyle, disabled: '' }, _('Download Latest Kernel'));
+	const refreshButton = E('button', { type: 'button', class: 'btn', style: buttonStyle }, _('Refresh Status'));
+	const restartButton = E('button', { type: 'button', class: 'btn', style: buttonStyle }, _('Restart Service'));
+	const startStopButton = E('button', { type: 'button', class: 'btn', style: buttonStyle, disabled: '' }, _('Start Service'));
 	const serviceAlert = view_asclash_utils.createInlineAlert(light);
-	const actions = E('div', { style: 'margin:10px 0 0;display:flex;justify-content:center;flex-wrap:wrap;gap:8px;' }, [downloadButton, refreshButton, restartButton, startStopButton]);
-	const candidatePanel = createKernelCandidatePanel(refreshKernel);
+	const kernelNotice = view_asclash_utils.createInlineAlert(light);
+	const sourceAlert = view_asclash_utils.createInlineAlert(light);
+	const candidatePanel = createKernelCandidatePanel(async () => {
+		await updateKernelNotice();
+		return refreshKernel();
+	}, () => {
+		kernelStartRequired = false;
+		kernelNotice.show(_('Prepared kernel update discarded.'), 'success');
+	});
 
-	const notice = E('div', { style: `margin: 12px 0 6px; padding: 8px 12px; background: ${light ? '#fff3cd' : 'rgba(255,193,7,0.12)'}; border-left: 4px solid #ffc107; border-radius: 4px; font-size: 12px; color: ${light ? '#856404' : '#fcd34d'};` }, _('Restart Clash service after installing or updating the kernel'));
-	status.append(installedContent, releaseContent);
-	container.appendChild(E('div', { style: 'display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:12px 0;' }, [
-		E('label', { class: 'cbi-value-title', style: 'width:auto;' }, _('Source for the next download')), sourceSelect, repoInput, saveButton
-	]));
-	container.append(status, notice, actions, candidatePanel.panel, serviceAlert.element);
+	const currentSource = E('code', { style: 'display:block;margin:0 0 8px;white-space:normal;overflow-wrap:anywhere;' });
+	const releaseSource = E('details', {
+		style: `margin-top:10px;min-width:0;border:1px solid ${border};border-radius:6px;background:rgba(127,127,127,.06);`
+	}, [
+		E('summary', { style: 'padding:8px 10px;cursor:pointer;font-weight:600;overflow-wrap:anywhere;' }, _('Source for the next download')),
+		E('div', { style: `padding:8px 10px;border-top:1px solid ${border};` }, [
+			currentSource,
+			E('div', { style: rowStyle }, [sourceSelect, repoInput, saveButton]),
+			sourceAlert.element
+		])
+	]);
+	const serviceControls = [
+		E('div', { style: rowStyle + 'min-width:0;' }, [serviceBadge, trafficBadge]),
+		E('div', { class: 'asclash-service-actions', style: rowStyle + 'min-width:0;' }, [restartButton, startStopButton])
+	];
+	const kernelSection = E('section', { class: 'cbi-section', style: panelStyle }, [
+		E('div', { style: rowStyle + 'margin-bottom:8px;' }, [
+			E('div', { style: rowStyle + 'min-width:0;' }, [
+				E('h3', { style: 'margin:0;' }, _('Installed kernel')),
+				kernelBadge
+			]),
+			E('div', { style: rowStyle + 'min-width:0;margin-inline-start:auto;' }, [downloadButton, refreshButton])
+		]),
+		installedContent,
+		E('div', { style: `margin-top:10px;padding-top:10px;border-top:1px solid ${border};min-width:0;` }, [
+			releaseContent,
+			releaseSource,
+			kernelNotice.element, candidatePanel.panel
+		])
+	]);
 
 	const observation = { checkedAt: 0, previous: null, scope: 'unknown' };
 	let badgesUpdating = false;
@@ -456,18 +456,27 @@ function createKernelManagementSection(runtimeBadges) {
 	let serviceRunning = null;
 	let serviceBusy = false;
 	let serviceRevision = 0;
+	let downloading = false;
+	let kernelStartRequired = false;
 	function syncServiceButtons() {
 		startStopButton.textContent = serviceRunning === true ? _('Stop Service') : _('Start Service');
-		startStopButton.disabled = serviceBusy || serviceRunning === null;
-		restartButton.disabled = serviceBusy;
+		startStopButton.disabled = serviceBusy || downloading || serviceRunning === null;
+		restartButton.disabled = serviceBusy || downloading;
+	}
+	function clearKernelStartHint(running) {
+		if (running === true && kernelStartRequired) {
+			kernelStartRequired = false;
+			kernelNotice.show('');
+		}
 	}
 	async function refreshRuntimeState() {
-		if (badgesUpdating || !container.isConnected || document.hidden) return;
+		if (badgesUpdating || !kernelSection.isConnected || document.hidden) return;
 		badgesUpdating = true;
 		const revision = serviceRevision;
 		try {
 			const state = await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation);
 			if (!serviceBusy && revision === serviceRevision) {
+				clearKernelStartHint(state.serviceRunning);
 				if (serviceRunning !== null && state.serviceRunning !== null && serviceRunning !== state.serviceRunning)
 					serviceAlert.show('');
 				serviceRunning = state.serviceRunning;
@@ -482,7 +491,7 @@ function createKernelManagementSection(runtimeBadges) {
 	}
 	setTimeout(refreshRuntimeState, 0);
 	const badgePollTimer = setInterval(() => {
-		if (!container.isConnected) {
+		if (!kernelSection.isConnected) {
 			clearInterval(badgePollTimer);
 			clearTimeout(trafficWarmupTimer);
 			return;
@@ -494,7 +503,6 @@ function createKernelManagementSection(runtimeBadges) {
 	let refreshRevision = 0;
 	let installedRevision = 0;
 	let confirmedKernel = null;
-	let downloading = false;
 	const separator = () => E('span', { 'aria-hidden': 'true', style: 'opacity:.55' }, '·');
 	const row = items => E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:4px 0;' }, items);
 
@@ -531,6 +539,21 @@ function createKernelManagementSection(runtimeBadges) {
 	function refreshKernel() {
 		installedCheck = refreshInstalledKernel();
 		return refresh();
+	}
+	async function updateKernelNotice() {
+		const revision = serviceRevision;
+		const running = await view_asclash_utils.getClashRunning(null);
+		if (!serviceBusy && revision === serviceRevision && running !== null) {
+			serviceRunning = running;
+			syncServiceButtons();
+		}
+		kernelStartRequired = running === false;
+		if (kernelStartRequired)
+			kernelNotice.show(_('Kernel installed. Start the Clash service to use it.'), 'warning');
+		else if (running === true)
+			kernelNotice.show(_('Kernel installed. Clash startup was confirmed.'), 'success');
+		else
+			kernelNotice.show(_('Kernel installed. Could not confirm the Clash service status.'), 'warning');
 	}
 
 	async function refresh() {
@@ -571,6 +594,7 @@ function createKernelManagementSection(runtimeBadges) {
 	}
 	readRepository().then(value => {
 		repo = value;
+		currentSource.textContent = repo;
 		const normalizedRepo = repo.toLowerCase();
 		const source = normalizedRepo === OFFICIAL_REPO.toLowerCase() || normalizedRepo === PAUSED_REPO ? 'official'
 			: normalizedRepo === PRIZRAK_REPO.toLowerCase() ? 'prizrak' : 'custom';
@@ -578,45 +602,57 @@ function createKernelManagementSection(runtimeBadges) {
 		repoInput.value = source === 'custom' ? repo : '';
 		repoInput.style.display = source === 'custom' ? '' : 'none';
 		refresh();
-	}).catch(refresh);
+	}).catch(() => {
+		currentSource.textContent = repo;
+		return refresh();
+	});
 	sourceSelect.addEventListener('change', () => { repoInput.style.display = sourceSelect.value === 'custom' ? '' : 'none'; });
 	saveButton.addEventListener('click', async () => {
 		const nextRepo = sourceSelect.value === 'official' ? OFFICIAL_REPO
 			: sourceSelect.value === 'prizrak' ? PRIZRAK_REPO : repoInput.value.trim();
 		if (nextRepo.toLowerCase() === PAUSED_REPO) {
-			ui.addNotification(null, E('p', _('Meow-rs downloads are paused. Select and save another source.')), 'warning');
+			sourceAlert.show(_('Meow-rs downloads are paused. Select and save another source.'), 'warning');
 			return;
 		}
 		if (!REPO_PATTERN.test(nextRepo)) {
-			ui.addNotification(null, E('p', _('Enter a GitHub repository as owner/repository.')), 'error');
+			sourceAlert.show(_('Enter a GitHub repository as owner/repository.'), 'error');
 			return;
 		}
 		saveButton.disabled = true;
 		try {
 			await saveRepository(nextRepo);
 			repo = nextRepo;
-			ui.addNotification(null, E('p', _('Release source saved: %s').format(repo)), 'success');
+			currentSource.textContent = repo;
+			sourceAlert.show(_('Release source saved: %s').format(repo), 'success');
 			await refresh();
 		} catch (e) {
-			ui.addNotification(null, E('p', _('Failed to save release source: %s').format(e.message)), 'error');
+			sourceAlert.show(_('Failed to save release source: %s').format(e.message), 'error');
 		} finally { saveButton.disabled = false; }
 	});
 	downloadButton.addEventListener('click', async () => {
 		if (downloading || serviceBusy) return;
 		const selectedRepo = repo;
 		downloading = true;
+		kernelStartRequired = false;
+		syncServiceButtons();
 		downloadButton.disabled = true;
 		downloadButton.textContent = _('Downloading...');
+		kernelNotice.show(_('Checking the selected release…'));
 		try {
 			const arch = await view_asclash_utils.detectMihomoArchitecture();
 			const release = await latestRelease(selectedRepo);
 			const asset = view_asclash_utils.findMihomoReleaseAsset(release, arch);
 			if (!asset) throw new Error(_('No compatible binary found for architecture %s in %s').format(arch, selectedRepo));
-			await installKernel(asset.browser_download_url, release.repo);
+			kernelNotice.show(_('Installing the kernel. A running Clash service will restart automatically…'));
+			if (await installKernel(asset.browser_download_url, release.repo) === 'done')
+				await updateKernelNotice();
+			else
+				kernelNotice.show('');
 		} catch (e) {
-			ui.addNotification(null, E('p', _('Download failed: %s').format(e.message)), 'error');
+			kernelNotice.show(_('Download failed: %s').format(e.message), 'error');
 		} finally {
 			downloading = false;
+			syncServiceButtons();
 			await refreshKernel();
 		}
 	});
@@ -629,6 +665,7 @@ function createKernelManagementSection(runtimeBadges) {
 		try {
 			const result = await view_asclash_utils.runClashServiceAction(action, serviceAlert.show);
 			serviceRunning = result ?? await view_asclash_utils.getClashRunning(null);
+			clearKernelStartHint(serviceRunning);
 		} finally {
 			serviceRevision++;
 			serviceBusy = false;
@@ -640,7 +677,7 @@ function createKernelManagementSection(runtimeBadges) {
 	startStopButton.addEventListener('click', () => {
 		if (serviceRunning !== null) return changeService(serviceRunning ? 'stop' : 'start');
 	});
-	return container;
+	return { kernelSection, serviceControls, serviceAlert: serviceAlert.element };
 }
 
 return L.Class.extend({ createKernelManagementSection: createKernelManagementSection });

@@ -241,7 +241,24 @@ func sourceYAMLMapping(data []byte) (*yaml.Node, error) {
 		document.Content[0].Kind != yaml.MappingNode || decoder.Decode(new(yaml.Node)) != io.EOF {
 		return nil, errors.New("source must return one YAML mapping")
 	}
-	return document.Content[0], nil
+	root := document.Content[0]
+	for _, mapping := range []*yaml.Node{root, sourceYAMLField(root, "dns")} {
+		if mapping == nil || mapping.Kind != yaml.MappingNode {
+			continue
+		}
+		keys := make(map[string]bool)
+		for i := 0; i < len(mapping.Content); i += 2 {
+			key := mapping.Content[i]
+			if key.Kind != yaml.ScalarNode {
+				continue
+			}
+			if keys[key.Value] {
+				return nil, fmt.Errorf("duplicate YAML key %q", key.Value)
+			}
+			keys[key.Value] = true
+		}
+	}
+	return root, nil
 }
 
 func sourceYAMLField(node *yaml.Node, key string) *yaml.Node {
@@ -254,6 +271,16 @@ func sourceYAMLField(node *yaml.Node, key string) *yaml.Node {
 		}
 	}
 	return nil
+}
+
+// A local override must not change any other uses of the anchored mapping.
+func sourceMappingOverride(node *yaml.Node) *yaml.Node {
+	if node.Kind != yaml.AliasNode && node.Anchor == "" {
+		return node
+	}
+	return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!merge", Value: "<<"}, node,
+	}}
 }
 
 func sourceReplaceField(node *yaml.Node, key string, value *yaml.Node) {
@@ -416,6 +443,9 @@ const (
 )
 
 func sourceModeDescription(current []byte) string {
+	if !bytes.Contains(current, []byte(sourceModeBegin)) {
+		return ""
+	}
 	inMode := false
 	for _, line := range strings.Split(string(current), "\n") {
 		comment := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "#"))
@@ -512,11 +542,29 @@ func appendSourceComment(comment *string, line string) {
 }
 
 func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile) ([]byte, error) {
-	source, err := sourceYAMLMapping(downloaded)
+	return mergeSourceSettingsWithRules(downloaded, current, profile, true)
+}
+
+func sourceSettingsYAML(data []byte, compact bool) (*yaml.Node, plainCoreRuleBlock, error) {
+	if compact {
+		block := detachPlainCoreRules(data)
+		if block.reduced != nil && !bytes.Contains(block.original, []byte("ASCLASH:")) &&
+			!bytes.Contains(block.original, []byte("Proxy Mode: ")) {
+			if root, err := sourceYAMLMapping(block.reduced); err == nil && hasUniqueEmptyRules(root) {
+				return root, block, nil
+			}
+		}
+	}
+	root, err := sourceYAMLMapping(data)
+	return root, plainCoreRuleBlock{}, err
+}
+
+func mergeSourceSettingsWithRules(downloaded, current []byte, profile configSourceProfile, compact bool) ([]byte, error) {
+	source, rules, err := sourceSettingsYAML(downloaded, compact)
 	if err != nil {
 		return nil, err
 	}
-	active, err := sourceYAMLMapping(current)
+	active, _, err := sourceSettingsYAML(current, compact)
 	if err != nil {
 		return nil, errors.New("could not read active proxy settings")
 	}
@@ -552,19 +600,38 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 		}
 	}
 	// dnsmasq needs a local IPv4 listener when the source enables Mihomo DNS.
-	if dns := sourceYAMLField(source, "dns"); dns != nil && dns.Kind == yaml.MappingNode {
-		enable := sourceYAMLField(dns, "enable")
-		if enable != nil && strings.EqualFold(enable.Value, "true") {
+	if dns := sourceYAMLField(source, "dns"); dns != nil {
+		var next struct {
+			Enable bool
+			Listen string
+		}
+		if err := dns.Decode(&next); err != nil {
+			return nil, errors.New("could not read DNS settings in source YAML")
+		}
+		if next.Enable && dns.Kind == yaml.MappingNode {
 			dns.Style &^= yaml.FlowStyle
-			if listen := sourceYAMLField(dns, "listen"); listen == nil || strings.TrimSpace(listen.Value) == "" {
-				listen = sourceYAMLField(sourceYAMLField(active, "dns"), "listen")
-				if listen == nil || listen.Kind != yaml.ScalarNode || strings.TrimSpace(listen.Value) == "" {
-					listen = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "127.0.0.1:7874"}
+		}
+		if next.Enable && strings.TrimSpace(next.Listen) == "" {
+			var previous struct{ Listen string }
+			if activeDNS := sourceYAMLField(active, "dns"); activeDNS != nil {
+				if err := activeDNS.Decode(&previous); err != nil {
+					return nil, errors.New("could not read active DNS settings")
 				}
-				previous := sourceYAMLField(dns, "listen")
-				sourceReplaceField(dns, "listen", listen)
-				noteReplacedSourceField(sourceYAMLKey(dns, "listen"), "dns.listen", previous, listen)
 			}
+			address := previous.Listen
+			if strings.TrimSpace(address) == "" {
+				address = "127.0.0.1:7874"
+			}
+			localDNS := sourceMappingOverride(dns)
+			localDNS.Style &^= yaml.FlowStyle
+			listen := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: address}
+			old := sourceYAMLField(localDNS, "listen")
+			if old != nil {
+				listen.HeadComment, listen.LineComment, listen.FootComment = old.HeadComment, old.LineComment, old.FootComment
+			}
+			sourceReplaceField(localDNS, "listen", listen)
+			sourceReplaceField(source, "dns", localDNS)
+			noteReplacedSourceField(sourceYAMLKey(localDNS, "listen"), "dns.listen", old, listen)
 		}
 	}
 	var entries []*yaml.Node
@@ -642,6 +709,13 @@ func mergeSourceSettings(downloaded, current []byte, profile configSourceProfile
 		}
 	}
 	output, err := marshalSourceYAML(source)
+	if err == nil && rules.reduced != nil {
+		var restored bool
+		output, restored = rules.restore(output)
+		if !restored {
+			return mergeSourceSettingsWithRules(downloaded, current, profile, false)
+		}
+	}
 	if err != nil || len(output) > configSourceLimit {
 		return nil, errors.New("could not prepare source YAML")
 	}
@@ -1108,6 +1182,22 @@ func preserveManualSourceFormatting(original, candidate []byte) []byte {
 	return candidate
 }
 
+func reportSourceProgress(phase string) {
+	path := os.Getenv("ASCLASH_SOURCE_JOB_STATUS")
+	if path == "" {
+		return
+	}
+	token, ok := strings.CutPrefix(filepath.Base(path), "asclash-config-source.status-")
+	if !ok || token == "" {
+		return
+	}
+	// Observability must not affect validation, activation or rollback.
+	_ = writeListFile(path, func(file *os.File) error {
+		_, err := fmt.Fprintf(file, "%s|queued|%s\n", token, phase)
+		return err
+	})
+}
+
 func applySourceConfig(action, statePath string, state configSourceState, profile configSourceProfile, downloadedYAML string) (resultErr error) {
 	attempt := sourceAttempt{}
 	if action == "tick" {
@@ -1119,7 +1209,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			}
 			saveSourceAttempt(attempt)
 			if resultErr != nil {
-				_ = exec.Command("logger", "-t", "asclash-config-source", "Scheduled configuration update: "+attempt.Result).Run()
+				_ = exec.Command("logger", "-p", "daemon.err", "-t", "asclash-config-source", "Scheduled configuration update: "+attempt.Result).Run()
 			}
 		}()
 	}
@@ -1167,6 +1257,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		requestProfile := resolveSubscriptionProfile(profile)
 		body := []byte(downloadedYAML)
 		if len(body) == 0 {
+			reportSourceProgress("fetching")
 			var fetchErr error
 			body, fetchErr = fetchSourceCandidate(requestProfile, core, current)
 			if fetchErr != nil {
@@ -1175,6 +1266,11 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			}
 		} else if err := requestProfile.validate(); err != nil {
 			return err
+		}
+		if action == "remote" {
+			reportSourceProgress("draft-loaded")
+		} else {
+			reportSourceProgress("downloaded")
 		}
 		if err := checkConfigYAMLMemory(int64(len(body)), availableConfigRAM); err != nil {
 			attempt.Result = "validation-failed"
@@ -1238,6 +1334,9 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		}
 		return errors.New("source rejected by core or firewall validation")
 	}
+	if action == "remote" || action == "remote-download" {
+		reportSourceProgress("validated")
+	}
 	switch action {
 	case "check":
 		return nil
@@ -1285,6 +1384,9 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			sourceConfigRevision(linkTarget, candidate), current, next, runApplyCommand)
 	}
 	if err == nil && (action == "manual" || action == "remote") {
+		if action == "remote" {
+			reportSourceProgress("activated")
+		}
 		_ = os.Remove(sourceAttemptFile)
 		if runSourceCommand(worker, "source", "sync-cron") != nil {
 			return errors.New("configuration is active; could not update its schedule")
@@ -1365,6 +1467,7 @@ func commitSourceTransaction(dir, worker, statePath, stage, revision, nextRev st
 	}
 	var failure string
 	if running {
+		reportSourceProgress("restarting")
 		switch {
 		case runCommand(service, "restart") != nil:
 			failure = "Clash restart failed"
@@ -1379,6 +1482,7 @@ func commitSourceTransaction(dir, worker, statePath, stage, revision, nextRev st
 		}
 		failure = "could not save configuration source state"
 	}
+	reportSourceProgress("rolling-back")
 	if revision == "missing" {
 		if err := runCommand(worker, "rollback-initial-source", nextRev); err != nil {
 			if sourceRevisionConflict(err) {

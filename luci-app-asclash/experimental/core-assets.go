@@ -84,21 +84,9 @@ func processNativeYAML(input, original []byte, mode, stack string, geo coreGeoHi
 	if err != nil {
 		return nil, nil, false, err
 	}
-	if len(input) < len(original) {
-		// A quoted duplicate rules key must not make the placeholder
-		// ambiguous. Leave rejection/interpretation to the full parser.
-		count := 0
-		for i := 0; i+1 < len(root.Content); i += 2 {
-			if root.Content[i].Value == "rules" {
-				count++
-				if root.Content[i+1].Kind != yaml.SequenceNode || len(root.Content[i+1].Content) != 0 {
-					return nil, nil, false, errors.New("ambiguous inline rules")
-				}
-			}
-		}
-		if count != 1 {
-			return nil, nil, false, errors.New("ambiguous inline rules")
-		}
+	// A quoted duplicate rules key makes the placeholder ambiguous.
+	if len(input) < len(original) && !hasUniqueEmptyRules(root) {
+		return nil, nil, false, errors.New("ambiguous inline rules")
 	}
 	transportChanged, err := normalizeCoreModeNode(root, original, mode, stack)
 	if err != nil {
@@ -125,31 +113,52 @@ func collectCoreAssetsNode(root *yaml.Node, geo coreGeoHints) ([]coreAsset, bool
 	if providers := sourceYAMLField(root, "rule-providers"); providers != nil && providers.Kind == yaml.MappingNode {
 		for i := 1; i < len(providers.Content); i += 2 {
 			entry := providers.Content[i]
-			if coreAssetScalar(entry, "type") != "http" {
+			if entry.Kind != yaml.MappingNode && entry.Kind != yaml.AliasNode {
 				continue
 			}
+			label := "rule-provider " + providers.Content[i-1].Value
+			var kind struct{ Type string }
+			if err := entry.Decode(&kind); err != nil {
+				return nil, false, fmt.Errorf("could not read %s: %w", label, err)
+			}
+			if kind.Type != "http" {
+				continue
+			}
+			// Decode the effective mapping with the same merge precedence as
+			// YAML consumers. Keep the original nodes for writing the override.
+			var provider struct {
+				URL, Format, Behavior, Proxy, Path string
+				Header                             yaml.Node
+			}
+			if err := entry.Decode(&provider); err != nil {
+				return nil, false, fmt.Errorf("could not read %s: %w", label, err)
+			}
 			headers := make(http.Header)
-			if header := sourceYAMLField(entry, "header"); header != nil {
-				if err := header.Decode(&headers); err != nil {
-					return nil, false, errors.New("invalid HTTP rule-provider headers")
+			if provider.Header.Kind != 0 {
+				if err := provider.Header.Decode(&headers); err != nil {
+					return nil, false, fmt.Errorf("invalid HTTP headers in %s: %w", label, err)
 				}
 			}
-			assetURL := coreAssetScalar(entry, "url")
-			format := coreAssetScalar(entry, "format")
 			headerKey, _ := json.Marshal(headers)
-			key := coreAssetHash(assetURL, coreAssetScalar(entry, "behavior"), format, string(headerKey), coreAssetScalar(entry, "proxy"))
+			key := coreAssetHash(provider.URL, provider.Behavior, provider.Format, string(headerKey), provider.Proxy)
 			suffix := ".yaml"
-			switch format {
+			switch provider.Format {
 			case "text":
 				suffix = ".txt"
 			case "mrs":
 				suffix = ".mrs"
 			}
 			path := filepath.Join(coreAssetDir, "rules", key+suffix)
-			legacy := coreAssetScalar(entry, "path")
-			if legacy != "./"+path {
+			if provider.Path != "./"+path {
 				value := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "./" + path}
 				prior := sourceYAMLField(entry, "path")
+				if entry.Kind == yaml.AliasNode || entry.Anchor != "" {
+					// Keep shared definitions intact. Only this provider
+					// gets the path override, even when it owns the anchor.
+					entry = sourceMappingOverride(entry)
+					providers.Content[i] = entry
+					prior = nil
+				}
 				if prior != nil {
 					value.HeadComment, value.LineComment, value.FootComment = prior.HeadComment, prior.LineComment, prior.FootComment
 				}
@@ -159,8 +168,7 @@ func collectCoreAssetsNode(root *yaml.Node, geo coreGeoHints) ([]coreAsset, bool
 				changed = true
 			}
 			assets = append(assets, coreAsset{
-				Path: path, Cache: path, URL: assetURL, Label: "rule-provider " + providers.Content[i-1].Value,
-				Legacy: legacy, Headers: headers,
+				Path: path, Cache: path, URL: provider.URL, Label: label, Legacy: provider.Path, Headers: headers,
 			})
 		}
 	}
@@ -308,6 +316,9 @@ func prepareCoreAssets(root, candidate, settings, stage string) error {
 }
 
 func prepareCoreAssetsWithProxy(root, candidate, settings, stage string, proxy *geoAssetProxy, checkOnly bool) error {
+	if err := checkConfigFileMemory(candidate); err != nil {
+		return err
+	}
 	config, err := os.ReadFile(candidate)
 	if err != nil {
 		return err
@@ -502,7 +513,11 @@ func runCoreAssets(args []string) error {
 }
 
 func checkLiveCoreAssets(root string) error {
-	config, err := os.ReadFile(filepath.Join(root, "config.yaml"))
+	name := filepath.Join(root, "config.yaml")
+	if err := checkConfigFileMemory(name); err != nil {
+		return err
+	}
+	config, err := os.ReadFile(name)
 	if err != nil {
 		return err
 	}

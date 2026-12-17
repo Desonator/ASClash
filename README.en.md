@@ -135,7 +135,7 @@ Exceptions under Traffic that bypasses the core apply in both modes when their c
 | Give a phone or TV direct access | Create a permanent DHCP reservation in OpenWrt. Add the device under **DNS and device bypass**, save and apply the settings, then verify its DNS and connectivity. |
 | Exclude destination networks from interception | Under **Traffic that bypasses the core**, add IPv4 CIDRs or a GitHub list. After refresh, Status shows the downloaded list's CIDR count. |
 | Send one service from a shared network to Mihomo | Add a supported AND rule with a CIDR and a protocol or port condition to your YAML. After the refresh, check the source and conditions in the grouped AND table. |
-| Manage client DNS | Enable redirection to the router and, if needed, DoT/DoQ blocking in DNS settings. Test WAN DNS in Diagnostics when its listener is enabled. |
+| Manage client DNS | Enable redirection to the router and, if needed, DoT/DoQ blocking in DNS settings. Use Diagnostics to test available DNS listeners over UDP and TCP. |
 | Reduce CPU load for direct flows | In selective Fake-IP mode, apply flow offload on a trial basis. Open a new connection from LAN and confirm only if it works as expected. In other modes, choose Disabled. |
 
 ## What the ASClash fork adds
@@ -378,7 +378,11 @@ Overall status lists the issues currently detected. Waiting for provider files a
 
 Rule-list status refers to the latest preparation and application cycle. Service status, LAN traffic observations and list results update independently. When the traffic check has yet to observe new connections, the service status alone cannot establish whether interception is working.
 
-The Tproxy reception test observes existing client TCP connections. It generates no traffic and does not test UDP or QUIC. For DNS, check the listener test result separately from the firewall counters. Counters show packets matching rules, not successful replies.
+In **DNS listener checks**, select **Test DNS from the router**. ASClash queries `example.com` through the main dnsmasq, Mihomo DNS and WAN / DIRECT DNS when their listeners are available. UDP and TCP have separate results and timings. A reply may be cached or contain a Fake-IP address. To verify DNS interception, repeat the query from a LAN client and compare the firewall counters.
+
+Open **Last configuration application** to see the recorded operation result, the latest firewall startup timings and the list status when it can be confirmed for that operation.
+
+The TPROXY reception test observes client TCP connections in TPROXY and MIXED modes. Open a new connection from a LAN client and transfer data while the test runs. The test covers TCP only.
 
 Use the Log tab to filter by source and severity, pause updates, or copy visible entries. Look at `clash` and `clash-rules` for startup failures, and include `clash-hotplug` for interface reconnection issues.
 
@@ -464,7 +468,7 @@ Smart weights visibility, subscription profile visibility, diagnostics visibilit
 | **Status** | Manage the core and updates, check observed interception, and inspect applied CIDR lists and Smart group weights when the core exposes that API. |
 | **Configuration** | Control the service, edit local YAML, download and activate a URL configuration, manage the subscription device profile, and open the core dashboard. |
 | **Settings** | Select interfaces and a proxy mode, configure DNS and device bypass and traffic bypass (subnets and source ports), and check flow offload. |
-| **Diagnostics** | Inspect core, DNS, firewall and routing status, check rule lists, and review processing times. |
+| **Diagnostics** | Inspect core, DNS, firewall and routing status, run DNS probes, and review configuration application and list processing reports. |
 | **Log** | Read service and core messages and copy the visible log. |
 
 ## Technical reference

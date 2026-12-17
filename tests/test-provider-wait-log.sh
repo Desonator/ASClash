@@ -12,7 +12,10 @@ MODE=ready
 CLASH_RULES=rules
 provider_wait_uptime() { printf '%s\n' "$CLK"; }
 sleep() { CLK=$((CLK + $1)); }
-msg() { printf '%s\n' "$*"; }
+msg() {
+    case "$*" in DEBUG:*) [ "${ASCLASH_LOG_LEVEL:-}" = debug ] || return 0 ;; esac
+    printf '%s\n' "$*"
+}
 kill() {
     [ "$1:$2" = '-0:123' ] &&
         { [ "$MODE" != replaced ] || [ "$CLK" -lt 7 ]; } &&
@@ -44,12 +47,14 @@ rules() {
 
 wait_for_firewall_providers 123 > "$work/actual"
 cat > "$work/expected" <<'EOF'
-Firewall providers pending after 5s: cloudfront(missing) as-stormwall@eu(empty)
-Firewall providers pending after 9s: cloudfront(missing)
-Firewall providers ready after 11s; starting list update
+Firewall lists waiting for providers
 update=ready
 EOF
 cmp "$work/expected" "$work/actual"
+CLK=0
+ASCLASH_LOG_LEVEL=debug wait_for_firewall_providers 123 > "$work/actual"
+grep -Fxq 'DEBUG: Firewall providers pending after 5s: cloudfront(missing) as-stormwall@eu(empty)' "$work/actual"
+grep -Fxq 'DEBUG: Firewall providers ready after 11s; starting list update' "$work/actual"
 
 CLK=0
 ASCLASH_RESTART_LIST_TOKEN=editor-request wait_for_firewall_providers 123 > "$work/actual"
@@ -63,8 +68,8 @@ MODE=timeout
 CLK=0
 wait_for_firewall_providers 123 > "$work/actual"
 cat > "$work/expected" <<'EOF'
-Firewall providers pending after 5s: status unavailable
-Firewall provider wait timed out after 65s: status unavailable; starting list update
+Firewall lists waiting for providers
+WARNING: Firewall provider wait timed out after 65s; updating lists with available providers
 update=timeout
 EOF
 cmp "$work/expected" "$work/actual"
@@ -83,7 +88,6 @@ CLK=0
 ASCLASH_RESTART_LIST_TOKEN=editor-request wait_for_firewall_providers 123 > "$work/actual"
 [ "$CLK" -eq 0 ]
 cat > "$work/expected" <<'EOF'
-Firewall providers ready after 0s; starting list update
 update=ready
 token=editor-request
 EOF

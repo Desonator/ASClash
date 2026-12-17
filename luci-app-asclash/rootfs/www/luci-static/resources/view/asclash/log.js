@@ -7,16 +7,6 @@
 let loggerPath = null;
 const MAX_LOG_LINES = 400;
 
-const SYSLOG_ENTRY = /\b\w+\.(\w+)\s+(\S+)/;
-const CLASH_TAG = /^(clash(?:-rules|-hotplug)?)(?:\[(?:\d+|\$)\])?:$/;
-
-function matchClashLogLine(line) {
-    const entry = SYSLOG_ENTRY.exec(line);
-    if (!entry) return null;
-    const tag = CLASH_TAG.exec(entry[2]);
-    return tag ? { level: entry[1], source: tag[1], message: line.slice(entry.index + entry[0].length).trim() } : null;
-}
-
 function extractLogTime(line) {
     const bracket = line.match(/\[(\d{4}-\d{2}-\d{2}\s+([\d:]+))\]/);
     if (bracket) return bracket[2] || bracket[1];
@@ -40,12 +30,11 @@ function formatLogEntry(time, level, daemon, rawMessage) {
 function processLogLine(line) {
     if (!line || !line.trim()) return null;
 
-    const entry = matchClashLogLine(line);
+    const entry = view_asclash_utils.parseClashLogEntry(line);
     if (!entry) return null;
 
-    const level = entry.message.match(/^time="[^"]+"\s+level=(warning|warn|error|fatal|panic|info|debug)(?=\s|$)/i)?.[1] || entry.level;
-    return { level: level.toLowerCase(), source: entry.source,
-        text: formatLogEntry(extractLogTime(line), level, entry.source, entry.message) };
+    return { level: entry.level, source: entry.source,
+        text: formatLogEntry(extractLogTime(line), entry.level, entry.source, entry.message) };
 }
 
 function latestClashLogLines(text) {
@@ -53,7 +42,7 @@ function latestClashLogLines(text) {
     for (let end = text.length; end > 0 && lines.length < MAX_LOG_LINES;) {
         const start = text.lastIndexOf('\n', end - 1);
         const line = text.slice(start + 1, end);
-        if (matchClashLogLine(line)) lines.push(line);
+        if (view_asclash_utils.parseClashLogEntry(line)) lines.push(line);
         end = start;
     }
     return lines.reverse();
@@ -79,7 +68,7 @@ return view.extend({
         const feedback = E('span', { role: 'status', class: 'cbi-section-descr' });
         const source = E('select', { class: 'cbi-input-select', 'aria-label': _('Log source') }, [
             E('option', { value: '' }, _('All sources')),
-            ...['clash', 'clash-rules', 'clash-hotplug'].map(name => E('option', { value: name }, name))
+            ...view_asclash_utils.clashLogSources.map(name => E('option', { value: name }, name))
         ]);
         const level = E('select', { class: 'cbi-input-select', 'aria-label': _('Log level') }, [
             E('option', { value: 'normal' }, _('Normal')),
@@ -87,14 +76,14 @@ return view.extend({
             E('option', { value: 'error' }, _('Errors only')),
             E('option', { value: 'all' }, _('All levels'))
         ]);
-        const errors = /^(err|error|crit|alert|emerg|fatal|panic)$/;
         let rows = [], paused = false, previous, loading = false, readFailed = false, visibleText = '';
         function renderRows(follow) {
             visibleText = rows.filter(row => {
                 if (source.value && source.value !== row.source) return false;
-                if (level.value === 'normal') return row.level !== 'debug';
+                if (level.value === 'normal') return row.level !== 'debug' && row.level !== 'trace';
                 if (level.value === 'all') return true;
-                return errors.test(row.level) || level.value === 'warning' && /^warn(?:ing)?$/.test(row.level);
+                return view_asclash_utils.isClashLogError(row.level) ||
+                    level.value === 'warning' && view_asclash_utils.isClashLogWarning(row.level);
             })
                 .map(row => row.text).join('\n');
             const displayText = visibleText || _('No matching log entries.');

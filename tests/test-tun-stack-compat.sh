@@ -34,18 +34,21 @@ tun:
 EOF
 
 {
-	printf '%s\n' '#!/bin/sh' 'msg() { printf "INFO:%s\n" "$*"; }' 'warn() { printf "WARN:%s\n" "$*"; }'
+	printf '%s\n' '#!/bin/sh' 'logger() { printf "%s\n" "$*"; }' 'CLASH_RULES_QUIET=0'
+	sed -n '/^msg() {/,/^}/p; /^warn() {/,/^}/p' "$RULES_SCRIPT"
 	cat "$TEST_DIR/function.sh"
 	printf '%s\n' "CONFIG_FILE='$TEST_DIR/config.yaml'" 'PROXY_MODE=tun' 'TUN_STACK=system' 'preflight_check_tun_stack'
 } > "$TEST_DIR/test.sh"
 
-output=$(sh "$TEST_DIR/test.sh")
+output=$(ASCLASH_LOG_LEVEL=info sh "$TEST_DIR/test.sh")
+[ -z "$output" ] || { printf 'Healthy TUN preflight emitted a normal log: %s\n' "$output" >&2; exit 1; }
+output=$(ASCLASH_LOG_LEVEL=debug sh "$TEST_DIR/test.sh")
 case "$output" in
-	*"INFO:TUN stack 'mips' selected"*) ;;
+	*"-p daemon.debug "*"DEBUG: TUN stack 'mips' selected"*) ;;
 	*) printf 'mips stack was not accepted by preflight: %s\n' "$output" >&2; exit 1 ;;
 esac
 case "$output" in
-	*WARN:*) printf 'mips stack unexpectedly warned: %s\n' "$output" >&2; exit 1 ;;
+	*daemon.warn*) printf 'mips stack unexpectedly warned: %s\n' "$output" >&2; exit 1 ;;
 esac
 
 grep -Fq "'value': 'mips'" "$SETTINGS_JS"

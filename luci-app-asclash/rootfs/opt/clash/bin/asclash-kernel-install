@@ -183,19 +183,25 @@ install_kernel() {
                 { "$CLASH_INIT" start 8>&- && "$CLASH_INIT" running; } || detail=rollback
             fi
             if [ "$detail" = rollback ]; then
-                logger -t asclash-kernel-install "Rollback incomplete; staging directory retained: $work"
+                logger -p daemon.err -t asclash-kernel-install "Kernel installation failed; rollback incomplete, staging retained at $work; see $LOG_FILE"
             else
                 rm -rf "$work"
+                logger -p daemon.err -t asclash-kernel-install "Kernel installation failed at $detail; see $LOG_FILE"
             fi
-            logger -t asclash-kernel-install "Kernel installation failed at $detail; see $LOG_FILE"
             write_status failed "$detail" || :
         else
             rm -rf "$work"
             if [ "$deferred" = true ]; then
+                logger -p daemon.info -t asclash-kernel-install "Kernel prepared; activation is waiting for configuration"
                 write_status pending configuration || :
             elif [ "$checked" = true ]; then
                 write_status checked || :
             else
+                if [ "$was_running" = true ]; then
+                    logger -p daemon.info -t asclash-kernel-install "Kernel installed and Clash restarted"
+                else
+                    logger -p daemon.info -t asclash-kernel-install "Kernel installed while Clash was stopped"
+                fi
                 write_status done || :
             fi
         fi
@@ -294,7 +300,7 @@ install_kernel() {
             fi
             mv "$work/pending" "$PENDING" || exit 1
             deferred=true committed=true
-            recover_pending || logger -t asclash-kernel-install "Could not remove previous candidate: $PREVIOUS_PENDING"
+            recover_pending || logger -p daemon.warn -t asclash-kernel-install "Could not remove previous candidate: $PREVIOUS_PENDING"
             exit 0
         fi
     else

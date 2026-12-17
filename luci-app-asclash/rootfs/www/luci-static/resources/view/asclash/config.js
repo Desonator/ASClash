@@ -3,7 +3,6 @@
 'require fs';
 'require view.asclash.coreidentity as coreIdentity';
 'require view.asclash.dashboard as dashboard';
-'require ui';
 'require view.asclash.utils';
 
 let startStopButton = null;
@@ -247,35 +246,13 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const profile = state.draft || state.profile || {};
     const light = view_asclash_utils.isLightTheme();
     const helper = '/opt/clash/bin/asclash-config-save';
-    const downloadStatus = E('div', {
-        role: 'status', hidden: '',
-        style: 'box-sizing:border-box;padding:8px 10px;border-inline-start:4px solid;border-radius:4px;line-height:1.45;overflow-wrap:anywhere;'
-    });
-    const downloadStyles = {
-        pending: ['rgba(127,127,127,.13)', 'inherit', '#888'],
-        success: ['rgba(25,135,84,.16)', light ? '#145232' : '#9ee5bb', '#198754'],
-        error: ['rgba(255,193,7,.13)', light ? '#856404' : '#fcd34d', '#ffc107']
-    };
-    function showDownloadStatus(tone) {
-        const [background, color, accent] = downloadStyles[tone];
-        downloadStatus.style.background = background;
-        downloadStatus.style.color = color;
-        downloadStatus.style.borderInlineStartColor = accent;
-        downloadStatus.hidden = false;
-    }
-    const activationStatus = E('div', { role: 'status', hidden: '', class: 'asclash-apply-status' });
+    const downloadAlert = view_asclash_utils.createInlineAlert(light);
+    const activationAlert = view_asclash_utils.createInlineAlert(light);
+    const scheduleAlert = view_asclash_utils.createInlineAlert(light);
     const editorAlert = view_asclash_utils.createInlineAlert(light);
-    const editorListAlert = view_asclash_utils.createInlineAlert(light);
     const editorStatus = editorAlert.element;
-    const editorListStatus = editorListAlert.element;
     const previewStatus = E('div', { hidden: '', class: 'asclash-apply-status asclash-preview-status', 'data-tone': 'warning' }, previewControls);
-    function showEditorStatus(message, tone) {
-        editorAlert.show(message, tone);
-        showEditorListStatus('', 'pending');
-    }
-    function showEditorListStatus(message, tone) {
-        editorListAlert.show(message, tone);
-    }
+    const showEditorStatus = editorAlert.show;
     const fields = {};
     const rows = [
         ['url', _('Configuration source URL'), 'password', 'https://…'],
@@ -324,20 +301,37 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const run = action => async () => {
         if (busy || serviceActionInProgress || !canApply(action)) return;
         const activatesSource = action === 'manual' || action === 'remote';
-        const feedback = action === 'remote-download' ? downloadStatus
-            : (action === 'remote' || action === 'schedule' ? activationStatus : editorStatus);
+        const showFeedback = action === 'remote-download' ? downloadAlert.show
+            : action === 'remote' ? activationAlert.show : action === 'schedule' ? scheduleAlert.show : showEditorStatus;
+        const confirmations = [_('The router accepted the command')];
+        if (action === 'remote-download')
+            confirmations.push(_('The YAML download finished'), _('The YAML passed core and firewall validation'));
+        else if (action === 'remote')
+            confirmations.push(_('The saved URL draft was loaded'), _('The YAML passed core and firewall validation'),
+                _('The selected configuration was activated'));
+        const progress = view_asclash_utils.createOperationProgress(showFeedback, confirmations);
+        const waiting = () => progress.report(_('Command accepted'), _('Waiting for the router to finish the configuration operation.'), 1);
+        const stages = action === 'remote-download' ? {
+            fetching: [_('Downloading URL configuration'), '', 1],
+            downloaded: [_('Checking downloaded YAML'), '', 2],
+            validated: [_('Saving the URL configuration preview'), '', 3]
+        } : action === 'remote' ? {
+            'draft-loaded': [_('Checking the saved URL configuration'), '', 2],
+            validated: [_('Applying the selected configuration'), '', 3],
+            restarting: [_('Restarting Clash with the selected configuration'), '', 3],
+            'rolling-back': [_('Restoring the previous configuration'), '', 3],
+            activated: [_('Saving the schedule and clearing the URL draft'), '', 4]
+        } : {};
+        const reportSourceStage = stage => {
+            if (Object.hasOwn(stages, stage)) progress.report(...stages[stage]);
+        };
         busy = true;
         if (activatesSource) setServiceActionInProgress(true);
         else updateControls();
-        feedback.textContent = action === 'remote-download' ? _('Downloading and checking the URL configuration…')
+        progress.report(action === 'remote-download' ? _('Downloading and checking the URL configuration…')
             : action === 'schedule' ? _('Saving the update schedule…')
             : (action === 'manual-save' ? _('Checking and saving the local draft…')
-                : _('Checking and applying the selected configuration…'));
-        if (action === 'remote-download') showDownloadStatus('pending');
-        else {
-            feedback.dataset.tone = 'pending';
-            feedback.hidden = false;
-        }
+                : _('Checking and applying the selected configuration…')));
         let stage, manualContent;
         try {
             const token = Date.now() + '-' + Math.random().toString(36).slice(2);
@@ -376,6 +370,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             const acknowledged = String(result?.stdout || '').trim() === 'started';
             if (!acknowledged && result?.code != null && result.code !== 0)
                 throw new Error(String(result.stderr || result.stdout || '').trim() || _('Could not start the configuration source worker (exit %s).').format(result.code));
+            if (acknowledged || result?.code === 0) waiting();
             stage = null;
             const unknownResult = _('Configuration source result is unknown. Reload the page to check.');
             for (let attempt = 0; ; attempt++) {
@@ -385,35 +380,36 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                 } else {
                     if (!activatesSource) throw new Error(unknownResult);
                     if (attempt === 90)
-                        feedback.textContent = _('Configuration activation is taking longer than expected. Waiting for the result…');
+                        progress.report(_('Configuration activation is taking longer than expected. Waiting for the result…'));
                     const reply = await L.resolveDefault(fs.exec(helper, ['source', 'job-status', token]), null);
                     status = reply?.code === 0 ? (reply.stdout || '') : '';
                 }
-                const [job, outcome] = status.trim().split('|');
-                if (job === token && outcome !== 'queued') {
-                    if (outcome === 'unknown') throw new Error(unknownResult);
-                    if (outcome !== 'done') throw new Error(outcome || _('Configuration source operation failed'));
-                    break;
+                const [job, outcome, lastStage] = status.trim().split('|');
+                if (job === token && outcome) {
+                    if (outcome === 'queued') {
+                        if (lastStage) reportSourceStage(lastStage);
+                        else if (attempt < 90) waiting();
+                    } else {
+                        reportSourceStage(lastStage);
+                        if (outcome === 'unknown') throw new Error(unknownResult);
+                        if (outcome !== 'done') throw new Error(outcome);
+                        break;
+                    }
                 }
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }
             if (activatesSource) {
-                feedback.dataset.tone = 'success';
-                feedback.textContent = _('Configuration applied. Refreshing status…');
+                progress.showSuccess(_('Configuration applied. Refreshing status…'));
                 window.location.reload();
                 return;
             }
             if (action === 'manual-save') manualSaved(manualContent);
             if (action === 'remote-download') await remoteSaved();
-            feedback.textContent = action === 'remote-download' ? _('Configuration downloaded and validated. The preview is ready to review.')
+            progress.showSuccess(action === 'remote-download' ? _('Configuration downloaded and validated. The preview is ready to review.')
                 : action === 'schedule' ? _('Update schedule saved.')
-                : _('Configuration saved. The running service has not changed.');
-            if (action === 'remote-download') showDownloadStatus('success');
-            else feedback.dataset.tone = 'success';
+                : _('Configuration saved. The running service has not changed.'));
         } catch (e) {
-            feedback.textContent = localizeConfigSourceError(e.message || String(e));
-            if (action === 'remote-download') showDownloadStatus('error');
-            else feedback.dataset.tone = 'warning';
+            progress.showIncomplete(localizeConfigSourceError(e.message || String(e)), action === 'remote-download' ? 'error' : 'warning');
         } finally {
             if (stage) await view_asclash_utils.discardStagedConfig(stage);
             busy = false;
@@ -528,7 +524,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const sourceRowStyle = 'display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;min-width:0;';
     const remoteFields = E('div', { style: 'gap:10px;margin-top:8px;min-width:0;' }, [
         E('div', { style: sourceRowStyle }, [rows[0], download]),
-        downloadStatus,
+        downloadAlert.element,
         E('div', { style: 'display:grid;gap:6px;min-width:0;padding-top:10px;border-top:1px solid rgba(127,127,127,.3);' }, [
             E('div', { style: sourceRowStyle }, [
                 E('div', { style: 'display:grid;gap:4px;min-width:0;flex:0 1 17rem;' }, [
@@ -537,16 +533,17 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                 ...rows.slice(1),
                 routerClock,
                 saveSchedule
-            ])
+            ]),
+            scheduleAlert.element
         ])
     ]);
     const remoteActions = E('div', { style: 'text-align:center;' }, [
         E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [copy, activateRemote]),
-        activationStatus
+        activationAlert.element
     ]);
     const localActions = E('div', { style: 'text-align:center;' }, [
         E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [...(urlEnabled && additionalLocalButtons.length === 0 ? [save, activateLocal] : additionalLocalButtons)]),
-        previewStatus, editorStatus, editorListStatus
+        previewStatus, editorStatus
     ]);
     fields.url.addEventListener('input', updateControls);
     updateVisibility();
@@ -619,7 +616,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         body
     ]);
     const actions = E('div', { style: 'margin:10px 0;' }, [remoteActions, localActions]);
-    return { source, actions, updateControls, showEditorStatus, showEditorListStatus };
+    return { source, actions, updateControls, showEditorStatus, showActivationStatus: activationAlert.show };
 }
 
 function compareFakeIPEntries(current, proposed) {
@@ -744,12 +741,11 @@ return view.extend({
         let editorMode = sourceState.mode;
         let manualBuffer = manual ?? (remoteActive ? null : config);
         if (remoteDraft) sourceState.draft = remoteDraft;
-        const editStatus = E('span', { role: 'status', class: 'cbi-section-descr' });
-        editStatus.hidden = remoteActive;
+        const activeConfigStatus = E('span', {}, remoteActive ? _('Source configuration is active') : _('Manual configuration is active'));
+        const editStatus = E('span', { role: 'status', hidden: '' });
         let initialManual = manualBuffer ?? '';
         const updateEditStatus = saved => {
             if (saved !== undefined) initialManual = saved;
-            editStatus.textContent = editor.getValue().trim() !== initialManual.trim() ? _('Unsaved changes') : '';
             updateEditorTitle();
         };
         const [running, installed] = await Promise.all([getServiceStatus(), coreIdentity.installedStatus()]);
@@ -785,14 +781,20 @@ return view.extend({
             if (serviceActionInProgress) return;
             if (fakeIPBase !== null) return;
             setServiceActionInProgress(true);
-            sourcePanel.showEditorStatus(_('Checking the configuration and preparing to restart Clash…'), 'pending');
             let phase = _('Preparing and validating the configuration');
+            const progress = view_asclash_utils.createOperationProgress(sourcePanel.showEditorStatus, [
+                _('The configuration was validated'),
+                _('The configuration was applied and Clash restarted'),
+                _('The firewall list check completed')
+            ]);
+            progress.report(phase);
             let stagedConfig = null;
             try {
                 stagedConfig = await validateAndStageConfig('restart-worker');
                 if (stagedConfig === null) return;
 
                 phase = _('Applying the configuration and restarting the service');
+                progress.report(phase, '', 1);
                 const submitted = stagedConfig;
                 stagedConfig = null; // the worker owns the staged file once submitted
                 const { state, revision, waitForLists } = await view_asclash_utils.applyStagedConfigWithRestart(
@@ -812,7 +814,7 @@ return view.extend({
                         'failed': _('Could not save the configuration file.'),
                         'unknown': _('The result of applying the configuration is unknown. Reload the page to check before retrying.')
                     };
-                    sourcePanel.showEditorStatus(messages[state] || messages.unknown, 'warning');
+                    progress.showIncomplete(messages[state] || messages.unknown);
                     return;
                 }
                 editorBaseRevision = revision;
@@ -831,28 +833,36 @@ return view.extend({
                     editor.setValue(appliedValue, -1);
                 editorBaseConfig = appliedValue;
                 updateEditStatus(editorBaseConfig);
+                progress.report(_('Verifying service state'), '', 2);
                 if (!(await getServiceStatus())) {
-                    sourcePanel.showEditorStatus(_('The Clash restart could not be confirmed. Check the system log.'), 'warning');
+                    progress.showIncomplete(_('The Clash restart could not be confirmed. Check the system log.'));
                     return;
                 }
-                sourcePanel.showEditorStatus(_('Configuration applied. Clash is running.'), 'success');
                 if (startStopButton) startStopButton.textContent = _('Stop Service');
-                if (!waitForLists) return;
-
-                sourcePanel.showEditorListStatus(_('Checking generated firewall lists in the background…'), 'pending');
-                let progress = null;
-                try { progress = await waitForLists(); } catch (_e) { /* no confirmed list result */ }
-                if (progress?.phase === 'applied') {
-                    sourcePanel.showEditorListStatus(_('Firewall list check completed.'), 'success');
-                } else if (progress?.phase === 'failed') {
-                    sourcePanel.showEditorListStatus(_('Clash restarted, but firewall list application failed. Check Diagnostics and the system log.'), 'warning');
+                if (!waitForLists) {
+                    progress.showSuccess(_('Configuration applied. Clash is running.'), 3);
+                    return;
+                }
+                progress.report(_('Waiting for the firewall check'), _('Clash is running. Waiting for the result of the post-start list check.'), 2);
+                let lists = null;
+                try { lists = await waitForLists(listPhase => progress.firewall(listPhase, 2)); } catch (_e) { /* no confirmed list result */ }
+                if (lists?.phase === 'applied') {
+                    progress.report(_('Confirming Clash readiness'), _('The firewall list check completed. Checking that Clash is still running.'), 3);
+                    if (await getServiceStatus())
+                        progress.showSuccess(_('Configuration applied. Clash is running and firewall lists are up to date.'));
+                    else
+                        progress.showIncomplete(_('Firewall lists were applied, but Clash could not be confirmed running. Check the system log.'));
+                } else if (lists?.phase === 'failed') {
+                    progress.showIncomplete(_('Clash restarted, but firewall list application failed. Check Diagnostics and the system log.'));
+                } else if (lists?.phase === 'deferred') {
+                    progress.showIncomplete(_('Clash is running. Firewall list application was deferred.'));
                 } else {
-                    sourcePanel.showEditorListStatus(_('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.'), 'warning');
+                    progress.showIncomplete(_('The service restarted, but list application could not be confirmed yet. Check Diagnostics and the system log.'));
                 }
             } catch(e) {
                 if (stagedConfig && stagedConfig.stagedPath)
                     await view_asclash_utils.discardStagedConfig(stagedConfig.stagedPath);
-                sourcePanel.showEditorStatus(_('Unable to save contents: %s').format(phase + ': ' + (e.message || String(e))), 'warning');
+                progress.showIncomplete(_('Unable to save contents: %s').format(phase + ': ' + (e.message || String(e))));
             } finally {
                 setServiceActionInProgress(false);
             }
@@ -862,36 +872,48 @@ return view.extend({
             if (serviceActionInProgress) return;
             if (fakeIPBase !== null) return;
             setServiceActionInProgress(true);
-            sourcePanel.showEditorStatus(_('Checking and reloading the configuration…'), 'pending');
             let phase = _('Checking service status');
+            const progress = view_asclash_utils.createOperationProgress(sourcePanel.showEditorStatus, [
+                _('OpenWrt confirmed that Clash is running'),
+                _('The configuration was validated'),
+                _('The Fake-IP policy was checked'),
+                _('The configuration was saved'),
+                _('Mihomo accepted the configuration'),
+                _('The firewall list check completed')
+            ]);
+            progress.report(phase);
             let staged = null;
             const notifyUnknownReload = () => {
                 const message = _('Could not confirm the reload outcome. The new config remains saved. Restart Clash to synchronize the running core.');
-                sourcePanel.showEditorStatus(message, 'warning');
+                progress.showIncomplete(message);
             };
             try {
                 if (!(await getServiceStatus())) {
-                    sourcePanel.showEditorStatus(_('Service is not running — config reload requires a running Mihomo instance. Use "Save & Restart core" instead.'), 'warning');
+                    progress.showIncomplete(_('Service is not running — config reload requires a running Mihomo instance. Use "Save & Restart core" instead.'));
                     return;
                 }
 
+                phase = _('Preparing and validating the configuration');
+                progress.report(phase, '', 1);
                 staged = await validateAndStageConfig();
                 if (staged === null) return;
                 phase = _('Checking the Fake-IP policy');
+                progress.report(phase, '', 2);
                 const policy = await fs.exec('/opt/clash/bin/asclash-config-save', ['check-reload-policy', staged.stagedPath]);
                 if (policy.code === 24) {
                     await view_asclash_utils.discardStagedConfig(staged.stagedPath);
-                    sourcePanel.showEditorStatus(dnsLoopWarning(), 'warning');
+                    progress.showIncomplete(dnsLoopWarning());
                     return;
                 }
                 if (policy.code === 3) {
                     await view_asclash_utils.discardStagedConfig(staged.stagedPath);
-                    sourcePanel.showEditorStatus(_('Changing the Fake-IP interception policy requires Save & Restart core.'), 'warning');
+                    progress.showIncomplete(_('Changing the Fake-IP interception policy requires Save & Restart core.'));
                     return;
                 }
                 if (policy.code !== 0)
                     throw new Error((policy.stderr || '').trim() || _('Could not read the current configuration revisions.'));
                 phase = _('Saving the configuration');
+                progress.report(phase, '', 3);
                 const newRevision = await view_asclash_utils.commitStagedConfig(staged.stagedPath, staged.previousRevision);
                 editorBaseRevision = newRevision;
                 if (staged.prepared) editor.setValue(staged.value, -1);
@@ -901,6 +923,7 @@ return view.extend({
                 // The helper reads the secret from config.yaml into a mode-600
                 // tmpfs curl config and refuses non-loopback controller addresses.
                 phase = _('Reloading the configuration through the Mihomo API');
+                progress.report(phase, '', 4);
                 let res;
                 try {
                     res = await fs.exec('/opt/clash/bin/asclash-reload', [newRevision]);
@@ -913,7 +936,7 @@ return view.extend({
                 const responseBody = responseLines.join('\n').trim();
 
                 if (res.code === 12) {
-                    sourcePanel.showEditorStatus(_('Settings or configuration changed. Reload the page and retry.'), 'warning');
+                    progress.showIncomplete(_('Settings or configuration changed. Reload the page and retry.'));
                     return;
                 }
                 const reloadAcceptedByHttp = httpCode === '204' || httpCode === '200';
@@ -944,31 +967,35 @@ return view.extend({
                         detail += ' ' + _('The configured API secret contains unsupported line breaks.');
                     else if (res.code === 10 && /Protocol\s+"?https"?\s+not\s+supported/i.test(detail))
                         detail += ' ' + _('(Hint: the system curl has no HTTPS support. Install curl-ssl.)');
-                    sourcePanel.showEditorStatus(
+                    progress.showIncomplete(
                         _('Config reload failed (HTTP %s). %s %s Try "Save & Restart core" for a full restart.')
-                            .format(httpCode || '—', detail, rollbackMessage), 'warning');
+                            .format(httpCode || '—', detail, rollbackMessage));
                     return;
                 }
 
-                sourcePanel.showEditorStatus(_('Config reloaded; checking and updating generated firewall lists…'), 'pending');
+                progress.report(_('Waiting for the firewall check'), _('Config reloaded; checking and updating generated firewall lists…'), 5);
                 try {
-                    const progress = await view_asclash_utils.updateListsAfterReload(90000);
-                    if (progress?.phase === 'applied' && await getServiceStatus()) {
-                        sourcePanel.showEditorStatus(_('Configuration applied. Clash is running, active connections were preserved, and firewall lists are up to date.'), 'success');
-                    } else if (progress?.phase === 'applied') {
-                        sourcePanel.showEditorStatus(_('Firewall lists were applied, but Clash could not be confirmed running. Check the system log.'), 'warning');
-                    } else if (progress?.phase === 'failed') {
-                        sourcePanel.showEditorStatus(_('Configuration reloaded, but firewall list application failed. Check Diagnostics and the system log.'), 'warning');
+                    const lists = await view_asclash_utils.updateListsAfterReload(90000, listPhase => progress.firewall(listPhase, 5));
+                    if (lists?.phase === 'applied') {
+                        progress.report(_('Confirming Clash readiness'), _('The firewall list check completed. Checking that Clash is still running.'), 6);
+                        if (await getServiceStatus())
+                            progress.showSuccess(_('Configuration applied. Clash is running, active connections were preserved, and firewall lists are up to date.'));
+                        else
+                            progress.showIncomplete(_('Firewall lists were applied, but Clash could not be confirmed running. Check the system log.'));
+                    } else if (lists?.phase === 'failed') {
+                        progress.showIncomplete(_('Configuration reloaded, but firewall list application failed. Check Diagnostics and the system log.'));
+                    } else if (lists?.phase === 'deferred') {
+                        progress.showIncomplete(_('Clash is running. Firewall list application was deferred.'));
                     } else {
-                        sourcePanel.showEditorStatus(_('Configuration reloaded. Firewall list application could not be confirmed yet.'), 'warning');
+                        progress.showIncomplete(_('Configuration reloaded. Firewall list application could not be confirmed yet.'));
                     }
                 } catch (err) {
-                    sourcePanel.showEditorStatus(_('Config reloaded, but updating subscription IP cache failed: %s').format((err && err.message) || String(err)), 'warning');
+                    progress.showIncomplete(_('Config reloaded, but updating subscription IP cache failed: %s').format((err && err.message) || String(err)));
                 }
             } catch(e) {
                 if (staged && staged.stagedPath)
                     await view_asclash_utils.discardStagedConfig(staged.stagedPath);
-                sourcePanel.showEditorStatus(_('Config reload error: %s. Try "Save & Restart core" for a full restart.').format(phase + ': ' + (e.message || String(e))), 'warning');
+                progress.showIncomplete(_('Config reload error: %s. Try "Save & Restart core" for a full restart.').format(phase + ': ' + (e.message || String(e))));
             } finally {
                 setServiceActionInProgress(false);
             }
@@ -990,8 +1017,7 @@ return view.extend({
         const additionalLocalButtons = !remoteActive && (manual === null || manual === config) ? configApplyButtons : [];
         const noticeStyle = 'margin:0 0 10px;padding:8px 10px;border-inline-start:3px solid #1684d6;' +
             'border-radius:4px;background:rgba(127,127,127,.08);line-height:1.45;';
-        const remoteNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle },
-            _('URL configuration preview (read-only). Copy it to the local editor to make changes.'));
+        const remoteNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle });
         const localNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle }, additionalLocalButtons.length ? [
             ...(installed.kind === 'meow' ? [] : [E('div', {}, [
                 E('strong', {}, _('Save and reload without restarting')), ' — ',
@@ -1007,15 +1033,22 @@ return view.extend({
         const editorTitle = E('h3', { class: 'asclash-editor-title', style: 'margin:0;font-size:1.05em;text-align:left;' });
         function updateEditorTitle() {
             if (editorMode === 'remote') {
-                editorTitle.textContent = _('URL configuration preview');
+                editorTitle.textContent = remoteDraft ? _('URL configuration preview') : _('Active URL configuration');
+                remoteNotice.textContent = remoteDraft
+                    ? _('URL configuration preview (read-only). Copy it to the local editor to make changes.')
+                    : _('Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML.');
+                editStatus.hidden = true;
                 if (remoteDraft?.downloaded) {
                     const date = new Date(remoteDraft.downloaded * 1000).toLocaleString();
                     editorTitle.textContent += ' · ' + date;
                 }
             } else {
-                const modified = (editor?.getValue() ?? manualBuffer ?? '').trim() !== initialManual.trim();
-                editorTitle.textContent = modified || remoteActive || (manual !== null && manual !== config)
-                    ? _('Local draft') : _('Local configuration');
+                const value = (editor?.getValue() ?? manualBuffer ?? '').trim();
+                const modified = value !== initialManual.trim();
+                const draft = remoteActive || value !== (editorBaseConfig ?? '').trim();
+                editorTitle.textContent = modified || draft ? _('Local draft') : _('Local configuration');
+                editStatus.textContent = modified ? _('Unsaved changes') : draft ? _('Saved draft · not applied') : '';
+                editStatus.hidden = !editStatus.textContent;
             }
         }
         let fakeIPPreviewYAML;
@@ -1225,9 +1258,10 @@ return view.extend({
 
             `),
             E('div', { class: 'asclash-editor-header' }, [editorTitle, fakeIPActions]),
+            E('div', { class: 'cbi-section-descr', style: 'display:flex;flex-wrap:wrap;gap:4px 12px;margin:0 0 8px;' },
+                [activeConfigStatus, editStatus]),
             localNotice, remoteNotice, fakeIPNotice,
-            E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' }),
-            E('div', { style: 'margin-top:4px;' }, [editStatus])
+            E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' })
         ]);
         function pickMode(mode) {
             if (mode !== editorMode) finishFakeIPPreview(false);
@@ -1235,7 +1269,6 @@ return view.extend({
             editorMode = mode;
             fakeIPActions.hidden = !sourceState.fakeIPAssistant || mode !== 'manual';
             const remote = mode === 'remote';
-            editStatus.hidden = remote;
             editorSection.hidden = remote ? !remoteActive && !remoteDraft : manualBuffer === null;
             remoteNotice.hidden = !remote;
             localNotice.hidden = remote;
@@ -1252,7 +1285,7 @@ return view.extend({
                 if (action === 'manual' || action === 'manual-save') return editor && manualBuffer !== null && fakeIPBase === null;
                 if (action === 'remote' && manualBuffer !== null &&
                     manualBuffer.trim() !== initialManual.trim()) {
-                    ui.addNotification(null, E('p', _('Save manual changes before switching configuration source.')), 'warning');
+                    sourcePanel.showActivationStatus(_('Save manual changes before switching configuration source.'), 'warning');
                     return false;
                 }
                 return true;

@@ -19,7 +19,7 @@ assert.equal(compareVersions('4.8.6.3', '4.8.6.4~rc1'), -1);
 assert.equal(compareVersions('4.8.6.4-rc-2', '4.8.6.4~rc1'), 1);
 assert.equal(compareVersions('4.8.6.4', 'v4.8.6.4'), 0);
 
-const kernelSection = kernel.slice(kernel.indexOf('function createKernelManagementSection(runtimeBadges)'));
+const kernelSection = kernel.slice(kernel.indexOf('function createKernelManagementSection()'));
 assert(!kernelSection.includes('window.location.reload()'), 'Kernel runtime badge polling must not reload the page');
 assert(kernelSection.includes('await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation)'), 'Kernel runtime badges must refresh independently');
 
@@ -61,14 +61,19 @@ other:
   fake-ip-filter-mode: whitelist`));
 assert(!mode(''));
 
-async function simulatePackageUpdate(initialPhase) {
+async function simulatePackageUpdate(initialPhase, initialCheckFailure = false) {
     let phase = initialPhase;
     let redraws = 0;
     const timers = [];
     let poll;
     let readCount = 0;
     let response;
+    let checkFailure = initialCheckFailure;
     const clicks = [];
+    const progressEvents = [];
+    const createOperationProgress = new Function('_', utilsSource.slice(utilsSource.indexOf('function createOperationProgress('),
+        utilsSource.indexOf('async function runClashServiceAction(')) + '\nreturn createOperationProgress;')(
+        value => value.includes('%s') ? { format: text => value.replace('%s', text) } : value);
     const renderUpdateSection = vm.runInNewContext(`
         ${status.slice(status.indexOf('function createASClashUpdateSection('), status.indexOf('function createSmartWeightsSection('))}
         createASClashUpdateSection
@@ -81,22 +86,58 @@ async function simulatePackageUpdate(initialPhase) {
         },
         view_asclash_utils: {
             ASCLASH_VERSION: '4.8.6.1',
-            async checkASClashPackageUpdate() { return '4.8.6.2'; }
+            isLightTheme: () => true,
+            createInlineAlert: () => ({ element: {}, show: (_message, tone, data) => progressEvents.push({ tone, ...data }) }),
+            createOperationProgress,
+            async checkASClashPackageUpdate() {
+                if (checkFailure) throw Error('Release check unavailable');
+                return '4.8.6.2';
+            }
         },
         compareASClashVersions: (a, b) => a.localeCompare(b),
         _: (label) => ({ format: () => label }),
-        E: () => ({ isConnected: true, style: {}, addEventListener(event, callback) { if (event === "click") clicks.push(callback); }, appendChild() {}, setAttribute() {} }),
+        E: (tag, attrs, children = []) => ({
+            tag, attrs, children, isConnected: true, style: { display: attrs.style?.includes('display:none') ? 'none' : '' },
+            addEventListener(event, callback) { if (event === "click") clicks.push(callback); },
+            appendChild(child) { this.children.push(child); },
+            setAttribute() {}
+        }),
         setTimeout: (callback) => timers.push(callback),
         setInterval: (callback) => { poll = callback; return 1; },
         clearInterval() { poll = null; }
     });
-    renderUpdateSection({});
+    const badges = {}, serviceAlert = {}, restartButton = {}, toggleButton = {};
+    const actions = { children: [restartButton, toggleButton], prepend(child) { this.children.unshift(child); } };
+    const [header, , alert] = renderUpdateSection([badges, actions], serviceAlert).children;
+    assert.equal(header.children[0].children, 'ASClash v4.8.6.1');
+    assert.equal(header.children[1].tag, 'span');
+    const [, , updateButton] = header.children;
+    assert.deepEqual(Array.from(header.children.slice(3)), [badges, actions]);
+    const [checkButton] = actions.children;
+    assert.deepEqual(actions.children, [checkButton, restartButton, toggleButton]);
+    assert.match(checkButton.attrs.class, /\bcbi-button-action\b/);
+    assert.equal(alert, serviceAlert);
     await timers.shift()();
     return {
+        async retryFailedCheck() {
+            assert.equal(checkButton.style.display, '');
+            assert.equal(checkButton.disabled, false);
+            assert.equal(updateButton.style.display, 'none');
+            checkFailure = false;
+            await clicks[0]();
+            assert.equal(checkButton.style.display, 'none');
+            assert.equal(updateButton.style.display, '');
+        },
         async complete() {
+            phase = 'installing|4.8.6.2';
+            await poll();
+            assert.equal(progressEvents.at(-1).completed, 2);
+            assert.equal(progressEvents.at(-1).tone, 'pending');
             phase = 'done|4.8.6.2';
             await poll();
             if (poll) await poll();
+            assert.equal(progressEvents.at(-1).completed, 3);
+            assert.equal(progressEvents.at(-1).tone, 'success');
         },
         async failAndRetry() {
             phase = "failed|4.8.6.2";
@@ -339,6 +380,8 @@ async function checkDirectStatusPolling() {
 }
 
 (async () => {
+    const checkError = await simulatePackageUpdate('idle|', true);
+    await checkError.retryFailedCheck();
     const stale = await simulatePackageUpdate('done|4.8.6.2');
     assert.strictEqual(stale.flushReloads(), 0, 'An old completion must not reload a newly opened view');
     const active = await simulatePackageUpdate('installing|4.8.6.2');

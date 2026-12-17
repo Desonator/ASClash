@@ -13,6 +13,7 @@ sed -e "s|^CLASH_DIR=/opt/clash$|CLASH_DIR=$work/clash|" \
     -e "s|/etc/init.d/cron|$work/bin/cron|g" \
     -e "s|/var/run/asclash-|$work/asclash-|g" \
     -e "s|/tmp/asclash-config-source.status|$work/source.status|g" \
+    -e "s|/tmp/asclash-config-apply.last|$work/apply-last|g" \
     -e "s|/tmp/asclash-source-daily-attempt|$work/attempt|g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-config-save" > "$work/worker"
 cat > "$work/bin/jsonfilter" <<'EOF'
@@ -44,6 +45,9 @@ EOF
 cat > "$work/clash/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$work/ticks"
+case "${ASCLASH_SOURCE_JOB_STATUS:-}" in
+    */source.status-first) printf '%s\n' 'first|queued|validated' > "$ASCLASH_SOURCE_JOB_STATUS" ;;
+esac
 EOF
 chmod +x "$work/bin/"* "$work/clash/lib/grouped-go/cidr-intersect"
 
@@ -130,10 +134,9 @@ for token in first second; do
     reply=$(flock "$work/asclash-rules.flock" sh "$work/worker" source start "$token" remote-download "$stage")
     [ "$reply" = started ]
     flock "$work/asclash-config-source.flock" true
-    grep -Fxq "$token|done" "$work/source.status-$token"
     [ ! -e "$stage" ]
 done
-grep -Fxq 'first|done' "$work/source.status-first"
+[ "$(sh "$work/worker" source job-status first)" = 'first|done|validated' ]
 grep -Fxq 'second|done' "$work/source.status-second"
 [ ! -e "$work/source.status-expired" ]
 

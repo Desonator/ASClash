@@ -279,6 +279,72 @@ func TestCoreAssetDiscoveryFollowsYAMLAliases(t *testing.T) {
 	}
 }
 
+func TestRuleProviderAssetsResolveYAMLMerge(t *testing.T) {
+	const explicit = `type: http, behavior: ipcidr, format: mrs, url: https://example.test/selected, proxy: DIRECT, path: ./ruleset/old.mrs, header: {User-Agent: [ASClash]}`
+	reference := []byte("rule-providers: {example: {" + explicit + "}}\n")
+	_, expected, err := collectCoreAssets(reference)
+	if err != nil || len(expected) != 1 {
+		t.Fatalf("explicit provider: %v, %v", expected, err)
+	}
+	for _, tc := range []struct{ name, yaml string }{
+		{"inherited fields", `shared: &provider {` + explicit + `}
+rule-providers:
+  example: {<<: *provider}
+`},
+		{"sequence precedence and explicit override", `first: &first {type: http, behavior: ipcidr, format: mrs, proxy: DIRECT, path: ./ruleset/old.mrs}
+second: &second {behavior: domain, format: yaml, header: {User-Agent: [ASClash]}, url: https://example.test/fallback}
+rule-providers:
+  example: {<<: [*first, *second], url: https://example.test/selected}
+`},
+		{"direct alias", `shared: &provider {` + explicit + `}
+rule-providers:
+  example: *provider
+`},
+		{"anchored provider", `rule-providers:
+  example: &provider {` + explicit + `}
+shared: *provider
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, assets, err := collectCoreAssets([]byte(tc.yaml))
+			if err != nil || len(assets) != 1 {
+				t.Fatalf("provider assets: %v, %v", assets, err)
+			}
+			asset := assets[0]
+			if asset.Path != expected[0].Path || asset.URL != expected[0].URL ||
+				asset.Legacy != "./ruleset/old.mrs" || asset.Headers.Get("User-Agent") != "ASClash" {
+				t.Fatalf("unexpected effective asset: %+v", asset)
+			}
+			firewall, err := readFirewallConfig(bytes.NewReader(out))
+			if err != nil || len(firewall.Providers) != 1 || firewall.Providers[0].Path != "./"+asset.Path ||
+				firewall.Providers[0].Type != "http" || firewall.Providers[0].Behavior != "ipcidr" {
+				t.Fatalf("firewall interpreted the normalized provider differently: %+v, %v\n%s", firewall.Providers, err, out)
+			}
+			root, err := sourceYAMLMapping(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if shared := sourceYAMLField(root, "shared"); shared != nil {
+				var original map[string]any
+				if err := shared.Decode(&original); err != nil || original["path"] != "./ruleset/old.mrs" {
+					t.Fatalf("shared provider path was changed: %v, %v\n%s", original, err, out)
+				}
+			}
+			again, _, err := collectCoreAssets(out)
+			if err != nil || !bytes.Equal(out, again) {
+				t.Fatalf("normalization changed its output on the second pass: %v\n%s", err, again)
+			}
+		})
+	}
+}
+
+func TestRuleProviderAssetsRejectCyclicMerge(t *testing.T) {
+	config := []byte("rule-providers:\n  example: &provider {<<: *provider, type: http}\n")
+	if _, _, err := collectCoreAssets(config); err == nil {
+		t.Fatal("cyclic provider merge was accepted")
+	}
+}
+
 func TestValidatedGeoCacheRepairsEmptyEntry(t *testing.T) {
 	root, stage := t.TempDir(), t.TempDir()
 	rel := filepath.Join(coreAssetDir, "geo", strings.Repeat("a", 64))

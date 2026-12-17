@@ -9,7 +9,7 @@ sed -n -e '/^activate_clash_dns() {/,/^}/p' -e '/^restart_prepared() {/,/^}/p' \
     -e '/^abort_restart_tun_guard() {/,/^}/p' -e '/^abort_clash_stop() {/,/^}/p' \
     -e '/^stop_service() {/,/^}/p' -e '/^validate_clash_config() {/,/^}/p' -e '/^start_service() {/,/^}/p' \
     -e '/^wait_for_clash_runtime() {/,/^}/p' -e '/^service_started() {/,/^}/p' \
-    -e '/^complete_clash_start() {/,/^}/p' \
+    -e '/^complete_clash_start() {/,/^}/p' -e '/^report_clash_startup() {/,/^}/p' \
     -e '/^recover_core() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
 CLASH_DIR="$work"
@@ -27,6 +27,8 @@ record() { printf '%s\n' "$1" >> "$work/calls"; }
 msg() { :; }
 dns_settings_match() { [ -n "$1" ] && [ "${matching:-false}" = true ]; }
 pidof() { :; }
+recover_watch_sync() { :; }
+recover_watch_stop() { :; }
 remove_firewall_rules() { :; }
 stop_device_bypass_dns() { :; }
 restore_dnsmasq() { record restore; }

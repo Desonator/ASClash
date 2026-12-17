@@ -31,8 +31,16 @@ if [ -e "$work/edit-during-restart" ]; then
     printf '%s\n' '19 4 * * * /example-added-during-restart' >> "$work/crontabs/root"
     exit 1
 fi
+if [ -e "$work/fail-restart-once" ]; then
+    rm "$work/fail-restart-once"
+    exit 1
+fi
 EOF
-chmod +x "$work/bin/awk" "$work/bin/cron"
+cat > "$work/bin/clash-init" <<'EOF'
+#!/bin/sh
+[ "$1" = recover_watch_sync ] && [ ! -e "$work/fail-watch-sync" ]
+EOF
+chmod +x "$work/bin/awk" "$work/bin/cron" "$work/bin/clash-init"
 
 cron="$work/crontabs/root"
 source_job='/opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1'
@@ -72,19 +80,39 @@ printf '%s\n' "$source_line" "* * * * * $source_job" "$rules_line" "$recover_lin
 sh "$work/postrm-cron"
 cmp "$work/expected" "$cron"
 
-# Install the stock firewall update and recovery jobs.
+# Keep the stock firewall refresh, removing only the old recovery entry.
 "$REAL_AWK" '/^define .*\/postinst$/ { postinst=1 }
-    postinst && /CRON_FILE="\/etc\/crontabs\/root"/ { cron=1 }
+    postinst && /\/etc\/init.d\/clash recover_watch_sync/ { cron=1 }
     cron && /asclash-config-save source sync-cron/ { exit }
     cron { gsub(/\$\$/, "$"); print }
 ' "$root/luci-app-asclash/Makefile" |
     sed -e "s|/etc/crontabs/root|$cron|" \
-        -e "s|/etc/init.d/cron|$work/bin/cron|" > "$work/postinst-cron"
+        -e "s|/etc/init.d/cron|$work/bin/cron|" \
+        -e "s|/etc/init.d/clash recover_watch_sync|$work/bin/clash-init recover_watch_sync|" \
+        -e "s|/var/run/asclash-source-cron.flock|$work/source-cron.flock|" > "$work/postinst-cron"
 grep -q 'CRON_RECOVER=' "$work/postinst-cron"
+custom_recover='3 4 * * * /etc/init.d/clash recover_core'
+printf '%s\n' "$recover_line" "$recover_line" "$custom_recover" >> "$cron"
+chmod 0600 "$cron"
+cp "$cron" "$work/pre-migration"
+: > "$work/fail-watch-sync"
+if sh "$work/postinst-cron"; then exit 1; fi
+cmp "$work/pre-migration" "$cron"
+rm "$work/fail-watch-sync"
+: > "$work/fail-restart-once"
+if sh "$work/postinst-cron"; then exit 1; fi
+cmp "$work/pre-migration" "$cron"
 sh "$work/postinst-cron"
-printf '%s\n' "$rules_line" "$recover_line" >> "$work/expected"
+[ "$(stat -c %a "$cron")" = 600 ]
+printf '%s\n' "$custom_recover" "$rules_line" >> "$work/expected"
 cmp "$work/expected" "$cron"
 sh "$work/postinst-cron"
+cmp "$work/expected" "$cron"
+
+cp "$work/pre-migration" "$cron"
+: > "$work/edit-during-restart"
+if sh "$work/postinst-cron"; then exit 1; fi
+printf '%s\n' '19 4 * * * /example-added-during-restart' >> "$work/expected"
 cmp "$work/expected" "$cron"
 
 printf '%s\n' 'ASClash cron ownership, concurrent edit and guarded rollback tests passed.'

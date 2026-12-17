@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 type coreGeoHints struct{ ip, site, asn bool }
@@ -25,6 +27,21 @@ type plainCoreRuleBlock struct {
 }
 
 var emptyCoreRules = []byte("rules: []\n")
+
+func hasUniqueEmptyRules(root *yaml.Node) bool {
+	found := false
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value != "rules" {
+			continue
+		}
+		value := root.Content[i+1]
+		if found || value.Kind != yaml.SequenceNode || len(value.Content) != 0 {
+			return false
+		}
+		found = true
+	}
+	return found
+}
 
 // For large plain block lists, preserve their bytes instead of allocating a
 // YAML node per rule. A uniform indent and a Clash rule name followed by a

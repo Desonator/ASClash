@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -14,6 +15,104 @@ import (
 	"strings"
 	"time"
 )
+
+func writeDNSDiagnostics(output io.Writer, targets []string) error {
+	addresses, _ := net.InterfaceAddrs()
+	for i, name := range []string{"main", "core", "wan"} {
+		target := targets[i]
+		if target != "disabled" && !localDNSDiagnosticTarget(target, addresses) {
+			target = "unavailable"
+		}
+		if _, err := fmt.Fprintf(output, "target|%s|%s\n", name, target); err != nil {
+			return err
+		}
+		if target == "disabled" || target == "unavailable" {
+			continue
+		}
+		for _, network := range []string{"udp", "tcp"} {
+			var id [2]byte
+			if _, err := rand.Read(id[:]); err != nil {
+				return err
+			}
+			// A fixed public A query measures the local listener, including any cache or Fake-IP answer.
+			query := []byte{id[0], id[1], 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1}
+			start := time.Now()
+			var reply []byte
+			if network == "tcp" {
+				reply = dnsTCPRoundTrip(target, query, time.Second)
+			} else {
+				reply = dnsDiagnosticUDP(target, query)
+			}
+			if _, err := fmt.Fprintf(output, "probe|%s|%s|%s|%d\n", name, network,
+				dnsDiagnosticOutcome(query, reply), time.Since(start).Milliseconds()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func localDNSDiagnosticTarget(target string, addresses []net.Addr) bool {
+	endpoint, err := netip.ParseAddrPort(target)
+	if err != nil || !endpoint.Addr().Is4() || endpoint.Port() == 0 {
+		return false
+	}
+	if endpoint.Addr().IsLoopback() {
+		return true
+	}
+	for _, address := range addresses {
+		prefix, err := netip.ParsePrefix(address.String())
+		if err == nil && prefix.Addr() == endpoint.Addr() {
+			return true
+		}
+	}
+	return false
+}
+
+func dnsDiagnosticUDP(target string, query []byte) []byte {
+	conn, err := net.DialTimeout("udp4", target, time.Second)
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	if conn.SetDeadline(time.Now().Add(time.Second)) != nil {
+		return nil
+	}
+	if _, err := conn.Write(query); err != nil {
+		return nil
+	}
+	buf := make([]byte, 4096)
+	n, err := conn.Read(buf)
+	if err != nil {
+		return nil
+	}
+	return buf[:n]
+}
+
+func dnsDiagnosticOutcome(query, reply []byte) string {
+	if len(reply) == 0 {
+		return "no-reply"
+	}
+	if len(reply) < len(query) || reply[0] != query[0] || reply[1] != query[1] ||
+		reply[2]&0xf8 != 0x80 || binary.BigEndian.Uint16(reply[4:]) != 1 ||
+		!strings.EqualFold(string(reply[12:len(query)]), string(query[12:])) {
+		return "invalid"
+	}
+	if reply[2]&2 != 0 {
+		return "truncated"
+	}
+	if code := reply[3] & 15; code != 0 {
+		return fmt.Sprintf("rcode-%d", code)
+	}
+	if binary.BigEndian.Uint16(reply[6:]) == 0 {
+		return "empty"
+	}
+	end := skipDNSName(reply, len(query))
+	if end < 0 || end+10 > len(reply) || end+10+int(binary.BigEndian.Uint16(reply[end+8:])) > len(reply) {
+		return "invalid"
+	}
+	return "answer"
+}
 
 func probeFreshCoreDNSUpstream(host, port string) error {
 	address, err := netip.ParseAddr(host)

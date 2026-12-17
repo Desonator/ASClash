@@ -248,15 +248,20 @@ function compareASClashVersions(left, right) {
     return a.rc === b.rc ? 0 : a.rc > b.rc ? 1 : -1;
 }
 
-function createASClashUpdateSection(runtimeBadges) {
+function createASClashUpdateSection([serviceBadges, serviceActions], serviceAlert) {
     const currentVersion = view_asclash_utils.ASCLASH_VERSION;
     const statusFile = '/tmp/asclash-update.status';
-    const section = E('div', { 'class': 'cbi-section', 'style': 'margin:8px 0 4px;padding:0;' });
+    const section = E('div', { 'class': 'cbi-section', 'style': 'margin:8px 0 12px;padding:0;' });
     const status = E('span', {
         'role': 'img', 'aria-live': 'polite', 'style': 'display:inline-block;font-size:16px;line-height:1;'
     });
-    const checkButton = E('button', { 'class': 'btn', 'style': 'margin:0;display:none;' }, _('Check for updates'));
+    const checkButton = E('button', { 'class': 'btn cbi-button-action', 'style': 'margin:0;display:none;max-width:100%;white-space:normal;' }, _('Check for updates'));
     const updateButton = E('button', { 'class': 'btn cbi-button-action', 'style': 'margin:0;display:none;' }, _('Update ASClash'));
+    const updateAlert = view_asclash_utils.createInlineAlert(view_asclash_utils.isLightTheme());
+    const newProgress = () => view_asclash_utils.createOperationProgress(updateAlert.show, [
+        _('The router accepted the command'), _('The ASClash package was downloaded')
+    ]);
+    let progress = newProgress();
     let updateAvailable = false;
     let pollTimer = null;
     let pollInProgress = false;
@@ -325,6 +330,7 @@ function createASClashUpdateSection(runtimeBadges) {
             if (phase === 'queued' || phase === 'downloading') {
                 updateObserved = true;
                 setStatus('📥', _('Downloading ASClash package…'));
+                progress.report(_('Downloading ASClash package…'), '', 1);
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
@@ -332,6 +338,7 @@ function createASClashUpdateSection(runtimeBadges) {
             } else if (phase === 'installing') {
                 updateObserved = true;
                 setStatus('🛠️', _('Installing ASClash update…'));
+                progress.report(_('Installing ASClash update…'), '', 2);
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
@@ -344,6 +351,7 @@ function createASClashUpdateSection(runtimeBadges) {
                     setStatus('🎉', _('ASClash updated to v%s. Reloading page…').format(version));
                 else
                     setStatus('✅', _('ASClash is up to date.'));
+                progress.showSuccess(needsReload ? _('ASClash updated to v%s. Reloading page…').format(version) : _('ASClash is up to date.'));
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
@@ -355,6 +363,7 @@ function createASClashUpdateSection(runtimeBadges) {
                 stopPolling();
             } else if (phase === 'failed') {
                 setStatus('❌', _('ASClash update failed. Check the system log.'));
+                progress.showIncomplete(_('ASClash update failed. Check the system log.'), 'error');
                 showAction(checkButton, true);
                 showAction(updateButton, false);
                 checkButton.disabled = false;
@@ -374,6 +383,8 @@ function createASClashUpdateSection(runtimeBadges) {
 
     async function startUpdate() {
         if (!updateAvailable) return;
+        progress = newProgress();
+        progress.report(_('Starting ASClash update…'));
         checkButton.disabled = true;
         updateButton.disabled = true;
         setStatus('⏳', _('Starting ASClash update…'));
@@ -387,6 +398,7 @@ function createASClashUpdateSection(runtimeBadges) {
             await pollUpdateStatus();
         } catch (_error) {
             setStatus('❌', _('ASClash update failed. Check the system log.'));
+            progress.showIncomplete(_('ASClash update failed. Check the system log.'), 'error');
             checkButton.disabled = false;
             showAction(checkButton, true);
             showAction(updateButton, false);
@@ -395,13 +407,16 @@ function createASClashUpdateSection(runtimeBadges) {
 
     checkButton.addEventListener('click', checkForUpdate);
     updateButton.addEventListener('click', startUpdate);
+    serviceActions.prepend(checkButton);
     section.appendChild(E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
         E('h2', { 'style': 'margin:0;' }, 'ASClash v' + currentVersion),
         status,
-        runtimeBadges,
-        checkButton,
-        updateButton
+        updateButton,
+        serviceBadges,
+        serviceActions
     ]));
+    section.appendChild(updateAlert.element);
+    section.appendChild(serviceAlert);
 
     setTimeout(async () => {
         const phase = await pollUpdateStatus();
@@ -659,6 +674,8 @@ return view.extend({
             : 'background:rgba(15,18,23,0.42);border:1px solid rgba(190,205,225,0.16);border-radius:5px;padding:8px 12px;margin-top:8px;';
 
         const style = E('style', {}, `
+            .asclash-service-actions { margin-inline-start:auto; }
+            @media (max-width:760px) { .asclash-service-actions { margin-inline-start:0; } }
             .asclash-smart-nodes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px; }
             @media (max-width:640px) { .asclash-smart-nodes { grid-template-columns:repeat(2,minmax(0,1fr)); } }
             @media (max-width:340px) { .asclash-smart-nodes { grid-template-columns:minmax(0,1fr); } }
@@ -906,11 +923,11 @@ return view.extend({
         const directCard = buildDirectStatusCard();
         const directContainer = E('div', {}, directCard ? [directCard] : []);
         const firewallContainer = E('div', {}, buildFirewallSections());
-        const runtimeBadges = E('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' });
+        const { kernelSection, serviceControls, serviceAlert } = view_asclash_kernel.createKernelManagementSection();
         const root = E('div', {}, [
             style,
-            createASClashUpdateSection(runtimeBadges),
-            view_asclash_kernel.createKernelManagementSection(runtimeBadges),
+            createASClashUpdateSection(serviceControls, serviceAlert),
+            kernelSection,
             createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights),
             directContainer,
             firewallContainer,

@@ -7,11 +7,12 @@ const source = fs.readFileSync(path.join(__dirname,
     '../luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/settings.js'), 'utf8');
 const utilsSource = fs.readFileSync(path.join(__dirname,
     '../luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/utils.js'), 'utf8');
-const utils = new Function('L', 'rpc', utilsSource)({ Class: { extend: value => value } }, { declare() {} });
+const utils = new Function('L', 'rpc', 'E', '_', utilsSource)(
+    { Class: { extend: value => value } }, { declare() {} }, E, value => value);
 const slice = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
 function E(tag, attrs, content) {
     const node = {
-        tag, attrs: { ...attrs }, style: {}, value: '', children: Array.isArray(content) ? content : [content],
+        tag, attrs: { ...attrs }, style: {}, dataset: {}, value: '', children: Array.isArray(content) ? content : [content],
         addEventListener(name, callback) { this.attrs[name] = callback; },
         setAttribute(name, value) { this.attrs[name] = value; },
         removeAttribute(name) { delete this.attrs[name]; },
@@ -89,7 +90,7 @@ async function testDirectSources() {
     let written;
     const direct = create(E, translate, faq, disclosure,
         async () => ({ content: 'DIRECT_SUBNETS_URL=' + existing + '\n', revisions: { settings: 'initial' } }),
-        { ...utils, async writeConfigFileChecked(_path, data) { written = data; return 'saved'; } }
+        { ...utils, isLightTheme: () => true, async writeConfigFileChecked(_path, data) { written = data; return 'saved'; } }
     ).createDirectSubnetsSection('', existing, { revision: 'initial' });
     const addSource = find(direct.cards[1], node => node.tag === 'button' && node.children[0] === 'Add');
     const rows = find(direct.cards[1], node => node.attrs.class === 'asclash-subnet-source-rows');
@@ -105,6 +106,7 @@ async function testDirectSources() {
     direct.url.attrs.input();
     assert.equal(addSource.disabled, false);
     await addSource.attrs.click();
+    assert.ok(find(direct.cards[1], node => node.dataset?.tone === 'success'));
     assert.equal(written, 'DIRECT_SUBNETS_URL=' + raw + ' ' + other + '\n');
     assert.equal(rows.children.length, 2);
 

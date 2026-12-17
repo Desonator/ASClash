@@ -214,8 +214,119 @@ async function checkSettingsRestart() {
     assert.equal(mocks.saveButton.disabled, false);
 }
 
+function checkInterfaceClearPlacement() {
+	const start = source.indexOf('        const clearButton =');
+	const end = source.indexOf('        function updateCurrentStatus(', start);
+	const entries = [false, true].map(automatic => ({
+		checked: true,
+		nextElementSibling: { querySelector: () => automatic, style: { borderColor: automatic ? 'auto' : 'selected' } }
+	}));
+	const selector = {
+		querySelectorAll(query) {
+			assert.equal(query, 'input[type="checkbox"]:checked');
+			return entries.filter(entry => entry.checked);
+		},
+		appendChild(child) { this.clear = child; }
+	};
+	const makeButtons = new Function('E', '_', 'interfaceSelector', 'saveButton', 'saveAlert', 'serviceAlert',
+		`const PANEL_BORDER_ITEM = 'default', PANEL_ITEM_BG = 'background', PANEL_TEXT = 'text';
+		${source.slice(start, end)}
+		return buttonContainer;`);
+	const actions = makeButtons((tag, attrs, children) => ({ tag, attrs, children }), text => text,
+		selector, { children: 'Save Settings' }, { element: {} }, { element: {} });
+	assert.equal(selector.clear.children, 'Clear All Interfaces');
+	assert.deepEqual(actions.children[0].children.map(button => button.children), ['Save Settings', 'Restart Service']);
+	selector.clear.attrs.click();
+	assert.deepEqual(entries.map(entry => [entry.checked, entry.nextElementSibling.style.borderColor]),
+		[[false, 'default'], [false, 'auto']]);
+}
+
+async function checkFlowOffloadControls() {
+    const utils = fs.readFileSync(path.join(path.dirname(sourcePath), 'utils.js'), 'utf8');
+    const translate = key => key.includes('%s') ? { format: (...args) => key.replace(/%s/g, () => args.shift()) } : key;
+    const createOperationProgress = new Function('_',
+        utils.slice(utils.indexOf('function createOperationProgress('), utils.indexOf('async function runClashServiceAction(')) +
+        '\nreturn createOperationProgress;')(translate);
+    const events = [], calls = [], elements = new Map();
+    let configured = 'software', trial = '', remaining = 40, poll;
+    const start = source.indexOf('function createFlowOffloadControls(');
+    const end = source.indexOf('function createProxyModeSection(', start);
+    const create = new Function('E', '_', 'fs', 'view_asclash_utils', 'settingsFaq', 'setTimeout', 'clearTimeout', `
+        const SETTINGS_DESCRIPTION_STYLE = '', SETTINGS_SUBHEADING_STYLE = '',
+            PANEL_BORDER = '', PANEL_STATUS_BG = '', PANEL_TEXT = '';
+        ${source.slice(start, end)}
+        return createFlowOffloadControls();
+    `);
+    create((tag, attrs, children) => {
+        const node = { tag, attrs, children, style: {}, isConnected: true, addEventListener(event, callback) { this[event] = callback; } };
+        if (typeof children === 'string') elements.set(children, node);
+        if (tag === 'select') elements.set('mode', node);
+        return node;
+    }, translate, { async exec(_path, args) {
+        calls.push(args);
+        if (args[0] === 'status') return { code: 0, stdout: `configured|${configured}\nactive|${configured}\ntrial|${trial}\nremaining|${remaining}` };
+        if (args[0] === 'apply') { configured = args[1]; trial = 'ready'; }
+        return { code: 0 };
+    } }, {
+        isLightTheme: () => true,
+        createInlineAlert: () => ({ element: {}, show: (message, tone, data) => events.push({ message, tone, ...data }) }),
+        createOperationProgress
+    }, () => ({}), callback => { poll = callback; return 1; }, () => {});
+    await new Promise(setImmediate);
+    const mode = elements.get('mode');
+    assert.deepEqual(mode.children.map(option => option.attrs.value), ['off', 'software', 'hardware']);
+    assert.equal(mode.value, 'software');
+    mode.value = 'hardware';
+    mode.change();
+    await elements.get('Test and apply').attrs.click();
+    assert.deepEqual(calls.at(-2), ['apply', 'hardware']);
+    assert.equal(mode.disabled, true);
+    assert.deepEqual(events.at(-1), {
+        message: 'Awaiting confirmation', tone: 'pending',
+        detail: 'Time left to confirm: 40 s. The previous settings are restored if you do not confirm.',
+        completed: 1, total: 2
+    });
+    remaining = 39;
+    poll();
+    await new Promise(setImmediate);
+    assert.match(events.at(-1).detail, /39 s/);
+    assert.equal(events.at(-1).completed, 1);
+    const keep = elements.get('Keep settings');
+    await keep.attrs.click();
+    assert.deepEqual(calls.at(-2), ['confirm']);
+    assert.equal(keep.style.display, 'none');
+    assert.equal(events.at(-1).message, 'Saving the confirmed firewall settings…');
+    assert.equal(events.at(-1).completed, 1);
+    trial = 'applied';
+    poll();
+    await new Promise(setImmediate);
+    assert.equal(events.at(-1).tone, 'success');
+    assert.equal(events.at(-1).completed, 2);
+    assert.equal(mode.disabled, false);
+
+    mode.value = 'software';
+    mode.change();
+    remaining = '';
+    await elements.get('Test and apply').attrs.click();
+    assert.match(events.at(-1).detail, /within 45 seconds/);
+    trial = 'rolling-back';
+    poll();
+    await new Promise(setImmediate);
+    assert.equal(mode.disabled, true);
+    assert.equal(events.at(-1).message, 'Restoring the previous firewall settings…');
+    trial = 'reverted';
+    configured = 'hardware';
+    poll();
+    await new Promise(setImmediate);
+    assert.equal(events.at(-1).tone, 'warning');
+    assert.equal(events.at(-1).detail, 'Last confirmed stage: The firewall passed validation and was reloaded');
+    assert.equal(mode.value, 'hardware');
+}
+
 (async () => {
+	checkInterfaceClearPlacement();
 	await checkSettingsRestart();
+	await checkFlowOffloadControls();
 	const devices = await helpers.getPermanentDhcpDevices();
 	if (devices.length !== 1 || devices[0].ip !== '192.168.1.110')
 		throw new Error('DHCP host parsing included an ignored or invalid reservation');

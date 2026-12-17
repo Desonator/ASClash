@@ -238,7 +238,7 @@ acquire_update_lock() {
     while ! flock -n 7; do
         if [ "$remaining" -eq 0 ]; then
             release_update_lock
-            msg "Update already running, skipping concurrent invocation"
+            msg "DEBUG: Update already running, skipping concurrent invocation"
             return 1
         fi
         sleep 1
@@ -429,7 +429,9 @@ begin_list_diagnostics() {
 
 # Function to log warnings
 warn() {
-    logger -p daemon.warn -st "clash-rules[$$]" "$*"
+    local priority=warn
+    case "$*" in CRITICAL:*) priority=err ;; esac
+    logger -p "daemon.$priority" -st "clash-rules[$$]" "$*"
 }
 
 # Function to load all settings from the settings file into global variables.
@@ -438,7 +440,7 @@ load_all_settings_once() {
     DEVICE_BYPASS_DNS_PORT=1053
     TPROXY_PORT=$(get_config_tproxy_port)
     if [ ! -f "$SETTINGS_FILE" ]; then
-        msg "Settings file not found. Using default values."
+        msg "DEBUG: Settings file not found. Using default values."
         return
     fi
 
@@ -619,7 +621,7 @@ preflight_check_tun_stack() {
             fi
             ;;
         "gvisor"|"mixed"|"mips")
-            msg "TUN stack '$TUN_STACK' selected"
+            msg "DEBUG: TUN stack '$TUN_STACK' selected"
             ;;
         *)
             warn "Unknown TUN stack '$TUN_STACK'; expected system/gvisor/mixed/mips"
@@ -812,7 +814,7 @@ resolve_domain() {
     local lookup parsed_rc ipv6_hint=false
     # WAN hotplug refreshes the cache when a default route becomes available.
     if ! has_network_route; then
-        msg "Skipping DNS resolve for '$domain' (no default route, WAN down)"
+        msg "DEBUG: Skipping DNS resolve for '$domain' (no default route, WAN down)"
         return 1
     fi
     if [ -n "${firewall_config_snapshot:-}" ] && [ -s "$firewall_config_snapshot/fake-ip" ]; then
@@ -964,7 +966,7 @@ EOF
                 esac
             else
                 domains_failed=$((domains_failed + 1))
-                msg "WARNING: Could not resolve subscription server: $server"
+                msg "DEBUG: Could not resolve subscription server: $server"
             fi
         fi
     done < "$workdir/unique"
@@ -987,7 +989,7 @@ cache_subscription_ips() {
         return 1
     }
     if [ -z "$providers_info" ]; then
-        msg "No proxy-providers found, skipping subscription cache"
+        msg "DEBUG: No proxy-providers found, skipping subscription cache"
         mkdir -p "$(dirname "$cache_path")"
         local empty_cache="${cache_path}.tmp.$$"
         : > "$empty_cache" && mv -f "$empty_cache" "$cache_path" || {
@@ -1008,7 +1010,7 @@ cache_subscription_ips() {
     elif ! LC_ALL=C sort -u "$raw_ips" > "$cached_ips"; then
         cache_rc=1
     elif mv -f "$cached_ips" "$cache_path"; then
-        msg "Subscription IPs cached successfully"
+        msg "DEBUG: Subscription IPs cached successfully"
     else
         cache_rc=1
     fi
@@ -2347,7 +2349,7 @@ generate_fakeip_whitelist_auto() {
     if [ -n "$proxy_sets" ] && [ -z "$providers" ]; then
         AUTO_FAKEIP_INCOMPLETE="true"
         AUTO_FAKEIP_ISSUES="*||providers-unavailable"
-        msg "Auto fakeip whitelist: rule-providers are referenced but none could be parsed"
+        msg "DEBUG: Auto fakeip whitelist: rule-providers are referenced but none could be parsed"
         return 0
     fi
 
@@ -2373,7 +2375,7 @@ generate_fakeip_whitelist_auto() {
     while IFS='|' read -r set_name behavior type path remaining; do
         [ -n "$set_name" ] || continue
         if [ -z "$behavior" ]; then
-            msg "Auto fakeip whitelist: provider '$set_name' is referenced but not defined (skipped)"
+            msg "DEBUG: Auto fakeip whitelist: provider '$set_name' is referenced but not defined (skipped)"
             printf '%s||undefined\n' "$set_name" >> "$tmp_incomplete"
             continue
         fi
@@ -2386,7 +2388,7 @@ generate_fakeip_whitelist_auto() {
 
         if [ ! -f "$full_path" ]; then
             [ "$AUTO_FAKEIP_DEFER_MISSING" = "true" ] || \
-                msg "Auto fakeip whitelist: provider '$set_name' file not found: $full_path (skipped)"
+                msg "DEBUG: Auto fakeip whitelist: provider '$set_name' file not found: $full_path (skipped)"
             printf '%s|%s|missing\n' "$set_name" "$full_path" >> "$tmp_incomplete"
             continue
         fi
@@ -2394,7 +2396,7 @@ generate_fakeip_whitelist_auto() {
         local entries_file="/tmp/clash/clash_autowl_provider.$$"
         if ! extract_ipv4_cidr_from_rule_provider_file "$full_path" "$behavior" > "$entries_file"; then
             rm -f "$entries_file"
-            msg "Auto fakeip whitelist: provider '$set_name' could not be parsed: $full_path (skipped)"
+            msg "DEBUG: Auto fakeip whitelist: provider '$set_name' could not be parsed: $full_path (skipped)"
             printf '%s|%s|parse-error\n' "$set_name" "$full_path" >> "$tmp_incomplete"
             continue
         fi
@@ -2444,7 +2446,7 @@ EOF
 
 # Function to extract server IPs from config.yaml (with subscription support)
 extract_server_ips() {
-    local strict="${1:-}" failed=false server resolved_ips cache_path="${2:-$SUBSCRIPTION_CACHE_FILE}"
+    local strict="${1:-}" failed=0 server resolved_ips cache_path="${2:-$SUBSCRIPTION_CACHE_FILE}"
     local memo_separator='
 |'
     if [ ! -f "$CONFIG_FILE" ]; then
@@ -2463,7 +2465,7 @@ extract_server_ips() {
     [ -f "$providers" ] && [ -r "$providers" ] || return 1
 
     if [ ! -s "$providers" ]; then
-        msg "No proxy-providers configured, using only config servers"
+        msg "DEBUG: No proxy-providers configured, using only config servers"
         subscription_servers=""
     else
         # Read subscription server IPs from cache only — never parse subscriptions
@@ -2516,8 +2518,8 @@ $subscription_servers"
                         ;;
                     *)
                         if ! resolved_ips=$(resolve_domain "$server"); then
-                            msg "WARNING: Could not resolve domain: $server"
-                            failed=true
+                            msg "DEBUG: Could not resolve domain: $server"
+                            failed=$((failed + 1))
                             continue
                         fi
                         ;;
@@ -2528,7 +2530,10 @@ $subscription_servers"
 $all_servers
 EOF
     fi
-    [ "$strict" != strict ] || [ "$failed" = false ]
+    if [ "$failed" -gt 0 ]; then
+        msg "WARNING: Could not resolve $failed distinct proxy server hostname(s)"
+    fi
+    [ "$strict" != strict ] || [ "$failed" -eq 0 ]
 }
 
 # Function to get all available interfaces
@@ -2584,7 +2589,7 @@ get_lan_interface() {
     fi
 
     # Fallback to detection if saved result is invalid
-    msg "Saved LAN interface not found or invalid, detecting..."
+    msg "DEBUG: Saved LAN interface not found or invalid, detecting..."
     local bridge=""
 
     # Check UCI configuration
@@ -2592,7 +2597,7 @@ get_lan_interface() {
         local lan_device=$(uci get network.lan.device 2>/dev/null || uci get network.lan.ifname 2>/dev/null)
         if [ -n "$lan_device" ] && [ -d "/sys/class/net/$lan_device" ]; then
             bridge="$lan_device"
-            msg "LAN interface detected via UCI: $bridge"
+            msg "DEBUG: LAN interface detected via UCI: $bridge"
         fi
     fi
 
@@ -2607,7 +2612,7 @@ get_lan_interface() {
                     case "$ip" in
                         192.168.*|10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*)
                             bridge="$iface"
-                            msg "LAN bridge detected: $bridge (IP: ${ip%/*})"
+                            msg "DEBUG: LAN bridge detected: $bridge (IP: ${ip%/*})"
                             break
                             ;;
                     esac
@@ -2635,7 +2640,7 @@ get_wan_interface() {
     fi
 
     # Fallback to detection if saved result is invalid
-    msg "Saved WAN interface not found or invalid, detecting..."
+    msg "DEBUG: Saved WAN interface not found or invalid, detecting..."
     local wan_interface=""
 
     # Get interface through which default route passes
@@ -2652,7 +2657,7 @@ get_wan_interface() {
     fi
 
     if [ -n "$wan_interface" ]; then
-        msg "WAN interface detected: $wan_interface"
+        msg "DEBUG: WAN interface detected: $wan_interface"
     fi
 
     echo "$wan_interface"
@@ -2675,7 +2680,7 @@ get_included_interfaces() {
         # Clean up comma-separated list into a space-separated one
         user_selected_list=$(echo "$INCLUDED_INTERFACES" | tr ',' ' ' | tr -s ' ' | xargs)
         if [ -n "$user_selected_list" ]; then
-            msg "User-selected included interfaces: $user_selected_list"
+            msg "DEBUG: User-selected included interfaces: $user_selected_list"
         fi
     fi
 
@@ -2707,7 +2712,7 @@ get_excluded_interfaces() {
         # Clean up comma-separated list into a space-separated one
         user_selected_list=$(echo "$EXCLUDED_INTERFACES" | tr ',' ' ' | tr -s ' ' | xargs)
         if [ -n "$user_selected_list" ]; then
-            msg "User-selected excluded interfaces: $user_selected_list"
+            msg "DEBUG: User-selected excluded interfaces: $user_selected_list"
         fi
     fi
 
@@ -2722,7 +2727,7 @@ get_excluded_interfaces() {
 apply_nft_interface_exclusion_mangle() {
     local excluded_interfaces="$1"
     if [ -n "$excluded_interfaces" ]; then
-        msg "Excluded interfaces in mangle: $(echo "$excluded_interfaces" | tr '\n' ' ')"
+        msg "DEBUG: Excluded interfaces in mangle: $(echo "$excluded_interfaces" | tr '\n' ' ')"
         echo "$excluded_interfaces" | while IFS= read -r iface; do
             [ -n "$iface" ] && nft add rule inet clash mangle iifname "$iface" return
         done
@@ -2801,7 +2806,7 @@ apply_nft_force_dns_redirect() {
     fi
 
     FORCE_DNS_REDIRECT_ACTIVE="true"
-    msg "Forced client DNS redirect enabled for eligible interfaces (TCP/UDP 53 -> router dnsmasq)"
+    msg "DEBUG: Forced client DNS redirect enabled for eligible interfaces (TCP/UDP 53 -> router dnsmasq)"
 }
 
 # For nftables - apply DHCP exclusion rules in mangle chain
@@ -2809,7 +2814,7 @@ apply_nft_dhcp_mangle() {
     # Exclude DHCP traffic (ports 67-68)
     nft add rule inet clash CLASH_MARK udp sport 67 udp dport 68 return
     nft add rule inet clash CLASH_MARK udp sport 68 udp dport 67 return
-    msg "DHCP traffic excluded from proxy in mangle"
+    msg "DEBUG: DHCP traffic excluded from proxy in mangle"
 }
 
 # For nftables - prevent routing loops with marks in mangle chain
@@ -2826,7 +2831,7 @@ apply_nft_reserved_networks_mangle() {
     for network in $RESERVED_NETWORKS; do
         nft add rule inet clash CLASH_MARK ip daddr "$network" return
     done
-    msg "Reserved networks excluded from proxy in mangle"
+    msg "DEBUG: Reserved networks excluded from proxy in mangle"
 }
 
 # For nftables - block QUIC traffic in mangle chain
@@ -2836,7 +2841,7 @@ apply_nft_quic_blocking_mangle() {
         nft add rule inet clash CLASH_MARK udp dport 443 reject
         msg "DEBUG: QUIC traffic blocked in mangle"
     else
-        msg "QUIC blocking disabled"
+        msg "DEBUG: QUIC blocking disabled"
     fi
 }
 
@@ -2864,7 +2869,7 @@ apply_nft_server_exclusions_mangle() {
     # The set `proxy_servers` is populated in `apply_nft_rules`.
     # This rule references the set for efficient matching.
     nft add rule inet clash CLASH_MARK ip daddr @proxy_servers return
-    msg "Proxy server IPs excluded from proxy in mangle via nft set"
+    msg "DEBUG: Proxy server IPs excluded from proxy in mangle via nft set"
 }
 
 # For nftables - mark selected Fake-IP/CIDR destinations, or all eligible
@@ -2887,7 +2892,7 @@ apply_nft_marking_mangle() {
             meta mark 0 meta l4proto tcp counter meta mark set "$MARK_TPROXY" comment asclash-full-tcp || return 1
         nft add rule inet clash CLASH_MARK meta nfproto ipv4 fib daddr type unicast ct direction original \
             meta mark 0 meta l4proto udp counter meta mark set "$udp_mark" comment asclash-full-udp || return 1
-        msg "Full IPv4 TCP/UDP interception enabled for eligible forwarded traffic"
+        msg "DEBUG: Full IPv4 TCP/UDP interception enabled for eligible forwarded traffic"
         return 0
     fi
 
@@ -2998,6 +3003,22 @@ wan_dns_listener_status() {
         $1 == "--server" && $2 ~ /^[0-9.]+$/ { printf "%s%s", separator, $2; separator = "," }
     ')
     printf 'wan-dns|127.0.0.1:%s|%s\n' "$DEVICE_BYPASS_DNS_PORT" "$upstream"
+}
+
+diagnostic_bypass_dns_target() {
+    local status address device_bypass_sources="" device_bypass_interface=""
+    if status=$(wan_dns_listener_status); then
+        status=${status#*|}
+        printf '%s\n' "${status%%|*}"
+        return 0
+    fi
+    # The device-only listener may deliberately exclude loopback.
+    prepare_device_bypass || return 1
+    [ -n "$device_bypass_interface" ] || return 1
+    address=$(ip -4 -o addr show dev "$device_bypass_interface" scope global |
+        awk '$3 == "inet" { sub(/\/.*/, "", $4); print $4; exit }')
+    [ -n "$address" ] || return 1
+    printf '%s:%s\n' "$address" "$DEVICE_BYPASS_DNS_PORT"
 }
 
 apply_nft_device_bypass() {
@@ -3136,7 +3157,7 @@ apply_nft_tproxy_proxy() {
             nft add rule inet clash proxy meta nfproto ipv4 meta mark "$MARK_TUN_UDP" meta l4proto udp counter tproxy ip to 127.0.0.1:"$TPROXY_PORT"
             ;;
         "tun"|redirect_tun)
-            msg "TPROXY rules skipped (TUN mode - all traffic routes via clash-tun)"
+            msg "DEBUG: TPROXY rules skipped (TUN mode - all traffic routes via clash-tun)"
             ;;
         "mixed")
             nft add rule inet clash proxy meta mark "$MARK_TPROXY" meta l4proto tcp counter tproxy ip to 127.0.0.1:"$TPROXY_PORT"
@@ -3287,7 +3308,7 @@ repair_forward_rules_unlocked() (
 apply_nft_interface_exclusion_output() {
     local excluded_interfaces="$1"
     if [ -n "$excluded_interfaces" ]; then
-        msg "Excluded interfaces in output: $(echo "$excluded_interfaces" | tr '\n' ' ')"
+        msg "DEBUG: Excluded interfaces in output: $(echo "$excluded_interfaces" | tr '\n' ' ')"
         echo "$excluded_interfaces" | while IFS= read -r iface; do
             [ -n "$iface" ] && nft add rule inet clash output oifname "$iface" return
         done
@@ -3666,6 +3687,13 @@ apply_nft_rules_impl() {
                     if [ "$commit_rc" -eq 0 ]; then
                         if [ "$delta" = true ]; then
                             NFT_PREVIOUS_DELTA_GENERATION="$expected_generation"
+                        fi
+                        if [ ! -s "$nft_rebuild_batch" ]; then
+                            firewall_nft_result=unchanged
+                        elif [ "$delta" = true ]; then
+                            firewall_nft_result=sets
+                        else
+                            firewall_nft_result=full
                         fi
                         NFT_FAILURE_TRACKER=""
                         NFT_REBUILD_PENDING="$nft_rebuild_dir"
@@ -4199,7 +4227,7 @@ setup_routing_rules() {
             # Best-effort: install the real route immediately in case clash-tun
             # is already up (fast procd respawn, interface survived restart).
             ip route replace default dev clash-tun table "$TABLE_TPROXY" 2>/dev/null && \
-                msg "TUN route set immediately (clash-tun already up)" || \
+                msg "DEBUG: TUN route set immediately (clash-tun already up)" || \
                 msg "DEBUG: TUN route will be installed by clash-tun hotplug"
             ;;
         "mixed"|redirect_tun)
@@ -4214,7 +4242,7 @@ setup_routing_rules() {
             msg "DEBUG: Routing: UDP fwmark $MARK_TUN_UDP → table $TABLE_TUN_UDP pref $PREF_TUN_UDP ($PROXY_MODE)"
             # Best-effort: install the real route immediately if already up.
             ip route replace default dev clash-tun table "$TABLE_TUN_UDP" 2>/dev/null && \
-                msg "TUN route set immediately (clash-tun already up)" || \
+                msg "DEBUG: TUN route set immediately (clash-tun already up)" || \
                 msg "DEBUG: MIXED UDP route will be installed by clash-tun hotplug"
             ;;
         *)
@@ -4417,7 +4445,7 @@ EOF
 
     if [ "$AUTO_FAKEIP_INCOMPLETE" = "true" ] && [ "${existing_auto_count:-0}" -gt 0 ]; then
         if [ "$AUTO_FAKEIP_DEFER_MISSING" = "true" ] && [ "$_fp_only_missing" = "true" ]; then
-            msg "Rule-provider files are pending during core startup; preserving cached Fake-IP block ($existing_auto_count entries)"
+            msg "DEBUG: Rule-provider files are pending during core startup; preserving cached Fake-IP block ($existing_auto_count entries)"
         else
             warn "Auto fakeip whitelist generation incomplete; keeping existing generated block ($existing_auto_count entries)"
         fi
@@ -4427,7 +4455,12 @@ EOF
         return 0
     fi
 
-    [ "$AUTO_FAKEIP_INCOMPLETE" = "true" ] && FAKEIP_REFRESH_STATE="partial"
+    if [ "$AUTO_FAKEIP_INCOMPLETE" = "true" ]; then
+        FAKEIP_REFRESH_STATE="partial"
+        if [ "$AUTO_FAKEIP_DEFER_MISSING" != "true" ] || [ "$_fp_only_missing" != "true" ]; then
+            warn "Fake-IP CIDR inputs are incomplete; see the rule-list diagnostics"
+        fi
+    fi
 
     mkdir -p "$(dirname "$FAKEIP_WHITELIST_FILE")" 2>/dev/null
 
@@ -4513,11 +4546,11 @@ EOF
     fi
 
     if [ -n "$AUTO_FAKEIP_SOURCES" ]; then
-        msg "Auto fakeip whitelist refreshed: $count IPv4 CIDR entries from rule-providers [$AUTO_FAKEIP_SOURCES]"
+        msg "DEBUG: Auto fakeip whitelist refreshed: $count IPv4 CIDR entries from rule-providers [$AUTO_FAKEIP_SOURCES]"
     elif [ "$AUTO_FAKEIP_DEFER_MISSING" = "true" ] && [ "$AUTO_FAKEIP_INCOMPLETE" = "true" ] && [ "$_fp_only_missing" = "true" ]; then
-        msg "Rule-provider files are pending during core startup; the initial Fake-IP list will be refreshed after providers load"
+        msg "DEBUG: Rule-provider files are pending during core startup; the initial Fake-IP list will be refreshed after providers load"
     else
-        msg "Auto fakeip whitelist refreshed: no matching rule-providers contained IPv4 CIDRs"
+        msg "DEBUG: Auto fakeip whitelist refreshed: no matching rule-providers contained IPv4 CIDRs"
     fi
     return 0
 }
@@ -4609,7 +4642,7 @@ apply_fakeip_whitelist_replacement() (
 )
 
 update_fakeip_whitelist_sets() {
-    msg "Updating fakeip whitelist IP-CIDR sets..."
+    msg "DEBUG: Updating fakeip whitelist IP-CIDR sets..."
     [ -n "$ASCLASH_PROGRESS_ID" ] || ASCLASH_PROGRESS_ID="whitelist-$$"
     set_list_progress "building"
     if ! hash nft 2>/dev/null; then
@@ -4648,7 +4681,7 @@ update_fakeip_whitelist_sets() {
         ASCLASH_FAKEIP_STATE="disabled"
         ASCLASH_FAKEIP_ISSUES=""
         ASCLASH_GROUPED_STATE="disabled"
-        msg "Fake-IP DNS inactive; clearing the derived CIDR set if present"
+        msg "DEBUG: Fake-IP DNS inactive; clearing the derived CIDR set if present"
         set_list_progress "applying"
         if nft -t list set inet clash fakeip_whitelist >/dev/null 2>&1; then
             apply_fakeip_whitelist_replacement /dev/null || apply_rc=$?
@@ -4662,7 +4695,7 @@ update_fakeip_whitelist_sets() {
                 warn "Could not clear the Fake-IP whitelist nft set"
                 return 1
             fi
-            msg "nft fakeip_whitelist set cleared"
+            msg "DEBUG: nft fakeip_whitelist set cleared"
         fi
         rm -f "$FAKEIP_WHITELIST_DIGEST_FILE" 2>/dev/null
         return 0
@@ -5008,25 +5041,25 @@ disable_bridge_nf_call() {
         mkdir -p /tmp/clash
         touch "$BRIDGE_NF_CALL_FLAG"
         sysctl -q -w net.bridge.bridge-nf-call-iptables=0
-        msg "Disabled bridge-nf-call-iptables (was 1, TPROXY active)"
+        msg "DEBUG: Disabled bridge-nf-call-iptables (was 1, TPROXY active)"
     fi
     val=$(sysctl -e -n net.bridge.bridge-nf-call-ip6tables 2>/dev/null)
     if [ "$val" = "1" ]; then
         mkdir -p /tmp/clash
         touch "$BRIDGE_NF_CALL6_FLAG"
         sysctl -q -w net.bridge.bridge-nf-call-ip6tables=0
-        msg "Disabled bridge-nf-call-ip6tables (was 1, TPROXY active)"
+        msg "DEBUG: Disabled bridge-nf-call-ip6tables (was 1, TPROXY active)"
     fi
 }
 
 restore_bridge_nf_call() {
     if rm "$BRIDGE_NF_CALL_FLAG" 2>/dev/null; then
         sysctl -q -w net.bridge.bridge-nf-call-iptables=1
-        msg "Restored bridge-nf-call-iptables to 1"
+        msg "DEBUG: Restored bridge-nf-call-iptables to 1"
     fi
     if rm "$BRIDGE_NF_CALL6_FLAG" 2>/dev/null; then
         sysctl -q -w net.bridge.bridge-nf-call-ip6tables=1
-        msg "Restored bridge-nf-call-ip6tables to 1"
+        msg "DEBUG: Restored bridge-nf-call-ip6tables to 1"
     fi
 }
 
@@ -5195,37 +5228,37 @@ apply_firewall_policy() {
         if [ -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
             msg "DEBUG: Loaded fakeip whitelist: $(wc -l < "$FAKEIP_WHITELIST_IPS_FILE" | xargs) IP/CIDR entries from $FAKEIP_WHITELIST_FILE (mode: $FAKE_IP_FILTER_MODE)"
         else
-            msg "Fakeip whitelist file is empty or not found at $FAKEIP_WHITELIST_FILE"
+            msg "DEBUG: Fakeip whitelist file is empty or not found at $FAKEIP_WHITELIST_FILE"
         fi
     fi
 
     if [ -n "$server_ips" ]; then
         msg "DEBUG: Extracted server IPs: $(echo "$server_ips" | tr '\n' ' ')"
     elif [ -n "$fake_ip_range" ]; then
-        msg "WARNING: No server IPs extracted from config"
+        msg "DEBUG: No proxy server IPs to exclude from interception"
     fi
 
     case "$PROXY_MODE" in
         "tun")
-            msg "Proxy mode: Tun (TCP + UDP) via clash-tun"
+            msg "DEBUG: Proxy mode: Tun (TCP + UDP) via clash-tun"
             ;;
         "mixed")
-            msg "Proxy mode: Tproxy (TCP) + Tun (UDP); TCP port=$TPROXY_PORT UDP interface=clash-tun"
+            msg "DEBUG: Proxy mode: Tproxy (TCP) + Tun (UDP); TCP port=$TPROXY_PORT UDP interface=clash-tun"
             ;;
         redirect_tun)
-            msg "Proxy mode: Redir (TCP) + Tun (UDP); TCP port=$REDIRECT_PORT UDP interface=clash-tun"
+            msg "DEBUG: Proxy mode: Redir (TCP) + Tun (UDP); TCP port=$REDIRECT_PORT UDP interface=clash-tun"
             ;;
         redirect_tproxy)
-            msg "Proxy mode: Redir (TCP) + Tproxy (UDP); TCP port=$REDIRECT_PORT UDP port=$TPROXY_PORT"
+            msg "DEBUG: Proxy mode: Redir (TCP) + Tproxy (UDP); TCP port=$REDIRECT_PORT UDP port=$TPROXY_PORT"
             ;;
         *)
-            msg "Proxy mode: Tproxy (TCP + UDP); port=$TPROXY_PORT"
+            msg "DEBUG: Proxy mode: Tproxy (TCP + UDP); port=$TPROXY_PORT"
             ;;
     esac
 
     set_list_progress "applying"
     msg "DEBUG: Using nftables for traffic redirection"
-    local rebuild_confirmed=true apply_rc
+    local rebuild_confirmed=true apply_rc firewall_nft_result=unknown
     if apply_nft_rules "$server_ips" "$fake_ip_range" "$fake_ip_filter_mode"; then
         if ! rm -f "$PROXY_SERVERS_APPLIED_FILE" "$GROUPED_REFRESH_POLICY_FILE"; then
             warn "Could not invalidate the previous firewall confirmations"
@@ -5247,7 +5280,9 @@ apply_firewall_policy() {
             warn "Firewall applied but the rebuilt grouped policy could not be confirmed"
         fi
         if [ "$rebuild_confirmed" = true ] && [ -s "$NFT_REBUILD_PENDING/grouped-message" ]; then
-            msg "$(cat "$NFT_REBUILD_PENDING/grouped-message")"
+            if [ "${ASCLASH_LOG_LEVEL:-}" = debug ]; then
+                msg "DEBUG: $(cat "$NFT_REBUILD_PENDING/grouped-message")"
+            fi
             if [ "${ASCLASH_CAPTURE_GROUPED_RENDERER:-false}" = true ] &&
                [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = true ]; then
                 local udp_mark="$MARK_TPROXY"
@@ -5286,7 +5321,10 @@ apply_firewall_policy() {
     if [ -s "$FAKEIP_WHITELIST_IPS_FILE" ]; then
         cidr_count=$(wc -l < "$FAKEIP_WHITELIST_IPS_FILE" | awk '{print $1}')
     fi
-    msg "Firewall policy applied: reason=$reason mode=$PROXY_MODE interfaces=$MODE LAN=${DETECTED_LAN:-unknown} WAN=${DETECTED_WAN:-unknown} fake-ip=${fake_ip_range:-off} filter=${fake_ip_filter_mode:-none} CIDR=$cidr_count"
+    local log_prefix="" verification=""
+    [ "$firewall_nft_result" != unchanged ] || log_prefix="DEBUG: "
+    [ "$rebuild_confirmed" = true ] || verification=" grouped=unconfirmed"
+    msg "${log_prefix}Firewall policy applied: reason=$reason nft=$firewall_nft_result mode=$PROXY_MODE interfaces=$MODE LAN=${DETECTED_LAN:-unknown} WAN=${DETECTED_WAN:-unknown} fake-ip=${fake_ip_range:-off} filter=${fake_ip_filter_mode:-none} CIDR=$cidr_count$verification"
 
     # Register a fw4 include hook so our clash-tun forward accept rules survive
     # any future firewall reload. When fw4 restarts it wipes the inet fw4 table
@@ -5859,7 +5897,7 @@ try_grouped_refresh_transaction() (
     local batch=/tmp/clash/fakeip_port_groups.nft stage checksum udp_mark="$MARK_TPROXY" expected_generation
     local whitelist_entries=/dev/null
     fallback() {
-        msg "Grouped atomic refresh skipped: $*"
+        msg "DEBUG: Grouped atomic refresh skipped: $*"
         exit 2
     }
     if [ "${grouped_refresh_force_whitelist:-false}" = true ] ||
@@ -6064,7 +6102,7 @@ run_update_cycle() {
                         esac
                         ;;
                     2)
-                        msg "Grouped fakeip sources changed, rebuilding nftables rules"
+                        msg "DEBUG: Grouped fakeip sources changed, rebuilding nftables rules"
                         apply_firewall_policy_with_capture update || update_rc=$?
                         if [ "$update_rc" -eq 75 ]; then
                             ASCLASH_UPDATE_DEFERRED=true
@@ -6111,7 +6149,8 @@ run_update_cycle() {
     write_list_diagnostics || warn "Could not save the last rule-list diagnostics report"
     case "$ASCLASH_LIST_CYCLE_PHASE" in
         failed) warn "Rule-list update failed: trigger=$trigger cycle=$ASCLASH_PROGRESS_ID CIDR=${ASCLASH_FAKEIP_STATE:-unknown} AND=${ASCLASH_GROUPED_STATE:-unknown}" ;;
-        deferred|timeout) msg "Rule-list update $ASCLASH_LIST_CYCLE_PHASE: trigger=$trigger cycle=$ASCLASH_PROGRESS_ID" ;;
+        deferred) msg "DEBUG: Rule-list update deferred: trigger=$trigger cycle=$ASCLASH_PROGRESS_ID" ;;
+        timeout) msg "DEBUG: Rule-list update ran after provider wait timed out: trigger=$trigger cycle=$ASCLASH_PROGRESS_ID" ;;
         *) msg "DEBUG: Rule-list update complete: trigger=$trigger cycle=$ASCLASH_PROGRESS_ID CIDR=${ASCLASH_FAKEIP_STATE:-unknown} AND=${ASCLASH_GROUPED_STATE:-unknown}" ;;
     esac
     ASCLASH_LIST_CYCLE_ACTIVE="false"
@@ -6215,6 +6254,9 @@ run_requested_update() {
     fi
     discard_requested_list_result
     write_requested_list_progress "$token" "$phase" "$detail" || return 1
+    if [ "$1:$phase" = run_periodic_update:applied ]; then
+        msg "Manual rule-list check completed: CIDR=${ASCLASH_FAKEIP_STATE:-unknown} AND=${ASCLASH_GROUPED_STATE:-unknown}" || :
+    fi
     [ "$phase" != failed ]
 }
 
@@ -6661,6 +6703,13 @@ case "$1" in
     wan-dns-ready)
         load_all_settings_once
         wan_dns_listener_status "${2:-}" >/dev/null
+        exit $?
+        ;;
+    diagnostic-bypass-dns-target)
+        [ "$#" -eq 1 ] || exit 2
+        CLASH_RULES_QUIET=1
+        load_all_settings_once
+        diagnostic_bypass_dns_target
         exit $?
         ;;
     start)
