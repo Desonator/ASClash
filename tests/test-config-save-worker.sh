@@ -33,6 +33,11 @@ fi
 exec "$REAL_MV" "$@"
 EOF
 chmod +x "$work/bin/mv"
+cat > "$work/bin/logger" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$work/journal"
+EOF
+chmod +x "$work/bin/logger"
 export PATH="$work/bin:$PATH"
 
 cat > "$work/bin/clash" <<'EOF'
@@ -618,15 +623,18 @@ done
 [ "$(apply_job stale-edit good stale)" = 'stale-edit|conflict' ]
 [ "$(apply_job invalid-edit reject-core "$old")" = 'invalid-edit|invalid' ]
 grep -Eq '^[0-9]+\|restart\|core-checks\|invalid\|invalid-edit$' "$work/apply-last"
+grep -Fxq -- '-p daemon.err -t asclash-config-save Configuration restart: invalid (stage=core-checks)' "$work/journal"
 [ "$(TEST_GEO_CONFIG_OOM=true apply_job geo-memory good "$old")" = 'geo-memory|config-memory' ]
 [ "$(cat "$work/config.yaml")" = old ]
 [ ! -e "$work/apply-actions" ]
 [ "$(apply_job apply-good good "$old")" = "apply-good|done|$(sh "$work/worker" config-revision)|none" ]
 grep -Eq '^[0-9]+\|restart\|startup\|done\|apply-good$' "$work/apply-last"
+grep -Fxq -- '-p daemon.info -t asclash-config-save Configuration restart: done (stage=startup)' "$work/journal"
 [ "$(cat "$work/config.yaml")" = good ]
 good=$(sh "$work/worker" config-revision)
 [ "$(apply_job apply-broken broken "$good")" = 'apply-broken|rolled-back' ]
 grep -Eq '^[0-9]+\|restart\|startup\|rolled-back\|apply-broken$' "$work/apply-last"
+grep -Fxq -- '-p daemon.warning -t asclash-config-save Configuration restart: rolled-back (stage=startup)' "$work/journal"
 [ "$(cat "$work/config.yaml")" = good ]
 printf '%s\n' 'apply-good:good' 'apply-broken:broken' 'rollback:good' > "$work/expected"
 cmp "$work/expected" "$work/apply-actions"

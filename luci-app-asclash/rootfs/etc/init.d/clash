@@ -697,7 +697,12 @@ stop_service() {
 	if [ "${keep_firewall:-false}" != true ] && ! stop_device_bypass_dns; then
 		abort_clash_stop "ERROR: Separate DNS could not be stopped; leaving Clash running"
 	fi
-	msg "Clash firewall and DNS cleanup complete"
+	case "${keep_dns:-false}:${keep_firewall:-false}" in
+		true:true) msg "Keeping DNS forwarding and firewall policy for restart" ;;
+		true:*) msg "Firewall cleanup complete; keeping DNS forwarding for restart" ;;
+		*:true) msg "DNS cleanup complete; keeping firewall policy for restart" ;;
+		*) msg "Clash firewall and DNS cleanup complete" ;;
+	esac
 
 	# Avoid a spurious procd delete error on an explicit stop of an absent service.
 	if [ "${action:-}" = stop ] && [ "$#" -eq 0 ] &&
@@ -925,7 +930,7 @@ wait_for_clash_runtime() {
 	esac
 	CLASH_RULES_QUIET=1 "$CLASH_RULES" validate_policy || return 1
 	clash_runtime_pid="$pid"
-	msg "Policy routing verified: mode=${proxy_mode:-default}"
+	msg "DEBUG: Policy routing verified: mode=${proxy_mode:-default}"
 }
 
 service_started() {
@@ -972,7 +977,7 @@ complete_clash_start() {
 		fi
 		return 1
 	fi
-	msg "Clash service started successfully"
+	msg "Clash service ready: data listeners, routing and DNS checks passed"
 
 	# Firewall preparation in start_service() runs before procd launches Mihomo,
 	# so rule-provider files on the tmpfs-backed ruleset path may not exist yet.

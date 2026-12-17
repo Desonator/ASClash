@@ -143,6 +143,39 @@ function formatClashLogMessage(raw) {
         '$1' + proxyModeLabel('mixed'));
 }
 
+const clashLogSources = Object.freeze([
+    'clash', 'clash-rules', 'clash-hotplug', 'asclash-config-save', 'asclash-config-source',
+    'asclash-kernel-install', 'asclash-update', 'asclash-fw4'
+]);
+const clashLogTag = new RegExp('^(' + clashLogSources.join('|') + ')(?:\\[(?:\\d+|\\$)\\])?:$');
+
+function parseClashLogEntry(line) {
+    const entry = /\b\w+\.(\w+)\s+(\S+)/.exec(line);
+    const tag = entry && clashLogTag.exec(entry[2]);
+    if (!tag) return null;
+    const source = tag[1];
+    let level = entry[1].toLowerCase();
+    let message = line.slice(entry.index + entry[0].length).trim();
+    if (source === 'clash') {
+        const structured = /^time="[^"]+"\s+level=(warning|warn|error|fatal|panic|info|debug|trace)(?=\s|$)/i.exec(message);
+        const consolePrefix = /^(WARN|ERRO|FATA|PANI|INFO|DEBU|TRAC)\[[^\]]+\]\s+/.exec(message);
+        if (structured) level = structured[1].toLowerCase();
+        else if (consolePrefix) {
+            level = { WARN: 'warning', ERRO: 'error', FATA: 'fatal', PANI: 'panic', INFO: 'info', DEBU: 'debug', TRAC: 'trace' }[consolePrefix[1]];
+            message = message.slice(consolePrefix[0].length);
+        }
+    }
+    return { source, level, message };
+}
+
+function isClashLogError(level) {
+    return /^(err|error|crit|alert|emerg|fatal|panic)$/.test(level);
+}
+
+function isClashLogWarning(level) {
+    return /^warn(?:ing)?$/.test(level);
+}
+
 const callServiceList = rpc.declare({
     object: 'service',
     method: 'list',
@@ -709,6 +742,10 @@ return L.Class.extend({
     discardStagedConfig: discardStagedConfig,
     formatClashTestError: formatClashTestError,
     formatClashLogMessage: formatClashLogMessage,
+    clashLogSources,
+    parseClashLogEntry,
+    isClashLogError,
+    isClashLogWarning,
     getClashRunning: getClashRunning,
     waitForServiceStatus: waitForServiceStatus,
     updateListsAfterReload: updateListsAfterReload,

@@ -1180,8 +1180,12 @@ return view.extend({
 		});
 		const journal = card(_('Recent parser and firewall messages'), detailsPane(
 			_('Historical log messages (not used for current list status)'), async () => {
-				const result = await command('/sbin/logread', ['-e', 'clash-rules']);
-				const warnings = result.output.split(/\r?\n/).filter(line => /skip|invalid|warning|error|failed|exceed|refus/i.test(line)).slice(-30).map(formatDiagnosticLogLine);
+				const result = await command('/sbin/logread', ['-e', 'clash']);
+				const warnings = result.output.split(/\r?\n/).filter(line => {
+					const entry = view_asclash_utils.parseClashLogEntry(line);
+					return entry && (entry.source === 'clash-rules' || entry.source === 'asclash-fw4') &&
+						(view_asclash_utils.isClashLogWarning(entry.level) || view_asclash_utils.isClashLogError(entry.level));
+				}).slice(-30).map(formatDiagnosticLogLine);
 				return warnings.length ? [E('pre', {}, warnings.join('\n'))] : [E('p', {},
 					result.code == null ? _('Diagnostics refresh failed') : _('No parser or firewall warnings found in the current system log buffer.'))];
 			}));

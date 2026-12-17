@@ -1209,7 +1209,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			}
 			saveSourceAttempt(attempt)
 			if resultErr != nil {
-				_ = exec.Command("logger", "-t", "asclash-config-source", "Scheduled configuration update: "+attempt.Result).Run()
+				_ = exec.Command("logger", "-p", "daemon.err", "-t", "asclash-config-source", "Scheduled configuration update: "+attempt.Result).Run()
 			}
 		}()
 	}
