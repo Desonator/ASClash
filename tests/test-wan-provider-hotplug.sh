@@ -5,6 +5,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export TEST_ROOT="$work"
 mkdir "$work/bin"
+replace_sleep() {
+    # A detached worker may still be executing the previous stub.
+    cat > "$work/bin/sleep.next" && chmod +x "$work/bin/sleep.next" &&
+        mv -f "$work/bin/sleep.next" "$work/bin/sleep"
+}
 printf 'external-controller: 127.0.0.1:9090\nsecret: fixture-secret\n' > "$work/config.yaml"
 : > "$work/settings"
 sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
@@ -107,7 +112,7 @@ cat > "$work/bin/bypass-dns" <<'EOF'
 [ "$1" = start ] && [ ! -e "$TEST_ROOT/route-missing" ] || exit 1
 printf '%s\n' "$1" >> "$TEST_ROOT/dns-calls"
 EOF
-cat > "$work/bin/sleep" <<'EOF'
+replace_sleep <<'EOF'
 #!/bin/sh
 case "$1" in 3|5) exit 0 ;; 1) exec /bin/sleep .1 ;; esac
 : > "$TEST_ROOT/in-delay"
@@ -164,7 +169,7 @@ cmp "$work/expected" "$work/http"
 grep -Fxq -- '-p daemon.warn -t clash-hotplug WAN update (iface=wan): proxies: 0 ok, 1 failed (first failure: HTTP 502); rules: 0 ok, 1 failed (first failure: curl exit 28); local firewall and proxy cache: deferred' "$work/messages"
 [ "$(wc -l < "$work/messages")" -eq 1 ]
 rm -f "$work/http" "$work/local" "$work/messages"
-cat > "$work/bin/sleep" <<'EOF'
+replace_sleep <<'EOF'
 #!/bin/sh
 if [ "$1" = 3 ] && [ "${DROP_ROUTE_DURING_RETRY:-0}" = 1 ]; then
     : > "$TEST_ROOT/route-missing"
@@ -194,7 +199,7 @@ rm -f "$work/route-missing"
 # SIGKILL bypasses the EXIT trap. Once the delayed child leaves, the next
 # WAN event must run and clean the abandoned working directory.
 rm -f "$work/http" "$work/local" "$work/messages"
-cat > "$work/bin/sleep" <<'EOF'
+replace_sleep <<'EOF'
 #!/bin/sh
 if [ "${INTERRUPT_UPDATE:-0}" = 1 ]; then
     : > "$TEST_ROOT/interrupted-delay"
@@ -209,6 +214,7 @@ for n in 1 2 3 4 5; do
     /bin/sleep 1
 done
 [ -e "$work/interrupted-delay" ]
+replace_sleep < "$work/bin/sleep"
 kill -KILL "$interrupted"
 wait "$interrupted" 2>/dev/null || :
 rm -f "$work/interrupted-delay"
@@ -235,7 +241,7 @@ ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 [ ! -e "$work/http" ]
 [ -f "$work/pending" ]
 rm -f "$work/route-missing"
-cat > "$work/bin/sleep" <<'EOF'
+replace_sleep <<'EOF'
 #!/bin/sh
 if [ "$1" = 1 ]; then
     : > "$TEST_ROOT/late-update-waiting"
@@ -377,7 +383,7 @@ rm -f "$work/backup-route"
 
 printf '%s\n' 'external-controller: 192.0.2.10:9090' > "$work/config.yaml"
 rm -f "$work/http" "$work/local"
-printf '%s\n' '#!/bin/sh' 'exit 0' > "$work/bin/sleep"
+printf '%s\n' '#!/bin/sh' 'exit 0' | replace_sleep
 ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 [ ! -e "$work/http" ]
 [ "$(cat "$work/local")" = wan-update ]
