@@ -537,12 +537,9 @@ function removeLegacyDeviceDirectRules(config) {
 }
 
 function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
-    const container = E('section', {
-        'class': 'cbi-section',
-        'style': 'margin:12px 0;padding:12px;border:1px solid ' + PANEL_BORDER + ';border-radius:5px;background:' + PANEL_CARD_BG + ';color:' + PANEL_TEXT + ';'
-    });
+    const container = E('section', { class: 'asclash-settings-row' });
     const light = view_asclash_utils.isLightTheme();
-    container.appendChild(E('div', { style: SETTINGS_LABEL_STYLE }, '📱 ' + _('Direct routing for reserved DHCP devices')));
+    container.appendChild(E('h4', { style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('Direct routing for reserved DHCP devices')));
     container.appendChild(E('div', {
         style: 'margin:8px 0;padding:8px 10px;border:1px solid rgba(22,132,214,.34);border-inline-start:3px solid #1684d6;border-radius:4px;' +
             (light ? 'background:rgba(22,132,214,.07);' : 'background:rgba(22,132,214,.12);') + SETTINGS_DESCRIPTION_STYLE
@@ -589,6 +586,7 @@ function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
                 selectedDevices.set(device.ip, device);
                 renderDeviceOptions();
                 renderSelectedDevices();
+                settingsChanged(container);
             }
         }, _('Add device'));
 
@@ -615,6 +613,7 @@ function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
                         selectedDevices.delete(device.ip);
                         renderDeviceOptions();
                         renderSelectedDevices();
+                        settingsChanged(container);
                     }
                 }, '×');
                 return E('div', {
@@ -909,14 +908,9 @@ function createModeSelector(currentMode) {
         ])
     ]);
 
-    setTimeout(() => {
-        if (currentMode === 'explicit') {
-            explicitRadio.checked = true;
-        } else {
-            excludeRadio.checked = true;
-        }
-        updateLabels();
-    }, 0);
+    explicitRadio.checked = currentMode === 'explicit';
+    excludeRadio.checked = !explicitRadio.checked;
+    updateLabels();
 
     function updateLabels() {
         if (excludeRadio.checked) {
@@ -946,7 +940,7 @@ function createModeSelector(currentMode) {
     return container;
 }
 
-function createFlowOffloadControls(summary) {
+function createFlowOffloadControls(reportSummary) {
     const helper = '/opt/clash/bin/asclash-offload';
     const modes = { off: _('Disabled'), software: _('Software'), hardware: _('Hardware') };
     const states = {
@@ -992,7 +986,8 @@ function createFlowOffloadControls(summary) {
 
     function setPreview(text) {
         preview.textContent = text;
-        if (summary) summary.textContent = _('Flow offload') + ' · ' + text;
+        reportSummary?.(text);
+        settingsChanged(panel);
     }
 
     function updateStatus() {
@@ -1111,7 +1106,7 @@ function createFlowOffloadControls(summary) {
 }
 
 function createProxyModeSection(currentProxyMode) {
-    const container = E('section', { class: 'cbi-section', style: settingsCardStyle() });
+    const container = E('section', { class: 'asclash-settings-row' });
 
 
     container.appendChild(E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE },
@@ -1160,11 +1155,8 @@ function createProxyModeSection(currentProxyMode) {
     fieldContainer.appendChild(hint);
     container.appendChild(fieldContainer);
 
-    setTimeout(function() {
-        select.value = currentProxyMode || 'tproxy';
-        updateHint();
-        select.dispatchEvent(new Event('change'));
-    }, 0);
+    select.value = currentProxyMode || 'tproxy';
+    updateHint();
 
     select.addEventListener('change', updateHint);
 
@@ -1215,10 +1207,8 @@ function createTunStackSection(currentTunStack) {
     }
 
     const effectiveStack = ['system', 'gvisor', 'mixed', 'mips'].includes(currentTunStack) ? currentTunStack : 'system';
-    setTimeout(() => {
-        select.value = effectiveStack;
-        updateHint();
-    }, 0);
+    select.value = effectiveStack;
+    updateHint();
     select.addEventListener('change', updateHint);
 
     container.appendChild(E('div', { 'style': 'margin: 10px 0;' }, [select, hint]));
@@ -1287,10 +1277,8 @@ function createAutoDetectOptions(currentMode, autoDetectLan, autoDetectWan) {
     optionsContainer.appendChild(wanContainer);
     container.appendChild(optionsContainer);
 
-    setTimeout(() => {
-        autoDetectLanCheckbox.checked = autoDetectLan;
-        autoDetectWanCheckbox.checked = autoDetectWan;
-    }, 0);
+    autoDetectLanCheckbox.checked = autoDetectLan;
+    autoDetectWanCheckbox.checked = autoDetectWan;
 
     async function handleAutoDetectChange(isChecked, type) {
         if (isChecked) return;
@@ -1312,6 +1300,7 @@ function createAutoDetectOptions(currentMode, autoDetectLan, autoDetectWan) {
                     if (autoIndicator) {
                         autoIndicator.remove();
                     }
+                    settingsChanged(checkbox);
                 }
             }
         } catch (e) {
@@ -1482,13 +1471,17 @@ function settingsFaq(id, heading, content) {
     ]);
 }
 
+function settingsChanged(element) {
+    element.dispatchEvent(new Event('asclash-settings-summary-change', { bubbles: true }));
+}
+
 function settingsCardStyle() {
     return 'box-sizing:border-box;min-width:0;margin:10px 0;padding:10px 12px;border:1px solid ' +
         PANEL_BORDER + ';border-radius:6px;background:' + PANEL_CARD_BG + ';';
 }
 
 function settingsDisclosure(title, children, titleStyle = SETTINGS_HEADING_STYLE) {
-    return E('details', { class: 'asclash-settings-disclosure', style: settingsCardStyle() }, [
+    return E('details', { class: 'asclash-settings-disclosure' }, [
         E('summary', { style: titleStyle }, [
             E('span', {}, title),
             E('span', { class: 'asclash-settings-chevron', 'aria-hidden': 'true' })
@@ -1497,26 +1490,27 @@ function settingsDisclosure(title, children, titleStyle = SETTINGS_HEADING_STYLE
     ]);
 }
 
-function renderSettingsLayout(sections, footer) {
+function renderSettingsLayout(sections, footer, updateDraftStatus) {
     const prefix = 'asclash-settings-';
-    const panels = sections.map(({ key, title, description, selected, extra, content }) => {
+    const panels = sections.map(({ key, title, description, selected, content }) => {
         const id = prefix + key;
         const attrs = { id, class: 'asclash-settings-group', tabindex: '-1', 'aria-labelledby': id + '-title' };
         if (!selected)
             return E('section', attrs, [E('h2', { id: id + '-title' }, title), ...content]);
 
-        const choices = E('span', { class: 'asclash-settings-choices' });
+        const choices = E('span', { class: 'asclash-settings-summary-values' });
         const summary = E('summary', { class: 'asclash-settings-group-summary' }, [
             E('span', { id: id + '-title', class: 'asclash-settings-group-title' }, title),
-            E('span', { class: 'asclash-settings-explanation' }, description),
-            E('span', { class: 'asclash-settings-choices' }, [choices, extra].filter(Boolean))
+            choices
         ]);
-        const group = E('details', attrs, [summary, E('div', { class: 'asclash-settings-group-content' }, content)]);
-        const update = () => choices.replaceChildren(...selected().map(text => E('span', { class: 'asclash-settings-choice' }, text)));
+        const group = E('details', attrs, [summary, E('div', { class: 'asclash-settings-group-content' }, [
+            E('p', { class: 'asclash-settings-explanation' }, description), ...content
+        ])]);
+        const update = () => { choices.textContent = selected().join(' · '); };
         group.addEventListener('toggle', update);
         group.addEventListener('change', update);
         group.addEventListener('asclash-settings-summary-change', update);
-        setTimeout(update, 0);
+        update();
         return group;
     });
     const shortcut = E('select', { class: 'cbi-input-select', 'aria-label': _('Settings sections') }, [
@@ -1525,7 +1519,6 @@ function renderSettingsLayout(sections, footer) {
     ]);
     shortcut.addEventListener('change', () => {
         const index = sections.findIndex(section => section.key === shortcut.value);
-        shortcut.value = '';
         if (index < 0) return;
         const panel = panels[index];
         if (sections[index].selected) panel.open = true;
@@ -1536,18 +1529,33 @@ function renderSettingsLayout(sections, footer) {
     const navigation = E('nav', { class: 'asclash-settings-nav', hidden: '' },
         E('div', { class: 'asclash-settings-nav-surface' }, shortcut));
     const page = E('div', { class: 'asclash-settings-page' }, [marker, navigation, ...panels, footer]);
+    page.addEventListener('input', updateDraftStatus);
+    page.addEventListener('change', updateDraftStatus);
+    page.addEventListener('asclash-settings-summary-change', updateDraftStatus);
     if (typeof IntersectionObserver === 'function') {
         const header = document.querySelector('body > header');
+        const updateCurrentSection = () => {
+            if (!page.isConnected) {
+                window.removeEventListener('scroll', updateCurrentSection, true);
+                return;
+            }
+            const edge = parseFloat(getComputedStyle(panels[0]).scrollMarginTop) + 1;
+            const current = panels.findLastIndex(panel => panel.getBoundingClientRect().top <= edge);
+            shortcut.value = sections[Math.max(0, current)]?.key || '';
+        };
         const updateTop = () => {
-            if (!header) return;
-            const { position, top } = getComputedStyle(header);
-            const offset = position === 'fixed' || position === 'sticky'
-                ? header.offsetHeight + Math.max(0, parseFloat(top) || 0) : 0;
-            page.style.setProperty('--asclash-settings-sticky-top', offset + 'px');
+            if (header) {
+                const { position, top } = getComputedStyle(header);
+                const offset = position === 'fixed' || position === 'sticky'
+                    ? header.offsetHeight + Math.max(0, parseFloat(top) || 0) : 0;
+                page.style.setProperty('--asclash-settings-sticky-top', offset + 'px');
+            }
+            if (!navigation.hidden) updateCurrentSection();
         };
         const headerResize = header && typeof ResizeObserver === 'function' ? new ResizeObserver(updateTop) : null;
         const observer = new IntersectionObserver(([entry]) => {
             headerResize?.disconnect();
+            window.removeEventListener('scroll', updateCurrentSection, true);
             if (!marker.isConnected) {
                 observer.disconnect();
                 return;
@@ -1556,6 +1564,7 @@ function renderSettingsLayout(sections, footer) {
             if (!navigation.hidden) {
                 updateTop();
                 headerResize?.observe(header);
+                window.addEventListener('scroll', updateCurrentSection, { capture: true, passive: true });
             }
         });
         observer.observe(marker);
@@ -1598,10 +1607,6 @@ function isValidDirectSubnet(entry) {
     return rest.length === 0 && !!normalizeDhcpIPv4(address) && /^(?:[1-9]|[12][0-9]|3[0-2])$/.test(bits);
 }
 
-function bypassCardStyle() {
-    return settingsCardStyle() + 'display:grid;gap:8px;margin:0;background:' + PANEL_ITEM_BG + ';';
-}
-
 function bypassChipList() {
     return E('div', { role: 'list', style: 'flex-wrap:wrap;gap:6px;min-width:0;' });
 }
@@ -1641,6 +1646,7 @@ function createDirectSourcePortsSection(savedValue) {
     const add = E('button', { type: 'button', class: 'btn', click: addPending }, _('Add source ports'));
     const cancel = E('button', { type: 'button', class: 'btn', hidden: '', click: () => {
         resetInput();
+        settingsChanged(input);
         input.focus();
     } }, _('Cancel'));
 
@@ -1687,16 +1693,20 @@ function createDirectSourcePortsSection(savedValue) {
                 if (editingPort === port) resetInput();
                 else clearError();
                 renderRows();
+                settingsChanged(input);
                 input.focus();
             });
         }));
         list.style.display = rows.length ? 'flex' : 'none';
         empty.hidden = rows.length !== 0;
     }
-    function addPending() {
+    function pendingPorts() {
         const ports = input.value.split(/[\s,]+/).filter(Boolean);
         const previous = editingPort === null ? rows : rows.filter(row => row.split(':')[1] !== editingPort);
-        const normalized = normalizeDirectSourcePorts([...previous, ...ports.map(port => protocol.value + ':' + port)]);
+        return normalizeDirectSourcePorts([...previous, ...ports.map(port => protocol.value + ':' + port)]);
+    }
+    function addPending(event) {
+        const normalized = pendingPorts();
         if (normalized === null) {
             setError();
             input.focus();
@@ -1704,9 +1714,10 @@ function createDirectSourcePortsSection(savedValue) {
         }
         rows = normalized;
         clearError();
-        if (ports.length) {
+        if (/[^\s,]/.test(input.value)) {
             resetInput();
             renderRows();
+            if (event) settingsChanged(input);
         }
         return true;
     }
@@ -1714,11 +1725,11 @@ function createDirectSourcePortsSection(savedValue) {
     input.addEventListener('keydown', event => {
         if (event.key !== 'Enter') return;
         event.preventDefault();
-        addPending();
+        addPending(event);
     });
     renderRows();
     return {
-        element: E('section', { style: bypassCardStyle() }, [
+        element: E('section', { class: 'asclash-settings-row' }, [
             settingsFaq('direct-source-ports-faq',
                 E('h4', { style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('Source ports')),
                 E('div', {}, [
@@ -1731,6 +1742,7 @@ function createDirectSourcePortsSection(savedValue) {
             message
         ]),
         input,
+        draft() { return pendingPorts() ?? [rows, input.value.trim(), input.value.trim() ? protocol.value : '']; },
         countPorts() { return rows.length; },
         getPorts() { return addPending() ? rows.slice() : null; }
     };
@@ -1756,6 +1768,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
             () => {
                 subnets = subnets.filter(subnet => subnet !== entry);
                 renderSubnets();
+                settingsChanged(input);
                 input.focus();
             }
         )));
@@ -1769,7 +1782,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
         message.hidden = true;
     }
 
-    function addPending() {
+    function addPending(event) {
         const entries = input.value.split(/[\s,]+/).filter(Boolean);
         if (entries.some(entry => !isValidDirectSubnet(entry))) {
             input.setAttribute('aria-invalid', 'true');
@@ -1782,6 +1795,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
             subnets = [...new Set([...subnets, ...entries])];
             input.value = '';
             renderSubnets();
+            if (event) settingsChanged(input);
         }
         clearInputError();
         return true;
@@ -1791,7 +1805,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
     input.addEventListener('keydown', event => {
         if (event.key !== 'Enter') return;
         event.preventDefault();
-        addPending();
+        addPending(event);
     });
     input.addEventListener('input', clearInputError);
     const reset = E('button', {
@@ -1800,6 +1814,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
             input.value = '';
             clearInputError();
             renderSubnets();
+            settingsChanged(input);
         }
     }, _('Restore default subnets'));
     clearInputError();
@@ -1884,6 +1899,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
                             sources = sources.filter(item => item !== source);
                             renderSources();
                             updateButton();
+                            settingsChanged(url);
                             cacheAlert.show(_('Restart Clash service after saving changes'), 'warning');
                             url.focus();
                         }
@@ -1920,6 +1936,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
             url.value = '';
             cacheAlert.show(_('GitHub subnet link saved.'), 'success');
             renderSources();
+            settingsChanged(url);
         } catch (error) {
             cacheAlert.show(_('Could not save the GitHub subnet link.'), 'error', { detail: error.message || '' });
         } finally {
@@ -1935,8 +1952,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
     });
     updateButton();
     renderSources();
-    const subnetCardStyle = bypassCardStyle();
-    const manualCard = E('section', { style: subnetCardStyle }, [
+    const manualCard = E('section', { class: 'asclash-settings-row' }, [
         settingsFaq('direct-subnets-faq',
             E('h4', { style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('Subnets')),
             E('div', { id: 'asclash-direct-subnets-help' }, [
@@ -1950,7 +1966,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
         reset
     ]);
     reset.style.justifySelf = 'start';
-    const githubCard = E('section', { style: subnetCardStyle }, [
+    const githubCard = E('section', { class: 'asclash-settings-row' }, [
         settingsFaq('direct-subnets-source-faq',
             E('label', { for: url.id, style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('GitHub subnet list')),
             E('div', {}, [
@@ -1964,6 +1980,8 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
     ]);
     return {
         cards: [manualCard, githubCard], input, url, requestedUrl,
+        draft() { return [subnets, input.value.trim()]; },
+        hasUnsavedSources() { return requestedUrl() !== uniqueGithubSubnetLists(currentUrl).join(' '); },
         countSubnets() { return subnets.length; },
         getSubnets() {
             return addPending() ? subnets.slice() : null;
@@ -2029,12 +2047,12 @@ function bindInstantPreference(control, action, errorText, afterSave) {
 }
 
 function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState, diagnosticsVisible, profileVisible, fakeIPAssistant, fakeIPCaptureRest, smartGroupNames) {
-    const dns = E('div', { class: 'asclash-settings-fields' });
-    const settingsContainer = E('div', { class: 'asclash-settings-fields' });
+    const dns = E('div', { class: 'asclash-settings-rows' });
+    const settingsContainer = E('div', { class: 'asclash-settings-rows' });
 
-    const cardStyle = 'display:flex;flex-direction:column;gap:4px;box-sizing:border-box;min-width:0;overflow-wrap:anywhere;padding:8px 10px;border:1px solid ' + PANEL_BORDER + ';border-radius:4px;background:' + PANEL_ITEM_BG + ';';
+    const row = { class: 'asclash-settings-row' };
     const cardHeaderStyle = 'display:flex;align-items:center;gap:8px;min-width:0;margin:0;';
-    const cardDescStyle = SETTINGS_DESCRIPTION_STYLE + 'color:' + PANEL_MUTED_TEXT + ';';
+    const cardDescStyle = SETTINGS_DESCRIPTION_STYLE + 'color:var(--text-color-medium,' + PANEL_MUTED_TEXT + ');';
 
     const wanDnsCheckbox = E('input', { type: 'checkbox', id: 'wan_dns_enabled' });
     wanDnsCheckbox.checked = !!wanDnsEnabled;
@@ -2043,10 +2061,10 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         E('code', '- udp://127.0.0.1:' + (wanDnsPort || '1053')));
     wanDnsHelp.hidden = !wanDnsCheckbox.checked;
     wanDnsCheckbox.addEventListener('change', () => { wanDnsHelp.hidden = !wanDnsCheckbox.checked; });
-    const wanDnsRow = E('div', { style: cardStyle }, [
+    const wanDnsRow = E('div', row, [
         settingsFaq('wan-dns-faq',
             E('label', { for: 'wan_dns_enabled', style: cardHeaderStyle }, [
-                wanDnsCheckbox, E('span', {}, '🌐 ' + _('DNS via WAN'))
+                wanDnsCheckbox, E('span', {}, _('DNS via WAN'))
             ]),
             E('div', {}, [
                 E('p', {}, _('Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml.')),
@@ -2062,28 +2080,28 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
 
     const blockQuicLabel = E('label', { for: 'block_quic', style: cardHeaderStyle }, [
         blockQuicCheckbox,
-        E('span', {}, '🚫 ' + _('Block QUIC traffic (UDP port 443)'))
+        E('span', {}, _('Block QUIC traffic (UDP port 443)'))
     ]);
 
     const forceDnsCheckbox = E('input', {
         'type': 'checkbox',
         'id': 'force_dns_redirect'
     });
-    const forceDnsRow = E('div', { style: cardStyle }, [
+    const forceDnsRow = E('div', row, [
         settingsFaq('force-dns-faq',
             E('label', { for: 'force_dns_redirect', style: cardHeaderStyle }, [
                 forceDnsCheckbox,
-                E('span', '🔒 ' + _('Force client DNS through the router (TCP/UDP 53)'))
+                E('span', {}, _('Force client DNS through the router (TCP/UDP 53)'))
             ]),
             _('Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. This redirect applies only to port 53.'))
     ]);
     dns.appendChild(forceDnsRow);
     const blockEncryptedDnsCheckbox = E('input', { type: 'checkbox', id: 'block_encrypted_dns' });
-    dns.appendChild(E('div', { style: cardStyle }, [
+    dns.appendChild(E('div', row, [
         settingsFaq('encrypted-dns-faq',
             E('label', { for: 'block_encrypted_dns', style: cardHeaderStyle }, [
                 blockEncryptedDnsCheckbox,
-                E('span', {}, '🛡️ ' + _('Block DoT and DoQ (TCP/UDP 853)'))
+                E('span', {}, _('Block DoT and DoQ (TCP/UDP 853)'))
             ]),
             E('div', {}, [
                 E('p', {}, _('Blocks external IPv4 DoT and DoQ on port 853 for clients on the detected LAN bridge, including its Wi-Fi clients. Devices selected for direct access and the router itself are exempt.')),
@@ -2093,7 +2111,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     ]));
     dns.appendChild(wanDnsRow);
     const quicStatus = E('div', { class: 'asclash-settings-note asclash-settings-policy', role: 'status' });
-    dns.appendChild(E('div', { style: cardStyle }, [
+    dns.appendChild(E('div', row, [
         blockQuicLabel,
         E('div', { style: cardDescStyle },
             _('When enabled, blocks QUIC traffic on UDP port 443. This can improve proxy effectiveness for some services like YouTube.')),
@@ -2105,31 +2123,23 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         'id': 'use_tmpfs_rules'
     });
 
-    const tmpfsLabel = E('label', {
-        'for': 'use_tmpfs_rules',
-        'style': cardStyle
-    }, [
-        E('span', { 'style': cardHeaderStyle }, [
+    const storage = E('div', row, [
+        E('label', { for: 'use_tmpfs_rules', style: cardHeaderStyle }, [
             tmpfsCheckbox,
-            E('span', '💾 ' + _('Store rules and proxy providers in RAM (tmpfs)'))
+            E('span', {}, _('Store rules and proxy providers in RAM (tmpfs)'))
         ]),
         E('span', { 'style': cardDescStyle },
             _('When enabled, rulesets and proxy-providers directories are placed on tmpfs to extend the lifespan of the NAND chip (at the cost of using RAM). Disable to keep them on persistent storage.'))
     ]);
 
-    const storage = E('div', { class: 'asclash-settings-fields' }, tmpfsLabel);
-
     const smartWeightsCheckbox = E('input', {
         'type': 'checkbox',
         'id': 'show_smart_weights'
     });
-    const smartWeightsLabel = E('label', {
-        'for': 'show_smart_weights',
-        'style': cardStyle
-    }, [
-        E('span', { 'style': cardHeaderStyle }, [
+    const smartWeightsRow = E('div', row, [
+        E('label', { for: 'show_smart_weights', style: cardHeaderStyle }, [
             smartWeightsCheckbox,
-            E('span', '📊 ' + _('Show Smart group weights'))
+            E('span', {}, _('Show Smart group weights'))
         ]),
         E('span', { 'style': cardDescStyle }, smartGroupNames === null
             ? _('Could not read the configuration to detect Smart groups.')
@@ -2140,15 +2150,13 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     smartWeightsCheckbox.checked = showSmartWeights;
     smartWeightsCheckbox.disabled = !smartGroupNames?.length;
     if (!smartWeightsCheckbox.disabled)
-        smartWeightsLabel.appendChild(bindInstantPreference(smartWeightsCheckbox, 'smart-weights', _('Could not save Smart group weights visibility.')));
-    settingsContainer.appendChild(smartWeightsLabel);
+        smartWeightsRow.appendChild(bindInstantPreference(smartWeightsCheckbox, 'smart-weights', _('Could not save Smart group weights visibility.')));
+    settingsContainer.appendChild(smartWeightsRow);
 
-    setTimeout(() => {
-        blockQuicCheckbox.checked = blockQuic;
-        forceDnsCheckbox.checked = forceDnsRedirect;
-        blockEncryptedDnsCheckbox.checked = blockEncryptedDns;
-        tmpfsCheckbox.checked = useTmpfsRules;
-    }, 0);
+    blockQuicCheckbox.checked = blockQuic;
+    forceDnsCheckbox.checked = forceDnsRedirect;
+    blockEncryptedDnsCheckbox.checked = blockEncryptedDns;
+    tmpfsCheckbox.checked = useTmpfsRules;
 
     const sourceToggle = E('input', { type: 'checkbox', id: 'config_source_url_enabled' });
     sourceToggle.checked = sourceState?.urlEnabled === true || sourceState?.mode === 'remote';
@@ -2158,9 +2166,9 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             if (enabled) feedback.append(' ', E('a', { href: L.url('admin', 'services', 'asclash', 'config') }, _('Open Configuration')));
         });
     const light = view_asclash_utils.isLightTheme();
-    settingsContainer.appendChild(E('div', { style: cardStyle }, [
+    settingsContainer.appendChild(E('div', row, [
         E('label', { for: sourceToggle.id, style: cardHeaderStyle }, [
-            sourceToggle, E('span', {}, '🌐 ' + _('Download configuration from a URL'))
+            sourceToggle, E('span', {}, _('Download configuration from a URL'))
         ]),
         E('div', { style: cardDescStyle },
             _('Adds a URL source to the configuration tab. Enable it only if you need to use a remote subscription.')),
@@ -2169,18 +2177,17 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             E('p', { style: 'margin:0 0 6px;' }, _('Use a trusted HTTPS subscription only if you intend to use its rules and proxy servers on this router. A downloaded configuration can change DNS, traffic routing and listeners. Review the YAML before activating it.')),
             E('p', { style: 'margin:0;' }, _('Scheduled updates can replace the active URL configuration. Select Manual update to review each download before applying it. To disable downloads, first make the local configuration active.'))
         ]),
-        E('div', { style: cardDescStyle }, sourceState?.mode === 'remote'
-            ? _('Activate the local configuration before disabling URL downloads.')
-            : _('Applies immediately. No service restart is needed.')),
+        ...(sourceState?.mode === 'remote' ? [E('div', { style: cardDescStyle },
+            _('Activate the local configuration before disabling URL downloads.'))] : []),
         sourceFeedback
     ]));
     const profileToggle = E('input', { type: 'checkbox', id: 'show_subscription_profile' });
     profileToggle.checked = profileVisible;
     const profileFeedback = bindInstantPreference(profileToggle, 'subscription-profile',
         _('Could not save subscription device profile visibility.'));
-    settingsContainer.appendChild(E('div', { style: cardStyle }, [
+    settingsContainer.appendChild(E('div', row, [
         E('label', { for: profileToggle.id, style: cardHeaderStyle }, [
-            profileToggle, E('span', {}, '🔑 ' + _('Show the subscription device profile'))
+            profileToggle, E('span', {}, _('Show the subscription device profile'))
         ]),
         E('div', { style: cardDescStyle },
             _('Shows the device profile in Configuration. Hiding it keeps your saved profile and subscription headers. Applies immediately without restarting Clash.')),
@@ -2193,7 +2200,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const saveError = _('Could not save the Fake-IP assistant settings.');
     const strategy = E('div', { style: 'margin-top:10px;padding-top:10px;border-top:1px solid ' + PANEL_BORDER + ';' }, [
         E('label', { for: captureRest.id, style: cardHeaderStyle }, [
-            captureRest, E('span', {}, '🔀 ' + _('Route remaining domains through Mihomo (rule preview)'))
+            captureRest, E('span', {}, _('Route remaining domains through Mihomo (rule preview)'))
         ]),
         E('div', { style: cardDescStyle },
             _('An add-on for the Fake-IP assistant. It changes the proposed DNS filter only when you preview rule mode in the local editor. This switch does not change the active configuration.')),
@@ -2207,9 +2214,9 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     strategy.hidden = !assistant.checked;
     const assistantFeedback = bindInstantPreference(assistant, 'fakeip-assistant', saveError, enabled => { strategy.hidden = !enabled; });
     const strategyFeedback = bindInstantPreference(captureRest, 'fakeip-capture-rest', saveError);
-    settingsContainer.appendChild(E('div', { style: cardStyle }, [
+    settingsContainer.appendChild(E('div', row, [
         E('label', { for: assistant.id, style: cardHeaderStyle }, [
-            assistant, E('span', {}, '🧩 ' + _('Fake-IP filter assistant'))
+            assistant, E('span', {}, _('Fake-IP filter assistant'))
         ]),
         E('div', { style: cardDescStyle },
             _('Enables preview of a proposed domain filter for whitelist or rule in the local editor. You can review it before accepting it into the draft. Enabling the assistant does not change the running configuration.')),
@@ -2225,9 +2232,9 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             updateDiagnosticsMenu(visible);
             if (visible) feedback.append(' ', E('a', { href: L.url('admin', 'services', 'asclash', 'diagnostics') }, _('Open Diagnostics')));
         });
-    settingsContainer.appendChild(E('div', { style: cardStyle }, [
+    settingsContainer.appendChild(E('div', row, [
         E('label', { for: diagnosticsToggle.id, style: cardHeaderStyle }, [
-            diagnosticsToggle, E('span', {}, '🩺 ' + _('Show the Diagnostics tab'))
+            diagnosticsToggle, E('span', {}, _('Show the Diagnostics tab'))
         ]),
         E('div', { style: cardDescStyle },
             _('Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash.')),
@@ -2385,6 +2392,31 @@ return view.extend({
             settings.deviceBypassIPs || [],
             dhcpDevices !== null
         );
+        const readSelectedInterfaces = () => Array.from(interfaceSelector.querySelectorAll('input[type="checkbox"]:checked'), checkbox => checkbox.value);
+        const { dns, storage } = additionalSettings;
+        const readNetworkDraft = () => ({
+            mode: modeSelector.querySelector('input[name="interface_mode"]:checked').value,
+            savedProxyMode: proxyModeSelectForTun?.value ?? 'tproxy',
+            savedTunStack: tunStackSection.querySelector('#tun-stack-select')?.value ?? 'system',
+            autoDetectLan: autoDetectOptions.querySelector('#auto_detect_lan').checked,
+            autoDetectWan: autoDetectOptions.querySelector('#auto_detect_wan').checked,
+            blockQuic: dns.querySelector('#block_quic').checked,
+            forceDnsRedirect: dns.querySelector('#force_dns_redirect').checked,
+            useTmpfsRules: storage.querySelector('#use_tmpfs_rules').checked,
+            wanDnsEnabled: dns.querySelector('#wan_dns_enabled').checked,
+            blockEncryptedDns: dns.querySelector('#block_encrypted_dns').checked,
+            selected: readSelectedInterfaces(),
+            selectedDirectDevices: deviceDirectSection.getSelectedDevices()
+        });
+        const readDraft = ({ selectedDirectDevices, ...network } = readNetworkDraft()) => JSON.stringify([
+            network, selectedDirectDevices?.map(device => device.ip).sort(),
+            directSubnetsSection.draft(), directSourcePortsSection.draft()
+        ]);
+        let savedDraft = readDraft();
+        const draftNotice = E('span', { class: 'asclash-settings-draft', role: 'status', hidden: '' }, _('Unsaved changes'));
+        const updateDraftStatus = () => {
+            draftNotice.hidden = readDraft() === savedDraft && !directSubnetsSection.hasUnsavedSources();
+        };
         const modeRadios = modeSelector.querySelectorAll('input[name="interface_mode"]');
         modeRadios.forEach(radio => {
             radio.addEventListener('change', function() {
@@ -2441,22 +2473,10 @@ return view.extend({
                 saveAlert.show(_('Saving settings…'));
                 serviceAlert.show('');
                 try {
-                    const mode = modeSelector.querySelector('input[name="interface_mode"]:checked').value;
-                    const proxyModeSelect = document.getElementById('proxy-mode-select');
-                    const savedProxyMode = proxyModeSelect ? proxyModeSelect.value : 'tproxy';
-                    const tunStackSelect = document.getElementById('tun-stack-select');
-                    const savedTunStack = tunStackSelect ? tunStackSelect.value : 'system';
-                    const autoDetectLan = autoDetectOptions.querySelector('#auto_detect_lan').checked;
-                    const autoDetectWan = autoDetectOptions.querySelector('#auto_detect_wan').checked;
-                    const { dns, storage } = additionalSettings;
-                    const blockQuic = dns.querySelector('#block_quic').checked;
-                    const forceDnsRedirect = dns.querySelector('#force_dns_redirect').checked;
-                    const useTmpfsRules = storage.querySelector('#use_tmpfs_rules')?.checked ?? true;
-                    const wanDnsEnabled = dns.querySelector('#wan_dns_enabled').checked;
-                    const blockEncryptedDns = dns.querySelector('#block_encrypted_dns').checked;
+                    const network = readNetworkDraft();
+                    const { mode, savedProxyMode, savedTunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect,
+                        useTmpfsRules, wanDnsEnabled, blockEncryptedDns, selected, selectedDirectDevices } = network;
                     const settingsRevision = settingsBaseline.revision;
-                    const selected = Array.from(interfaceSelector.querySelectorAll('input[type="checkbox"]:checked'), checkbox => checkbox.value);
-                    const selectedDirectDevices = deviceDirectSection.getSelectedDevices();
 
                     const subnetsInput = directSubnetsSection.input;
                     const directSubnetsUrl = directSubnetsSection.requestedUrl();
@@ -2478,6 +2498,7 @@ return view.extend({
                         revealSettingsField(subnetsInput);
                         return;
                     }
+                    const submittedDraft = readDraft(network);
 
                     let managedDirectIPs = null;
                     if (Array.isArray(selectedDirectDevices)) {
@@ -2526,6 +2547,7 @@ return view.extend({
                     );
 
                     if (success) {
+                        savedDraft = submittedDraft;
                         if (success.settingsRevision) settingsBaseline.revision = success.settingsRevision;
                         Object.assign(settings, success.interfaceSettings);
                         settings.blockQuic = blockQuic;
@@ -2533,13 +2555,14 @@ return view.extend({
                         restartPending ||= success.needsRestart;
                         showSaveFeedback(success.changed ? _('Settings saved.') : _('No settings or configuration changes to save.'));
                         directSubnetsSection.saved(directSubnetsUrl);
-                        directSubnetsSection.input.dispatchEvent(new Event('asclash-settings-summary-change', { bubbles: true }));
+                        settingsChanged(directSubnetsSection.input);
                         if (modeSelector.querySelector('input[name="interface_mode"]:checked').value === mode)
                             updateCurrentStatus(mode, autoDetectLan, autoDetectWan, selected, detectedLanBridge, detectedWanInterface);
                     }
                 } catch (e) {
                     showSaveError(_('Failed to save settings: %s').format(e.message));
                 } finally {
+                    updateDraftStatus();
                     saveButton.disabled = false;
                     restartButton.disabled = false;
                     saveButton.textContent = _('Save Settings');
@@ -2561,6 +2584,7 @@ return view.extend({
                     label.style.backgroundColor = PANEL_ITEM_BG;
                     label.style.color = PANEL_TEXT;
                 });
+                settingsChanged(interfaceSelector);
             }
         }, _('Clear All Interfaces'));
         interfaceSelector.appendChild(E('div', { class: 'asclash-settings-actions', style: 'margin-top:8px;' }, clearButton));
@@ -2594,7 +2618,7 @@ return view.extend({
                     const currentMode = modeSelector.querySelector('input[name="interface_mode"]:checked').value;
                     const currentAutoDetectLan = autoDetectOptions.querySelector('#auto_detect_lan').checked;
                     const currentAutoDetectWan = autoDetectOptions.querySelector('#auto_detect_wan').checked;
-                    const selected = Array.from(interfaceSelector.querySelectorAll('input[type="checkbox"]:checked'), checkbox => checkbox.value);
+                    const selected = readSelectedInterfaces();
                     updateCurrentStatus(currentMode, currentAutoDetectLan, currentAutoDetectWan, selected, detectedLanBridge, detectedWanInterface);
                 } catch (e) {
                     serviceAlert.show(_('Failed to restart Clash service: %s').format(e.message), 'error');
@@ -2608,7 +2632,7 @@ return view.extend({
         const buttonContainer = E('div', { class: 'asclash-settings-fields' }, [
             E('p', { class: 'asclash-settings-explanation' },
                 _('Save network settings before restarting. The alerts show when a restart is needed.')),
-            E('div', { class: 'asclash-settings-actions' }, [saveButton, restartButton]),
+            E('div', { class: 'asclash-settings-actions' }, [draftNotice, saveButton, restartButton]),
             saveAlert.element, serviceAlert.element
         ]);
 
@@ -2688,7 +2712,7 @@ return view.extend({
         }, 100);
 
         proxyModeSection.appendChild(tunStackSection);
-        const interfaceSection = E('section', { class: 'cbi-section', style: settingsCardStyle() }, [
+        const interfaceSection = E('section', { class: 'asclash-settings-row' }, [
             settingsFaq('interfaces-faq',
                 E('h3', { style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Interfaces')),
                 E('div', {}, [
@@ -2699,15 +2723,17 @@ return view.extend({
             statusSection,
             settingsDisclosure(_('Interface Processing Mode'), [modeSelector, autoDetectOptions, interfaceSelector], SETTINGS_LABEL_STYLE)
         ]);
-        const offloadSummary = E('span', { class: 'asclash-settings-choice' }, _('Flow offload') + ' · ' + _('Not checked'));
-        const offloadPanel = createFlowOffloadControls(offloadSummary);
-        const toggleSummary = (label, checked) => label + ' · ' + (checked ? _('Enabled') : _('Disabled'));
+        let offloadSummary = _('Not checked');
+        const offloadPanel = createFlowOffloadControls(text => { offloadSummary = text; });
         const view = E([
             E('style', {}, `
                 .asclash-subnet-source-rows { display:grid;gap:6px;min-width:0; }
                 .asclash-subnet-source-rows:empty { display:none; }
                 .asclash-settings-page {
                     min-width:0;color:${PANEL_TEXT};overflow-wrap:anywhere;
+                    --asclash-settings-border:var(--border-color-medium,${PANEL_BORDER});
+                    --asclash-settings-divider:var(--border-color-low,${PANEL_BORDER_ITEM});
+                    --asclash-settings-muted:var(--text-color-medium,${PANEL_MUTED_TEXT});
                 }
                 .asclash-settings-page input, .asclash-settings-page select,
                 .asclash-settings-page button { box-sizing:border-box;max-width:100%; }
@@ -2718,14 +2744,15 @@ return view.extend({
                 .asclash-settings-nav { position:sticky;top:var(--asclash-settings-sticky-top, 0px);height:0;z-index:5; }
                 .asclash-settings-nav-surface {
                     position:absolute;inset:0 0 auto;display:flex;justify-content:center;padding:6px;
-                    border:1px solid ${PANEL_BORDER};border-radius:6px;
+                    border:1px solid var(--asclash-settings-border);border-radius:6px;
                     background:${light ? 'rgba(250,250,250,.96)' : 'rgba(36,36,36,.96)'};
+                    background:color-mix(in srgb,var(--background-color-high,${light ? '#fafafa' : '#242424'}) 95%,transparent);
                     backdrop-filter:blur(8px);
                 }
                 .asclash-settings-nav select { min-width:0;max-width:100%; }
                 .asclash-settings-group {
-                    display:grid;gap:8px;min-width:0;padding:12px;border:1px solid ${PANEL_BORDER};
-                    border-radius:6px;background:${PANEL_CARD_BG};
+                    display:grid;gap:8px;min-width:0;padding:12px;border:1px solid var(--asclash-settings-border);
+                    border-radius:6px;background:var(--background-color-high,${PANEL_CARD_BG});
                     scroll-margin-top:calc(var(--asclash-settings-sticky-top, 0px) + 4rem);
                     margin:0 0 12px;
                 }
@@ -2741,28 +2768,35 @@ return view.extend({
                     border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);
                 }
                 .asclash-settings-group[open] > summary::after { transform:rotate(45deg); }
-                .asclash-settings-group-summary:hover { background:${PANEL_SEL_BG}; }
-                .asclash-settings-group-summary:focus-visible { outline:2px solid currentColor;outline-offset:-2px; }
+                .asclash-settings-group-summary:hover { background:var(--background-color-medium,${PANEL_SEL_BG}); }
+                .asclash-settings-group-summary:focus-visible {
+                    outline:2px solid var(--primary-color-high,currentColor);outline-offset:-2px;
+                }
                 .asclash-settings-group-title { font-size:1.18rem;line-height:1.35;font-weight:600; }
                 .asclash-settings-group-content {
-                    display:grid;gap:8px;min-width:0;padding:12px;border-top:1px solid ${PANEL_BORDER};
+                    display:grid;gap:8px;min-width:0;padding:10px 12px;border-top:1px solid var(--asclash-settings-border);
                 }
                 .asclash-settings-group:not([open]) > .asclash-settings-group-content { display:none; }
                 .asclash-settings-group-content > .cbi-section { margin:0 !important;min-width:0; }
-                .asclash-settings-choices { display:flex;flex-wrap:wrap;gap:4px 6px;min-width:0; }
-                .asclash-settings-choice {
-                    min-width:0;max-width:100%;padding:2px 6px;border-radius:4px;
-                    background:${PANEL_STATUS_BG};border:1px solid ${PANEL_BORDER_ITEM};font-size:12px;
-                }
+                .asclash-settings-summary-values { color:var(--asclash-settings-muted);font-size:13px; }
                 .asclash-settings-fields { display:grid;gap:8px;min-width:0; }
-                .asclash-settings-explanation { margin:0;color:${PANEL_MUTED_TEXT}; }
+                .asclash-settings-rows { display:grid;min-width:0; }
+                .asclash-settings-row {
+                    display:grid;gap:5px;min-width:0;margin:0;padding:9px 0;
+                    border-bottom:1px solid var(--asclash-settings-divider);
+                }
+                .asclash-settings-row:last-child { border-bottom:0; }
+                .asclash-settings-explanation { margin:0;color:var(--asclash-settings-muted); }
                 .asclash-settings-actions, .asclash-settings-policy {
                     display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-width:0;
                 }
                 .asclash-settings-actions { justify-content:center; }
+                .asclash-settings-draft {
+                    font-weight:600;color:${light ? '#795000' : '#ffd078'};
+                }
                 .asclash-settings-page .asclash-settings-action-button {
                     border:1px solid currentColor;
-                    color:${light ? '#1765ad' : '#80c4ff'};
+                    color:var(--primary-color-high,${light ? '#1765ad' : '#80c4ff'});
                 }
                 .asclash-settings-note {
                     margin:4px 0 0;padding:6px 9px;border-radius:4px;
@@ -2779,7 +2813,7 @@ return view.extend({
                 .asclash-settings-group-content > .asclash-settings-subsection { border-top:0;padding-top:0; }
                 .asclash-settings-disclosure > summary {
                     display:flex; align-items:center; justify-content:space-between; gap:12px;
-                    list-style:none; cursor:pointer;
+                    list-style:none; cursor:pointer;padding:6px 0;font-weight:600;
                 }
                 .asclash-settings-disclosure > summary::-webkit-details-marker { display:none; }
                 .asclash-settings-chevron {
@@ -2794,19 +2828,23 @@ return view.extend({
             renderSettingsLayout([
                 { key: 'interception', title: _('Traffic interception'),
                     description: _('Choose how TCP and UDP reach Mihomo and which interfaces ASClash processes.'),
-                    selected: () => [
-                        view_asclash_utils.proxyModeLabel(proxyModeSelectForTun?.value || currentProxyMode),
-                        (modeSelector.querySelector('input[name="interface_mode"]:checked')?.value || settings.mode) === 'explicit'
-                            ? _('Selected interfaces only') : _('All except excluded interfaces')
-                    ],
+                    selected: () => {
+                        const names = readSelectedInterfaces();
+                        return [
+                            view_asclash_utils.proxyModeLabel(proxyModeSelectForTun?.value || currentProxyMode),
+                            (modeSelector.querySelector('input[name="interface_mode"]:checked')?.value || settings.mode) === 'explicit'
+                                ? _('Selected interfaces only') : _('All except excluded interfaces'),
+                            names.length > 0 ? names.slice(0, 2).join(', ') + (names.length > 2 ? ' +' + (names.length - 2) : '') : ''
+                        ].filter(Boolean);
+                    },
                     content: [proxyModeSection, interfaceSection] },
                 { key: 'dns', title: _('DNS and QUIC'),
                     description: _('Choose how the router handles client DNS and QUIC traffic.'),
                     selected: () => [
-                        toggleSummary(_('Forced DNS'), additionalSettings.dns.querySelector('#force_dns_redirect').checked),
-                        toggleSummary(_('DNS via WAN'), additionalSettings.dns.querySelector('#wan_dns_enabled').checked),
-                        toggleSummary(_('DoT and DoQ blocking'), additionalSettings.dns.querySelector('#block_encrypted_dns').checked),
-                        additionalSettings.dns.querySelector('#block_quic').checked ? _('QUIC blocked') : _('QUIC allowed')
+                        dns.querySelector('#force_dns_redirect').checked ? _('Forced DNS on') : _('Forced DNS off'),
+                        dns.querySelector('#wan_dns_enabled').checked ? _('WAN DNS on') : _('WAN DNS off'),
+                        dns.querySelector('#block_encrypted_dns').checked ? _('DoT and DoQ blocked') : _('DoT and DoQ allowed'),
+                        dns.querySelector('#block_quic').checked ? _('QUIC blocked') : _('QUIC allowed')
                     ],
                     content: [additionalSettings.dns] },
                 { key: 'bypass', title: _('Traffic that bypasses the core'),
@@ -2823,22 +2861,23 @@ return view.extend({
                     content: [deviceDirectSection.element, ...directSubnetsSection.cards, directSourcePortsSection.element] },
                 { key: 'performance', title: _('Performance'),
                     description: _('Configure flow offload and where rule and provider files are stored.'),
-                    selected: () => [additionalSettings.storage.querySelector('#use_tmpfs_rules').checked
+                    selected: () => [_('Flow offload'), offloadSummary, storage.querySelector('#use_tmpfs_rules').checked
                         ? _('Lists stored in RAM') : _('Lists stored on disk')],
-                    extra: offloadSummary, content: [offloadPanel, additionalSettings.storage] },
+                    content: [offloadPanel, storage] },
                 { key: 'preferences', title: _('Interface and assistants'),
                     description: _('Choose which LuCI tools, helpers and configuration options are visible.'),
                     selected: () => [
                         diagnosticsVisible === null ? _('Diagnostics visibility unavailable')
-                            : toggleSummary(_('Diagnostics'), additionalSettings.preferences.querySelector('#show_diagnostics_tab').checked),
-                        toggleSummary(_('Fake-IP filter assistant'), additionalSettings.preferences.querySelector('#fakeip-assistant').checked)
+                            : additionalSettings.preferences.querySelector('#show_diagnostics_tab').checked ? _('Diagnostics shown') : _('Diagnostics hidden'),
+                        additionalSettings.preferences.querySelector('#fakeip-assistant').checked
+                            ? _('Fake-IP assistant on') : _('Fake-IP assistant off')
                     ],
                     content: [
                         E('p', { class: 'asclash-settings-note' }, _('Applies immediately. No service restart is needed.')),
                         additionalSettings.preferences
                     ] },
                 { key: 'apply', title: _('Saving and restarting'), content: [buttonContainer] }
-            ], view_asclash_utils.createVersionFooter())
+            ], view_asclash_utils.createVersionFooter(), updateDraftStatus)
         ]);
 
         return view;

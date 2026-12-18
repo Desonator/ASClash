@@ -177,10 +177,7 @@ async function checkSettingsRestart() {
         detectLanBridge: async () => 'br-lan', detectWanInterface: async () => 'wan',
         modeSelector: { querySelector: () => ({ value: 'exclude' }) },
         autoDetectOptions: { querySelector: () => ({ checked: false }) },
-        interfaceSelector: { querySelectorAll: selector => {
-            assert.equal(selector, 'input[type="checkbox"]:checked');
-            return checked;
-        } },
+        readSelectedInterfaces: () => checked.map(checkbox => checkbox.value),
         updateCurrentStatus: (_mode, _lan, _wan, selected) => { assert.deepEqual(selected, ['wan-backup']); }
     };
     const { restart, quicPolicyNeedsRestart, isPending } = new Function(...Object.keys(mocks),
@@ -233,6 +230,8 @@ function checkInterfaceClearPlacement() {
 	};
 	const makeButtons = new Function('E', '_', 'interfaceSelector', 'saveButton', 'saveAlert', 'serviceAlert',
 		`const PANEL_BORDER_ITEM = 'default', PANEL_ITEM_BG = 'background', PANEL_TEXT = 'text';
+        const draftNotice = { children: 'Unsaved changes' };
+        const settingsChanged = target => target.changed = true;
 		${source.slice(start, end)}
 		return buttonContainer;`);
 	const actions = makeButtons((tag, attrs, children) => ({ tag, attrs, children }), text => text,
@@ -240,8 +239,9 @@ function checkInterfaceClearPlacement() {
 	assert.equal(selector.clear.attrs.class, 'asclash-settings-actions');
 	assert.equal(selector.clear.children.children, 'Clear All Interfaces');
 	assert.deepEqual(actions.children.find(child => child.attrs.class === 'asclash-settings-actions')
-		.children.map(button => button.children), ['Save Settings', 'Restart Service']);
+		.children.map(button => button.children), ['Unsaved changes', 'Save Settings', 'Restart Service']);
 	selector.clear.children.attrs.click();
+	assert.equal(selector.changed, true);
 	assert.deepEqual(entries.map(entry => [entry.checked, entry.nextElementSibling.style.borderColor]),
 		[[false, 'default'], [false, 'auto']]);
 }
@@ -259,6 +259,7 @@ async function checkFlowOffloadControls() {
     const create = new Function('E', '_', 'fs', 'view_asclash_utils', 'settingsFaq', 'setTimeout', 'clearTimeout', `
         const SETTINGS_DESCRIPTION_STYLE = '', SETTINGS_SUBHEADING_STYLE = '',
             PANEL_BORDER = '', PANEL_STATUS_BG = '', PANEL_TEXT = '', PANEL_CARD_BG = '';
+        const settingsChanged = () => {};
         ${source.slice(source.indexOf('function settingsCardStyle('), source.indexOf('function settingsDisclosure('))}
         ${source.slice(start, end)}
         return createFlowOffloadControls();
