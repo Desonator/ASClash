@@ -16,24 +16,33 @@ function E(tag, attrs, content) {
         addEventListener(name, callback) { this.attrs[name] = callback; },
         setAttribute(name, value) { this.attrs[name] = value; },
         removeAttribute(name) { delete this.attrs[name]; },
+        appendChild(child) { this.children.push(child); },
         replaceChildren(...items) { this.children = items; },
-        focus() { this.focused = true; }
+        focus() { this.focused = true; },
+        scrollIntoView() { this.scrolled = true; }
     };
     if (tag === 'select')
         node.value = node.children.find(option => 'selected' in option.attrs)?.attrs.value || '';
     return node;
 }
 const translate = s => s.includes('%s') ? { format: arg => s.replace('%s', arg) } : s;
-const create = new Function('E', '_', 'settingsFaq', 'readSettingsSnapshot', 'view_asclash_utils',
+const create = new Function('E', '_', 'settingsFaq', 'readSettingsSnapshot', 'view_asclash_utils', 'IntersectionObserver',
     `const PANEL_BORDER_ITEM = '#444', PANEL_ITEM_BG = '#222', PANEL_TEXT = '#ddd', SETTINGS_SUBHEADING_STYLE = '';
-    const PANEL_BORDER = '#666';
+    const PANEL_BORDER = '#666', PANEL_MUTED_TEXT = '#999', SETTINGS_DESCRIPTION_STYLE = '';
     const settingsCardStyle = () => 'margin:10px;';
     ${slice('function normalizeDirectSourcePorts', 'async function loadSettings')}
     ${slice('function renderSettingsLayout', 'function uniqueGithubSubnetLists')}
     ${slice('function uniqueGithubSubnetLists', 'function updateDiagnosticsMenu')}
-    return { createDirectSourcePortsSection, createDirectSubnetsSection, renderSettingsLayout, renderQuicPolicyStatus, revealSettingsField };`);
+    ${slice('function bindInstantPreference', 'function updateInterfaceCheckboxes')}
+    return { createDirectSourcePortsSection, createDirectSubnetsSection, renderSettingsLayout, renderQuicPolicyStatus,
+        revealSettingsField, createAdditionalSettings };`);
 const faq = (id, heading, details) => E('section', { id }, [heading, details]);
-const controls = create(E, translate, faq);
+let observed, changeVisibility;
+class IntersectionObserver {
+    constructor(callback) { changeVisibility = callback; }
+    observe(marker) { observed = marker; }
+}
+const controls = create(E, translate, faq, undefined, { ...utils, isLightTheme: () => false }, IntersectionObserver);
 function find(node, predicate) {
     if (typeof node !== 'object' || node === null) return undefined;
     if (predicate(node)) return node;
@@ -50,15 +59,22 @@ const page = controls.renderSettingsLayout([
         selected: () => ['Source ports: ' + view.countPorts()], content: [devices, network, github, view.element] },
     { key: 'apply', title: 'Saving and restarting', content: [apply] }
 ], footer);
-const [navigation, body] = page.children;
-assert.deepEqual(navigation.children.map(link => link.attrs.href), ['#asclash-settings-bypass', '#asclash-settings-apply']);
-const bypassGroup = body.children[0];
+const [marker, navigation, bypassGroup, applyGroup, pageFooter] = page.children;
+const shortcut = navigation.children[0].children[0];
+assert.deepEqual(shortcut.children.map(option => option.attrs.value), ['', 'bypass', 'apply']);
+assert.equal(observed, marker);
+assert.ok(Object.hasOwn(navigation.attrs, 'hidden'));
+marker.isConnected = true;
+changeVisibility([{ isIntersecting: false, boundingClientRect: { top: -15 }, rootBounds: { top: 0 } }]);
+assert.equal(navigation.hidden, false, 'Quick access appears when the marker scrolls above the viewport');
+changeVisibility([{ isIntersecting: true }]);
+assert.equal(navigation.hidden, true, 'Quick access hides at the start of the page');
 assert.equal(bypassGroup.tag, 'details');
 assert.ok(!bypassGroup.open && !Object.hasOwn(bypassGroup.attrs, 'open'));
 assert.deepEqual(bypassGroup.children[1].children, [devices, network, github, view.element]);
-assert.equal(body.children[1].tag, 'section', 'Save and restart must always be visible');
-assert.equal(body.children[1].children[1], apply);
-assert.equal(body.children[2], footer);
+assert.equal(applyGroup.tag, 'section', 'Save and restart must always be visible');
+assert.equal(applyGroup.children[1], apply);
+assert.equal(pageFooter, footer);
 const summaryPortInput = view.input;
 const closedSummary = bypassGroup.children[0];
 summaryPortInput.value = '65535';
@@ -67,8 +83,12 @@ assert.equal(summaryPortInput.value, '65535', 'Summary reads must leave the draf
 assert.ok(find(closedSummary, node => node.children[0] === 'Device, subnet and port rules'));
 assert.ok(find(closedSummary, node => node.children[0] === 'Source ports: 1'));
 summaryPortInput.value = '';
-navigation.children[0].attrs.click();
+shortcut.value = 'bypass';
+shortcut.attrs.change();
 assert.equal(bypassGroup.open, true);
+assert.equal(bypassGroup.scrolled, true);
+assert.equal(bypassGroup.focused, true);
+assert.equal(shortcut.value, '');
 bypassGroup.open = false;
 summaryPortInput.closest = () => bypassGroup;
 controls.revealSettingsField(summaryPortInput);
@@ -77,13 +97,41 @@ assert.equal(summaryPortInput.focused, true);
 const quic = E('div');
 quic.replaceChildren = (...children) => { quic.children = children; };
 controls.renderQuicPolicyStatus(quic, true, false);
+assert.equal(quic.dataset.tone, 'warning');
 assert.deepEqual(quic.children.map(child => child.children[0]),
     ['Saved QUIC policy: QUIC blocked', 'Last firewall check: QUIC allowed', 'Restart required']);
 controls.renderQuicPolicyStatus(quic, true, null);
+assert.equal(quic.dataset.tone, 'info');
 assert.deepEqual(quic.children.map(child => child.children[0]),
     ['Saved QUIC policy: QUIC blocked', 'Last firewall check: Not checked']);
 controls.renderQuicPolicyStatus(quic, true, true);
 assert.equal(quic.children.length, 2);
+assert.deepEqual(utils.extractSmartGroupNames(`
+templates:
+  smart: &smart { type: smart }
+proxy-groups:
+  - name: Inline
+    type: smart
+  - { name: Alias, <<: *smart }
+  - { name: Explicit override, <<: *smart, type: select }
+  - name: Fallback
+    type: smart-fallback
+  - name: Comment
+    type: select # type: smart
+mode: rule
+rules:
+  - { name: Unrelated, type: smart }
+`), ['Inline', 'Alias']);
+for (const groups of [null, [], ['Inline']]) {
+    const { dns, preferences, quicStatus } = controls.createAdditionalSettings(
+        false, false, false, true, false, 1053, false, null, true, true, false, false, groups);
+    const smartWeights = find(preferences, node => node.attrs.id === 'show_smart_weights');
+    assert.equal(smartWeights.checked, true, 'Keep the saved Smart weights preference even when no Smart group is available');
+    assert.equal(smartWeights.disabled, !groups?.length);
+    assert.equal(typeof smartWeights.attrs.change === 'function', !!groups?.length);
+    const quicCard = dns.children.find(card => find(card, node => node.attrs.id === 'block_quic'));
+    assert.ok(quicCard.children.includes(quicStatus), 'QUIC policy feedback belongs inside the QUIC card');
+}
 const input = find(view.element, node => node.tag === 'input');
 const protocol = find(view.element, node => node.attrs['aria-label'] === 'Source port protocol');
 const add = find(view.element, node => node.tag === 'button' && node.children[0] === 'Add source ports');

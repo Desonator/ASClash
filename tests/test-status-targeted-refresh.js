@@ -32,7 +32,7 @@ assert(!status.includes('max-height:280px'), 'Firewall tables must not be clippe
 assert(!status.includes('position:sticky; top:0; z-index:1'), 'Table headers must not stick while the full page scrolls');
 
 const mode = vm.runInNewContext(`
-    ${status.slice(status.indexOf('function yamlScalar('), status.indexOf('function extractSmartGroupNames('))}
+    ${utilsSource.slice(utilsSource.indexOf('function yamlScalar('), utilsSource.indexOf('function extractSmartGroupNames('))}
     ${status.slice(status.indexOf('function detectFakeIpWhitelistMode('), status.indexOf('return view.extend('))}
     detectFakeIpWhitelistMode;
 `);

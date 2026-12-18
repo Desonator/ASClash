@@ -237,10 +237,11 @@ function checkInterfaceClearPlacement() {
 		return buttonContainer;`);
 	const actions = makeButtons((tag, attrs, children) => ({ tag, attrs, children }), text => text,
 		selector, { children: 'Save Settings' }, { element: {} }, { element: {} });
-	assert.equal(selector.clear.children, 'Clear All Interfaces');
+	assert.equal(selector.clear.attrs.class, 'asclash-settings-actions');
+	assert.equal(selector.clear.children.children, 'Clear All Interfaces');
 	assert.deepEqual(actions.children.find(child => child.attrs.class === 'asclash-settings-actions')
 		.children.map(button => button.children), ['Save Settings', 'Restart Service']);
-	selector.clear.attrs.click();
+	selector.clear.children.attrs.click();
 	assert.deepEqual(entries.map(entry => [entry.checked, entry.nextElementSibling.style.borderColor]),
 		[[false, 'default'], [false, 'auto']]);
 }
@@ -257,7 +258,8 @@ async function checkFlowOffloadControls() {
     const end = source.indexOf('function createProxyModeSection(', start);
     const create = new Function('E', '_', 'fs', 'view_asclash_utils', 'settingsFaq', 'setTimeout', 'clearTimeout', `
         const SETTINGS_DESCRIPTION_STYLE = '', SETTINGS_SUBHEADING_STYLE = '',
-            PANEL_BORDER = '', PANEL_STATUS_BG = '', PANEL_TEXT = '';
+            PANEL_BORDER = '', PANEL_STATUS_BG = '', PANEL_TEXT = '', PANEL_CARD_BG = '';
+        ${source.slice(source.indexOf('function settingsCardStyle('), source.indexOf('function settingsDisclosure('))}
         ${source.slice(start, end)}
         return createFlowOffloadControls();
     `);

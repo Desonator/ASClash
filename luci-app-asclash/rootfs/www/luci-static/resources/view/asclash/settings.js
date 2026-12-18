@@ -976,7 +976,7 @@ function createFlowOffloadControls(summary) {
     const check = E('button', { type: 'button', class: 'btn', click: () => action('check', mode.value) }, _('Check support'));
     const apply = E('button', { type: 'button', class: 'btn', click: () => action('apply', mode.value) }, _('Test and apply'));
     const confirm = E('button', { type: 'button', class: 'btn', style: 'display:none;', click: () => action('confirm') }, _('Keep settings'));
-    const panel = E('div', { class: 'cbi-section asclash-settings-subsection' }, [
+    const panel = E('section', { class: 'cbi-section', style: settingsCardStyle() }, [
         settingsFaq('flow-offload-faq',
             E('h4', { id: 'asclash-flow-offload-title', style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('Flow offload')),
             E('div', {}, [
@@ -1519,11 +1519,33 @@ function renderSettingsLayout(sections, footer) {
         setTimeout(update, 0);
         return group;
     });
-    return E('div', { class: 'asclash-settings-page' }, [
-        E('nav', { class: 'asclash-settings-nav', 'aria-label': _('Settings sections') }, sections.map(({ key, title, selected }, index) =>
-            E('a', { href: '#' + prefix + key, click: () => { if (selected) panels[index].open = true; } }, title))),
-        E('div', { class: 'asclash-settings-body' }, [...panels, footer])
+    const shortcut = E('select', { class: 'cbi-input-select', 'aria-label': _('Settings sections') }, [
+        E('option', { value: '' }, _('Settings sections')),
+        ...sections.map(({ key, title }) => E('option', { value: key }, title))
     ]);
+    shortcut.addEventListener('change', () => {
+        const index = sections.findIndex(section => section.key === shortcut.value);
+        shortcut.value = '';
+        if (index < 0) return;
+        const panel = panels[index];
+        if (sections[index].selected) panel.open = true;
+        panel.focus({ preventScroll: true });
+        panel.scrollIntoView({ block: 'start' });
+    });
+    const marker = E('div', { class: 'asclash-settings-scroll-start', 'aria-hidden': 'true' });
+    const navigation = E('nav', { class: 'asclash-settings-nav', hidden: '' },
+        E('div', { class: 'asclash-settings-nav-surface' }, shortcut));
+    if (typeof IntersectionObserver === 'function') {
+        const observer = new IntersectionObserver(([entry]) => {
+            if (!marker.isConnected) {
+                observer.disconnect();
+                return;
+            }
+            navigation.hidden = entry.isIntersecting || entry.boundingClientRect.top >= (entry.rootBounds?.top ?? 0);
+        });
+        observer.observe(marker);
+    }
+    return E('div', { class: 'asclash-settings-page' }, [marker, navigation, ...panels, footer]);
 }
 
 function revealSettingsField(field) {
@@ -1538,7 +1560,9 @@ function renderQuicPolicyStatus(container, saved, active) {
         E('span', {}, _('Saved QUIC policy: %s').format(policyLabel(saved))),
         E('span', {}, _('Last firewall check: %s').format(active === null ? _('Not checked') : policyLabel(active)))
     ];
-    if (active !== null && active !== saved)
+    const mismatch = active !== null && active !== saved;
+    container.dataset.tone = mismatch ? 'warning' : 'info';
+    if (mismatch)
         rows.push(E('strong', { 'data-state': 'warning' }, _('Restart required')));
     container.replaceChildren(...rows);
 }
@@ -1989,7 +2013,7 @@ function bindInstantPreference(control, action, errorText, afterSave) {
     return feedback;
 }
 
-function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState, diagnosticsVisible, profileVisible, fakeIPAssistant, fakeIPCaptureRest) {
+function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState, diagnosticsVisible, profileVisible, fakeIPAssistant, fakeIPCaptureRest, smartGroupNames) {
     const dns = E('div', { class: 'asclash-settings-fields' });
     const settingsContainer = E('div', { class: 'asclash-settings-fields' });
 
@@ -2021,16 +2045,9 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         'id': 'block_quic'
     });
 
-    const blockQuicLabel = E('label', {
-        'for': 'block_quic',
-        'style': cardStyle
-    }, [
-        E('span', { 'style': cardHeaderStyle }, [
-            blockQuicCheckbox,
-            E('span', '🚫 ' + _('Block QUIC traffic (UDP port 443)'))
-        ]),
-        E('span', { 'style': cardDescStyle },
-            _('When enabled, blocks QUIC traffic on UDP port 443. This can improve proxy effectiveness for some services like YouTube.'))
+    const blockQuicLabel = E('label', { for: 'block_quic', style: cardHeaderStyle }, [
+        blockQuicCheckbox,
+        E('span', {}, '🚫 ' + _('Block QUIC traffic (UDP port 443)'))
     ]);
 
     const forceDnsCheckbox = E('input', {
@@ -2060,9 +2077,13 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         E('div', { style: cardDescStyle }, _('Blocks external encrypted DNS on port 853 for IPv4 LAN clients. Devices in Direct access are exempt.'))
     ]));
     dns.appendChild(wanDnsRow);
-    dns.appendChild(blockQuicLabel);
-    const quicStatus = E('div', { class: 'asclash-settings-policy', role: 'status' });
-    dns.appendChild(quicStatus);
+    const quicStatus = E('div', { class: 'asclash-settings-note asclash-settings-policy', role: 'status' });
+    dns.appendChild(E('div', { style: cardStyle }, [
+        blockQuicLabel,
+        E('div', { style: cardDescStyle },
+            _('When enabled, blocks QUIC traffic on UDP port 443. This can improve proxy effectiveness for some services like YouTube.')),
+        quicStatus
+    ]));
 
     const tmpfsCheckbox = E('input', {
         'type': 'checkbox',
@@ -2095,12 +2116,16 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             smartWeightsCheckbox,
             E('span', '📊 ' + _('Show Smart group weights'))
         ]),
-        E('span', { 'style': cardDescStyle },
-            _('The core must support proxy groups with type: smart. If unsupported, this widget will be hidden on the Status page.'))
+        E('span', { 'style': cardDescStyle }, smartGroupNames === null
+            ? _('Could not read the configuration to detect Smart groups.')
+            : smartGroupNames.length === 0
+                ? _('Smart group is disabled in the configuration: no proxy group with type: smart was found.')
+                : _('The core must support proxy groups with type: smart. If unsupported, this widget will be hidden on the Status page.'))
     ]);
     smartWeightsCheckbox.checked = showSmartWeights;
-    smartWeightsLabel.appendChild(E('div', { style: cardDescStyle }, _('Applies immediately. No service restart is needed.')));
-    smartWeightsLabel.appendChild(bindInstantPreference(smartWeightsCheckbox, 'smart-weights', _('Could not save Smart group weights visibility.')));
+    smartWeightsCheckbox.disabled = !smartGroupNames?.length;
+    if (!smartWeightsCheckbox.disabled)
+        smartWeightsLabel.appendChild(bindInstantPreference(smartWeightsCheckbox, 'smart-weights', _('Could not save Smart group weights visibility.')));
     settingsContainer.appendChild(smartWeightsLabel);
 
     setTimeout(() => {
@@ -2264,12 +2289,13 @@ return view.extend({
             L.resolveDefault(fs.read('/opt/clash/.luci-smart-weights'), ''),
             L.resolveDefault(fs.read('/opt/clash/.luci-subscription-profile'), ''),
             L.resolveDefault(fs.read('/opt/clash/.luci-fakeip-assistant'), ''),
-            L.resolveDefault(fs.read('/opt/clash/.luci-fakeip-capture-rest'), '')
+            L.resolveDefault(fs.read('/opt/clash/.luci-fakeip-capture-rest'), ''),
+            L.resolveDefault(fs.read('/opt/clash/config.yaml').then(view_asclash_utils.extractSmartGroupNames), null)
         ]);
     },
 
     render: async function(data) {
-        const [interfaces, form, sourceState, diagnosticsVisible, smartWeightsPreference = '', profilePreference = '', fakeIPAssistant = '', fakeIPCaptureRest = ''] = data;
+        const [interfaces, form, sourceState, diagnosticsVisible, smartWeightsPreference = '', profilePreference = '', fakeIPAssistant = '', fakeIPCaptureRest = '', smartGroupNames = null] = data;
         if (form.busy) return renderSettingsBusy();
         if (form.error) return E('div', { class: 'alert-message error', role: 'alert' }, form.error);
         const { settings, settingsRevision } = form;
@@ -2334,7 +2360,8 @@ return view.extend({
             diagnosticsVisible,
             profilePreference.trim() !== 'false',
             fakeIPAssistant.trim() === 'true',
-            fakeIPCaptureRest.trim() === 'true'
+            fakeIPCaptureRest.trim() === 'true',
+            smartGroupNames
         );
         const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets, settings.directSubnetsUrl, settingsBaseline);
         const directSourcePortsSection = createDirectSourcePortsSection(settings.directSourcePorts);
@@ -2390,7 +2417,7 @@ return view.extend({
         }
         if (restartPending) showSaveFeedback('');
         const saveButton = E('button', {
-            'class': 'btn',
+            'class': 'btn asclash-settings-action-button',
             'click': async function() {
                 if (saveButton.disabled || restartButton.disabled) return;
                 saveButton.disabled = true;
@@ -2521,10 +2548,10 @@ return view.extend({
                 });
             }
         }, _('Clear All Interfaces'));
-        interfaceSelector.appendChild(clearButton);
+        interfaceSelector.appendChild(E('div', { class: 'asclash-settings-actions', style: 'margin-top:8px;' }, clearButton));
 
         const restartButton = E('button', {
-            'class': 'btn',
+            'class': 'btn asclash-settings-action-button',
             'click': async function() {
                 if (restartButton.disabled || saveButton.disabled) return;
                 restartButton.disabled = true;
@@ -2665,28 +2692,26 @@ return view.extend({
                 .asclash-subnet-source-rows { display:grid;gap:6px;min-width:0; }
                 .asclash-subnet-source-rows:empty { display:none; }
                 .asclash-settings-page {
-                    display:grid;grid-template-columns:minmax(10rem,13rem) minmax(0,1fr);gap:16px;
-                    align-items:start;min-width:0;color:${PANEL_TEXT};overflow-wrap:anywhere;
+                    min-width:0;color:${PANEL_TEXT};overflow-wrap:anywhere;
                 }
                 .asclash-settings-page input, .asclash-settings-page select,
                 .asclash-settings-page button { box-sizing:border-box;max-width:100%; }
                 .asclash-settings-page input:is([type=checkbox],[type=radio]) { width:auto;flex:none; }
                 .asclash-settings-page button { white-space:normal;overflow-wrap:anywhere; }
                 .asclash-settings-page [hidden] { display:none !important; }
-                .asclash-settings-nav {
-                    display:grid;gap:4px;position:sticky;top:12px;padding:6px;
-                    border:1px solid ${PANEL_BORDER};border-radius:6px;background:${PANEL_CARD_BG};
+                .asclash-settings-scroll-start { height:1px; }
+                .asclash-settings-nav { position:sticky;top:0;height:0;z-index:5; }
+                .asclash-settings-nav-surface {
+                    position:absolute;inset:0 0 auto;display:flex;justify-content:center;padding:6px;
+                    border:1px solid ${PANEL_BORDER};border-radius:6px;
+                    background:${light ? 'rgba(250,250,250,.96)' : 'rgba(36,36,36,.96)'};
+                    backdrop-filter:blur(8px);
                 }
-                .asclash-settings-nav a {
-                    padding:7px 8px;border-radius:4px;color:inherit;text-decoration:none;font-weight:600;
-                }
-                .asclash-settings-nav a:hover, .asclash-settings-nav a:focus-visible {
-                    background:${PANEL_SEL_BG};text-decoration:underline;
-                }
-                .asclash-settings-body { display:grid;gap:12px;min-width:0; }
+                .asclash-settings-nav select { min-width:0;max-width:100%; }
                 .asclash-settings-group {
                     display:grid;gap:8px;min-width:0;padding:12px;border:1px solid ${PANEL_BORDER};
-                    border-radius:6px;background:${PANEL_CARD_BG};scroll-margin-top:12px;
+                    border-radius:6px;background:${PANEL_CARD_BG};scroll-margin-top:4rem;
+                    margin:0 0 12px;
                 }
                 .asclash-settings-group > h2 { margin:0;font-size:1.18rem;line-height:1.35; }
                 details.asclash-settings-group { display:block;padding:0; }
@@ -2718,11 +2743,19 @@ return view.extend({
                 .asclash-settings-actions, .asclash-settings-policy {
                     display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-width:0;
                 }
-                .asclash-settings-policy { color:${PANEL_MUTED_TEXT}; }
-                .asclash-settings-policy [data-state=warning] { color:${light ? '#795000' : '#ffd078'}; }
-                @media (max-width:760px) {
-                    .asclash-settings-page { grid-template-columns:minmax(0,1fr);gap:10px; }
-                    .asclash-settings-nav { position:static;grid-template-columns:repeat(2,minmax(0,1fr)); }
+                .asclash-settings-actions { justify-content:center; }
+                .asclash-settings-page .asclash-settings-action-button {
+                    border:1px solid currentColor;
+                    color:${light ? '#1765ad' : '#80c4ff'};
+                }
+                .asclash-settings-note {
+                    margin:4px 0 0;padding:6px 9px;border-radius:4px;
+                    border-inline-start:3px solid ${light ? '#1765ad' : '#80c4ff'};
+                    background:${PANEL_STATUS_BG};color:inherit;
+                }
+                .asclash-settings-note[data-tone=warning] {
+                    border-inline-start-color:#ffc107;background:rgba(255,193,7,.13);
+                    color:${light ? '#795000' : '#ffd078'};
                 }
                 .asclash-settings-subsection {
                     border-top:1px solid ${PANEL_BORDER}; margin:12px 0 0; padding-top:10px;
@@ -2785,9 +2818,9 @@ return view.extend({
                         toggleSummary(_('Fake-IP filter assistant'), additionalSettings.preferences.querySelector('#fakeip-assistant').checked)
                     ],
                     content: [
-                    E('p', { class: 'asclash-settings-explanation' }, _('Applies immediately. No service restart is needed.')),
-                    additionalSettings.preferences
-                ] },
+                        E('p', { class: 'asclash-settings-note' }, _('Applies immediately. No service restart is needed.')),
+                        additionalSettings.preferences
+                    ] },
                 { key: 'apply', title: _('Saving and restarting'), content: [buttonContainer] }
             ], view_asclash_utils.createVersionFooter())
         ]);

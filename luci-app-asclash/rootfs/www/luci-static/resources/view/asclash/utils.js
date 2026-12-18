@@ -768,7 +768,91 @@ function githubSubnetListKey(value) {
     }
 }
 
+function yamlScalar(value) {
+    const text = String(value || '').trim().replace(/\s+#.*$/, '').replace(/,$/, '').trim();
+    if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))
+        return text.slice(1, -1);
+    return text;
+}
+
+function extractSmartGroupNames(configContent) {
+    const lines = String(configContent || '').split(/\r?\n/);
+    const smartAnchors = new Set();
+    const typeField = /(?:^|[,{])\s*(?:type|"type"|'type')\s*:\s*("[^"]*"|'[^']*'|[^,}#]+)/;
+    const readType = text => yamlScalar(text.match(typeField)?.[1]);
+
+    for (let i = 0; i < lines.length; i++) {
+        if (/^\s*#/.test(lines[i])) continue;
+        const anchor = lines[i].match(/&([A-Za-z0-9_-]+)/);
+        if (!anchor) continue;
+        let isSmart = readType(lines[i]) === 'smart';
+        const baseIndent = (lines[i].match(/^\s*/) || [''])[0].length;
+        for (let j = i + 1; !isSmart && j < lines.length; j++) {
+            const next = lines[j];
+            if (!next.trim() || /^\s*#/.test(next)) continue;
+            const indent = (next.match(/^\s*/) || [''])[0].length;
+            if (indent <= baseIndent) break;
+            if (readType(next) === 'smart') isSmart = true;
+        }
+        if (isSmart) smartAnchors.add(anchor[1]);
+    }
+
+    const names = new Set();
+    let inGroups = false;
+    let groupIndent = null;
+    let current = null;
+
+    function finishGroup() {
+        if (current?.name && (current.type ? current.type === 'smart' : current.smartMerge))
+            names.add(current.name);
+        current = null;
+    }
+
+    function inspectGroupFields(text) {
+        if (!current) return;
+        const nameMatch = text.match(/(?:^|[,{])\s*name\s*:\s*("[^"]*"|'[^']*'|[^,}#]+)/i);
+        if (nameMatch && !current.name) current.name = yamlScalar(nameMatch[1]);
+        current.type ||= readType(text);
+        const merge = text.match(/(?:^|[,{])\s*<<\s*:\s*(\[[^\]]*\]|\*[A-Za-z0-9_-]+)/);
+        const aliases = (merge?.[1] || '').matchAll(/\*([A-Za-z0-9_-]+)/g);
+        for (const alias of aliases) {
+            if (smartAnchors.has(alias[1])) current.smartMerge = true;
+        }
+    }
+
+    for (const line of lines) {
+        if (/^(?:proxy-groups|"proxy-groups"|'proxy-groups')\s*:\s*(?:#.*)?$/.test(line)) {
+            inGroups = true;
+            groupIndent = null;
+            continue;
+        }
+        if (inGroups && /^[^\s#-][^:]*:/.test(line)) {
+            finishGroup();
+            inGroups = false;
+            continue;
+        }
+        if (!inGroups || /^\s*#/.test(line) || !line.trim()) continue;
+
+        const item = line.match(/^(\s*)-\s*(.*)$/);
+        if (item) {
+            const indent = item[1].length;
+            if (groupIndent == null) groupIndent = indent;
+            if (indent === groupIndent) {
+                finishGroup();
+                current = { name: '', type: '', smartMerge: false };
+                inspectGroupFields(item[2]);
+                continue;
+            }
+        }
+        if (current) inspectGroupFields(line.trim());
+    }
+    finishGroup();
+    return Array.from(names);
+}
+
 return L.Class.extend({
+    yamlScalar,
+    extractSmartGroupNames,
     githubSubnetListKey,
     createVersionFooter: createVersionFooter,
     createFaq,
