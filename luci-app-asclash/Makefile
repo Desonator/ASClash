@@ -375,6 +375,9 @@ define Package/$(PKG_NAME)/postrm
 			if ! cmp -s "$$CRON_STAGE" "$$CRON_SNAPSHOT"; then
 				: > "$$CRON_RETRY" || exit 1
 				cmp -s "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
+				CRON_SAVED_ATTRS="$$(stat -c '%a:%u:%g' "$$CRON_SNAPSHOT")" || exit 1
+				CRON_CURRENT_ATTRS="$$(stat -c '%a:%u:%g' "$$CRON_FILE")" || exit 1
+				[ "$$CRON_SAVED_ATTRS" = "$$CRON_CURRENT_ATTRS" ] || exit 1
 				mv -f "$$CRON_STAGE" "$$CRON_FILE" || exit 1
 			fi
 		fi

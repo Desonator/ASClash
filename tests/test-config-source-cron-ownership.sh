@@ -24,8 +24,14 @@ if [ -e "$work/edit-during-read" ]; then
     printf '%s\n' '18 4 * * * /example-added-while-reading' >> "$work/crontabs/root"
 fi
 if [ -e "$work/chmod-during-read" ]; then
-    rm "$work/chmod-during-read"
-    chmod 0600 "$work/crontabs/root"
+    for input do
+        case "$input" in
+            "$work/crontabs/root.asclash-prev."*)
+                rm "$work/chmod-during-read"
+                chmod 0600 "$work/crontabs/root"
+                break ;;
+        esac
+    done
 fi
 EOF
 cat > "$work/bin/cron" <<'EOF'
@@ -177,6 +183,21 @@ cmp "$work/pre-postrm-lock-failure" "$cron"
 cmp "$work/expected-backup" "$work/clash/.dns_backup"
 run_postrm absent
 cmp "$work/expected" "$cron"
+
+printf '%s\n' "$source_line" "$rules_line" >> "$cron"
+chmod 0640 "$cron"
+cp "$cron" "$work/pre-postrm-chmod"
+: > "$work/chmod-during-read"
+if run_postrm absent 2>"$work/postrm-error"; then
+    echo 'postrm unexpectedly published a stale crontab mode' >&2
+    exit 1
+fi
+cmp "$work/pre-postrm-chmod" "$cron"
+[ "$(stat -c %a "$cron")" = 600 ]
+run_postrm absent
+cmp "$work/expected" "$cron"
+[ "$(stat -c %a "$cron")" = 600 ]
+[ ! -e "$work/source-cron.retry" ]
 
 printf '%s\n' "$rules_line" >> "$cron"
 : > "$work/cron-calls"
