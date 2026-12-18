@@ -74,15 +74,20 @@ sh "$work/worker" source sync-cron
 grep -q 'ASCLASH:CONFIG-SOURCE' "$work/postrm"
 user_rules='6 4 * * * /usr/bin/flock -n /tmp/custom-rules.lock /opt/clash/bin/clash-rules update'
 printf '%s\n' "$user_job" "$user_rules" "# $rules_line" > "$work/expected"
-cat "$work/expected" > "$cron"
-printf '%s\n' "$source_line" "* * * * * $source_job" "$rules_line" "$recover_line" >> "$cron"
 printf '%s\n' 'DNS_SERVER=127.0.0.1#7874' 'DNS_SERVER_OWNED=1' > "$work/expected-backup"
 cp "$work/expected-backup" "$work/clash/.dns_backup"
-touch "$work/recovery-status"
-(
+run_postrm() (
+    watch_state="$1"
     set -- remove
     PKG_UPGRADE= IPKG_INSTROOT=
-    ubus() { :; }
+    ubus() {
+        case "$3:$watch_state" in
+            list:absent) printf '{\n}\n' ;;
+            list:present|list:delete-failed) printf '%s\n' '{"asclash-recovery":{"instances":{"timer":{"running":true}}}}' ;;
+            delete:present) : > "$work/timer-deleted" ;;
+            *) return 1 ;;
+        esac
+    }
     rm() {
         for file do
             case "$file" in
@@ -94,9 +99,27 @@ touch "$work/recovery-status"
     }
     . "$work/postrm"
 )
-cmp "$work/expected" "$cron"
-[ ! -e "$work/recovery-status" ]
-cmp "$work/expected-backup" "$work/clash/.dns_backup"
+for watch_state in delete-failed list-failed absent present; do
+    cat "$work/expected" > "$cron"
+    printf '%s\n' "$source_line" "* * * * * $source_job" "$rules_line" "$recover_line" >> "$cron"
+    printf '%s\n' '123|monitoring||' > "$work/recovery-status"
+    case "$watch_state" in
+        *-failed)
+            if run_postrm "$watch_state" 2>"$work/postrm-error"; then
+                echo "postrm unexpectedly succeeded when the watchdog operation failed" >&2
+                exit 1
+            fi
+            grep -Fxq '123|monitoring||' "$work/recovery-status"
+            grep -Fq 'could not stop the DNS recovery timer' "$work/postrm-error"
+            [ ! -e "$work/timer-deleted" ] ;;
+        *)
+            run_postrm "$watch_state"
+            [ ! -e "$work/recovery-status" ] ;;
+    esac
+    cmp "$work/expected" "$cron"
+    cmp "$work/expected-backup" "$work/clash/.dns_backup"
+done
+[ -e "$work/timer-deleted" ]
 
 # Keep the stock firewall refresh, removing only the old recovery entry.
 "$REAL_AWK" '/^define .*\/postinst$/ { postinst=1 }

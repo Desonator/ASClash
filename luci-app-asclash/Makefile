@@ -332,8 +332,15 @@ define Package/$(PKG_NAME)/postrm
 [ "$${PKG_UPGRADE:-}" != "1" ] || exit 0
 [ "$${1:-}" != "upgrade" ] || exit 0
 [ -n "$$IPKG_INSTROOT" ] || {
-	ubus call service delete '{"name":"asclash-recovery"}' >/dev/null 2>&1 || true
-	rm -f /tmp/asclash-recovery-status
+	RECOVERY_STOP_RC=0
+	if WATCH_STATUS=$$(ubus call service list '{"name":"asclash-recovery"}') &&
+	   { [ "$$(printf '%s\n' "$$WATCH_STATUS" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $$0 }')" = '{}' ] ||
+	     ubus call service delete '{"name":"asclash-recovery"}' >/dev/null; }; then
+		rm -f /tmp/asclash-recovery-status || RECOVERY_STOP_RC=1
+	else
+		echo "ASClash: could not stop the DNS recovery timer" >&2
+		RECOVERY_STOP_RC=1
+	fi
 	# Remove the exact cron entries emitted by ASClash releases.
 	CRON_FILE="/etc/crontabs/root"
 	(
@@ -372,7 +379,8 @@ define Package/$(PKG_NAME)/postrm
 	rm -f /opt/clash/.config.yaml.upgrade.bak
 	rm -f /etc/hotplug.d/iface/40-clash
 	rm -f /etc/hotplug.d/net/99-clash-tun
-	rm -f /etc/apk/protected_paths.d/asclash.list /etc/apk/protected_paths.d/ssclash.list
+	rm -f /etc/apk/protected_paths.d/asclash.list /etc/apk/protected_paths.d/ssclash.list || exit 1
+	exit "$$RECOVERY_STOP_RC"
 }
 endef
 
