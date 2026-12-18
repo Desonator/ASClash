@@ -12,7 +12,7 @@ const utils = new Function('L', 'rpc', 'E', '_', utilsSource)(
 const slice = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
 function E(tag, attrs, content) {
     const node = {
-        tag, attrs: { ...attrs }, style: { setProperty(name, value) { this[name] = value; } },
+        tag, id: attrs?.id, attrs: { ...attrs }, style: { setProperty(name, value) { this[name] = value; } },
         dataset: {}, value: '', children: Array.isArray(content) ? content : [content],
         addEventListener(name, callback) { this.attrs[name] = callback; },
         dispatchEvent(event) { this.attrs[event.type]?.(event); },
@@ -34,6 +34,7 @@ const create = new Function('E', '_', 'settingsFaq', 'readSettingsSnapshot', 'vi
     `const PANEL_BORDER_ITEM = '#444', PANEL_ITEM_BG = '#222', PANEL_TEXT = '#ddd', SETTINGS_SUBHEADING_STYLE = '';
     const PANEL_BORDER = '#666', PANEL_MUTED_TEXT = '#999', SETTINGS_DESCRIPTION_STYLE = '';
     ${slice('function normalizeDirectSourcePorts', 'async function loadSettings')}
+    ${slice('function settingsControl', 'function createFlowOffloadControls')}
     ${slice('function settingsChanged', 'function settingsCardStyle')}
     ${slice('function renderSettingsLayout', 'function uniqueGithubSubnetLists')}
     ${slice('function uniqueGithubSubnetLists', 'function updateDiagnosticsMenu')}
@@ -140,7 +141,8 @@ assert.equal(quic.dataset.tone, 'info');
 assert.deepEqual(quic.children.map(child => child.children[0]),
     ['Saved QUIC policy: QUIC blocked', 'Last firewall check: Not checked']);
 controls.renderQuicPolicyStatus(quic, true, true);
-assert.equal(quic.children.length, 2);
+assert.deepEqual(quic.children.map(child => child.children[0]),
+    ['Saved QUIC policy: QUIC blocked', 'Firewall matches saved settings']);
 assert.deepEqual(utils.extractSmartGroupNames(`
 templates:
   smart: &smart { type: smart }
@@ -165,6 +167,8 @@ for (const groups of [null, [], ['Inline']]) {
     assert.equal(smartWeights.disabled, !groups?.length);
     assert.equal(typeof smartWeights.attrs.change === 'function', !!groups?.length);
     assert.equal(preferences.attrs.class, 'asclash-settings-rows');
+    assert.ok(find(dns, node => node.tag === 'label' && node.attrs.for === 'block_quic' &&
+        node.attrs.class === 'asclash-settings-control'), 'QUIC uses the same checkbox alignment as other options');
     const quicCard = dns.children.find(card => find(card, node => node.attrs.id === 'block_quic'));
     assert.ok(quicCard.children.includes(quicStatus), 'QUIC policy feedback belongs inside the QUIC card');
 }

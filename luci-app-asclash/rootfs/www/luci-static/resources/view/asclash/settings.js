@@ -129,38 +129,23 @@ async function getNetworkInterfaces() {
 
 function createInterfaceEntry(name) {
     let category = 'other';
-    let icon = '🔗';
-
-    if (name.match(/\.\d+$/)) {
+    if (/\.\d+$/.test(name) || /^(br-|bridge|eth|lan|switch|bond|team)/.test(name)) {
         category = 'ethernet';
-        icon = '🏷️';
-    } else if (name.match(/^(br-|bridge)/)) {
-        category = 'ethernet';
-        icon = '🔀';
-    } else if (name.match(/^(eth|lan|switch|bond|team)/)) {
-        category = 'ethernet';
-        icon = '🌐';
     } else if (name.match(/^(wlan|wifi|ath|phy|ra|mt|rtl|iwl)/)) {
         category = 'wifi';
-        icon = '📶';
     } else if (name.match(/^(wan|ppp|modem|3g|4g|5g|lte|gsm|cdma|hsdpa|hsupa|umts)/)) {
         category = 'wan';
-        icon = '🌍';
     } else if (name.match(/^(tun|tap|vpn|wg|nord|express|surf|pia|ovpn|openvpn|l2tp|pptp|sstp|ikev2|ipsec)/)) {
         category = 'vpn';
-        icon = '🔐';
     } else if (name.match(/^(usb|rndis|cdc|ecm|ncm|qmi|rmnet|mbim)/)) {
         category = 'usb';
-        icon = '🔌';
     } else if (name.match(/^(veth|macvlan|ipvlan|dummy|vrf|vcan|vxcan)/)) {
         category = 'virtual';
-        icon = '💭';
     }
     return {
         name: name,
         description: name,
-        category: category,
-        icon: icon
+        category: category
     };
 }
 
@@ -852,92 +837,28 @@ let PANEL_TEXT = '#1f2937';
 const SETTINGS_HEADING_STYLE = 'font-size:1.1rem;line-height:1.35;font-weight:600;';
 const SETTINGS_SUBHEADING_STYLE = 'font-size:0.95rem;line-height:1.35;font-weight:600;';
 const SETTINGS_DESCRIPTION_STYLE = 'font-size:13px;line-height:1.4;';
-const SETTINGS_LABEL_STYLE = SETTINGS_DESCRIPTION_STYLE + 'font-weight:400;';
 let PANEL_MUTED_TEXT = '#4b5563';
 let PANEL_INPUT_STYLE = 'background: #fff; color: #1f2937; border-color: #93c5fd;';
 let PANEL_CARD_BG = '#f9f9f9';
 let PANEL_ITEM_BG = 'white';
 let PANEL_SEL_BG = '#f0f8ff';
-let PANEL_AUTO_BG = '#f8fff8';
-let PANEL_CHK_BG = '#e6f3ff';
 let PANEL_BORDER = '#ddd';
 let PANEL_BORDER_ITEM = '#ccc';
 let PANEL_STATUS_BG = '#f8f9fa';
-let PANEL_STATUS_GREEN = '#e8f5e8';
-let PANEL_STATUS_TEXT_GREEN = '#155724';
+
+function settingsControl(input, text) {
+    return E('label', { for: input.id, class: 'asclash-settings-control' }, [input, E('span', {}, text)]);
+}
 
 function createModeSelector(currentMode) {
-    const container = E('div');
-    const modeContainer = E('div', { style: 'margin:10px 0;' });
-
-    const excludeRadio = E('input', {
-        'type': 'radio', 'id': 'mode_exclude', 'name': 'interface_mode', 'value': 'exclude'
-    });
-
-    const excludeLabel = E('label', {
-        'for': 'mode_exclude',
-        'style': 'display: block; padding: 12px; border: 2px solid ' + PANEL_BORDER + '; border-radius: 6px; margin-bottom: 10px; cursor: pointer; background: ' + PANEL_ITEM_BG + '; color: ' + PANEL_TEXT + ';'
-    }, [
-        E('div', { 'style': 'display: flex; align-items: flex-start; gap: 10px;' }, [
-            excludeRadio,
-            E('div', {}, [
-                E('strong', { 'style': 'display: block; margin-bottom: 5px;' },
-                    '⭕ ' + _('Exclude Mode (Universal approach)')),
-                E('div', { 'style': SETTINGS_DESCRIPTION_STYLE + 'color:' + PANEL_MUTED_TEXT + ';' },
-                    _('Process traffic from ALL interfaces except selected ones. Automatically detects and excludes WAN. Recommended for most users.'))
-            ])
-        ])
-    ]);
-
-    const explicitRadio = E('input', {
-        'type': 'radio', 'id': 'mode_explicit', 'name': 'interface_mode', 'value': 'explicit'
-    });
-
-    const explicitLabel = E('label', {
-        'for': 'mode_explicit',
-        'style': 'display: block; padding: 12px; border: 2px solid ' + PANEL_BORDER + '; border-radius: 6px; cursor: pointer; background: ' + PANEL_ITEM_BG + '; color: ' + PANEL_TEXT + ';'
-    }, [
-        E('div', { 'style': 'display: flex; align-items: flex-start; gap: 10px;' }, [
-            explicitRadio,
-            E('div', {}, [
-                E('strong', { 'style': 'display: block; margin-bottom: 5px;' },
-                    '🎯 ' + _('Explicit Mode (Precise control)')),
-                E('div', { 'style': SETTINGS_DESCRIPTION_STYLE + 'color:' + PANEL_MUTED_TEXT + ';' },
-                    _('Process traffic ONLY from selected interfaces. More secure but requires manual configuration. Recommended for advanced users.'))
-            ])
-        ])
-    ]);
-
-    explicitRadio.checked = currentMode === 'explicit';
-    excludeRadio.checked = !explicitRadio.checked;
-    updateLabels();
-
-    function updateLabels() {
-        if (excludeRadio.checked) {
-            excludeLabel.style.borderColor = '#0066cc';
-            excludeLabel.style.backgroundColor = PANEL_SEL_BG;
-            excludeLabel.style.color = PANEL_TEXT;
-            explicitLabel.style.borderColor = PANEL_BORDER;
-            explicitLabel.style.backgroundColor = PANEL_ITEM_BG;
-            explicitLabel.style.color = PANEL_TEXT;
-        } else if (explicitRadio.checked) {
-            explicitLabel.style.borderColor = '#0066cc';
-            explicitLabel.style.backgroundColor = PANEL_SEL_BG;
-            explicitLabel.style.color = PANEL_TEXT;
-            excludeLabel.style.borderColor = PANEL_BORDER;
-            excludeLabel.style.backgroundColor = PANEL_ITEM_BG;
-            excludeLabel.style.color = PANEL_TEXT;
-        }
-    }
-
-    excludeRadio.addEventListener('change', updateLabels);
-    explicitRadio.addEventListener('change', updateLabels);
-
-    modeContainer.appendChild(excludeLabel);
-    modeContainer.appendChild(explicitLabel);
-    container.appendChild(modeContainer);
-
-    return container;
+    return E('div', { class: 'asclash-interface-modes', role: 'group', 'aria-label': _('Interface Processing Mode') }, [
+        ['exclude', _('All except excluded interfaces')],
+        ['explicit', _('Selected interfaces only')]
+    ].map(([mode, title]) => {
+        const input = E('input', { type: 'radio', id: 'mode_' + mode, name: 'interface_mode', value: mode });
+        input.checked = (currentMode === 'explicit' ? 'explicit' : 'exclude') === mode;
+        return settingsControl(input, title);
+    }));
 }
 
 function createFlowOffloadControls(reportSummary) {
@@ -1216,69 +1137,22 @@ function createTunStackSection(currentTunStack) {
 }
 
 function createAutoDetectOptions(currentMode, autoDetectLan, autoDetectWan) {
-    const container = E('div', {
-        'id': 'auto-detect-container',
-        'class': 'cbi-section'
-    });
-
-    container.appendChild(E('h3', { style: SETTINGS_HEADING_STYLE }, _('Automatic Interface Detection')));
-
-    const optionsContainer = E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr);gap:10px;' });
-    const detectionHintStyle = 'padding:6px 10px;background:' + PANEL_STATUS_GREEN +
-        ';color:' + PANEL_STATUS_TEXT_GREEN + ';border-left:3px solid #28a745;border-radius:3px;font-size:12px;';
-
-    const lanContainer = E('div', {
-        'id': 'auto-detect-lan-container',
-        'style': currentMode === 'exclude' ? 'display: none;' : 'display: block;'
-    });
-
-    const autoDetectLanCheckbox = E('input', {
-        'type': 'checkbox',
-        'id': 'auto_detect_lan'
-    });
-
-    const autoDetectLanLabel = E('label', {
-        'for': 'auto_detect_lan',
-        'style': 'display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid ' + PANEL_BORDER + '; border-radius: 4px; background: ' + PANEL_CARD_BG + '; color: ' + PANEL_TEXT + '; cursor: pointer;'
-    }, [
-        autoDetectLanCheckbox,
-        E('span', '🔍 ' + _('Automatically detect LAN bridge interface'))
-    ]);
-
-    lanContainer.appendChild(autoDetectLanLabel);
-    lanContainer.appendChild(E('div', { id: 'lan-detection-info', style: detectionHintStyle }));
-    lanContainer.appendChild(E('div', { 'class': 'cbi-section-descr', 'style': SETTINGS_DESCRIPTION_STYLE + 'margin-top:5px;' },
-        _('When enabled, automatically finds the main LAN bridge. Disable to manually select specific interfaces.')));
-
-    const wanContainer = E('div', {
-        'id': 'auto-detect-wan-container',
-        'style': currentMode === 'explicit' ? 'display: none;' : 'display: block;'
-    });
-
-    const autoDetectWanCheckbox = E('input', {
-        'type': 'checkbox',
-        'id': 'auto_detect_wan'
-    });
-
-    const autoDetectWanLabel = E('label', {
-        'for': 'auto_detect_wan',
-        'style': 'display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid ' + PANEL_BORDER + '; border-radius: 4px; background: ' + PANEL_CARD_BG + '; color: ' + PANEL_TEXT + '; cursor: pointer;'
-    }, [
-        autoDetectWanCheckbox,
-        E('span', '🔍 ' + _('Automatically detect WAN interface'))
-    ]);
-
-    wanContainer.appendChild(autoDetectWanLabel);
-    wanContainer.appendChild(E('div', { id: 'wan-detection-info', style: detectionHintStyle }));
-    wanContainer.appendChild(E('div', { 'class': 'cbi-section-descr', 'style': SETTINGS_DESCRIPTION_STYLE + 'margin-top:5px;' },
-        _('When enabled, automatically detects and excludes WAN interface. Disable to manually select interfaces to exclude.')));
-
-    optionsContainer.appendChild(lanContainer);
-    optionsContainer.appendChild(wanContainer);
-    container.appendChild(optionsContainer);
-
+    const autoDetectLanCheckbox = E('input', { type: 'checkbox', id: 'auto_detect_lan' });
+    const autoDetectWanCheckbox = E('input', { type: 'checkbox', id: 'auto_detect_wan' });
     autoDetectLanCheckbox.checked = autoDetectLan;
     autoDetectWanCheckbox.checked = autoDetectWan;
+    const container = E('div', { id: 'auto-detect-container' }, [
+        E('div', { id: 'auto-detect-lan-container' }, [
+            settingsControl(autoDetectLanCheckbox, _('Automatically detect LAN bridge interface')),
+            E('div', { id: 'lan-detection-info', class: 'asclash-settings-control-note' })
+        ]),
+        E('div', { id: 'auto-detect-wan-container' }, [
+            settingsControl(autoDetectWanCheckbox, _('Automatically detect WAN interface')),
+            E('div', { id: 'wan-detection-info', class: 'asclash-settings-control-note' })
+        ])
+    ]);
+    container.children[0].hidden = currentMode === 'exclude';
+    container.children[1].hidden = currentMode === 'explicit';
 
     async function handleAutoDetectChange(isChecked, type) {
         if (isChecked) return;
@@ -1291,15 +1165,7 @@ function createAutoDetectOptions(currentMode, autoDetectLan, autoDetectWan) {
                 const checkbox = document.getElementById('iface_' + detectedInterfaceName);
                 if (checkbox && checkbox.checked) {
                     checkbox.checked = false;
-                    const label = checkbox.nextElementSibling;
-                    label.style.borderColor = PANEL_BORDER_ITEM;
-                    label.style.backgroundColor = PANEL_ITEM_BG;
-                    label.style.color = PANEL_TEXT;
-
-                    const autoIndicator = label.querySelector('.auto-indicator');
-                    if (autoIndicator) {
-                        autoIndicator.remove();
-                    }
+                    checkbox.nextElementSibling.querySelector('.auto-indicator').hidden = true;
                     settingsChanged(checkbox);
                 }
             }
@@ -1321,21 +1187,13 @@ function createAutoDetectOptions(currentMode, autoDetectLan, autoDetectWan) {
 
 function createInterfaceSelector(interfaces, selectedInterfaces, settings) {
     const currentMode = settings.mode;
-    const container = E('div', {
-        'id': 'interface-selector',
-        'class': 'cbi-section'
-    });
+    const container = E('div', { id: 'interface-selector', class: 'asclash-interface-selector' });
 
     const title = currentMode === 'explicit'
         ? _('Select interfaces to process')
         : _('Select interfaces to exclude');
 
-    const description = currentMode === 'explicit'
-        ? _('Traffic from these interfaces will be processed by the proxy.')
-        : _('Traffic from these interfaces will bypass the proxy (direct routing).');
-
-    container.appendChild(E('h3', { style: SETTINGS_HEADING_STYLE }, title));
-    container.appendChild(E('div', { 'class': 'cbi-section-descr', 'style': SETTINGS_DESCRIPTION_STYLE }, description));
+    container.appendChild(E('h4', { style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, title));
 
     const groupedInterfaces = {};
     const categoryNames = {
@@ -1363,101 +1221,26 @@ function createInterfaceSelector(interfaces, selectedInterfaces, settings) {
         groupedInterfaces[iface.category].push(iface);
     });
 
-    const mainContainer = E('div', { 'style': 'margin: 15px 0;' });
-
-    function updateLabelStyle(checkbox, label, ifaceName, detectedInterface) {
-        const isAutoDetected = ifaceName === detectedInterface;
-        if (isAutoDetected) {
-            label.style.borderColor = '#28a745';
-            label.style.backgroundColor = PANEL_AUTO_BG;
-            label.style.color = PANEL_TEXT;
-        } else if (checkbox.checked) {
-            label.style.borderColor = '#0066cc';
-            label.style.backgroundColor = PANEL_CHK_BG;
-            label.style.color = PANEL_TEXT;
-        } else {
-            label.style.borderColor = PANEL_BORDER_ITEM;
-            label.style.backgroundColor = PANEL_ITEM_BG;
-            label.style.color = PANEL_TEXT;
-        }
-    }
-
     const autoDetectEnabled = currentMode === 'explicit' ? settings.autoDetectLan : settings.autoDetectWan;
     const detectedInterface = autoDetectEnabled
         ? (currentMode === 'explicit' ? settings.detectedLan : settings.detectedWan)
         : null;
-
-    Object.keys(groupedInterfaces).forEach(function(category) {
-        if (groupedInterfaces[category].length === 0) return;
-
-        const groupContainer = E('div', {
-            'class': 'cbi-section',
-            'style': 'margin-bottom: 5px; border: 1px solid ' + PANEL_BORDER + '; border-radius: 4px; padding: 0 8px 8px 8px; background-color: ' + PANEL_CARD_BG + '; color: ' + PANEL_TEXT + ';'
-        });
-
-        const groupTitle = E('h4', {
-            'style': 'color: ' + PANEL_TEXT + '; font-size: 13px;'
-        }, categoryNames[category] || category);
-
-        groupContainer.appendChild(groupTitle);
-
-        const interfaceGrid = E('div', {
-            'style': 'display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,160px),1fr));gap:6px;'
-        });
-        groupedInterfaces[category].forEach(function(iface) {
-            const isChecked = selectedInterfaces.includes(iface.name);
-
-            const checkbox = E('input', {
-                'type': 'checkbox',
-                'id': 'iface_' + iface.name,
-                'value': iface.name,
-                'style': 'position: absolute; left: 6px; top: 50%; transform: translateY(-50%); z-index: 2; margin: 0; vertical-align: middle;'
-            });
-
-            const label = E('label', {
-                'for': 'iface_' + iface.name,
-                'style': 'display: flex; align-items: center; padding: 6px 6px 6px 24px; border: 1px solid ' + PANEL_BORDER_ITEM + '; border-radius: 3px; cursor: pointer; background-color: ' + PANEL_ITEM_BG + '; color: ' + PANEL_TEXT + '; transition: all 0.15s ease; font-size: 13px; min-height: 32px; position: relative; line-height: 1.2;'
-            }, [
-                E('span', { 'style': 'margin-right: 6px; font-size: 14px; flex-shrink: 0;' }, iface.icon),
-                E('span', { 'style': 'font-weight: 500; flex-grow: 1;' }, iface.description)
-            ]);
-
-            const wrapper = E('div', { 'style': 'position: relative;' }, [checkbox, label]);
-
-            checkbox.checked = isChecked;
-            updateLabelStyle(checkbox, label, iface.name, detectedInterface);
-
-            if (iface.name === detectedInterface) {
-                const autoIndicator = E('span', {
-                    'class': 'auto-indicator',
-                    'style': 'margin-left: 4px; font-size: 10px; color: #28a745; font-weight: bold;'
-                }, '● ' + _('AUTO'));
-                label.appendChild(autoIndicator);
-            }
-
-            checkbox.addEventListener('change', function() {
-                updateLabelStyle(this, label, iface.name, detectedInterface);
-            });
-
-            label.addEventListener('mouseover', function() {
-                if (iface.name === detectedInterface) {
-                    this.style.backgroundColor = PANEL_AUTO_BG;
-                } else if (!checkbox.checked) {
-                    this.style.borderColor = '#0066cc';
-                    this.style.backgroundColor = PANEL_SEL_BG;
-                }
-            });
-
-            label.addEventListener('mouseout', function() {
-                updateLabelStyle(checkbox, label, iface.name, detectedInterface);
-            });
-
-            interfaceGrid.appendChild(wrapper);
-        });
-
-        groupContainer.appendChild(interfaceGrid);
-        mainContainer.appendChild(groupContainer);
-    });
+    const mainContainer = E('div', { class: 'asclash-interface-groups' },
+        Object.entries(groupedInterfaces).map(([category, members]) =>
+            E('div', { class: 'asclash-interface-group' }, [
+                E('h5', {}, categoryNames[category] || category),
+                E('div', { class: 'asclash-interface-grid' }, members.map(iface => {
+                    const checkbox = E('input', { type: 'checkbox', id: 'iface_' + iface.name, value: iface.name });
+                    checkbox.checked = selectedInterfaces.includes(iface.name);
+                    const automatic = E('small', { class: 'auto-indicator' }, _('AUTO'));
+                    automatic.hidden = iface.name !== detectedInterface;
+                    return E('div', { class: 'asclash-interface-option' }, [
+                        checkbox,
+                        E('label', { for: checkbox.id }, [E('span', {}, iface.description), automatic])
+                    ]);
+                }))
+            ])
+        ));
 
     container.appendChild(mainContainer);
     return container;
@@ -1480,16 +1263,6 @@ function settingsCardStyle() {
         PANEL_BORDER + ';border-radius:6px;background:' + PANEL_CARD_BG + ';';
 }
 
-function settingsDisclosure(title, children, titleStyle = SETTINGS_HEADING_STYLE) {
-    return E('details', { class: 'asclash-settings-disclosure' }, [
-        E('summary', { style: titleStyle }, [
-            E('span', {}, title),
-            E('span', { class: 'asclash-settings-chevron', 'aria-hidden': 'true' })
-        ]),
-        ...children
-    ]);
-}
-
 function renderSettingsLayout(sections, footer, updateDraftStatus) {
     const prefix = 'asclash-settings-';
     const panels = sections.map(({ key, title, description, selected, content }) => {
@@ -1503,9 +1276,8 @@ function renderSettingsLayout(sections, footer, updateDraftStatus) {
             E('span', { id: id + '-title', class: 'asclash-settings-group-title' }, title),
             choices
         ]);
-        const group = E('details', attrs, [summary, E('div', { class: 'asclash-settings-group-content' }, [
-            E('p', { class: 'asclash-settings-explanation' }, description), ...content
-        ])]);
+        const group = E('details', attrs, [summary, E('div', { class: 'asclash-settings-group-content' }, description
+            ? [E('p', { class: 'asclash-settings-explanation' }, description), ...content] : content)]);
         const update = () => { choices.textContent = selected().join(' · '); };
         group.addEventListener('toggle', update);
         group.addEventListener('change', update);
@@ -1582,7 +1354,8 @@ function renderQuicPolicyStatus(container, saved, active) {
     const policyLabel = blocked => blocked ? _('QUIC blocked') : _('QUIC allowed');
     const rows = [
         E('span', {}, _('Saved QUIC policy: %s').format(policyLabel(saved))),
-        E('span', {}, _('Last firewall check: %s').format(active === null ? _('Not checked') : policyLabel(active)))
+        E('span', {}, active === saved ? _('Firewall matches saved settings')
+            : _('Last firewall check: %s').format(active === null ? _('Not checked') : policyLabel(active)))
     ];
     const mismatch = active !== null && active !== saved;
     container.dataset.tone = mismatch ? 'warning' : 'info';
@@ -2051,21 +1824,18 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const settingsContainer = E('div', { class: 'asclash-settings-rows' });
 
     const row = { class: 'asclash-settings-row' };
-    const cardHeaderStyle = 'display:flex;align-items:center;gap:8px;min-width:0;margin:0;';
-    const cardDescStyle = SETTINGS_DESCRIPTION_STYLE + 'color:var(--text-color-medium,' + PANEL_MUTED_TEXT + ');';
+    const help = { class: 'asclash-settings-control-note' };
 
     const wanDnsCheckbox = E('input', { type: 'checkbox', id: 'wan_dns_enabled' });
     wanDnsCheckbox.checked = !!wanDnsEnabled;
 
-    const wanDnsHelp = E('div', { style: cardDescStyle },
+    const wanDnsHelp = E('div', help,
         E('code', '- udp://127.0.0.1:' + (wanDnsPort || '1053')));
     wanDnsHelp.hidden = !wanDnsCheckbox.checked;
     wanDnsCheckbox.addEventListener('change', () => { wanDnsHelp.hidden = !wanDnsCheckbox.checked; });
     const wanDnsRow = E('div', row, [
         settingsFaq('wan-dns-faq',
-            E('label', { for: 'wan_dns_enabled', style: cardHeaderStyle }, [
-                wanDnsCheckbox, E('span', {}, _('DNS via WAN'))
-            ]),
+            settingsControl(wanDnsCheckbox, _('DNS via WAN')),
             E('div', {}, [
                 E('p', {}, _('Shares the DNS listener used by DIRECT devices and exposes it on loopback. To use it in the core, add the following line to the desired DNS resolver list in config.yaml.')),
                 E('p', {}, _('The listener sends queries to WAN DNS servers. Adding it alongside other resolvers allows Mihomo to use it according to that resolver list and its DNS policy. Use Test WAN DNS in Diagnostics to check that the listener answers.'))
@@ -2078,10 +1848,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         'id': 'block_quic'
     });
 
-    const blockQuicLabel = E('label', { for: 'block_quic', style: cardHeaderStyle }, [
-        blockQuicCheckbox,
-        E('span', {}, _('Block QUIC traffic (UDP port 443)'))
-    ]);
+    const blockQuicLabel = settingsControl(blockQuicCheckbox, _('Block QUIC traffic (UDP port 443)'));
 
     const forceDnsCheckbox = E('input', {
         'type': 'checkbox',
@@ -2089,32 +1856,25 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     });
     const forceDnsRow = E('div', row, [
         settingsFaq('force-dns-faq',
-            E('label', { for: 'force_dns_redirect', style: cardHeaderStyle }, [
-                forceDnsCheckbox,
-                E('span', {}, _('Force client DNS through the router (TCP/UDP 53)'))
-            ]),
+            settingsControl(forceDnsCheckbox, _('Force client DNS through the router (TCP/UDP 53)')),
             _('Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. This redirect applies only to port 53.'))
     ]);
     dns.appendChild(forceDnsRow);
     const blockEncryptedDnsCheckbox = E('input', { type: 'checkbox', id: 'block_encrypted_dns' });
     dns.appendChild(E('div', row, [
         settingsFaq('encrypted-dns-faq',
-            E('label', { for: 'block_encrypted_dns', style: cardHeaderStyle }, [
-                blockEncryptedDnsCheckbox,
-                E('span', {}, _('Block DoT and DoQ (TCP/UDP 853)'))
-            ]),
+            settingsControl(blockEncryptedDnsCheckbox, _('Block DoT and DoQ (TCP/UDP 853)')),
             E('div', {}, [
                 E('p', {}, _('Blocks external IPv4 DoT and DoQ on port 853 for clients on the detected LAN bridge, including its Wi-Fi clients. Devices selected for direct access and the router itself are exempt.')),
                 E('p', {}, _('Use with forced DNS to route ordinary DNS to the router. Clients with a strict Private DNS provider may lose DNS access until they change their settings. This option does not block DoH or IPv6.'))
             ])),
-        E('div', { style: cardDescStyle }, _('Blocks external encrypted DNS on port 853 for IPv4 LAN clients. Devices in Direct access are exempt.'))
+        E('div', help, _('Blocks external encrypted DNS on port 853 for IPv4 LAN clients. Devices in Direct access are exempt.'))
     ]));
     dns.appendChild(wanDnsRow);
     const quicStatus = E('div', { class: 'asclash-settings-note asclash-settings-policy', role: 'status' });
     dns.appendChild(E('div', row, [
         blockQuicLabel,
-        E('div', { style: cardDescStyle },
-            _('When enabled, blocks QUIC traffic on UDP port 443. This can improve proxy effectiveness for some services like YouTube.')),
+        E('div', help, _('Can help when proxying services such as YouTube.')),
         quicStatus
     ]));
 
@@ -2124,11 +1884,8 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     });
 
     const storage = E('div', row, [
-        E('label', { for: 'use_tmpfs_rules', style: cardHeaderStyle }, [
-            tmpfsCheckbox,
-            E('span', {}, _('Store rules and proxy providers in RAM (tmpfs)'))
-        ]),
-        E('span', { 'style': cardDescStyle },
+        settingsControl(tmpfsCheckbox, _('Store rules and proxy providers in RAM (tmpfs)')),
+        E('div', help,
             _('When enabled, rulesets and proxy-providers directories are placed on tmpfs to extend the lifespan of the NAND chip (at the cost of using RAM). Disable to keep them on persistent storage.'))
     ]);
 
@@ -2137,11 +1894,8 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         'id': 'show_smart_weights'
     });
     const smartWeightsRow = E('div', row, [
-        E('label', { for: 'show_smart_weights', style: cardHeaderStyle }, [
-            smartWeightsCheckbox,
-            E('span', {}, _('Show Smart group weights'))
-        ]),
-        E('span', { 'style': cardDescStyle }, smartGroupNames === null
+        settingsControl(smartWeightsCheckbox, _('Show Smart group weights')),
+        E('div', help, smartGroupNames === null
             ? _('Could not read the configuration to detect Smart groups.')
             : smartGroupNames.length === 0
                 ? _('Smart group is disabled in the configuration: no proxy group with type: smart was found.')
@@ -2167,17 +1921,15 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         });
     const light = view_asclash_utils.isLightTheme();
     settingsContainer.appendChild(E('div', row, [
-        E('label', { for: sourceToggle.id, style: cardHeaderStyle }, [
-            sourceToggle, E('span', {}, _('Download configuration from a URL'))
-        ]),
-        E('div', { style: cardDescStyle },
+        settingsControl(sourceToggle, _('Download configuration from a URL')),
+        E('div', help,
             _('Adds a URL source to the configuration tab. Enable it only if you need to use a remote subscription.')),
         E('div', { style: 'margin-top:5px;padding:8px 10px;border:1px solid rgba(22,132,214,.34);border-inline-start:3px solid #1684d6;border-radius:4px;' +
             (light ? 'background:rgba(22,132,214,.07);' : 'background:rgba(22,132,214,.12);') + SETTINGS_DESCRIPTION_STYLE }, [
             E('p', { style: 'margin:0 0 6px;' }, _('Use a trusted HTTPS subscription only if you intend to use its rules and proxy servers on this router. A downloaded configuration can change DNS, traffic routing and listeners. Review the YAML before activating it.')),
             E('p', { style: 'margin:0;' }, _('Scheduled updates can replace the active URL configuration. Select Manual update to review each download before applying it. To disable downloads, first make the local configuration active.'))
         ]),
-        ...(sourceState?.mode === 'remote' ? [E('div', { style: cardDescStyle },
+        ...(sourceState?.mode === 'remote' ? [E('div', help,
             _('Activate the local configuration before disabling URL downloads.'))] : []),
         sourceFeedback
     ]));
@@ -2186,10 +1938,8 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     const profileFeedback = bindInstantPreference(profileToggle, 'subscription-profile',
         _('Could not save subscription device profile visibility.'));
     settingsContainer.appendChild(E('div', row, [
-        E('label', { for: profileToggle.id, style: cardHeaderStyle }, [
-            profileToggle, E('span', {}, _('Show the subscription device profile'))
-        ]),
-        E('div', { style: cardDescStyle },
+        settingsControl(profileToggle, _('Show the subscription device profile')),
+        E('div', help,
             _('Shows the device profile in Configuration. Hiding it keeps your saved profile and subscription headers. Applies immediately without restarting Clash.')),
         profileFeedback
     ]));
@@ -2199,26 +1949,22 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     captureRest.checked = fakeIPCaptureRest;
     const saveError = _('Could not save the Fake-IP assistant settings.');
     const strategy = E('div', { style: 'margin-top:10px;padding-top:10px;border-top:1px solid ' + PANEL_BORDER + ';' }, [
-        E('label', { for: captureRest.id, style: cardHeaderStyle }, [
-            captureRest, E('span', {}, _('Route remaining domains through Mihomo (rule preview)'))
-        ]),
-        E('div', { style: cardDescStyle },
+        settingsControl(captureRest, _('Route remaining domains through Mihomo (rule preview)')),
+        E('div', help,
             _('An add-on for the Fake-IP assistant. It changes the proposed DNS filter only when you preview rule mode in the local editor. This switch does not change the active configuration.')),
-        E('div', { style: cardDescStyle },
+        E('div', help,
             _('The assistant proposes real-ip for eligible DIRECT domains and ends the filter with MATCH,fake-ip instead of MATCH,real-ip. Domains that did not match an earlier filter entry get a Fake-IP. Their connections reach Mihomo, which still chooses the route using rules.')),
-        E('div', { style: cardDescStyle },
+        E('div', help,
             _('In Configuration, preview the Fake-IP filter in rule mode, accept the result into the draft, then save the configuration. Restart the core if you change the Fake-IP interception mode.')),
-        E('div', { style: cardDescStyle },
+        E('div', help,
             _('This option does not change IPv4 address interception. In selective mode, connections to real IPv4 addresses can still reach Mihomo through CIDR or AND rules, even without a DNS lookup. Manual and GitHub-imported subnets under Traffic that bypasses the core take precedence.'))
     ]);
     strategy.hidden = !assistant.checked;
     const assistantFeedback = bindInstantPreference(assistant, 'fakeip-assistant', saveError, enabled => { strategy.hidden = !enabled; });
     const strategyFeedback = bindInstantPreference(captureRest, 'fakeip-capture-rest', saveError);
     settingsContainer.appendChild(E('div', row, [
-        E('label', { for: assistant.id, style: cardHeaderStyle }, [
-            assistant, E('span', {}, _('Fake-IP filter assistant'))
-        ]),
-        E('div', { style: cardDescStyle },
+        settingsControl(assistant, _('Fake-IP filter assistant')),
+        E('div', help,
             _('Enables preview of a proposed domain filter for whitelist or rule in the local editor. You can review it before accepting it into the draft. Enabling the assistant does not change the running configuration.')),
         strategy,
         assistantFeedback,
@@ -2233,10 +1979,8 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             if (visible) feedback.append(' ', E('a', { href: L.url('admin', 'services', 'asclash', 'diagnostics') }, _('Open Diagnostics')));
         });
     settingsContainer.appendChild(E('div', row, [
-        E('label', { for: diagnosticsToggle.id, style: cardHeaderStyle }, [
-            diagnosticsToggle, E('span', {}, _('Show the Diagnostics tab'))
-        ]),
-        E('div', { style: cardDescStyle },
+        settingsControl(diagnosticsToggle, _('Show the Diagnostics tab')),
+        E('div', help,
             _('Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash.')),
         diagnosticsFeedback
     ]));
@@ -2248,18 +1992,7 @@ function updateInterfaceCheckboxes(selector, mode, settings, autoDetectEnabled) 
     const selected = interfacesForMode(mode, settings, autoDetectEnabled);
     selector.querySelectorAll('input[type="checkbox"]').forEach(checkbox => {
         checkbox.checked = selected.includes(checkbox.value);
-        const label = checkbox.nextElementSibling;
-        const automatic = autoDetectEnabled && checkbox.value === detectedInterface;
-        label.style.borderColor = automatic ? '#28a745' : checkbox.checked ? '#0066cc' : PANEL_BORDER_ITEM;
-        label.style.backgroundColor = automatic ? PANEL_AUTO_BG : checkbox.checked ? PANEL_CHK_BG : PANEL_ITEM_BG;
-        label.style.color = PANEL_TEXT;
-        label.querySelector('.auto-indicator')?.remove();
-        if (automatic) {
-            label.appendChild(E('span', {
-                'class': 'auto-indicator',
-                'style': 'margin-left: 4px; font-size: 10px; color: #28a745; font-weight: bold;'
-            }, '● ' + _('AUTO')));
-        }
+        checkbox.nextElementSibling.querySelector('.auto-indicator').hidden = !autoDetectEnabled || checkbox.value !== detectedInterface;
     });
     return selected;
 }
@@ -2331,13 +2064,9 @@ return view.extend({
             PANEL_CARD_BG = 'rgba(255,255,255,0.05)';
             PANEL_ITEM_BG = 'rgba(255,255,255,0.04)';
             PANEL_SEL_BG = 'rgba(0,102,204,0.2)';
-            PANEL_AUTO_BG = 'rgba(40,167,69,0.15)';
-            PANEL_CHK_BG = 'rgba(0,102,204,0.25)';
             PANEL_BORDER = 'rgba(255,255,255,0.15)';
             PANEL_BORDER_ITEM = 'rgba(255,255,255,0.1)';
             PANEL_STATUS_BG = 'rgba(0,102,204,0.08)';
-            PANEL_STATUS_GREEN = 'rgba(40,167,69,0.1)';
-            PANEL_STATUS_TEXT_GREEN = '#75b798';
         }
 
         const selectedInterfaces = interfacesForMode(settings.mode, settings,
@@ -2424,28 +2153,14 @@ return view.extend({
                 const lanContainer = document.getElementById('auto-detect-lan-container');
                 const wanContainer = document.getElementById('auto-detect-wan-container');
 
-                if (newMode === 'explicit') {
-                    lanContainer.style.display = 'block';
-                    wanContainer.style.display = 'none';
-
-                    const title = interfaceSelector.querySelector('h3');
-                    const desc = interfaceSelector.querySelector('.cbi-section-descr');
-                    title.textContent = _('Select interfaces to process');
-                    desc.textContent = _('Traffic from these interfaces will be processed by the proxy.');
-                } else {
-                    lanContainer.style.display = 'none';
-                    wanContainer.style.display = 'block';
-
-                    const title = interfaceSelector.querySelector('h3');
-                    const desc = interfaceSelector.querySelector('.cbi-section-descr');
-                    title.textContent = _('Select interfaces to exclude');
-                    desc.textContent = _('Traffic from these interfaces will bypass the proxy (direct routing).');
-                }
+                lanContainer.hidden = newMode !== 'explicit';
+                wanContainer.hidden = newMode === 'explicit';
+                interfaceSelector.querySelector('h4').textContent = newMode === 'explicit'
+                    ? _('Select interfaces to process') : _('Select interfaces to exclude');
 
                 const autoLan = autoDetectOptions.querySelector('#auto_detect_lan').checked;
                 const autoWan = autoDetectOptions.querySelector('#auto_detect_wan').checked;
-                const selected = updateInterfaceCheckboxes(interfaceSelector, newMode, settings, newMode === 'explicit' ? autoLan : autoWan);
-                updateCurrentStatus(newMode, autoLan, autoWan, selected, detectedLanBridge, detectedWanInterface);
+                updateInterfaceCheckboxes(interfaceSelector, newMode, settings, newMode === 'explicit' ? autoLan : autoWan);
             });
         });
 
@@ -2556,8 +2271,6 @@ return view.extend({
                         showSaveFeedback(success.changed ? _('Settings saved.') : _('No settings or configuration changes to save.'));
                         directSubnetsSection.saved(directSubnetsUrl);
                         settingsChanged(directSubnetsSection.input);
-                        if (modeSelector.querySelector('input[name="interface_mode"]:checked').value === mode)
-                            updateCurrentStatus(mode, autoDetectLan, autoDetectWan, selected, detectedLanBridge, detectedWanInterface);
                     }
                 } catch (e) {
                     showSaveError(_('Failed to save settings: %s').format(e.message));
@@ -2576,14 +2289,7 @@ return view.extend({
             'style': 'max-width:100%;white-space:normal;',
             'click': function() {
                 const checkboxes = interfaceSelector.querySelectorAll('input[type="checkbox"]:checked');
-                checkboxes.forEach(function(cb) {
-                    cb.checked = false;
-                    const label = cb.nextElementSibling;
-                    if (label.querySelector('.auto-indicator')) return;
-                    label.style.borderColor = PANEL_BORDER_ITEM;
-                    label.style.backgroundColor = PANEL_ITEM_BG;
-                    label.style.color = PANEL_TEXT;
-                });
+                checkboxes.forEach(checkbox => { checkbox.checked = false; });
                 settingsChanged(interfaceSelector);
             }
         }, _('Clear All Interfaces'));
@@ -2615,11 +2321,7 @@ return view.extend({
                         console.error(_('Failed to re-detect interfaces:'), e);
                     }
 
-                    const currentMode = modeSelector.querySelector('input[name="interface_mode"]:checked').value;
-                    const currentAutoDetectLan = autoDetectOptions.querySelector('#auto_detect_lan').checked;
-                    const currentAutoDetectWan = autoDetectOptions.querySelector('#auto_detect_wan').checked;
-                    const selected = readSelectedInterfaces();
-                    updateCurrentStatus(currentMode, currentAutoDetectLan, currentAutoDetectWan, selected, detectedLanBridge, detectedWanInterface);
+                    updateDetectedInterfaces();
                 } catch (e) {
                     serviceAlert.show(_('Failed to restart Clash service: %s').format(e.message), 'error');
                 } finally {
@@ -2636,80 +2338,13 @@ return view.extend({
             saveAlert.element, serviceAlert.element
         ]);
 
-        function updateCurrentStatus(mode, autoDetectLan, autoDetectWan, manualInterfaces, detectedLan, detectedWan) {
-            const statusElement = document.getElementById('current-status');
-            const lanDetectionInfo = document.getElementById('lan-detection-info');
-            const wanDetectionInfo = document.getElementById('wan-detection-info');
-
-            if (statusElement) {
-                let statusLines = [];
-
-                if (mode === 'explicit') {
-                    statusLines.push(_('Mode: Explicit (process only selected)'));
-
-                    if (autoDetectLan && detectedLan) {
-                        statusLines.push(_('Auto-detected LAN: %s ✓').format(detectedLan));
-                    }
-
-                    const manualOnly = manualInterfaces.filter(iface => iface !== detectedLan);
-                    if (manualOnly.length > 0) {
-                        statusLines.push(_('Manual selection: %s').format(manualOnly.join(', ')));
-                    }
-
-                    if (!autoDetectLan && manualInterfaces.length === 0) {
-                        statusLines.push(_('No interfaces configured'));
-                    }
-                } else {
-                    statusLines.push(_('Mode: Exclude (process all except selected)'));
-
-                    if (autoDetectWan && detectedWan) {
-                        statusLines.push(_('Auto-detected WAN: %s ✓').format(detectedWan));
-                    }
-
-                    const manualOnly = manualInterfaces.filter(iface => iface !== detectedWan);
-                    if (manualOnly.length > 0) {
-                        statusLines.push(_('Manual exclusions: %s').format(manualOnly.join(', ')));
-                    }
-                    if (!autoDetectWan && manualInterfaces.length === 0) {
-                        statusLines.push(_('No exclusions configured'));
-                    }
-                }
-
-                statusElement.innerHTML = '';
-                statusLines.forEach((line, index) => {
-                    if (index > 0) {
-                        statusElement.appendChild(E('br'));
-                    }
-                    statusElement.appendChild(document.createTextNode(line));
-                });
-            }
-
-            if (lanDetectionInfo)
-                lanDetectionInfo.textContent = '💡 ' + (detectedLan
-                    ? _('Available LAN bridge: %s').format(detectedLan) : _('No LAN bridge detected'));
-            if (wanDetectionInfo)
-                wanDetectionInfo.textContent = '💡 ' + (detectedWan
-                    ? _('Available WAN interface: %s').format(detectedWan) : _('No WAN interface detected'));
+        function updateDetectedInterfaces() {
+            autoDetectOptions.querySelector('#lan-detection-info').textContent = detectedLanBridge
+                ? _('Available LAN bridge: %s').format(detectedLanBridge) : _('No LAN bridge detected');
+            autoDetectOptions.querySelector('#wan-detection-info').textContent = detectedWanInterface
+                ? _('Available WAN interface: %s').format(detectedWanInterface) : _('No WAN interface detected');
         }
-
-        const statusSection = E('div', {
-            'class': 'cbi-section',
-            'style': 'margin:8px 0;padding:0;border:1px solid ' + PANEL_BORDER + ';border-radius:5px;overflow:hidden;font-size:12px;'
-        }, [
-            E('div', {
-                'style': 'padding: 8px 12px; background: ' + PANEL_STATUS_BG + '; border-left: 4px solid #0066cc;'
-            }, [
-                E('span', { 'style': 'color: #0066cc;' }, '📋 '),
-                E('span', {
-                    'id': 'current-status',
-                    'style': 'color: #0066cc; font-weight: bold;'
-                })
-            ])
-        ]);
-
-        setTimeout(() => {
-            updateCurrentStatus(settings.mode, settings.autoDetectLan, settings.autoDetectWan, selectedInterfaces, detectedLanBridge, detectedWanInterface);
-        }, 100);
+        updateDetectedInterfaces();
 
         proxyModeSection.appendChild(tunStackSection);
         const interfaceSection = E('section', { class: 'asclash-settings-row' }, [
@@ -2719,9 +2354,7 @@ return view.extend({
                     E('p', {}, _('In Exclude mode, ASClash processes eligible interfaces except the selected ones. Enable automatic WAN detection if the uplink name can change.')),
                     E('p', {}, _('In Explicit mode, ASClash processes only the selected interfaces. Automatic LAN detection adds the detected bridge. Select guest networks separately if they also need proxy processing.'))
                 ])),
-            E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE }, _('Choose how to handle network interfaces for proxy processing.')),
-            statusSection,
-            settingsDisclosure(_('Interface Processing Mode'), [modeSelector, autoDetectOptions, interfaceSelector], SETTINGS_LABEL_STYLE)
+            E('div', { class: 'asclash-interface-body' }, [modeSelector, autoDetectOptions, interfaceSelector])
         ]);
         let offloadSummary = _('Not checked');
         const offloadPanel = createFlowOffloadControls(text => { offloadSummary = text; });
@@ -2733,7 +2366,7 @@ return view.extend({
                     min-width:0;color:${PANEL_TEXT};overflow-wrap:anywhere;
                     --asclash-settings-border:var(--border-color-medium,${PANEL_BORDER});
                     --asclash-settings-divider:var(--border-color-low,${PANEL_BORDER_ITEM});
-                    --asclash-settings-muted:var(--text-color-medium,${PANEL_MUTED_TEXT});
+                    --asclash-settings-muted:${light ? '#515761' : '#b8bfc8'};
                 }
                 .asclash-settings-page input, .asclash-settings-page select,
                 .asclash-settings-page button { box-sizing:border-box;max-width:100%; }
@@ -2743,7 +2376,8 @@ return view.extend({
                 .asclash-settings-scroll-start { height:1px; }
                 .asclash-settings-nav { position:sticky;top:var(--asclash-settings-sticky-top, 0px);height:0;z-index:5; }
                 .asclash-settings-nav-surface {
-                    position:absolute;inset:0 0 auto;display:flex;justify-content:center;padding:6px;
+                    position:absolute;inset:0 0 auto;margin-inline:auto;width:max-content;max-width:100%;
+                    box-sizing:border-box;display:flex;justify-content:center;padding:5px 8px;
                     border:1px solid var(--asclash-settings-border);border-radius:6px;
                     background:${light ? 'rgba(250,250,250,.96)' : 'rgba(36,36,36,.96)'};
                     background:color-mix(in srgb,var(--background-color-high,${light ? '#fafafa' : '#242424'}) 95%,transparent);
@@ -2786,6 +2420,33 @@ return view.extend({
                     border-bottom:1px solid var(--asclash-settings-divider);
                 }
                 .asclash-settings-row:last-child { border-bottom:0; }
+                .asclash-settings-page .asclash-settings-control,
+                .asclash-interface-option {
+                    display:grid;grid-template-columns:1rem minmax(0,1fr);align-items:start;gap:8px;
+                    min-width:0;margin:0;line-height:1.4;
+                }
+                .asclash-settings-page .asclash-settings-control { cursor:pointer; }
+                .asclash-settings-page .asclash-settings-control > input,
+                .asclash-settings-page .asclash-interface-option > input { margin:2px 0 0; }
+                .asclash-settings-control-note {
+                    margin-inline-start:calc(1rem + 8px);font-size:13px;color:var(--asclash-settings-muted);
+                }
+                .asclash-interface-body { display:grid;gap:14px;min-width:0; }
+                .asclash-interface-modes, #auto-detect-container {
+                    display:grid;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--asclash-settings-divider);
+                }
+                .asclash-interface-groups, .asclash-interface-selector { display:grid;gap:8px;min-width:0; }
+                .asclash-interface-group {
+                    padding:6px 0;border-bottom:1px solid var(--asclash-settings-divider);
+                }
+                .asclash-interface-group h5 { margin:0 0 6px;color:var(--asclash-settings-muted);font-size:13px; }
+                .asclash-interface-grid {
+                    display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:7px 12px;
+                }
+                .asclash-settings-page .asclash-interface-option > label {
+                    display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;min-width:0;margin:0;cursor:pointer;
+                }
+                .asclash-interface-option .auto-indicator { color:var(--asclash-settings-muted); }
                 .asclash-settings-explanation { margin:0;color:var(--asclash-settings-muted); }
                 .asclash-settings-actions, .asclash-settings-policy {
                     display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-width:0;
@@ -2807,27 +2468,14 @@ return view.extend({
                     border-inline-start-color:#ffc107;background:rgba(255,193,7,.13);
                     color:${light ? '#795000' : '#ffd078'};
                 }
+                .asclash-settings-policy { margin-inline-start:calc(1rem + 8px); }
                 .asclash-settings-subsection {
                     border-top:1px solid ${PANEL_BORDER}; margin:12px 0 0; padding-top:10px;
                 }
                 .asclash-settings-group-content > .asclash-settings-subsection { border-top:0;padding-top:0; }
-                .asclash-settings-disclosure > summary {
-                    display:flex; align-items:center; justify-content:space-between; gap:12px;
-                    list-style:none; cursor:pointer;padding:6px 0;font-weight:600;
-                }
-                .asclash-settings-disclosure > summary::-webkit-details-marker { display:none; }
-                .asclash-settings-chevron {
-                    width:7px; height:7px; flex:none; margin-inline:4px;
-                    border:solid currentColor; border-width:0 1.5px 1.5px 0;
-                    transform:rotate(-45deg);
-                }
-                .asclash-settings-disclosure[open] > summary > .asclash-settings-chevron {
-                    transform:rotate(45deg);
-                }
             `),
             renderSettingsLayout([
                 { key: 'interception', title: _('Traffic interception'),
-                    description: _('Choose how TCP and UDP reach Mihomo and which interfaces ASClash processes.'),
                     selected: () => {
                         const names = readSelectedInterfaces();
                         return [
@@ -2839,7 +2487,6 @@ return view.extend({
                     },
                     content: [proxyModeSection, interfaceSection] },
                 { key: 'dns', title: _('DNS and QUIC'),
-                    description: _('Choose how the router handles client DNS and QUIC traffic.'),
                     selected: () => [
                         dns.querySelector('#force_dns_redirect').checked ? _('Forced DNS on') : _('Forced DNS off'),
                         dns.querySelector('#wan_dns_enabled').checked ? _('WAN DNS on') : _('WAN DNS off'),
@@ -2860,7 +2507,6 @@ return view.extend({
                     },
                     content: [deviceDirectSection.element, ...directSubnetsSection.cards, directSourcePortsSection.element] },
                 { key: 'performance', title: _('Performance'),
-                    description: _('Configure flow offload and where rule and provider files are stored.'),
                     selected: () => [_('Flow offload'), offloadSummary, storage.querySelector('#use_tmpfs_rules').checked
                         ? _('Lists stored in RAM') : _('Lists stored on disk')],
                     content: [offloadPanel, storage] },

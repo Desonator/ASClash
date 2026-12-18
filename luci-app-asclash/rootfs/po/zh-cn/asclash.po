@@ -3068,3 +3068,9 @@ msgstr "已启用 Fake-IP 助手"
 
 msgid "Fake-IP assistant off"
 msgstr "已关闭 Fake-IP 助手"
+
+msgid "Firewall matches saved settings"
+msgstr "防火墙与已保存的设置一致"
+
+msgid "Can help when proxying services such as YouTube."
+msgstr "有助于代理 YouTube 等服务。"

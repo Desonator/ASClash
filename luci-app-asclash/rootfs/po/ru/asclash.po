@@ -3885,3 +3885,9 @@ msgstr "Помощник Fake-IP включён"
 
 msgid "Fake-IP assistant off"
 msgstr "Помощник Fake-IP выключен"
+
+msgid "Firewall matches saved settings"
+msgstr "Файрвол соответствует настройке"
+
+msgid "Can help when proxying services such as YouTube."
+msgstr "Может помочь при проксировании YouTube и других сервисов."
