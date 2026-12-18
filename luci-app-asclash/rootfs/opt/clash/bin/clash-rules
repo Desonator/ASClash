@@ -4406,7 +4406,16 @@ EOF
         else
             legacy=true
         fi
-        existing_auto_count=$(read_fakeip_whitelist_entries | awk 'END { print NR + 0 }')
+        if [ -n "$saved_list_key" ] && [ "$saved_list_key" = "$list_key" ]; then
+            # Confirmed managed lists end every row with a newline and have one header.
+            existing_auto_count=$(wc -l < "$FAKEIP_WHITELIST_FILE") || {
+                rm -f "$_fp_issues_file"
+                return 1
+            }
+            existing_auto_count=$((existing_auto_count - 1))
+        else
+            existing_auto_count=$(read_fakeip_whitelist_entries | awk 'END { print NR + 0 }')
+        fi
     fi
     _fp_summary_count=$(awk -F'|' '$1 == "entries" { print $2; exit }' "$FAKEIP_WHITELIST_SUMMARY_FILE" 2>/dev/null) ||
         _fp_summary_count=""

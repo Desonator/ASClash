@@ -55,6 +55,13 @@ fakeip_whitelist_managed
 stage_fakeip_whitelist_entries
 [ ! -s "$FAKEIP_WHITELIST_IPS_FILE" ] && [ ! -e "$backup" ]
 grep -Fxq 'entries|0' "$FAKEIP_WHITELIST_SUMMARY_FILE"
+(
+    ASCLASH_PROFILE_FILE="$work/empty-profile"
+    read_fakeip_whitelist_entries() { : > "$work/unexpected-read"; return 1; }
+    refresh_fakeip_whitelist_file_impl
+    grep -Fxq 'cache|plain_list|hit' "$ASCLASH_PROFILE_FILE"
+    [ ! -e "$work/unexpected-read" ]
+)
 
 providers=undefined
 inline_cidr='198.51.100.64/26'
@@ -119,11 +126,30 @@ stage_fakeip_whitelist_entries
 printf '%s\n' '192.0.2.128/25' '198.51.100.0/24' | cmp - "$FAKEIP_WHITELIST_IPS_FILE"
 grep -Fxq 'entries|2' "$FAKEIP_WHITELIST_SUMMARY_FILE"
 
-# A repeat start hits the cache, including a fully empty configured list.
+# Both checksum and row count must agree on a repeat start.
 ASCLASH_PROFILE_FILE="$work/profile"
 touch "$ASCLASH_PROFILE_FILE"
+(
+    read_fakeip_whitelist_entries() { : > "$work/unexpected-read"; return 1; }
+    refresh_fakeip_whitelist_file_impl
+    grep -Fxq 'cache|plain_list|hit' "$ASCLASH_PROFILE_FILE"
+    [ ! -e "$work/unexpected-read" ]
+)
+cp "$FAKEIP_WHITELIST_FILE" "$work/confirmed"
+cp "$source_digest" "$work/confirmed-digest"
+(
+    wc() { return 1; }
+    if refresh_fakeip_whitelist_file_impl; then exit 1; fi
+    cmp "$work/confirmed" "$FAKEIP_WHITELIST_FILE"
+    cmp "$work/confirmed-digest" "$source_digest"
+    grep -Fxq 'entries|2' "$FAKEIP_WHITELIST_SUMMARY_FILE"
+    [ -z "$(find "$work/run" -name 'fakeip_whitelist_source_issues.*' -print)" ]
+)
+printf '%s\n' 'entries|99' > "$FAKEIP_WHITELIST_SUMMARY_FILE"
+: > "$ASCLASH_PROFILE_FILE"
 refresh_fakeip_whitelist_file_impl
-grep -Fxq 'cache|plain_list|hit' "$ASCLASH_PROFILE_FILE"
+grep -Fxq 'cache|plain_list|miss' "$ASCLASH_PROFILE_FILE"
+grep -Fxq 'entries|2' "$FAKEIP_WHITELIST_SUMMARY_FILE"
 
 # Equal row counts do not let externally edited payloads pass as generated.
 { fakeip_whitelist_header; printf '%s\n' '192.0.2.128/25' '203.0.113.1/32'; } > "$FAKEIP_WHITELIST_FILE"
