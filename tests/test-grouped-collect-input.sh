@@ -29,7 +29,7 @@ rules:
 EOF
 printf '%s\n' '192.0.2.0/24' > "$tmp/alpha.txt"
 printf 'payload:\r\n  - AND,((IP-CIDR,203.0.113.0/24),(NETWORK,udp),(DST-PORT,50000))\r\n' > "$tmp/nested.yaml"
-printf '%s\n' '# AUTO-BEGIN' '10.0.0.0/24' '# AUTO-END' > "$tmp/whitelist"
+printf '%s\n' '# ASClash generated IP-CIDR v1' '10.0.0.0/24' > "$tmp/whitelist"
 key=$(printf 'alpha|ipcidr|%s' "$tmp/alpha.txt" | md5sum); key=${key%% *}
 cp "$tmp/alpha.txt" "$tmp/cache/fakeip_provider_${key}.cidr"
 source_hash=$(sha256sum "$tmp/alpha.txt"); source_hash=${source_hash%% *}

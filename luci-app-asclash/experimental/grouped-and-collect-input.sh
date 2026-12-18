@@ -42,7 +42,6 @@ awk '
         print line
     }
 ' "$config" > "$work/rules" || fail 'unsupported top-level AND YAML shape'
-awk '/^#[[:space:]]*AUTO-BEGIN/ { active=1; next } /^#[[:space:]]*AUTO-END/ { active=0; next } active && $0 !~ /^#/ && NF { print }' "$whitelist" > "$work/auto" || fail 'cannot collect AUTO'
 awk -F'|' 'NF >= 4 { n=split($1,a,";"); for(i=1;i<=n;i++) if(a[i] ~ /^RULE-SET:/) { sub(/^RULE-SET:/,"",a[i]); print a[i] } }' "$work/canonical-rules" | sort -u > "$work/top-names" || fail 'cannot collect top-level providers'
 : > "$work/provider-manifest"
 : > "$work/nested-manifest"

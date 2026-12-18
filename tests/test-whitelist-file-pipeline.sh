@@ -67,11 +67,19 @@ read_fakeip_whitelist_entries() { [ ! -f "$FAKEIP_WHITELIST_FILE" ] || cat "$FAK
 printf '%s\n' '192.0.2.0/24' > "$FAKEIP_WHITELIST_FILE"
 stage_fakeip_whitelist_entries
 [ "$(cat "$FAKEIP_WHITELIST_IPS_FILE")" = 192.0.2.0/24 ]
+[ "$grouped_whitelist_input" = "$FAKEIP_WHITELIST_IPS_FILE" ]
+# Refresh metadata from older versions once and preserve the borrowed path
+# on subsequent hits without reopening the staged source.
+fakeip_whitelist_source_key > "${FAKEIP_WHITELIST_IPS_FILE}.source-key"
+stage_fakeip_whitelist_entries
+[ "$grouped_whitelist_input" = "$FAKEIP_WHITELIST_IPS_FILE" ]
 read_fakeip_whitelist_entries() { return 1; }
 stage_fakeip_whitelist_entries
+[ "$grouped_whitelist_input" = "$FAKEIP_WHITELIST_IPS_FILE" ]
 printf '%s\n' '198.51.100.0/24' > "$FAKEIP_WHITELIST_FILE"
 if stage_fakeip_whitelist_entries; then exit 1; fi
 [ "$(cat "$FAKEIP_WHITELIST_IPS_FILE")" = 192.0.2.0/24 ]
+[ -z "$grouped_whitelist_input" ]
 read_fakeip_whitelist_entries() { cat "$FAKEIP_WHITELIST_FILE"; : > "$FAKEIP_WHITELIST_FILE"; }
 if stage_fakeip_whitelist_entries; then exit 1; fi
 [ "$(cat "$FAKEIP_WHITELIST_IPS_FILE")" = 192.0.2.0/24 ]
@@ -93,6 +101,9 @@ sort() {
 stage_fakeip_whitelist_entries > "$TEST_DIR/stdout"
 [ ! -s "$TEST_DIR/stdout" ]
 printf '%s\n' '192.0.2.0/24' '198.51.100.0/24' | cmp - "$FAKEIP_WHITELIST_IPS_FILE"
+[ -z "$grouped_whitelist_input" ]
+stage_fakeip_whitelist_entries
+[ -z "$grouped_whitelist_input" ]
 [ "$(fakeip_whitelist_digest)" = "${digest%% *}" ]
 printf '%s\n' '203.0.113.0/24' > "$FAKEIP_WHITELIST_FILE"
 sort() { return 1; }

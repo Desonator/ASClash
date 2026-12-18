@@ -17,6 +17,12 @@ sed -n -e '/^update_rules() {/,/^}/p' \
     -e '/^run_periodic_update() {/,/^}/p' \
     -e '/^run_update_cycle() {/,/^}/p' \
     -e '/^publish_fakeip_list_file() {/,/^}/p' \
+    -e '/^backup_legacy_fakeip_whitelist() {/,/^}/p' \
+    -e '/^fakeip_whitelist_header() {/,/^}/p' \
+    -e '/^fakeip_whitelist_managed() {/,/^}/p' \
+    -e '/^legacy_fakeip_whitelist_bounds() {/,/^}/p' \
+    -e '/^read_fakeip_whitelist_entries() {/,/^}/p' \
+    -e '/^fakeip_whitelist_source_key() {/,/^}/p' \
     -e '/^refresh_fakeip_whitelist_file_impl() {/,/^}/p' \
     -e '/^apply_fakeip_whitelist_replacement() (/,/^)/p' \
     -e '/^render_bypass_set_replacement() {/,/^}/p' \
@@ -89,6 +95,7 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
         FAKEIP_REFRESH_ISSUES=""
         FAKEIP_REFRESH_FALLBACK=false
         FAKEIP_REFRESH_STATE="${plain_state:-generated}"
+        FAKEIP_LEGACY_PENDING="${legacy_pending:-false}"
     }
     stage_fakeip_whitelist_entries() { :; }
     fakeip_whitelist_digest() { printf '%s\n' new-plain; }
@@ -104,6 +111,12 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     [ ! -e "$TEST_DIR/cache-refreshed" ]
     [ -z "$grouped_refresh_whitelist_digest" ]
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = previous ]
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = previous-plain ]
+
+    ASCLASH_UPDATE_DEFERRED=false
+    GROUPED_FAKEIP_PORT_RULES_ENABLED=false legacy_pending=true update_rules
+    [ "$ASCLASH_UPDATE_DEFERRED" = true ]
+    [ ! -e "$TEST_DIR/cache-refreshed" ] && [ -z "$grouped_refresh_whitelist_digest" ]
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = previous-plain ]
 
     ASCLASH_UPDATE_DEFERRED=false
@@ -344,16 +357,13 @@ EOF
 )
 (
     . "$TEST_DIR/update-function.sh"
-    AUTO_FAKEIP_WHITELIST=true
     FAKE_IP_FILTER_MODE=whitelist
-    FAKEIP_AUTO_BEGIN='# AUTO-BEGIN'
-    FAKEIP_AUTO_END='# AUTO-END'
     FAKEIP_WHITELIST_FILE="$TEST_DIR/lst/whitelist.txt"
     FAKEIP_WHITELIST_SUMMARY_FILE="$TEST_DIR/lst/summary.txt"
     ASCLASH_PROFILE_FILE=""
     source_digest="$TEST_DIR/lst/mrs_cache/.whitelist_src_digest"
     mkdir -p "${source_digest%/*}"
-    printf '%s\n' '# AUTO-BEGIN' 192.0.2.0/24 '# AUTO-END' > "$FAKEIP_WHITELIST_FILE"
+    { fakeip_whitelist_header; printf '%s\n' 192.0.2.0/24; } > "$FAKEIP_WHITELIST_FILE"
     printf '%s\n' 'entries|1' 'provider|old|1' > "$FAKEIP_WHITELIST_SUMMARY_FILE"
     printf '%s\n' old > "$source_digest"
     cp "$FAKEIP_WHITELIST_FILE" "$TEST_DIR/old-whitelist"
@@ -369,9 +379,9 @@ EOF
     select_rule_provider_rows() { :; }
     firewall_provider_content_rows() { :; }
     generate_fakeip_whitelist_auto() {
-        AUTO_FAKEIP_INCOMPLETE=false AUTO_FAKEIP_ISSUES="" AUTO_FAKEIP_SOURCES=inline
-        printf '%s\n' 'entries|1' 'provider|inline|1' > "${1:-$FAKEIP_WHITELIST_SUMMARY_FILE}"
-        printf '%s\n' 198.51.100.0/24
+        AUTO_FAKEIP_INCOMPLETE=false AUTO_FAKEIP_ISSUES=""
+        printf '%s\n' 'entries|1' 'provider|inline|1' > "$2"
+        printf '%s\n' 198.51.100.0/24 > "$1"
     }
     mv() {
         for destination do :; done

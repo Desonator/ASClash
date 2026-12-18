@@ -8,7 +8,6 @@ view_asclash_utils.bumpRpcTimeout();
 
 const rulesetPath = '/opt/clash/lst/';
 const FAKEIP_WHITELIST_SUMMARY_FILENAME = 'fakeip-whitelist-summary.txt';
-const FAKEIP_WHITELIST_FILENAME = 'fakeip-whitelist-ipcidr.txt';
 const GROUPED_FAKEIP_SUMMARY_FILENAME = 'fakeip-port-summary.txt';
 
 function yamlScalar(value) {
@@ -191,9 +190,9 @@ function formatSmartWeight(value) {
     return String(Number(weight.toFixed(2)));
 }
 
-function getWhitelistSummaryData(summary, whitelistFile) {
-    const summaryCount = Number(((summary || '').match(/^entries\|(\d+)$/m) || [ '', '0' ])[1]) || 0;
-    let providers = (summary || '').split('\n')
+function getWhitelistSummaryData(summary) {
+    const total = Number(((summary || '').match(/^entries\|(\d+)$/m) || [ '', '0' ])[1]) || 0;
+    const providers = (summary || '').split('\n')
         .filter(line => line.startsWith('provider|'))
         .map(line => {
             const [, provider, count] = line.split('|');
@@ -201,34 +200,7 @@ function getWhitelistSummaryData(summary, whitelistFile) {
         })
         .filter(row => row.provider);
 
-    let inAutoBlock = false;
-    let hasAutoBegin = false;
-    let hasAutoEnd = false;
-    let autoCount = 0;
-    let sourceNames = [];
-    const text = String(whitelistFile || '');
-    for (let start = 0, end; start < text.length; start = end + 1) {
-        end = text.indexOf('\n', start);
-        if (end === -1) end = text.length;
-        const line = text.slice(start, text[end - 1] === '\r' ? end - 1 : end);
-        if (/^#[\s]*AUTO-BEGIN/.test(line)) { hasAutoBegin = inAutoBlock = true; continue; }
-        if (/^#[\s]*AUTO-END/.test(line)) { hasAutoEnd = true; inAutoBlock = false; continue; }
-        if (!inAutoBlock) continue;
-        const sourceMatch = line.match(/^#[\s]*Sources\s*\([^)]*\):\s*(.+)$/i);
-        if (sourceMatch && !/\(none/i.test(sourceMatch[1]))
-            sourceNames = sourceMatch[1].trim().split(/[\s,]+/).filter(Boolean);
-        const value = line.trim();
-        if (/^(?:\d{1,3}\.){3}\d{1,3}(?:\/(?:\d|[12]\d|3[0-2]))?$/.test(value))
-            autoCount++;
-    }
-
-    const fallback = hasAutoBegin && hasAutoEnd && autoCount !== summaryCount;
-    if (fallback)
-        providers = sourceNames.map(provider => ({ provider, count: '—' }));
-    else if (providers.length === 0 && sourceNames.length > 0)
-        providers = sourceNames.map(provider => ({ provider, count: '—' }));
-
-    return { total: fallback ? autoCount : summaryCount, providers, fallback };
+    return { total, providers };
 }
 
 function compareASClashVersions(left, right) {
@@ -634,21 +606,16 @@ return view.extend({
             L.resolveDefault(fs.read('/opt/clash/.luci-smart-weights'), ''),
             whitelistMode.then(enabled => enabled ? Promise.all([
                 L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`), ''),
-                L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), ''),
-                L.resolveDefault(fs.read(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`), null),
-                L.resolveDefault(fs.read('/opt/clash/lst/mrs_cache/.whitelist_src_digest'), '')
+                L.resolveDefault(fs.read(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`), '')
             ]) : [])
         ]);
-        const [whitelistSummary = '', groupedSummary = '', whitelistFile = '',
-            whitelistSourceDigest = ''] = cidrData;
+        const [whitelistSummary = '', groupedSummary = ''] = cidrData;
         return {
             isWhitelistMode,
             directStatus: await readDirectStatus(settingsContent),
             whitelistSummary,
             groupedSummary,
             configContent,
-            whitelistFile,
-            whitelistSourceDigest,
             showSmartWeights: smartWeightsPreference.trim()
                 ? smartWeightsPreference.trim() === 'true'
                 : /^SHOW_SMART_WEIGHTS=true[ \t\r]*$/m.test(settingsContent),
@@ -658,10 +625,8 @@ return view.extend({
 
     render: function(data) {
         let directStatus = data?.directStatus;
-        let { isWhitelistMode, whitelistSummary, groupedSummary, configContent, whitelistFile, smartGroupNames, showSmartWeights = false,
-            whitelistSourceDigest = '' } = data || {
-            isWhitelistMode: false, whitelistSummary: '', groupedSummary: '', configContent: '', whitelistFile: '', smartGroupNames: null, showSmartWeights: false,
-            whitelistSourceDigest: ''
+        let { isWhitelistMode, whitelistSummary, groupedSummary, configContent, smartGroupNames, showSmartWeights = false } = data || {
+            isWhitelistMode: false, whitelistSummary: '', groupedSummary: '', configContent: '', smartGroupNames: null, showSmartWeights: false
         };
 
         const _light = view_asclash_utils.isLightTheme();
@@ -735,7 +700,7 @@ return view.extend({
             card.insertBefore(faq, card.firstChild);
         }
 
-        let whitelistStats = isWhitelistMode ? getWhitelistSummaryData(whitelistSummary, whitelistFile) : null;
+        let whitelistStats = isWhitelistMode ? getWhitelistSummaryData(whitelistSummary) : null;
         function buildFirewallSections() {
         const whitelistSections = [];
         if (isWhitelistMode) {
@@ -773,8 +738,6 @@ return view.extend({
                     E('strong', {}, _('Total IP-CIDR entries')),
                     E('span', {}, String(whitelistStats.total))
                 ]),
-                ...(whitelistStats.fallback ? [E('p', { 'class': 'cbi-section-descr asclash-card-warning', 'style': 'color: #d9822b;' },
-                    _('Summary statistics were stale; total was recovered from the generated AUTO block.'))] : []),
                 E('div', { 'class': 'asclash-table-wrap', 'style': innerPanelStyle }, [E('table', { 'class': 'table asclash-data-table' }, [
                     E('colgroup', {}, [E('col', { 'style': 'width: 70%;' }), E('col', { 'style': 'width: 30%;' })]),
                     E('thead', {}, [E('tr', {}, [E('th', { 'style': 'text-align: left;' }, _('Provider')), E('th', { 'style': 'text-align: right;' }, _('CIDR entries'))])]),
@@ -936,7 +899,7 @@ return view.extend({
 
         // Provider-derived summaries can be regenerated shortly after Mihomo
         // starts because rule-provider files live in tmpfs. Refresh this view
-        // when their persisted summaries/digests or config actually change.
+        // when their persisted summaries or config actually change.
         let statusRefreshRunning = false;
         let statusRefreshTimer;
         statusRefreshTimer = setInterval(async function() {
@@ -951,8 +914,7 @@ return view.extend({
                     L.resolveDefault(fs.read('/opt/clash/config.yaml'), null),
                     ...(isWhitelistMode ? [
                         readStatusCidrFile(`${rulesetPath}${FAKEIP_WHITELIST_SUMMARY_FILENAME}`, whitelistSummary),
-                        readStatusCidrFile(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`, groupedSummary),
-                        readStatusCidrFile('/opt/clash/lst/mrs_cache/.whitelist_src_digest', whitelistSourceDigest)
+                        readStatusCidrFile(`${rulesetPath}${GROUPED_FAKEIP_SUMMARY_FILENAME}`, groupedSummary)
                     ] : []),
                     L.resolveDefault(fs.read('/opt/clash/settings'), null)
                 ]);
@@ -971,21 +933,11 @@ return view.extend({
 
                 let whitelistChanged = false;
                 if (isWhitelistMode && current[0] !== null) {
-                    let currentWhitelistFile = whitelistFile;
-                    if (current[3] !== whitelistSourceDigest || whitelistFile === null)
-                        currentWhitelistFile = await readStatusCidrFile(`${rulesetPath}${FAKEIP_WHITELIST_FILENAME}`, null);
-                    if (!root.isConnected) return;
-                    if (currentWhitelistFile === null) {
-                        currentWhitelistFile = whitelistFile;
-                        current[3] = whitelistSourceDigest;
-                    }
-                    whitelistChanged = current[1] !== whitelistSummary || current[2] !== groupedSummary ||
-                        currentWhitelistFile !== whitelistFile || current[3] !== whitelistSourceDigest;
+                    whitelistChanged = current[1] !== whitelistSummary || current[2] !== groupedSummary;
                     if (whitelistChanged) {
-                        if (current[1] !== whitelistSummary || currentWhitelistFile !== whitelistFile)
-                            whitelistStats = getWhitelistSummaryData(current[1], currentWhitelistFile);
-                        [, whitelistSummary, groupedSummary, whitelistSourceDigest] = current;
-                        whitelistFile = currentWhitelistFile;
+                        if (current[1] !== whitelistSummary)
+                            whitelistStats = getWhitelistSummaryData(current[1]);
+                        [, whitelistSummary, groupedSummary] = current;
                     }
                 }
 
