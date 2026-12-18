@@ -32,7 +32,10 @@ jsonfilter() {
     case "$2" in
         *.l3_device) [ "$FIXTURE_REGISTERED" = true ] && printf '%s\n' "$wan" ;;
         *dns-server*) [ -n "$FIXTURE_CANDIDATES" ] && printf '%s\n' "$FIXTURE_CANDIDATES" ;;
-        *.command*) [ ! -f "$work/args" ] || cat "$work/args" ;;
+        *.command*)
+            [ "${FIXTURE_PROCD_JSON_OK:-true}" = true ] || return 1
+            [ ! -f "$work/args" ] || cat "$work/args"
+            ;;
         *) return 1 ;;
     esac
 }
@@ -67,6 +70,15 @@ if ( netifd_ok=false start_service ); then exit 1; fi
 ( FIXTURE_CANDIDATES='' start_service ) || :
 cmp "$work/args" "$work/old"
 
+# netifd still identifies the same WAN but has temporarily lost its DNS
+# metadata. A failed jsonfilter read must leave both listener and bypass intact.
+rc=0
+( FIXTURE_CANDIDATES='' FIXTURE_PROCD_JSON_OK=false selected=true start_service ) || rc=$?
+if [ "$rc" -ne 1 ] || ! cmp -s "$work/args" "$work/old" || [ -e "$work/suspended" ]; then
+    echo 'Failed procd metadata read replaced the same-WAN listener or suspended device bypass' >&2
+    exit 1
+fi
+
 # A confirmed failover with only IPv6 DNS cannot reuse the old IPv4 server.
 if ! ( wan=wan-new FIXTURE_CANDIDATES=2001:db8::53 selected=true start_service ); then
     echo 'WAN change with no IPv4 DNS did not publish the degraded listener' >&2
@@ -88,6 +100,17 @@ cmp "$work/args" "$work/degraded"
 grep -Fxq -- '--server=198.51.100.53' "$work/args"
 grep -Fxq -- '--interface=br-lan' "$work/args"
 if grep -Fxq -- '--asclash-wan-no-ipv4' "$work/args"; then exit 1; fi
+cp "$work/args" "$work/restored"
+# An invalid explicit override is not a confirmed automatic failover.
+# Keeping the active listener also preserves DNS for selected LAN devices.
+cp "$work/settings" "$work/settings-auto"
+printf '%s\n' 'DEVICE_BYPASS_DNS_UPSTREAM=127.0.0.1' >> "$work/settings"
+if ( wan=wan-other FIXTURE_CANDIDATES='' selected=true start_service ); then
+    echo 'Invalid explicit upstream replaced the usable LAN listener' >&2
+    exit 1
+fi
+cmp "$work/args" "$work/restored"
+mv "$work/settings-auto" "$work/settings"
 printf '%s\n' 'DEVICE_BYPASS_DNS_UPSTREAM=203.0.113.53' >> "$work/settings"
 ( wan='' netifd_ok=false start_service )
 grep -Fxq -- '--server=203.0.113.53' "$work/args"

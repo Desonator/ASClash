@@ -28,11 +28,12 @@ bypass_dns_local_server() {
 }
 
 bypass_dns_previous_wan() {
-    local status
+    local status args
     status=$(ubus call service list '{"name":"asclash-bypass-dns"}') || return 1
-    printf '%s\n' "$status" |
-        jsonfilter -e '@["asclash-bypass-dns"].instances.*.command[*]' |
-        sed -n 's/^--asclash-wan-device=//p' | head -n 1
+    # A failed parse is not evidence that the previous WAN changed.
+    args=$(printf '%s\n' "$status" |
+        jsonfilter -e '@["asclash-bypass-dns"].instances.*.command[*]') || return 1
+    printf '%s\n' "$args" | sed -n 's/^--asclash-wan-device=//p' | head -n 1
 }
 
 bypass_dns_parameters() {
