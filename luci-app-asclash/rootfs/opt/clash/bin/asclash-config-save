@@ -329,21 +329,30 @@ sync_source_cron() (
         fi
     fi
     trap 'rm -f "$tmp" "$previous" "$published"' EXIT
-    tmp=$(mktemp "$cron.asclash.XXXXXX") || return 1
     previous=$(mktemp "$cron.asclash-prev.XXXXXX") || return 1
     published=$(mktemp "$cron.asclash-published.XXXXXX") || return 1
+    cron_matches_file() {
+        local saved_attributes current_attributes
+        cmp -s "$1" "$cron" || return 1
+        saved_attributes=$(stat -c '%a:%u:%g' "$1") || return 1
+        current_attributes=$(stat -c '%a:%u:%g' "$cron") || return 1
+        [ "$saved_attributes" = "$current_attributes" ]
+    }
     cron_matches_snapshot() {
         if [ "$had_cron" = true ]; then
-            cmp -s "$previous" "$cron"
+            cron_matches_file "$previous"
         else
             [ ! -e "$cron" ] && [ ! -L "$cron" ]
         fi
     }
     for attempt in 1 2 3; do
+        [ -z "$tmp" ] || rm -f "$tmp" || return 1
+        tmp=$(mktemp "$cron.asclash.XXXXXX") || return 1
         had_cron=false
         if [ -e "$cron" ] || [ -L "$cron" ]; then
             had_cron=true
             cp -p "$cron" "$previous" || return 1
+            cp -p "$previous" "$tmp" || return 1
         else
             : > "$previous" || return 1
         fi
@@ -374,7 +383,7 @@ sync_source_cron() (
             return $?
         fi
         # Roll back only while the crontab still matches the file we published.
-        cmp -s "$published" "$cron" || return 1
+        cron_matches_file "$published" || return 1
         if [ "$had_cron" = true ]; then
             mv -f "$previous" "$cron" || return 1
         else

@@ -23,6 +23,10 @@ if [ -e "$work/edit-during-read" ]; then
     rm "$work/edit-during-read"
     printf '%s\n' '18 4 * * * /example-added-while-reading' >> "$work/crontabs/root"
 fi
+if [ -e "$work/chmod-during-read" ]; then
+    rm "$work/chmod-during-read"
+    chmod 0600 "$work/crontabs/root"
+fi
 EOF
 cat > "$work/bin/cron" <<'EOF'
 #!/bin/sh
@@ -30,6 +34,11 @@ printf '%s\n' "$*" >> "$work/cron-calls"
 if [ -e "$work/edit-during-restart" ]; then
     rm "$work/edit-during-restart"
     printf '%s\n' '19 4 * * * /example-added-during-restart' >> "$work/crontabs/root"
+    exit 1
+fi
+if [ -e "$work/chmod-during-restart" ]; then
+    rm "$work/chmod-during-restart"
+    chmod 0600 "$work/crontabs/root"
     exit 1
 fi
 if [ -e "$work/fail-restart-once" ]; then
@@ -50,17 +59,40 @@ rules_line='*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1'
 recover_line='* * * * * [ -x /etc/init.d/clash ] && /etc/init.d/clash recover_core >/dev/null 2>&1'
 user_job="5 4 * * * /usr/bin/flock -n /tmp/custom-source.lock $source_job"
 printf '%s\n' "$source_line" "$user_job" > "$cron"
+chmod 0640 "$cron"
 : > "$work/edit-during-read"
 sh "$work/worker" source sync-cron
 printf '%s\n' "$user_job" '18 4 * * * /example-added-while-reading' > "$work/expected"
 cmp "$work/expected" "$cron"
+if [ "$(stat -c %a "$cron")" != 640 ]; then
+    echo 'Source cron synchronization changed crontab permissions' >&2
+    exit 1
+fi
 
 printf '%s\n' "$source_line" "$user_job" > "$cron"
 : > "$work/edit-during-restart"
 if sh "$work/worker" source sync-cron; then exit 1; fi
 printf '%s\n' "$user_job" '19 4 * * * /example-added-during-restart' > "$work/expected"
 cmp "$work/expected" "$cron"
+[ "$(stat -c %a "$cron")" = 640 ]
 [ -f "$work/source-cron.retry" ]
+sh "$work/worker" source sync-cron
+[ ! -e "$work/source-cron.retry" ]
+
+printf '%s\n' "$source_line" "$user_job" > "$cron"
+chmod 0640 "$cron"
+: > "$work/chmod-during-read"
+sh "$work/worker" source sync-cron
+printf '%s\n' "$user_job" > "$work/expected"
+cmp "$work/expected" "$cron"
+[ "$(stat -c %a "$cron")" = 600 ]
+
+printf '%s\n' "$source_line" "$user_job" > "$cron"
+chmod 0640 "$cron"
+: > "$work/chmod-during-restart"
+if sh "$work/worker" source sync-cron; then exit 1; fi
+cmp "$work/expected" "$cron"
+[ "$(stat -c %a "$cron")" = 600 ]
 sh "$work/worker" source sync-cron
 [ ! -e "$work/source-cron.retry" ]
 
