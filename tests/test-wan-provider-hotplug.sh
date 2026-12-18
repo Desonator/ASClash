@@ -33,6 +33,10 @@ cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scal
 
 cat > "$work/bin/clash-rules" <<'EOF'
 #!/bin/sh
+if [ "$1" = refresh-force-dns-wan ]; then
+    printf '%s\n' "$1" >> "$TEST_ROOT/forced-dns-refresh"
+    exit 0
+fi
 [ "$1" = wan-update ] || exit 1
 case "${LOCAL_FIXTURE:-success}" in
     temporary) if [ -e "$TEST_ROOT/local" ]; then rc=0; else rc=75; fi ;;
@@ -129,6 +133,21 @@ export PATH
 
 ACTION=ifup INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
 [ ! -e "$work/http" ]
+# Firewall WAN exclusions refresh even with the optional resolver disabled
+# and while the shared provider lock is occupied.
+printf '%s\n' FORCE_DNS_REDIRECT=true > "$work/settings"
+(
+    flock -n 8
+    ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" 8>&-
+    for n in $(seq 1 30); do
+        [ ! -e "$work/forced-dns-refresh" ] || break
+        /bin/sleep .1
+    done
+    [ "$(cat "$work/forced-dns-refresh")" = refresh-force-dns-wan ]
+    [ ! -e "$work/http" ] && [ ! -e "$work/dns-calls" ]
+    flock -u 8
+) 8>>"$work/lockfile"
+
 printf '%s\n' WAN_DNS_ENABLED=true > "$work/settings"
 touch "$work/route-missing"
 LOCAL_FIXTURE=persistent ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" &

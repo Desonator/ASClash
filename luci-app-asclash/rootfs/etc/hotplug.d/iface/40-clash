@@ -71,7 +71,19 @@ wan_dns_enabled() {
        /opt/clash/bin/clash-rules device-bypass-selected
 }
 
+force_dns_enabled() {
+    grep -qx 'FORCE_DNS_REDIRECT=true' /opt/clash/settings
+}
+
 refresh_wan_dns() {
+    if force_dns_enabled; then
+        # The nft-only guard must not wait for the provider refresh or
+        # depend on the optional WAN dnsmasq listener being enabled.
+        (
+            /opt/clash/bin/clash-rules refresh-force-dns-wan ||
+                logger -p daemon.warn -t clash-hotplug "Could not update the forced-DNS WAN exclusions"
+        ) </dev/null >/dev/null 2>&1 &
+    fi
     if wan_dns_enabled; then
         /opt/clash/bin/asclash-bypass-dns start ||
             logger -p daemon.warn -t clash-hotplug "Could not refresh the WAN DNS listener"
@@ -111,7 +123,7 @@ refresh_dns_after_ifup() {
     [ "${ASCLASH_WAN_PROVIDER_WAIT:-0}" != 1 ] || return 0
     if has_uplink_route; then
         refresh_wan_dns
-    elif [ "$INTERFACE" = wan ] && wan_dns_enabled; then
+    elif [ "$INTERFACE" = wan ] && { wan_dns_enabled || force_dns_enabled; }; then
         case "$DEVICE" in ''|*[!a-zA-Z0-9_.:@-]*) return 0 ;; esac
         (
             exec 6>>"/var/run/asclash-wan-dns-$DEVICE.flock" || exit 1
