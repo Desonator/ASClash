@@ -45,7 +45,7 @@ service_running() { [ "$running" = true ]; }
 stop() { stop_service && running=false; }
 start() {
     if ! activate_clash_dns; then
-        keep_dns=false stop
+        stop
         return 1
     fi
 }
@@ -142,7 +142,7 @@ start() {
     cmp "$work/expected" "$work/calls"
     : > "$work/calls"
 
-    keep_dns=true keep_firewall=true recover_core watch
+    keep_firewall=true recover_core watch
     grep -Eq '^[0-9]+\|monitoring\|[0-9]+\|network-restored$' "$RECOVERY_STATUS_FILE"
     rm -f "$DNS_BACKUP_FILE"
     recover_core watch
@@ -179,6 +179,15 @@ cmp "$work/expected" "$work/calls"
 activate_clash_dns
 printf '%s\n' probe setup dnsmasq > "$work/expected"
 cmp "$work/expected" "$work/calls"
+
+# Matching settings and a ready Mihomo must not bypass the managed DNS handoff.
+(
+    : > "$work/calls"
+    setup_dns_and_confirm_policy() { record dnsmasq-not-ready; return 1; }
+    if keep_dns=true matching=true activate_clash_dns; then exit 1; fi
+    printf '%s\n' probe dnsmasq-not-ready > "$work/expected"
+    cmp "$work/expected" "$work/calls"
+)
 
 : > "$work/calls"
 if ready=false activate_clash_dns; then exit 1; fi

@@ -683,13 +683,11 @@ stop_service() {
 	# If dnsmasq still points at Clash, taking down the core would strand DNS.
 	# rc.common ignores a nonzero return from this hook and calls procd_kill:
 	# exit the init action itself before it can do so.
-	if [ "${keep_dns:-false}" != true ]; then
-		if [ -n "${restart_dns_target:-}" ]; then
-			apply_dns_and_confirm_policy restore "$restart_dns_target" ||
-				abort_clash_stop "ERROR: DNS could not be restored; leaving Clash running"
-		else
-			restore_dnsmasq || abort_clash_stop "ERROR: DNS could not be restored; leaving Clash running"
-		fi
+	if [ -n "${restart_dns_target:-}" ]; then
+		apply_dns_and_confirm_policy restore "$restart_dns_target" ||
+			abort_clash_stop "ERROR: DNS could not be restored; leaving Clash running"
+	else
+		restore_dnsmasq || abort_clash_stop "ERROR: DNS could not be restored; leaving Clash running"
 	fi
 	if [ "${keep_firewall:-false}" != true ] && ! remove_firewall_rules; then
 		abort_clash_stop "ERROR: Firewall cleanup failed; leaving Clash running"
@@ -699,12 +697,11 @@ stop_service() {
 	if [ "${keep_firewall:-false}" != true ] && ! stop_device_bypass_dns; then
 		abort_clash_stop "ERROR: Separate DNS could not be stopped; leaving Clash running"
 	fi
-	case "${keep_dns:-false}:${keep_firewall:-false}" in
-		true:true) msg "Keeping DNS forwarding and firewall policy for restart" ;;
-		true:*) msg "Firewall cleanup complete; keeping DNS forwarding for restart" ;;
-		*:true) msg "DNS cleanup complete; keeping firewall policy for restart" ;;
-		*) msg "Clash firewall and DNS cleanup complete" ;;
-	esac
+	if [ "${keep_firewall:-false}" = true ]; then
+		msg "DNS cleanup complete; keeping firewall policy for restart"
+	else
+		msg "Clash firewall and DNS cleanup complete"
+	fi
 	# Internal stops (including the DNS-blocked cold start) are followed by
 	# a start/recovery decision. Only the user's stop disarms the watcher.
 	if [ "${action:-}" = stop ]; then
@@ -775,7 +772,7 @@ restart() {
 }
 
 restart_prepared() {
-	local keep_dns=false keep_firewall=false reuse_requested=false restart_guard_held=false target stop_rc=0
+	local keep_firewall=false reuse_requested=false restart_guard_held=false target stop_rc=0
 	local restart_dns_target=""
 	local dns_spec dns_source="${core_asset_stage:+$core_asset_stage/config.yaml}" dns_error
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
@@ -827,7 +824,7 @@ restart_prepared() {
 	fi
 	if [ "$stop_rc" -ne 0 ]; then
 		abort_restart_tun_guard || :
-		keep_dns=false keep_firewall=false stop_service || :
+		keep_firewall=false stop_service || :
 		msg "ERROR: Previous Clash stop failed; aborting restart"
 		return 1
 	fi
@@ -980,7 +977,7 @@ complete_clash_start() {
 		[ "${keep_firewall:-false}" != true ] || return 1
 		msg "ERROR: Clash startup checks failed, stopping Clash and restoring DNS"
 		case "${action:-}:$clash_dns_status" in boot:2|start:2) auto_retry=true ;; esac
-		if keep_dns=false stop && [ "$auto_retry" = true ]; then
+		if stop && [ "$auto_retry" = true ]; then
 			(umask 077; : > "$DNS_COLD_RETRY") || return 1
 			msg "WARNING: Cold start could not reach upstream DNS; one retry is pending on WAN"
 		fi
@@ -1009,10 +1006,6 @@ activate_clash_dns() {
 		msg "ERROR: Mihomo does not own both DNS sockets or could not resolve an external domain at $clash_dns_target"
 		return 1
 	}
-	if [ "${keep_dns:-false}" = true ] && dns_settings_match "$clash_dns_target"; then
-		msg "Mihomo DNS ready at $clash_dns_target, keeping dnsmasq running"
-		return 0
-	fi
 	# A stale backup may belong to a different DNS listener after a crash.
 	if [ -f "$DNS_BACKUP_FILE" ] && ! dns_settings_match "$clash_dns_target"; then
 		restore_dnsmasq || return 1
