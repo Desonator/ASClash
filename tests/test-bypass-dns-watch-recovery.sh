@@ -19,6 +19,11 @@ case "$*" in
     device-bypass-selected) test -f "$FIXTURE/selected" ;;
     'wan-dns-ready loopback') test -f "$FIXTURE/owned" ;;
     device-bypass-ready) test -f "$FIXTURE/active-lan" ;;
+    device-bypass-recover)
+        printf '%s\n' restore-nft >> "$FIXTURE/calls"
+        test ! -f "$FIXTURE/nft-failure" || exit 1
+        rm -f "$FIXTURE/marker"
+        ;;
     device-bypass-interface) printf '%s\n' br-lan ;;
     *) exit 1 ;;
 esac
@@ -110,7 +115,8 @@ test "$(grep -c '^published$' "$work/calls")" -eq 1
 : > "$work/active-lan"
 : > "$work/calls"
 recover_core
-test ! -s "$work/calls"
+test "$(cat "$work/calls")" = restore-nft
+test ! -e "$marker"
 printf '%s\n' 'WAN-only DNS promoted to a guarded LAN listener after dnsmasq recovery, without a network event.'
 
 # DIRECT-only: no LAN listener survived the failure, no WAN-only listener
@@ -123,9 +129,19 @@ grep -Fxq -- '--interface=br-lan' "$work/candidate"
 grep -Fxq -- '--except-interface=lo' "$work/candidate"
 test "$(grep -c '^published$' "$work/calls")" -eq 1
 
-# A live LAN listener can already be restoring its redirects.
+# Keep the live listener and retry just the nft transaction on the next check.
 : > "$work/active-lan"
+: > "$work/nft-failure"
+: > "$work/calls"
+recover_core watch
+test "$(cat "$work/calls")" = restore-nft
+test "$(cat "$marker")" = suspended
+rm "$work/nft-failure"
+recover_core watch
+test "$(grep -c '^restore-nft$' "$work/calls")" -eq 2
+test "$(wc -l < "$work/calls")" -eq 2
+test ! -e "$marker"
 : > "$work/calls"
 recover_core watch
 test ! -s "$work/calls"
-echo 'DIRECT-only DNS returns without hotplug and a live LAN listener is left in place.'
+echo 'DIRECT DNS returns without hotplug and a failed nft restore retries without replacing the listener.'

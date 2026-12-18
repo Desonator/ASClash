@@ -468,7 +468,7 @@ unshare -Urn sh -eu -c '
         [ -e "$w/suspended" ]
         nft list chain inet clash mangle | grep -Fq "iifname \"router0\" jump device_bypass"
         if nft list chain inet clash device_bypass_dns | grep -q "redirect"; then exit 1; fi
-        if ! TEST_LAN=router1 TEST_DNS_INTERFACE=router1 recover_device_bypass_unlocked 123; then
+        if ! TEST_LAN=router1 TEST_DNS_INTERFACE=router1 recover_device_bypass_unlocked; then
             echo "DIRECT did not recover on the changed LAN with its DNS listener" >&2; exit 1
         fi
         grep -Fq nonexistent_for_test "$w/replace-failed"

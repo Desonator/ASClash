@@ -1345,7 +1345,10 @@ recover_bypass_dns_lan() (
             fi
             ;;
         suspended)
-            "$CLASH_RULES" device-bypass-ready >/dev/null 2>&1 && exit 0
+            if "$CLASH_RULES" device-bypass-ready >/dev/null 2>&1; then
+                "$CLASH_RULES" device-bypass-recover >/dev/null 2>&1
+                exit $?
+            fi
             ;;
     esac
     device=$("$CLASH_RULES" device-bypass-interface) || exit 0

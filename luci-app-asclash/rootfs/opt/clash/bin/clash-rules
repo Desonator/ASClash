@@ -3188,7 +3188,7 @@ disable_device_bypass_unlocked() {
 }
 
 recover_device_bypass_unlocked() {
-    local pid="$1" listener fake_ip_config fake_ip_range="" existing=false
+    local pid="${1:-}" listener fake_ip_config fake_ip_range="" existing=false
     local device_bypass_sources="" device_bypass_interface=""
     local mangle jump old_interface jump_handle="" args
     local marker=/tmp/clash/device-bypass.suspended
@@ -3197,7 +3197,7 @@ recover_device_bypass_unlocked() {
     nft -t list table inet clash >/dev/null 2>&1 || return 0
     load_all_settings_once
     listener=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid) || return 1
-    [ "$listener" = "$pid" ] || return 1
+    [ -z "$pid" ] || [ "$listener" = "$pid" ] || return 1
     prepare_device_bypass || return 1
     [ -n "$device_bypass_sources" ] || return 0
     fake_ip_config=$(extract_fake_ip_config) || return 1
@@ -6923,6 +6923,11 @@ case "$1" in
         exit $?
         ;;
     device-bypass-recover)
+        if [ "$#" -eq 1 ]; then
+            load_all_settings_once
+            with_operation_lock with_firewall_config_snapshot report recover_device_bypass_unlocked
+            exit $?
+        fi
         case "${2:-}" in ''|*[!0-9]*) exit 1 ;; esac
         load_all_settings_once
         attempt=0
