@@ -167,10 +167,13 @@ setup_dns() {
 	# exactly as they were, rather than simply deleting them (which would lose any
 	# value the admin had explicitly configured before Clash was started).
 	if [ ! -f "$DNS_BACKUP_FILE" ]; then
-		mkdir -p "$(dirname "$DNS_BACKUP_FILE")" 2>/dev/null || return 1
 		local orig_cachesize orig_noresolv
-		orig_cachesize=$(uci -q get dhcp.@dnsmasq[0].cachesize || :)
-		orig_noresolv=$(uci -q get dhcp.@dnsmasq[0].noresolv || :)
+		if ! orig_cachesize=$(dnsmasq_read_option cachesize) ||
+		   ! orig_noresolv=$(dnsmasq_read_option noresolv); then
+			msg "ERROR: Could not read original dnsmasq options; DNS settings were not changed"
+			return 1
+		fi
+		mkdir -p "$(dirname "$DNS_BACKUP_FILE")" 2>/dev/null || return 1
 		write_dns_backup "$orig_cachesize" "$orig_noresolv" "$dns_server" "$dns_server_owned" || return 1
 	fi
 	if ! grep -q '^DNS_SERVER=' "$DNS_BACKUP_FILE"; then
@@ -239,19 +242,25 @@ EOF
 	return 0
 }
 
-dnsmasq_read_servers() {
-	local servers section
-	if servers=$(uci -q get dhcp.@dnsmasq[0].server); then
-		printf '%s\n' "$servers" | tr ' ' '\n'
-		return $?
+dnsmasq_read_option() {
+	local option="$1" value section
+	if value=$(uci -q get "dhcp.@dnsmasq[0].$option"); then
+		printf '%s\n' "$value"
+		return 0
 	fi
-	# UCI get also fails when the optional server list is genuinely absent.
+	# A failed get is safe to treat as absent only if a readable section confirms it.
 	section=$(uci -q show 'dhcp.@dnsmasq[0]') || return 1
-	printf '%s\n' "$section" | awk '
+	printf '%s\n' "$section" | awk -F= -v option="$option" '
 		/^dhcp\.[^.]+=dnsmasq$/ { found = 1 }
-		/^dhcp\.[^.]+\.server=/ { has_servers = 1 }
-		END { exit !(found && !has_servers) }
+		$1 ~ /^dhcp\.[^.]+\.[^.]+$/ && split($1, path, /\./) == 3 && path[3] == option { present = 1 }
+		END { exit !(found && !present) }
 	'
+}
+
+dnsmasq_read_servers() {
+	local servers
+	servers=$(dnsmasq_read_option server) || return 1
+	printf '%s\n' "$servers" | tr ' ' '\n'
 }
 
 # Function to restore DNS settings
