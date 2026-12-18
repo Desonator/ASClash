@@ -10,7 +10,8 @@ cleanup() {
 trap cleanup EXIT
 export work
 script="$root/luci-app-asclash/rootfs/etc/init.d/clash"
-sed -n -e '/^recover_watch_sync() {/,/^}/p' -e '/^recover_watch_stop() {/,/^}/p' "$script" > "$work/functions"
+sed -n -e '/^clash_procd_has_no_instances() {/,/^}/p' \
+    -e '/^recover_watch_sync() {/,/^}/p' -e '/^recover_watch_stop() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
 DNS_COLD_RETRY="$work/cold"
 DNS_BACKUP_FILE="$work/backup"
@@ -33,15 +34,25 @@ ubus() {
 }
 jsonfilter() {
     case "$2:$4" in
-        'running:@.clash.instances.*.running') echo true ;;
-        'retrying:@.clash.instances.*.running') echo false ;;
+        "$running_core":'@.clash.instances.*.running')
+            [ "${RUNNING_UNREADABLE:-false}" = false ] || return 1
+            echo true ;;
+        "$retrying_core":'@.clash.instances.*.running') echo false ;;
+        "$running_core":'@.clash') printf '%s\n' '{"instances":{"core":{"running":true}}}' ;;
+        "$retrying_core":'@.clash') printf '%s\n' '{"instances":{"core":{"running":false}}}' ;;
+        "$running_core":'@.clash.instances')
+            [ "${INSTANCES_UNREADABLE:-false}" = false ] || return 1
+            printf '%s\n' '{"core":{"running":true}}' ;;
+        "$retrying_core":'@.clash.instances') printf '%s\n' '{"core":{"running":false}}' ;;
         "$live_watch":'@["asclash-recovery"]')
             [ "${WATCH_UNREADABLE:-false}" = false ] || return 1
             printf '%s\n' '{"instances":{"timer":{"running":true}}}' ;;
         *) return 1 ;;
     esac
 }
-core=absent
+running_core='{"clash":{"instances":{"core":{"running":true}}}}'
+retrying_core='{"clash":{"instances":{"core":{"running":false}}}}'
+core='{}'
 live_watch='{"asclash-recovery":{"instances":{"timer":{"running":true}}}}'
 watch=$(printf '{\n\t\n}')
 recover_watch_sync
@@ -54,12 +65,19 @@ touch "$RECOVERY_STATUS_FILE"
 recover_watch_stop
 [ ! -e "$work/stop" ]
 [ ! -e "$RECOVERY_STATUS_FILE" ]
-for core in running retrying; do
+for core in "$running_core" "$retrying_core"; do
     recover_watch_sync
     grep -Fq '/opt/clash/bin/asclash-recovery-watch' "$work/start"
     rm "$work/start"
 done
-core=absent
+core=$running_core
+RUNNING_UNREADABLE=true recover_watch_sync
+grep -Fq '/opt/clash/bin/asclash-recovery-watch' "$work/start"
+rm "$work/start"
+RUNNING_UNREADABLE=true INSTANCES_UNREADABLE=true recover_watch_sync
+grep -Fq '/opt/clash/bin/asclash-recovery-watch' "$work/start"
+rm "$work/start"
+core='{}'
 for state in "$DNS_COLD_RETRY" "$DNS_BACKUP_FILE"; do
     : > "$state"
     recover_watch_sync

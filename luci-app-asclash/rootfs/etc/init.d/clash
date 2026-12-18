@@ -1291,19 +1291,14 @@ recover_running_dns() {
 # another Clash instance would look like a live core and would be stopped
 # by the very startup failure it needs to recover.
 recover_watch_sync() {
-	local status running
+	local status
 	procd_lock
 	if [ ! -f "$DNS_COLD_RETRY" ] && [ ! -f "$DNS_BACKUP_FILE" ]; then
 		status=$(ubus call service list '{"name":"clash"}') || return 1
-		running=$(jsonfilter -s "$status" -e '@.clash.instances.*.running') || running=""
-		case "$running" in
-			true|false) ;;
-			*)
-				# The old cron job also cleaned up orphaned routes when
-				# the core and both DNS markers were already gone.
-				recover_core && return 0
-				;;
-		esac
+		if clash_procd_has_no_instances "$status"; then
+			# Clean up orphaned routes when no core or pending DNS recovery remains.
+			recover_core && return 0
+		fi
 	fi
 	ubus call service set '{"name":"asclash-recovery","instances":{"timer":{"command":["/opt/clash/bin/asclash-recovery-watch","60"],"respawn":[3600,5,5]}}}' >/dev/null
 }
