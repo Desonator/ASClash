@@ -1325,16 +1325,17 @@ recover_watch_check() {
 	elif [ -f "$DNS_HEALTH_FILE" ] && grep -q '^fallback ' "$DNS_HEALTH_FILE"; then
 		watch_state=dns-fallback
 	fi
-	now=$(date +%s) || return "$rc"
+	now=$(date +%s) || return 1
 	if [ -n "$recovery_event" ]; then
 		event_time="$now"
 	elif [ -f "$RECOVERY_STATUS_FILE" ]; then
 		IFS='|' read -r ignored ignored event_time recovery_event < "$RECOVERY_STATUS_FILE" || :
 	fi
-	tmp=$(mktemp "${RECOVERY_STATUS_FILE}.XXXXXX") || return "$rc"
+	tmp=$(mktemp "${RECOVERY_STATUS_FILE}.XXXXXX") || return 1
 	if ! printf '%s|%s|%s|%s\n' "$now" "$watch_state" "$event_time" "$recovery_event" > "$tmp" ||
 	   ! mv -f "$tmp" "$RECOVERY_STATUS_FILE"; then
 		rm -f "$tmp"
+		return 1
 	fi
 	return "$rc"
 }

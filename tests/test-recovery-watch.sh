@@ -11,7 +11,8 @@ trap cleanup EXIT
 export work
 script="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 sed -n -e '/^clash_procd_has_no_instances() {/,/^}/p' \
-    -e '/^recover_watch_sync() {/,/^}/p' -e '/^recover_watch_stop() {/,/^}/p' "$script" > "$work/functions"
+    -e '/^recover_watch_sync() {/,/^}/p' -e '/^recover_watch_stop() {/,/^}/p' \
+    -e '/^recover_watch_check() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
 DNS_COLD_RETRY="$work/cold"
 DNS_BACKUP_FILE="$work/backup"
@@ -96,6 +97,33 @@ grep -Fxq '123|monitoring||' "$RECOVERY_STATUS_FILE"
 recover_watch_stop
 [ -f "$work/stop" ]
 [ ! -e "$RECOVERY_STATUS_FILE" ]
+
+(
+    DNS_HEALTH_FILE="$work/health"
+    recover_core() { return "${CHECK_RC:-0}"; }
+    date() { [ "${FAIL_REPORT:-}" != date ] && printf '%s\n' 456; }
+    mktemp() { [ "${FAIL_REPORT:-}" != mktemp ] && command mktemp "$@"; }
+    mv() { [ "${FAIL_REPORT:-}" != mv ] && command mv "$@"; }
+
+    printf '%s\n' '123|waiting-wan|120|wan-retry' > "$work/previous-status"
+    cp "$work/previous-status" "$RECOVERY_STATUS_FILE"
+    for failure in mktemp mv date; do
+        if FAIL_REPORT="$failure" recover_watch_check; then
+            echo "Recovery check returned success after $failure failed" >&2
+            exit 1
+        fi
+        cmp "$work/previous-status" "$RECOVERY_STATUS_FILE"
+        set -- "$RECOVERY_STATUS_FILE".*
+        [ ! -e "$1" ]
+    done
+
+    rc=0
+    CHECK_RC=2 recover_watch_check || rc=$?
+    [ "$rc" -eq 2 ]
+    grep -Fxq '456|error|120|wan-retry' "$RECOVERY_STATUS_FILE"
+    recover_watch_check
+    grep -Fxq '456|monitoring|120|wan-retry' "$RECOVERY_STATUS_FILE"
+)
 
 # Exercise the packaged worker entry point with a local mock init action and
 # short sleeps, including a failed probe. It must continue without stderr spam.
