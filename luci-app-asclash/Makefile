@@ -284,6 +284,7 @@ fi
 	/etc/init.d/clash recover_watch_sync || exit 1
 	# Retain the firewall list refresh; migrate only our exact old job.
 	CRON_FILE="/etc/crontabs/root"
+	CRON_RETRY="/var/run/asclash-source-cron.retry"
 	CRON_RULES="*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1"
 	CRON_RECOVER="* * * * * [ -x /etc/init.d/clash ] && /etc/init.d/clash recover_core >/dev/null 2>&1"
 
@@ -308,16 +309,20 @@ fi
 		if ! cmp -s "$$CRON_STAGE" "$$CRON_SNAPSHOT"; then
 			CRON_PUBLISHED="$$(mktemp "$$CRON_FILE.asclash-published.XXXXXX")" || exit 1
 			cp -p "$$CRON_STAGE" "$$CRON_PUBLISHED" || exit 1
+			: > "$$CRON_RETRY" || exit 1
 			cmp -s "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
 			mv -f "$$CRON_STAGE" "$$CRON_FILE" || exit 1
+		fi
+		if [ -e "$$CRON_RETRY" ]; then
 			if ! /etc/init.d/cron restart >/dev/null 2>&1; then
 				# Restore only our own write, preserving any concurrent edit.
-				if cmp -s "$$CRON_PUBLISHED" "$$CRON_FILE"; then
+				if [ -n "$$CRON_PUBLISHED" ] && cmp -s "$$CRON_PUBLISHED" "$$CRON_FILE"; then
 					mv -f "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
-					/etc/init.d/cron restart >/dev/null 2>&1 || :
+					/etc/init.d/cron restart >/dev/null 2>&1 && rm -f "$$CRON_RETRY"
 				fi
 				exit 1
 			fi
+			rm -f "$$CRON_RETRY" || exit 1
 		fi
 	) || exit 1
 	/opt/clash/bin/asclash-config-save source sync-cron || exit 1

@@ -172,7 +172,7 @@ cat "$work/expected" > "$cron"
     sed -e "s|/etc/crontabs/root|$cron|" \
         -e "s|/etc/init.d/cron|$work/bin/cron|" \
         -e "s|/etc/init.d/clash recover_watch_sync|$work/bin/clash-init recover_watch_sync|" \
-        -e "s|/var/run/asclash-source-cron.flock|$work/source-cron.flock|" > "$work/postinst-cron"
+        -e "s|/var/run/asclash-source-cron|$work/source-cron|g" > "$work/postinst-cron"
 grep -q 'CRON_RECOVER=' "$work/postinst-cron"
 custom_recover='3 4 * * * /etc/init.d/clash recover_core'
 printf '%s\n' "$recover_line" "$recover_line" "$custom_recover" >> "$cron"
@@ -193,9 +193,24 @@ sh "$work/postinst-cron"
 cmp "$work/expected" "$cron"
 
 cp "$work/pre-migration" "$cron"
+: > "$work/cron-calls"
 : > "$work/edit-during-restart"
 if sh "$work/postinst-cron"; then exit 1; fi
 printf '%s\n' '19 4 * * * /example-added-during-restart' >> "$work/expected"
 cmp "$work/expected" "$cron"
+[ "$(wc -l < "$work/cron-calls")" -eq 1 ]
+: > "$work/fail-restart-once"
+if sh "$work/postinst-cron"; then
+    echo 'postinst skipped the pending cron restart' >&2
+    exit 1
+fi
+cmp "$work/expected" "$cron"
+[ -e "$work/source-cron.retry" ]
+sh "$work/postinst-cron"
+cmp "$work/expected" "$cron"
+[ ! -e "$work/source-cron.retry" ]
+[ "$(wc -l < "$work/cron-calls")" -eq 3 ]
+sh "$work/postinst-cron"
+[ "$(wc -l < "$work/cron-calls")" -eq 3 ]
 
 printf '%s\n' 'ASClash cron ownership, concurrent edit and guarded rollback tests passed.'
