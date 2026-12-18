@@ -6,7 +6,7 @@ trap 'rm -rf "$work"' EXIT
 init="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 sed -n -e '/^complete_clash_start() {/,/^}/p' -e '/^activate_clash_dns() {/,/^}/p' \
     -e '/^report_clash_startup() {/,/^}/p' \
-    -e '/^recover_wan() {/,/^}/p' -e '/^recover_core() {/,/^}/p' \
+    -e '/^recover_wan() {/,/^}/p' -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' \
     -e '/^recover_running_dns() {/,/^}/p' -e '/^dns_health_record() (/,/^)/p' \
     -e '/^dnsmasq_settings_fingerprint() {/,/^}/p' "$init" > "$work/functions"
 . "$work/functions"
@@ -15,6 +15,7 @@ CLASH_RULES=$work/no-rules
 DNS_COLD_RETRY=$work/cold-retry
 DNS_HEALTH_FILE=$work/health
 DNS_BACKUP_FILE=$work/dns-backup
+RECOVERY_STATUS_FILE=$work/recovery
 mkdir "$work/lib"
 cat > "$work/lib/asclash-dns-listener.sh" <<'SH'
 asclash_dns_spec() { printf '%s\n' "$clash_dns_target"; }
@@ -80,12 +81,17 @@ recover_wan
 [ ! -e "$DNS_COLD_RETRY" ]
 expect_calls stop start
 
-# A lost ifup is also picked up on the next cron run once the route exists.
+# A lost ifup is also picked up on the next watch check once the route exists.
 action=start
 ! complete_clash_start
 action=recover_core
 registration='{"clash":{"instances":{}}}'
-recover_core
+route=''
+recover_core watch
+grep -Eq '^[0-9]+\|waiting-wan\|\|$' "$RECOVERY_STATUS_FILE"
+route='default via 192.0.2.1 dev wan0'
+recover_core watch
+grep -Eq '^[0-9]+\|monitoring\|[0-9]+\|wan-retry$' "$RECOVERY_STATUS_FILE"
 [ ! -e "$DNS_COLD_RETRY" ]
 
 # Bad/missing sockets and user-triggered reload failures must not arm a retry.
@@ -136,10 +142,12 @@ probe=3
 recover_core
 [ ! -s "$work/calls" ] && [ ! -e "$DNS_HEALTH_FILE" ]
 probe=2
-recover_core
+recover_core watch
 [ ! -s "$work/calls" ] && [ -f "$DNS_BACKUP_FILE" ]
-recover_core
-recover_core
+recover_core watch
+grep -Eq '^[0-9]+\|dns-fallback\|[0-9]+\|dns-fallback$' "$RECOVERY_STATUS_FILE"
+recover_core watch
+grep -Eq '^[0-9]+\|dns-fallback\|[0-9]+\|dns-fallback$' "$RECOVERY_STATUS_FILE"
 expect_calls restore
 [ ! -e "$DNS_BACKUP_FILE" ]
 probe=3
@@ -147,7 +155,8 @@ recover_core
 expect_calls restore
 [ ! -e "$DNS_BACKUP_FILE" ] && [ -f "$DNS_HEALTH_FILE" ]
 probe=0
-recover_core
+recover_core watch
+grep -Eq '^[0-9]+\|monitoring\|[0-9]+\|dns-restored$' "$RECOVERY_STATUS_FILE"
 expect_calls restore "attach $clash_dns_target"
 [ -f "$DNS_BACKUP_FILE" ] && [ ! -e "$DNS_HEALTH_FILE" ]
 
@@ -175,7 +184,8 @@ recover_core
 recover_core
 probe=0
 attach_fails=true
-! recover_core
+! recover_core watch
+grep -Eq '^[0-9]+\|error\|[0-9]+\|dns-restored$' "$RECOVERY_STATUS_FILE"
 [ -e "$DNS_HEALTH_FILE" ] && [ ! -e "$DNS_BACKUP_FILE" ]
 attach_fails=false
 recover_core

@@ -330,6 +330,7 @@ define Package/$(PKG_NAME)/postrm
 [ "$${1:-}" != "upgrade" ] || exit 0
 [ -n "$$IPKG_INSTROOT" ] || {
 	ubus call service delete '{"name":"asclash-recovery"}' >/dev/null 2>&1 || true
+	rm -f /tmp/asclash-recovery-status
 	# Remove the exact cron entries emitted by ASClash releases.
 	CRON_FILE="/etc/crontabs/root"
 	(

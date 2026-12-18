@@ -398,7 +398,7 @@ function performanceStageLabel(stage) {
 
 function parseListDiagnostics(text) {
 	const report = {
-		performance: { timings: [], cache: [], subscription: {} },
+		performance: { timings: [], cache: [], subscription: {}, nft: [] },
 		cycle: { phase: 'unknown', time: 0, trigger: 'unknown' },
 		fakeip: { state: 'unknown', fallback: false, issues: [] },
 		grouped: { state: 'unknown', fallback: false, issues: [] }
@@ -408,6 +408,7 @@ function parseListDiagnostics(text) {
 		if (kind === 'timing') report.performance.timings.push({ stage: a, ms: Number(b) || 0, calls: Number(c) || 0, errors: Number(d) || 0 });
 		else if (kind === 'cache') report.performance.cache.push({ stage: a, outcome: b, count: Number(c) || 0 });
 		else if (kind === 'subscription') report.performance.subscription[a] = { total: Number(b) || 0, unique: Number(c) || 0 };
+		else if (kind === 'nft') report.performance.nft.push(a);
 		if (kind === 'cycle') report.cycle = { phase: a || 'unknown', time: Number(b) || 0, trigger: c || 'unknown' };
 		else if (kind === 'fakeip') report.fakeip = { ...report.fakeip, state: a || 'unknown', fallback: b === 'true' };
 		else if (kind === 'grouped') report.grouped = { ...report.grouped, state: a || 'unknown', fallback: b === 'true' };
@@ -424,6 +425,26 @@ function parseListDiagnostics(text) {
 		});
 	}
 	return report;
+}
+
+function lastListCycleResult(report) {
+	const { phase } = report.cycle;
+	if (phase === 'failed') return _('List update failed');
+	if (phase === 'deferred') return _('List refresh deferred');
+	if (phase === 'timeout') return _('Provider wait timed out');
+	if (phase !== 'complete') return null;
+	const states = [report.fakeip.state, report.grouped.state];
+	if (states.includes('error')) return _('List update failed');
+	if (states.includes('fallback') || report.fakeip.fallback || report.grouped.fallback)
+		return _('Previous list retained');
+	if (states.includes('partial')) return _('Partially applied');
+	if (states.some(state => ['timeout', 'generated', 'not-applied'].includes(state)))
+		return _('Completed with warnings');
+	if (report.performance.timings.some(row => row.stage === 'firewall_nft_commit' && row.calls > 0 && !row.errors))
+		return _('Firewall update applied');
+	if (report.performance.nft.includes('unchanged') && report.performance.nft.every(path => path === 'unchanged'))
+		return _('Firewall rules unchanged');
+	return _('List check completed');
 }
 
 function parseDNSDiagnostics(text) {
@@ -804,7 +825,7 @@ return view.extend({
 		const summaries = [FILES.whitelist, FILES.grouped, FILES.parserDiagnostics];
 		const paths = Object.values(FILES).filter(path => !summaries.includes(path));
 		const settings = L.resolveDefault(fs.read(FILES.settings), null);
-		const [fileValues, nft, rules, routing, serviceRunning, whitelistSet, markChain, dnsRedirect, api] = await Promise.all([
+		const [fileValues, nft, rules, routing, serviceRunning, whitelistSet, markChain, dnsRedirect, api, recovery] = await Promise.all([
 			Promise.all(paths.map(path => path === FILES.settings ? settings : read(path))),
 			command('/usr/sbin/nft', ['list', 'chains', 'inet']),
 			command('/sbin/ip', ['rule', 'show']),
@@ -816,7 +837,8 @@ return view.extend({
 			command('/usr/sbin/nft', ['-t', 'list', 'set', 'inet', 'clash', 'fakeip_whitelist']),
 			command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']),
 			settings.then(value => forcedDnsConfigured(value) ? readForcedDnsRules() : null),
-			checkMihomoApi()
+			checkMihomoApi(),
+			view_asclash_utils.getRecoveryStatus()
 		]);
 		const files = Object.fromEntries(paths.map((path, index) => [path, fileValues[index]]));
 		const summariesChanged = !previous || previous.serviceRunning !== serviceRunning ||
@@ -840,7 +862,7 @@ return view.extend({
 		const wanDns = /^wan-dns\|(127\.0\.0\.1:[0-9]+)\|((?:[0-9.]+(?:,[0-9.]+)*)?)$/m.exec(directRules);
 		const previousBypass = new Map((previous?.bypass || []).map(row => [row.address, row]));
 		return { files, nft, rules, ...routing, serviceRunning,
-			whitelistSet, markChain, groupedChain, dnsRedirect, api, checkedAt: new Date().toLocaleString(),
+			whitelistSet, markChain, groupedChain, dnsRedirect, api, recovery, checkedAt: new Date().toLocaleString(),
 			forcedDnsIngressRisk: fw4DnsInput?.ok && forcedDnsIngressRisk(dnsRedirect.output, fw4DnsInput.output),
 			bypass: bypassCounters(addresses, directRules, redirectRules).map(row => ({ ...row, previous: previousBypass.get(row.address) })),
 			listener: bypass?.ok ? /^listener\|active$/m.test(directRules) : null,
@@ -896,6 +918,14 @@ return view.extend({
 		}
 		const skippedSummary = [...skippedCounts.entries()].map(([reason, count]) => `${reason} (${count})`);
 		const listDiagnostics = parseListDiagnostics(files[FILES.listDiagnostics]);
+		const cycleResult = lastListCycleResult(listDiagnostics);
+		const cycleSource = {
+			'service-start': _('Clash startup'),
+			'post-start': _('Clash startup'),
+			'wan': _('WAN event'),
+			'update': _('List refresh'),
+			'whitelist-update': _('IP-CIDR list refresh')
+		}[listDiagnostics.cycle.trigger];
 
 		const whitelistActive = whitelist.total === 0 ? true : check(whitelistSet, whitelistSet.ok);
 		const groupedActive = !groupedEnabled || grouped.total === 0 ? true
@@ -966,6 +996,10 @@ return view.extend({
 				E('p', {}, _('List status is based on the last generation cycle and the presence of the expected firewall objects. A retained list means ASClash is still using the last successful result. Open the provider details or the journal to see which input failed.')),
 				E('p', {}, _('CIDR totals describe the generated data. Traffic counters and connection tests are separate checks.'))
 			], listHeading),
+			...(cycleResult ? [E('div', { class: 'asclash-diagnostics-row' }, [
+				E('strong', {}, _('Last list cycle')), E('span', {}, cycleResult),
+				cycleSource ? E('span', { class: 'cbi-section-descr' }, cycleSource) : null
+			].filter(Boolean))] : []),
 			configParserStatus(files[FILES.configParser]),
 			E('div', { 'class': 'asclash-diagnostics-list-grid' }, [
 				listSection(_('IP-CIDR list without conditions'), serviceRunning === true ? fakeSectionState : 'unknown',
@@ -1057,6 +1091,16 @@ return view.extend({
 		const systemDnsWarning = dnsUpstreamIssues.includes('system-resolver-enabled')
 			? _('dnsmasq can also use system DNS servers. Some queries may bypass the core DNS and its Fake-IP policy.')
 			: null;
+		const recovery = data.recovery || { state: 'unknown' };
+		const recoveryTone = recovery.state === 'error' ? 'error'
+			: ['waiting-wan', 'dns-fallback'].includes(recovery.state) ? 'warning'
+			: recovery.state === 'monitoring' ? 'ok' : 'unknown';
+		const recoveryEvent = {
+			'dns-fallback': _('Switched DNS to dnsmasq'),
+			'dns-restored': _('Restored forwarding to Mihomo DNS'),
+			'wan-retry': _('Retried Clash startup after WAN recovery'),
+			'network-restored': _('Released interception after a Clash failure')
+		}[recovery.event];
 		const dnsCard = card(_('DNS and device bypass'), E('div', {}, [
 			...(data.forcedDnsIngressRisk ? [E('p', { class: 'alert-message warning' },
 				_('An input rule or zone policy may block redirected DNS. Check TCP and UDP port 53 from a client on the affected network.'))] : []),
@@ -1065,6 +1109,14 @@ return view.extend({
 			...(competingDnsUpstream ? [E('p', { class: 'alert-message warning' },
 				_('dnsmasq has another global DNS server. Some queries may bypass the core DNS and its Fake-IP policy.'))] : []),
 			...(systemDnsWarning ? [E('p', { class: 'alert-message warning' }, systemDnsWarning)] : []),
+			E('div', { class: 'asclash-diagnostics-row' }, [
+				E('strong', {}, _('Automatic recovery')),
+				statePill(recoveryTone, view_asclash_utils.recoveryStatusLabel(recovery, serviceRunning)),
+				recovery.checkedAt ? E('span', { class: 'cbi-section-descr' }, _('Last recovery check: %s').format(compactDate(recovery.checkedAt))) : null
+			].filter(Boolean)),
+			recoveryEvent && recovery.eventAt ? E('div', { class: 'asclash-diagnostics-row' }, [
+				E('span', {}, recoveryEvent), E('span', { class: 'cbi-section-descr' }, compactDate(recovery.eventAt))
+			]) : null,
 			E('div', { class: 'asclash-diagnostics-grid' }, [
 				E('div', { class: 'asclash-diagnostics-tile' }, [
 					E('div', { class: 'asclash-diagnostics-row' }, [_('Forced DNS'), forceDnsStatusPill]),

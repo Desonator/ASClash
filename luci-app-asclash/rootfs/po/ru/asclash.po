@@ -3663,3 +3663,66 @@ msgstr "Mihomo принял команду перезагрузки"
 
 msgid "Result could not be confirmed"
 msgstr "Результат не удалось подтвердить"
+
+msgid "Automatic recovery"
+msgstr "Автовосстановление"
+
+msgid "Recovery monitor inactive"
+msgstr "Сторож восстановления не запущен"
+
+msgid "Recovery status unavailable"
+msgstr "Статус восстановления недоступен"
+
+msgid "Recovery monitoring active"
+msgstr "Контроль восстановления активен"
+
+msgid "Waiting for WAN"
+msgstr "Ожидание WAN"
+
+msgid "Using dnsmasq fallback"
+msgstr "DNS временно работает через dnsmasq"
+
+msgid "Recovery check failed"
+msgstr "Ошибка проверки восстановления"
+
+msgid "Interception released after failure"
+msgstr "Перехват снят после сбоя"
+
+msgid "Last recovery check: %s"
+msgstr "Последняя проверка: %s"
+
+msgid "Switched DNS to dnsmasq"
+msgstr "DNS переключён на dnsmasq"
+
+msgid "Restored forwarding to Mihomo DNS"
+msgstr "Запросы снова направляются в DNS Mihomo"
+
+msgid "Retried Clash startup after WAN recovery"
+msgstr "Повторён запуск Clash после восстановления WAN"
+
+msgid "Released interception after a Clash failure"
+msgstr "Перехват снят после сбоя Clash"
+
+msgid "Last list cycle"
+msgstr "Последняя проверка списков"
+
+msgid "List refresh"
+msgstr "Обновление списков"
+
+msgid "IP-CIDR list refresh"
+msgstr "Обновление списка IP-CIDR"
+
+msgid "WAN event"
+msgstr "Событие WAN"
+
+msgid "List refresh deferred"
+msgstr "Обновление списков отложено"
+
+msgid "Firewall update applied"
+msgstr "Изменения файрвола применены"
+
+msgid "Firewall rules unchanged"
+msgstr "Правила файрвола без изменений"
+
+msgid "List check completed"
+msgstr "Проверка списков завершена"

@@ -394,6 +394,7 @@ function createKernelManagementSection() {
 		style: pendingBadgeStyle,
 		title: _('Open a new IPv4 connection from a LAN device to collect a sample. Selective interception requires observing both marked traffic and bypass. Firewall marks do not confirm delivery to Mihomo.')
 	}, _('Checking traffic interception…'));
+	const recoveryBadge = E('span', { 'aria-live': 'polite', style: pendingBadgeStyle + 'display:none;' });
 	const sourceSelect = E('select', { class: 'cbi-input-select', 'aria-label': _('Source for the next download'),
 		style: 'max-width:100%;min-width:0;' }, [
 		E('option', { value: 'official' }, _('Official Mihomo')),
@@ -431,7 +432,7 @@ function createKernelManagementSection() {
 		])
 	]);
 	const serviceControls = [
-		E('div', { style: rowStyle + 'min-width:0;' }, [serviceBadge, trafficBadge]),
+		E('div', { style: rowStyle + 'min-width:0;' }, [serviceBadge, trafficBadge, recoveryBadge]),
 		E('div', { class: 'asclash-service-actions', style: rowStyle + 'min-width:0;' }, [restartButton, startStopButton])
 	];
 	const kernelSection = E('section', { class: 'cbi-section', style: panelStyle }, [
@@ -451,6 +452,8 @@ function createKernelManagementSection() {
 	]);
 
 	const observation = { checkedAt: 0, previous: null, scope: 'unknown' };
+	let recovery = { state: 'unknown' };
+	let recoveryCheckedAt = 0;
 	let badgesUpdating = false;
 	let trafficWarmupTimer;
 	let serviceRunning = null;
@@ -474,8 +477,22 @@ function createKernelManagementSection() {
 		badgesUpdating = true;
 		const revision = serviceRevision;
 		try {
-			const state = await updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation);
+			const now = Date.now();
+			const [state, nextRecovery] = await Promise.all([
+				updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation),
+				now - recoveryCheckedAt >= 10000 ? view_asclash_utils.getRecoveryStatus() : null
+			]);
 			if (!serviceBusy && revision === serviceRevision) {
+				if (nextRecovery) {
+					recovery = nextRecovery;
+					recoveryCheckedAt = now;
+				}
+				const visible = state.serviceRunning === true || !['unknown', 'inactive'].includes(recovery.state);
+				recoveryBadge.style.display = visible ? 'inline-block' : 'none';
+				recoveryBadge.style.backgroundColor = recovery.state === 'error' ? '#a8333c'
+					: ['monitoring', 'unknown'].includes(recovery.state) ? '#626a74' : '#85570b';
+				const recoveryText = view_asclash_utils.recoveryStatusLabel(recovery, state.serviceRunning);
+				if (recoveryBadge.textContent !== recoveryText) recoveryBadge.textContent = recoveryText;
 				clearKernelStartHint(state.serviceRunning);
 				if (serviceRunning !== null && state.serviceRunning !== null && serviceRunning !== state.serviceRunning)
 					serviceAlert.show('');
@@ -669,6 +686,7 @@ function createKernelManagementSection() {
 		} finally {
 			serviceRevision++;
 			serviceBusy = false;
+			recoveryCheckedAt = 0;
 			syncServiceButtons();
 			refreshRuntimeState();
 		}

@@ -10,11 +10,12 @@ sed -n -e '/^activate_clash_dns() {/,/^}/p' -e '/^restart_prepared() {/,/^}/p' \
     -e '/^stop_service() {/,/^}/p' -e '/^validate_clash_config() {/,/^}/p' -e '/^start_service() {/,/^}/p' \
     -e '/^wait_for_clash_runtime() {/,/^}/p' -e '/^service_started() {/,/^}/p' \
     -e '/^complete_clash_start() {/,/^}/p' -e '/^report_clash_startup() {/,/^}/p' \
-    -e '/^recover_core() {/,/^}/p' "$script" > "$work/functions"
+    -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
 CLASH_DIR="$work"
 DNS_COLD_RETRY="$work/cold-retry"
 DNS_HEALTH_FILE="$work/dns-health"
+RECOVERY_STATUS_FILE="$work/recovery"
 mkdir -p "$work/lib"
 cat >"$work/lib/asclash-dns-listener.sh" <<'SH'
 asclash_dns_spec() { printf '0.0.0.0|%s|%s\n' "${clash_dns_target%#*}" "${clash_dns_target##*#}"; }
@@ -140,11 +141,13 @@ start() {
     cmp "$work/expected" "$work/calls"
     : > "$work/calls"
 
-    keep_dns=true keep_firewall=true recover_core
+    keep_dns=true keep_firewall=true recover_core watch
+    grep -Eq '^[0-9]+\|monitoring\|[0-9]+\|network-restored$' "$RECOVERY_STATUS_FILE"
     rm -f "$DNS_BACKUP_FILE"
-    recover_core
+    recover_core watch
     printf '%s\n' restore firewall bypass unregister > "$work/expected"
     cmp "$work/expected" "$work/calls"
+    grep -Eq '^[0-9]+\|monitoring\|[0-9]+\|network-restored$' "$RECOVERY_STATUS_FILE"
 )
 
 (

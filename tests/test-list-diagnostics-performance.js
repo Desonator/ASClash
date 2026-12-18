@@ -13,7 +13,16 @@ assert.deepStrictEqual(report.performance.timings, [{ stage: 'plain_list', ms: 1
 assert.deepStrictEqual(report.performance.cache, [{ stage: 'provider', outcome: 'hit', count: 5 }, { stage: 'provider', outcome: 'miss', count: 2 }]);
 assert.equal(report.fakeip.state, 'applied');
 assert.deepStrictEqual(parse('subscription|servers|12|3\nsubscription|dns|2|1').performance.subscription, { servers: { total: 12, unique: 3 }, dns: { total: 2, unique: 1 } });
-assert.deepStrictEqual(parse('fakeip|applied|false').performance, { timings: [], cache: [], subscription: {} });
+assert.deepStrictEqual(parse('fakeip|applied|false').performance, { timings: [], cache: [], subscription: {}, nft: [] });
+const lastResult = new Function('_', source.slice(start, end) + '\nreturn lastListCycleResult;')(key => key);
+const complete = 'cycle|complete|123|update\n';
+assert.equal(lastResult(parse(complete + 'nft|unchanged|identical|1')), 'Firewall rules unchanged');
+assert.equal(lastResult(parse(complete + 'timing|firewall_nft_commit|110|1|0')), 'Firewall update applied');
+assert.equal(lastResult(parse(complete + 'nft|full|manual|1')), 'List check completed');
+assert.equal(lastResult(parse(complete + 'fakeip|fallback|true\ntiming|firewall_nft_commit|110|1|0')), 'Previous list retained');
+assert.equal(lastResult(parse('cycle|deferred|123|update\nnft|unchanged|identical|1')), 'List refresh deferred');
+assert.equal(lastResult(parse('cycle|failed|123|update\ntiming|firewall_nft_commit|110|1|0')), 'List update failed');
+assert.equal(lastResult(parse('cycle|checking|123|update')), null);
 const parseManual = new Function(source.slice(start, end) + '\nreturn { parseDNSDiagnostics, parseApplyDiagnostics };')();
 const dnsProbe = parseManual.parseDNSDiagnostics('target|main|127.0.0.1:53\nprobe|main|udp|answer|3\nprobe|main|tcp|no-reply|1000\ntarget|core|unavailable\ntarget|wan|disabled');
 assert.deepStrictEqual(dnsProbe.get('main').probes, [
@@ -157,7 +166,8 @@ const mockFs = {
 };
 const diagnostics = new Function('view', 'fs', 'L', 'view_asclash_utils', '_', 'E', source)(
 	{ extend: view => view }, mockFs, { resolveDefault: (result, fallback) => result.catch(() => fallback) },
-	{ getClashRunning: async () => serviceRunning, proxyModeLabel },
+	{ getClashRunning: async () => serviceRunning, proxyModeLabel, getRecoveryStatus: async () => ({ state: 'monitoring' }),
+		recoveryStatusLabel: status => status.state },
 	message => Object.assign(new String(message), { format: (...args) => message.replace(/%[ds]/g, () => args.shift()) }),
 	(tag, attrs, children) => ({
 		tag, attrs, children,
@@ -262,6 +272,26 @@ async function checkPolling() {
 		utils.indexOf("async function waitForServiceStatus(")) + "\nreturn getClashRunning;")(async () => { throw Error("RPC unavailable"); });
 	assert.strictEqual(await getClashRunning(), false);
 	assert.strictEqual(await getClashRunning(null), null);
+	const loadRecovery = new Function('callServiceList', 'fs', 'L', '_', utils.slice(utils.indexOf('async function getRecoveryStatus('),
+		utils.indexOf('async function waitForServiceStatus(')) + '\nreturn { getRecoveryStatus, recoveryStatusLabel };');
+	let monitorActive = false;
+	let reads = 0;
+	const recovery = loadRecovery(async name => {
+		assert.equal(name, 'asclash-recovery');
+		return { [name]: { instances: { timer: { running: monitorActive } } } };
+	}, { read: async path => {
+		assert.equal(path, '/tmp/asclash-recovery-status');
+		reads++;
+		return '42|dns-fallback|40|dns-fallback\n';
+	} }, { resolveDefault: (promise, fallback) => promise.catch(() => fallback) }, key => key);
+	assert.deepStrictEqual(await recovery.getRecoveryStatus(), { state: 'inactive' });
+	assert.equal(reads, 0);
+	monitorActive = true;
+	const fallback = await recovery.getRecoveryStatus();
+	assert.deepStrictEqual(fallback, { state: 'dns-fallback', checkedAt: 42, eventAt: 40, event: 'dns-fallback' });
+	assert.equal(recovery.recoveryStatusLabel(fallback, true), 'Using dnsmasq fallback');
+	assert.equal(recovery.recoveryStatusLabel({ state: 'monitoring', event: 'network-restored' }, false),
+		'Interception released after failure');
 	const bypassBadge = data => {
 		const { dnsCard: card } = diagnostics.renderSections(data);
 		const row = card.children[1].children.find(node => String(node?.children?.[0]) === 'DIRECT device bypass');
