@@ -1535,17 +1535,32 @@ function renderSettingsLayout(sections, footer) {
     const marker = E('div', { class: 'asclash-settings-scroll-start', 'aria-hidden': 'true' });
     const navigation = E('nav', { class: 'asclash-settings-nav', hidden: '' },
         E('div', { class: 'asclash-settings-nav-surface' }, shortcut));
+    const page = E('div', { class: 'asclash-settings-page' }, [marker, navigation, ...panels, footer]);
     if (typeof IntersectionObserver === 'function') {
+        const header = document.querySelector('body > header');
+        const updateTop = () => {
+            if (!header) return;
+            const { position, top } = getComputedStyle(header);
+            const offset = position === 'fixed' || position === 'sticky'
+                ? header.offsetHeight + Math.max(0, parseFloat(top) || 0) : 0;
+            page.style.setProperty('--asclash-settings-sticky-top', offset + 'px');
+        };
+        const headerResize = header && typeof ResizeObserver === 'function' ? new ResizeObserver(updateTop) : null;
         const observer = new IntersectionObserver(([entry]) => {
+            headerResize?.disconnect();
             if (!marker.isConnected) {
                 observer.disconnect();
                 return;
             }
             navigation.hidden = entry.isIntersecting || entry.boundingClientRect.top >= (entry.rootBounds?.top ?? 0);
+            if (!navigation.hidden) {
+                updateTop();
+                headerResize?.observe(header);
+            }
         });
         observer.observe(marker);
     }
-    return E('div', { class: 'asclash-settings-page' }, [marker, navigation, ...panels, footer]);
+    return page;
 }
 
 function revealSettingsField(field) {
@@ -2700,7 +2715,7 @@ return view.extend({
                 .asclash-settings-page button { white-space:normal;overflow-wrap:anywhere; }
                 .asclash-settings-page [hidden] { display:none !important; }
                 .asclash-settings-scroll-start { height:1px; }
-                .asclash-settings-nav { position:sticky;top:0;height:0;z-index:5; }
+                .asclash-settings-nav { position:sticky;top:var(--asclash-settings-sticky-top, 0px);height:0;z-index:5; }
                 .asclash-settings-nav-surface {
                     position:absolute;inset:0 0 auto;display:flex;justify-content:center;padding:6px;
                     border:1px solid ${PANEL_BORDER};border-radius:6px;
@@ -2710,7 +2725,8 @@ return view.extend({
                 .asclash-settings-nav select { min-width:0;max-width:100%; }
                 .asclash-settings-group {
                     display:grid;gap:8px;min-width:0;padding:12px;border:1px solid ${PANEL_BORDER};
-                    border-radius:6px;background:${PANEL_CARD_BG};scroll-margin-top:4rem;
+                    border-radius:6px;background:${PANEL_CARD_BG};
+                    scroll-margin-top:calc(var(--asclash-settings-sticky-top, 0px) + 4rem);
                     margin:0 0 12px;
                 }
                 .asclash-settings-group > h2 { margin:0;font-size:1.18rem;line-height:1.35; }

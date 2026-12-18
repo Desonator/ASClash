@@ -12,7 +12,8 @@ const utils = new Function('L', 'rpc', 'E', '_', utilsSource)(
 const slice = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
 function E(tag, attrs, content) {
     const node = {
-        tag, attrs: { ...attrs }, style: {}, dataset: {}, value: '', children: Array.isArray(content) ? content : [content],
+        tag, attrs: { ...attrs }, style: { setProperty(name, value) { this[name] = value; } },
+        dataset: {}, value: '', children: Array.isArray(content) ? content : [content],
         addEventListener(name, callback) { this.attrs[name] = callback; },
         setAttribute(name, value) { this.attrs[name] = value; },
         removeAttribute(name) { delete this.attrs[name]; },
@@ -26,7 +27,8 @@ function E(tag, attrs, content) {
     return node;
 }
 const translate = s => s.includes('%s') ? { format: arg => s.replace('%s', arg) } : s;
-const create = new Function('E', '_', 'settingsFaq', 'readSettingsSnapshot', 'view_asclash_utils', 'IntersectionObserver',
+const create = new Function('E', '_', 'settingsFaq', 'readSettingsSnapshot', 'view_asclash_utils',
+    'IntersectionObserver', 'document', 'getComputedStyle', 'ResizeObserver',
     `const PANEL_BORDER_ITEM = '#444', PANEL_ITEM_BG = '#222', PANEL_TEXT = '#ddd', SETTINGS_SUBHEADING_STYLE = '';
     const PANEL_BORDER = '#666', PANEL_MUTED_TEXT = '#999', SETTINGS_DESCRIPTION_STYLE = '';
     const settingsCardStyle = () => 'margin:10px;';
@@ -37,12 +39,20 @@ const create = new Function('E', '_', 'settingsFaq', 'readSettingsSnapshot', 'vi
     return { createDirectSourcePortsSection, createDirectSubnetsSection, renderSettingsLayout, renderQuicPolicyStatus,
         revealSettingsField, createAdditionalSettings };`);
 const faq = (id, heading, details) => E('section', { id }, [heading, details]);
-let observed, changeVisibility;
+let observed, changeVisibility, resizeTarget, resizeHeader;
+const header = { offsetHeight: 42 };
+const headerStyle = { position: 'sticky', top: '0px' };
 class IntersectionObserver {
     constructor(callback) { changeVisibility = callback; }
     observe(marker) { observed = marker; }
 }
-const controls = create(E, translate, faq, undefined, { ...utils, isLightTheme: () => false }, IntersectionObserver);
+class ResizeObserver {
+    constructor(callback) { resizeHeader = callback; }
+    observe(target) { resizeTarget = target; }
+    disconnect() { resizeTarget = null; }
+}
+const controls = create(E, translate, faq, undefined, { ...utils, isLightTheme: () => false }, IntersectionObserver,
+    { querySelector(selector) { assert.equal(selector, 'body > header'); return header; } }, () => headerStyle, ResizeObserver);
 function find(node, predicate) {
     if (typeof node !== 'object' || node === null) return undefined;
     if (predicate(node)) return node;
@@ -67,8 +77,18 @@ assert.ok(Object.hasOwn(navigation.attrs, 'hidden'));
 marker.isConnected = true;
 changeVisibility([{ isIntersecting: false, boundingClientRect: { top: -15 }, rootBounds: { top: 0 } }]);
 assert.equal(navigation.hidden, false, 'Quick access appears when the marker scrolls above the viewport');
+assert.equal(page.style['--asclash-settings-sticky-top'], '42px', 'Quick access sits below the sticky LuCI header');
+assert.equal(resizeTarget, header);
+header.offsetHeight = 74;
+headerStyle.position = 'fixed';
+resizeHeader();
+assert.equal(page.style['--asclash-settings-sticky-top'], '74px', 'The offset follows the header height');
+headerStyle.position = 'static';
+resizeHeader();
+assert.equal(page.style['--asclash-settings-sticky-top'], '0px', 'A scrolling header needs no reserved space');
 changeVisibility([{ isIntersecting: true }]);
 assert.equal(navigation.hidden, true, 'Quick access hides at the start of the page');
+assert.equal(resizeTarget, null);
 assert.equal(bypassGroup.tag, 'details');
 assert.ok(!bypassGroup.open && !Object.hasOwn(bypassGroup.attrs, 'open'));
 assert.deepEqual(bypassGroup.children[1].children, [devices, network, github, view.element]);
