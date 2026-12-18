@@ -3017,3 +3017,24 @@ msgstr "源端口：%d"
 
 msgid "Subnets: %d"
 msgstr "子网：%d"
+
+msgid "Without restarting"
+msgstr "无需重启"
+
+msgid "Rules and groups. Connections stay open."
+msgstr "适用于规则和策略组，保留现有连接。"
+
+msgid "With restart"
+msgstr "需要重启"
+
+msgid "Listeners, TUN, Fake-IP mode or interception. Connections must reconnect."
+msgstr "适用于监听器、TUN、Fake-IP 模式或流量拦截。连接需要重新建立。"
+
+msgid "Save a draft for later, or make it active to apply the changes."
+msgstr "保存草稿以便稍后编辑，或将其设为活动配置以应用更改。"
+
+msgid "Read-only. Copy to the local editor to make changes."
+msgstr "只读。复制到本地编辑器后即可修改。"
+
+msgid "Read-only. Select Local configuration to edit your YAML."
+msgstr "只读。选择“本地配置”即可编辑 YAML。"

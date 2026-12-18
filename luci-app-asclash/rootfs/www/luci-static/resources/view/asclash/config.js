@@ -578,7 +578,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         ? attemptMessages[attempt.result] : _('The result of the last scheduled check could not be determined.'));
     const attemptTone = attempt?.result === 'checking' ? 'pending'
         : ['unchanged', 'updated'].includes(attempt?.result) ? 'success' : 'warning';
-    const body = E('div', { id: 'asclash-source-fields' }, [
+    const body = E('div', { id: 'asclash-source-fields', hidden: '' }, [
         ...(remoteActive && state.updated ? [E('p', { class: 'cbi-section-descr', style: 'margin:6px 0;' },
             _('Last successful URL check or activation: %s').format(new Date(state.updated * 1000).toLocaleString()))] : []),
         ...(remoteActive && attemptResult ? [E('div', {
@@ -592,10 +592,9 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         remoteFields,
         ...(state.profileVisible !== false ? [createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;', urlEnabled)] : [])
     ]);
-    body.hidden = !urlEnabled;
-    const sourceMarker = E('span', { 'aria-hidden': 'true' }, urlEnabled ? '▾' : '▸');
+    const sourceMarker = E('span', { 'aria-hidden': 'true' }, '▸');
     const toggle = E('button', {
-        type: 'button', 'aria-controls': body.id, 'aria-expanded': String(urlEnabled),
+        type: 'button', 'aria-controls': body.id, 'aria-expanded': 'false',
         style: 'display:flex;flex-wrap:wrap;align-items:center;min-width:0;gap:6px 10px;padding:2px 0;border:0;background:transparent;color:inherit;text-align:start;white-space:normal;cursor:pointer;',
         click: () => {
             body.hidden = !body.hidden;
@@ -741,8 +740,7 @@ return view.extend({
         let editorMode = sourceState.mode;
         let manualBuffer = manual ?? (remoteActive ? null : config);
         if (remoteDraft) sourceState.draft = remoteDraft;
-        const activeConfigStatus = E('span', {}, remoteActive ? _('Source configuration is active') : _('Manual configuration is active'));
-        const editStatus = E('span', { role: 'status', hidden: '' });
+        const editStatus = E('div', { class: 'cbi-section-descr', role: 'status', hidden: '', style: 'margin:0 0 6px;' });
         let initialManual = manualBuffer ?? '';
         const updateEditStatus = saved => {
             if (saved !== undefined) initialManual = saved;
@@ -1015,19 +1013,19 @@ return view.extend({
         }, _('Save & Restart core')));
 
         const additionalLocalButtons = !remoteActive && (manual === null || manual === config) ? configApplyButtons : [];
-        const noticeStyle = 'margin:0 0 10px;padding:8px 10px;border-inline-start:3px solid #1684d6;' +
-            'border-radius:4px;background:rgba(127,127,127,.08);line-height:1.45;';
+        const noticeStyle = 'margin:0 0 8px;padding:6px 8px;border-inline-start:3px solid #1684d6;' +
+            'border-radius:4px;background:rgba(127,127,127,.08);line-height:1.4;overflow-wrap:anywhere;';
         const remoteNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle });
         const localNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle }, additionalLocalButtons.length ? [
             ...(installed.kind === 'meow' ? [] : [E('div', {}, [
-                E('strong', {}, _('Save and reload without restarting')), ' — ',
-                _('Use for changes to rules and groups while keeping active connections.')
+                E('strong', {}, _('Without restarting')), ' — ',
+                _('Rules and groups. Connections stay open.')
             ])]),
-            E('div', { style: 'margin-top:4px;' }, [
-                E('strong', {}, _('Save & Restart core')), ' — ',
-                _('Use after changing listeners, TUN or interception. Active connections must reconnect.')
+            E('div', {}, [
+                E('strong', {}, _('With restart')), ' — ',
+                _('Listeners, TUN, Fake-IP mode or interception. Connections must reconnect.')
             ])
-        ] : _('Save a draft to keep your changes for later, or make the local configuration active to apply it.'));
+        ] : _('Save a draft for later, or make it active to apply the changes.'));
         remoteNotice.hidden = !remoteActive;
         localNotice.hidden = remoteActive;
         const editorTitle = E('h3', { class: 'asclash-editor-title', style: 'margin:0;font-size:1.05em;text-align:left;' });
@@ -1035,8 +1033,8 @@ return view.extend({
             if (editorMode === 'remote') {
                 editorTitle.textContent = remoteDraft ? _('URL configuration preview') : _('Active URL configuration');
                 remoteNotice.textContent = remoteDraft
-                    ? _('URL configuration preview (read-only). Copy it to the local editor to make changes.')
-                    : _('Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML.');
+                    ? _('Read-only. Copy to the local editor to make changes.')
+                    : _('Read-only. Select Local configuration to edit your YAML.');
                 editStatus.hidden = true;
                 if (remoteDraft?.downloaded) {
                     const date = new Date(remoteDraft.downloaded * 1000).toLocaleString();
@@ -1258,9 +1256,7 @@ return view.extend({
 
             `),
             E('div', { class: 'asclash-editor-header' }, [editorTitle, fakeIPActions]),
-            E('div', { class: 'cbi-section-descr', style: 'display:flex;flex-wrap:wrap;gap:4px 12px;margin:0 0 8px;' },
-                [activeConfigStatus, editStatus]),
-            localNotice, remoteNotice, fakeIPNotice,
+            editStatus, localNotice, remoteNotice, fakeIPNotice,
             E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' })
         ]);
         function pickMode(mode) {
