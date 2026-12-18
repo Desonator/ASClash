@@ -6,8 +6,10 @@ const assert = require('node:assert/strict');
 
 const sourcePath = path.join(__dirname, '..', 'luci-app-asclash', 'rootfs', 'www', 'luci-static', 'resources', 'view', 'asclash', 'kernel.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
-const { interceptionCounters, observedTrafficScope, accumulateTrafficScope, trafficPollInterval } = new Function(source.slice(
-	source.indexOf('function interceptionCounters('), source.indexOf('async function updateRuntimeBadges(')) +
+const trafficUtils = fs.readFileSync(path.join(path.dirname(sourcePath), 'utils.js'), 'utf8');
+const { interceptionCounters, observedTrafficScope, accumulateTrafficScope, trafficPollInterval } = new Function(
+	trafficUtils.slice(trafficUtils.indexOf('function interceptionCounters('), trafficUtils.indexOf('function createInlineAlert(')) +
+	source.slice(source.indexOf('const TRAFFIC_WARMUP_MS'), source.indexOf('async function updateRuntimeBadges(')) +
 	'\nreturn { interceptionCounters, observedTrafficScope, accumulateTrafficScope, trafficPollInterval };')();
 const traffic = (core, direct, chain = 7) => interceptionCounters(
 	'chain traffic_observation { # handle ' + chain + '\n' +
@@ -232,7 +234,7 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 		ui: { addNotification() {} }
 	};
 	const makeSection = new Function(...Object.keys(dependencies),
-		source.slice(source.indexOf('function normalizeVersion('), source.indexOf('function interceptionCounters(')) +
+		source.slice(source.indexOf('function normalizeVersion('), source.indexOf('const { interceptionCounters,')) +
 		source.slice(end, source.lastIndexOf('return L.Class.extend(')) + '\nreturn createKernelManagementSection;');
 	elements.set('kernel layout', makeSection(...Object.values(dependencies))());
 	await new Promise(setImmediate);

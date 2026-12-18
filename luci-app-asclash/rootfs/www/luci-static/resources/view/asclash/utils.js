@@ -490,6 +490,26 @@ async function applyStagedConfigWithRestart(tempPath, revision, timeoutMs) {
     return { state: 'unknown' };
 }
 
+function interceptionCounters(text) {
+    const chain = /\bchain traffic_observation\s*\{\s*# handle (\d+)/.exec(text)?.[1];
+    const counters = {};
+    for (const line of text.split('\n')) {
+        const match = /\bcounter packets (\d+) bytes \d+\s+comment "asclash-observed-(core|direct)"/.exec(line);
+        if (match) counters[match[2]] = Number(match[1]);
+    }
+    return chain && Number.isSafeInteger(counters.core) && Number.isSafeInteger(counters.direct)
+        ? { chain, ...counters } : null;
+}
+
+function observedTrafficScope(previous, current) {
+    if (!previous || !current || previous.chain !== current.chain ||
+        current.core < previous.core || current.direct < previous.direct)
+        return 'unknown';
+    const core = current.core > previous.core;
+    const direct = current.direct > previous.direct;
+    return core ? (direct ? 'selective' : 'all') : direct ? 'direct' : 'idle';
+}
+
 function createInlineAlert(light) {
     const label = E('span');
     const explanation = E('div', { hidden: '', style: 'margin-top:2px;' });
@@ -780,6 +800,8 @@ return L.Class.extend({
     waitForServiceStatus: waitForServiceStatus,
     updateListsAfterReload: updateListsAfterReload,
     applyStagedConfigWithRestart: applyStagedConfigWithRestart,
+    interceptionCounters,
+    observedTrafficScope,
     createInlineAlert: createInlineAlert,
     createOperationProgress: createOperationProgress,
     runClashServiceAction: runClashServiceAction,

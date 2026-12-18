@@ -3684,3 +3684,63 @@ msgstr "Правила файрвола без изменений"
 
 msgid "List check completed"
 msgstr "Проверка списков завершена"
+
+msgid "Copy diagnostics report"
+msgstr "Скопировать отчёт диагностики"
+
+msgid "Copy the selected report manually."
+msgstr "Скопируйте выделенный отчёт вручную."
+
+msgid "DNS"
+msgstr "DNS"
+
+msgid "Diagnostics report"
+msgstr "Отчёт диагностики"
+
+msgid "Diagnostics report copied"
+msgstr "Отчёт диагностики скопирован"
+
+msgid "Installed core"
+msgstr "Установленное ядро"
+
+msgid "LAN traffic counters are unavailable."
+msgstr "Счётчики трафика LAN недоступны."
+
+msgid "LAN traffic counters changed or became unavailable. Run the test again."
+msgstr "Счётчики трафика LAN сбросились или стали недоступны. Повторите проверку."
+
+msgid "LAN traffic test"
+msgstr "Проверка трафика LAN"
+
+msgid "Last recovery action"
+msgstr "Последнее действие автовосстановления"
+
+msgid "Last successful check"
+msgstr "Последняя успешная проверка"
+
+msgid "New LAN packets marked for interception: %d · Bypassing interception: %d"
+msgstr "Новые пакеты LAN с меткой перехвата: %d · В обход перехвата: %d"
+
+msgid "No new LAN connections were observed during the test."
+msgstr "За время проверки новых соединений из LAN не обнаружено."
+
+msgid "Open a new IPv4 connection from a LAN device now."
+msgstr "Откройте новое IPv4-соединение с устройства в LAN."
+
+msgid "Recent events"
+msgstr "Последние события"
+
+msgid "Rule lists"
+msgstr "Списки правил"
+
+msgid "Test LAN traffic"
+msgstr "Проверить трафик LAN"
+
+msgid "Traffic interception"
+msgstr "Перехват трафика"
+
+msgid "Last router DNS test"
+msgstr "Последняя проверка DNS с роутера"
+
+msgid "Check rule lists"
+msgstr "Проверить списки правил"

@@ -54,13 +54,15 @@ async function checkManualDiagnostics() {
 		if (path.endsWith('.status-abc-123')) return 'different-token|applied';
 		return '';
 	};
-	const create = new Function('E', '_', 'command', 'read', 'card', 'statePill', 'detailsPane', 'compactDate', 'FILES',
+	const alert = { element: E('div', { role: 'status' }), show(message, tone) { this.element.tone = tone; } };
+	const create = new Function('E', '_', 'command', 'read', 'card', 'statePill', 'detailsPane', 'compactDate', 'FILES', 'view_asclash_utils',
 		source.slice(start, end) + '\nreturn { dnsProbeCard, applyDiagnosticsCard };');
 	const blocks = create(E, value => Object.assign(new String(value), { format: (...args) => value.replace(/%[ds]/g, () => args.shift()) }),
 		command, read, (title, body) => body, (state, label) => ({ state, label }), (title, load) => ({ load }),
-		String, { listProgress: '/tmp/clash/asclash-list-progress' });
-	const [, actions, result] = blocks.dnsProbeCard().children;
-	const [button, status] = actions.children;
+		String, { listProgress: '/tmp/clash/asclash-list-progress' }, { createInlineAlert: () => alert });
+	let reportTargets;
+	const [, actions, status, result] = blocks.dnsProbeCard(true, targets => { reportTargets = targets; }).children;
+	const [button] = actions.children;
 	const report = blocks.applyDiagnosticsCard();
 	assert.deepStrictEqual(requests, [], 'Rendering must not run any manual diagnostics');
 	assert.equal(button.attrs.type, 'button');
@@ -76,10 +78,12 @@ async function checkManualDiagnostics() {
 	assert.match(JSON.stringify(transports[0]), /UDP.*1 ms.*Truncated reply/);
 	assert.equal(transports[0].children[1].attrs['data-state'], 'warning');
 	assert.match(JSON.stringify(transports[1]), /TCP.*4 ms.*DNS query answered/);
-	assert.equal(status.dataset.state, 'ok');
+	assert.equal(status.tone, 'warning', 'A truncated reply or unavailable listener is visible in the shared alert');
+	assert.equal(reportTargets.get('wan').probes[0].transport, 'TCP');
 	malformed = true;
 	await button.click();
-	assert.equal(status.dataset.state, 'error');
+	assert.equal(status.tone, 'error');
+	assert.equal(reportTargets, null);
 	assert.equal(button.disabled, false);
 	assert.equal(result.children[2].children.length, 1, 'A failed probe must clear stale transport results');
 	const contents = await report.load();
@@ -233,8 +237,9 @@ async function checkPolling() {
 	for (const bypass of [[], refreshed.bypass]) {
 		const sections = diagnostics.renderSections({ ...refreshed, bypass });
 		for (const section of Object.values(sections)) assertNoNullChildren(section);
-		const overview = sections.overview.children[1].children.at(-1);
-		assert(overview.children.every(item => item.children[0].attrs.class === 'asclash-diagnostics-label'));
+		const overview = sections.overview.children[1].children.find(item => item.attrs?.class === 'asclash-diagnostics-overview');
+		assert.deepStrictEqual(overview.children.map(item => item.attrs.href),
+			['#asclash-diag-dns', '#asclash-diag-network', '#asclash-diag-lists', '#asclash-diag-events']);
 	}
 	const stopped = {
 		...refreshed, serviceRunning: false, api: { state: 'error', detail: 'unreachable' },
@@ -245,29 +250,27 @@ async function checkPolling() {
 		},
 		dnsRedirect: { ok: true, code: 0, output: forcedDnsRules }
 	};
-	assert.equal(diagnostics.renderSections(stopped).overview.children[1].children[0].tag, 'ul');
-	const overviewBadges = data => diagnostics.renderSections(data).overview.children[1].children.at(-1)
-		.children.map(item => item.children[1]);
-	const stoppedBadges = overviewBadges(stopped);
-	assert.deepStrictEqual(stoppedBadges.map(badge => String(badge.children)),
-		['Stopped', 'Not checked', 'Not checked', 'Service stopped', 'Not checked']);
-	assert(stoppedBadges.every(badge => badge.attrs['data-tone'] !== 'ok'));
-	assert.deepStrictEqual(overviewBadges({ ...stopped, serviceRunning: null })
-		.map(badge => String(badge.children)), Array(5).fill('Not checked'));
-	const runningBadges = overviewBadges({ ...stopped, serviceRunning: true });
-	assert.strictEqual(String(runningBadges[1].children), 'Problem');
-	assert.strictEqual(String(runningBadges[3].children), 'Redirect rules installed');
-	assert.strictEqual(String(runningBadges[4].children), 'Check in progress');
-	assert.strictEqual(runningBadges[4].attrs['data-tone'], 'pending');
+	const summary = data => diagnostics.renderSections(data).summary;
+	const item = (data, target) => summary(data).items.find(entry => entry.target === target);
+	const stoppedSummary = summary(stopped);
+	assert.strictEqual(String(stoppedSummary.service), 'Stopped');
+	assert.strictEqual(String(stoppedSummary.api), 'Not checked');
+	assert(stoppedSummary.items.every(entry => entry.tone !== 'ok' || entry.target === 'events'));
+	assert.strictEqual(String(summary({ ...stopped, serviceRunning: null }).service), 'Not checked');
+	const running = { ...stopped, serviceRunning: true };
+	assert.strictEqual(String(summary(running).api), 'Problem');
+	assert.strictEqual(String(summary(running).forceDns), 'Redirect rules installed');
+	assert.strictEqual(String(item(running, 'lists').label), 'Waiting for provider files');
+	assert.strictEqual(item(running, 'lists').tone, 'pending');
 	const unavailable = { ok: false, code: null, output: "", error: "RPC unavailable" };
 	const partialRpc = { ...stopped, serviceRunning: true, nft: unavailable, rules: unavailable,
 		route100: unavailable, route101: unavailable, tunLink: unavailable, dnsRedirect: unavailable };
-	assert.deepStrictEqual(overviewBadges(partialRpc).slice(2, 4).map(badge => String(badge.children)),
-		["Not checked", "Not checked"]);
+	assert.strictEqual(String(item(partialRpc, 'network').label), 'Not checked');
+	assert.strictEqual(String(summary(partialRpc).forceDns), 'Not checked');
 	const absent = { ok: false, code: 1, output: "", error: "No such file or directory" };
 	const diagnosed = { ...partialRpc, nft: absent, dnsRedirect: absent };
-	assert.deepStrictEqual(overviewBadges(diagnosed).slice(2, 4).map(badge => String(badge.children)),
-		["Mismatch", "Rules missing"]);
+	assert.strictEqual(String(item(diagnosed, 'network').label), 'Mismatch');
+	assert.strictEqual(String(summary(diagnosed).forceDns), 'Rules missing');
 	const getClashRunning = new Function("callServiceList", utils.slice(utils.indexOf("async function getClashRunning("),
 		utils.indexOf("async function waitForServiceStatus(")) + "\nreturn getClashRunning;")(async () => { throw Error("RPC unavailable"); });
 	assert.strictEqual(await getClashRunning(), false);
@@ -292,14 +295,15 @@ async function checkPolling() {
 	assert.equal(recovery.recoveryStatusLabel(fallback, true), 'Using dnsmasq fallback');
 	assert.equal(recovery.recoveryStatusLabel({ state: 'monitoring', event: 'network-restored' }, false),
 		'Interception released after failure');
-	const { dnsCard: recoveryCard } = diagnostics.renderSections({ ...refreshed, recovery: fallback });
-	const recoveryRows = recoveryCard.children[1].children.filter(node =>
-		node.attrs?.class === 'asclash-diagnostics-row' &&
-		node.children.some(child => child?.attrs?.class === 'asclash-diagnostics-recovery-time'));
-	assert.equal(recoveryRows.length, 2);
-	assert.match(String(recoveryRows[0].children.at(-1).children), /^Last recovery check: .+/);
-	assert.equal(String(recoveryRows[1].children[0].children), 'Switched DNS to dnsmasq');
-	assert.equal(recoveryRows[1].children.at(-1).tag, 'span');
+	const recoveryData = { ...refreshed, recovery: fallback };
+	assert.match(String(item(recoveryData, 'events').detail), /^Last recovery check: .+/);
+	const recoveryRow = diagnostics.renderSections(recoveryData).events.children.find(event =>
+		String(event.children[0].children) === 'Last recovery action').children[1];
+	assert.equal(String(recoveryRow.children[0].children), 'Switched DNS to dnsmasq');
+	assert.equal(recoveryRow.children[1].attrs.class, 'asclash-diagnostics-recovery-time');
+	assert.equal(String(diagnostics.renderSections(recoveryData, null,
+		{ operation: 'restart', result: 'done', time: 1700000000 }).events.children[0].children[0].children),
+		'Last configuration application');
 	const bypassBadge = data => {
 		const { dnsCard: card } = diagnostics.renderSections(data);
 		const row = card.children[1].children.find(node => String(node?.children?.[0]) === 'DIRECT device bypass');
@@ -332,7 +336,7 @@ async function checkPolling() {
 		calls.length = 0;
 		previous = await diagnostics.load(previous);
 		assert.deepStrictEqual(calls.filter(call => /^\/sbin\/ip (route|link) /.test(call)).map(call => call.slice('/sbin/ip '.length)), routes);
-		assert.strictEqual(String(overviewBadges(previous)[2].children), 'Consistent');
+		assert.strictEqual(String(item(previous, 'network').label), 'Consistent');
 		assert(!calls.some(call => call.endsWith('list flowtables')));
 	}
 
@@ -344,7 +348,7 @@ async function checkPolling() {
 	const execCalls = calls.filter(call => call.includes(' '));
 	assert.strictEqual(execCalls.length, 18); // Previously 20 for this fixture with forced DNS disabled.
 	assert(!execCalls.some(call => /list flowtables|table 100|link show clash-tun|dns_redirect/.test(call)));
-	assert.strictEqual(String(overviewBadges(previous)[3].children), 'Disabled');
+	assert.strictEqual(String(summary(previous).forceDns), 'Disabled');
 
 	function findRawDetails(node) {
 		if (node?.tag === 'details' && String(node.children[0].children) === 'Raw network details') return node;
@@ -369,16 +373,16 @@ async function checkPolling() {
 	calls.length = 0;
 	const dnsEnabled = await diagnostics.load(previous);
 	assert.strictEqual(calls.filter(call => call.endsWith(' dns_redirect')).length, 1);
-	assert.strictEqual(String(overviewBadges(dnsEnabled)[3].children), 'Redirect rules installed');
+	assert.strictEqual(String(summary(dnsEnabled).forceDns), 'Redirect rules installed');
 	fw4DnsRules = 'table inet fw4 {\nchain input {\n' +
 		'iifname "br-guest" jump input_guest\n}\nchain input_guest {\n' +
 		'jump reject_from_guest\n}\n}';
 	const restrictedDns = await diagnostics.load(dnsEnabled);
-	assert.strictEqual(String(overviewBadges(restrictedDns)[3].children), 'Check firewall input');
+	assert.strictEqual(String(summary(restrictedDns).forceDns), 'Check firewall input');
 	fw4DnsRules = fw4DnsRules.replace('jump reject_from_guest',
 		'udp dport 53 accept\ntcp dport 53 accept\njump reject_from_guest');
 	const allowedDns = await diagnostics.load(dnsEnabled);
-	assert.strictEqual(String(overviewBadges(allowedDns)[3].children), 'Redirect rules installed');
+	assert.strictEqual(String(summary(allowedDns).forceDns), 'Redirect rules installed');
 	for (const [issues, warnings] of [
 		['managed-upstream-missing', ['The Mihomo DNS server is missing from dnsmasq.']],
 		['competing-upstream\nsystem-resolver-enabled', [
@@ -398,10 +402,75 @@ async function checkPolling() {
 
 	dnsRulesAvailable = false;
 	const dnsUnavailable = await diagnostics.load(dnsEnabled);
-	assert.strictEqual(String(overviewBadges(dnsUnavailable)[3].children), 'Not checked');
+	assert.strictEqual(String(summary(dnsUnavailable).forceDns), 'Not checked');
+
+	const format = new Function('_', 'compactDate', source.slice(start, end) + '\nreturn formatDiagnosticsReport;')(
+		message => Object.assign(new String(message), { format: (...args) => message.replace(/%[ds]/g, () => args.shift()) }),
+		time => time ? String(time) : '');
+	const privateValue = 'https://private.example/subscription?token=private-token';
+	const safeReport = format(summary({ ...recoveryData, api: { state: 'error', detail: privateValue } }), '4.9.1.1',
+		{ kind: 'Mihomo', version: privateValue }, { result: 'done', operation: 'reload', time: 1700000000, token: privateValue },
+		new Map([['main', { address: '192.168.1.100', probes: [{ transport: 'UDP', outcome: 'answer', ms: 7 }] }],
+			['core', { address: '127.0.0.1:7874', probes: [{ transport: 'TCP', outcome: privateValue, ms: 11 }] }]]),
+		'New LAN packets marked for interception: 3');
+	for (const expected of ['4.9.1.1', 'Mihomo accepted the reload', 'DNS query answered 7 ms', 'Switched DNS to dnsmasq', 'interception: 3'])
+		assert(safeReport.includes(expected));
+	for (const excluded of [privateValue, 'private-token', '192.168.1.100', '127.0.0.1:7874'])
+		assert(!safeReport.includes(excluded));
 	console.log('Diagnostics polling, cached summaries and DIRECT counters passed.');
 }
-checkManualDiagnostics().then(checkPolling).catch(error => {
+
+async function checkTrafficAndClipboard() {
+	const trafficUtils = new Function(utils.slice(utils.indexOf('function interceptionCounters('), utils.indexOf('function createInlineAlert(')) +
+		'\nreturn { interceptionCounters, observedTrafficScope };')();
+	const sample = new Function('command', 'waitForProbeSample', 'view_asclash_utils', '_',
+		source.slice(source.indexOf('async function sampleLanTraffic('), source.indexOf('function formatGroupedSkipReason(')) +
+		'\nreturn sampleLanTraffic;');
+	const counters = (handle, core, direct) => ({ ok: true, output: `chain traffic_observation { # handle ${handle}\n` +
+		`counter packets ${core} bytes 20 comment "asclash-observed-core"\n` +
+		`counter packets ${direct} bytes 20 comment "asclash-observed-direct"\n` });
+	const text = message => Object.assign(new String(message), { format: (...args) => message.replace(/%d/g, () => args.shift()) });
+	for (const [after, tone, message] of [
+		[counters(5, 8, 9), 'success', /interception: 2.*interception: 2/],
+		[counters(5, 6, 7), 'warning', /No new LAN connections/],
+		[counters(9, 8, 9), 'warning', /changed or became unavailable/]
+	]) {
+		const replies = [counters(5, 6, 7), after];
+		const order = [];
+		const test = sample(async (command, args) => {
+			assert.strictEqual(command, '/usr/sbin/nft');
+			assert.strictEqual(args.at(-1), 'traffic_observation');
+			order.push('read');
+			return replies.shift();
+		}, async () => { order.push('wait'); }, trafficUtils, text);
+		const [actualTone, actualMessage] = await test(() => order.push('prompt'));
+		assert.strictEqual(actualTone, tone);
+		assert.match(String(actualMessage), message);
+		assert.deepStrictEqual(order, ['read', 'prompt', 'wait', 'read']);
+	}
+	const copy = new Function('navigator', 'document', source.slice(source.indexOf('async function copyDiagnosticsReport('), end) +
+		'\nreturn copyDiagnosticsReport;');
+	const field = { hidden: true, focus() {}, select() { this.selected = true; } };
+	let copied;
+	assert(await copy({ clipboard: { writeText: async value => { copied = value; } } }, {})('report', field));
+	assert.strictEqual(copied, 'report');
+	assert(field.hidden);
+	assert(await copy({}, { execCommand: action => field.selected && action === 'copy' })('HTTP report', field));
+	assert.strictEqual(field.value, 'HTTP report');
+	assert.strictEqual(await copy({ clipboard: { writeText: async () => { throw Error('Permission denied'); } } },
+		{ execCommand: () => false })('manual report', field), false);
+	assert.strictEqual(field.value, 'manual report');
+	assert(!field.hidden);
+
+	const menu = JSON.parse(fs.readFileSync(path.join(__dirname, '../luci-app-asclash/rootfs/usr/share/luci/menu.d/luci-app-asclash.json')));
+	const route = menu['admin/services/asclash/diagnostics'];
+	assert.equal(route.action.path, 'asclash/diagnostics');
+	assert.deepStrictEqual(route.depends.fs, { '/opt/clash/.luci-diagnostics-disabled': 'absent' });
+	const settings = fs.readFileSync(path.join(__dirname, '../luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/settings.js'), 'utf8');
+	assert.match(settings, /bindInstantPreference\(diagnosticsToggle, 'diagnostics-tab'/);
+}
+
+checkManualDiagnostics().then(checkPolling).then(checkTrafficAndClipboard).catch(error => {
 	console.error(error);
 	process.exitCode = 1;
 });

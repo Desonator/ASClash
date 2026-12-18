@@ -2852,3 +2852,63 @@ msgstr "Mihomo 已接受重载"
 
 msgid "Result could not be confirmed"
 msgstr "无法确认结果"
+
+msgid "Copy diagnostics report"
+msgstr "复制诊断报告"
+
+msgid "Copy the selected report manually."
+msgstr "请手动复制已选中的报告。"
+
+msgid "DNS"
+msgstr "DNS"
+
+msgid "Diagnostics report"
+msgstr "诊断报告"
+
+msgid "Diagnostics report copied"
+msgstr "诊断报告已复制"
+
+msgid "Installed core"
+msgstr "已安装的内核"
+
+msgid "LAN traffic counters are unavailable."
+msgstr "局域网流量计数器不可用。"
+
+msgid "LAN traffic counters changed or became unavailable. Run the test again."
+msgstr "局域网流量计数器已重置或不可用。请重新测试。"
+
+msgid "LAN traffic test"
+msgstr "局域网流量测试"
+
+msgid "Last recovery action"
+msgstr "最近一次自动恢复操作"
+
+msgid "Last successful check"
+msgstr "最近一次成功检查"
+
+msgid "New LAN packets marked for interception: %d · Bypassing interception: %d"
+msgstr "新收到的局域网数据包中，标记为拦截：%d · 绕过拦截：%d"
+
+msgid "No new LAN connections were observed during the test."
+msgstr "测试期间未观测到新的局域网连接。"
+
+msgid "Open a new IPv4 connection from a LAN device now."
+msgstr "请从局域网设备发起一个新的 IPv4 连接。"
+
+msgid "Recent events"
+msgstr "最近事件"
+
+msgid "Rule lists"
+msgstr "规则列表"
+
+msgid "Test LAN traffic"
+msgstr "测试局域网流量"
+
+msgid "Traffic interception"
+msgstr "流量拦截"
+
+msgid "Last router DNS test"
+msgstr "路由器最近一次 DNS 测试"
+
+msgid "Check rule lists"
+msgstr "检查规则列表"

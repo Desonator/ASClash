@@ -32,25 +32,7 @@ function normalizeVersion(value) {
 	return match ? match[1] : String(value || '').trim().replace(/^v/i, '');
 }
 
-function interceptionCounters(text) {
-	const chain = /\bchain traffic_observation\s*\{\s*# handle (\d+)/.exec(text)?.[1];
-	const counters = {};
-	for (const line of text.split('\n')) {
-		const match = /\bcounter packets (\d+) bytes \d+\s+comment "asclash-observed-(core|direct)"/.exec(line);
-		if (match) counters[match[2]] = Number(match[1]);
-	}
-	return chain && Number.isSafeInteger(counters.core) && Number.isSafeInteger(counters.direct)
-		? { chain, ...counters } : null;
-}
-
-function observedTrafficScope(previous, current) {
-	if (!previous || !current || previous.chain !== current.chain ||
-	    current.core < previous.core || current.direct < previous.direct)
-		return 'unknown';
-	const core = current.core > previous.core;
-	const direct = current.direct > previous.direct;
-	return core ? (direct ? 'selective' : 'all') : direct ? 'direct' : 'idle';
-}
+const { interceptionCounters, observedTrafficScope } = view_asclash_utils;
 
 const TRAFFIC_WARMUP_MS = 2500;
 
