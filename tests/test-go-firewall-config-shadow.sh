@@ -72,8 +72,7 @@ if [ -n "$snapshot" ] && awk -F'|' '$4 ~ /^\// || $4 ~ /(^|\/)\.\.(\/|$)/ { inva
 fi
 extract_proxy_rule_set_names > "$work/runtime-projection/proxy"
 extract_grouped_port_rules "" > "$work/runtime-projection/grouped"
-FAKEIP_WHITELIST_SUMMARY_FILE="$work/runtime-projection/plain-summary"
-generate_fakeip_whitelist_auto > "$work/runtime-projection/plain"
+generate_fakeip_whitelist_auto "$work/runtime-projection/plain" "$work/runtime-projection/plain-summary"
 printf '%s\n' "$AUTO_FAKEIP_ISSUES" > "$work/runtime-projection/plain-issues"
 
 "$work/cidr-intersect" read-firewall-config < "$CONFIG_FILE" > "$work/config.json"
@@ -99,8 +98,7 @@ PY
     extract_rule_providers() { cat "$work/go/providers"; }
     get_fakeip_whitelist_provider_names() { cat "$work/go/auto"; }
     extract_proxy_ip_cidr_rules() { cat "$work/go/inline"; }
-    FAKEIP_WHITELIST_SUMMARY_FILE="$work/go/plain-summary"
-    generate_fakeip_whitelist_auto > "$work/go/plain"
+    generate_fakeip_whitelist_auto "$work/go/plain" "$work/go/plain-summary"
     printf '%s\n' "$AUTO_FAKEIP_ISSUES" > "$work/go/plain-issues"
 )
 cmp "$work/runtime-projection/plain" "$work/go/plain"

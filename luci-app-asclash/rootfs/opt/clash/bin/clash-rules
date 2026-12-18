@@ -2320,7 +2320,7 @@ filter_auto_fakeip_entries() {
 }
 
 generate_fakeip_whitelist_auto() {
-	local summary_file="${1:-$FAKEIP_WHITELIST_SUMMARY_FILE}"
+	local output_file="$1" summary_file="$2"
 	AUTO_FAKEIP_INCOMPLETE="false"
 	AUTO_FAKEIP_ISSUES=""
 
@@ -2328,7 +2328,7 @@ generate_fakeip_whitelist_auto() {
 	proxy_sets=$(get_fakeip_whitelist_provider_names) || return 1
 	inline_cidrs=$(extract_proxy_ip_cidr_rules) || return 1
 	if [ -z "$proxy_sets" ] && [ -z "$inline_cidrs" ]; then
-		mkdir -p "$(dirname "$summary_file")" && printf 'entries|0\n' > "$summary_file"
+		: > "$output_file" && mkdir -p "$(dirname "$summary_file")" && printf 'entries|0\n' > "$summary_file"
 		return $?
 	fi
 
@@ -2403,8 +2403,9 @@ EOF
     # Count the same validated, unique entries that are published.
     local tmp_sorted="${tmp_out}.sorted"
     if ! sort -u "$tmp_out" > "$tmp_sorted" ||
-       ! filter_auto_fakeip_entries < "$tmp_sorted" > "$tmp_out" ||
-       ! cat "$tmp_out"; then
+       ! rm -f "$tmp_out" ||
+       ! filter_auto_fakeip_entries < "$tmp_sorted" > "$output_file" ||
+       ! rm -f "$tmp_sorted"; then
         rm -f "$tmp_out" "$tmp_sorted" "$tmp_incomplete" "$tmp_counts"
         return 1
     fi
@@ -2416,13 +2417,13 @@ EOF
 
     local summary_rc=0
     mkdir -p "$(dirname "$summary_file")" && {
-        printf 'entries|%s\n' "$(wc -l < "$tmp_out" | xargs)" &&
+        printf 'entries|%s\n' "$(wc -l < "$output_file" | xargs)" &&
         sort -u "$tmp_counts" 2>/dev/null | while IFS='|' read -r _source_count_name _source_count; do
             [ -n "$_source_count_name" ] && printf 'provider|%s|%s\n' "$_source_count_name" "$_source_count"
         done
     } > "$summary_file" || summary_rc=$?
 
-    rm -f "$tmp_out" "$tmp_sorted" "$tmp_incomplete" "$tmp_counts"
+    rm -f "$tmp_incomplete" "$tmp_counts"
     return "$summary_rc"
 }
 
@@ -4427,12 +4428,12 @@ EOF
         return 0
     fi
 
-    # Redirect stdout so provider results remain available in this shell.
+    # Generate the candidate directly while retaining provider results in this shell.
     [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'cache|plain_list|miss\n' >> "$ASCLASH_PROFILE_FILE"
     local tmp_auto summary_candidate
     summary_candidate="/tmp/clash/fakeip_whitelist_summary_new.$$"
     tmp_auto="/tmp/clash/clash_autowl_stdout.$$"
-    if ! generate_fakeip_whitelist_auto "$summary_candidate" > "$tmp_auto"; then
+    if ! generate_fakeip_whitelist_auto "$tmp_auto" "$summary_candidate"; then
         rm -f "$tmp_auto" "$_fp_issues_file" "$summary_candidate"
         FAKEIP_REFRESH_STATE="error"
         return 1

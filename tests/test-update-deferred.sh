@@ -380,8 +380,8 @@ EOF
     firewall_provider_content_rows() { :; }
     generate_fakeip_whitelist_auto() {
         AUTO_FAKEIP_INCOMPLETE=false AUTO_FAKEIP_ISSUES=""
-        printf '%s\n' 'entries|1' 'provider|inline|1' > "${1:-$FAKEIP_WHITELIST_SUMMARY_FILE}"
-        printf '%s\n' 198.51.100.0/24
+        printf '%s\n' 'entries|1' 'provider|inline|1' > "$2"
+        printf '%s\n' 198.51.100.0/24 > "$1"
     }
     mv() {
         for destination do :; done

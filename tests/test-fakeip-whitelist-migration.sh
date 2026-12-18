@@ -87,7 +87,16 @@ cmp "$work/legacy" "$FAKEIP_WHITELIST_FILE"
 stage_fakeip_whitelist_entries
 printf '%s\n' '192.0.2.0/24' | cmp - "$FAKEIP_WHITELIST_IPS_FILE"
 
-printf '%s\n' '192.0.2.128/25' > "$work/upstream.txt"
+printf '%s\n' '192.0.2.128/25' '192.0.2.128/25' '999.0.0.0/24' > "$work/upstream.txt"
+(
+    filter_auto_fakeip_entries() { printf '%s\n' '192.0.2.128/25'; return 1; }
+    if refresh_fakeip_whitelist_file_impl; then exit 1; fi
+    [ "$FAKEIP_REFRESH_STATE" = error ]
+    cmp "$work/legacy" "$FAKEIP_WHITELIST_FILE"
+    grep -Fxq 'entries|1' "$FAKEIP_WHITELIST_SUMMARY_FILE"
+    [ "$(cat "$source_digest")" = previous ] && [ ! -e "$backup" ]
+    [ -z "$(find "$work/run" -name 'clash_autowl_*' -print)" ]
+)
 if reject_destination="$backup" refresh_fakeip_whitelist_file_impl; then exit 1; fi
 cmp "$work/legacy" "$FAKEIP_WHITELIST_FILE"
 [ ! -e "$backup" ] && [ "$(cat "$source_digest")" = previous ]
