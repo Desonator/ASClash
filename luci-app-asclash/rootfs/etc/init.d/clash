@@ -1021,13 +1021,27 @@ activate_clash_dns() {
 }
 
 forced_dns_lan_addresses() {
-	local rules interfaces excluded addresses
+	local rules interfaces excluded guard wan_excluded addresses
 	rules=$(nft -t list chain inet clash dns_redirect 2>/dev/null) || return 0
 	printf '%s\n' "$rules" | grep -q 'asclash-force-dns-udp' || return 0
 	interfaces=$(printf '%s\n' "$rules" | awk -F'"' '
 		/asclash-force-dns-udp/ && $1 ~ /iifname[[:space:]]*$/ && !seen[$2]++ { print $2 }
 	')
 	excluded=$(printf '%s\n' "$rules" | awk -F'"' '/asclash-force-dns-excluded-interface/ { print $2 }')
+	if printf '%s\n' "$rules" | grep -Eq '^[[:space:]]*jump dns_wan_guard([[:space:]]|$)' &&
+	   guard=$(nft -t list chain inet clash dns_wan_guard 2>/dev/null); then
+		# A listener is still required if either transport is redirected.
+		wan_excluded=$(printf '%s\n' "$guard" | awk -F'"' '
+			$1 ~ /iifname[[:space:]]*$/ && $4 == "asclash-force-dns-wan" &&
+			$3 ~ /[[:space:]]accept[[:space:]]+comment[[:space:]]*$/ {
+				if ($3 ~ /meta nfproto ipv4 udp dport 53[[:space:]]/) udp[$2] = 1
+				if ($3 ~ /meta nfproto ipv4 tcp dport 53[[:space:]]/) tcp[$2] = 1
+			}
+			END { for (iface in udp) if (iface in tcp) print iface }
+		')
+		excluded="$excluded
+$wan_excluded"
+	fi
 	addresses=$(ip -o -4 addr show) || return 1
 	printf '%s\n' "$addresses" | awk -v included="$interfaces" -v excluded="$excluded" '
 		BEGIN {

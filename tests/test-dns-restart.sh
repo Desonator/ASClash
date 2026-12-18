@@ -346,7 +346,13 @@ cmp "$work/expected" "$work/calls"
     dnsmasq_is_instance_process() { [ "$1" = "$2" ]; }
     sleep() { :; }
     netstat() { printf '%s\n' "$sockets"; }
-    nft() { [ -n "${rules:-}" ] && printf '%s\n' "$rules"; }
+    nft() {
+        case "$*" in
+            '-t list chain inet clash dns_redirect') [ -n "${rules:-}" ] && printf '%s\n' "$rules" ;;
+            '-t list chain inet clash dns_wan_guard') [ -n "${guard:-}" ] && printf '%s\n' "$guard" ;;
+            *) return 1 ;;
+        esac
+    }
     mkdir -p "$CLASH_DIR/lib/grouped-go"
     cat > "$CLASH_DIR/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
@@ -410,6 +416,22 @@ udp 0 0 0.0.0.0:53 0.0.0.0:* 11/dnsmasq"
 iifname "br-guest" meta nfproto ipv4 udp dport 53 return comment "asclash-force-dns-excluded-interface"
 meta nfproto ipv4 udp dport 53 redirect to :53 comment "asclash-force-dns-udp"'
     [ "$(forced_dns_lan_addresses)" = 192.0.2.1 ]
+
+    # Exclude mode with dnsmasq bound only to LAN and WAN skipped by a separate chain.
+    sockets='tcp 0 0 192.0.2.1:53 0.0.0.0:* LISTEN 11/dnsmasq
+udp 0 0 192.0.2.1:53 0.0.0.0:* 11/dnsmasq'
+    rules='  jump dns_wan_guard
+meta nfproto ipv4 udp dport 53 redirect to :53 comment "asclash-force-dns-udp"
+meta nfproto ipv4 tcp dport 53 redirect to :53 comment "asclash-force-dns-tcp"'
+    guard='iifname "wan" meta nfproto ipv4 udp dport 53 counter accept comment "asclash-force-dns-wan"'
+    if GUEST_IPV4=false wait_for_main_dnsmasq " " check-upstream; then exit 1; fi
+    guard="$guard
+iifname \"wan\" meta nfproto ipv4 tcp dport 53 counter accept comment \"asclash-force-dns-wan\""
+    GUEST_IPV4=false wait_for_main_dnsmasq " " check-upstream
+    if wait_for_main_dnsmasq " " check-upstream; then exit 1; fi
+    if GUEST_IPV4=false guard='' wait_for_main_dnsmasq " " check-upstream; then exit 1; fi
+    rules=$(printf '%s\n' "$rules" | sed '/jump dns_wan_guard/d')
+    if GUEST_IPV4=false wait_for_main_dnsmasq " " check-upstream; then exit 1; fi
 )
 (
     eval "$(sed -n -e '/^restart_dnsmasq() {/,/^}/p' -e '/^restore_dnsmasq() {/,/^}/p' "$script" |
