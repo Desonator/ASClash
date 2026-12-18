@@ -4191,7 +4191,37 @@ $proxy_dns_static
 # clash-tun is still up when procd fires the callback (interface did not
 # disappear between respawns), so tun_route_setup is called directly.
 
+policy_routes_match_mode() {
+    local live expected
+    live=$(snapshot_nft_policy_routes) || return 1
+    case "$1" in
+        redirect_tproxy)
+            expected=$(printf '%s\n' "$TABLE_TUN_UDP|local" "$TABLE_TUN_UDP|rule")
+            ;;
+        redirect_tun)
+            expected=$(printf '%s\n' "$TABLE_TUN_UDP|tun" "$TABLE_TUN_UDP|rule")
+            ;;
+        tun)
+            expected=$(printf '%s\n' "$TABLE_TPROXY|tun" "$TABLE_TPROXY|rule")
+            ;;
+        mixed)
+            expected=$(printf '%s\n' "$TABLE_TPROXY|local" "$TABLE_TUN_UDP|tun" \
+                "$TABLE_TPROXY|rule" "$TABLE_TUN_UDP|rule")
+            ;;
+        tproxy)
+            expected=$(printf '%s\n' "$TABLE_TPROXY|local" "$TABLE_TPROXY|rule")
+            ;;
+        *) return 1 ;;
+    esac
+    [ "$live" = "$expected" ]
+}
+
 setup_routing_rules() {
+    # An update with the same verified mode must not tear down live routes.
+    # Startup, mode changes, and stale/missing ASClash routes still reconcile.
+    if [ "${1:-}" = "$PROXY_MODE" ] && policy_routes_match_mode "$PROXY_MODE"; then
+        return 0
+    fi
     # Keep setup idempotent and mode-safe across restarts/reloads.
     teardown_routing_rules || return 1
     case "$PROXY_MODE" in
@@ -5269,12 +5299,15 @@ apply_firewall_policy() {
 
     set_list_progress "applying"
     msg "DEBUG: Using nftables for traffic redirection"
-    local rebuild_confirmed=true apply_rc firewall_nft_result=unknown
+    local rebuild_confirmed=true apply_rc firewall_nft_result=unknown previous_proxy_mode=""
+    if [ "$reason" = update ]; then
+        previous_proxy_mode=$(active_nft_proxy_mode) || previous_proxy_mode=""
+    fi
     if apply_nft_rules "$server_ips" "$fake_ip_range" "$fake_ip_filter_mode"; then
         if ! rm -f "$PROXY_SERVERS_APPLIED_FILE" "$GROUPED_REFRESH_POLICY_FILE"; then
             warn "Could not invalidate the previous firewall confirmations"
         fi
-        if ! profile_run firewall_policy_routing setup_routing_rules; then
+        if ! profile_run firewall_policy_routing setup_routing_rules "$previous_proxy_mode"; then
             warn "Policy-routing setup failed; rolling back nftables rules"
             teardown_routing_rules || warn "Could not clean up policy routes before rollback"
             rollback_nft_rules "" true

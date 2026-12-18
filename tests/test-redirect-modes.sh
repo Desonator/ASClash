@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 
 for fn in get_config_redirect_port apply_nft_tcp_redirect apply_nft_tproxy_proxy \
     apply_nft_marking_mangle setup_routing_rules teardown_routing_rules restart_tun_guard_tables \
-    active_nft_proxy_mode tun_route_fallback_unlocked tun_route_setup_unlocked \
+    active_nft_proxy_mode policy_routes_match_mode tun_route_fallback_unlocked tun_route_setup_unlocked \
     tun_route_ensure_policy_state tun_route_ensure_rule validate_policy_routing_state \
     repair_policy_routing_state policy_route_exists policy_rule_exists; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
@@ -78,6 +78,39 @@ unshare -Urn sh -eu -c '
     ip link set clash-tun up
     ip link add wan-test type dummy
     ip link set wan-test up
+
+    # For a same-mode update, not a single route/rule mutation is allowed.
+    # A final-state-only test cannot see an intermediate fall-through to WAN.
+    ip() {
+        case "$*" in
+            *" route del "*|*" route add "*|*" route replace "*|*" rule del "*|*" rule add "*)
+                [ "${preserve_routes:-0}" -eq 0 ] || { echo "unexpected route mutation: $*" >&2; exit 97; }
+                ;;
+        esac
+        command ip "$@"
+    }
+    for scenario in redirect_tproxy redirect_tun tun mixed tproxy; do
+        PROXY_MODE=$scenario
+        setup_routing_rules
+        preserve_routes=1
+        setup_routing_rules "$scenario"
+        preserve_routes=0
+        validate_policy_routing_state quiet "$scenario"
+    done
+
+    # A real mode switch must still reconcile; a missing route or stale
+    # ASClash-owned rule must not be accepted by the preserve shortcut.
+    PROXY_MODE=redirect_tproxy
+    setup_routing_rules tproxy
+    validate_policy_routing_state quiet redirect_tproxy
+    if policy_rule_exists 0x1 100 1000; then exit 1; fi
+    ip -4 route del local default dev lo table 101
+    setup_routing_rules redirect_tproxy
+    validate_policy_routing_state quiet redirect_tproxy
+    ip -4 route add local default dev lo table 100
+    ip -4 rule add pref 1000 fwmark 0x1 table 100
+    setup_routing_rules redirect_tproxy
+    if policy_rule_exists 0x1 100 1000; then exit 1; fi
 
     nft -f "$1/redirect_tproxy.nft"
     [ "$(active_nft_proxy_mode)" = redirect_tproxy ]
