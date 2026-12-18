@@ -398,7 +398,7 @@ restart_dnsmasq() {
 				return 2
 				;;
 			*)
-				msg "ERROR: Main dnsmasq did not open its TCP and UDP DNS listeners after restart"
+				msg "ERROR: Main dnsmasq did not answer local TCP and UDP DNS checks after restart"
 				return 1
 				;;
 		esac
@@ -1058,19 +1058,9 @@ $wan_excluded"
 }
 
 check_dnsmasq_upstream() {
-	local port="$1" pid="$2" required="$3" addresses="$3" verified_core="$4" address health
+	local port="$1" addresses="$2" verified_core="$3" address health
 	local inconclusive=false
-	local helper="$CLASH_DIR/lib/grouped-go/cidr-intersect"
-	if [ -z "$addresses" ]; then
-		addresses=$(main_dnsmasq_listeners "" "$pid") || return 0
-	fi
 	for address in $addresses; do
-		# When forced DNS is off, first find a listener that answers locally.
-		[ "$address" != 0.0.0.0 ] || address=127.0.0.1
-		if [ -z "$required" ] &&
-		   ! GOMAXPROCS=1 GOGC=25 "$helper" dns-listener ready "$port" "$address"; then
-			continue
-		fi
 		health=$(dns_upstream_health "$address#$port") || health=""
 		case "$health" in
 			failed)
@@ -1079,7 +1069,6 @@ check_dnsmasq_upstream() {
 				;;
 			inconclusive) inconclusive=true ;;
 		esac
-		[ -n "$required" ] || break
 	done
 	# A refusal from dnsmasq alone can be policy. Check whether Mihomo
 	# lost its previously verified upstream after probing the LAN addresses.
@@ -1092,7 +1081,7 @@ check_dnsmasq_upstream() {
 
 wait_for_main_dnsmasq() {
 	local before="$1" verify="${2:-}" verified_core="${3:-}" attempt=0 pid pids addresses port
-	local instance_pid
+	local instance_pid candidates address helper="$CLASH_DIR/lib/grouped-go/cidr-intersect"
 	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
 	while [ "$attempt" -lt 5 ]; do
 		if instance_pid=$(main_dnsmasq_instance_pid) && addresses=$(forced_dns_lan_addresses); then
@@ -1104,15 +1093,24 @@ wait_for_main_dnsmasq() {
 		for pid in $pids; do
 			case "$before" in *" $pid "*) continue ;; esac
 			dnsmasq_is_instance_process "$pid" "$instance_pid" || continue
-			# Wildcard sockets can still discard queries for interfaces excluded by dnsmasq.
-			if [ -z "$addresses" ] ||
-			   GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener ready "$port" $addresses; then
-				if [ "$verify" = check-upstream ]; then
-					check_dnsmasq_upstream "$port" "$pid" "$addresses" "$verified_core" || return $?
-				fi
-				return 0
+			if [ -n "$addresses" ]; then
+				# Wildcard sockets can still discard queries for excluded interfaces.
+				GOMAXPROCS=1 GOGC=25 "$helper" dns-listener ready "$port" $addresses || break
+			else
+				candidates=$(main_dnsmasq_listeners "" "$pid") || break
+				for address in $candidates; do
+					[ "$address" != 0.0.0.0 ] || address=127.0.0.1
+					if GOMAXPROCS=1 GOGC=25 "$helper" dns-listener ready "$port" "$address"; then
+						addresses="$address"
+						break
+					fi
+				done
+				[ -n "$addresses" ] || break
 			fi
-			break
+			if [ "$verify" = check-upstream ]; then
+				check_dnsmasq_upstream "$port" "$addresses" "$verified_core" || return $?
+			fi
+			return 0
 		done
 		attempt=$((attempt + 1))
 		sleep 1

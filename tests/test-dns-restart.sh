@@ -357,6 +357,7 @@ cmp "$work/expected" "$work/calls"
     cat > "$CLASH_DIR/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
 case "$1 $2 $3 $4" in
+    'dns-listener ready 53 127.0.0.1') : ;;
     'dns-listener ready 53 192.0.2.1') [ "${LAN_DNS_DOWN:-false}" = false ] ;;
     "dns-listener upstream-health ${CHECK_ENDPOINT:-192.0.2.1} 53") printf '%s\n' "${DNS_HEALTH:-healthy}" ;;
     'dns-listener upstream-health 127.0.0.1 7874') printf '%s\n' "${CORE_DNS_HEALTH:-healthy}" ;;

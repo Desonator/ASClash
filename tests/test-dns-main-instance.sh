@@ -20,6 +20,8 @@ cat > "$work/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "${0%/lib/grouped-go/cidr-intersect}/queries"
 case "$*" in
+    'dns-listener ready 53 192.0.2.1')
+        [ "${LOCAL_PROBES_DOWN:-false}" = false ] ;;
     'dns-listener upstream-health 192.0.2.1 53')
         [ "${FIRST_HEALTH:-healthy}" != unavailable ] || exit 1
         printf '%s\n' "${FIRST_HEALTH:-healthy}" ;;
@@ -77,6 +79,18 @@ cmp "$work/expected" "$work/queries"
 if wait_for_main_dnsmasq " 42 " check-upstream; then exit 1; fi
 if PRIMARY_MISSING=true wait_for_main_dnsmasq " " check-upstream; then exit 1; fi
 cmp "$work/expected" "$work/queries"
+
+for verify in '' check-upstream; do
+    : > "$work/queries"
+    rc=0
+    LOCAL_PROBES_DOWN=true wait_for_main_dnsmasq " " "$verify" || rc=$?
+    if [ "$rc" != 1 ]; then
+        echo 'Readiness accepted open TCP/UDP sockets without a local DNS reply' >&2
+        exit 1
+    fi
+    [ "$(grep -c '^dns-listener ready 53 192.0.2.1$' "$work/queries")" = 5 ]
+    [ "$(wc -l < "$work/queries")" = 5 ]
+done
 
 # An unjailed named instance owns the sockets itself.
 TEST_PRIMARY_SECTION=main
