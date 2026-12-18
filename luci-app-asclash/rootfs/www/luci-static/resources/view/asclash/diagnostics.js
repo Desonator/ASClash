@@ -1111,10 +1111,10 @@ return view.extend({
 			E('div', { class: 'asclash-diagnostics-row' }, [
 				E('strong', {}, _('Automatic recovery')),
 				statePill(recoveryTone, view_asclash_utils.recoveryStatusLabel(recovery, serviceRunning)),
-				recovery.checkedAt ? E('span', { class: 'cbi-section-descr' }, _('Last recovery check: %s').format(compactDate(recovery.checkedAt))) : null
+				recovery.checkedAt ? E('span', { class: 'asclash-diagnostics-recovery-time' }, _('Last recovery check: %s').format(compactDate(recovery.checkedAt))) : null
 			].filter(Boolean)),
 			recoveryEvent && recovery.eventAt ? E('div', { class: 'asclash-diagnostics-row' }, [
-				E('span', {}, recoveryEvent), E('span', { class: 'cbi-section-descr' }, compactDate(recovery.eventAt))
+				E('span', {}, recoveryEvent), E('span', { class: 'asclash-diagnostics-recovery-time' }, compactDate(recovery.eventAt))
 			]) : null,
 			E('div', { class: 'asclash-diagnostics-grid' }, [
 				E('div', { class: 'asclash-diagnostics-tile' }, [
@@ -1304,6 +1304,7 @@ return view.extend({
 				.asclash-diagnostics-list-status { border-inline-start:1px solid rgba(127,127,127,.55); padding-inline-start:10px; }
 				.asclash-diagnostics-grid, .asclash-diagnostics-list-grid { margin:6px 0; }
 				.asclash-diagnostics-row { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
+				.asclash-diagnostics-recovery-time { opacity:.8; min-width:0; overflow-wrap:anywhere; }
 				.asclash-diagnostics-content > .asclash-diagnostics-actions:has(> h4) { justify-content:space-between; }
 				.asclash-diagnostics-tile > .asclash-diagnostics-row + .asclash-diagnostics-row { margin-top:6px; }
 				.asclash-diagnostics-dns-counters { display:grid; gap:6px; margin-top:6px; }

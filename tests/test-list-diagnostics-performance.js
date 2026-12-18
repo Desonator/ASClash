@@ -292,6 +292,14 @@ async function checkPolling() {
 	assert.equal(recovery.recoveryStatusLabel(fallback, true), 'Using dnsmasq fallback');
 	assert.equal(recovery.recoveryStatusLabel({ state: 'monitoring', event: 'network-restored' }, false),
 		'Interception released after failure');
+	const { dnsCard: recoveryCard } = diagnostics.renderSections({ ...refreshed, recovery: fallback });
+	const recoveryRows = recoveryCard.children[1].children.filter(node =>
+		node.attrs?.class === 'asclash-diagnostics-row' &&
+		node.children.some(child => child?.attrs?.class === 'asclash-diagnostics-recovery-time'));
+	assert.equal(recoveryRows.length, 2);
+	assert.match(String(recoveryRows[0].children.at(-1).children), /^Last recovery check: .+/);
+	assert.equal(String(recoveryRows[1].children[0].children), 'Switched DNS to dnsmasq');
+	assert.equal(recoveryRows[1].children.at(-1).tag, 'span');
 	const bypassBadge = data => {
 		const { dnsCard: card } = diagnostics.renderSections(data);
 		const row = card.children[1].children.find(node => String(node?.children?.[0]) === 'DIRECT device bypass');
