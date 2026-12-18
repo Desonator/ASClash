@@ -489,9 +489,12 @@ function dnsProbeRows(targets) {
 	return Object.entries(names).map(([name, label]) => {
 		const target = targets?.get(name);
 		const address = target?.address;
+		const tcpAnswered = target?.probes.some(probe => probe.transport === 'TCP' && probe.outcome === 'answer');
 		const transports = address && address !== 'disabled' && address !== 'unavailable' ? ['UDP', 'TCP'].map(transport => {
 			const probe = target.probes.find(item => item.transport === transport);
 			const outcome = probe?.outcome;
+			if (transport === 'UDP' && outcome === 'truncated' && tcpAnswered)
+				return { transport, ms: probe.ms, state: 'ok', description: _('Truncated UDP reply. TCP answered.') };
 			const description = /^rcode-\d{1,3}$/.test(outcome) ? _('DNS response code %s').format(outcome.slice(6)) :
 				(Object.hasOwn(outcomes, outcome) ? outcomes[outcome] : _('Not checked'));
 			return { transport, ms: probe?.ms, description,

@@ -2918,3 +2918,6 @@ msgstr "ASClash 状态"
 
 msgid "Service running"
 msgstr "服务运行中"
+
+msgid "Truncated UDP reply. TCP answered."
+msgstr "UDP 响应被截断。TCP 已返回响应。"

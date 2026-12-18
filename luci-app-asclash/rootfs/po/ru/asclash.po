@@ -3750,3 +3750,6 @@ msgstr "Состояние ASClash"
 
 msgid "Service running"
 msgstr "Служба запущена"
+
+msgid "Truncated UDP reply. TCP answered."
+msgstr "UDP-ответ усечён. Получен ответ по TCP."

@@ -56,7 +56,7 @@ async function checkManualDiagnostics() {
 	};
 	const alert = { element: E('div', { role: 'status' }), show(message, tone) { this.element.tone = tone; } };
 	const create = new Function('E', '_', 'command', 'read', 'card', 'statePill', 'detailsPane', 'compactDate', 'FILES', 'view_asclash_utils',
-		source.slice(start, end) + '\nreturn { dnsProbeCard, applyDiagnosticsCard };');
+		source.slice(start, end) + '\nreturn { dnsProbeCard, applyDiagnosticsCard, dnsProbeStatus };');
 	const blocks = create(E, value => Object.assign(new String(value), { format: (...args) => value.replace(/%[ds]/g, () => args.shift()) }),
 		command, read, (title, body) => body, (state, label) => ({ state, label }), (title, load) => ({ load }),
 		String, { listProgress: '/tmp/clash/asclash-list-progress' }, { createInlineAlert: () => alert });
@@ -75,11 +75,20 @@ async function checkManualDiagnostics() {
 		['Main dnsmasq', 'Mihomo DNS', 'WAN / DIRECT DNS'], 'Listener order must remain fixed');
 	assert.equal(result.children[1].children[0].children[1].state, 'disabled');
 	const transports = result.children[2].children[1].children;
-	assert.match(JSON.stringify(transports[0]), /UDP.*1 ms.*Truncated reply/);
-	assert.equal(transports[0].children[1].attrs['data-state'], 'warning');
+	assert.match(JSON.stringify(transports[0]), /UDP.*1 ms.*Truncated UDP reply\. TCP answered\./);
+	assert.equal(transports[0].children[1].attrs['data-state'], 'ok');
 	assert.match(JSON.stringify(transports[1]), /TCP.*4 ms.*DNS query answered/);
-	assert.equal(status.tone, 'warning', 'A truncated reply or unavailable listener is visible in the shared alert');
+	assert.equal(status.tone, 'warning', 'The unavailable main listener still warns');
 	assert.equal(reportTargets.get('wan').probes[0].transport, 'TCP');
+	const available = new Map(reportTargets);
+	available.set('main', { address: 'disabled', probes: [] });
+	assert.equal(blocks.dnsProbeStatus(available)[0], 'ok', 'A matching TCP answer completes the check');
+	for (const [udp, tcp] of [['truncated', 'no-reply'], ['truncated', 'rcode-2'], ['no-reply', 'answer'], ['answer', 'truncated']]) {
+		available.set('wan', { address: '127.0.0.1:1053', probes: [
+			{ transport: 'UDP', outcome: udp, ms: 1 }, { transport: 'TCP', outcome: tcp, ms: 4 }
+		] });
+		assert.equal(blocks.dnsProbeStatus(available)[0], 'warning', `UDP ${udp} / TCP ${tcp} must warn`);
+	}
 	malformed = true;
 	await button.click();
 	assert.equal(status.tone, 'error');
