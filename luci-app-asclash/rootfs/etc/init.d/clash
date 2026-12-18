@@ -153,7 +153,10 @@ setup_dns() {
 
 	# Check if the server is already added
 	local existing_server
-	servers=$(uci -q get dhcp.@dnsmasq[0].server | tr ' ' '\n')
+	servers=$(dnsmasq_read_servers) || {
+		msg "ERROR: Could not read existing dnsmasq servers; DNS settings were not changed"
+		return 1
+	}
 	existing_server=$(printf '%s\n' "$servers" | grep -Fx "$dns_server" || :)
 	dns_server_owned=1
 	if [ -n "$existing_server" ]; then

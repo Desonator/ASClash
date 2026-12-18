@@ -36,6 +36,7 @@ uci() {
       case "$2" in
         dhcp.@dnsmasq\[0\].server)
           [ -n "$DNS_SERVERS" ] || return 1
+          [ "${FAIL_SERVER_SETUP_READ:-false}" = false ] || return 1
           [ "$committed" = false ] || [ "${FAIL_SERVER_READBACK:-false}" = false ] || return 1
           printf '%s\n' "$DNS_SERVERS" ;;
         dhcp.@dnsmasq\[0\].cachesize) [ -n "$DNS_CACHESIZE" ] && printf '%s\n' "$DNS_CACHESIZE" ;;
@@ -88,6 +89,20 @@ fi
 if [ "${7:-false}" = true ]; then
   DNS_CACHESIZE=150
   DNS_NORESOLV=0
+  if [ "${TEST_SETUP_READ_FAILURE:-false}" = true ]; then
+    if FAIL_SERVER_SETUP_READ=true setup_dns '127.0.0.1#7874'; then
+      echo 'DNS setup assigned ownership after failing to read the existing server list.' >&2
+      exit 1
+    fi
+    [ ! -e "$DNS_BACKUP_FILE" ]
+    [ "$DNS_SERVERS" = "$3" ]
+    [ "$DNS_CACHESIZE" = 150 ]
+    [ "$DNS_NORESOLV" = 0 ]
+    [ "$committed" = false ]
+    restore_dnsmasq
+    [ "$restart_attempts" -eq 0 ]
+    [ "$DNS_SERVERS" = "$3" ]
+  fi
   setup_dns '127.0.0.1#7874'
   grep -Fxq 'DNS_SERVER_OWNED=0' "$DNS_BACKUP_FILE"
   dns_settings_match '127.0.0.1#7874'
@@ -147,6 +162,8 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/external-backup" '9.9.9
 [ ! -f "$TEST_DIR/external-backup" ] || { printf '%s\n' 'Externally owned DNS config was not restored.' >&2; exit 1; }
 
 sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/existing-default" \
+	'127.0.0.1#7874' false '127.0.0.1#7874' false true
+TEST_SETUP_READ_FAILURE=true sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/setup-read-failure" \
 	'127.0.0.1#7874' false '127.0.0.1#7874' false true
 sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/shared-wan" \
 	'/lan/192.168.1.1 127.0.0.1#1053 127.0.0.1#7874 /#/9.9.9.9 /*/9.9.9.10 /./9.9.9.11' false \
