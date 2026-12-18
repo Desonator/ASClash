@@ -18,6 +18,7 @@ cat > "$work/rules" <<'RULES'
 case "$*" in
     device-bypass-selected) test -f "$FIXTURE/selected" ;;
     'wan-dns-ready loopback') test -f "$FIXTURE/owned" ;;
+    device-bypass-ready) test -f "$FIXTURE/active-lan" ;;
     device-bypass-interface) printf '%s\n' br-lan ;;
     *) exit 1 ;;
 esac
@@ -106,7 +107,25 @@ grep -Fxq -- '--server=/lan/127.0.0.1#53' "$work/candidate"
 if grep -Fxq -- '--except-interface=lo' "$work/candidate"; then exit 1; fi
 test "$(cat "$marker")" = suspended
 test "$(grep -c '^published$' "$work/calls")" -eq 1
+: > "$work/active-lan"
 : > "$work/calls"
 recover_core
 test ! -s "$work/calls"
 printf '%s\n' 'WAN-only DNS promoted to a guarded LAN listener after dnsmasq recovery, without a network event.'
+
+# DIRECT-only: no LAN listener survived the failure, no WAN-only listener
+# exists, and the main local zone is healthy again without LAN hotplug.
+printf '%s\n' WAN_DNS_ENABLED=false > "$SETTINGS_FILE"
+printf '%s\n' suspended > "$marker"
+rm -f "$work/owned" "$work/candidate" "$work/active-lan"
+recover_core watch
+grep -Fxq -- '--interface=br-lan' "$work/candidate"
+grep -Fxq -- '--except-interface=lo' "$work/candidate"
+test "$(grep -c '^published$' "$work/calls")" -eq 1
+
+# A live LAN listener can already be restoring its redirects.
+: > "$work/active-lan"
+: > "$work/calls"
+recover_core watch
+test ! -s "$work/calls"
+echo 'DIRECT-only DNS returns without hotplug and a live LAN listener is left in place.'
