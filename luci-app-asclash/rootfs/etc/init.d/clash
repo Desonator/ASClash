@@ -236,6 +236,21 @@ EOF
 	return 0
 }
 
+dnsmasq_read_servers() {
+	local servers section
+	if servers=$(uci -q get dhcp.@dnsmasq[0].server); then
+		printf '%s\n' "$servers" | tr ' ' '\n'
+		return $?
+	fi
+	# UCI get also fails when the optional server list is genuinely absent.
+	section=$(uci -q show 'dhcp.@dnsmasq[0]') || return 1
+	printf '%s\n' "$section" | awk '
+		/^dhcp\.[^.]+=dnsmasq$/ { found = 1 }
+		/^dhcp\.[^.]+\.server=/ { has_servers = 1 }
+		END { exit !(found && !has_servers) }
+	'
+}
+
 # Function to restore DNS settings
 restore_dns() {
 	# Without our ownership backup we cannot distinguish settings we changed
@@ -264,14 +279,23 @@ restore_dns() {
 
 	# Get the list of servers and remove only ours
 	local servers
-	servers=$(uci -q get dhcp.@dnsmasq[0].server | tr ' ' '\n')
+	servers=$(dnsmasq_read_servers) || {
+		msg "WARNING: Could not read dnsmasq servers before restore; backup retained"
+		return 1
+	}
 	if [ "$dns_server_owned" = "1" ]; then
 		if [ -n "$dns_server" ] && printf '%s\n' "$servers" | grep -F -x -q "$dns_server"; then
-			uci del_list dhcp.@dnsmasq[0].server="$dns_server" 2>/dev/null
+			uci del_list dhcp.@dnsmasq[0].server="$dns_server" 2>/dev/null || {
+				msg "WARNING: Could not remove the ASClash DNS upstream; backup retained"
+				return 1
+			}
 		fi
 	fi
 	if [ "$legacy_dns_server_owned" = "1" ] && printf '%s\n' "$servers" | grep -F -x -q "$legacy_dns_server"; then
-		uci del_list dhcp.@dnsmasq[0].server="$legacy_dns_server" 2>/dev/null
+		uci del_list dhcp.@dnsmasq[0].server="$legacy_dns_server" 2>/dev/null || {
+			msg "WARNING: Could not remove the legacy ASClash DNS upstream; backup retained"
+			return 1
+		}
 	fi
 	local suppressed server present
 	suppressed=$(sed -n 's/^DNS_SUPPRESSED_SERVER=//p' "$DNS_BACKUP_FILE")
@@ -326,7 +350,10 @@ EOF
 	local restored_cachesize restored_noresolv restored_servers
 	restored_cachesize=$(uci get dhcp.@dnsmasq[0].cachesize 2>/dev/null)
 	restored_noresolv=$(uci get dhcp.@dnsmasq[0].noresolv 2>/dev/null)
-	restored_servers=$(uci -q get dhcp.@dnsmasq[0].server | tr ' ' '\n')
+	restored_servers=$(dnsmasq_read_servers) || {
+		msg "WARNING: Could not verify dnsmasq servers after restore; backup retained"
+		return 1
+	}
 	if [ "$restored_cachesize" != "$orig_cachesize" ] || [ "$restored_noresolv" != "$orig_noresolv" ]; then
 		msg "WARNING: dnsmasq options did not match their saved values after restore; backup retained"
 		return 1

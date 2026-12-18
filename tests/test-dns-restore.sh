@@ -7,7 +7,8 @@ export CLASH_DIR="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
-sed -n -e '/^restore_dns() {/,/^}/p' -e '/^restore_dnsmasq() {/,/^}/p' "$INIT_SCRIPT" > "$TEST_DIR/restore.sh"
+sed -n -e '/^dnsmasq_read_servers() {/,/^}/p' -e '/^restore_dns() {/,/^}/p' \
+    -e '/^restore_dnsmasq() {/,/^}/p' "$INIT_SCRIPT" > "$TEST_DIR/restore.sh"
 sed -n -e '/^write_dns_backup() {/,/^}/p' -e '/^general_dns_servers() {/,/^}/p' \
     -e '/^setup_dns() {/,/^}/p' -e '/^dns_settings_match() {/,/^}/p' "$INIT_SCRIPT" >> "$TEST_DIR/restore.sh"
 
@@ -23,6 +24,7 @@ UCI_COMMIT_FAIL="$4"
 DNS_RESTART_FAIL="${6:-false}"
 msg() { :; }
 restart_attempts=0
+committed=false
 restart_dnsmasq() {
   restart_attempts=$((restart_attempts + 1))
   [ "$restart_attempts" -gt 1 ] || [ "$DNS_RESTART_FAIL" != true ]
@@ -32,12 +34,16 @@ uci() {
   case "$1" in
     get)
       case "$2" in
-        dhcp.@dnsmasq\[0\].server) printf '%s\n' "$DNS_SERVERS" ;;
+        dhcp.@dnsmasq\[0\].server)
+          [ -n "$DNS_SERVERS" ] || return 1
+          [ "$committed" = false ] || [ "${FAIL_SERVER_READBACK:-false}" = false ] || return 1
+          printf '%s\n' "$DNS_SERVERS" ;;
         dhcp.@dnsmasq\[0\].cachesize) [ -n "$DNS_CACHESIZE" ] && printf '%s\n' "$DNS_CACHESIZE" ;;
         dhcp.@dnsmasq\[0\].noresolv) [ -n "$DNS_NORESOLV" ] && printf '%s\n' "$DNS_NORESOLV" ;;
       esac
       ;;
     del_list)
+      [ "${FAIL_SERVER_REMOVAL:-false}" = false ] || return 1
       value=${2#*=}
       DNS_SERVERS=$(printf '%s\n' "$DNS_SERVERS" | tr ' ' '\n' |
         grep -F -x -v "$value" | paste -sd ' ' -)
@@ -55,10 +61,29 @@ uci() {
         dhcp.@dnsmasq\[0\].noresolv) DNS_NORESOLV='' ;;
       esac
       ;;
-    commit) [ "$UCI_COMMIT_FAIL" != true ] ;;
+    show)
+      printf '%s\n' 'dhcp.cfg0001=dnsmasq'
+      if [ -n "$DNS_SERVERS" ]; then printf 'dhcp.cfg0001.server=%s\n' "$DNS_SERVERS"; fi
+      ;;
+    commit)
+      [ "$UCI_COMMIT_FAIL" != true ] || return 1
+      committed=true ;;
     *) return 2 ;;
   esac
 }
+
+if [ "${FAIL_SERVER_REMOVAL:-false}:${FAIL_SERVER_READBACK:-false}" != false:false ]; then
+  if restore_dnsmasq; then
+    echo 'Restore unexpectedly succeeded after a server removal or readback failure.' >&2
+    exit 1
+  fi
+  [ -f "$DNS_BACKUP_FILE" ]
+  [ "$restart_attempts" -eq 0 ]
+  if [ "${FAIL_SERVER_REMOVAL:-false}" = true ]; then
+    [ "$DNS_SERVERS" = "$3" ]
+  fi
+  FAIL_SERVER_REMOVAL=false FAIL_SERVER_READBACK=false
+fi
 
 if [ "${7:-false}" = true ]; then
   DNS_CACHESIZE=150
@@ -104,6 +129,18 @@ fi
 sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/backup" \
 	'9.9.9.9 127.0.0.1#7874 /lan/192.168.1.1' false '9.9.9.9 /lan/192.168.1.1' true
 [ ! -f "$TEST_DIR/backup" ] || { printf '%s\n' 'DNS backup was not removed after verified restore.' >&2; exit 1; }
+
+for failure in removal-and-readback readback; do
+	removal_fails=false
+	[ "$failure" != removal-and-readback ] || removal_fails=true
+	printf 'CACHESIZE=150\nNORESOLV=0\nDNS_SERVER=127.0.0.1#7874\nDNS_SERVER_OWNED=1\n' > "$TEST_DIR/failure-backup"
+	FAIL_SERVER_REMOVAL="$removal_fails" FAIL_SERVER_READBACK=true \
+		sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/failure-backup" \
+		'9.9.9.9 127.0.0.1#7874' false '9.9.9.9'
+done
+
+printf 'CACHESIZE=150\nNORESOLV=0\nDNS_SERVER=127.0.0.1#7874\nDNS_SERVER_OWNED=1\n' > "$TEST_DIR/no-server-backup"
+sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/no-server-backup" '127.0.0.1#7874' false ''
 
 printf 'CACHESIZE=150\nNORESOLV=0\nDNS_SERVER=9.9.9.9\nDNS_SERVER_OWNED=0\n' > "$TEST_DIR/external-backup"
 sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/external-backup" '9.9.9.9' false '9.9.9.9'
