@@ -27,8 +27,17 @@ bypass_dns_local_server() {
     return 1
 }
 
+bypass_dns_previous_wan() {
+    local status
+    status=$(ubus call service list '{"name":"asclash-bypass-dns"}') || return 1
+    printf '%s\n' "$status" |
+        jsonfilter -e '@["asclash-bypass-dns"].instances.*.command[*]' |
+        sed -n 's/^--asclash-wan-device=//p' | head -n 1
+}
+
 bypass_dns_parameters() {
-    local addresses candidates candidate wan_status wan_device
+    local addresses candidates candidate wan_status wan_device registered
+    bypass_dns_wan_device=
     bypass_dns_port=$(sed -n 's/^DEVICE_BYPASS_DNS_PORT=//p' /opt/clash/settings)
     candidates=$(sed -n 's/^DEVICE_BYPASS_DNS_UPSTREAM=//p' /opt/clash/settings)
     bypass_dns_port=${bypass_dns_port:-1053}
@@ -51,8 +60,13 @@ bypass_dns_parameters() {
         ')
         case "$wan_device" in ''|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
         wan_status=$(ubus call network.interface dump) || return 1
+        # Missing netifd metadata is not an authoritative empty DNS list.
+        registered=$(printf '%s\n' "$wan_status" |
+            jsonfilter -e "@.interface[@.l3_device='$wan_device'].l3_device") || return 1
+        printf '%s\n' "$registered" | grep -Fxq -- "$wan_device" || return 1
+        bypass_dns_wan_device="$wan_device"
         candidates=$(printf '%s\n' "$wan_status" |
-            jsonfilter -e "@.interface[@.l3_device='$wan_device'][\"dns-server\"][*]") || return 1
+            jsonfilter -e "@.interface[@.l3_device='$wan_device'][\"dns-server\"][*]") || candidates=""
     fi
     addresses=$(ip -o -4 addr show) || return 1
     bypass_dns_upstreams=""
@@ -69,7 +83,12 @@ bypass_dns_parameters() {
     done <<EOF
 $candidates
 EOF
-    [ -n "$bypass_dns_upstreams" ] || return 1
+    if [ -z "$bypass_dns_upstreams" ]; then
+        # 2 means an identified automatic WAN has no usable IPv4 DNS.
+        # An invalid explicit override remains an ordinary input error.
+        [ -z "$bypass_dns_wan_device" ] || return 2
+        return 1
+    fi
 
     if /opt/clash/bin/clash-rules device-bypass-selected >/dev/null 2>&1; then
         if bypass_dns_lan_parameters "$addresses"; then
@@ -98,10 +117,26 @@ bypass_dns_lan_parameters() {
 start_service() {
     local bypass_dns_port bypass_dns_upstreams bypass_dns_interface='' bypass_dns_domain bypass_dns_server upstream
     local bypass_dns_wan_only=false marker=/tmp/clash/device-bypass.suspended
+    local bypass_dns_wan_device="" previous_wan status=0 no_ipv4_dns=false
     # rc.common publishes a replacement even if start_service returns
     # nonzero. Exit the invocation before submitting an empty instance
     # list when netifd temporarily has no route or DNS during reconnect.
-    bypass_dns_parameters || exit 1
+    bypass_dns_parameters || status=$?
+    case "$status" in
+        0) ;;
+        2)
+            # The last useful instance can survive a short metadata gap
+            # on the same WAN, but not a confirmed switch to another WAN.
+            [ -z "${ASCLASH_BYPASS_DNS_RECOVER_DEVICE:-}" ] || exit 1
+            previous_wan=$(bypass_dns_previous_wan) || exit 1
+            [ "$previous_wan" != "$bypass_dns_wan_device" ] || exit 0
+            no_ipv4_dns=true
+            if /opt/clash/bin/clash-rules device-bypass-selected >/dev/null 2>&1; then
+                bypass_dns_wan_only=true
+            fi
+            ;;
+        *) exit 1 ;;
+    esac
     if [ -n "${ASCLASH_BYPASS_DNS_RECOVER_DEVICE:-}" ]; then
         if [ "${ASCLASH_BYPASS_DNS_RECOVER_WAN_ONLY:-0}" = 1 ]; then
             grep -Fxq wan-only "$marker" 2>/dev/null || exit 1
@@ -130,6 +165,16 @@ start_service() {
         fi
     else
         set -- "$@" --listen-address=127.0.0.1 --bind-interfaces
+    fi
+    # The watch wrapper consumes these private arguments; dnsmasq never
+    # receives them. Keeping the last automatic uplink in procd avoids a
+    # separate state file getting out of sync with the live instance.
+    if [ -n "$bypass_dns_wan_device" ]; then
+        shift
+        if [ "$no_ipv4_dns" = true ]; then
+            set -- --asclash-wan-no-ipv4 "$@"
+        fi
+        set -- /opt/clash/bin/asclash-bypass-dns-watch "--asclash-wan-device=$bypass_dns_wan_device" "$@"
     fi
     procd_open_instance
     procd_set_param command "$@"

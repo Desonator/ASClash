@@ -181,7 +181,7 @@ sed '/^# WAN ifup can arrive/,$d' "$hotplug" |
     done
     cmp "$work/hotplug-expected" "$work/hotplug-calls"
 )
-sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^bypass_dns_lan_parameters() {/,/^}/p' \
+sed -n -e '/^bypass_dns_previous_wan() {/,/^}/p' -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^bypass_dns_lan_parameters() {/,/^}/p' \
     -e '/^start_service() {/,/^}/p' "$dns_init" |
     sed -e "s@/opt/clash/settings@$work/settings@g" -e 's@/opt/clash/bin/clash-rules@clash_rules@g' \
         -e "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" > "$work/dns-parameters"
@@ -190,7 +190,15 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^bypass_dns_lan_parameters()
     bypass_dns_local_server() { printf '%s\n' "${TEST_LOCAL_DNS:-127.0.0.1}"; }
     : > "$work/settings"
     ubus() { printf '%s\n' 2001:db8::53 127.0.0.1 192.0.2.1 203.0.113.53; }
-    jsonfilter() { cat; }
+    jsonfilter() {
+        case "$2" in
+            *.l3_device) sed -n "s/.*l3_device='\([^']*\)'.*/\1/p" <<EOF
+$2
+EOF
+                cat >/dev/null ;;
+            *) cat ;;
+        esac
+    }
     ip() {
         case "$1" in
             -4)
@@ -287,8 +295,11 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^bypass_dns_lan_parameters()
     grep '^--server=' "$work/dns-args" | cmp - "$work/wan-upstreams"
     jsonfilter() {
         case "$2" in
+            *"l3_device='backup0'"*.l3_device) cat >/dev/null; printf '%s\n' backup0 ;;
+            *"l3_device='pppoe-wan'"*.l3_device) cat >/dev/null; printf '%s\n' pppoe-wan ;;
             *"l3_device='backup0'"*) printf '%s\n' 198.51.100.53 ;;
             *"l3_device='pppoe-wan'"*) cat ;;
+            *".command[*]") cat >/dev/null; cat "$work/dns-args" ;;
             *) return 1 ;;
         esac
     }
@@ -306,10 +317,10 @@ sed -n -e '/^bypass_dns_parameters() {/,/^}/p' -e '/^bypass_dns_lan_parameters()
     grep -Fxq -- --server=203.0.113.53 "$work/dns-args"
     if grep -Eq '^--all-servers$|^--server=192\.0\.2\.53$' "$work/dns-args"; then exit 1; fi
     ubus() { printf '%s\n' 127.0.0.1 192.0.2.1; }
-    if ( TEST_SELECTED=false start_service ); then
-        echo 'unusable WAN DNS candidates were accepted' >&2
-        exit 1
-    fi
+    cp "$work/dns-args" "$work/wan-before-gap"
+    ( TEST_SELECTED=false start_service; : > "$work/published-after-gap" )
+    [ ! -e "$work/published-after-gap" ]
+    cmp "$work/wan-before-gap" "$work/dns-args"
 )
 sed -n -e '/^device_bypass_lan() {/,/^}/p' -e '/^prepare_device_bypass() {/,/^}/p' \
     -e '/^device_bypass_dns_listening() {/,/^}/p' \

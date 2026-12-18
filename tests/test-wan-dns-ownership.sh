@@ -31,6 +31,10 @@ jsonfilter() { cat; }
 netstat() { emit_sockets 127.0.0.1 123; }
 [ "$(wan_dns_listener_status)" = 'wan-dns|127.0.0.1:1053|192.0.2.53' ]
 [ "$(diagnostic_bypass_dns_target)" = '127.0.0.1:1053' ]
+printf '%s\000' /usr/sbin/dnsmasq --pid-file=/var/run/asclash-bypass-dns.pid \
+    --listen-address=127.0.0.1 > "$work/123/cmdline"
+if wan_dns_listener_status; then exit 1; fi
+owned_args
 if wan_dns_listener_status loopback; then exit 1; fi
 owned_args --listen-address=127.0.0.1
 wan_dns_listener_status loopback >/dev/null

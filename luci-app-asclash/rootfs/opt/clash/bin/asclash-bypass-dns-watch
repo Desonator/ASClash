@@ -1,5 +1,14 @@
 #!/bin/sh
 
+wan_device=""
+case "${1:-}" in
+    --asclash-wan-device=*) wan_device=${1#*=}; shift ;;
+esac
+if [ "${1:-}" = --asclash-wan-no-ipv4 ]; then
+    shift
+    logger -p daemon.warn -t clash "WAN DNS unavailable: active uplink $wan_device has no usable IPv4 DNS servers" || :
+fi
+
 lan=false
 port=
 for arg do

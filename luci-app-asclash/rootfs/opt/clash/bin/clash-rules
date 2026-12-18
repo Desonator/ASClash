@@ -3058,6 +3058,7 @@ wan_dns_listener_status() {
     upstream=$(printf '%s\n' "$args" | awk -F= '
         $1 == "--server" && $2 ~ /^[0-9.]+$/ { printf "%s%s", separator, $2; separator = "," }
     ')
+    [ -n "$upstream" ] || return 1
     printf 'wan-dns|127.0.0.1:%s|%s\n' "$DEVICE_BYPASS_DNS_PORT" "$upstream"
 }
 
