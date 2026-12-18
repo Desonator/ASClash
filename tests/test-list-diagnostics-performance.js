@@ -130,8 +130,9 @@ let failSettings = false;
 let packets = 8;
 let routingMode = '';
 let dnsRulesAvailable = true;
-const forcedDnsRules = 'iifname "br-guest" udp dport 53 redirect to :53 comment "asclash-force-dns-udp"\n' +
+let forcedDnsRules = 'iifname "br-guest" udp dport 53 redirect to :53 comment "asclash-force-dns-udp"\n' +
 	'iifname "br-guest" tcp dport 53 redirect to :53 comment "asclash-force-dns-tcp"';
+let wanGuardRules = null;
 let fw4DnsRules = '';
 let dnsUpstreamStatus = '';
 let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
@@ -155,6 +156,10 @@ const mockFs = {
 		if (args.at(-1) === 'dns_redirect') {
 			if (!dnsRulesAvailable) throw new Error('RPC unavailable');
 			return { code: 0, stdout: forcedDnsRules };
+		}
+		if (args.at(-1) === 'dns_wan_guard') {
+			if (wanGuardRules == null) throw new Error('RPC unavailable');
+			return { code: 0, stdout: wanGuardRules };
 		}
 		if (args.join(' ') === '-s -t list table inet fw4') return { code: 0, stdout: fw4DnsRules };
 		if (args[0] === 'dns-upstream-status') return { code: 0, stdout: dnsUpstreamStatus };
@@ -408,6 +413,24 @@ async function checkPolling() {
 		'udp dport 53 accept\ntcp dport 53 accept\njump reject_from_guest');
 	const allowedDns = await diagnostics.load(dnsEnabled);
 	assert.strictEqual(String(summary(allowedDns).forceDns), 'Redirect rules installed');
+	const explicitDnsRules = forcedDnsRules;
+	forcedDnsRules = 'jump dns_wan_guard # handle 1\n' + forcedDnsRules.replaceAll('iifname "br-guest" ', '');
+	fw4DnsRules = 'table inet fw4 {\nchain input {\niifname "wan" jump input_wan\n}\n' +
+		'chain input_wan {\njump reject_from_wan\n}\n}';
+	const udpGuard = 'iifname "wan" meta nfproto ipv4 udp dport 53 counter packets 7 bytes 370 accept comment "asclash-force-dns-wan"';
+	const tcpGuard = udpGuard.replace('udp dport', 'tcp dport');
+	wanGuardRules = udpGuard;
+	assert.strictEqual(String(summary(await diagnostics.load(dnsEnabled)).forceDns), 'Check firewall input');
+	wanGuardRules += '\n' + tcpGuard;
+	const guardedDns = await diagnostics.load(dnsEnabled);
+	assert.strictEqual(String(summary(guardedDns).forceDns), 'Redirect rules installed');
+	assert(JSON.stringify(diagnostics.renderSections(guardedDns)).includes('Excluded interfaces: 14'));
+	fw4DnsRules = fw4DnsRules.replace('iifname "wan"', 'iifname { "wan", "br-guest" }');
+	assert.strictEqual(String(summary(await diagnostics.load(dnsEnabled)).forceDns), 'Check firewall input');
+	wanGuardRules = null;
+	assert.strictEqual(String(summary(await diagnostics.load(dnsEnabled)).forceDns), 'Not checked');
+	forcedDnsRules = explicitDnsRules;
+	fw4DnsRules = '';
 	for (const [issues, warnings] of [
 		['managed-upstream-missing', ['The Mihomo DNS server is missing from dnsmasq.']],
 		['competing-upstream\nsystem-resolver-enabled', [

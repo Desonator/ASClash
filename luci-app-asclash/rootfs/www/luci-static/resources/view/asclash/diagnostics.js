@@ -78,7 +78,7 @@ function parseForcedDnsCounters(redirectChainText) {
 		return counter ? { packets: Number(counter[1]) || 0, bytes: Number(counter[2]) || 0 } : { packets: 0, bytes: 0 };
 	}
 	for (const line of String(redirectChainText || '').split(/\r?\n/)) {
-		const match = line.match(/asclash-force-dns-(udp|tcp|excluded-interface|direct-source|existing-dnat)/);
+		const match = line.match(/"asclash-force-dns-(udp|tcp|excluded-interface|wan|direct-source|existing-dnat)"/);
 		if (!match) continue;
 		const counter = counterFor(line);
 		if (match[1] === 'udp' || match[1] === 'tcp') {
@@ -86,7 +86,7 @@ function parseForcedDnsCounters(redirectChainText) {
 			item.rules++;
 			item.flows += counter.packets;
 		} else {
-			const key = match[1] === 'excluded-interface' ? 'excludedInterfaces'
+			const key = ['excluded-interface', 'wan'].includes(match[1]) ? 'excludedInterfaces'
 				: match[1] === 'direct-source' ? 'directSources' : 'existingDnat';
 			result[key].flows += counter.packets;
 			result[key].bytes += counter.bytes;
@@ -865,11 +865,14 @@ function forcedDnsConfigured(settings) {
 	return /^FORCE_DNS_REDIRECT=true\s*$/mi.test(settings || '');
 }
 
-function readForcedDnsRules() {
-	return command('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'dns_redirect']);
+async function readForcedDnsRules() {
+	const redirect = await command('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'dns_redirect']);
+	if (redirect.ok && /^\s*jump dns_wan_guard\b/m.test(redirect.output))
+		redirect.guard = await command('/usr/sbin/nft', ['-a', 'list', 'chain', 'inet', 'clash', 'dns_wan_guard']);
+	return redirect;
 }
 
-function forcedDnsIngressRisk(redirect, firewall) {
+function forcedDnsIngressRisk(redirect, firewall, wanGuard = '') {
 	const lines = String(redirect || '').split('\n');
 	const interfaces = line => {
 		const match = line.match(/\biifname\s+(?:"([^"]+)"|\{([^}]*)\})/);
@@ -880,9 +883,6 @@ function forcedDnsIngressRisk(redirect, firewall) {
 	const selected = new Set(eligible.flatMap(interfaces));
 	const excluded = new Set(lines.filter(line => line.includes('"asclash-force-dns-excluded-interface"')).flatMap(interfaces));
 	const catchesAll = eligible.some(line => !/\biifname\b/.test(line));
-	const affected = line => /\biifname\b/.test(line)
-		? interfaces(line).some(name => !excluded.has(name) && (selected.has(name) || catchesAll))
-		: true;
 	const chains = new Map(Array.from(String(firewall || '').matchAll(/^\s*chain\s+(\w+)\s*\{\s*\n([\s\S]*?)^\s*\}/gm),
 		([, name, body]) => [name, body.split('\n')]));
 	const input = chains.get('input') || [];
@@ -891,14 +891,21 @@ function forcedDnsIngressRisk(redirect, firewall) {
 		(!/\bmeta l4proto\s+(?:udp|tcp)\b/.test(line) || line.includes('meta l4proto ' + transport));
 	const canAcceptDns = (line, transport) => isIPv4(line) && /\baccept(?:\s|$)/.test(line) &&
 		(!/\bdport\b/.test(line) || dnsPort(line, transport));
-	return ['udp', 'tcp'].some(transport => input.some(line => {
-		if (!isIPv4(line) || !affected(line)) return false;
-		if (dnsPort(line, transport) && /\b(?:drop|reject)(?:\s|$)/.test(line)) return true;
-		const zone = line.match(/\b(?:jump|goto)\s+(input_\w+)\b/)?.[1];
-		const zoneRules = chains.get(zone) || [];
-		return zoneRules.some(rule => /\b(?:jump|goto)\s+(?:drop|reject)_from_/.test(rule)) &&
-			!zoneRules.some(rule => canAcceptDns(rule, transport));
-	}));
+	return ['udp', 'tcp'].some(transport => {
+		const wanExcluded = new Set(wanGuard.split('\n')
+			.filter(line => line.includes('"asclash-force-dns-wan"') && canAcceptDns(line, transport) && dnsPort(line, transport))
+			.flatMap(interfaces));
+		return input.some(line => {
+			if (!isIPv4(line)) return false;
+			if (/\biifname\b/.test(line) && !interfaces(line)
+				.some(name => !excluded.has(name) && !wanExcluded.has(name) && (selected.has(name) || catchesAll))) return false;
+			if (dnsPort(line, transport) && /\b(?:drop|reject)(?:\s|$)/.test(line)) return true;
+			const zone = line.match(/\b(?:jump|goto)\s+(input_\w+)\b/)?.[1];
+			const zoneRules = chains.get(zone) || [];
+			return zoneRules.some(rule => /\b(?:jump|goto)\s+(?:drop|reject)_from_/.test(rule)) &&
+				!zoneRules.some(rule => canAcceptDns(rule, transport));
+		});
+	});
 }
 
 const routingCommands = {
@@ -963,7 +970,8 @@ return view.extend({
 		const previousBypass = new Map((previous?.bypass || []).map(row => [row.address, row]));
 		return { files, nft, rules, ...routing, serviceRunning,
 			whitelistSet, markChain, groupedChain, dnsRedirect, api, recovery, checkedAt: new Date().toLocaleString(),
-			forcedDnsIngressRisk: fw4DnsInput?.ok && forcedDnsIngressRisk(dnsRedirect.output, fw4DnsInput.output),
+			forcedDnsIngressRisk: fw4DnsInput?.ok && dnsRedirect.guard?.ok !== false &&
+				forcedDnsIngressRisk(dnsRedirect.output, fw4DnsInput.output, dnsRedirect.guard?.output),
 			bypass: bypassCounters(addresses, directRules, redirectRules).map(row => ({ ...row, previous: previousBypass.get(row.address) })),
 			listener: bypass?.ok ? /^listener\|active$/m.test(directRules) : null,
 			wanDnsEnabled, wanDnsChecked: bypass?.ok === true, wanDns,
@@ -986,13 +994,13 @@ return view.extend({
 		const skipped = parserReportAvailable ? parserReport.filter(row => row[0] === 'skipped') : [];
 		const proxyMode = configuredProxyMode(files[FILES.settings]);
 		const forceDnsEnabled = forcedDnsConfigured(files[FILES.settings]);
-		const forceDnsCounters = parseForcedDnsCounters(dnsRedirect?.output);
+		const forceDnsCounters = parseForcedDnsCounters([dnsRedirect?.output, dnsRedirect?.guard?.output].join('\n'));
 		const forceDnsRulesActive = forceDnsCounters.udp.rules > 0 && forceDnsCounters.tcp.rules > 0;
 		const forceDnsState = files[FILES.settings] == null ? _('Not checked') : !forceDnsEnabled ? _('Disabled')
 			: serviceRunning === false ? _('Service stopped')
-			: serviceRunning == null || dnsRedirect?.code == null ? _('Not checked')
+			: serviceRunning == null || dnsRedirect?.code == null || dnsRedirect.guard?.ok === false ? _('Not checked')
 			: forceDnsRulesActive ? (data.forcedDnsIngressRisk ? _('Check firewall input') : _('Redirect rules installed')) : _('Rules missing');
-		const forceDnsTone = files[FILES.settings] == null ? 'unknown' : forceDnsEnabled && serviceRunning === true && dnsRedirect?.code != null
+		const forceDnsTone = files[FILES.settings] == null || dnsRedirect?.guard?.ok === false ? 'unknown' : forceDnsEnabled && serviceRunning === true && dnsRedirect?.code != null
 			? (forceDnsRulesActive && !data.forcedDnsIngressRisk ? 'ok' : 'warning') : forceDnsEnabled ? 'unknown' : 'disabled';
 		const forceDnsStatusPill = statePill(forceDnsTone, forceDnsState);
 		forceDnsStatusPill.id = 'asclash-force-dns-status';
@@ -1155,7 +1163,8 @@ return view.extend({
 					E('h4', {}, _('Routing table 100')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, route100.output || route100.error || _('Empty')),
 					E('h4', {}, _('Routing table 101')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, route101.output || route101.error || _('Empty')),
 					E('h4', {}, _('TUN interface')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;' }, tunLink.output || tunLink.error || _('Not present')),
-					E('h4', {}, _('Forced DNS redirect rules (TCP/UDP 53)')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' }, dnsRules.output || dnsRules.error || _('No output')),
+					E('h4', {}, _('Forced DNS redirect rules (TCP/UDP 53)')), E('pre', { 'style': 'text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;' },
+						[dnsRules.output || dnsRules.error, dnsRules.guard?.output || dnsRules.guard?.error].filter(Boolean).join('\n') || _('No output')),
 					(['tun', 'mixed', 'redirect_tun'].includes(proxyMode) ? E('p', { 'class': 'cbi-section-descr' }, _('On a virtual TUN interface, state UNKNOWN alone is not an error. Check the UP flag and active route as well.')) : null)
 				].filter(Boolean);
 			}, null, 'asclash-diagnostics-detail-card')
