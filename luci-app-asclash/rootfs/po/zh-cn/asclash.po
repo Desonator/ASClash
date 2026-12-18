@@ -3038,39 +3038,3 @@ msgstr "只读。复制到本地编辑器后即可修改。"
 
 msgid "Read-only. Select Local configuration to edit your YAML."
 msgstr "只读。选择“本地配置”即可编辑 YAML。"
-
-msgid "Forced DNS on"
-msgstr "已启用强制 DNS"
-
-msgid "Forced DNS off"
-msgstr "已关闭强制 DNS"
-
-msgid "WAN DNS on"
-msgstr "已启用 WAN DNS"
-
-msgid "WAN DNS off"
-msgstr "已关闭 WAN DNS"
-
-msgid "DoT and DoQ blocked"
-msgstr "已阻止 DoT 和 DoQ"
-
-msgid "DoT and DoQ allowed"
-msgstr "已允许 DoT 和 DoQ"
-
-msgid "Diagnostics shown"
-msgstr "显示诊断"
-
-msgid "Diagnostics hidden"
-msgstr "隐藏诊断"
-
-msgid "Fake-IP assistant on"
-msgstr "已启用 Fake-IP 助手"
-
-msgid "Fake-IP assistant off"
-msgstr "已关闭 Fake-IP 助手"
-
-msgid "Firewall matches saved settings"
-msgstr "防火墙与已保存的设置一致"
-
-msgid "Can help when proxying services such as YouTube."
-msgstr "有助于代理 YouTube 等服务。"

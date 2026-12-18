@@ -3855,39 +3855,3 @@ msgstr "Исходные порты: %d"
 
 msgid "Subnets: %d"
 msgstr "Подсети: %d"
-
-msgid "Forced DNS on"
-msgstr "Принудительный DNS включён"
-
-msgid "Forced DNS off"
-msgstr "Принудительный DNS выключен"
-
-msgid "WAN DNS on"
-msgstr "DNS через WAN включён"
-
-msgid "WAN DNS off"
-msgstr "DNS через WAN выключен"
-
-msgid "DoT and DoQ blocked"
-msgstr "DoT и DoQ заблокированы"
-
-msgid "DoT and DoQ allowed"
-msgstr "DoT и DoQ разрешены"
-
-msgid "Diagnostics shown"
-msgstr "«Диагностика» видна"
-
-msgid "Diagnostics hidden"
-msgstr "«Диагностика» скрыта"
-
-msgid "Fake-IP assistant on"
-msgstr "Помощник Fake-IP включён"
-
-msgid "Fake-IP assistant off"
-msgstr "Помощник Fake-IP выключен"
-
-msgid "Firewall matches saved settings"
-msgstr "Файрвол соответствует настройке"
-
-msgid "Can help when proxying services such as YouTube."
-msgstr "Может помочь при проксировании YouTube и других сервисов."

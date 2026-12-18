@@ -12,10 +12,9 @@ const utils = new Function('L', 'rpc', 'E', '_', utilsSource)(
 const slice = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
 function E(tag, attrs, content) {
     const node = {
-        tag, id: attrs?.id, attrs: { ...attrs }, style: { setProperty(name, value) { this[name] = value; } },
+        tag, attrs: { ...attrs }, style: { setProperty(name, value) { this[name] = value; } },
         dataset: {}, value: '', children: Array.isArray(content) ? content : [content],
         addEventListener(name, callback) { this.attrs[name] = callback; },
-        dispatchEvent(event) { this.attrs[event.type]?.(event); },
         setAttribute(name, value) { this.attrs[name] = value; },
         removeAttribute(name) { delete this.attrs[name]; },
         appendChild(child) { this.children.push(child); },
@@ -33,9 +32,8 @@ const create = new Function('E', '_', 'settingsFaq', 'readSettingsSnapshot', 'vi
     'IntersectionObserver', 'document', 'getComputedStyle', 'ResizeObserver', 'window',
     `const PANEL_BORDER_ITEM = '#444', PANEL_ITEM_BG = '#222', PANEL_TEXT = '#ddd', SETTINGS_SUBHEADING_STYLE = '';
     const PANEL_BORDER = '#666', PANEL_MUTED_TEXT = '#999', SETTINGS_DESCRIPTION_STYLE = '';
+    const settingsCardStyle = () => 'margin:10px;';
     ${slice('function normalizeDirectSourcePorts', 'async function loadSettings')}
-    ${slice('function settingsControl', 'function createFlowOffloadControls')}
-    ${slice('function settingsChanged', 'function settingsCardStyle')}
     ${slice('function renderSettingsLayout', 'function uniqueGithubSubnetLists')}
     ${slice('function uniqueGithubSubnetLists', 'function updateDiagnosticsMenu')}
     ${slice('function bindInstantPreference', 'function updateInterfaceCheckboxes')}
@@ -76,7 +74,7 @@ const page = controls.renderSettingsLayout([
     { key: 'bypass', title: 'Traffic that bypasses the core', description: 'Device, subnet and port rules',
         selected: () => ['Source ports: ' + view.countPorts()], content: [devices, network, github, view.element] },
     { key: 'apply', title: 'Saving and restarting', content: [apply] }
-], footer, () => {});
+], footer);
 const [marker, navigation, bypassGroup, applyGroup, pageFooter] = page.children;
 const shortcut = navigation.children[0].children[0];
 assert.deepEqual(shortcut.children.map(option => option.attrs.value), ['', 'bypass', 'apply']);
@@ -106,8 +104,7 @@ assert.equal(resizeTarget, null);
 assert.equal(scroll, null);
 assert.equal(bypassGroup.tag, 'details');
 assert.ok(!bypassGroup.open && !Object.hasOwn(bypassGroup.attrs, 'open'));
-assert.ok(find(bypassGroup.children[1], node => node.children[0] === 'Device, subnet and port rules'));
-assert.deepEqual(bypassGroup.children[1].children.slice(1), [devices, network, github, view.element]);
+assert.deepEqual(bypassGroup.children[1].children, [devices, network, github, view.element]);
 assert.equal(applyGroup.tag, 'section', 'Save and restart must always be visible');
 assert.equal(applyGroup.children[1], apply);
 assert.equal(pageFooter, footer);
@@ -116,8 +113,8 @@ const closedSummary = bypassGroup.children[0];
 summaryPortInput.value = '65535';
 bypassGroup.attrs.toggle();
 assert.equal(summaryPortInput.value, '65535', 'Summary reads must leave the draft intact');
-assert.deepEqual(view.draft(), ['tcp:6881', 'both:65535']);
-assert.equal(closedSummary.children[1].textContent, 'Source ports: 1');
+assert.ok(find(closedSummary, node => node.children[0] === 'Device, subnet and port rules'));
+assert.ok(find(closedSummary, node => node.children[0] === 'Source ports: 1'));
 summaryPortInput.value = '';
 shortcut.value = 'bypass';
 shortcut.attrs.change();
@@ -141,8 +138,7 @@ assert.equal(quic.dataset.tone, 'info');
 assert.deepEqual(quic.children.map(child => child.children[0]),
     ['Saved QUIC policy: QUIC blocked', 'Last firewall check: Not checked']);
 controls.renderQuicPolicyStatus(quic, true, true);
-assert.deepEqual(quic.children.map(child => child.children[0]),
-    ['Saved QUIC policy: QUIC blocked', 'Firewall matches saved settings']);
+assert.equal(quic.children.length, 2);
 assert.deepEqual(utils.extractSmartGroupNames(`
 templates:
   smart: &smart { type: smart }
@@ -166,11 +162,9 @@ for (const groups of [null, [], ['Inline']]) {
     assert.equal(smartWeights.checked, true, 'Keep the saved Smart weights preference even when no Smart group is available');
     assert.equal(smartWeights.disabled, !groups?.length);
     assert.equal(typeof smartWeights.attrs.change === 'function', !!groups?.length);
-    assert.equal(preferences.attrs.class, 'asclash-settings-rows');
-    assert.ok(find(dns, node => node.tag === 'label' && node.attrs.for === 'block_quic' &&
-        node.attrs.class === 'asclash-settings-control'), 'QUIC uses the same checkbox alignment as other options');
     const quicCard = dns.children.find(card => find(card, node => node.attrs.id === 'block_quic'));
     assert.ok(quicCard.children.includes(quicStatus), 'QUIC policy feedback belongs inside the QUIC card');
+    assert.match(quicCard.attrs.style, /border:1px solid.*background:/, 'DNS options retain their card surfaces');
 }
 const input = find(view.element, node => node.tag === 'input');
 const protocol = find(view.element, node => node.attrs['aria-label'] === 'Source port protocol');
@@ -207,39 +201,6 @@ assert.deepEqual(view.getPorts(), ['udp:1', 'tcp:6881', 'udp:65535']);
 assert.equal(input.attrs['aria-invalid'], undefined);
 console.log('Source-port controls support adding, editing, merging and removing rules without silently accepting invalid ports.');
 
-function checkSettingsDraft() {
-    const createDraft = new Function('E', '_', 'readNetworkDraft', 'directSubnetsSection', 'directSourcePortsSection',
-        slice('        const readDraft =', '        const modeRadios =') +
-        '\nreturn { draftNotice, readDraft, updateDraftStatus, accept: snapshot => { savedDraft = snapshot; } };');
-    const network = { blockQuic: true, selectedDirectDevices: [] };
-    let ports = [], unsavedSources = false;
-    const monitor = createDraft(E, translate, () => network, {
-        draft: () => [], hasUnsavedSources: () => unsavedSources
-    }, { draft: () => ports });
-    function checkHidden(expected) {
-        monitor.updateDraftStatus();
-        assert.equal(monitor.draftNotice.hidden, expected);
-    }
-    checkHidden(true);
-    network.blockQuic = false;
-    checkHidden(false);
-    network.blockQuic = true;
-    checkHidden(true);
-    ports = ['tcp:443'];
-    checkHidden(false);
-    const submitted = monitor.readDraft();
-    checkHidden(false); // A failed apply does not replace the saved snapshot.
-    network.blockQuic = false;
-    monitor.accept(submitted);
-    checkHidden(false); // Edits made while a save is running are still pending.
-    network.blockQuic = true;
-    checkHidden(true);
-    unsavedSources = true;
-    checkHidden(false);
-}
-
-checkSettingsDraft();
-
 async function testDirectSources() {
     const raw = 'https://raw.githubusercontent.com/example/lists/main/ipv4.txt';
     const alias = 'https://github.com/example/lists/blob/main/ipv4.txt';
@@ -254,7 +215,6 @@ async function testDirectSources() {
     const addSource = find(direct.cards[1], node => node.tag === 'button' && node.children[0] === 'Add');
     const rows = find(direct.cards[1], node => node.attrs.class === 'asclash-subnet-source-rows');
     assert.equal(direct.requestedUrl(), raw);
-    assert.equal(direct.hasUnsavedSources(), false);
     assert.equal(rows.children.length, 1);
     direct.url.value = cdn;
     direct.url.attrs.input();
@@ -269,16 +229,12 @@ async function testDirectSources() {
     assert.ok(find(direct.cards[1], node => node.dataset?.tone === 'success'));
     assert.equal(written, 'DIRECT_SUBNETS_URL=' + raw + ' ' + other + '\n');
     assert.equal(rows.children.length, 2);
-    assert.equal(direct.hasUnsavedSources(), false, 'Adding the link persists it separately from Save Settings');
 
     direct.saved(alias + ' ' + raw);
     assert.equal(direct.requestedUrl(), alias);
     find(rows, node => node.attrs['aria-label'] === 'Remove').attrs.click();
     assert.equal(direct.requestedUrl(), '');
     assert.equal(rows.children.length, 0);
-    assert.equal(direct.hasUnsavedSources(), true, 'Removing a link is staged for Save Settings');
-    direct.saved('');
-    assert.equal(direct.hasUnsavedSources(), false);
     console.log('DIRECT source controls deduplicate aliases, preserve the first configured link and save distinct files.');
 }
 

@@ -76,12 +76,14 @@ function checkUnavailableInterfaceSelection() {
     const createElement = (tag, attrs, children) => {
         const node = { ...attrs, style: {}, appendChild() {}, addEventListener() {} };
         if (tag === 'input') checkboxes.push(node);
-        if (tag === 'label') labels.set(attrs.for, children[0]);
+        if (tag === 'label') labels.set(attrs.for, children[1]);
         if (tag === 'span') node.textContent = children;
         return node;
     };
     const ui = { E: createElement, _: value => value.includes('%s') ? { format: name => value.replace('%s', name) } : value };
-    ui.SETTINGS_SUBHEADING_STYLE = '';
+    for (const token of ['SETTINGS_HEADING_STYLE', 'SETTINGS_DESCRIPTION_STYLE', 'PANEL_BORDER', 'PANEL_CARD_BG',
+        'PANEL_TEXT', 'PANEL_BORDER_ITEM', 'PANEL_ITEM_BG', 'PANEL_AUTO_BG', 'PANEL_CHK_BG'])
+        ui[token] = '';
     const { createInterfaceEntry, createInterfaceSelector } = new Function(...Object.keys(ui),
         source.slice(source.indexOf('function createInterfaceEntry('), source.indexOf('async function detectLanBridge(')) +
         source.slice(source.indexOf('function createInterfaceSelector('), source.indexOf('function settingsFaq(')) +
@@ -110,19 +112,21 @@ function checkRapidInterfaceModeSwitch() {
     }));
     const boxes = ['br-lan', 'wan-backup'].map(value => ({
         value, checked: false,
-        automatic: {},
-        nextElementSibling: { querySelector() { return boxes.find(box => box.nextElementSibling === this).automatic; } }
+        nextElementSibling: { style: {}, querySelector: () => null, appendChild() {} }
     }));
-    const captions = { h4: {} };
-    const containers = { 'auto-detect-lan-container': {}, 'auto-detect-wan-container': {} };
+    const captions = { h3: {}, '.cbi-section-descr': {} };
+    const containers = { 'auto-detect-lan-container': { style: {} }, 'auto-detect-wan-container': { style: {} } };
     const autoDetect = { '#auto_detect_lan': { checked: true }, '#auto_detect_wan': { checked: false } };
-    const settings = { includedInterfaces: ['br-lan'], excludedInterfaces: ['wan-backup'], detectedLan: 'br-lan', detectedWan: 'wan' };
+    const settings = { includedInterfaces: ['br-lan'], excludedInterfaces: ['wan-backup'], detectedWan: 'wan' };
+    const statuses = [];
     const dependencies = {
         document: { getElementById: id => containers[id] },
         modeSelector: { querySelectorAll: () => radios },
         interfaceSelector: { querySelectorAll: () => boxes, querySelector: key => captions[key] },
         autoDetectOptions: { querySelector: key => autoDetect[key] },
-        settings, _: value => value
+        settings, detectedLanBridge: '', detectedWanInterface: 'wan',
+        updateCurrentStatus: (mode, lan, wan, selected) => statuses.push({ mode, lan, wan, selected }),
+        _: value => value, PANEL_BORDER_ITEM: '', PANEL_AUTO_BG: '', PANEL_CHK_BG: '', PANEL_ITEM_BG: '', PANEL_TEXT: ''
     };
     const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
     new Function(...Object.keys(dependencies),
@@ -132,12 +136,10 @@ function checkRapidInterfaceModeSwitch() {
 
     radios[0].change();
     assert.deepEqual(boxes.filter(box => box.checked).map(box => box.value), ['br-lan']);
-    assert.equal(boxes[0].automatic.hidden, false);
-    assert.equal(containers['auto-detect-wan-container'].hidden, true);
     radios[1].change();
     assert.deepEqual(boxes.filter(box => box.checked).map(box => box.value), ['wan-backup']);
-    assert.equal(boxes[0].automatic.hidden, true);
-    assert.equal(containers['auto-detect-wan-container'].hidden, false);
+    assert.deepEqual(statuses.at(-1), { mode: 'exclude', lan: true, wan: false, selected: ['wan-backup'] });
+    assert.equal(containers['auto-detect-wan-container'].style.display, 'block');
 }
 
 checkRapidInterfaceModeSwitch();
@@ -145,7 +147,7 @@ checkRapidInterfaceModeSwitch();
 async function checkSettingsRestart() {
     const scope = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
     const alerts = [];
-    let redetected = 0;
+    const checked = [{ value: 'wan' }];
     const saveFeedback = [];
     const observed = [];
     let result = null;
@@ -173,7 +175,13 @@ async function checkSettingsRestart() {
         showSaveFeedback: () => saveFeedback.push('updated'),
         recordActiveQuic: blocked => observed.push(blocked),
         detectLanBridge: async () => 'br-lan', detectWanInterface: async () => 'wan',
-        updateDetectedInterfaces: () => { redetected++; }
+        modeSelector: { querySelector: () => ({ value: 'exclude' }) },
+        autoDetectOptions: { querySelector: () => ({ checked: false }) },
+        interfaceSelector: { querySelectorAll: selector => {
+            assert.equal(selector, 'input[type="checkbox"]:checked');
+            return checked;
+        } },
+        updateCurrentStatus: (_mode, _lan, _wan, selected) => { assert.deepEqual(selected, ['wan-backup']); }
     };
     const { restart, quicPolicyNeedsRestart, isPending } = new Function(...Object.keys(mocks),
         scope('async function quicPolicyNeedsRestart(', '// SECTION: Network interface helpers') +
@@ -199,19 +207,23 @@ async function checkSettingsRestart() {
     assert.equal(isPending(), true);
     assert.deepEqual(saveFeedback, ['updated']);
     liveReject = false;
+    checked[0].value = 'wan-backup';
     await restart.click();
     assert.equal(isPending(), false);
     assert.deepEqual(saveFeedback, ['updated', 'updated']);
     assert.deepEqual(observed, [true, false]);
-    assert.equal(redetected, 1);
+    assert.deepEqual(checked, [{ value: 'wan-backup' }]);
     assert.equal(alerts.at(-1).tone, 'success');
     assert.equal(mocks.saveButton.disabled, false);
 }
 
 function checkInterfaceClearPlacement() {
 	const start = source.indexOf('        const clearButton =');
-	const end = source.indexOf('        function updateDetectedInterfaces(', start);
-	const entries = [{ checked: true }, { checked: true }];
+	const end = source.indexOf('        function updateCurrentStatus(', start);
+	const entries = [false, true].map(automatic => ({
+		checked: true,
+		nextElementSibling: { querySelector: () => automatic, style: { borderColor: automatic ? 'auto' : 'selected' } }
+	}));
 	const selector = {
 		querySelectorAll(query) {
 			assert.equal(query, 'input[type="checkbox"]:checked');
@@ -220,8 +232,7 @@ function checkInterfaceClearPlacement() {
 		appendChild(child) { this.clear = child; }
 	};
 	const makeButtons = new Function('E', '_', 'interfaceSelector', 'saveButton', 'saveAlert', 'serviceAlert',
-		`const draftNotice = { children: 'Unsaved changes' };
-        const settingsChanged = target => target.changed = true;
+		`const PANEL_BORDER_ITEM = 'default', PANEL_ITEM_BG = 'background', PANEL_TEXT = 'text';
 		${source.slice(start, end)}
 		return buttonContainer;`);
 	const actions = makeButtons((tag, attrs, children) => ({ tag, attrs, children }), text => text,
@@ -229,10 +240,10 @@ function checkInterfaceClearPlacement() {
 	assert.equal(selector.clear.attrs.class, 'asclash-settings-actions');
 	assert.equal(selector.clear.children.children, 'Clear All Interfaces');
 	assert.deepEqual(actions.children.find(child => child.attrs.class === 'asclash-settings-actions')
-		.children.map(button => button.children), ['Unsaved changes', 'Save Settings', 'Restart Service']);
+		.children.map(button => button.children), ['Save Settings', 'Restart Service']);
 	selector.clear.children.attrs.click();
-	assert.equal(selector.changed, true);
-	assert.deepEqual(entries.map(entry => entry.checked), [false, false]);
+	assert.deepEqual(entries.map(entry => [entry.checked, entry.nextElementSibling.style.borderColor]),
+		[[false, 'default'], [false, 'auto']]);
 }
 
 async function checkFlowOffloadControls() {
@@ -248,8 +259,7 @@ async function checkFlowOffloadControls() {
     const create = new Function('E', '_', 'fs', 'view_asclash_utils', 'settingsFaq', 'setTimeout', 'clearTimeout', `
         const SETTINGS_DESCRIPTION_STYLE = '', SETTINGS_SUBHEADING_STYLE = '',
             PANEL_BORDER = '', PANEL_STATUS_BG = '', PANEL_TEXT = '', PANEL_CARD_BG = '';
-        const settingsChanged = () => {};
-        ${source.slice(source.indexOf('function settingsCardStyle('), source.indexOf('function renderSettingsLayout('))}
+        ${source.slice(source.indexOf('function settingsCardStyle('), source.indexOf('function settingsDisclosure('))}
         ${source.slice(start, end)}
         return createFlowOffloadControls();
     `);
