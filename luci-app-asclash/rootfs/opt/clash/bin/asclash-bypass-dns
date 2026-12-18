@@ -103,6 +103,9 @@ start_service() {
     # list when netifd temporarily has no route or DNS during reconnect.
     bypass_dns_parameters || exit 1
     if [ -n "${ASCLASH_BYPASS_DNS_RECOVER_DEVICE:-}" ]; then
+        if [ "${ASCLASH_BYPASS_DNS_RECOVER_WAN_ONLY:-0}" = 1 ]; then
+            grep -Fxq wan-only "$marker" 2>/dev/null || exit 1
+        fi
         # A LAN recovery attempt may only publish a usable LAN listener.
         [ "$bypass_dns_interface" = "$ASCLASH_BYPASS_DNS_RECOVER_DEVICE" ] &&
             grep -Eq '^(wan-only|suspended)$' "$marker" 2>/dev/null || exit 1

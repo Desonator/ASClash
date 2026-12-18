@@ -10,6 +10,7 @@ sed -n -e '/^complete_clash_start() {/,/^}/p' -e '/^activate_clash_dns() {/,/^}/
     -e '/^recover_running_dns() {/,/^}/p' -e '/^dns_health_record() (/,/^)/p' \
     -e '/^dnsmasq_settings_fingerprint() {/,/^}/p' "$init" > "$work/functions"
 . "$work/functions"
+recover_bypass_dns_lan() { :; }
 CLASH_DIR=$work
 CLASH_RULES=$work/no-rules
 DNS_COLD_RETRY=$work/cold-retry

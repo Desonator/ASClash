@@ -1,0 +1,112 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export FIXTURE="$work"
+service="${CLASH_TEST_INIT:-$root/luci-app-asclash/rootfs/etc/init.d/clash}"
+bypass="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns"
+marker="$work/marker"
+sed -n -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' -e '/^recover_bypass_dns_lan() (/,/^)/p' "$service" |
+    sed -e "s@/tmp/clash/device-bypass.suspended@$marker@g" \
+        -e "s@/var/run/asclash-lan-dns-recover.flock@$work/recovery.lock@g" > "$work/recover"
+sed -n '/^start_service() {/,/^}/p' "$bypass" |
+    sed -e "s@/tmp/clash/device-bypass.suspended@$marker@g" \
+        -e "s@/opt/clash/settings@$work/settings@g" > "$work/start"
+cat > "$work/rules" <<'RULES'
+#!/bin/sh
+case "$*" in
+    device-bypass-selected) test -f "$FIXTURE/selected" ;;
+    'wan-dns-ready loopback') test -f "$FIXTURE/owned" ;;
+    device-bypass-interface) printf '%s\n' br-lan ;;
+    *) exit 1 ;;
+esac
+RULES
+cat > "$work/init" <<'INIT'
+#!/bin/sh
+set -eu
+. "$FIXTURE/start"
+test "$*" = start
+printf '%s\n' probe >> "$FIXTURE/calls"
+bypass_dns_parameters() {
+    bypass_dns_port=1053
+    bypass_dns_upstreams=192.0.2.53
+    if [ -f "$FIXTURE/local-ready" ]; then
+        bypass_dns_interface=br-lan
+        bypass_dns_domain=lan
+        bypass_dns_server=127.0.0.1
+    else
+        bypass_dns_wan_only=true
+    fi
+    # Model another recovery already in progress after the caller read
+    # the marker but before the procd instance is published.
+    if [ -f "$FIXTURE/concurrent" ]; then
+        printf '%s\n' suspended > "$FIXTURE/marker"
+    fi
+}
+procd_open_instance() { :; }
+procd_set_param() {
+    if [ "$1" = command ]; then printf '%s\n' "$@" > "$FIXTURE/candidate"; fi
+}
+procd_close_instance() { printf '%s\n' published >> "$FIXTURE/calls"; }
+start_service
+INIT
+chmod +x "$work/rules" "$work/init"
+. "$work/recover"
+CLASH_RULES="$work/rules"
+BYPASS_DNS_INIT="$work/init"
+SETTINGS_FILE="$work/settings"
+DNS_COLD_RETRY="$work/cold-retry"
+DNS_HEALTH_FILE="$work/dns-health"
+RECOVERY_STATUS_FILE="$work/recovery-status"
+action=recover_core
+procd_lock() { :; }
+ubus() { printf '%s\n' '{}'; }
+jsonfilter() { printf '%s\n' true; }
+recover_running_dns() { return "${DNS_RC:-0}"; }
+printf '%s\n' WAN_DNS_ENABLED=true > "$SETTINGS_FILE"
+printf '%s\n' wan-only > "$marker"
+: > "$work/selected"
+# A foreign or absent WAN listener must not trigger a replacement.
+recover_core watch
+test ! -e "$work/calls"
+: > "$work/owned"
+
+# Main resolver not ready: preserve the working WAN-only instance.
+recover_core
+test "$(cat "$marker")" = wan-only
+test ! -e "$work/candidate"
+
+# The hotplug path owns this lock while it checks the same listener.
+(
+    flock -n 6
+    : > "$work/calls"
+    recover_core
+    test ! -s "$work/calls"
+) 6>>"$work/recovery.lock"
+: > "$work/local-ready"
+: > "$work/concurrent"
+recover_core
+test ! -e "$work/candidate"
+rm "$work/concurrent"
+printf '%s\n' wan-only > "$marker"
+
+# Main DNS comes back with no LAN/WAN event. A failure of the separate
+# primary DNS health probe must not suppress local-zone recovery.
+rc=0
+DNS_RC=2 recover_core watch || rc=$?
+test "$rc" -eq 2
+if [ ! -f "$work/candidate" ]; then
+    echo 'LAN listener was not republished after dnsmasq recovery' >&2
+    exit 1
+fi
+grep -Fxq -- '--interface=br-lan' "$work/candidate"
+grep -Fxq -- '--server=192.0.2.53' "$work/candidate"
+grep -Fxq -- '--server=/lan/127.0.0.1#53' "$work/candidate"
+if grep -Fxq -- '--except-interface=lo' "$work/candidate"; then exit 1; fi
+test "$(cat "$marker")" = suspended
+test "$(grep -c '^published$' "$work/calls")" -eq 1
+: > "$work/calls"
+recover_core
+test ! -s "$work/calls"
+printf '%s\n' 'WAN-only DNS promoted to a guarded LAN listener after dnsmasq recovery, without a network event.'
