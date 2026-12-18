@@ -222,7 +222,8 @@ function compareASClashVersions(left, right) {
 
 function createASClashUpdateSection([serviceBadges, serviceActions], serviceAlert) {
     const currentVersion = view_asclash_utils.ASCLASH_VERSION;
-    const statusFile = '/tmp/asclash-update.status';
+    const updateHelper = '/opt/clash/bin/asclash-update';
+    const busyPhases = ['queued', 'downloading', 'verifying', 'installing'];
     const section = E('div', { 'class': 'cbi-section', 'style': 'margin:8px 0 12px;padding:0;' });
     const status = E('span', {
         'role': 'img', 'aria-live': 'polite', 'style': 'display:inline-block;font-size:16px;line-height:1;'
@@ -231,10 +232,11 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
     const updateButton = E('button', { 'class': 'btn cbi-button-action', 'style': 'margin:0;display:none;' }, _('Update ASClash'));
     const updateAlert = view_asclash_utils.createInlineAlert(view_asclash_utils.isLightTheme());
     const newProgress = () => view_asclash_utils.createOperationProgress(updateAlert.show, [
-        _('The router accepted the command'), _('The ASClash package was downloaded')
+        _('The router accepted the command'), _('The ASClash package was downloaded'),
+        _('The ASClash package checksum was verified')
     ]);
     let progress = newProgress();
-    let updateAvailable = false;
+    let availableVersion = null;
     let pollTimer = null;
     let pollInProgress = false;
     const stopPolling = () => {
@@ -254,6 +256,7 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
     const showAction = (button, visible) => { button.style.display = visible ? '' : 'none'; };
 
     async function checkForUpdate() {
+        availableVersion = null;
         checkButton.disabled = true;
         updateButton.disabled = true;
         showAction(checkButton, false);
@@ -262,13 +265,12 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
         try {
             const latest = await view_asclash_utils.checkASClashPackageUpdate();
             if (!latest) {
-                updateAvailable = false;
                 setStatus('🚫', _('No compatible ASClash package in the latest release.'));
                 showAction(checkButton, true);
                 return;
             }
-            updateAvailable = compareASClashVersions(latest, currentVersion) > 0;
-            if (updateAvailable) {
+            if (compareASClashVersions(latest, currentVersion) > 0) {
+                availableVersion = latest;
                 setStatus('⬆️', _('ASClash update available: v%s').format(latest));
                 showAction(updateButton, true);
                 updateButton.disabled = false;
@@ -276,7 +278,6 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
                 setStatus('✅', _('ASClash is up to date.'));
             }
         } catch (_error) {
-            updateAvailable = false;
             setStatus('⚠️', _('Could not check for ASClash updates.'));
             showAction(checkButton, true);
         } finally {
@@ -292,25 +293,22 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
         if (document.hidden || pollInProgress) return;
         pollInProgress = true;
         try {
-            const state = String(await fs.read(statusFile)).trim().split('|');
+            const result = await fs.exec(updateHelper, ['status']);
+            if (result.code !== 0) return;
+            const state = String(result.stdout || '').trim().split('|');
             if (!section.isConnected) {
                 stopPolling();
                 return;
             }
             const phase = state[0] || 'idle';
             const version = state[1] || '';
-            if (phase === 'queued' || phase === 'downloading') {
+            if (busyPhases.includes(phase)) {
                 updateObserved = true;
-                setStatus('📥', _('Downloading ASClash package…'));
-                progress.report(_('Downloading ASClash package…'), '', 1);
-                showAction(checkButton, false);
-                showAction(updateButton, false);
-                checkButton.disabled = true;
-                updateButton.disabled = true;
-            } else if (phase === 'installing') {
-                updateObserved = true;
-                setStatus('🛠️', _('Installing ASClash update…'));
-                progress.report(_('Installing ASClash update…'), '', 2);
+                const [icon, message, confirmed] = phase === 'installing' ? ['🛠️', _('Installing ASClash update…'), 3]
+                    : phase === 'verifying' ? ['🔎', _('Verifying ASClash package checksum…'), 2]
+                    : ['📥', _('Downloading ASClash package…'), 1];
+                setStatus(icon, message);
+                progress.report(message, '', confirmed);
                 showAction(checkButton, false);
                 showAction(updateButton, false);
                 checkButton.disabled = true;
@@ -333,9 +331,12 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
                     setTimeout(() => window.location.reload(), 1800);
                 }
                 stopPolling();
-            } else if (phase === 'failed') {
-                setStatus('❌', _('ASClash update failed. Check the system log.'));
-                progress.showIncomplete(_('ASClash update failed. Check the system log.'), 'error');
+            } else if (['failed', 'interrupted', 'integrity-failed'].includes(phase)) {
+                const message = phase === 'interrupted' ? _('ASClash update was interrupted. Check the system log and retry.')
+                    : phase === 'integrity-failed' ? _('ASClash package checksum verification failed. The package was not installed.')
+                    : _('ASClash update failed. Check the system log.');
+                setStatus(phase === 'interrupted' ? '⚠️' : '❌', message);
+                progress.showIncomplete(message, phase === 'interrupted' ? 'warning' : 'error');
                 showAction(checkButton, true);
                 showAction(updateButton, false);
                 checkButton.disabled = false;
@@ -354,7 +355,9 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
     }
 
     async function startUpdate() {
-        if (!updateAvailable) return;
+        const version = availableVersion;
+        if (!version) return;
+        availableVersion = null;
         progress = newProgress();
         progress.report(_('Starting ASClash update…'));
         checkButton.disabled = true;
@@ -363,8 +366,9 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
         showAction(checkButton, false);
         showAction(updateButton, false);
         try {
-            const result = await fs.exec('/opt/clash/bin/asclash-update', ['start']);
-            if (result.code !== 0) throw new Error(result.stderr || _('ASClash update failed. Check the system log.'));
+            const result = await fs.exec(updateHelper, ['start', version]);
+            if (result.code !== 0 || !['running', 'started'].includes(String(result.stdout || '').trim()))
+                throw new Error(result.stderr || _('ASClash update failed. Check the system log.'));
             updateObserved = true;
             if (pollTimer === null) pollTimer = setInterval(pollUpdateStatus, 1500);
             await pollUpdateStatus();
@@ -392,11 +396,11 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
 
     setTimeout(async () => {
         const phase = await pollUpdateStatus();
-        if (['queued', 'downloading', 'installing'].includes(phase)) {
+        if (busyPhases.includes(phase)) {
             checkButton.disabled = true;
             updateButton.disabled = true;
             if (pollTimer === null) pollTimer = setInterval(pollUpdateStatus, 1500);
-        } else {
+        } else if (!['failed', 'interrupted', 'integrity-failed'].includes(phase)) {
             checkForUpdate();
         }
     }, 0);

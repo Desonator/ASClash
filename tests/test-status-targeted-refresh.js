@@ -73,6 +73,7 @@ async function simulatePackageUpdate(initialPhase, initialCheckFailure = false) 
     let checkFailure = initialCheckFailure;
     const clicks = [];
     const progressEvents = [];
+    const starts = [];
     const createOperationProgress = new Function('_', utilsSource.slice(utilsSource.indexOf('function createOperationProgress('),
         utilsSource.indexOf('async function runClashServiceAction(')) + '\nreturn createOperationProgress;')(
         value => value.includes('%s') ? { format: text => value.replace('%s', text) } : value);
@@ -83,13 +84,23 @@ async function simulatePackageUpdate(initialPhase, initialCheckFailure = false) 
         document: { hidden: false },
         window: { location: { reload() { redraws++; } } },
         fs: {
-            async read() { readCount++; return response ?? phase; },
-            async exec() { phase = "queued|4.8.6.2"; return { code: 0 }; }
+            async exec(path, [command, version]) {
+                assert.equal(path, '/opt/clash/bin/asclash-update');
+                if (command === 'status') {
+                    readCount++;
+                    return { code: 0, stdout: await (response ?? phase) };
+                }
+                assert.equal(command, 'start');
+                assert.equal(version, '4.8.6.2', 'Start must use exactly the offered release version');
+                starts.push(version);
+                phase = 'queued|' + version;
+                return { code: 0, stdout: 'started' };
+            }
         },
         view_asclash_utils: {
             ASCLASH_VERSION: '4.8.6.1',
             isLightTheme: () => true,
-            createInlineAlert: () => ({ element: {}, show: (_message, tone, data) => progressEvents.push({ tone, ...data }) }),
+            createInlineAlert: () => ({ element: {}, show: (message, tone, data) => progressEvents.push({ message, tone, ...data }) }),
             createOperationProgress,
             async checkASClashPackageUpdate() {
                 if (checkFailure) throw Error('Release check unavailable');
@@ -131,22 +142,30 @@ async function simulatePackageUpdate(initialPhase, initialCheckFailure = false) 
             assert.equal(updateButton.style.display, '');
         },
         async complete() {
-            phase = 'installing|4.8.6.2';
+            phase = 'verifying|4.8.6.2';
             await poll();
             assert.equal(progressEvents.at(-1).completed, 2);
+            phase = 'installing|4.8.6.2';
+            await poll();
+            assert.equal(progressEvents.at(-1).completed, 3);
             assert.equal(progressEvents.at(-1).tone, 'pending');
             phase = 'done|4.8.6.2';
             await poll();
             if (poll) await poll();
-            assert.equal(progressEvents.at(-1).completed, 3);
+            assert.equal(progressEvents.at(-1).completed, 4);
             assert.equal(progressEvents.at(-1).tone, 'success');
         },
-        async failAndRetry() {
-            phase = "failed|4.8.6.2";
-            await poll();
+        async failAndRetry(reason = 'failed', tone = 'error') {
+            phase = reason + '|4.8.6.2';
+            if (poll) await poll();
             assert.equal(poll, null);
+            assert.equal(progressEvents.at(-1).tone, tone);
+            assert.equal(checkButton.disabled, false);
+            assert.equal(checkButton.style.display, '');
+            assert.equal(updateButton.style.display, 'none');
             await clicks[0]();
             await clicks[1]();
+            assert.deepEqual(starts, ['4.8.6.2']);
             assert.equal(typeof poll, "function", "Retry must rearm the polling interval");
         },
         async checkSlowRead() {
@@ -386,13 +405,17 @@ async function checkDirectStatusPolling() {
     await checkError.retryFailedCheck();
     const stale = await simulatePackageUpdate('done|4.8.6.2');
     assert.strictEqual(stale.flushReloads(), 0, 'An old completion must not reload a newly opened view');
-    const active = await simulatePackageUpdate('installing|4.8.6.2');
+    const active = await simulatePackageUpdate('verifying|4.8.6.2');
     await active.complete();
     assert.strictEqual(active.flushReloads(), 1, 'Observing an active update permits exactly one reload');
     const retry = await simulatePackageUpdate('installing|4.8.6.2');
     await retry.checkSlowRead();
     await retry.failAndRetry();
     await retry.complete();
+    const interrupted = await simulatePackageUpdate('interrupted|4.8.6.2');
+    await interrupted.failAndRetry('interrupted', 'warning');
+    const badChecksum = await simulatePackageUpdate('verifying|4.8.6.2');
+    await badChecksum.failAndRetry('integrity-failed');
     assert.equal(retry.flushReloads(), 1);
     await checkCidrReadFailure();
     await checkConfigReadFailure(false);

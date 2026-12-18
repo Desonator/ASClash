@@ -19,39 +19,6 @@ extract_function() {
 	' "$HELPER"
 }
 
-{
-	printf '%s\n' '#!/bin/sh'
-	extract_function release_version
-	extract_function release_package_url
-	cat <<'EOF'
-json=$(cat "$1")
-version=$(release_version "$json")
-format=${2:-ipk}
-url=$(release_package_url "$json" "$format" aarch64_cortex-a53 "$version")
-printf '%s|%s\n' "$version" "$url"
-EOF
-} > "$TEST_DIR/test.sh"
-chmod +x "$TEST_DIR/test.sh"
-
-cat > "$TEST_DIR/release.json" <<'EOF'
-{
-  "tag_name": "v4.8.2.46",
-  "assets": [
-    { "name": "mihomo-linux-arm64-v1.19.34.gz", "browser_download_url": "https://github.com/Desonator/ASClash/releases/download/v4.8.2.46/mihomo.gz" },
-    { "name": "luci-app-asclash_4.8.2.46_all.ipk", "browser_download_url": "https://github.com/Desonator/ASClash/releases/download/v4.8.2.46/luci-app-asclash_4.8.2.46_all.ipk" },
-    { "name": "luci-app-asclash-4.8.2.46-r1.apk", "browser_download_url": "https://github.com/Desonator/ASClash/releases/download/v4.8.2.46/luci-app-asclash-4.8.2.46-r1.apk" }
-  ]
-}
-EOF
-
-actual=$(sh "$TEST_DIR/test.sh" "$TEST_DIR/release.json" ipk)
-expected='4.8.2.46|'
-[ "$actual" = "$expected" ] || { printf 'Wrong IPK release selected: %s\n' "$actual" >&2; exit 1; }
-
-actual=$(sh "$TEST_DIR/test.sh" "$TEST_DIR/release.json" apk)
-expected='4.8.2.46|'
-[ "$actual" = "$expected" ] || { printf 'Wrong APK release selected: %s\n' "$actual" >&2; exit 1; }
-
 cat > "$TEST_DIR/multi.json" <<'EOF'
 {
   "tag_name": "v4.8.2.46",
@@ -64,7 +31,7 @@ cat > "$TEST_DIR/multi.json" <<'EOF'
   ]
 }
 EOF
-for caller in "$HELPER" "$SCRIPT_DIR/../install-asclash.sh"; do
+for caller in "$SCRIPT_DIR/../install-asclash.sh"; do
     awk '/^release_package_url\(\) \{/ { active=1 } active { print } active && /^\}$/ { exit }' \
         "$caller" > "$TEST_DIR/select"
     . "$TEST_DIR/select"
@@ -141,11 +108,61 @@ sed -e "s|/var/run/asclash-package-update.flock|$TEST_DIR/update.flock|g" \
     -e "s|/etc/openwrt_release|$TEST_DIR/release|g" \
     -e "s|/etc/apk/arch|$TEST_DIR/architectures|g" "$HELPER" > "$TEST_DIR/worker"
 export TEST_DIR
+if ! command -v jsonfilter >/dev/null 2>&1; then
+    cat > "$TEST_DIR/bin/jsonfilter" <<'STUB'
+#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const input = args.includes('-s') ? args[args.indexOf('-s') + 1] : fs.readFileSync(0, 'utf8');
+const expr = args[args.indexOf('-e') + 1];
+const json = JSON.parse(input);
+if (expr === '@.assets[*]') {
+    for (const asset of json.assets || []) process.stdout.write(JSON.stringify(asset) + '\n');
+} else if (Object.hasOwn(json, expr.slice(2)) && json[expr.slice(2)] != null) {
+    process.stdout.write(String(json[expr.slice(2)]) + '\n');
+}
+STUB
+fi
+printf 'package\n' > "$TEST_DIR/original.apk"
+digest=$(sha256sum "$TEST_DIR/original.apk")
+node - "$TEST_DIR" "${digest%% *}" <<'FIXTURES'
+const fs = require('node:fs');
+const [dir, digest] = process.argv.slice(2);
+const release = version => {
+    const tag = 'v' + version;
+    const prefix = 'https://github.com/Desonator/ASClash/releases/download/' + tag;
+    return { tag_name: tag, draft: false, prerelease: false, assets: [
+        { browser_download_url: prefix + '/luci-app-asclash-' + version + '-r1_x86_64.apk', digest: 'sha256:' + '0'.repeat(64) },
+        { browser_download_url: prefix + '/luci-app-asclash-' + version + '-r1_aarch64_cortex-a53.apk', digest: 'sha256:' + digest }
+    ] };
+};
+const pinned = release('4.8.2.46');
+const latest = release('4.8.2.47');
+const invalidDigest = value => ({ ...pinned, assets: [pinned.assets[0], { ...pinned.assets[1], digest: value }] });
+const fixtures = {
+    pinned, latest,
+    missing: invalidDigest(null), invalid: invalidDigest('sha256:1234'),
+    ambiguous: { ...pinned, assets: [...pinned.assets, pinned.assets[1]] },
+    wrong_arch: { ...pinned, assets: pinned.assets.slice(0, 1) },
+    prerelease: { ...pinned, prerelease: true },
+    draft: { ...pinned, draft: true }
+};
+for (const [name, value] of Object.entries(fixtures))
+    fs.writeFileSync(dir + '/' + name + '.json', JSON.stringify(value, null, 2));
+FIXTURES
+printf '%s\n' pinned > "$TEST_DIR/tag-response"
 cat > "$TEST_DIR/bin/curl" <<'STUB'
 #!/bin/sh
 case "$*" in
-    *api.github.com*) cat "$TEST_DIR/multi.json" ;;
-    *) for arg do output=$arg; done; printf 'package\n' > "$output" ;;
+    *'/releases/latest') cat "$TEST_DIR/latest.json" ;;
+    *'/releases/tags/v4.8.2.46') cat "$TEST_DIR/$(cat "$TEST_DIR/tag-response").json" ;;
+    *'/download/v4.8.2.46/luci-app-asclash-4.8.2.46-r1_aarch64_cortex-a53.apk '*)
+        for arg do output=$arg; done
+        printf '%s\n' downloaded >> "$TEST_DIR/downloads"
+        if [ -f "$TEST_DIR/tamper" ]; then printf 'different content\n' > "$output"
+        else cp "$TEST_DIR/original.apk" "$output"; fi
+        ;;
+    *) exit 95 ;;
 esac
 STUB
 cat > "$TEST_DIR/bin/apk" <<'STUB'
@@ -178,21 +195,50 @@ wait_for_status() {
     cat "$TEST_DIR/update.status" "$TEST_DIR/install.log" >&2
     return 1
 }
+if sh "$TEST_DIR/worker" start || sh "$TEST_DIR/worker" start '4.8.2.46_rc1' ||
+   sh "$TEST_DIR/worker" start '4.8.2.46/other'; then exit 1; fi
+[ "$(sh "$TEST_DIR/worker" check)" = 4.8.2.47 ]
+: > "$TEST_DIR/downloads"
 : > "$TEST_DIR/hold"
-[ "$(sh "$TEST_DIR/worker" start)" = started ]
-[ "$(sh "$TEST_DIR/worker" start)" = running ]
+[ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
+[ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = running ]
+case "$(sh "$TEST_DIR/worker" status)" in
+    'queued|4.8.2.46'|'downloading|4.8.2.46'|'verifying|4.8.2.46'|'installing|4.8.2.46'|'done|4.8.2.46') ;;
+    *) exit 1 ;;
+esac
 wait_for_status done
 [ "$(wc -l < "$TEST_DIR/installs")" -eq 1 ]
 : > "$TEST_DIR/fail"
-[ "$(sh "$TEST_DIR/worker" start)" = started ]
+[ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
 wait_for_status failed
 grep -Fxq -- "-p daemon.err -t asclash-update ASClash 4.8.2.46 installation failed (apk exit 7); see $TEST_DIR/install.log" "$TEST_DIR/journal"
 [ "$(grep -c 'daemon.err' "$TEST_DIR/journal")" -eq 1 ]
 [ "$(grep -c '^Package manager detail' "$TEST_DIR/install.log")" -eq 2 ]
 if grep -q 'Package manager detail' "$TEST_DIR/journal"; then exit 1; fi
 rm "$TEST_DIR/fail"
-[ "$(sh "$TEST_DIR/worker" start)" = started ]
+[ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
 wait_for_status done
 [ "$(wc -l < "$TEST_DIR/installs")" -eq 3 ]
+for metadata in latest missing invalid ambiguous wrong_arch draft prerelease; do
+    printf '%s\n' "$metadata" > "$TEST_DIR/tag-response"
+    [ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
+    wait_for_status failed
+done
+[ "$(wc -l < "$TEST_DIR/downloads")" -eq 3 ]
+printf '%s\n' pinned > "$TEST_DIR/tag-response"
+: > "$TEST_DIR/tamper"
+[ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
+wait_for_status integrity-failed
+[ "$(wc -l < "$TEST_DIR/installs")" -eq 3 ]
+rm "$TEST_DIR/tamper"
+
+for phase in queued downloading verifying installing; do
+    printf '%s|4.8.2.46\n' "$phase" > "$TEST_DIR/update.status"
+    [ "$(sh "$TEST_DIR/worker" status)" = 'interrupted|4.8.2.46' ]
+    grep -Fxq 'interrupted|4.8.2.46' "$TEST_DIR/update.status"
+done
+[ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
+wait_for_status done
+[ "$(wc -l < "$TEST_DIR/installs")" -eq 4 ]
 for directory in "$TEST_DIR"/file.*; do [ ! -e "$directory" ]; done
 printf '%s\n' 'Updater locking, retry and package cleanup passed.'

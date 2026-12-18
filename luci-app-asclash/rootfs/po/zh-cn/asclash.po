@@ -2954,3 +2954,15 @@ msgstr "保存和重启"
 
 msgid "Settings sections"
 msgstr "设置分区"
+
+msgid "ASClash package checksum verification failed. The package was not installed."
+msgstr "ASClash 软件包校验失败。软件包未安装。"
+
+msgid "ASClash update was interrupted. Check the system log and retry."
+msgstr "ASClash 更新已中断。请检查系统日志并重试。"
+
+msgid "The ASClash package checksum was verified"
+msgstr "已验证 ASClash 软件包的校验和"
+
+msgid "Verifying ASClash package checksum…"
+msgstr "正在验证 ASClash 软件包的校验和…"

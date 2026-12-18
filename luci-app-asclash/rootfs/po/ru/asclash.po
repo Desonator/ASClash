@@ -3786,3 +3786,15 @@ msgstr "Сохранение и перезапуск"
 
 msgid "Settings sections"
 msgstr "Разделы настроек"
+
+msgid "ASClash package checksum verification failed. The package was not installed."
+msgstr "Контрольная сумма пакета ASClash не совпала. Пакет не установлен."
+
+msgid "ASClash update was interrupted. Check the system log and retry."
+msgstr "Обновление ASClash прервалось. Проверьте системный журнал и повторите попытку."
+
+msgid "The ASClash package checksum was verified"
+msgstr "Контрольная сумма пакета ASClash подтверждена"
+
+msgid "Verifying ASClash package checksum…"
+msgstr "Проверка контрольной суммы пакета ASClash…"

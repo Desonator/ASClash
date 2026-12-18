@@ -3,7 +3,7 @@
 # Download and install only the latest ASClash package. Mihomo is untouched.
 set -u
 
-API_URL="https://api.github.com/repos/Desonator/ASClash/releases/latest"
+API_URL="https://api.github.com/repos/Desonator/ASClash/releases"
 STATUS_FILE="/tmp/asclash-update.status"
 LOCK_FILE="/var/run/asclash-package-update.flock"
 LOG_TAG="asclash-update"
@@ -29,36 +29,42 @@ get_package_format() {
 	fi
 }
 
-release_version() {
-	printf '%s\n' "$1" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\{0,1\}\([0-9][0-9.]*\)".*/\1/p' | head -n 1
+valid_release_version() {
+	printf '%s\n' "$1" | awk -F. 'NR != 1 || NF < 3 || NF > 4 { exit 1 }
+		{ for (i = 1; i <= NF; i++) if ($i !~ /^[0-9]+$/) exit 1 }'
 }
 
-release_package_url() {
-    local json="$1" format="$2" arch="$3" version="$4"
-    [ -n "$arch" ] && [ -n "$version" ] || return 1
-    printf '%s\n' "$json" | awk -v format="$format" -v arch="$arch" -v version="$version" '
-        BEGIN {
-            prefix="https://github.com/Desonator/ASClash/releases/download/v" version "/luci-app-asclash"
-            tail="_" arch "." format
-        }
-        {
-            while (match($0, /"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]+"/)) {
-                url=substr($0,RSTART,RLENGTH)
-                $0=substr($0,RSTART+RLENGTH)
-                sub(/^[^:]*:[[:space:]]*"/,"",url)
-                sub(/"$/,"",url)
-                if (index(url,prefix)!=1 || substr(url,length(url)-length(tail)+1)!=tail) continue
-                middle=substr(url,length(prefix)+1,length(url)-length(prefix)-length(tail))
-                if (substr(middle,1,1)!="_" && (format!="apk" || substr(middle,1,1)!="-")) continue
-                if (substr(middle,2,length(version))!=version) continue
-                revision=substr(middle,length(version)+2)
-                if (revision!="" && revision !~ /^-r[0-9]+$/) continue
-                exact=url
-                count++
-            }
-        }
-        END { if (count==1) print exact }
-    '
+release_package_asset() {
+	local json="$1" format="$2" arch="$3" tag="$4" version="$5"
+	local assets asset url selected="" digest="" revision
+	local prefix="https://github.com/Desonator/ASClash/releases/download/$tag/luci-app-asclash" tail="_$arch.$format"
+	assets=$(printf '%s\n' "$json" | jsonfilter -e '@.assets[*]') || return 1
+	while IFS= read -r asset; do
+		[ -n "$asset" ] || continue
+		url=$(jsonfilter -s "$asset" -e '@.browser_download_url') || continue
+		case "$url" in
+			"$prefix"_"$version"*"$tail") revision=${url#"${prefix}_$version"} ;;
+			"$prefix"-"$version"*"$tail")
+				[ "$format" = apk ] || continue
+				revision=${url#"${prefix}-$version"} ;;
+			*) continue ;;
+		esac
+		revision=${revision%"$tail"}
+		if [ -n "$revision" ]; then
+			case "$revision" in -r[0-9]*) ;; *) continue ;; esac
+			case "${revision#-r}" in *[!0-9]*) continue ;; esac
+		fi
+		[ -z "$selected" ] || return 3
+		selected=$url
+		digest=$(jsonfilter -s "$asset" -e '@.digest') || digest=
+	done <<EOF
+$assets
+EOF
+	[ -n "$selected" ] || return 3
+	case "$digest" in sha256:*) digest=${digest#sha256:} ;; *) return 1 ;; esac
+	[ "${#digest}" -eq 64 ] || return 1
+	case "$digest" in *[!0-9a-f]*) return 1 ;; esac
+	printf '%s|%s\n' "$selected" "$digest"
 }
 
 apk_accepts_arch() {
@@ -69,25 +75,28 @@ apk_accepts_arch() {
 	fi
 }
 
-fetch_latest_release() {
-	local format json version url arch
+fetch_release() {
+	local requested="${1:-}" endpoint="$API_URL/latest" format json tag version asset arch
+	if [ -n "$requested" ]; then
+		valid_release_version "$requested" || return 1
+		endpoint="$API_URL/tags/v$requested"
+	fi
 	format=$(get_package_format) || return 1
-	json=$(curl -fLsS --connect-timeout 10 --max-time 30 "$API_URL") || return 1
-	version=$(release_version "$json")
-	printf '%s\n' "$version" | awk -F. 'NF < 3 || NF > 4 { exit 1 } { for (i = 1; i <= NF; i++) if ($i !~ /^[0-9]+$/) exit 1 }' || return 1
+	json=$(curl -fLsS --connect-timeout 10 --max-time 30 "$endpoint") || return 1
+	[ "$(printf '%s\n' "$json" | jsonfilter -e '@.draft')" = false ] &&
+		[ "$(printf '%s\n' "$json" | jsonfilter -e '@.prerelease')" = false ] || return 1
+	tag=$(printf '%s\n' "$json" | jsonfilter -e '@.tag_name') || return 1
+	version=${tag#v}
+	valid_release_version "$version" || return 1
+	[ "$tag" = "v$version" ] && { [ -z "$requested" ] || [ "$version" = "$requested" ]; } || return 1
 	arch=$(sed -n "s/^DISTRIB_ARCH=[^a-z0-9]*\([a-z0-9_-]*\).*/\1/p" /etc/openwrt_release 2>/dev/null | head -n 1)
 	case "$arch" in ''|*[!a-z0-9_-]*|all|noarch) return 3 ;; esac
 	case "$format" in
 		apk) apk_accepts_arch "$arch" || return 3 ;;
 		ipk) opkg print-architecture 2>/dev/null | awk -v arch="$arch" '$1=="arch" && $2==arch { found=1 } END { exit !found }' || return 3 ;;
 	esac
-	url=$(release_package_url "$json" "$format" "$arch" "$version")
-	[ -n "$url" ] || return 3
-	case "$url" in
-		https://github.com/Desonator/ASClash/releases/download/*) ;;
-		*) return 1 ;;
-	esac
-	printf '%s|%s\n' "$version" "$url"
+	asset=$(release_package_asset "$json" "$format" "$arch" "$tag" "$version") || return $?
+	printf '%s|%s\n' "$version" "$asset"
 }
 
 package_install_confirmed() {
@@ -122,23 +131,61 @@ package_install_confirmed() {
 	esac
 }
 
+legacy_update_running() {
+	local pid
+	pid=$(cat /tmp/asclash-update.lock/pid 2>/dev/null) || return 1
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	grep -aq asclash-update "/proc/$pid/cmdline" 2>/dev/null
+}
+
+read_status() {
+	if [ -r "$STATUS_FILE" ]; then
+		cat "$STATUS_FILE"
+	else
+		printf 'idle|\n'
+	fi
+}
+
+checked_status() (
+	local record
+	record=$(read_status) || exit 1
+	case "${record%%|*}" in
+		queued|downloading|verifying|installing)
+			exec 9>>"$LOCK_FILE" || exit 1
+			if flock -n 9 && ! legacy_update_running; then
+				# Re-read after locking in case the worker finished while we waited.
+				record=$(read_status) || exit 1
+				case "${record%%|*}" in
+					queued|downloading|verifying|installing)
+						write_status interrupted "${record#*|}" || exit 1
+						log warning "ASClash update was interrupted"
+						record="interrupted|${record#*|}"
+						;;
+				esac
+			fi
+			;;
+	esac
+	printf '%s\n' "$record"
+)
+
 run_update() {
-	local release url format
-	version="" package_dir="" package_file=""
+	local release asset url digest actual format
+	version="$1" package_dir="" package_file=""
 	trap '[ -z "$package_file" ] || rm -f "$package_file"; [ -z "$package_dir" ] || rmdir "$package_dir"' EXIT
-	trap 'write_status failed "$version"; exit 1' INT TERM
+	trap 'write_status interrupted "$version"; exit 1' INT TERM
 	format=$(get_package_format) || {
-		write_status failed ""
+		write_status failed "$version"
 		log err "No supported OpenWrt package manager found"
 		return 1
 	}
-	release=$(fetch_latest_release) || {
-		write_status failed ""
-		log err "Could not resolve the latest ASClash package"
+	release=$(fetch_release "$version") || {
+		write_status failed "$version"
+		log err "Could not resolve a verified ASClash package for v$version"
 		return 1
 	}
-	version=${release%%|*}
-	url=${release#*|}
+	asset=${release#*|}
+	url=${asset%%|*}
+	digest=${asset#*|}
 	write_status downloading "$version" || return 1
 	if ! package_dir=$(mktemp -d /tmp/luci-app-asclash-update.XXXXXX); then
 		write_status failed "$version"
@@ -152,7 +199,13 @@ run_update() {
 		log err "Download failed for ASClash $version"
 		return 1
 	fi
-	write_status installing "$version" || { rm -f "$package_file"; return 1; }
+	write_status verifying "$version" || return 1
+	if ! actual=$(sha256sum "$package_file") || [ "${actual%% *}" != "$digest" ]; then
+		write_status integrity-failed "$version"
+		log err "SHA-256 verification failed for ASClash $version"
+		return 1
+	fi
+	write_status installing "$version" || return 1
 	if [ "$format" = "apk" ]; then
 		apk add --allow-untrusted "$package_file" >"$INSTALL_LOG_FILE" 2>&1 9>&-
 	else
@@ -176,33 +229,28 @@ run_update() {
 
 case "${1:-}" in
 	check)
-		release=$(fetch_latest_release) || exit $?
+		[ "$#" -eq 1 ] || exit 2
+		release=$(fetch_release) || exit $?
 		printf '%s\n' "${release%%|*}"
 		;;
 	status)
-		if [ -r "$STATUS_FILE" ]; then
-			cat "$STATUS_FILE"
-		else
-			printf 'idle|\n'
-		fi
+		[ "$#" -eq 1 ] || exit 2
+		checked_status
 		;;
 	start)
+		[ "$#" -eq 2 ] && valid_release_version "$2" || exit 2
 		exec 9>>"$LOCK_FILE" || exit 1
 		if ! flock -n 9; then
 			printf '%s\n' running
 			exit 0
 		fi
 		# A worker from a previous package can still be finishing the upgrade.
-		legacy_pid=$(cat /tmp/asclash-update.lock/pid 2>/dev/null) || legacy_pid=""
-		case "$legacy_pid" in
-			''|*[!0-9]*) ;;
-			*) if grep -aq asclash-update "/proc/$legacy_pid/cmdline" 2>/dev/null; then
-				printf '%s\n' running
-				exit 0
-			fi ;;
-		esac
-		write_status queued "" || exit 1
-		( trap '' HUP; run_update ) </dev/null >/dev/null 2>&1 &
+		if legacy_update_running; then
+			printf '%s\n' running
+			exit 0
+		fi
+		write_status queued "$2" || exit 1
+		( trap '' HUP; run_update "$2" ) </dev/null >/dev/null 2>&1 &
 		printf '%s\n' started
 		;;
 	*)
