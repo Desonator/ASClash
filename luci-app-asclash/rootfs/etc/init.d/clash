@@ -1010,7 +1010,10 @@ activate_clash_dns() {
 	if [ -f "$DNS_BACKUP_FILE" ] && ! dns_settings_match "$clash_dns_target"; then
 		restore_dnsmasq || return 1
 	fi
-	setup_dns_and_confirm_policy "$clash_dns_target"
+	setup_dns_and_confirm_policy "$clash_dns_target" || {
+		clash_dns_status=$?
+		return 1
+	}
 }
 
 forced_dns_lan_addresses() {
@@ -1135,7 +1138,10 @@ apply_dns_and_confirm_policy() (
 			setup_dns "$target" || return 1
 			restart_dnsmasq check-upstream "$verified_core" || restart_rc=$?
 			if [ "$restart_rc" = 2 ] && dns_settings_match "$target"; then
-				restore_dnsmasq || msg "ERROR: Could not restore dnsmasq after the upstream check failed"
+				if restore_dnsmasq; then
+					return 2
+				fi
+				msg "ERROR: Could not restore dnsmasq after the upstream check failed"
 			fi
 			[ "$restart_rc" = 0 ] || return 1
 			dns_settings_match "$target" || return 1

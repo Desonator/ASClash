@@ -5,6 +5,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 script="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 sed -n -e '/^restart_dnsmasq() {/,/^}/p' \
+    -e '/^complete_clash_start() {/,/^}/p' -e '/^activate_clash_dns() {/,/^}/p' \
+    -e '/^setup_dns_and_confirm_policy() {/,/^}/p' \
     -e '/^apply_dns_and_confirm_policy() (/,/^)/p' "$script" |
     sed -e 's@/etc/init.d/dnsmasq@mock_dnsmasq_init@g' \
         -e "s@/tmp/clash@$work@g" > "$work/functions"
@@ -23,7 +25,7 @@ setup_dns() { log "setup $1"; }
 dns_upstream_health() { [ "$1" = "$target" ] && printf '%s\n' healthy; }
 mock_dnsmasq_init() { log "dnsmasq $1"; }
 dns_settings_match() { log "readback $1"; [ "${READBACK_MATCHES:-true}" = true ]; }
-restore_dnsmasq() { log restore; }
+restore_dnsmasq() { log restore; [ "${RESTORE_FAILS:-false}" = false ]; }
 wait_for_main_dnsmasq() {
     [ "$1" = " 41 " ] || return 1
     log "ready ${2:-unchecked}"
@@ -41,15 +43,53 @@ expected() {
     : > "$work/calls"
 }
 
-if VERIFY_RC=2 apply_dns_and_confirm_policy setup "$target"; then
-    echo 'DNS handoff succeeded despite a confirmed upstream failure' >&2
-    exit 1
-fi
+rc=0
+VERIFY_RC=2 apply_dns_and_confirm_policy setup "$target" || rc=$?
+[ "$rc" = 2 ]
 expected restore
 
-READBACK_MATCHES=false VERIFY_RC=2 apply_dns_and_confirm_policy setup "$target" && exit 1
+rc=0
+READBACK_MATCHES=false VERIFY_RC=2 apply_dns_and_confirm_policy setup "$target" || rc=$?
+[ "$rc" = 1 ]
 expected
 
 apply_dns_and_confirm_policy setup "$target"
 expected
+
+DNS_COLD_RETRY="$work/cold-retry"
+CLASH_RULES="$work/absent-rules"
+clash_start_prepared=true
+clash_dns_target="$target"
+report_clash_startup() { :; }
+wait_for_clash_runtime() { :; }
+wait_for_core_dns() { [ "$1" = "$target" ]; }
+stop() { log stop; [ "${STOP_FAILS:-false}" = false ]; }
+
+for action in boot start; do
+    if VERIFY_RC=2 complete_clash_start; then exit 1; fi
+    expected restore stop
+    [ -f "$DNS_COLD_RETRY" ]
+    rm -f "$DNS_COLD_RETRY"
+done
+
+action=restart
+if VERIFY_RC=2 complete_clash_start; then exit 1; fi
+expected restore stop
+[ ! -e "$DNS_COLD_RETRY" ]
+
+action=boot
+if VERIFY_RC=1 complete_clash_start; then exit 1; fi
+printf '%s\n' "setup $target" 'dnsmasq restart' 'ready check-upstream' stop > "$work/expected"
+cmp "$work/expected" "$work/calls"
+: > "$work/calls"
+[ ! -e "$DNS_COLD_RETRY" ]
+
+if VERIFY_RC=2 RESTORE_FAILS=true complete_clash_start; then exit 1; fi
+expected restore stop
+[ ! -e "$DNS_COLD_RETRY" ]
+
+if VERIFY_RC=2 STOP_FAILS=true complete_clash_start; then exit 1; fi
+expected restore stop
+[ ! -e "$DNS_COLD_RETRY" ]
 echo 'Post-switch DNS verification rolls back a confirmed outage and preserves changed user settings.'
+echo 'Cold starts reschedule a confirmed post-switch outage only after DNS rollback and service stop.'
