@@ -63,22 +63,40 @@ cmp "$work/expected" "$cron"
 sh "$work/worker" source sync-cron
 [ ! -e "$work/source-cron.retry" ]
 
-# Run only the cron section of postrm. The remaining hook removes router files.
-"$REAL_AWK" '/^define .*\/postrm$/ { postrm=1 }
-    postrm && /CRON_FILE="\/etc\/crontabs\/root"/ { cron=1 }
-    cron && /rm -f \/opt\/clash\/ruleset/ { exit }
-    cron { gsub(/\$\$/, "$"); print }
+# Run the removal hook with router commands and paths isolated.
+"$REAL_AWK" '/^define .*\/postrm$/ { postrm=1; next }
+    postrm && /^endef$/ { exit }
+    postrm { gsub(/\$\$/, "$"); print }
 ' "$root/luci-app-asclash/Makefile" |
     sed -e "s|/etc/crontabs/root|$cron|" \
         -e "s|/etc/init.d/cron|$work/bin/cron|" \
-        -e "s|/var/run/asclash-source-cron.flock|$work/source-cron.flock|" > "$work/postrm-cron"
-grep -q 'ASCLASH:CONFIG-SOURCE' "$work/postrm-cron"
+        -e "s|/var/run/asclash-source-cron.flock|$work/source-cron.flock|" > "$work/postrm"
+grep -q 'ASCLASH:CONFIG-SOURCE' "$work/postrm"
 user_rules='6 4 * * * /usr/bin/flock -n /tmp/custom-rules.lock /opt/clash/bin/clash-rules update'
 printf '%s\n' "$user_job" "$user_rules" "# $rules_line" > "$work/expected"
 cat "$work/expected" > "$cron"
 printf '%s\n' "$source_line" "* * * * * $source_job" "$rules_line" "$recover_line" >> "$cron"
-sh "$work/postrm-cron"
+printf '%s\n' 'DNS_SERVER=127.0.0.1#7874' 'DNS_SERVER_OWNED=1' > "$work/expected-backup"
+cp "$work/expected-backup" "$work/clash/.dns_backup"
+touch "$work/recovery-status"
+(
+    set -- remove
+    PKG_UPGRADE= IPKG_INSTROOT=
+    ubus() { :; }
+    rm() {
+        for file do
+            case "$file" in
+                /opt/clash/.dns_backup) command rm -f "$work/clash/.dns_backup" ;;
+                /tmp/asclash-recovery-status) command rm -f "$work/recovery-status" ;;
+                "$work"/*) command rm -f -- "$file" ;;
+            esac
+        done
+    }
+    . "$work/postrm"
+)
 cmp "$work/expected" "$cron"
+[ ! -e "$work/recovery-status" ]
+cmp "$work/expected-backup" "$work/clash/.dns_backup"
 
 # Keep the stock firewall refresh, removing only the old recovery entry.
 "$REAL_AWK" '/^define .*\/postinst$/ { postinst=1 }

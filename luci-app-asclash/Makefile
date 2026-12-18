@@ -365,7 +365,7 @@ define Package/$(PKG_NAME)/postrm
 	) || true
 
 	rm -f /opt/clash/ruleset
-	rm -f /opt/clash/.dns_backup
+	# Keep a remaining .dns_backup for recovery if DNS rollback failed.
 	rm -rf /tmp/clash
 	rm -rf /www/luci-static/resources/view/asclash /www/luci-static/resources/view/ssclash
 	rm -f /usr/lib/lua/luci/i18n/asclash.*.lmo /usr/lib/lua/luci/i18n/ssclash.*.lmo
