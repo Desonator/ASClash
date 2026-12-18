@@ -17,7 +17,6 @@ warn() { printf '%s\n' "$*" >&2; }
 load_all_settings_once() { :; }
 CONFIG_FILE="$work/config.yaml"
 GROUPED_FAKEIP_DIAGNOSTICS_FILE="$work/diagnostics"
-AUTO_FAKEIP_WHITELIST=true
 GROUPED_FAKEIP_PORT_RULES_ENABLED=true
 
 readiness() (
@@ -88,18 +87,20 @@ report=$(readiness --report) || status=$?
 [ "$status" -eq 1 ]
 [ "$report" = "$(printf '%s\n' 'nested(missing)' 'top(empty)')" ]
 printf '%s\n' 'data' > "$work/nested.txt"
-AUTO_FAKEIP_WHITELIST=false
-blocked 'grouped operand with AUTO disabled'
+blocked 'grouped operand'
 printf '%s\n' 'data' > "$work/top.txt"
 rm "$work/nested.txt"
-blocked 'nested classical provider with AUTO disabled'
+blocked 'nested classical provider'
 GROUPED_FAKEIP_PORT_RULES_ENABLED=false
+blocked 'ordinary CIDR provider with grouped rules disabled'
+printf '%s\n' 'data' > "$work/nested.txt"
+rm "$work/top.txt"
 readiness
 
-AUTO_FAKEIP_WHITELIST=true
 GROUPED_FAKEIP_PORT_RULES_ENABLED=true
 config blacklist
 blocked 'missing rule provider in blacklist mode'
+printf '%s\n' data > "$work/top.txt"
 printf '%s\n' data > "$work/nested.txt"
 rm "$work/auto-colon.txt" "$work/auto-comma.txt"
 readiness

@@ -56,7 +56,6 @@ bypass_set_memory_available() { :; }
 grouped_nft_generation() { printf '%s\n' 1; }
 get_providers_base_dir() { printf '%s\n' "$work/providers"; }
 load_all_settings_once() { :; }
-AUTO_FAKEIP_WHITELIST=true
 GROUPED_FAKEIP_PORT_RULES_ENABLED=true
 GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
 GROUPED_FAKEIP_DIGEST_FILE="$work/grouped-digest"

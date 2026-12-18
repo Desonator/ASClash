@@ -23,7 +23,7 @@ trap 'exit 1' HUP INT TERM
 helper=${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}
 [ -x "$helper" ] || fail 'Go configuration parser missing'
 "$helper" read-firewall-config "$work" < "$CONFIG_FILE" || fail 'cannot parse configuration'
-for name in select_rule_provider_rows grouped_rule_set_operands grouped_digest_provider_rows; do
+for name in select_rule_provider_rows grouped_rule_set_operands grouped_digest_provider_rows fakeip_whitelist_header fakeip_whitelist_managed legacy_fakeip_whitelist_bounds read_fakeip_whitelist_entries; do
     awk -v name="$name" '
         $0 ~ ("^" name "\\(\\) \\{") { active=1 }
         active && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ ("^" name "\\(\\) \\{") { exit }
@@ -34,16 +34,22 @@ done
 . "$work/select_rule_provider_rows"
 . "$work/grouped_rule_set_operands"
 . "$work/grouped_digest_provider_rows"
+. "$work/fakeip_whitelist_header"
+. "$work/fakeip_whitelist_managed"
+. "$work/legacy_fakeip_whitelist_bounds"
+. "$work/read_fakeip_whitelist_entries"
 rules=$(cat "$work/grouped-rules") || fail 'cannot extract grouped rules'
 providers=$(cat "$work/providers") || fail 'cannot extract providers'
 rule_set_names=$(cat "$work/proxy-providers") || fail 'cannot extract provider names'
 classical_candidates=$(printf '%s\n%s\n' "$rule_set_names" "$(printf '%s\n' "$rules" | awk -F'|' 'NF >= 4 { n=split($1,a,";"); for(i=1;i<=n;i++) if(a[i] ~ /^RULE-SET:/) {sub(/^RULE-SET:/,"",a[i]); print a[i]} }')" | grep -v '^$' | sort -u)
 referenced_providers=$(select_rule_provider_rows "$providers" "$classical_candidates") || fail 'cannot select providers'
+read_fakeip_whitelist_entries > "$work/auto" || fail 'cannot collect generated CIDRs'
 if [ -n "${ASCLASH_CAPTURE_DIR:-}" ]; then
     [ -d "$ASCLASH_CAPTURE_DIR" ] && [ -w "$ASCLASH_CAPTURE_DIR" ] || fail 'capture directory is unavailable'
     printf '%s\n' "$rules" > "$ASCLASH_CAPTURE_DIR/canonical-rules" || fail 'cannot capture canonical rules'
     printf '%s\n' "$classical_candidates" > "$ASCLASH_CAPTURE_DIR/provider-names" || fail 'cannot capture provider names'
     printf '%s\n' "$referenced_providers" > "$ASCLASH_CAPTURE_DIR/providers" || fail 'cannot capture provider metadata'
+    cp "$work/auto" "$ASCLASH_CAPTURE_DIR/auto" || fail 'cannot capture generated CIDRs'
 fi
 digest_providers=$referenced_providers
 if command -v grouped_digest_provider_rows >/dev/null 2>&1; then
@@ -52,7 +58,7 @@ if command -v grouped_digest_provider_rows >/dev/null 2>&1; then
 fi
 base_dir=$(dirname "$CONFIG_FILE")
 digest_input=$(printf 'generator=10\n%s\n%s\n%s\nlimits=%s|%s\n' "$CONFIG_FILE" "$rules" "$classical_candidates" "$max_groups" "$max_cidrs")
-auto_digest=$(awk '/^#[[:space:]]*AUTO-BEGIN/ { active=1; next } /^#[[:space:]]*AUTO-END/ { active=0; next } active && $0 !~ /^#/ && NF { print }' "$FAKEIP_WHITELIST_FILE" | md5sum) || fail 'cannot hash AUTO'
+auto_digest=$(md5sum < "$work/auto") || fail 'cannot hash generated CIDRs'
 digest_input="$digest_input\nauto=${auto_digest%% *}"
 while IFS='|' read -r provider behavior kind path; do
     [ -n "$provider" ] || continue

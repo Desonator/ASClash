@@ -959,7 +959,6 @@ return view.extend({
 			: fakeState === 'error' ? _('Update failed')
 			: fakeState === 'disabled' ? _('Disabled')
 			: fakeState === 'empty' ? _('No entries')
-			: fakeState === 'applied-manual' && whitelistActive === true ? _('Manual list applied')
 			: fakeState.startsWith('applied') ? (whitelistActive === null ? _('Not checked') : whitelistActive ? _('Set is present') : _('Set is missing'))
 			: whitelist.total === 0 ? _('No entries') : _('Not checked');
 		const fakeSectionState = ['waiting', 'checking'].includes(fakeState) ? 'pending' : fakeState === 'disabled' ? 'disabled' : ['fallback', 'partial'].includes(fakeState) ? 'warning' : fakeState === 'error' || (fakeState.startsWith('applied') && whitelistActive === false) ? 'error' : fakeState.startsWith('applied') && whitelistActive !== null ? 'ok' : 'unknown';

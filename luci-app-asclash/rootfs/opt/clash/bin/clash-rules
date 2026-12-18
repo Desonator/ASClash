@@ -47,10 +47,6 @@ EXCLUDED_INTERFACES=""
 # Empty when the active DNS configuration does not use Fake-IP.
 FAKE_IP_FILTER_MODE=""
 FAKEIP_WHITELIST_IPS_FILE="/tmp/clash/fakeip_whitelist_ips"
-# Auto-generate the fakeip whitelist IP-CIDR list from IP-CIDR entries found in
-# rule-providers that are referenced by rules with a non-DIRECT action. Set to
-# "false" in /opt/clash/settings to disable and manage the file entirely by hand.
-AUTO_FAKEIP_WHITELIST="true"
 # Experimental grouped provider/port nft rules. Keep disabled until the
 # generated batch has been inspected on the target OpenWrt device.
 GROUPED_FAKEIP_PORT_RULES_ENABLED="true"
@@ -88,10 +84,6 @@ AUTO_FAKEIP_DEFER_MISSING="false"
 FAKEIP_REFRESH_STATE="ready"
 FAKEIP_REFRESH_FALLBACK="false"
 FAKEIP_REFRESH_ISSUES=""
-# Markers delimit the auto-generated block inside the fakeip whitelist file.
-# Everything outside the markers is preserved on each refresh.
-readonly FAKEIP_AUTO_BEGIN="# AUTO-BEGIN: generated from rule-providers — do not edit between markers"
-readonly FAKEIP_AUTO_END="# AUTO-END"
 
 # During nftables setup, remember failures even when an individual helper runs
 # in a pipeline subshell or historically ignored a command status.
@@ -459,7 +451,6 @@ load_all_settings_once() {
             "DETECTED_WAN") DETECTED_WAN="$value" ;;
             "INCLUDED_INTERFACES") INCLUDED_INTERFACES="$value" ;;
             "EXCLUDED_INTERFACES") EXCLUDED_INTERFACES="$value" ;;
-            "AUTO_FAKEIP_WHITELIST") AUTO_FAKEIP_WHITELIST="$value" ;;
             "GROUPED_FAKEIP_PORT_RULES_ENABLED") GROUPED_FAKEIP_PORT_RULES_ENABLED="$value" ;;
             "GROUPED_FAKEIP_PORT_RULES_DRY_RUN") GROUPED_FAKEIP_PORT_RULES_DRY_RUN="$value" ;;
             "GROUPED_FAKEIP_MAX_GROUPS") GROUPED_FAKEIP_MAX_GROUPS="$value" ;;
@@ -675,31 +666,40 @@ extract_device_bypass_sources() {
         done | sort -u
 }
 
-# Read and validate entries from the fakeip whitelist file.
-# Outputs valid IPv4/CIDR entries one per line; skips comments and blank lines.
-# Uses a single awk process instead of per-line grep/sed forks for performance.
+fakeip_whitelist_header() {
+    printf '%s\n' '# ASClash generated IP-CIDR v1'
+}
+
+fakeip_whitelist_managed() {
+    local header
+    IFS= read -r header < "$FAKEIP_WHITELIST_FILE" &&
+        [ "$header" = "$(fakeip_whitelist_header)" ]
+}
+
+# Only a complete, unambiguous legacy generated block can be reused during
+# provider outages. Unmarked or damaged legacy files are backup inputs only.
+legacy_fakeip_whitelist_bounds() {
+    awk '
+        /^#[[:space:]]*AUTO-BEGIN([[:space:]:]|$)/ { first = NR; begins++ }
+        /^#[[:space:]]*AUTO-END[[:space:]]*$/ { last = NR; ends++ }
+        END { if (begins == 1 && ends == 1 && first < last) print first, last }
+    ' "$FAKEIP_WHITELIST_FILE"
+}
+
+# Return generated entries only, including the last complete legacy block
+# while a new generation is waiting for provider files.
 read_fakeip_whitelist_entries() {
     [ -f "$FAKEIP_WHITELIST_FILE" ] || return 0
-    awk '
-    {
-        sub(/[[:space:]]*\/\/.*$/, "")
-        sub(/^[[:space:]]+/, "")
-        sub(/[[:space:]]+$/, "")
-        if ($0 == "" || substr($0,1,1) == "#") next
-        n = split($0, a, "/")
-        if (n > 2) { print "WARNING: skipping invalid IP/CIDR in fakeip whitelist: " $0 > "/dev/stderr"; next }
-        ip = a[1]
-        if (split(ip, oct, ".") != 4) { print "WARNING: skipping invalid IP/CIDR in fakeip whitelist: " $0 > "/dev/stderr"; next }
-        ok = 1
-        for (i = 1; i <= 4; i++) {
-            if (oct[i] !~ /^[0-9]+$/ || int(oct[i]) > 255) { ok = 0; break }
-        }
-        if (!ok) { print "WARNING: skipping invalid IP/CIDR in fakeip whitelist: " $0 > "/dev/stderr"; next }
-        if (n == 2 && (a[2] !~ /^[0-9]+$/ || int(a[2]) > 32)) {
-            print "WARNING: skipping invalid IP/CIDR in fakeip whitelist: " $0 > "/dev/stderr"; next
-        }
-        print $0
-    }
+    if fakeip_whitelist_managed; then
+        sed '1d' "$FAKEIP_WHITELIST_FILE"
+        return $?
+    fi
+    local bounds
+    bounds=$(legacy_fakeip_whitelist_bounds) || return 1
+    [ -n "$bounds" ] || return 0
+    awk -v bounds="$bounds" '
+        BEGIN { split(bounds, range, " ") }
+        NR > range[1] && NR < range[2] && NF && !/^[[:space:]]*#/ { print }
     ' "$FAKEIP_WHITELIST_FILE"
 }
 
@@ -1059,20 +1059,14 @@ rule_provider_files_ready() {
     CLASH_RULES_QUIET=1 load_all_settings_once
 
     local providers base_dir provider path full_path issue pending=0
-    local auto_names="" grouped_names="" classical_names="" rules required proxy_names selected behavior kind
+    local auto_names grouped_names="" rules required selected behavior kind
     providers=$(extract_rule_providers) || return 1
-    if [ "$AUTO_FAKEIP_WHITELIST" = "true" ]; then
-        auto_names=$(get_fakeip_whitelist_provider_names) || return 1
-    fi
+    auto_names=$(get_fakeip_whitelist_provider_names) || return 1
     if [ "$GROUPED_FAKEIP_PORT_RULES_ENABLED" = "true" ]; then
         rules=$(extract_grouped_port_rules "") || return 1
         grouped_names=$(printf '%s\n' "$rules" | grouped_rule_set_operands)
-        # Nested ANDs can come from ordinary proxy rules with AUTO disabled.
-        proxy_names=$(extract_proxy_rule_set_names) || return 1
-        classical_names=$(select_rule_provider_rows "$providers" "$proxy_names" |
-            awk -F'|' '$2 == "classical" { print $1 }')
     fi
-    required=$(printf '%s\n%s\n%s\n' "$auto_names" "$grouped_names" "$classical_names" | awk 'NF && !seen[$0]++')
+    required=$(printf '%s\n%s\n' "$auto_names" "$grouped_names" | awk 'NF && !seen[$0]++')
     [ -n "$required" ] || return 0
     [ "$report" != "--no-dependencies" ] || return 1
     selected=$(select_rule_provider_rows "$providers" "$required" selected) || return 1
@@ -1129,7 +1123,7 @@ extract_proxy_ip_cidr_rules() {
 # operands which must all match.
 #
 # This is intentionally separate from extract_proxy_rule_set_names().  The
-# latter feeds AUTO_FAKEIP_WHITELIST and must continue returning only provider
+# latter feeds the ordinary generated list and must return only provider
 # names. This parser supplies input to the grouped nftables implementation.
 extract_grouped_port_rules() {
     local diagnostics="${1-$GROUPED_FAKEIP_DIAGNOSTICS_FILE}" input_bytes
@@ -1211,7 +1205,7 @@ select_rule_provider_rows() {
 # Build grouped CIDR sources for complex port rules. This stage deliberately
 # does not touch nftables: it collects CIDRs per condition, then coalesces
 # byte-identical sets shared by different network/port rules. Exact CIDRs
-# already present in the ordinary AUTO_FAKEIP_WHITELIST output are removed.
+# already present in the ordinary generated list are removed.
 generate_grouped_port_sources() {
     profile_run grouped_list generate_grouped_port_sources_impl
 }
@@ -1374,14 +1368,14 @@ generate_grouped_port_sources_impl() {
     digest_input=$(printf 'generator=10\n%s\n%s\n%s\nlimits=%s|%s\n' \
         "$CONFIG_FILE" "$rules" "$classical_candidates" \
         "$GROUPED_FAKEIP_MAX_GROUPS" "$GROUPED_FAKEIP_MAX_CIDRS")
-    # Grouped sources subtract the unconditional AUTO block. Its contents are
+    # Grouped sources subtract the unconditional generated list. Its contents are
     # a dependency even when all grouped provider files remain unchanged.
     local auto_digest
-    auto_digest=$(awk '
-        /^#[[:space:]]*AUTO-BEGIN/ { active=1; next }
-        /^#[[:space:]]*AUTO-END/ { active=0; next }
-        active && $0 !~ /^#/ && NF { print }
-    ' "$FAKEIP_WHITELIST_FILE" 2>/dev/null | md5sum)
+    auto_file="/tmp/clash/fakeip_auto_entries.$$"
+    if ! read_fakeip_whitelist_entries > "$auto_file" || ! auto_digest=$(md5sum < "$auto_file"); then
+        rm -f "$auto_file"
+        return 1
+    fi
     digest_input="$digest_input\nauto=${auto_digest%% *}"
     # A complete generation can be reused across a provider outage only for
     # the same policy. Provider bytes are intentionally excluded from this key.
@@ -1396,8 +1390,11 @@ generate_grouped_port_sources_impl() {
     # Top-level domain providers cannot contribute grouped IPv4 CIDRs.
     # Keep explicit operands in the digest and retain the full outage identity.
     local digest_providers hashed_provider_rows
-    digest_providers=$(grouped_digest_provider_rows "$referenced_providers" "$required_top") || return 1
-    hashed_provider_rows=$(firewall_provider_content_rows "$base_dir" "$digest_providers") || return 1
+    if ! digest_providers=$(grouped_digest_provider_rows "$referenced_providers" "$required_top") ||
+       ! hashed_provider_rows=$(firewall_provider_content_rows "$base_dir" "$digest_providers"); then
+        rm -f "$auto_file"
+        return 1
+    fi
     while IFS='|' read -r provider_hash _provider _behavior _type _path; do
         case "$_path" in
             ./*) _full="$base_dir/${_path#./}" ;;
@@ -1438,6 +1435,7 @@ EOF
         if [ -n "$expected_batch" ] && [ "${actual_batch%% *}" = "$expected_batch" ] &&
            [ "${cached_batch_digest%% *}" = "$(cat "$GROUPED_FAKEIP_BATCH_DIGEST_FILE" 2>/dev/null)" ]; then
             warn "Grouped providers unavailable ($missing_artifacts); reusing the previous complete batch"
+            rm -f "$auto_file"
             return 0
         fi
     fi
@@ -1455,13 +1453,13 @@ EOF
              [ "$grouped_rebuild_artifact_digest" = "$(grouped_source_artifact_digest)" ]; }; then
             msg "DEBUG: Grouped fakeip sources unchanged, skipping regeneration"
             [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'cache|grouped_list|hit\n' >> "$ASCLASH_PROFILE_FILE"
+            rm -f "$auto_file"
             return 0
         fi
     fi
     [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'cache|grouped_list|miss\n' >> "$ASCLASH_PROFILE_FILE"
-    rm -f "${GROUPED_FAKEIP_DIGEST_FILE}.complete" || return 1
+    rm -f "${GROUPED_FAKEIP_DIGEST_FILE}.complete" || { rm -f "$auto_file"; return 1; }
     : > "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
-    auto_file="/tmp/clash/fakeip_auto_entries.$$"
     metadata="/tmp/clash/fakeip_port_groups"
     summary="/tmp/clash/fakeip_port_rules_summary"
     ui_summary="$GROUPED_FAKEIP_SUMMARY_FILE"
@@ -1473,7 +1471,6 @@ EOF
     # restart appends the same CIDRs again and the nft batch grows endlessly.
     rm -f /tmp/clash/fakeip_port_group_*.cidr
     rm -f /tmp/clash/fakeip_provider_*.cidr
-    : > "$auto_file"
     : > "$metadata"
     : > "$source_map"
     : > "$ui_rows"
@@ -1483,15 +1480,6 @@ EOF
     printf '%s\n' "$rules" | sort -u > "$summary"
     mkdir -p "$(dirname "$ui_summary")"
     : > "$ui_summary"
-
-    # Read only the generated AUTO block, not manual entries.
-    if [ -f "$FAKEIP_WHITELIST_FILE" ]; then
-        awk '
-            /^#[[:space:]]*AUTO-BEGIN/ { in_auto=1; next }
-            /^#[[:space:]]*AUTO-END/ { in_auto=0; next }
-            in_auto && $0 !~ /^#/ && NF { print }
-        ' "$FAKEIP_WHITELIST_FILE" > "$auto_file"
-    fi
 
     if [ -n "${grouped_source_capture_dir:-}" ]; then
         { printf '%s\n' "$rules" > "$grouped_source_capture_dir/rules" &&
@@ -2314,10 +2302,6 @@ intersect_ipv4_cidr_files() {
 # fake-ip-filter-mode (whitelist: RULE-SET:<name> only; rule: RULE-SET,<name>,fake-ip).
 # Output is de-duplicated and lexicographically sorted; each entry is validated
 # via is_valid_ipv4_cidr before being printed.
-# Sets the global AUTO_FAKEIP_SOURCES to a space-separated list of provider
-# names that actually contributed at least one entry (used for the header
-# comment inside the whitelist file).
-AUTO_FAKEIP_SOURCES=""
 AUTO_FAKEIP_INCOMPLETE="false"
 get_fakeip_whitelist_provider_names() {
     [ -n "${firewall_config_snapshot:-}" ] || return 1
@@ -2332,7 +2316,6 @@ filter_auto_fakeip_entries() {
 
 generate_fakeip_whitelist_auto() {
 	local summary_file="${1:-$FAKEIP_WHITELIST_SUMMARY_FILE}"
-	AUTO_FAKEIP_SOURCES=""
 	AUTO_FAKEIP_INCOMPLETE="false"
 	AUTO_FAKEIP_ISSUES=""
 
@@ -2344,30 +2327,28 @@ generate_fakeip_whitelist_auto() {
 		return $?
 	fi
 
-    local providers
+    local providers selected_rows
     providers=$(extract_rule_providers) || return 1
     if [ -n "$proxy_sets" ] && [ -z "$providers" ]; then
         AUTO_FAKEIP_INCOMPLETE="true"
         AUTO_FAKEIP_ISSUES="*||providers-unavailable"
         msg "DEBUG: Auto fakeip whitelist: rule-providers are referenced but none could be parsed"
-        return 0
+        selected_rows=""
+    else
+        selected_rows=$(select_rule_provider_rows "$providers" "$proxy_sets" selected) || return 1
     fi
 
-    local base_dir selected_rows
+    local base_dir
     base_dir=$(get_providers_base_dir)
-    selected_rows=$(select_rule_provider_rows "$providers" "$proxy_sets" selected) || return 1
 
     local tmp_out
     tmp_out="/tmp/clash/clash_autowl_raw.$$"
-    local tmp_sources
-    tmp_sources="/tmp/clash/clash_autowl_sources.$$"
     local tmp_incomplete
     tmp_incomplete="/tmp/clash/clash_autowl_incomplete.$$"
     local tmp_counts
     tmp_counts="/tmp/clash/clash_autowl_counts.$$"
     mkdir -p /tmp/clash
     : > "$tmp_out"
-    : > "$tmp_sources"
     : > "$tmp_incomplete"
     : > "$tmp_counts"
 
@@ -2402,7 +2383,6 @@ generate_fakeip_whitelist_auto() {
         fi
         if [ -s "$entries_file" ]; then
             cat "$entries_file" >> "$tmp_out"
-            echo "$set_name" >> "$tmp_sources"
             printf '%s|%s\n' "$set_name" "$(wc -l < "$entries_file" | xargs)" >> "$tmp_counts"
         fi
         rm -f "$entries_file"
@@ -2412,21 +2392,18 @@ EOF
 
     if [ -n "$inline_cidrs" ]; then
         printf '%s\n' "$inline_cidrs" >> "$tmp_out"
-        printf 'inline-rules\n' >> "$tmp_sources"
         printf 'inline-rules|%s\n' "$(printf '%s\n' "$inline_cidrs" | wc -l | xargs)" >> "$tmp_counts"
     fi
 
-    # Sort once and keep the diagnostic count of unique raw entries.
+    # Count the same validated, unique entries that are published.
     local tmp_sorted="${tmp_out}.sorted"
     if ! sort -u "$tmp_out" > "$tmp_sorted" ||
-       ! filter_auto_fakeip_entries < "$tmp_sorted"; then
-        rm -f "$tmp_out" "$tmp_sorted" "$tmp_sources" "$tmp_incomplete" "$tmp_counts"
+       ! filter_auto_fakeip_entries < "$tmp_sorted" > "$tmp_out" ||
+       ! cat "$tmp_out"; then
+        rm -f "$tmp_out" "$tmp_sorted" "$tmp_incomplete" "$tmp_counts"
         return 1
     fi
 
-    if [ -s "$tmp_sources" ]; then
-        AUTO_FAKEIP_SOURCES=$(sort -u "$tmp_sources" | tr '\n' ' ' | sed 's/[[:space:]]*$//')
-    fi
     if [ -s "$tmp_incomplete" ]; then
         AUTO_FAKEIP_INCOMPLETE="true"
         AUTO_FAKEIP_ISSUES=$(cat "$tmp_incomplete")
@@ -2434,13 +2411,13 @@ EOF
 
     local summary_rc=0
     mkdir -p "$(dirname "$summary_file")" && {
-        printf 'entries|%s\n' "$(wc -l < "$tmp_sorted" | xargs)" &&
+        printf 'entries|%s\n' "$(wc -l < "$tmp_out" | xargs)" &&
         sort -u "$tmp_counts" 2>/dev/null | while IFS='|' read -r _source_count_name _source_count; do
             [ -n "$_source_count_name" ] && printf 'provider|%s|%s\n' "$_source_count_name" "$_source_count"
         done
     } > "$summary_file" || summary_rc=$?
 
-    rm -f "$tmp_out" "$tmp_sorted" "$tmp_sources" "$tmp_incomplete" "$tmp_counts"
+    rm -f "$tmp_out" "$tmp_sorted" "$tmp_incomplete" "$tmp_counts"
     return "$summary_rc"
 }
 
@@ -4301,12 +4278,7 @@ recover_orphaned_policy_routes() {
 # SECTION: Fake-IP whitelist — nftables set management for CIDR exclusions
 # =============================================================================
 
-# Rewrite the auto-generated block of $FAKEIP_WHITELIST_FILE in place.
-# Manual entries (anything outside the AUTO-BEGIN/AUTO-END markers) are kept
-# untouched. If the file does not yet contain markers, the auto block is
-# appended; if it is already present, its body is replaced.
-# Skipped entirely when AUTO_FAKEIP_WHITELIST is not "true" or when the current
-# the active DNS configuration does not use Fake-IP.
+# Generate the ordinary selective CIDR list from the current configuration.
 refresh_fakeip_whitelist_file() {
     profile_run plain_list refresh_fakeip_whitelist_file_impl
 }
@@ -4319,18 +4291,42 @@ publish_fakeip_list_file() {
     fi
 }
 
+backup_legacy_fakeip_whitelist() {
+    local backup="${FAKEIP_WHITELIST_FILE}.manual-backup" bounds staged
+    [ ! -f "$backup" ] || return 0
+    [ ! -e "$backup" ] || return 1
+    bounds=$(legacy_fakeip_whitelist_bounds) || return 1
+    staged=$(mktemp "${backup}.tmp.XXXXXX") || return 1
+    if ! awk -v bounds="$bounds" '
+        BEGIN { split(bounds, range, " ") }
+        bounds != "" && NR >= range[1] && NR <= range[2] { next }
+        NF && !/^[[:space:]]*(#|\/\/)/ { print }
+    ' "$FAKEIP_WHITELIST_FILE" > "$staged"; then
+        rm -f "$staged"
+        return 1
+    fi
+    if [ ! -s "$staged" ]; then
+        rm -f "$staged"
+    elif ! mv -f "$staged" "$backup"; then
+        rm -f "$staged"
+        return 1
+    else
+        msg "Saved legacy manual Fake-IP CIDRs to $backup"
+    fi
+}
+
 refresh_fakeip_whitelist_file_impl() {
 	FAKEIP_REFRESH_STATE="ready"
 	FAKEIP_REFRESH_FALLBACK="false"
 	FAKEIP_REFRESH_ISSUES=""
-	[ "$AUTO_FAKEIP_WHITELIST" = "true" ] || { FAKEIP_REFRESH_STATE="manual"; return 0; }
+	FAKEIP_LEGACY_PENDING="false"
 	is_ipcidr_whitelist_mode || { FAKEIP_REFRESH_STATE="disabled"; return 0; }
 
     # Fast-path digest must include the selected providers/rules as well as
     # their files. Hashing every provider file alone misses config rule changes
     # when the set of available provider files stays the same.
-    local _fp_base_dir _fp_digest_file _fp_current_digest _fp_saved_digest
-    local _fp_selected _fp_providers _fp_inline _fp_summary_count existing_auto_count _fp_issues_file _fp_only_missing
+    local _fp_base_dir _fp_digest_file _fp_current_digest _fp_saved_digest="" saved_list_key="" list_key="" list_changed=false
+    local _fp_selected _fp_providers _fp_inline _fp_summary_count existing_auto_count _fp_issues_file _fp_only_missing legacy=false
     _fp_base_dir=$(get_providers_base_dir)
     _fp_digest_file="/opt/clash/lst/mrs_cache/.whitelist_src_digest"
     mkdir -p /opt/clash/lst/mrs_cache 2>/dev/null
@@ -4347,7 +4343,7 @@ refresh_fakeip_whitelist_file_impl() {
     hashed_provider_rows=$(firewall_provider_content_rows "$_fp_base_dir" "$provider_rows" plain) || return 1
     _fp_current_digest=$(
         {
-            printf 'generator=6\nmode=%s\nselected=%s\ninline-ipcidr=%s\n' \
+            printf 'generator=7\nmode=%s\nselected=%s\ninline-ipcidr=%s\n' \
                 "$FAKE_IP_FILTER_MODE" "$_fp_selected" "$_fp_inline"
             while IFS= read -r _hashed_line; do
                 _provider_line=${_hashed_line#*|}
@@ -4391,26 +4387,25 @@ EOF
     )
     FAKEIP_REFRESH_ISSUES=$(cat "$_fp_issues_file" 2>/dev/null)
     [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'timing|provider_scan|%s|0\n' "$(($(profile_now_ms) - scan_started))" >> "$ASCLASH_PROFILE_FILE"
-    _fp_saved_digest=""
-    [ -f "$_fp_digest_file" ] && _fp_saved_digest=$(cat "$_fp_digest_file" 2>/dev/null)
+    if [ -f "$_fp_digest_file" ]; then
+        IFS='|' read -r _fp_saved_digest saved_list_key < "$_fp_digest_file" || :
+    fi
     existing_auto_count=0
     if [ -f "$FAKEIP_WHITELIST_FILE" ]; then
-        existing_auto_count=$(awk '
-            /^#[[:space:]]*AUTO-BEGIN/ { in_auto = 1; next }
-            /^#[[:space:]]*AUTO-END/   { in_auto = 0; next }
-            in_auto {
-                line = $0
-                sub(/[[:space:]]*\/\/.*$/, "", line)
-                sub(/#.*/, "", line)
-                gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-                if (line != "") count++
-            }
-            END { print count + 0 }
-        ' "$FAKEIP_WHITELIST_FILE" 2>/dev/null)
+        if fakeip_whitelist_managed; then
+            list_key=$(fakeip_whitelist_source_key) || { rm -f "$_fp_issues_file"; return 1; }
+            if [ -n "$saved_list_key" ] && [ "$saved_list_key" != "$list_key" ]; then
+                list_changed=true
+            fi
+        else
+            legacy=true
+        fi
+        existing_auto_count=$(read_fakeip_whitelist_entries | awk 'END { print NR + 0 }')
     fi
-    _fp_summary_count=$(awk -F'|' '$1 == "entries" { print $2; exit }' "$FAKEIP_WHITELIST_SUMMARY_FILE" 2>/dev/null)
+    _fp_summary_count=$(awk -F'|' '$1 == "entries" { print $2; exit }' "$FAKEIP_WHITELIST_SUMMARY_FILE" 2>/dev/null) ||
+        _fp_summary_count=""
     if [ -n "$_fp_saved_digest" ] && [ "$_fp_current_digest" = "$_fp_saved_digest" ] \
-       && [ -f "$FAKEIP_WHITELIST_FILE" ] \
+       && [ -n "$saved_list_key" ] && [ "$saved_list_key" = "$list_key" ] \
        && [ -n "$_fp_summary_count" ] \
        && [ "$_fp_summary_count" = "${existing_auto_count:-0}" ]; then
         msg "DEBUG: Auto fakeip whitelist sources unchanged, skipping regeneration"
@@ -4427,9 +4422,7 @@ EOF
         return 0
     fi
 
-    # Run generate_fakeip_whitelist_auto with stdout redirected — NOT via
-    # command substitution. The latter would fork a subshell and discard
-    # AUTO_FAKEIP_SOURCES, breaking the # Sources: header and log lines.
+    # Redirect stdout so provider results remain available in this shell.
     [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'cache|plain_list|miss\n' >> "$ASCLASH_PROFILE_FILE"
     local tmp_auto summary_candidate
     summary_candidate="/tmp/clash/fakeip_whitelist_summary_new.$$"
@@ -4443,11 +4436,20 @@ EOF
     _fp_only_missing=$(printf '%s\n' "$AUTO_FAKEIP_ISSUES" | awk -F'|' 'NF && $3 != "missing" { bad=1 } END { print bad ? "false" : "true" }')
     rm -f "$_fp_issues_file"
 
+    if [ "$AUTO_FAKEIP_INCOMPLETE" = "true" ] && [ "$list_changed" = true ]; then
+        rm -f "$tmp_auto" "$summary_candidate"
+        FAKEIP_REFRESH_STATE="error"
+        warn "Fake-IP CIDRs changed outside ASClash and providers are incomplete; refusing to use the altered list"
+        return 1
+    fi
+    if [ "$AUTO_FAKEIP_INCOMPLETE" = "true" ] && [ "$legacy" = true ]; then
+        FAKEIP_LEGACY_PENDING="true"
+    fi
     if [ "$AUTO_FAKEIP_INCOMPLETE" = "true" ] && [ "${existing_auto_count:-0}" -gt 0 ]; then
         if [ "$AUTO_FAKEIP_DEFER_MISSING" = "true" ] && [ "$_fp_only_missing" = "true" ]; then
-            msg "DEBUG: Rule-provider files are pending during core startup; preserving cached Fake-IP block ($existing_auto_count entries)"
+            msg "DEBUG: Rule-provider files are pending during core startup; preserving cached Fake-IP list ($existing_auto_count entries)"
         else
-            warn "Auto fakeip whitelist generation incomplete; keeping existing generated block ($existing_auto_count entries)"
+            warn "Auto fakeip whitelist generation incomplete; keeping existing generated list ($existing_auto_count entries)"
         fi
         FAKEIP_REFRESH_STATE="fallback"
         FAKEIP_REFRESH_FALLBACK="true"
@@ -4461,19 +4463,9 @@ EOF
             warn "Fake-IP CIDR inputs are incomplete; see the rule-list diagnostics"
         fi
     fi
-
-    mkdir -p "$(dirname "$FAKEIP_WHITELIST_FILE")" 2>/dev/null
-
-    # Preserve manual content: everything outside the AUTO-BEGIN/AUTO-END markers.
-    local manual_content=""
-    if [ -f "$FAKEIP_WHITELIST_FILE" ]; then
-        manual_content=$(awk '
-            /^#[[:space:]]*AUTO-BEGIN/ { skip = 1; next }
-            /^#[[:space:]]*AUTO-END/   { skip = 0; next }
-            !skip { print }
-        ' "$FAKEIP_WHITELIST_FILE")
-        # Strip trailing blank lines for consistent formatting.
-        manual_content=$(printf '%s' "$manual_content" | awk 'NF {p=1} p' | sed -e :a -e '/^$/{$d;N;ba' -e '}')
+    if [ "$FAKEIP_LEGACY_PENDING" = true ]; then
+        rm -f "$tmp_auto" "$summary_candidate"
+        return 0
     fi
 
     local count=0
@@ -4482,33 +4474,20 @@ EOF
     fi
     # Build the candidate on tmpfs — avoids writing a full .tmp next to the
     # whitelist on overlay every run when content ends up unchanged (cmp below).
-    mkdir -p /tmp/clash 2>/dev/null
     local tmp_file="/tmp/clash/fakeip_whitelist_new.$$"
-    if ! {
-        if [ -n "$manual_content" ]; then
-            printf '%s\n\n' "$manual_content"
-        fi
-        printf '%s\n' "$FAKEIP_AUTO_BEGIN"
-        printf '# Auto-generated from IP-CIDR entries in rule-providers referenced by\n'
-        printf '# rules whose action is NOT DIRECT/REJECT. In '"'"'whitelist'"'"' mode also includes\n'
-        printf '# dns.fake-ip-filter: RULE-SET:<name> entries (colon syntax).\n'
-        printf '# In '"'"'rule'"'"' mode, dns.fake-ip-filter: RULE-SET,<name>,fake-ip rows are added.\n'
-        printf '# To disable this block, set\n'
-        printf '# AUTO_FAKEIP_WHITELIST=false in /opt/clash/settings.\n'
-        printf '# Last updated: %s\n' "$(date -u +'%Y-%m-%d %H:%M:%S UTC' 2>/dev/null)"
-        if [ -n "$AUTO_FAKEIP_SOURCES" ]; then
-            printf '# Sources (%d entries): %s\n' "$count" "$AUTO_FAKEIP_SOURCES"
-        else
-            printf '# Sources: (none — no matching rule-providers contained IPv4 CIDRs)\n'
-        fi
-        { [ ! -s "$tmp_auto" ] || cat "$tmp_auto"; } &&
-            printf '%s\n' "$FAKEIP_AUTO_END"
-    } > "$tmp_file"; then
+    if ! { fakeip_whitelist_header && cat "$tmp_auto"; } > "$tmp_file"; then
         rm -f "$tmp_auto" "$tmp_file" "$summary_candidate"
         FAKEIP_REFRESH_STATE="error"
         return 1
     fi
     rm -f "$tmp_auto"
+
+    if [ "$legacy" = true ] && ! backup_legacy_fakeip_whitelist; then
+        rm -f "$tmp_file" "$summary_candidate"
+        FAKEIP_REFRESH_STATE="error"
+        warn "Could not back up the legacy manual Fake-IP CIDRs"
+        return 1
+    fi
 
     # A previous key must not validate a new list if publication is interrupted.
     if ! rm -f "$_fp_digest_file"; then
@@ -4532,7 +4511,8 @@ EOF
     rm -f "$tmp_file"
     if { ! cmp -s "$summary_candidate" "$FAKEIP_WHITELIST_SUMMARY_FILE" &&
          ! publish_fakeip_list_file "$summary_candidate" "$FAKEIP_WHITELIST_SUMMARY_FILE"; } ||
-       ! printf '%s\n' "$_fp_current_digest" > "${_fp_digest_file}.tmp.$$" ||
+       ! list_key=$(fakeip_whitelist_source_key) ||
+       ! printf '%s|%s\n' "$_fp_current_digest" "$list_key" > "${_fp_digest_file}.tmp.$$" ||
        ! mv -f "${_fp_digest_file}.tmp.$$" "$_fp_digest_file"; then
         rm -f "$summary_candidate" "${_fp_digest_file}.tmp.$$"
         FAKEIP_REFRESH_STATE="error"
@@ -4545,12 +4525,10 @@ EOF
         return 0
     fi
 
-    if [ -n "$AUTO_FAKEIP_SOURCES" ]; then
-        msg "DEBUG: Auto fakeip whitelist refreshed: $count IPv4 CIDR entries from rule-providers [$AUTO_FAKEIP_SOURCES]"
-    elif [ "$AUTO_FAKEIP_DEFER_MISSING" = "true" ] && [ "$AUTO_FAKEIP_INCOMPLETE" = "true" ] && [ "$_fp_only_missing" = "true" ]; then
+    if [ "$AUTO_FAKEIP_DEFER_MISSING" = "true" ] && [ "$AUTO_FAKEIP_INCOMPLETE" = "true" ] && [ "$_fp_only_missing" = "true" ]; then
         msg "DEBUG: Rule-provider files are pending during core startup; the initial Fake-IP list will be refreshed after providers load"
     else
-        msg "DEBUG: Auto fakeip whitelist refreshed: no matching rule-providers contained IPv4 CIDRs"
+        msg "DEBUG: Auto fakeip whitelist refreshed ($count entries)"
     fi
     return 0
 }
@@ -4558,12 +4536,12 @@ EOF
 fakeip_whitelist_source_key() {
     local hash=sha256sum digest
     if [ ! -f "$FAKEIP_WHITELIST_FILE" ]; then
-        printf '%s\n' 'v3:missing'
+        printf '%s\n' 'v4:missing'
         return 0
     fi
     command -v "$hash" >/dev/null 2>&1 || hash=md5sum
     digest=$("$hash" < "$FAKEIP_WHITELIST_FILE") || return 1
-    printf 'v3:%s:%s\n' "$hash" "${digest%% *}"
+    printf 'v4:%s:%s\n' "$hash" "${digest%% *}"
 }
 
 stage_fakeip_whitelist_entries() {
@@ -4710,6 +4688,11 @@ update_fakeip_whitelist_sets() {
     ASCLASH_FAKEIP_ISSUES="$FAKEIP_REFRESH_ISSUES"
     ASCLASH_FAKEIP_FALLBACK="$FAKEIP_REFRESH_FALLBACK"
     ASCLASH_FAKEIP_STATE="$FAKEIP_REFRESH_STATE"
+    if [ "${FAKEIP_LEGACY_PENDING:-false}" = true ]; then
+        ASCLASH_UPDATE_DEFERRED=true
+        warn "Rule providers are incomplete; postponing migration of the Fake-IP list"
+        return 0
+    fi
     stage_fakeip_whitelist_entries || return 1
     if ! bypass_set_memory_available "$FAKEIP_WHITELIST_IPS_FILE"; then
         ASCLASH_UPDATE_DEFERRED=true
@@ -4768,7 +4751,6 @@ update_fakeip_whitelist_sets() {
         msg "DEBUG: Live Fake-IP whitelist matches the CIDR list, skipping rewrite"
         case "$ASCLASH_FAKEIP_STATE" in
             fallback|partial) ;;
-            manual) ASCLASH_FAKEIP_STATE="applied-manual" ;;
             *) ASCLASH_FAKEIP_STATE="applied" ;;
         esac
         return 0
@@ -4824,7 +4806,6 @@ update_fakeip_whitelist_sets() {
     msg "DEBUG: Fakeip whitelist sets updated successfully"
     case "$ASCLASH_FAKEIP_STATE" in
         fallback|partial) ;;
-        manual) ASCLASH_FAKEIP_STATE="applied-manual" ;;
         *) ASCLASH_FAKEIP_STATE="applied" ;;
     esac
 }
@@ -5204,11 +5185,14 @@ apply_firewall_policy() {
             restart_reuse_provider_evidence=$(capture_restart_reuse_provider_rows) || restart_reuse_provider_evidence=""
         fi
         # The core has not started yet, so tmpfs-backed rule-provider files may
-        # be absent by design. Keep the last generated block and defer noisy
+        # be absent by design. Keep the last generated list and defer noisy
         # per-provider missing-file messages until the post-start readiness check.
         AUTO_FAKEIP_DEFER_MISSING="true"
         refresh_fakeip_whitelist_file || return 1
         AUTO_FAKEIP_DEFER_MISSING="false"
+        if [ "$reason" = update ] && [ "${FAKEIP_LEGACY_PENDING:-false}" = true ]; then
+            return 75
+        fi
         profile_run firewall_whitelist_stage stage_fakeip_whitelist_entries || return 1
         generate_grouped_port_sources >/dev/null || {
             warn "Grouped IP-CIDR rule generation failed; refusing to start with an incomplete firewall policy"
@@ -6097,7 +6081,6 @@ run_update_cycle() {
                     0)
                         case "$ASCLASH_FAKEIP_STATE" in
                             fallback|partial) ;;
-                            manual) ASCLASH_FAKEIP_STATE="applied-manual" ;;
                             *) ASCLASH_FAKEIP_STATE="applied" ;;
                         esac
                         ;;

@@ -45,6 +45,13 @@ for (const report of ['/tmp/asclash-config-apply.last', '/tmp/clash/asclash-star
 	if (!readFiles[report]?.includes('read') || writeFiles[report])
 		throw new Error('Diagnostic report must be read-only: ' + report);
 }
+for (const report of ['/opt/clash/lst/fakeip-whitelist-summary.txt', '/opt/clash/lst/fakeip-port-summary.txt']) {
+	if (!readFiles[report]?.includes('read'))
+		throw new Error('LuCI must be able to read generated CIDR statistics: ' + report);
+}
+if (Object.keys(writeFiles).some(key => key.startsWith('/opt/clash/lst/')) ||
+    readFiles['/opt/clash/lst/*.txt'] || readFiles['/opt/clash/lst/fakeip-whitelist-ipcidr.txt'])
+	throw new Error('The generated Fake-IP list must not be exposed through the LuCI file ACL');
 if (/reload-config|update-(?:proxy|rule)-provider|providers-(?:proxies|rules)/.test(apiSource))
 	throw new Error('Read-scope API helper contains a mutating endpoint');
 

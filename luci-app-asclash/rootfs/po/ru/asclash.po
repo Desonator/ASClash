@@ -474,9 +474,6 @@ msgstr "Применён частично"
 msgid "Update failed"
 msgstr "Ошибка обновления"
 
-msgid "Manual list applied"
-msgstr "Применён список вручную"
-
 msgid "Generated, not applied"
 msgstr "Сформировано, но не применено"
 
@@ -860,39 +857,6 @@ msgstr "Список с таким именем уже существует."
 msgid "TECHNICAL"
 msgstr "ТЕХНИЧЕСКИЙ"
 
-msgid "IP-CIDR List (fake-ip whitelist/rule mode)"
-msgstr "Список IP-CIDR (режим fake-ip whitelist/rule)"
-
-msgid "This list is used by the firewall (nftables/iptables) to mark traffic to specified IPs and subnets for proxying when fake-ip-filter-mode is set to \"whitelist\" or \"rule\" (both modes leave part of the traffic on real IPs, which still needs to be proxied). Enter one IPv4 address or CIDR per line (e.g. 8.8.8.8 or 1.2.3.0/24). Lines starting with # are treated as comments. Saving applies changes immediately without restarting Mihomo."
-msgstr "Этот список используется файрволом (nftables/iptables) для маркировки трафика к указанным IP и подсетям для проксирования, когда fake-ip-filter-mode установлен в \"whitelist\" или \"rule\" (оба режима оставляют часть трафика на реальных IP, который всё равно нужно проксировать). Вводите по одному IPv4-адресу или CIDR на строку (например, 8.8.8.8 или 1.2.3.0/24). Строки, начинающиеся с #, считаются комментариями. Сохранение применяет изменения немедленно без перезапуска Mihomo."
-
-msgid "IP-CIDR whitelist saved and firewall rules updated."
-msgstr "Белый список IP-CIDR сохранён, правила файрвола обновлены."
-
-msgid "IP-CIDR whitelist saved, but firewall update failed: %s"
-msgstr "Белый список IP-CIDR сохранён, но обновление файрвола не удалось: %s"
-
-msgid "Failed to save IP-CIDR whitelist: %s"
-msgstr "Не удалось сохранить белый список IP-CIDR: %s"
-
-msgid "The block between # AUTO-BEGIN and # AUTO-END is generated automatically from IP-CIDR entries found in rule-providers referenced by non-DIRECT rules. In fake-ip-filter-mode: whitelist, dns.fake-ip-filter: RULE-SET:<name> entries (colon syntax) are merged as well. In fake-ip-filter-mode: rule, dns.fake-ip-filter: entries of the form RULE-SET,<name>,fake-ip are merged (Mihomo routing-style syntax for that mode; real-ip rows are ignored). It is refreshed on service start, on every clash-rules update (cron, every 30 min) and on \"Save\" / \"Regenerate now\". Edit only the area OUTSIDE the markers — everything inside will be overwritten. Set AUTO_FAKEIP_WHITELIST=false in /opt/clash/settings to disable auto-generation and manage the list by hand."
-msgstr "Блок между # AUTO-BEGIN и # AUTO-END формируется автоматически из записей IP-CIDR в rule-providers, на которые ссылаются правила с действием, отличным от DIRECT. В режиме fake-ip-filter-mode: whitelist к объединению добавляются записи dns.fake-ip-filter: вида RULE-SET:<имя> (синтаксис с двоеточием). В режиме fake-ip-filter-mode: rule учитываются строки dns.fake-ip-filter: вида RULE-SET,<имя>,fake-ip (синтаксис Mihomo для этого режима; строки с real-ip игнорируются). Он обновляется при старте службы, при каждом запуске clash-rules update (cron, раз в 30 минут) и при нажатии «Сохранить» / «Перегенерировать сейчас». Редактируйте только область ВНЕ маркеров — всё внутри будет перезаписано. Чтобы отключить авто-генерацию и вести список вручную, укажите AUTO_FAKEIP_WHITELIST=false в /opt/clash/settings."
-
-msgid "Regenerate now"
-msgstr "Перегенерировать сейчас"
-
-msgid "Regenerating..."
-msgstr "Перегенерация..."
-
-msgid "IP-CIDR whitelist regenerated from rule-providers."
-msgstr "Список IP-CIDR перегенерирован из rule-providers."
-
-msgid "Regeneration failed: %s"
-msgstr "Перегенерация не удалась: %s"
-
-msgid "Failed to regenerate IP-CIDR whitelist: %s"
-msgstr "Не удалось перегенерировать белый список IP-CIDR: %s"
-
 ### Модуль settings.js ###
 
 msgid "WAN Interfaces"
@@ -969,9 +933,6 @@ msgstr "Контроллер API Mihomo должен быть привязан �
 
 msgid "Smart weights are not supported by this Mihomo core."
 msgstr "Это ядро Mihomo не поддерживает получение весов Smart-групп."
-
-msgid "Summary statistics were stale; total was recovered from the generated AUTO block."
-msgstr "Статистика summary-файла устарела; общее число восстановлено по AUTO-блоку списка."
 
 msgid "IP-CIDR entries exist, but provider statistics are unavailable."
 msgstr "Записи IP-CIDR найдены, но статистика по provider-ам недоступна."
@@ -1394,9 +1355,6 @@ msgstr "ФАЙРВОЛ"
 
 msgid "IP-CIDR list without conditions"
 msgstr "Список IP-CIDR без условий"
-
-msgid "This list is used by the firewall (nftables/iptables) to mark traffic to the listed subnets when fake-ip-filter-mode is set to \"whitelist\" or \"rule\". Saving applies changes immediately without restarting Mihomo."
-msgstr "Этот список используется файрволом (nftables/iptables) для маркировки трафика к указанным подсетям при fake-ip-filter-mode «whitelist» или «rule». Изменения применяются сразу без перезапуска Mihomo."
 
 msgid "This block is generated automatically from IP-CIDR entries in providers referenced by non-DIRECT rules. It is refreshed on service start and every clash-rules update (every 30 minutes) only when the configuration or provider data changes."
 msgstr "Этот блок автоматически формируется из записей IP-CIDR provider-ов, на которые ссылаются правила не DIRECT. Он обновляется при запуске службы и каждом обновлении clash-rules (раз в 30 минут), только если изменились конфигурация или данные provider-ов."
