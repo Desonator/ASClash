@@ -1228,9 +1228,15 @@ dnsmasq_settings_fingerprint() {
 	printf '%s\n' "${checksum%% *}"
 }
 
+committed_dhcp_fingerprint() {
+	local checksum
+	checksum=$(sha256sum < /etc/config/dhcp) || return 1
+	printf '%s\n' "${checksum%% *}"
+}
+
 recover_running_dns() {
 	local target mode="" previous_pid="" previous_target="" pid spec outcome=0
-	local fallback_settings="" current_settings
+	local fallback_settings="" current_settings committed_settings staged_changes read_rc=0
 	[ -f "$DNS_BACKUP_FILE" ] || [ -f "$DNS_HEALTH_FILE" ] || return 0
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
 	pid=$(asclash_dns_core_pid) && [ -n "$pid" ] || return 0
@@ -1247,6 +1253,16 @@ recover_running_dns() {
 		fi
 		dns_core_answering "$target" "$pid" upstream-fresh || return 0
 		current_settings=$(dnsmasq_settings_fingerprint) || return 1
+		case "$fallback_settings" in
+			dhcp:*)
+				staged_changes=$(uci -q changes dhcp) || return 1
+				committed_settings=$(committed_dhcp_fingerprint) || return 1
+				if [ -z "$staged_changes" ] && [ "dhcp:$committed_settings" = "$fallback_settings" ]; then
+					dns_health_record fallback "$pid" "$target" "$current_settings" || return 1
+					fallback_settings="$current_settings"
+				fi
+				;;
+		esac
 		if [ "$current_settings" != "$fallback_settings" ]; then
 			rm -f "$DNS_HEALTH_FILE" || return 1
 			msg "dnsmasq settings changed during fallback; leaving forwarding unchanged"
@@ -1280,11 +1296,19 @@ recover_running_dns() {
 		dns_health_record failed "$pid" "$target"
 		return $?
 	fi
-	restore_dnsmasq || return 1
-	current_settings=$(dnsmasq_settings_fingerprint) || return 1
+	restore_dnsmasq keep-backup || return 1
+	committed_settings=$(committed_dhcp_fingerprint) || committed_settings=""
+	if ! current_settings=$(dnsmasq_settings_fingerprint); then
+		# Keep a verified baseline for the next tick even if UCI is temporarily unavailable.
+		[ -n "$committed_settings" ] || return 1
+		current_settings="dhcp:$committed_settings"
+		read_rc=1
+	fi
 	dns_health_record fallback "$pid" "$target" "$current_settings" || return 1
+	rm -f "$DNS_BACKUP_FILE" || return 1
 	recovery_event=dns-fallback
 	msg "WARNING: Mihomo DNS failed twice; using normal dnsmasq until upstream recovers"
+	return "$read_rc"
 }
 
 # Keep the timer in a separate procd service. A watcher registered as

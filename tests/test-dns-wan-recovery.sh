@@ -9,7 +9,8 @@ sed -n -e '/^complete_clash_start() {/,/^}/p' -e '/^activate_clash_dns() {/,/^}/
     -e '/^clash_procd_has_no_instances() {/,/^}/p' \
     -e '/^recover_wan() {/,/^}/p' -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' \
     -e '/^recover_running_dns() {/,/^}/p' -e '/^dns_health_record() (/,/^)/p' \
-    -e '/^dnsmasq_settings_fingerprint() {/,/^}/p' "$init" > "$work/functions"
+    -e '/^dnsmasq_settings_fingerprint() {/,/^}/p' -e '/^committed_dhcp_fingerprint() {/,/^}/p' "$init" |
+    sed "s@/etc/config/dhcp@$work/dhcp@g" > "$work/functions"
 . "$work/functions"
 recover_bypass_dns_lan() { :; }
 CLASH_DIR=$work
@@ -18,6 +19,7 @@ DNS_COLD_RETRY=$work/cold-retry
 DNS_HEALTH_FILE=$work/health
 DNS_BACKUP_FILE=$work/dns-backup
 RECOVERY_STATUS_FILE=$work/recovery
+printf '%s\n' 'config dnsmasq' > "$work/dhcp"
 mkdir "$work/lib"
 cat > "$work/lib/asclash-dns-listener.sh" <<'SH'
 asclash_dns_spec() { printf '%s\n' "$clash_dns_target"; }
@@ -34,6 +36,10 @@ procd_lock() { locked=true; }
 ip() { printf '%s\n' "$route"; }
 ubus() { printf '%s\n' "$registration"; }
 uci() {
+    if [ "$*" = '-q changes dhcp' ]; then
+        [ -z "${test_staged_changes:-}" ] || printf '%s\n' "$test_staged_changes"
+        return 0
+    fi
     [ "$*" = '-q show dhcp.@dnsmasq[0]' ] && [ "${uci_error:-false}" = false ] || return 1
     printf 'dhcp.cfg0001.server=%s\n' "${dnsmasq_server:-192.0.2.53}"
 }
@@ -60,7 +66,7 @@ setup_dns_and_confirm_policy() {
 restore_dnsmasq() {
     record restore
     [ "${restore_fails:-false}" = false ] || return 1
-    rm -f "$DNS_BACKUP_FILE"
+    [ "${1:-}" = keep-backup ] || rm -f "$DNS_BACKUP_FILE"
 }
 expect_calls() { printf '%s\n' "$@" > "$work/expected"; cmp "$work/expected" "$work/calls"; }
 clash_start_prepared=true
@@ -186,6 +192,37 @@ recover_core watch
 grep -Eq '^[0-9]+\|monitoring\|[0-9]+\|dns-restored$' "$RECOVERY_STATUS_FILE"
 expect_calls restore "attach $clash_dns_target"
 [ -f "$DNS_BACKUP_FILE" ] && [ ! -e "$DNS_HEALTH_FILE" ]
+
+# UCI may fail on the very tick that switches to normal DNS. Resume only
+# against the same committed configuration and with no staged DHCP edits.
+(
+    for edit in unchanged committed staged; do
+        : > "$work/calls"
+        probe=2
+        recover_core
+        if uci_error=true recover_core; then exit 1; fi
+        expect_calls restore
+        [ ! -e "$DNS_BACKUP_FILE" ]
+        grep -Eq '^fallback 42 .* dhcp:[0-9a-f]{64}$' "$DNS_HEALTH_FILE"
+        probe=0
+        if uci_error=true recover_core; then exit 1; fi
+        expect_calls restore
+        case "$edit" in
+            committed) printf '%s\n' "option local '/changed/'" >> "$work/dhcp" ;;
+            staged) test_staged_changes="dhcp.cfg0001.server='192.0.2.54'" ;;
+        esac
+        recover_core
+        [ ! -e "$DNS_HEALTH_FILE" ]
+        if [ "$edit" = unchanged ]; then
+            expect_calls restore "attach $clash_dns_target"
+            [ -f "$DNS_BACKUP_FILE" ]
+        else
+            expect_calls restore
+            [ ! -e "$DNS_BACKUP_FILE" ]
+            printf 'DNS_SERVER=%s\n' "$clash_dns_target" > "$DNS_BACKUP_FILE"
+        fi
+    done
+)
 
 # Do not forward to a stale PID or take over user-managed dnsmasq.
 : > "$work/calls"
