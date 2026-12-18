@@ -148,6 +148,15 @@ printf '%s\n' FORCE_DNS_REDIRECT=true > "$work/settings"
     flock -u 8
 ) 8>>"$work/lockfile"
 
+rm -f "$work/forced-dns-refresh"
+ACTION=ifupdate INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
+for n in $(seq 1 30); do
+    [ ! -e "$work/forced-dns-refresh" ] || break
+    /bin/sleep .1
+done
+[ "$(cat "$work/forced-dns-refresh")" = refresh-force-dns-wan ]
+[ ! -e "$work/http" ] && [ ! -e "$work/dns-calls" ]
+
 printf '%s\n' WAN_DNS_ENABLED=true > "$work/settings"
 touch "$work/route-missing"
 LOCAL_FIXTURE=persistent ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" &

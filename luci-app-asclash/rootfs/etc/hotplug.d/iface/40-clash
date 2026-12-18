@@ -75,7 +75,7 @@ force_dns_enabled() {
     grep -qx 'FORCE_DNS_REDIRECT=true' /opt/clash/settings
 }
 
-refresh_wan_dns() {
+refresh_force_dns_guard() {
     if force_dns_enabled; then
         # The nft-only guard must not wait for the provider refresh or
         # depend on the optional WAN dnsmasq listener being enabled.
@@ -84,6 +84,10 @@ refresh_wan_dns() {
                 logger -p daemon.warn -t clash-hotplug "Could not update the forced-DNS WAN exclusions"
         ) </dev/null >/dev/null 2>&1 &
     fi
+}
+
+refresh_wan_dns() {
+    refresh_force_dns_guard
     if wan_dns_enabled; then
         /opt/clash/bin/asclash-bypass-dns start ||
             logger -p daemon.warn -t clash-hotplug "Could not refresh the WAN DNS listener"
@@ -145,6 +149,9 @@ reconnect_wan=/var/run/asclash-wan-provider-reconnect
 pending_failover=/var/run/asclash-wan-backup-pending
 umask 077
 case "$ACTION" in ifup|ifupdate) recover_lan_dns ;; esac
+case "$ACTION:$INTERFACE" in
+    ifup:lan|ifupdate:lan) has_uplink_route || refresh_force_dns_guard ;;
+esac
 [ "$ACTION" != ifup ] || refresh_dns_after_ifup
 # A down event can switch the default route to an already-up interface.
 if [ "$ACTION" != "ifup" ]; then

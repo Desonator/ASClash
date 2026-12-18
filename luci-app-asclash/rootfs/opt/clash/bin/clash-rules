@@ -2768,6 +2768,32 @@ force_dns_known_wan_devices() {
     printf '%s\n' "$chain" | awk -F '"' '/comment "asclash-force-dns-wan"/ && $2 ~ /^[A-Za-z0-9_.:-]+$/ { print $2 }'
 }
 
+force_dns_confirmed_lan_device() {
+    local status up device roles
+    status=$(ubus call network.interface dump) || return 1
+    up=$(printf '%s\n' "$status" | jsonfilter -e "@.interface[@.interface='lan'].up") || return 1
+    [ "$up" = true ] || return 1
+    device=$(printf '%s\n' "$status" | jsonfilter -e "@.interface[@.interface='lan'].l3_device") || return 1
+    case "$device" in ''|lo|clash-tun|*[!A-Za-z0-9_.:-]*) return 1 ;; esac
+    # Do not retire a guard for a device also registered to another
+    # logical network, even when its default route is temporarily absent.
+    roles=$(printf '%s\n' "$status" |
+        jsonfilter -e "@.interface[@.l3_device='$device'].interface") || return 1
+    [ "$roles" = lan ] || return 1
+    printf '%s\n' "$device"
+}
+
+force_dns_wan_exclusions() {
+    local routes="$1" known="$2" lan=""
+    # A confirmed active LAN is only enough to retire a historical guard
+    # when we also have live uplink routes to compare against it.
+    if [ -n "$routes" ] && [ -n "$known" ]; then
+        lan=$(force_dns_confirmed_lan_device) || lan=""
+    fi
+    printf '%s\n%s\n' "$routes" "$(printf '%s\n' "$known" | awk -v lan="$lan" '$0 != lan')" |
+        LC_ALL=C sort -u | sed '/^$/d'
+}
+
 force_dns_wan_rules() {
     local iface="$1"
     case "$iface" in ''|lo|clash-tun|*[!A-Za-z0-9_.:-]*) return 0 ;; esac
@@ -2778,13 +2804,26 @@ force_dns_wan_rules() {
     printf 'add rule inet clash dns_wan_guard iifname "%s" meta nfproto ipv4 tcp dport 53 counter accept comment "asclash-force-dns-wan"\n' "$iface"
 }
 
-# Add only missing uplinks, atomically and under the rules lock. No named
-# interface set: the existing rollback format owns only IPv4 interval sets.
+# Reconcile only the dedicated guard, atomically and under the rules lock.
 refresh_force_dns_wan_unlocked() {
-    local known devices iface missing=""
+    local known routes desired iface reset=false missing=""
     known=$(force_dns_known_wan_devices) || return 0
-    devices=$(force_dns_wan_devices) || return 1
-    for iface in $devices; do
+    routes=$(force_dns_wan_devices) || return 1
+    desired=$(force_dns_wan_exclusions "$routes" "$known") || return 1
+    for iface in $known; do
+        if ! printf '%s\n' "$desired" | grep -Fxq -- "$iface"; then
+            reset=true
+            break
+        fi
+    done
+    if [ "$reset" = true ]; then
+        {
+            printf '%s\n' 'flush chain inet clash dns_wan_guard'
+            for iface in $desired; do force_dns_wan_rules "$iface"; done
+        } | nft -f -
+        return $?
+    fi
+    for iface in $desired; do
         if ! printf '%s\n' "$known" | grep -Fxq -- "$iface"; then
             missing="${missing:+$missing }$iface"
         fi
@@ -2820,7 +2859,7 @@ apply_nft_force_dns_redirect() {
     nft add chain inet clash dns_redirect '{ type nat hook prerouting priority -101; policy accept; }'
     nft add rule inet clash dns_redirect meta nfproto ipv4 meta l4proto udp ct original proto-dst 53 ct status dnat counter return comment "asclash-force-dns-existing-dnat"
     nft add rule inet clash dns_redirect meta nfproto ipv4 meta l4proto tcp ct original proto-dst 53 ct status dnat counter return comment "asclash-force-dns-existing-dnat"
-    local interfaces iface wan_interfaces
+    local interfaces iface wan_interfaces wan_routes known_wan
     # Locally generated DNS, including readiness queries to a LAN address,
     # must reach the chosen listener without another redirect on loopback.
     for iface in lo clash-tun; do
@@ -2830,10 +2869,13 @@ apply_nft_force_dns_redirect() {
 
     # Keep this independent of the proxy interface selection. Read prior
     # exclusions from the live table before the staged rebuild deletes it.
-    wan_interfaces=$(force_dns_wan_devices) || wan_interfaces=""
-    [ -n "$wan_interfaces" ] || wan_interfaces=$(get_wan_interface true)
-    wan_interfaces=$(printf '%s\n%s\n' "$wan_interfaces" "$(force_dns_known_wan_devices || :)" |
-        LC_ALL=C sort -u)
+    wan_routes=$(force_dns_wan_devices) || wan_routes=""
+    known_wan=$(force_dns_known_wan_devices) || known_wan=""
+    wan_interfaces=$(force_dns_wan_exclusions "$wan_routes" "$known_wan") || return 1
+    if [ -z "$wan_routes" ]; then
+        wan_interfaces=$(printf '%s\n%s\n' "$(get_wan_interface true)" "$wan_interfaces" |
+            LC_ALL=C sort -u | sed '/^$/d')
+    fi
     nft add chain inet clash dns_wan_guard || return 1
     nft add rule inet clash dns_redirect jump dns_wan_guard || return 1
     if [ -n "$wan_interfaces" ]; then
