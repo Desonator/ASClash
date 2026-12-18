@@ -17,6 +17,7 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/opt/clash/bin/clash-rules@$work/bin/clash-rules@g" \
     -e "s@/opt/clash/bin/asclash-bypass-dns@$work/bin/bypass-dns@g" \
     -e "s@/opt/clash/lib/yaml-scalar.sh@$work/yaml-scalar.sh@g" \
+    -e "s@/opt/clash/lib/asclash-dns-listener.sh@$work/asclash-dns-listener.sh@g" \
     -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/bin/provider-helper@g" \
     -e "s@/tmp/asclash-wan-provider-update.lock@$work/lock@g" \
     -e "s@/var/run/asclash-wan-provider-update.flock@$work/lockfile@g" \
@@ -29,6 +30,7 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/etc/hotplug.d/iface/40-clash@$work/hotplug@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scalar.sh"
+cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh" "$work/asclash-dns-listener.sh"
 "${GO_BIN:-go}" build -o "$work/bin/provider-helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
 
 cat > "$work/bin/clash-rules" <<'EOF'
@@ -368,7 +370,9 @@ ACTION=ifdown INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 cat > "$work/route-list" <<'EOF'
 default dev pppoe-wan metric 1 linkdown
 default dev tertiary metric 30
-default dev pppoe-backup metric 20
+default metric 20
+    nexthop via 192.0.2.1 dev pppoe-wan weight 1 dead
+    nexthop via 198.51.100.1 dev pppoe-backup weight 1
 EOF
 ACTION=ifdown INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 for n in 1 2 3 4 5; do

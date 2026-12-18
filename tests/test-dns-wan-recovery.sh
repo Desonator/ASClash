@@ -21,7 +21,8 @@ DNS_BACKUP_FILE=$work/dns-backup
 RECOVERY_STATUS_FILE=$work/recovery
 printf '%s\n' 'config dnsmasq' > "$work/dhcp"
 mkdir "$work/lib"
-cat > "$work/lib/asclash-dns-listener.sh" <<'SH'
+cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh" "$work/lib/"
+cat >> "$work/lib/asclash-dns-listener.sh" <<'SH'
 asclash_dns_spec() { printf '%s\n' "$clash_dns_target"; }
 asclash_dns_target() { printf '%s\n' "$1"; }
 asclash_dns_core_pid() { printf '%s\n' "$pid"; }
@@ -88,7 +89,15 @@ recover_wan
 route='default via 192.0.2.1 dev wan0 linkdown'
 recover_wan
 [ -f "$DNS_COLD_RETRY" ]
-route='default via 192.0.2.1 dev wan0'
+route='default metric 10
+    nexthop via 192.0.2.1 dev wan0 weight 1 linkdown
+    nexthop via 198.51.100.1 dev wan1 weight 1 dead'
+recover_wan
+[ -f "$DNS_COLD_RETRY" ]
+expect_calls stop
+route='default metric 10
+    nexthop via 192.0.2.1 dev wan0 weight 1 linkdown
+    nexthop via 198.51.100.1 dev wan1 weight 1'
 recover_wan
 recover_wan
 [ ! -e "$DNS_COLD_RETRY" ]

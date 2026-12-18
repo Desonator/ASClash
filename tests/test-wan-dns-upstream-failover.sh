@@ -5,7 +5,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 init="${BYPASS_INIT_UNDER_TEST:-$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns}"
 runtime="$root/luci-app-asclash/rootfs/opt/clash/bin"
-sed -e "s@/opt/clash/settings@$work/settings@g" \
+sed -e "s@^CLASH_DIR=/opt/clash\$@CLASH_DIR=$runtime/..@" \
+    -e "s@/opt/clash/settings@$work/settings@g" \
     -e 's@/opt/clash/bin/clash-rules@clash_rules@g' \
     -e "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" \
     -e "s@/var/run/asclash-bypass-dns.pid@$work/dnsmasq.pid@g" "$init" > "$work/init"

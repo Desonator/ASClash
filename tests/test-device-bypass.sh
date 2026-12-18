@@ -106,6 +106,7 @@ dns_init="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns"
 hotplug="$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash"
 sed '/^# WAN ifup can arrive/,$d' "$hotplug" |
     sed -e "s@/opt/clash/settings@$work/hotplug-settings@" \
+        -e "s@/opt/clash/lib/asclash-dns-listener.sh@$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh@" \
         -e "s@/var/run/asclash-wan-@$work/asclash-wan-@g" \
         -e "s@/var/run/asclash-lan-dns-recover.flock@$work/lan-dns-recover.flock@" \
         -e "s@/tmp/clash/device-bypass.suspended@$work/hotplug-suspended@" \
@@ -187,6 +188,7 @@ sed -n -e '/^bypass_dns_previous_wan() {/,/^}/p' -e '/^bypass_dns_parameters() {
         -e "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" > "$work/dns-parameters"
 (
     . "$work/dns-parameters"
+    CLASH_DIR="$root/luci-app-asclash/rootfs/opt/clash"
     bypass_dns_local_server() { printf '%s\n' "${TEST_LOCAL_DNS:-127.0.0.1}"; }
     : > "$work/settings"
     ubus() { printf '%s\n' 2001:db8::53 127.0.0.1 192.0.2.1 203.0.113.53; }
@@ -202,7 +204,12 @@ EOF
     ip() {
         case "$1" in
             -4)
-                printf '%s\n' 'default dev backup0 metric 20' "default dev ${TEST_WAN:-pppoe-wan} metric 10${TEST_PRIMARY_FLAGS:+ $TEST_PRIMARY_FLAGS}"
+                if [ "${TEST_MULTIPATH:-false}" = true ]; then
+                    printf '%s\n' 'default dev backup0 metric 20' \
+                        'default metric 10 nexthop dev pppoe-wan weight 1 linkdown nexthop dev pppoe-backup weight 1'
+                else
+                    printf '%s\n' 'default dev backup0 metric 20' "default dev ${TEST_WAN:-pppoe-wan} metric 10${TEST_PRIMARY_FLAGS:+ $TEST_PRIMARY_FLAGS}"
+                fi
                 ;;
             *) printf '%s\n' '1: lo inet 127.0.0.1/8' '2: br-lan inet 192.0.2.1/24' ;;
         esac
@@ -225,6 +232,8 @@ EOF
     }
     bypass_dns_parameters
     [ "$bypass_dns_port" = 1053 ] && [ "$bypass_dns_upstreams" = 203.0.113.53 ]
+    TEST_MULTIPATH=true bypass_dns_parameters
+    [ "$bypass_dns_wan_device" = pppoe-backup ]
     printf '%s\n' 'DEVICE_BYPASS_DNS_PORT=2053' 'DEVICE_BYPASS_DNS_UPSTREAM=192.0.2.53' > "$work/settings"
     bypass_dns_parameters
     [ "$bypass_dns_port" = 2053 ] && [ "$bypass_dns_upstreams" = 192.0.2.53 ]

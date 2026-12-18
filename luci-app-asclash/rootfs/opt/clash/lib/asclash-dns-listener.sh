@@ -1,4 +1,44 @@
-# Shared, read-only DNS listener checks for LuCI and the init script.
+# Shared, read-only DNS listener and uplink checks.
+asclash_default_uplink() {
+    local routes
+    routes=$(ip -4 route show default) || return 1
+    printf '%s\n' "$routes" | awk -v wanted="${1:-}" '
+        function consider(first, last,    i, device) {
+            for (i = first; i <= last; i++) {
+                if ($i == "linkdown" || $i == "dead") return
+                if ($i == "dev" && i < last) device = $(i + 1)
+            }
+            if (device == "" || device == "lo" || device == "clash-tun" ||
+                (wanted != "" && device != wanted)) return
+            if (best == "" || metric < best_metric) {
+                best = device
+                best_metric = metric
+            }
+        }
+        $1 != "nexthop" {
+            active = ($1 == "default")
+            if (!active) next
+            metric = 0
+            for (first = 2; first <= NF && $first != "nexthop"; first++) {
+                if ($first == "metric" && first < NF) metric = $(first + 1) + 0
+                if ($first == "linkdown" || $first == "dead") active = 0
+            }
+            if (!active) next
+            if (first > NF) consider(2, NF)
+        }
+        $1 == "nexthop" { first = 1 }
+        active {
+            for (last = first + 1; last <= NF + 1; last++) {
+                if (last > NF || $last == "nexthop") {
+                    consider(first + 1, last - 1)
+                    first = last
+                }
+            }
+        }
+        END { if (best == "") exit 1; print best }
+    '
+}
+
 asclash_general_dns_servers() {
     # These selectors match every domain, unlike the unqualified-name selector "//".
     awk -F/ 'NF && $0 !~ /^\// { print; next }
