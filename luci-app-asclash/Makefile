@@ -359,6 +359,7 @@ define Package/$(PKG_NAME)/postrm
 			CRON_SNAPSHOT="$$(mktemp "$$CRON_FILE.asclash-prev.XXXXXX")" || exit 1
 			CRON_STAGE="$$(mktemp "$$CRON_FILE.asclash.XXXXXX")" || exit 1
 			cp -p "$$CRON_FILE" "$$CRON_SNAPSHOT" || exit 1
+			cp -p "$$CRON_SNAPSHOT" "$$CRON_STAGE" || exit 1
 			awk '
 				BEGIN {
 					source_job = "/opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1"

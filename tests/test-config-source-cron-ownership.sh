@@ -104,6 +104,7 @@ run_postrm() (
     }
     . "$work/postrm"
 )
+chmod 0640 "$cron"
 for watch_state in delete-failed list-failed absent present; do
     cat "$work/expected" > "$cron"
     printf '%s\n' "$source_line" "* * * * * $source_job" "$rules_line" "$recover_line" >> "$cron"
@@ -122,6 +123,10 @@ for watch_state in delete-failed list-failed absent present; do
             [ ! -e "$work/recovery-status" ] ;;
     esac
     cmp "$work/expected" "$cron"
+    if [ "$(stat -c %a "$cron")" != 640 ]; then
+        echo 'postrm changed crontab permissions' >&2
+        exit 1
+    fi
     cmp "$work/expected-backup" "$work/clash/.dns_backup"
 done
 [ -e "$work/timer-deleted" ]
