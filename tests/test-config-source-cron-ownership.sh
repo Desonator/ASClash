@@ -249,6 +249,7 @@ printf '%s\n' "$custom_recover" "$rules_line" >> "$work/expected"
 cmp "$work/expected" "$cron"
 sh "$work/postinst-cron"
 cmp "$work/expected" "$cron"
+cp "$work/expected" "$work/postinst-migrated"
 
 cp "$work/pre-migration" "$cron"
 : > "$work/cron-calls"
@@ -270,5 +271,33 @@ cmp "$work/expected" "$cron"
 [ "$(wc -l < "$work/cron-calls")" -eq 3 ]
 sh "$work/postinst-cron"
 [ "$(wc -l < "$work/cron-calls")" -eq 3 ]
+
+cp "$work/pre-migration" "$cron"
+chmod 0640 "$cron"
+: > "$work/chmod-during-read"
+if sh "$work/postinst-cron"; then
+    echo 'postinst unexpectedly published a stale crontab mode' >&2
+    exit 1
+fi
+cmp "$work/pre-migration" "$cron"
+[ "$(stat -c %a "$cron")" = 600 ]
+sh "$work/postinst-cron"
+cmp "$work/postinst-migrated" "$cron"
+[ "$(stat -c %a "$cron")" = 600 ]
+
+cp "$work/pre-migration" "$cron"
+chmod 0640 "$cron"
+: > "$work/cron-calls"
+: > "$work/chmod-during-restart"
+if sh "$work/postinst-cron"; then exit 1; fi
+cmp "$work/postinst-migrated" "$cron"
+[ "$(stat -c %a "$cron")" = 600 ]
+[ "$(wc -l < "$work/cron-calls")" -eq 1 ]
+[ -e "$work/source-cron.retry" ]
+sh "$work/postinst-cron"
+cmp "$work/postinst-migrated" "$cron"
+[ "$(stat -c %a "$cron")" = 600 ]
+[ "$(wc -l < "$work/cron-calls")" -eq 2 ]
+[ ! -e "$work/source-cron.retry" ]
 
 printf '%s\n' 'ASClash cron ownership, concurrent edit and guarded rollback tests passed.'

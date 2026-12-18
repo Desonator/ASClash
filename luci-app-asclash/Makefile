@@ -295,6 +295,12 @@ fi
 		CRON_SNAPSHOT=""
 		CRON_STAGE=""
 		CRON_PUBLISHED=""
+		cron_matches_file() {
+			cmp -s "$$1" "$$CRON_FILE" || return 1
+			CRON_SAVED_ATTRS="$$(stat -c '%a:%u:%g' "$$1")" || return 1
+			CRON_CURRENT_ATTRS="$$(stat -c '%a:%u:%g' "$$CRON_FILE")" || return 1
+			[ "$$CRON_SAVED_ATTRS" = "$$CRON_CURRENT_ATTRS" ]
+		}
 		trap 'rm -f "$$CRON_SNAPSHOT" "$$CRON_STAGE" "$$CRON_PUBLISHED"' EXIT
 		CRON_SNAPSHOT="$$(mktemp "$$CRON_FILE.asclash-prev.XXXXXX")" || exit 1
 		CRON_STAGE="$$(mktemp "$$CRON_FILE.asclash.XXXXXX")" || exit 1
@@ -310,13 +316,13 @@ fi
 			CRON_PUBLISHED="$$(mktemp "$$CRON_FILE.asclash-published.XXXXXX")" || exit 1
 			cp -p "$$CRON_STAGE" "$$CRON_PUBLISHED" || exit 1
 			: > "$$CRON_RETRY" || exit 1
-			cmp -s "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
+			cron_matches_file "$$CRON_SNAPSHOT" || exit 1
 			mv -f "$$CRON_STAGE" "$$CRON_FILE" || exit 1
 		fi
 		if [ -e "$$CRON_RETRY" ]; then
 			if ! /etc/init.d/cron restart >/dev/null 2>&1; then
 				# Restore only our own write, preserving any concurrent edit.
-				if [ -n "$$CRON_PUBLISHED" ] && cmp -s "$$CRON_PUBLISHED" "$$CRON_FILE"; then
+				if [ -n "$$CRON_PUBLISHED" ] && cron_matches_file "$$CRON_PUBLISHED"; then
 					mv -f "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
 					/etc/init.d/cron restart >/dev/null 2>&1 && rm -f "$$CRON_RETRY"
 				fi
