@@ -36,6 +36,10 @@ assert.equal(parseManual.parseApplyDiagnostics(''), null);
 assert.equal(parseManual.parseApplyDiagnostics('1700000000|restart|startup|done|../status').token, '');
 
 async function checkManualDiagnostics() {
+	assert.match(source, /E\('section', \{ id: 'asclash-diag-lists', class: '[^']*asclash-diagnostics-card' \}, \[\s*slots\.listsCard, E\('div', \{ class: '[^']*asclash-diagnostics-list-actions' \}, \[checkLists\]\), listAlert\.element\s*\]\)/,
+		'Rule-list check and its alert must live in the same card as the refreshed results');
+	assert.match(source, /\.asclash-diagnostics-help > div\s*\{[^}]*border-inline-start:[^}]*var\(--asclash-help-border\)[^}]*background:\s*var\(--asclash-help-tint\)/,
+		'Expanded FAQ uses the accent border and tint of the summary control');
 	const requests = [];
 	const E = (tag, attrs = {}, children = []) => ({
 		tag, attrs, children, dataset: {},

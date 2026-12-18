@@ -1090,7 +1090,7 @@ return view.extend({
 				E('span', { 'class': 'cbi-section-descr', 'style': 'margin:0;font-size:12px;line-height:18px;' }, compactDate(listDiagnostics.cycle.time || progressTime))
 			])
 		]);
-		const listsCard = E('section', { class: 'cbi-section asclash-diagnostics-card' }, [
+		const listsCard = E('div', {}, [
 			detailsPane(_('How to read the rule-list checks'), () => [
 				E('p', {}, _('List status is based on the last generation cycle and the presence of the expected firewall objects. A retained list means ASClash is still using the last successful result. Open the provider details or the journal to see which input failed.')),
 				E('p', {}, _('CIDR totals describe the generated data. Traffic counters and connection tests are separate checks.'))
@@ -1544,13 +1544,24 @@ return view.extend({
 				.asclash-diagnostics-help > summary::-webkit-details-marker { display:none; }
 				.asclash-diagnostics-help > summary::before { display:none; }
 				.asclash-diagnostics-help .asclash-diagnostics-heading { margin:0; }
+				.asclash-diagnostics-help {
+					--asclash-help-accent:${light ? '#5b368f' : '#d8baff'};
+					--asclash-help-border:${light ? '#8b63bb' : '#a57cd4'};
+					--asclash-help-tint:${light ? 'rgba(91,54,143,.07)' : 'rgba(203,166,255,.08)'};
+				}
 				.asclash-diagnostics-help-label {
-					margin-inline-start:auto; max-width:100%; padding:4px 8px; border:1px solid rgba(127,127,127,.35);
-					border-radius:4px; background:rgba(127,127,127,.08); color:${light ? '#5b368f' : '#d8baff'};
+					box-sizing:border-box; margin-inline-start:auto; max-width:100%; padding:4px 8px;
+					border:1px solid var(--asclash-help-border); border-radius:4px;
+					background:var(--asclash-help-tint); color:var(--asclash-help-accent);
 				}
 				.asclash-diagnostics-help-label::before { content:'▸'; margin-inline-end:5px; }
 				.asclash-diagnostics-help[open] .asclash-diagnostics-help-label::before { content:'▾'; }
-				.asclash-diagnostics-help > div { margin:8px 0; padding:8px 10px; border:1px solid rgba(127,127,127,.35); border-radius:4px; }
+				.asclash-diagnostics-help > div {
+					margin:8px 0; padding:10px 12px; border:1px solid rgba(127,127,127,.35);
+					border-inline-start:3px solid var(--asclash-help-border); border-radius:4px;
+					background:var(--asclash-help-tint); line-height:1.4;
+				}
+				.asclash-diagnostics-list-actions { margin-top:10px; }
 				.asclash-diagnostics-help p { margin:0; }
 				.asclash-diagnostics-help p + p { margin-top:6px; }
 				.asclash-diagnostics-detail-card {
@@ -1578,8 +1589,8 @@ return view.extend({
 				update(current, false);
 			})]),
 			E('div', { id: 'asclash-diag-network' }, [slots.modeCard, probeCard]),
-			E('div', { id: 'asclash-diag-lists' }, [
-				slots.listsCard, E('div', { class: 'asclash-diagnostics-actions' }, [checkLists]), listAlert.element
+			E('section', { id: 'asclash-diag-lists', class: 'cbi-section asclash-diagnostics-card' }, [
+				slots.listsCard, E('div', { class: 'asclash-diagnostics-actions asclash-diagnostics-list-actions' }, [checkLists]), listAlert.element
 			]),
 			E('div', { id: 'asclash-diag-events' }, [card(_('Recent events'),
 				E('div', { class: 'asclash-diagnostics-content' }, [slots.events, applyReport, journal]))]),
