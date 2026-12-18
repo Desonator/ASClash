@@ -3753,3 +3753,36 @@ msgstr "Служба запущена"
 
 msgid "Truncated UDP reply. TCP answered."
 msgstr "UDP-ответ усечён. Получен ответ по TCP."
+
+msgid "DNS and QUIC"
+msgstr "DNS и QUIC"
+
+msgid "Interface and assistants"
+msgstr "Интерфейс и помощники"
+
+msgid "Last firewall check: %s"
+msgstr "Последняя проверка файрвола: %s"
+
+msgid "Performance"
+msgstr "Производительность"
+
+msgid "QUIC allowed"
+msgstr "QUIC разрешён"
+
+msgid "QUIC blocked"
+msgstr "QUIC заблокирован"
+
+msgid "Restart required"
+msgstr "Требуется перезапуск"
+
+msgid "Save network settings before restarting. The alerts show when a restart is needed."
+msgstr "Перед перезапуском сохраните сетевые настройки. Уведомление подскажет, когда нужен перезапуск."
+
+msgid "Saved QUIC policy: %s"
+msgstr "Сохранённая настройка QUIC: %s"
+
+msgid "Saving and restarting"
+msgstr "Сохранение и перезапуск"
+
+msgid "Settings sections"
+msgstr "Разделы настроек"

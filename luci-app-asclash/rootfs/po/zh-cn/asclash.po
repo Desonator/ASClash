@@ -2921,3 +2921,36 @@ msgstr "服务运行中"
 
 msgid "Truncated UDP reply. TCP answered."
 msgstr "UDP 响应被截断。TCP 已返回响应。"
+
+msgid "DNS and QUIC"
+msgstr "DNS 与 QUIC"
+
+msgid "Interface and assistants"
+msgstr "界面与助手"
+
+msgid "Last firewall check: %s"
+msgstr "最近一次防火墙检查：%s"
+
+msgid "Performance"
+msgstr "性能"
+
+msgid "QUIC allowed"
+msgstr "允许 QUIC"
+
+msgid "QUIC blocked"
+msgstr "阻止 QUIC"
+
+msgid "Restart required"
+msgstr "需要重启"
+
+msgid "Save network settings before restarting. The alerts show when a restart is needed."
+msgstr "重启前请先保存网络设置。需要重启时会显示提示。"
+
+msgid "Saved QUIC policy: %s"
+msgstr "已保存的 QUIC 策略：%s"
+
+msgid "Saving and restarting"
+msgstr "保存和重启"
+
+msgid "Settings sections"
+msgstr "设置分区"

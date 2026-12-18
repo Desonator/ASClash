@@ -149,6 +149,7 @@ async function checkSettingsRestart() {
     const alerts = [];
     const checked = [{ value: 'wan' }];
     const saveFeedback = [];
+    const observed = [];
     let result = null;
     let liveReject = false;
     const mocks = {
@@ -172,6 +173,7 @@ async function checkSettingsRestart() {
             return result;
         } },
         showSaveFeedback: () => saveFeedback.push('updated'),
+        recordActiveQuic: blocked => observed.push(blocked),
         detectLanBridge: async () => 'br-lan', detectWanInterface: async () => 'wan',
         modeSelector: { querySelector: () => ({ value: 'exclude' }) },
         autoDetectOptions: { querySelector: () => ({ checked: false }) },
@@ -209,6 +211,7 @@ async function checkSettingsRestart() {
     await restart.click();
     assert.equal(isPending(), false);
     assert.deepEqual(saveFeedback, ['updated', 'updated']);
+    assert.deepEqual(observed, [true, false]);
     assert.deepEqual(checked, [{ value: 'wan-backup' }]);
     assert.equal(alerts.at(-1).tone, 'success');
     assert.equal(mocks.saveButton.disabled, false);
@@ -235,7 +238,8 @@ function checkInterfaceClearPlacement() {
 	const actions = makeButtons((tag, attrs, children) => ({ tag, attrs, children }), text => text,
 		selector, { children: 'Save Settings' }, { element: {} }, { element: {} });
 	assert.equal(selector.clear.children, 'Clear All Interfaces');
-	assert.deepEqual(actions.children[0].children.map(button => button.children), ['Save Settings', 'Restart Service']);
+	assert.deepEqual(actions.children.find(child => child.attrs.class === 'asclash-settings-actions')
+		.children.map(button => button.children), ['Save Settings', 'Restart Service']);
 	selector.clear.attrs.click();
 	assert.deepEqual(entries.map(entry => [entry.checked, entry.nextElementSibling.style.borderColor]),
 		[[false, 'default'], [false, 'auto']]);

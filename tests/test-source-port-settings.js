@@ -24,17 +24,16 @@ function E(tag, attrs, content) {
     return node;
 }
 const translate = s => s.includes('%s') ? { format: arg => s.replace('%s', arg) } : s;
-const create = new Function('E', '_', 'settingsFaq', 'settingsDisclosure', 'readSettingsSnapshot', 'view_asclash_utils',
+const create = new Function('E', '_', 'settingsFaq', 'readSettingsSnapshot', 'view_asclash_utils',
     `const PANEL_BORDER_ITEM = '#444', PANEL_ITEM_BG = '#222', PANEL_TEXT = '#ddd', SETTINGS_SUBHEADING_STYLE = '';
     const PANEL_BORDER = '#666';
     const settingsCardStyle = () => 'margin:10px;';
     ${slice('function normalizeDirectSourcePorts', 'async function loadSettings')}
-    ${slice('function uniqueGithubSubnetLists', 'function createBypassDisclosure')}
-    ${slice('function createBypassDisclosure', 'function updateDiagnosticsMenu')}
-    return { createDirectSourcePortsSection, createBypassDisclosure, createDirectSubnetsSection };`);
+    ${slice('function renderSettingsLayout', 'function uniqueGithubSubnetLists')}
+    ${slice('function uniqueGithubSubnetLists', 'function updateDiagnosticsMenu')}
+    return { createDirectSourcePortsSection, createDirectSubnetsSection, renderSettingsLayout, renderQuicPolicyStatus };`);
 const faq = (id, heading, details) => E('section', { id }, [heading, details]);
-const disclosure = (title, content) => E('details', { title }, content);
-const controls = create(E, translate, faq, disclosure);
+const controls = create(E, translate, faq);
 function find(node, predicate) {
     if (typeof node !== 'object' || node === null) return undefined;
     if (predicate(node)) return node;
@@ -43,9 +42,28 @@ function find(node, predicate) {
 const view = controls.createDirectSourcePortsSection('tcp:6881');
 const network = E('section', { id: 'subnet-card' }, 'Subnets');
 const github = E('section', { id: 'github-card' }, 'GitHub subnet list');
-const combined = controls.createBypassDisclosure({ cards: [network, github] }, view);
-assert.equal(combined.attrs.title, 'Traffic that bypasses the core');
-assert.deepEqual(combined.children[0].children.filter(node => node.tag !== 'hr'), [network, github, view.element]);
+const devices = E('section', { id: 'devices-card' }, 'Devices');
+const apply = E('div', { id: 'save-and-restart' });
+const footer = E('footer');
+const page = controls.renderSettingsLayout([
+    { key: 'bypass', title: 'Traffic that bypasses the core', content: [devices, network, github, view.element] },
+    { key: 'apply', title: 'Saving and restarting', content: [apply] }
+], footer);
+const [navigation, body] = page.children;
+assert.deepEqual(navigation.children.map(link => link.attrs.href), ['#asclash-settings-bypass', '#asclash-settings-apply']);
+assert.deepEqual(body.children[0].children.slice(1), [devices, network, github, view.element]);
+assert.equal(body.children[1].children[1], apply);
+assert.equal(body.children[2], footer);
+const quic = E('div');
+quic.replaceChildren = (...children) => { quic.children = children; };
+controls.renderQuicPolicyStatus(quic, true, false);
+assert.deepEqual(quic.children.map(child => child.children[0]),
+    ['Saved QUIC policy: QUIC blocked', 'Last firewall check: QUIC allowed', 'Restart required']);
+controls.renderQuicPolicyStatus(quic, true, null);
+assert.deepEqual(quic.children.map(child => child.children[0]),
+    ['Saved QUIC policy: QUIC blocked', 'Last firewall check: Not checked']);
+controls.renderQuicPolicyStatus(quic, true, true);
+assert.equal(quic.children.length, 2);
 const input = find(view.element, node => node.tag === 'input');
 const protocol = find(view.element, node => node.attrs['aria-label'] === 'Source port protocol');
 const add = find(view.element, node => node.tag === 'button' && node.children[0] === 'Add source ports');
@@ -88,7 +106,7 @@ async function testDirectSources() {
     const other = 'https://raw.githubusercontent.com/example/lists/main/extra.txt';
     const existing = [raw, alias, cdn].join(' ');
     let written;
-    const direct = create(E, translate, faq, disclosure,
+    const direct = create(E, translate, faq,
         async () => ({ content: 'DIRECT_SUBNETS_URL=' + existing + '\n', revisions: { settings: 'initial' } }),
         { ...utils, isLightTheme: () => true, async writeConfigFileChecked(_path, data) { written = data; return 'saved'; } }
     ).createDirectSubnetsSection('', existing, { revision: 'initial' });
