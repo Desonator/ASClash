@@ -3798,3 +3798,54 @@ msgstr "Контрольная сумма пакета ASClash подтверж�
 
 msgid "Verifying ASClash package checksum…"
 msgstr "Проверка контрольной суммы пакета ASClash…"
+
+msgid "All except excluded interfaces"
+msgstr "Все, кроме исключённых интерфейсов"
+
+msgid "Choose how TCP and UDP reach Mihomo and which interfaces ASClash processes."
+msgstr "Режим передачи TCP и UDP в Mihomo и выбор интерфейсов для перехвата."
+
+msgid "Choose how the router handles client DNS and QUIC traffic."
+msgstr "Перенаправление DNS, резолвер WAN и блокировка шифрованных протоколов."
+
+msgid "Choose which LuCI tools, helpers and configuration options are visible."
+msgstr "Видимость вкладок, помощники LuCI и параметры конфигурации."
+
+msgid "Configure flow offload and where rule and provider files are stored."
+msgstr "Ускорение потоков и место хранения правил и провайдеров."
+
+msgid "Device selection unavailable"
+msgstr "Выбор устройств недоступен"
+
+msgid "Devices: %d"
+msgstr "Устройства: %d"
+
+msgid "Diagnostics visibility unavailable"
+msgstr "Видимость диагностики неизвестна"
+
+msgid "DoT and DoQ blocking"
+msgstr "Блокировка DoT и DoQ"
+
+msgid "Enabled"
+msgstr "Включено"
+
+msgid "GitHub sources: %d"
+msgstr "Источники GitHub: %d"
+
+msgid "Lists stored in RAM"
+msgstr "Списки в RAM"
+
+msgid "Lists stored on disk"
+msgstr "Списки на накопителе"
+
+msgid "Select devices, destination subnets and source ports that bypass Mihomo."
+msgstr "Устройства, подсети назначения и исходные порты для прямого выхода."
+
+msgid "Selected interfaces only"
+msgstr "Только выбранные интерфейсы"
+
+msgid "Source ports: %d"
+msgstr "Исходные порты: %d"
+
+msgid "Subnets: %d"
+msgstr "Подсети: %d"

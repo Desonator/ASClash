@@ -31,7 +31,7 @@ const create = new Function('E', '_', 'settingsFaq', 'readSettingsSnapshot', 'vi
     ${slice('function normalizeDirectSourcePorts', 'async function loadSettings')}
     ${slice('function renderSettingsLayout', 'function uniqueGithubSubnetLists')}
     ${slice('function uniqueGithubSubnetLists', 'function updateDiagnosticsMenu')}
-    return { createDirectSourcePortsSection, createDirectSubnetsSection, renderSettingsLayout, renderQuicPolicyStatus };`);
+    return { createDirectSourcePortsSection, createDirectSubnetsSection, renderSettingsLayout, renderQuicPolicyStatus, revealSettingsField };`);
 const faq = (id, heading, details) => E('section', { id }, [heading, details]);
 const controls = create(E, translate, faq);
 function find(node, predicate) {
@@ -46,14 +46,34 @@ const devices = E('section', { id: 'devices-card' }, 'Devices');
 const apply = E('div', { id: 'save-and-restart' });
 const footer = E('footer');
 const page = controls.renderSettingsLayout([
-    { key: 'bypass', title: 'Traffic that bypasses the core', content: [devices, network, github, view.element] },
+    { key: 'bypass', title: 'Traffic that bypasses the core', description: 'Device, subnet and port rules',
+        selected: () => ['Source ports: ' + view.countPorts()], content: [devices, network, github, view.element] },
     { key: 'apply', title: 'Saving and restarting', content: [apply] }
 ], footer);
 const [navigation, body] = page.children;
 assert.deepEqual(navigation.children.map(link => link.attrs.href), ['#asclash-settings-bypass', '#asclash-settings-apply']);
-assert.deepEqual(body.children[0].children.slice(1), [devices, network, github, view.element]);
+const bypassGroup = body.children[0];
+assert.equal(bypassGroup.tag, 'details');
+assert.ok(!bypassGroup.open && !Object.hasOwn(bypassGroup.attrs, 'open'));
+assert.deepEqual(bypassGroup.children[1].children, [devices, network, github, view.element]);
+assert.equal(body.children[1].tag, 'section', 'Save and restart must always be visible');
 assert.equal(body.children[1].children[1], apply);
 assert.equal(body.children[2], footer);
+const summaryPortInput = view.input;
+const closedSummary = bypassGroup.children[0];
+summaryPortInput.value = '65535';
+bypassGroup.attrs.toggle();
+assert.equal(summaryPortInput.value, '65535', 'Summary reads must leave the draft intact');
+assert.ok(find(closedSummary, node => node.children[0] === 'Device, subnet and port rules'));
+assert.ok(find(closedSummary, node => node.children[0] === 'Source ports: 1'));
+summaryPortInput.value = '';
+navigation.children[0].attrs.click();
+assert.equal(bypassGroup.open, true);
+bypassGroup.open = false;
+summaryPortInput.closest = () => bypassGroup;
+controls.revealSettingsField(summaryPortInput);
+assert.equal(bypassGroup.open, true);
+assert.equal(summaryPortInput.focused, true);
 const quic = E('div');
 quic.replaceChildren = (...children) => { quic.children = children; };
 controls.renderQuicPolicyStatus(quic, true, false);
