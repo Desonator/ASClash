@@ -1207,7 +1207,7 @@ select_rule_provider_rows() {
 # byte-identical sets shared by different network/port rules. Exact CIDRs
 # already present in the ordinary generated list are removed.
 generate_grouped_port_sources() {
-    profile_run grouped_list generate_grouped_port_sources_impl
+    profile_run grouped_list generate_grouped_port_sources_impl "$@"
 }
 
 record_grouped_source_operand() {
@@ -1341,7 +1341,8 @@ generate_grouped_port_sources_impl() {
     [ -f "$CONFIG_FILE" ] || return 1
     mkdir -p /tmp/clash
 
-    local rules providers referenced_providers base_dir auto_file metadata rule provider network ports action ui_summary source_map ui_rows provider_ui_map provider_ui_counts
+    local rules providers referenced_providers base_dir metadata rule provider network ports action ui_summary source_map ui_rows provider_ui_map provider_ui_counts
+    local auto_file="${1:-}" auto_temp=""
     local grouped_captured_operand
     if [ -n "${grouped_source_capture_dir:-}" ]; then
         : > "$grouped_source_capture_dir/parser-rules" ||
@@ -1371,9 +1372,13 @@ generate_grouped_port_sources_impl() {
     # Grouped sources subtract the unconditional generated list. Its contents are
     # a dependency even when all grouped provider files remain unchanged.
     local auto_digest
-    auto_file="/tmp/clash/fakeip_auto_entries.$$"
-    if ! read_fakeip_whitelist_entries > "$auto_file" || ! auto_digest=$(md5sum < "$auto_file"); then
-        rm -f "$auto_file"
+    if [ -z "$auto_file" ]; then
+        auto_temp="/tmp/clash/fakeip_auto_entries.$$"
+        auto_file="$auto_temp"
+        read_fakeip_whitelist_entries > "$auto_file" || { rm -f "$auto_temp"; return 1; }
+    fi
+    if ! auto_digest=$(md5sum < "$auto_file"); then
+        [ -z "$auto_temp" ] || rm -f "$auto_temp"
         return 1
     fi
     digest_input="$digest_input\nauto=${auto_digest%% *}"
@@ -1392,7 +1397,7 @@ generate_grouped_port_sources_impl() {
     local digest_providers hashed_provider_rows
     if ! digest_providers=$(grouped_digest_provider_rows "$referenced_providers" "$required_top") ||
        ! hashed_provider_rows=$(firewall_provider_content_rows "$base_dir" "$digest_providers"); then
-        rm -f "$auto_file"
+        [ -z "$auto_temp" ] || rm -f "$auto_temp"
         return 1
     fi
     while IFS='|' read -r provider_hash _provider _behavior _type _path; do
@@ -1435,7 +1440,7 @@ EOF
         if [ -n "$expected_batch" ] && [ "${actual_batch%% *}" = "$expected_batch" ] &&
            [ "${cached_batch_digest%% *}" = "$(cat "$GROUPED_FAKEIP_BATCH_DIGEST_FILE" 2>/dev/null)" ]; then
             warn "Grouped providers unavailable ($missing_artifacts); reusing the previous complete batch"
-            rm -f "$auto_file"
+            [ -z "$auto_temp" ] || rm -f "$auto_temp"
             return 0
         fi
     fi
@@ -1453,12 +1458,12 @@ EOF
              [ "$grouped_rebuild_artifact_digest" = "$(grouped_source_artifact_digest)" ]; }; then
             msg "DEBUG: Grouped fakeip sources unchanged, skipping regeneration"
             [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'cache|grouped_list|hit\n' >> "$ASCLASH_PROFILE_FILE"
-            rm -f "$auto_file"
+            [ -z "$auto_temp" ] || rm -f "$auto_temp"
             return 0
         fi
     fi
     [ -z "$ASCLASH_PROFILE_FILE" ] || printf 'cache|grouped_list|miss\n' >> "$ASCLASH_PROFILE_FILE"
-    rm -f "${GROUPED_FAKEIP_DIGEST_FILE}.complete" || { rm -f "$auto_file"; return 1; }
+    rm -f "${GROUPED_FAKEIP_DIGEST_FILE}.complete" || { [ -z "$auto_temp" ] || rm -f "$auto_temp"; return 1; }
     : > "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
     metadata="/tmp/clash/fakeip_port_groups"
     summary="/tmp/clash/fakeip_port_rules_summary"
@@ -1530,7 +1535,7 @@ EOF
         fi
         if [ "$nested_rc" -ne 0 ]; then
             rm -f "$nested_raw" "$nested_source" "$nested_filtered"
-            [ "$nested_rc" -ne 3 ] || { rm -f "$auto_file"; return 1; }
+            [ "$nested_rc" -ne 3 ] || { [ -z "$auto_temp" ] || rm -f "$auto_temp"; return 1; }
             printf '%s|%s|parse-error\n' "$provider" "$full_path" >> "$GROUPED_FAKEIP_MISSING_SOURCES_FILE"
             continue
         fi
@@ -1708,15 +1713,17 @@ EOF
         printf 'timing|grouped_rule_loop|%s|%s\n' "$((artifacts_started - rules_started))" "$rules_rc" >> "$ASCLASH_PROFILE_FILE"
     fi
 
-    [ "$rules_rc" -eq 0 ] || { rm -f "$auto_file"; return "$rules_rc"; }
+    [ "$rules_rc" -eq 0 ] || { [ -z "$auto_temp" ] || rm -f "$auto_temp"; return "$rules_rc"; }
 
     local finalized_dir finalized_summary finalized_set
-    finalized_dir=$(mktemp -d /tmp/clash/.grouped-finalize.XXXXXX) || return 1
+    finalized_dir=$(mktemp -d /tmp/clash/.grouped-finalize.XXXXXX) || { [ -z "$auto_temp" ] || rm -f "$auto_temp"; return 1; }
     if ! profile_run grouped_finalize_go /opt/clash/lib/grouped-go/cidr-intersect finalize-grouped /tmp/clash "$finalized_dir" "$auto_file"; then
+        [ -z "$auto_temp" ] || rm -f "$auto_temp"
         rm -rf "$finalized_dir"
         warn "Could not finalize grouped CIDR artifacts"
         return 1
     fi
+    [ -z "$auto_temp" ] || rm -f "$auto_temp"
     # Stage the summary on its destination filesystem before publishing files.
     finalized_summary="${ui_summary}.tmp.$$"
     if ! cp "$finalized_dir/fakeip-port-summary.txt" "$finalized_summary" ||
@@ -1750,7 +1757,6 @@ EOF
     done
     if [ "${generated_groups:-0}" -gt "$GROUPED_FAKEIP_MAX_GROUPS" ] || [ "${generated_cidrs:-0}" -gt "$GROUPED_FAKEIP_MAX_CIDRS" ]; then
         warn "Grouped fakeip generation exceeds limits: groups=${generated_groups:-0}/${GROUPED_FAKEIP_MAX_GROUPS}, CIDRs=${generated_cidrs:-0}/${GROUPED_FAKEIP_MAX_CIDRS}"
-        rm -f "$auto_file"
         clear_grouped_port_artifacts
         return 1
     fi
@@ -1766,7 +1772,6 @@ EOF
        [ ! -s "$GROUPED_FAKEIP_MISSING_SOURCES_FILE" ]; then
         printf '%s\n' "$grouped_digest" > "$grouped_source_capture_dir/source-digest"
     fi
-    rm -f "$auto_file"
     rm -f "$source_map" "$ui_rows" "$provider_ui_map" "$provider_ui_counts" \
         /tmp/clash/fakeip_provider_ui_*.cidr
     local cleanup_rc=$?
@@ -4546,10 +4551,13 @@ fakeip_whitelist_source_key() {
 
 stage_fakeip_whitelist_entries() {
     local whitelist_tmp="${FAKEIP_WHITELIST_IPS_FILE}.tmp.$$"
-    local key_file="${FAKEIP_WHITELIST_IPS_FILE}.source-key" key previous after
+    local key_file="${FAKEIP_WHITELIST_IPS_FILE}.source-key" key previous after layout
+    grouped_whitelist_input=""
     key=$(fakeip_whitelist_source_key) || return 1
     if [ -f "$FAKEIP_WHITELIST_IPS_FILE" ] && [ -f "$key_file" ] &&
-       IFS= read -r previous < "$key_file" && [ "$previous" = "$key" ]; then
+       { IFS= read -r previous && IFS= read -r layout; } < "$key_file" &&
+       [ "$previous" = "$key" ] && { [ "$layout" = same ] || [ "$layout" = sorted ]; }; then
+        [ "$layout" != same ] || grouped_whitelist_input="$FAKEIP_WHITELIST_IPS_FILE"
         [ -z "${ASCLASH_PROFILE_FILE:-}" ] || printf 'cache|firewall_whitelist_stage|hit\n' >> "$ASCLASH_PROFILE_FILE"
         return 0
     fi
@@ -4561,9 +4569,16 @@ stage_fakeip_whitelist_entries() {
         rm -f "$whitelist_tmp" "${whitelist_tmp}.raw"
         return 1
     fi
+    # Grouped digests depend on the original byte order. Reuse the staged
+    # list only when sorting and deduplication preserved its exact contents.
+    layout=sorted
+    if cmp -s "${whitelist_tmp}.raw" "$FAKEIP_WHITELIST_IPS_FILE"; then
+        layout=same
+        grouped_whitelist_input="$FAKEIP_WHITELIST_IPS_FILE"
+    fi
     rm -f "${whitelist_tmp}.raw"
     # Publish the key only after the snapshot. A failed key write forces revalidation.
-    if ! printf '%s\n' "$key" > "${whitelist_tmp}.key" ||
+    if ! printf '%s\n%s\n' "$key" "$layout" > "${whitelist_tmp}.key" ||
        ! mv -f "${whitelist_tmp}.key" "$key_file"; then
         rm -f "${whitelist_tmp}.key"
     fi
@@ -4620,6 +4635,7 @@ apply_fakeip_whitelist_replacement() (
 )
 
 update_fakeip_whitelist_sets() {
+    local grouped_whitelist_input=""
     msg "DEBUG: Updating fakeip whitelist IP-CIDR sets..."
     [ -n "$ASCLASH_PROGRESS_ID" ] || ASCLASH_PROGRESS_ID="whitelist-$$"
     set_list_progress "building"
@@ -4701,7 +4717,7 @@ update_fakeip_whitelist_sets() {
     fi
     # The generator writes only files and logger summaries.  Keep any
     # accidental stdout from nested provider converters out of SSH output.
-    generate_grouped_port_sources >/dev/null || {
+    generate_grouped_port_sources "$grouped_whitelist_input" >/dev/null || {
         warn "Grouped IP-CIDR rule generation failed; refusing to update the active whitelist set"
         ASCLASH_FAKEIP_STATE="error"
         ASCLASH_GROUPED_STATE="error"
@@ -5105,6 +5121,7 @@ collect_firewall_server_ips() {
 }
 
 apply_firewall_policy() {
+    local grouped_whitelist_input=""
     local reason="$1"
     local restart_reuse_provider_evidence="${restart_reuse_provider_evidence:-}"
     if [ "$reason" = startup ]; then
@@ -5194,7 +5211,7 @@ apply_firewall_policy() {
             return 75
         fi
         profile_run firewall_whitelist_stage stage_fakeip_whitelist_entries || return 1
-        generate_grouped_port_sources >/dev/null || {
+        generate_grouped_port_sources "$grouped_whitelist_input" >/dev/null || {
             warn "Grouped IP-CIDR rule generation failed; refusing to start with an incomplete firewall policy"
             set_list_progress "failed"
             return 1
@@ -5711,7 +5728,7 @@ capture_restart_reuse_provider_rows() {
 }
 
 capture_restart_reuse_sources() {
-    local mode selected rows key policy
+    local mode selected rows key staged_key policy
     policy=$(extract_fake_ip_config) && live_fake_ip_policy_matches "${policy:-|}" || return 1
     mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") || return 1
     case "$mode" in tproxy|tun|mixed|redirect_tun|redirect_tproxy) ;; *) return 1 ;; esac
@@ -5724,7 +5741,9 @@ capture_restart_reuse_sources() {
         [ "$rows" = "$1" ] || return 1
     fi
     key=$(fakeip_whitelist_source_key) || return 1
-    [ "$key" = "$(cat "${FAKEIP_WHITELIST_IPS_FILE}.source-key" 2>/dev/null)" ] || return 1
+    [ -f "${FAKEIP_WHITELIST_IPS_FILE}.source-key" ] &&
+        IFS= read -r staged_key < "${FAKEIP_WHITELIST_IPS_FILE}.source-key" &&
+        [ "$key" = "$staged_key" ] || return 1
     printf 'whitelist|%s\n%s\n' "$key" "$rows"
     if [ -s "$firewall_config_snapshot/direct-source-ports" ]; then
         sed 's/^/source-port|/' "$firewall_config_snapshot/direct-source-ports" || return 1

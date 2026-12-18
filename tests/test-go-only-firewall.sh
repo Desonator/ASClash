@@ -65,7 +65,7 @@ FAKEIP_WHITELIST_IPS_FILE="$work/whitelist"
 FAKEIP_WHITELIST_DIGEST_FILE="$work/whitelist-digest"
 SETTINGS_FILE="$work/settings"
 printf '%s\n' 'PROXY_MODE=tproxy' > "$SETTINGS_FILE"
-printf '%s\n' source-key > "$FAKEIP_WHITELIST_IPS_FILE.source-key"
+printf '%s\n' source-key same > "$FAKEIP_WHITELIST_IPS_FILE.source-key"
 printf '%s\n' baseline > "$GROUPED_FAKEIP_DIGEST_FILE"
 cp "$GROUPED_FAKEIP_DIGEST_FILE" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
 
@@ -91,8 +91,11 @@ refresh_fakeip_whitelist_file() {
     [ "$FAKE_IP_FILTER_MODE" = blacklist ] || return 1
     FAKEIP_REFRESH_ISSUES= FAKEIP_REFRESH_FALLBACK=false FAKEIP_REFRESH_STATE=manual
 }
-stage_fakeip_whitelist_entries() { extract_proxy_ip_cidr_rules > "$FAKEIP_WHITELIST_IPS_FILE"; }
-generate_grouped_port_sources() { verify_projection; }
+stage_fakeip_whitelist_entries() {
+    extract_proxy_ip_cidr_rules > "$FAKEIP_WHITELIST_IPS_FILE" || return 1
+    grouped_whitelist_input="$FAKEIP_WHITELIST_IPS_FILE"
+}
+generate_grouped_port_sources() { [ "$1" = "$FAKEIP_WHITELIST_IPS_FILE" ] && verify_projection; }
 fakeip_whitelist_digest() { sha256sum < "$FAKEIP_WHITELIST_IPS_FILE" | cut -d' ' -f1; }
 verify_live_fakeip_whitelist() { [ -s "$work/plain-applied" ]; }
 verify_unchanged_grouped_policy() { :; }
