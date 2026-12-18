@@ -74,8 +74,8 @@ grep -Fxq 'ip -4 rule add pref 1001 fwmark 0x3 table 101' "$TEST_DIR/nft-calls"
 # Exercise the real route snapshot/restore on every mode without touching
 # the host network. Keep a foreign route and rule as negative controls.
 sed -n \
-    -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
-    -e '/^restart_tun_guard_tables() {/,/^}/p' \
+    -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' -e '/^TUN_FAIL_CLOSED_METRIC=/p' \
+    -e '/^restart_tun_guard_tables() {/,/^}/p' -e '/^tun_guard_tables() {/,/^}/p' -e '/^tun_fail_closed_guard_present() {/,/^}/p' -e '/^ensure_tun_fail_closed_guard() {/,/^}/p' \
     -e '/^snapshot_nft_policy_routes() (/,/^)/p' \
     -e '/^restore_nft_policy_routes() {/,/^}/p' \
     -e '/^setup_routing_rules() {/,/^}/p' \

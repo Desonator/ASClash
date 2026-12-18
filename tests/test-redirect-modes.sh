@@ -7,13 +7,13 @@ trap 'rm -rf "$work"' EXIT
 
 for fn in get_config_redirect_port apply_nft_tcp_redirect apply_nft_tproxy_proxy \
     apply_nft_marking_mangle setup_routing_rules teardown_routing_rules restart_tun_guard_tables \
-    active_nft_proxy_mode policy_routes_match_mode tun_route_fallback_unlocked tun_route_setup_unlocked \
+    active_nft_proxy_mode policy_routes_match_mode tun_guard_tables tun_fail_closed_guard_present ensure_tun_fail_closed_guard tun_route_fallback_unlocked tun_route_setup_unlocked \
     tun_route_ensure_policy_state tun_route_ensure_rule validate_policy_routing_state \
     repair_policy_routing_state policy_route_exists policy_rule_exists \
     apply_nft_output_rules apply_nft_interface_exclusion_output apply_nft_clash_exclusions_output; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done > "$work/functions"
-sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
+sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' -e '/^TUN_FAIL_CLOSED_METRIC=/p' \
     -e '/^snapshot_nft_policy_routes() (/,/^)/p' "$rules" >> "$work/functions"
 . "$work/functions"
 

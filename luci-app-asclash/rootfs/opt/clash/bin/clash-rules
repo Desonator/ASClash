@@ -279,6 +279,7 @@ TABLE_TUN_UDP="101"
 PREF_TPROXY="1000"
 PREF_TUN_UDP="1001"
 TUN_RESTART_GUARD_PROTOCOL=242
+TUN_FAIL_CLOSED_METRIC=42761
 # Tables 100/101 and rule priorities 1000/1001 are reserved for ASClash.
 # Keep these IDs unique if adding another policy-routing service to the router.
 
@@ -3504,26 +3505,47 @@ rollback_nft_rules() {
     return 1
 }
 
-restart_tun_guard_tables() {
-    local routes
+tun_guard_tables() {
+    local metric="$1" routes
     # Kernel protocol filtering keeps the guard identifiable across commands
     # and does not depend on local names for routing protocols.
     routes=$(ip -4 route show table all proto "$TUN_RESTART_GUARD_PROTOCOL") || return 1
-    printf '%s\n' "$routes" | awk -v tcp="$TABLE_TPROXY" -v udp="$TABLE_TUN_UDP" '
+    printf '%s\n' "$routes" | awk -v tcp="$TABLE_TPROXY" -v udp="$TABLE_TUN_UDP" -v wanted="$metric" '
         $1 == "unreachable" && $2 == "default" {
             table = metric = ""
             for (i = 3; i < NF; i++) {
                 if ($i == "table") table = $(i+1)
                 if ($i == "metric") metric = $(i+1)
             }
-            if ((table == tcp || table == udp) && metric == 42760) print table
+            if ((table == tcp || table == udp) && metric == wanted) print table
         }'
+}
+
+restart_tun_guard_tables() {
+    tun_guard_tables 42760
+}
+
+tun_fail_closed_guard_present() {
+    local routes
+    routes=$(tun_guard_tables "$TUN_FAIL_CLOSED_METRIC") || return 1
+    printf '%s\n' "$routes" | grep -Fxq -- "$1"
+}
+
+ensure_tun_fail_closed_guard() {
+    local table="$1"
+    tun_fail_closed_guard_present "$table" && return 0
+    # This route has no device dependency. Linux deletes the better
+    # clash-tun route on link removal; the mark must not fall through
+    # to the main table while the netifd handler is still waiting.
+    ip -4 route add unreachable default table "$table" metric "$TUN_FAIL_CLOSED_METRIC" \
+        proto "$TUN_RESTART_GUARD_PROTOCOL"
 }
 
 snapshot_nft_policy_routes() (
     local table routes
-    local guards
+    local guards fail_closed
     guards=$(restart_tun_guard_tables) || exit 1
+    fail_closed=$(tun_guard_tables "$TUN_FAIL_CLOSED_METRIC") || exit 1
     for table in "$TABLE_TPROXY" "$TABLE_TUN_UDP"; do
         routes=$(ip -4 route show table "$table" 2>/dev/null) || {
             # An unused routing table does not exist until the first route is added.
@@ -3537,6 +3559,9 @@ snapshot_nft_policy_routes() (
     done
     if [ -n "$guards" ]; then
         printf '%s\n' "$guards" | sed 's/$/|guard/'
+    fi
+    if [ -n "$fail_closed" ]; then
+        printf '%s\n' "$fail_closed" | sed 's/$/|fail-closed/'
     fi
     if policy_rule_exists "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY"; then
         printf '%s|rule\n' "$TABLE_TPROXY"
@@ -3555,6 +3580,7 @@ restore_nft_policy_routes() {
             tun) ip -4 route replace default dev clash-tun table "$table" || rc=1 ;;
             unreachable) ip -4 route replace unreachable default table "$table" || rc=1 ;;
             guard) ip -4 route add unreachable default metric 42760 table "$table" proto "$TUN_RESTART_GUARD_PROTOCOL" || rc=1 ;;
+            fail-closed) ensure_tun_fail_closed_guard "$table" || rc=1 ;;
             rule)
                 case "$table" in
                     "$TABLE_TPROXY") ip -4 rule add pref "$PREF_TPROXY" fwmark "$MARK_TPROXY" table "$table" || rc=1 ;;
@@ -4272,28 +4298,42 @@ policy_routes_match_mode() {
             expected=$(printf '%s\n' "$TABLE_TUN_UDP|local" "$TABLE_TUN_UDP|rule")
             ;;
         redirect_tun)
-            expected=$(printf '%s\n' "$TABLE_TUN_UDP|tun" "$TABLE_TUN_UDP|rule")
+            expected=$(printf '%s\n' "$TABLE_TUN_UDP|tun" "$TABLE_TUN_UDP|fail-closed" "$TABLE_TUN_UDP|rule")
             ;;
         tun)
-            expected=$(printf '%s\n' "$TABLE_TPROXY|tun" "$TABLE_TPROXY|rule")
+            expected=$(printf '%s\n' "$TABLE_TPROXY|tun" "$TABLE_TPROXY|fail-closed" "$TABLE_TPROXY|rule")
             ;;
         mixed)
             expected=$(printf '%s\n' "$TABLE_TPROXY|local" "$TABLE_TUN_UDP|tun" \
-                "$TABLE_TPROXY|rule" "$TABLE_TUN_UDP|rule")
+                "$TABLE_TUN_UDP|fail-closed" "$TABLE_TPROXY|rule" "$TABLE_TUN_UDP|rule")
             ;;
         tproxy)
             expected=$(printf '%s\n' "$TABLE_TPROXY|local" "$TABLE_TPROXY|rule")
             ;;
         *) return 1 ;;
     esac
+    if [ "${2:-}" = without-fail-closed ]; then
+        expected=$(printf '%s\n' "$expected" | sed '/|fail-closed$/d')
+    fi
     [ "$live" = "$expected" ]
 }
 
 setup_routing_rules() {
     # An update with the same verified mode must not tear down live routes.
     # Startup, mode changes, and stale/missing ASClash routes still reconcile.
-    if [ "${1:-}" = "$PROXY_MODE" ] && policy_routes_match_mode "$PROXY_MODE"; then
-        return 0
+    if [ "${1:-}" = "$PROXY_MODE" ]; then
+        policy_routes_match_mode "$PROXY_MODE" && return 0
+        # A running older build may have a healthy TUN route but no
+        # permanent guard yet. Add only the guard instead of replacing it.
+        local tun_table=""
+        case "$PROXY_MODE" in
+            tun) tun_table="$TABLE_TPROXY" ;;
+            mixed|redirect_tun) tun_table="$TABLE_TUN_UDP" ;;
+        esac
+        if [ -n "$tun_table" ] && policy_routes_match_mode "$PROXY_MODE" without-fail-closed; then
+            ensure_tun_fail_closed_guard "$tun_table"
+            return $?
+        fi
     fi
     # Keep setup idempotent and mode-safe across restarts/reloads.
     teardown_routing_rules || return 1
@@ -4303,6 +4343,7 @@ setup_routing_rules() {
             ip rule add pref "$PREF_TUN_UDP" fwmark "$MARK_TUN_UDP" table "$TABLE_TUN_UDP" 2>/dev/null
             ;;
         "tun")
+            ensure_tun_fail_closed_guard "$TABLE_TPROXY" || return 1
             # local default dev lo prevents marked packets from being
             # black-holed while clash-tun is still coming up; the hotplug
             # script replaces this with "default dev clash-tun" once the
@@ -4321,6 +4362,7 @@ setup_routing_rules() {
                 ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
                 ip rule add pref "$PREF_TPROXY" fwmark "$MARK_TPROXY" table "$TABLE_TPROXY" 2>/dev/null || return 1
             fi
+            ensure_tun_fail_closed_guard "$TABLE_TUN_UDP" || return 1
             # Keep marked UDP from falling through to the main table while
             # clash-tun is absent or being recreated.
             ip route replace unreachable default table "$TABLE_TUN_UDP" 2>/dev/null || return 1
@@ -4344,7 +4386,7 @@ setup_routing_rules() {
 # works correctly even if PROXY_MODE changed since start.
 teardown_routing_rules() {
     # Remove only the policy entries that match ASClash's route and rule signatures.
-    local routes table entry mark preference
+    local routes table entry mark preference fail_closed=""
     ip -4 rule show >/dev/null || return 1
     routes=$(snapshot_nft_policy_routes) || return 1
     [ -n "$routes" ] || return 0
@@ -4354,6 +4396,7 @@ teardown_routing_rules() {
             tun) ip -4 route del default dev clash-tun metric 0 table "$table" || return 1 ;;
             unreachable) ip -4 route del unreachable default metric 0 table "$table" || return 1 ;;
             guard) ip -4 route del unreachable default metric 42760 table "$table" proto "$TUN_RESTART_GUARD_PROTOCOL" || return 1 ;;
+            fail-closed) fail_closed="${fail_closed:+$fail_closed }$table" ;;
             rule)
                 if [ "$table" = "$TABLE_TPROXY" ]; then
                     mark="$MARK_TPROXY" preference="$PREF_TPROXY"
@@ -4368,6 +4411,11 @@ teardown_routing_rules() {
     done <<EOF
 $routes
 EOF
+    # Drop the terminal route only after ASClash's mark rules are gone.
+    for table in $fail_closed; do
+        ip -4 route del unreachable default table "$table" metric "$TUN_FAIL_CLOSED_METRIC" \
+            proto "$TUN_RESTART_GUARD_PROTOCOL" || return 1
+    done
     ip -4 rule show >/dev/null || return 1
     routes=$(snapshot_nft_policy_routes) || return 1
     [ -z "$routes" ] || { warn "ASClash policy routes are still present after cleanup"; return 1; }
@@ -4956,7 +5004,7 @@ tun_route_ensure_rule() {
 tun_route_ensure_policy_state() {
     case "$PROXY_MODE" in
         "tun")
-            ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
+            ensure_tun_fail_closed_guard "$TABLE_TPROXY" || return 1
             tun_route_ensure_rule "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY"
             ;;
         "mixed"|redirect_tun)
@@ -4964,7 +5012,7 @@ tun_route_ensure_policy_state() {
                 ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
                 tun_route_ensure_rule "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" || return 1
             fi
-            ip route replace unreachable default table "$TABLE_TUN_UDP" 2>/dev/null || return 1
+            ensure_tun_fail_closed_guard "$TABLE_TUN_UDP" || return 1
             tun_route_ensure_rule "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" || return 1
             ;;
     esac
@@ -5039,6 +5087,7 @@ tun_route_fallback_unlocked() {
         # A queued remove can arrive after the replacement device is up.
         return 0
     fi
+    ensure_tun_fail_closed_guard "$table" || return 1
     # The temporary restart guard has a nonzero metric and may be removed
     # before a replacement TUN device is ready.
     if ip -4 route show table "$table" 2>/dev/null |
@@ -5097,19 +5146,27 @@ validate_policy_routing_state() {
             return 1
         fi
     }
+    check_tun_fail_closed() {
+        tun_fail_closed_guard_present "$1" && return 0
+        [ "$report" != report ] || warn "Missing fail-closed TUN route: table=$1 mode=$mode"
+        return 1
+    }
     case "$mode" in
         redirect_tun)
-            check_policy_route "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "default dev clash-tun"
+            check_policy_route "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "default dev clash-tun" &&
+                check_tun_fail_closed "$TABLE_TUN_UDP"
             ;;
         redirect_tproxy)
             check_policy_route "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "local default dev lo"
             ;;
         "tun")
-            check_policy_route "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" "default dev clash-tun"
+            check_policy_route "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" "default dev clash-tun" &&
+                check_tun_fail_closed "$TABLE_TPROXY"
             ;;
         "mixed")
             check_policy_route "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" "local default dev lo" &&
-                check_policy_route "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "default dev clash-tun"
+                check_policy_route "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "default dev clash-tun" &&
+                check_tun_fail_closed "$TABLE_TUN_UDP"
             ;;
         *)
             check_policy_route "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" "local default dev lo"

@@ -60,8 +60,8 @@ done
 printf '%s\n' 'Firewall stop preserves routing and policy state on nft read/delete failures.'
 
 sed -n -e '/^recover_orphaned_policy_routes() {/,/^}/p' \
-    -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
-    -e '/^restart_tun_guard_tables() {/,/^}/p' \
+    -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' -e '/^TUN_FAIL_CLOSED_METRIC=/p' \
+    -e '/^restart_tun_guard_tables() {/,/^}/p' -e '/^tun_guard_tables() {/,/^}/p' -e '/^tun_fail_closed_guard_present() {/,/^}/p' -e '/^ensure_tun_fail_closed_guard() {/,/^}/p' \
     -e '/^teardown_routing_rules() {/,/^}/p' \
     -e '/^snapshot_nft_policy_routes() (/,/^)/p' \
     -e '/^policy_rule_exists() {/,/^}/p' \
