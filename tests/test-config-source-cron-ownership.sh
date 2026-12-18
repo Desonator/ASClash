@@ -26,6 +26,7 @@ fi
 EOF
 cat > "$work/bin/cron" <<'EOF'
 #!/bin/sh
+printf '%s\n' "$*" >> "$work/cron-calls"
 if [ -e "$work/edit-during-restart" ]; then
     rm "$work/edit-during-restart"
     printf '%s\n' '19 4 * * * /example-added-during-restart' >> "$work/crontabs/root"
@@ -70,7 +71,7 @@ sh "$work/worker" source sync-cron
 ' "$root/luci-app-asclash/Makefile" |
     sed -e "s|/etc/crontabs/root|$cron|" \
         -e "s|/etc/init.d/cron|$work/bin/cron|" \
-        -e "s|/var/run/asclash-source-cron.flock|$work/source-cron.flock|" > "$work/postrm"
+        -e "s|/var/run/asclash-source-cron|$work/source-cron|g" > "$work/postrm"
 grep -q 'ASCLASH:CONFIG-SOURCE' "$work/postrm"
 user_rules='6 4 * * * /usr/bin/flock -n /tmp/custom-rules.lock /opt/clash/bin/clash-rules update'
 printf '%s\n' "$user_job" "$user_rules" "# $rules_line" > "$work/expected"
@@ -139,6 +140,28 @@ cmp "$work/pre-postrm-lock-failure" "$cron"
 cmp "$work/expected-backup" "$work/clash/.dns_backup"
 run_postrm absent
 cmp "$work/expected" "$cron"
+
+printf '%s\n' "$rules_line" >> "$cron"
+: > "$work/cron-calls"
+: > "$work/fail-restart-once"
+if run_postrm absent 2>"$work/postrm-error"; then
+    echo 'postrm unexpectedly succeeded after cron restart failed' >&2
+    exit 1
+fi
+cmp "$work/expected" "$cron"
+[ "$(wc -l < "$work/cron-calls")" -eq 1 ]
+printf '%s\n' '11 6 * * * /example-added-after-removal' >> "$cron"
+cp "$cron" "$work/postrm-with-user-edit"
+run_postrm absent
+if [ "$(wc -l < "$work/cron-calls")" -ne 2 ]; then
+    echo 'postrm skipped a pending cron restart on retry' >&2
+    exit 1
+fi
+cmp "$work/postrm-with-user-edit" "$cron"
+[ ! -e "$work/source-cron.retry" ]
+run_postrm absent
+[ "$(wc -l < "$work/cron-calls")" -eq 2 ]
+cat "$work/expected" > "$cron"
 
 # Keep the stock firewall refresh, removing only the old recovery entry.
 "$REAL_AWK" '/^define .*\/postinst$/ { postinst=1 }
