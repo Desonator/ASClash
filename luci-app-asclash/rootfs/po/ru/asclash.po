@@ -3744,3 +3744,9 @@ msgstr "Последняя проверка DNS с роутера"
 
 msgid "Check rule lists"
 msgstr "Проверить списки правил"
+
+msgid "ASClash status"
+msgstr "Состояние ASClash"
+
+msgid "Service running"
+msgstr "Служба запущена"

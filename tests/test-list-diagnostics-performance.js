@@ -253,12 +253,24 @@ async function checkPolling() {
 	const summary = data => diagnostics.renderSections(data).summary;
 	const item = (data, target) => summary(data).items.find(entry => entry.target === target);
 	const stoppedSummary = summary(stopped);
-	assert.strictEqual(String(stoppedSummary.service), 'Stopped');
+	assert.strictEqual(String(stoppedSummary.service), 'Service stopped');
 	assert.strictEqual(String(stoppedSummary.api), 'Not checked');
 	assert(stoppedSummary.items.every(entry => entry.tone !== 'ok' || entry.target === 'events'));
 	assert.strictEqual(String(summary({ ...stopped, serviceRunning: null }).service), 'Not checked');
 	const running = { ...stopped, serviceRunning: true };
 	assert.strictEqual(String(summary(running).api), 'Problem');
+	const runtime = data => diagnostics.renderSections(data).overview.children[1].children
+		.find(row => row.attrs?.class === 'asclash-diagnostics-runtime').children;
+	for (const [data, expected] of [
+		[stopped, ['warning', 'unknown']],
+		[{ ...stopped, serviceRunning: null }, ['unknown', 'unknown']],
+		[running, ['ok', 'error']],
+		[{ ...running, api: { state: 'warning' } }, ['ok', 'warning']],
+		[{ ...running, api: { state: 'ok' } }, ['ok', 'ok']]
+	]) {
+		assert.deepStrictEqual(runtime(data).map(row => [String(row.children[0]), row.children[1].attrs['data-tone']]),
+			[['ASClash status', expected[0]], ['Mihomo API', expected[1]]]);
+	}
 	assert.strictEqual(String(summary(running).forceDns), 'Redirect rules installed');
 	assert.strictEqual(String(item(running, 'lists').label), 'Waiting for provider files');
 	assert.strictEqual(item(running, 'lists').tone, 'pending');
@@ -461,6 +473,9 @@ async function checkTrafficAndClipboard() {
 		{ execCommand: () => false })('manual report', field), false);
 	assert.strictEqual(field.value, 'manual report');
 	assert(!field.hidden);
+	assert.match(source, /E\('textarea', \{ class: 'asclash-diagnostics-report', readonly: '', hidden: ''/);
+	assert.match(source, /\.asclash-diagnostics-report\[hidden\]\s*\{[^}]*\bdisplay\s*:\s*none\b/,
+		'The LuCI theme can set display on textarea and override the browser default for hidden');
 
 	const menu = JSON.parse(fs.readFileSync(path.join(__dirname, '../luci-app-asclash/rootfs/usr/share/luci/menu.d/luci-app-asclash.json')));
 	const route = menu['admin/services/asclash/diagnostics'];

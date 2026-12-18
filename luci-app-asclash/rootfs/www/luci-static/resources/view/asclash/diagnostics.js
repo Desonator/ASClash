@@ -632,7 +632,7 @@ function formatDiagnosticsReport(summary, version, installedCore, application, d
 		line(_('Installed core'), [installedCore?.kind, safeVersion(installedCore?.version)].filter(Boolean).join(' ')),
 		line(_('Last successful check'), summary.checkedAt || _('Not checked')),
 		...(summary.stale ? [_('Diagnostics refresh failed')] : []),
-		line(_('Clash service'), summary.service), line(_('Mihomo API'), summary.api),
+		line(_('ASClash status'), summary.service), line(_('Mihomo API'), summary.api),
 		line(_('Configured mode'), summary.mode),
 		...summary.items.map(({ title, label }) => line(title, label)),
 		line(_('Forced DNS'), summary.forceDns),
@@ -1246,13 +1246,15 @@ return view.extend({
 			(data.wanDnsEnabled && data.wanDnsChecked && !data.wanDns) ||
 			(bypassConfigured && data.listener !== null && !bypassHealthy);
 		const recoveryLabel = view_asclash_utils.recoveryStatusLabel(recovery, serviceRunning);
-		const serviceLabel = serviceRunning == null ? _('Not checked') : serviceRunning ? _('Running') : _('Stopped');
-		const apiLabel = serviceRunning !== true ? _('Not checked') : api.state === 'ok' ? _('API reachable') :
-			api.state === 'error' ? _('Problem') : _('Not checked');
+		const serviceTone = serviceRunning == null ? 'unknown' : serviceRunning ? 'ok' : 'warning';
+		const serviceLabel = serviceRunning == null ? _('Not checked') : serviceRunning ? _('Service running') : _('Service stopped');
+		const apiTone = serviceRunning === true ? api.state : 'unknown';
+		const apiLabel = apiTone === 'ok' ? _('API reachable') : apiTone === 'error' ? _('Problem') :
+			apiTone === 'warning' ? _('Needs attention') : _('Not checked');
 		const routingLabel = serviceRunning !== true || routingOk === null ? _('Not checked') :
 			routingOk ? _('Consistent') : _('Mismatch');
 		const attention = [];
-		if (serviceRunning === false) attention.push(['warning', _('Clash service'), _('Service stopped'), 'network']);
+		if (serviceRunning === false) attention.push([serviceTone, _('ASClash status'), serviceLabel, 'network']);
 		if (serviceRunning === true) {
 			if (api.state !== 'ok') attention.push([api.state, _('Mihomo API'), api.detail || _('Not checked'), 'network']);
 			if (routingOk === false) attention.push(['error', _('Network mode'), routingLabel, 'network']);
@@ -1280,8 +1282,8 @@ return view.extend({
 		];
 		const overview = card(_('Overall status'), E('div', {}, [
 			E('div', { class: 'asclash-diagnostics-runtime' }, [
-				E('span', {}, [_('Clash service'), ' · ', E('strong', { 'data-diagnostics-service': '' }, serviceLabel)]),
-				E('span', {}, [_('Mihomo API'), ' · ', E('strong', { 'data-diagnostics-api': '' }, apiLabel)])
+				E('span', {}, [_('ASClash status'), statePill(serviceTone, serviceLabel)]),
+				E('span', {}, [_('Mihomo API'), statePill(apiTone, apiLabel)])
 			]),
 			attention.length ? E('ul', { class: 'asclash-diagnostics-attention' },
 				attention.map(([tone, label, detail, target]) => E('li', { 'data-state': tone }, [
@@ -1491,6 +1493,7 @@ return view.extend({
 				}
 				.asclash-diagnostics-overview small { opacity:.86; }
 				.asclash-diagnostics-runtime { display:flex; flex-wrap:wrap; gap:4px 14px; }
+				.asclash-diagnostics-runtime > span { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 7px; min-width:0; }
 				.asclash-diagnostics-attention {
 					margin:8px 0 0; padding:8px 10px; list-style:none; border:1px solid rgba(127,127,127,.3);
 					border-radius:5px;
@@ -1502,6 +1505,7 @@ return view.extend({
 				.asclash-diagnostics-event { padding:6px 0 6px 10px; border-inline-start:2px solid rgba(127,127,127,.4); }
 				.asclash-diagnostics-events { display:grid; gap:8px; }
 				.asclash-diagnostics-report { box-sizing:border-box; width:100%; max-width:100%; resize:vertical; }
+				.asclash-diagnostics-report[hidden] { display:none; }
 				@media (max-width:760px) { .asclash-diagnostics-overview { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 				@media (max-width:420px) { .asclash-diagnostics-overview { grid-template-columns:minmax(0,1fr); } }
 				.asclash-diagnostics-label { flex:1 1 8rem; min-width:0; overflow-wrap:break-word; }
@@ -1513,6 +1517,7 @@ return view.extend({
 				.asclash-diagnostics-pill[data-tone=ok] {
 					background:${light ? '#e5ede8' : '#2b3933'}; color:${light ? '#20392b' : '#d5e5db'};
 				}
+				.asclash-diagnostics-runtime .asclash-diagnostics-pill[data-tone=ok] { background:#146c43; color:#fff; }
 				.asclash-diagnostics-pill[data-tone=warning] { background:#87520f; }
 				.asclash-diagnostics-pill[data-tone=pending] { background:#28558c; }
 				.asclash-diagnostics-pill[data-tone=error] { background:#a61e32; }

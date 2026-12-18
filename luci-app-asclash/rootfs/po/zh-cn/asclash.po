@@ -2912,3 +2912,9 @@ msgstr "路由器最近一次 DNS 测试"
 
 msgid "Check rule lists"
 msgstr "检查规则列表"
+
+msgid "ASClash status"
+msgstr "ASClash 状态"
+
+msgid "Service running"
+msgstr "服务运行中"
