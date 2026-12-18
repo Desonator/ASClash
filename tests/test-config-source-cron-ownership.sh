@@ -33,6 +33,10 @@ if [ -e "$work/chmod-during-read" ]; then
         esac
     done
 fi
+if [ -e "$work/retarget-cron-during-read" ]; then
+    rm "$work/retarget-cron-during-read"
+    ln -sfn ../other-schedule "$work/crontabs/root"
+fi
 EOF
 cat > "$work/bin/cron" <<'EOF'
 #!/bin/sh
@@ -84,6 +88,39 @@ cmp "$work/expected" "$cron"
 [ -f "$work/source-cron.retry" ]
 sh "$work/worker" source sync-cron
 [ ! -e "$work/source-cron.retry" ]
+
+(
+    mv "$cron" "$work/regular-cron"
+    printf '%s\n' "$source_line" "$user_job" > "$work/linked-schedule"
+    chmod 0640 "$work/linked-schedule"
+    cp "$work/linked-schedule" "$work/schedule-before"
+    ln -s ../linked-schedule "$cron"
+
+    : > "$work/fail-restart-once"
+    if sh "$work/worker" source sync-cron; then exit 1; fi
+    [ "$(readlink "$cron")" = ../linked-schedule ]
+    cmp "$work/schedule-before" "$work/linked-schedule"
+    sh "$work/worker" source sync-cron
+    [ "$(readlink "$cron")" = ../linked-schedule ]
+    [ "$(stat -c %a "$work/linked-schedule")" = 640 ]
+    printf '%s\n' "$user_job" > "$work/linked-expected"
+    cmp "$work/linked-expected" "$work/linked-schedule"
+
+    cp "$work/schedule-before" "$work/linked-schedule"
+    printf '%s\n' '6 4 * * * /example-other-task' > "$work/other-schedule"
+    cp "$work/other-schedule" "$work/other-expected"
+    : > "$work/retarget-cron-during-read"
+    if sh "$work/worker" source sync-cron; then exit 1; fi
+    [ "$(readlink "$cron")" = ../other-schedule ]
+    cmp "$work/schedule-before" "$work/linked-schedule"
+    cmp "$work/other-expected" "$work/other-schedule"
+
+    ln -sfn ../missing-schedule "$cron"
+    if sh "$work/worker" source sync-cron; then exit 1; fi
+    [ "$(readlink "$cron")" = ../missing-schedule ]
+    [ ! -e "$work/missing-schedule" ]
+    mv -f "$work/regular-cron" "$cron"
+)
 
 printf '%s\n' "$source_line" "$user_job" > "$cron"
 chmod 0640 "$cron"
