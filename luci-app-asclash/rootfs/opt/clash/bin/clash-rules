@@ -3333,9 +3333,6 @@ apply_nft_output_rules() {
     local fake_ip_filter_mode="$2"
     local fake_ip_range="$3"
 
-    # Apply interface exclusions for output traffic
-    apply_nft_interface_exclusion_output "$excluded_interfaces"
-
     # Exclude already marked packets
     nft add rule inet clash output meta mark "$MARK_CLASH_ROUTING" return
     nft add rule inet clash output meta mark and 0xff00 != 0 return
@@ -3372,15 +3369,19 @@ apply_nft_output_rules() {
     if [ -n "$fake_ip_range" ]; then
         nft add rule inet clash output ip daddr "$fake_ip_range" meta mark 0 meta l4proto tcp counter meta mark set "$MARK_TPROXY"
         nft add rule inet clash output ip daddr "$fake_ip_range" meta l4proto udp counter meta mark set "$output_udp_mark"
-        msg "DEBUG: OUTPUT: Marking applied only for fake-ip range: $fake_ip_range"
+        msg "DEBUG: OUTPUT: Marked synthetic Fake-IP destinations for $fake_ip_range"
+    fi
 
-        # Additionally mark locally generated traffic to fakeip whitelist
-        # IP-CIDR entries before root bypass.
-        if is_ipcidr_whitelist_mode "$fake_ip_filter_mode"; then
-            nft add rule inet clash output ip daddr @fakeip_whitelist meta mark 0 meta l4proto tcp counter meta mark set "$MARK_TPROXY"
-            nft add rule inet clash output ip daddr @fakeip_whitelist meta l4proto udp counter meta mark set "$output_udp_mark"
-            msg "DEBUG: OUTPUT: Marking also applied for fakeip whitelist IP-CIDR nft set"
-        fi
+    # A local packet to a synthetic Fake-IP initially follows the default
+    # route, which can point to an excluded WAN. Apply its mark before the
+    # interface return so the OUTPUT route hook can reroute it to the core.
+    # The WAN exclusion still takes precedence over real-IP CIDR interception.
+    apply_nft_interface_exclusion_output "$excluded_interfaces" || return 1
+
+    if [ -n "$fake_ip_range" ] && is_ipcidr_whitelist_mode "$fake_ip_filter_mode"; then
+        nft add rule inet clash output ip daddr @fakeip_whitelist meta mark 0 meta l4proto tcp counter meta mark set "$MARK_TPROXY"
+        nft add rule inet clash output ip daddr @fakeip_whitelist meta mark 0 meta l4proto udp counter meta mark set "$output_udp_mark"
+        msg "DEBUG: OUTPUT: Marking also applied for fakeip whitelist IP-CIDR nft set"
     fi
 
     # Apply Clash exclusions after fake-ip marking, so root-originated requests
