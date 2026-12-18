@@ -1311,8 +1311,9 @@ recover_watch_sync() {
 recover_watch_stop() {
 	local status registration
 	status=$(ubus call service list '{"name":"asclash-recovery"}') || return 1
-	registration=$(jsonfilter -s "$status" -e '@["asclash-recovery"]') || registration=""
-	if [ -n "$registration" ]; then
+	if [ "$(printf '%s\n' "$status" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')" != '{}' ]; then
+		registration=$(jsonfilter -s "$status" -e '@["asclash-recovery"]') || return 1
+		case "$registration" in \{*\}) ;; *) return 1 ;; esac
 		ubus call service delete '{"name":"asclash-recovery"}' >/dev/null || return 1
 	fi
 	rm -f "$RECOVERY_STATUS_FILE"

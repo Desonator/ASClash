@@ -25,7 +25,9 @@ ubus() {
         'list:{"name":"clash"}') [ "$locked" = true ]; printf '%s\n' "$core" ;;
         'list:{"name":"asclash-recovery"}') printf '%s\n' "$watch" ;;
         'set:{"name":"asclash-recovery",'*) printf '%s\n' "$4" > "$work/start" ;;
-        'delete:{"name":"asclash-recovery"}') : > "$work/stop" ;;
+        'delete:{"name":"asclash-recovery"}')
+            [ "${STOP_FAILS:-false}" = false ] || return 1
+            : > "$work/stop" ;;
         *) return 1 ;;
     esac
 }
@@ -33,20 +35,25 @@ jsonfilter() {
     case "$2:$4" in
         'running:@.clash.instances.*.running') echo true ;;
         'retrying:@.clash.instances.*.running') echo false ;;
-        'registered:@["asclash-recovery"]') echo '{}' ;;
+        "$live_watch":'@["asclash-recovery"]')
+            [ "${WATCH_UNREADABLE:-false}" = false ] || return 1
+            printf '%s\n' '{"instances":{"timer":{"running":true}}}' ;;
         *) return 1 ;;
     esac
 }
 core=absent
-watch=unregistered
+live_watch='{"asclash-recovery":{"instances":{"timer":{"running":true}}}}'
+watch=$(printf '{\n\t\n}')
 recover_watch_sync
 [ ! -e "$work/start" ]
 [ "$(cat "$work/empty-core-checks")" = pass ]
 cleanup_fails=true recover_watch_sync
 grep -Fq '"/opt/clash/bin/asclash-recovery-watch","60"' "$work/start"
 rm "$work/start"
+touch "$RECOVERY_STATUS_FILE"
 recover_watch_stop
 [ ! -e "$work/stop" ]
+[ ! -e "$RECOVERY_STATUS_FILE" ]
 for core in running retrying; do
     recover_watch_sync
     grep -Fq '/opt/clash/bin/asclash-recovery-watch' "$work/start"
@@ -60,8 +67,14 @@ for state in "$DNS_COLD_RETRY" "$DNS_BACKUP_FILE"; do
     rm "$work/start" "$state"
 done
 [ "$(wc -l < "$work/empty-core-checks")" -eq 2 ]
-watch=registered
-touch "$RECOVERY_STATUS_FILE"
+watch=$live_watch
+printf '%s\n' '123|monitoring||' > "$RECOVERY_STATUS_FILE"
+if WATCH_UNREADABLE=true recover_watch_stop; then exit 1; fi
+[ ! -e "$work/stop" ]
+grep -Fxq '123|monitoring||' "$RECOVERY_STATUS_FILE"
+if STOP_FAILS=true recover_watch_stop; then exit 1; fi
+[ ! -e "$work/stop" ]
+grep -Fxq '123|monitoring||' "$RECOVERY_STATUS_FILE"
 recover_watch_stop
 [ -f "$work/stop" ]
 [ ! -e "$RECOVERY_STATUS_FILE" ]
