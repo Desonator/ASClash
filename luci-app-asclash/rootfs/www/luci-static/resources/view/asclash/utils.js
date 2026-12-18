@@ -386,9 +386,15 @@ async function getRecoveryStatus() {
         if (services?.['asclash-recovery']?.instances?.timer?.running !== true)
             return { state: 'inactive' };
         const raw = await L.resolveDefault(fs.read('/tmp/asclash-recovery-status'), '');
-        const [checkedAt, state, eventAt, event] = raw.trim().split('|');
-        return { state: ['waiting-wan', 'dns-fallback', 'error'].includes(state) ? state : 'monitoring',
-            checkedAt: Number(checkedAt) || 0, eventAt: Number(eventAt) || 0, event };
+        const [timestamp, state, eventAt, event] = raw.trim().split('|');
+        const checkedAt = Number(timestamp);
+        const age = Math.floor(Date.now() / 1000) - checkedAt;
+        if (!Number.isSafeInteger(checkedAt) || checkedAt <= 0 || age < -60 ||
+            !['monitoring', 'waiting-wan', 'dns-fallback', 'error'].includes(state))
+            return { state: 'unknown' };
+        // The watchdog normally checks once a minute. Allow time for a held service lock.
+        return { state: age > 180 ? 'stale' : state,
+            checkedAt, eventAt: Number(eventAt) || 0, event };
     } catch (_error) {
         return { state: 'unknown' };
     }
@@ -398,6 +404,7 @@ function recoveryStatusLabel(status, serviceRunning) {
     const labels = {
         inactive: _('Recovery monitor inactive'),
         unknown: _('Recovery status unavailable'),
+        stale: _('Recovery status is stale'),
         monitoring: _('Recovery monitoring active'),
         'waiting-wan': _('Waiting for WAN'),
         'dns-fallback': _('Using dnsmasq fallback'),

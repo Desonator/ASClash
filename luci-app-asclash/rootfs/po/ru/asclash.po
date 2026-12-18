@@ -3637,6 +3637,9 @@ msgstr "Сторож восстановления не запущен"
 msgid "Recovery status unavailable"
 msgstr "Статус восстановления недоступен"
 
+msgid "Recovery status is stale"
+msgstr "Статус восстановления устарел"
+
 msgid "Recovery monitoring active"
 msgstr "Контроль восстановления активен"
 

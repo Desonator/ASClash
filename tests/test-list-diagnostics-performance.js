@@ -305,24 +305,39 @@ async function checkPolling() {
 		utils.indexOf("async function waitForServiceStatus(")) + "\nreturn getClashRunning;")(async () => { throw Error("RPC unavailable"); });
 	assert.strictEqual(await getClashRunning(), false);
 	assert.strictEqual(await getClashRunning(null), null);
-	const loadRecovery = new Function('callServiceList', 'fs', 'L', '_', utils.slice(utils.indexOf('async function getRecoveryStatus('),
+	const loadRecovery = new Function('callServiceList', 'fs', 'L', '_', 'Date', utils.slice(utils.indexOf('async function getRecoveryStatus('),
 		utils.indexOf('async function waitForServiceStatus(')) + '\nreturn { getRecoveryStatus, recoveryStatusLabel };');
 	let monitorActive = false;
 	let reads = 0;
+	let now = 102;
+	let recoveryReport = '42|dns-fallback|40|dns-fallback\n';
 	const recovery = loadRecovery(async name => {
 		assert.equal(name, 'asclash-recovery');
 		return { [name]: { instances: { timer: { running: monitorActive } } } };
 	}, { read: async path => {
 		assert.equal(path, '/tmp/asclash-recovery-status');
 		reads++;
-		return '42|dns-fallback|40|dns-fallback\n';
-	} }, { resolveDefault: (promise, fallback) => promise.catch(() => fallback) }, key => key);
+		return recoveryReport;
+	} }, { resolveDefault: (promise, fallback) => promise.catch(() => fallback) }, key => key, { now: () => now * 1000 });
 	assert.deepStrictEqual(await recovery.getRecoveryStatus(), { state: 'inactive' });
 	assert.equal(reads, 0);
 	monitorActive = true;
 	const fallback = await recovery.getRecoveryStatus();
 	assert.deepStrictEqual(fallback, { state: 'dns-fallback', checkedAt: 42, eventAt: 40, event: 'dns-fallback' });
 	assert.equal(recovery.recoveryStatusLabel(fallback, true), 'Using dnsmasq fallback');
+	recoveryReport = '42|waiting-wan|40|dns-fallback\n';
+	now = 42 + 180;
+	assert.strictEqual((await recovery.getRecoveryStatus()).state, 'waiting-wan');
+	now++;
+	const staleRecovery = await recovery.getRecoveryStatus();
+	assert.deepStrictEqual(staleRecovery, { state: 'stale', checkedAt: 42, eventAt: 40, event: 'dns-fallback' });
+	assert.equal(recovery.recoveryStatusLabel(staleRecovery, true), 'Recovery status is stale');
+	assert.match(String(item({ ...refreshed, recovery: staleRecovery }, 'events').detail), /^Last recovery check: .+/);
+	now = 3600;
+	recoveryReport = '3661|waiting-wan||\n';
+	assert.deepStrictEqual(await recovery.getRecoveryStatus(), { state: 'unknown' });
+	recoveryReport = '';
+	assert.deepStrictEqual(await recovery.getRecoveryStatus(), { state: 'unknown' });
 	assert.equal(recovery.recoveryStatusLabel({ state: 'monitoring', event: 'network-restored' }, false),
 		'Interception released after failure');
 	const recoveryData = { ...refreshed, recovery: fallback };
