@@ -1379,7 +1379,7 @@ recover_bypass_dns_lan() (
 )
 
 recover_core() {
-	local status running respawn cleanup_failed=0
+	local status running instances cleanup_failed=0
 	if [ "${1:-}" = watch ]; then
 		recover_watch_check
 		return $?
@@ -1431,9 +1431,13 @@ recover_core() {
 	fi
 	[ "$running" = false ] || return 0
 	# procd keeps the respawn object while retries are active and removes
-	# it after the final failure. A stopped instance alone is insufficient.
-	respawn=$(jsonfilter -s "$status" -e '@.clash.instances.*.respawn.retry') || respawn=""
-	[ -z "$respawn" ] || return 0
+	# it after the final failure. Require a readable instance snapshot.
+	instances=$(jsonfilter -s "$status" -e '@.clash.instances') || return 0
+	case "$instances" in
+		*'"respawn"'*) return 0 ;;
+		\{*\}) ;;
+		*) return 0 ;;
+	esac
 	msg "WARNING: Clash exhausted its restart attempts; restoring normal networking"
 	# The core has already exited. Release interception even if DNS fails
 	# to restart, and keep the failed instance registered for the next retry.

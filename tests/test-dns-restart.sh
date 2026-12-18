@@ -81,7 +81,13 @@ start() {
             'triggers-only:@.clash') printf '%s\n' '{"triggers":[]}' ;;
             'unknown-instance:@.clash'|'instances-unreadable:@.clash') printf '%s\n' '{"instances":{"instance1":{}}}' ;;
             'unknown-instance:@.clash.instances') printf '%s\n' '{"instance1":{}}' ;;
-            'retrying:@.clash.instances.*.respawn.retry') printf '%s\n' 5 ;;
+            'retrying:@.clash.instances.*.respawn.retry')
+                [ "${RETRY_UNREADABLE:-false}" = false ] || return 1
+                printf '%s\n' 5 ;;
+            'retrying:@.clash.instances')
+                [ "${INSTANCES_UNREADABLE:-false}" = false ] || return 1
+                printf '%s\n' '{"core":{"running":false,"respawn":{"retry":5}}}' ;;
+            'failed:@.clash.instances') printf '%s\n' '{"core":{"running":false}}' ;;
             'retrying:@.clash.instances.*.running'|'failed:@.clash.instances.*.running')
                 printf '%s\n' false ;;
             *) return 1 ;;
@@ -118,6 +124,11 @@ start() {
         recover_core
         [ ! -s "$work/calls" ]
     done
+    state=retrying
+    RETRY_UNREADABLE=true recover_core
+    [ ! -s "$work/calls" ]
+    RETRY_UNREADABLE=true INSTANCES_UNREADABLE=true recover_core
+    [ ! -s "$work/calls" ]
     state=unavailable
     if recover_core || [ -s "$work/calls" ]; then exit 1; fi
 
