@@ -88,6 +88,10 @@ run_postrm() (
             *) return 1 ;;
         esac
     }
+    flock() {
+        [ "${POSTRM_LOCK_FAILS:-false}" = false ] || return 1
+        command flock "$@"
+    }
     rm() {
         for file do
             case "$file" in
@@ -120,6 +124,21 @@ for watch_state in delete-failed list-failed absent present; do
     cmp "$work/expected-backup" "$work/clash/.dns_backup"
 done
 [ -e "$work/timer-deleted" ]
+
+cat "$work/expected" > "$cron"
+printf '%s\n' "$source_line" "$rules_line" >> "$cron"
+cp "$cron" "$work/pre-postrm-lock-failure"
+printf '%s\n' '123|monitoring||' > "$work/recovery-status"
+if POSTRM_LOCK_FAILS=true run_postrm absent 2>"$work/postrm-error"; then
+    echo 'postrm unexpectedly succeeded after failing to lock crontab' >&2
+    exit 1
+fi
+grep -Fq 'could not clean up scheduled cron jobs' "$work/postrm-error"
+cmp "$work/pre-postrm-lock-failure" "$cron"
+[ ! -e "$work/recovery-status" ]
+cmp "$work/expected-backup" "$work/clash/.dns_backup"
+run_postrm absent
+cmp "$work/expected" "$cron"
 
 # Keep the stock firewall refresh, removing only the old recovery entry.
 "$REAL_AWK" '/^define .*\/postinst$/ { postinst=1 }

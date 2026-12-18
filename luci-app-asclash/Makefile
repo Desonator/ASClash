@@ -332,14 +332,14 @@ define Package/$(PKG_NAME)/postrm
 [ "$${PKG_UPGRADE:-}" != "1" ] || exit 0
 [ "$${1:-}" != "upgrade" ] || exit 0
 [ -n "$$IPKG_INSTROOT" ] || {
-	RECOVERY_STOP_RC=0
+	POSTRM_RC=0
 	if WATCH_STATUS=$$(ubus call service list '{"name":"asclash-recovery"}') &&
 	   { [ "$$(printf '%s\n' "$$WATCH_STATUS" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $$0 }')" = '{}' ] ||
 	     ubus call service delete '{"name":"asclash-recovery"}' >/dev/null; }; then
-		rm -f /tmp/asclash-recovery-status || RECOVERY_STOP_RC=1
+		rm -f /tmp/asclash-recovery-status || POSTRM_RC=1
 	else
 		echo "ASClash: could not stop the DNS recovery timer" >&2
-		RECOVERY_STOP_RC=1
+		POSTRM_RC=1
 	fi
 	# Remove the exact cron entries emitted by ASClash releases.
 	CRON_FILE="/etc/crontabs/root"
@@ -369,7 +369,10 @@ define Package/$(PKG_NAME)/postrm
 		cmp -s "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
 		mv -f "$$CRON_STAGE" "$$CRON_FILE" || exit 1
 		/etc/init.d/cron restart >/dev/null 2>&1
-	) || true
+	) || {
+		echo "ASClash: could not clean up scheduled cron jobs" >&2
+		POSTRM_RC=1
+	}
 
 	rm -f /opt/clash/ruleset
 	# Keep a remaining .dns_backup for recovery if DNS rollback failed.
@@ -380,7 +383,7 @@ define Package/$(PKG_NAME)/postrm
 	rm -f /etc/hotplug.d/iface/40-clash
 	rm -f /etc/hotplug.d/net/99-clash-tun
 	rm -f /etc/apk/protected_paths.d/asclash.list /etc/apk/protected_paths.d/ssclash.list || exit 1
-	exit "$$RECOVERY_STOP_RC"
+	exit "$$POSTRM_RC"
 }
 endef
 
