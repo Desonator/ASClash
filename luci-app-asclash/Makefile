@@ -108,6 +108,9 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_DIR) $(1)/opt/clash
 	$(INSTALL_DATA) ./rootfs/opt/clash/config.yaml $(1)/opt/clash/
 
+	$(INSTALL_DIR) $(1)/usr/share/nftables.d/ruleset-post
+	$(INSTALL_DATA) ./rootfs/usr/share/nftables.d/ruleset-post/90-asclash-tun.nft $(1)/usr/share/nftables.d/ruleset-post/
+
 	$(INSTALL_DIR) $(1)/usr/share/asclash/default-ui
 	$(CP) ./rootfs/opt/clash/ui/* $(1)/usr/share/asclash/default-ui/
 

@@ -5501,34 +5501,15 @@ apply_firewall_policy() {
     [ "$rebuild_confirmed" = true ] || verification=" grouped=unconfirmed"
     msg "${log_prefix}Firewall policy applied: reason=$reason nft=$firewall_nft_result mode=$PROXY_MODE interfaces=$MODE LAN=${DETECTED_LAN:-unknown} WAN=${DETECTED_WAN:-unknown} fake-ip=${fake_ip_range:-off} filter=${fake_ip_filter_mode:-none} CIDR=$cidr_count$verification"
 
-    # Register a fw4 include hook so our clash-tun forward accept rules survive
-    # any future firewall reload. When fw4 restarts it wipes the inet fw4 table
-    # (dropping our asclash-fwd rules) but leaves ip rules/routes and the inet
-    # clash table intact. The include file causes fw4 to call repair_forward_rules
-    # after it rebuilds its own tables. Only active in TUN/MIXED modes.
+    # Keep TUN forwarding in fw4's own reload transaction without writing
+    # the shared UCI firewall package (which can contain other staged edits).
     case "$PROXY_MODE" in
-        "tun"|"mixed"|redirect_tun)
-            mkdir -p /var/etc
-            # Remove the old include name during the package-name migration.
-            uci -q delete firewall.ssclash 2>/dev/null || true
-            rm -f /var/etc/ssclash.include
-            cat > /var/etc/asclash.include <<-'FW4EOF'
-if ! CLASH_RULES_QUIET=1 /opt/clash/bin/clash-rules repair_forward_rules reload 2>/dev/null; then
-    logger -p daemon.warn -t asclash-fw4 "TUN forwarding repair failed after firewall reload"
-fi
-FW4EOF
-            uci -q batch <<-'UCI_EOF'
-delete firewall.asclash
-set firewall.asclash=include
-set firewall.asclash.path=/var/etc/asclash.include
-set firewall.asclash.fw4_compatible=1
-commit firewall
-UCI_EOF
-            msg "DEBUG: Registered fw4 include hook: /var/etc/asclash.include"
+        tun|mixed|redirect_tun)
+            install_firewall_reload_hook || warn "Could not register persistent TUN forwarding rules"
             ;;
         *)
             if [ "${firewall_restart_requested:-false}" = true ]; then
-                remove_firewall_reload_hook
+                remove_firewall_reload_hook || warn "Could not remove the TUN firewall reload hook"
             fi
             ;;
     esac
@@ -5558,12 +5539,82 @@ UCI_EOF
     fi
 }
 
+write_firewall_hook_file() {
+    local file="$1" tmp
+    tmp=$(mktemp "$file.tmp.XXXXXX") || return 1
+    if ! cat > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    if cmp -s "$tmp" "$file"; then
+        rm -f "$tmp"
+    elif ! mv -f "$tmp" "$file"; then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+sync_legacy_firewall_reload_hooks() {
+    local enable="$1" section file installed=false rc=0
+    for section in asclash ssclash; do
+        file="/var/etc/$section.include"
+        if [ "$(uci -q get "firewall.$section")" != include ] ||
+           [ "$(uci -q get "firewall.$section.path")" != "$file" ]; then
+            rm -f "$file" || rc=1
+            continue
+        fi
+        case "$(uci -q get "firewall.$section.enabled")" in
+            0|false|no|off) rm -f "$file" || rc=1; continue ;;
+        esac
+        if [ "$enable" = true ] && [ "$installed" = false ]; then
+            # Honor installations that explicitly disabled automatic
+            # includes, but only reuse an existing compatible UCI hook.
+            if [ "$(uci -q get "firewall.$section.fw4_compatible")" = 1 ]; then
+                if write_firewall_hook_file "$file" <<-'FW4EOF'
+if ! CLASH_RULES_QUIET=1 /opt/clash/bin/clash-rules repair_forward_rules reload 2>/dev/null; then
+    logger -p daemon.warn -t asclash-fw4 "TUN forwarding repair failed after firewall reload"
+fi
+FW4EOF
+                then
+                    installed=true
+                else
+                    rc=1
+                fi
+                continue
+            fi
+        fi
+        # Leave the old UCI entry alone. An inert file prevents it from
+        # calling the repair path or warning about a missing script.
+        printf '%s\n' '# Legacy ASClash include; no runtime rules here.' |
+            write_firewall_hook_file "$file" || rc=1
+    done
+    [ "$enable" = false ] || [ "$installed" = true ] || return 1
+    return "$rc"
+}
+
+install_firewall_reload_hook() {
+    mkdir -p /var/etc || return 1
+    case "$(uci -q get 'firewall.@defaults[0].auto_includes')" in
+        0|false|no|off)
+            rm -f /var/etc/asclash-tun-forward.nft || return 1
+            sync_legacy_firewall_reload_hooks true
+            return $?
+            ;;
+    esac
+    # The packaged ruleset-post drop-in includes this volatile file only
+    # while a TUN mode is active. It is part of the same nft transaction.
+    write_firewall_hook_file /var/etc/asclash-tun-forward.nft <<-'NFT_EOF' || return 1
+insert rule inet fw4 input iifname "clash-tun" accept comment "asclash-fwd"
+insert rule inet fw4 forward iifname "clash-tun" accept comment "asclash-fwd"
+insert rule inet fw4 forward oifname "clash-tun" accept comment "asclash-fwd"
+NFT_EOF
+    sync_legacy_firewall_reload_hooks false
+}
+
 remove_firewall_reload_hook() {
-    # Delete the UCI entry first so fw4 cannot call a missing include file.
-    uci -q delete firewall.asclash 2>/dev/null
-    uci -q delete firewall.ssclash 2>/dev/null
-    uci -q commit firewall 2>/dev/null
-    rm -f /var/etc/asclash.include /var/etc/ssclash.include
+    rm -f /var/etc/asclash-tun-forward.nft || return 1
+    [ -d /var/etc ] || return 0
+    sync_legacy_firewall_reload_hooks false
 }
 
 stop_unlocked() {
@@ -5586,6 +5637,7 @@ stop_unlocked() {
             fi
         fi
         rm -f "$GROUPED_REFRESH_POLICY_FILE"
+        remove_firewall_reload_hook || warn "Could not remove the TUN firewall reload hook"
         teardown_nft_tun_forward_rules
         teardown_routing_rules || return 1
         msg "DEBUG: nftables rules removed successfully"
@@ -5593,8 +5645,6 @@ stop_unlocked() {
         msg "ERROR: nftables/firewall4 is unavailable"
         return 1
     fi
-
-    remove_firewall_reload_hook
 
     restore_bridge_nf_call
 

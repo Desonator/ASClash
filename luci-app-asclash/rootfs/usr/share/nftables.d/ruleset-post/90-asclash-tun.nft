@@ -1,0 +1,2 @@
+# ASClash keeps the include absent when TUN forwarding is inactive.
+include "/var/etc/asclash-tun-forward.nf[t]"
