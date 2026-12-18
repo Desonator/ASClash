@@ -6,6 +6,7 @@ trap 'rm -rf "$work"' EXIT
 init="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 sed -n -e '/^complete_clash_start() {/,/^}/p' -e '/^activate_clash_dns() {/,/^}/p' \
     -e '/^report_clash_startup() {/,/^}/p' \
+    -e '/^clash_procd_has_no_instances() {/,/^}/p' \
     -e '/^recover_wan() {/,/^}/p' -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' \
     -e '/^recover_running_dns() {/,/^}/p' -e '/^dns_health_record() (/,/^)/p' \
     -e '/^dnsmasq_settings_fingerprint() {/,/^}/p' "$init" > "$work/functions"
@@ -41,6 +42,11 @@ jsonfilter() {
         '{"active":true}:@.clash.instances.*.running') printf '%s\n' true ;;
         '{"clash":{"instances":{}}}:@.clash') printf '%s\n' '{"instances":{}}' ;;
         '{"clash":{"instances":{}}}:@.clash.instances') printf '%s\n' '{}' ;;
+        '{"clash":{"instances":{"core":{"running":true}}}}:@.clash') printf '%s\n' '{"instances":{"core":{"running":true}}}' ;;
+        '{"clash":{"instances":{"core":{"running":true}}}}:@.clash.instances')
+            [ "${INSTANCES_UNREADABLE:-false}" = false ] || return 1
+            printf '%s\n' '{"core":{"running":true}}' ;;
+        '{"clash":{"triggers":[]}}:@.clash') printf '%s\n' '{"triggers":[]}' ;;
         *) return 1 ;;
     esac
 }
@@ -123,6 +129,26 @@ registration='{"active":true}'
 recover_wan
 [ -e "$DNS_COLD_RETRY" ]
 rm -f "$DNS_COLD_RETRY"
+
+# If procd metadata cannot be read, keep the only retry available until the
+# router can confirm that procd has no registered Clash instance.
+(
+    : > "$work/calls"
+    : > "$DNS_COLD_RETRY"
+    registration='{"clash":{"instances":{"core":{"running":true}}}}'
+    route='default via 192.0.2.1 dev wan0'
+    INSTANCES_UNREADABLE=true recover_wan
+    [ -f "$DNS_COLD_RETRY" ]
+    [ ! -s "$work/calls" ]
+    recover_wan
+    [ -f "$DNS_COLD_RETRY" ]
+    [ ! -s "$work/calls" ]
+    registration='{"clash":{"triggers":[]}}'
+    recover_wan
+    recover_wan
+    [ ! -e "$DNS_COLD_RETRY" ]
+    expect_calls start
+)
 
 # Two consecutive upstream failures on the same live core fall back to
 # dnsmasq; healthy recovery takes no service restart or cleanup.

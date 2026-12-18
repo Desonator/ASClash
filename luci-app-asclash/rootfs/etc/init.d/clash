@@ -1183,18 +1183,25 @@ apply_dns_and_confirm_policy() (
 	return 0
 )
 
+clash_procd_has_no_instances() {
+	local status="$1" registration instances
+	[ "$(printf '%s\n' "$status" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')" != '{}' ] || return 0
+	registration=$(jsonfilter -s "$status" -e '@.clash') || return 1
+	case "$registration" in \{*\}) ;; *) return 1 ;; esac
+	# procd can register triggers before it creates the instances member.
+	case "$registration" in *'"instances"'*) ;; *) return 0 ;; esac
+	instances=$(jsonfilter -s "$status" -e '@.clash.instances') || return 1
+	[ "$(printf '%s\n' "$instances" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')" = '{}' ]
+}
+
 recover_wan() {
-	local status instances
+	local status
 	[ -f "$DNS_COLD_RETRY" ] || return 0
 	procd_lock
 	[ -f "$DNS_COLD_RETRY" ] || return 0
 	status=$(ubus call service list '{"name":"clash"}') || return 1
 	# Respect procd respawn and explicit stop; only restart an absent instance.
-	if [ "$(printf '%s\n' "$status" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')" != '{}' ]; then
-		jsonfilter -s "$status" -e '@.clash' >/dev/null || return 0
-		instances=$(jsonfilter -s "$status" -e '@.clash.instances' | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')
-		case "$instances" in ''|'{}') ;; *) return 0 ;; esac
-	fi
+	clash_procd_has_no_instances "$status" || return 0
 	ip -4 route show default | awk '
 		$1 == "default" && $0 !~ / (linkdown|dead)( |$)/ {
 			for (i=2; i<NF; i++) if ($i=="dev" && $(i+1)!="lo" && $(i+1)!="clash-tun") found=1
@@ -1372,7 +1379,7 @@ recover_bypass_dns_lan() (
 )
 
 recover_core() {
-	local status running respawn instances cleanup_failed=0
+	local status running respawn cleanup_failed=0
 	if [ "${1:-}" = watch ]; then
 		recover_watch_check
 		return $?
@@ -1398,11 +1405,7 @@ recover_core() {
 		fi
 		# An early startup failure can leave only the service triggers in
 		# procd. Make sure there is no instance before touching DNS.
-		if [ "$(printf '%s\n' "$status" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')" != '{}' ]; then
-			jsonfilter -s "$status" -e '@.clash' >/dev/null || return 0
-			instances=$(jsonfilter -s "$status" -e '@.clash.instances' | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')
-			case "$instances" in ''|'{}') ;; *) return 0 ;; esac
-		fi
+		clash_procd_has_no_instances "$status" || return 0
 		if [ ! -f "$DNS_BACKUP_FILE" ]; then
 			# DNS may be disabled while ASClash still owns an active firewall.
 			local tables bypass

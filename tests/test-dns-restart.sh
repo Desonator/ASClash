@@ -10,6 +10,7 @@ sed -n -e '/^activate_clash_dns() {/,/^}/p' -e '/^restart_prepared() {/,/^}/p' \
     -e '/^stop_service() {/,/^}/p' -e '/^validate_clash_config() {/,/^}/p' -e '/^start_service() {/,/^}/p' \
     -e '/^wait_for_clash_runtime() {/,/^}/p' -e '/^service_started() {/,/^}/p' \
     -e '/^complete_clash_start() {/,/^}/p' -e '/^report_clash_startup() {/,/^}/p' \
+    -e '/^clash_procd_has_no_instances() {/,/^}/p' \
     -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
 recover_bypass_dns_lan() { :; }
@@ -77,7 +78,8 @@ start() {
     jsonfilter() {
         case "$2:$4" in
             'running:@.clash.instances.*.running') printf '%s\n' true ;;
-            'triggers-only:@.clash'|'unknown-instance:@.clash') printf '%s\n' '{}' ;;
+            'triggers-only:@.clash') printf '%s\n' '{"triggers":[]}' ;;
+            'unknown-instance:@.clash'|'instances-unreadable:@.clash') printf '%s\n' '{"instances":{"instance1":{}}}' ;;
             'unknown-instance:@.clash.instances') printf '%s\n' '{"instance1":{}}' ;;
             'retrying:@.clash.instances.*.respawn.retry') printf '%s\n' 5 ;;
             'retrying:@.clash.instances.*.running'|'failed:@.clash.instances.*.running')
@@ -112,7 +114,7 @@ start() {
     cmp "$work/expected" "$work/calls"
     : > "$work/calls"
     touch "$DNS_BACKUP_FILE"
-    for state in running retrying unknown-instance invalid; do
+    for state in running retrying unknown-instance instances-unreadable invalid; do
         recover_core
         [ ! -s "$work/calls" ]
     done
