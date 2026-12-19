@@ -3206,6 +3206,14 @@ wan_dns_listener_status() {
     printf 'wan-dns|127.0.0.1:%s|%s\n' "$DEVICE_BYPASS_DNS_PORT" "$upstream"
 }
 
+wan_dns_loopback_degraded() {
+    local status args
+    status=$(ubus call service list '{"name":"asclash-bypass-dns"}') || return 1
+    args=$(printf '%s\n' "$status" |
+        jsonfilter -e '@["asclash-bypass-dns"].instances.*.command[*]') || return 1
+    printf '%s\n' "$args" | grep -Fxq -- --asclash-wan-no-ipv4
+}
+
 diagnostic_bypass_dns_target() {
     local status address device_bypass_sources="" device_bypass_interface=""
     if status=$(wan_dns_listener_status); then
@@ -7118,6 +7126,9 @@ case "$1" in
         ;;
     wan-dns-owned-loopback)
         load_all_settings_once
+        if [ "${2:-}" = degraded ]; then
+            wan_dns_loopback_degraded || exit 1
+        fi
         wan_dns_listener_args loopback >/dev/null
         exit $?
         ;;

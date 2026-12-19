@@ -9,6 +9,7 @@ sed -n -e '/^device_bypass_dns_listening() {/,/^}/p' \
        -e '/^asclash_bypass_dns_owned() {/,/^}/p' \
        -e '/^wan_dns_listener_args() {/,/^}/p' \
        -e '/^wan_dns_listener_status() {/,/^}/p' \
+       -e '/^wan_dns_loopback_degraded() {/,/^}/p' \
        -e '/^prepare_device_bypass() {/,/^}/p' \
        -e '/^diagnostic_bypass_dns_target() {/,/^}/p' "$rules" |
     sed "s@/proc/\$pid@$work/\$pid@g" > "$work/functions"
@@ -27,7 +28,15 @@ emit_sockets() {
     printf 'udp 0 0 %s:1053 0.0.0.0:* %s/dnsmasq\n' "$1" "${3:-$2}"
 }
 ubus() { [ "$4" = '{"name":"asclash-bypass-dns"}' ]; echo 456; }
-jsonfilter() { cat; }
+jsonfilter() {
+    case "$*" in
+        *.command*)
+            [ ! -f "$work/procd-read-error" ] || return 1
+            cat "$work/procd-command"
+            ;;
+        *) cat ;;
+    esac
+}
 netstat() { emit_sockets 127.0.0.1 123; }
 [ "$(wan_dns_listener_status)" = 'wan-dns|127.0.0.1:1053|192.0.2.53' ]
 [ "$(diagnostic_bypass_dns_target)" = '127.0.0.1:1053' ]
@@ -35,6 +44,13 @@ printf '%s\000' /usr/sbin/dnsmasq --pid-file=/var/run/asclash-bypass-dns.pid \
     --listen-address=127.0.0.1 > "$work/123/cmdline"
 wan_dns_listener_args loopback >/dev/null
 if wan_dns_listener_status; then exit 1; fi
+printf '%s\n' '--asclash-wan-device=wan-new' '--asclash-wan-no-ipv4' > "$work/procd-command"
+wan_dns_loopback_degraded
+touch "$work/procd-read-error"
+if wan_dns_loopback_degraded; then exit 1; fi
+rm "$work/procd-read-error"
+printf '%s\n' '--asclash-wan-device=wan-new' '--server=192.0.2.53' > "$work/procd-command"
+if wan_dns_loopback_degraded; then exit 1; fi
 owned_args
 if wan_dns_listener_status loopback; then exit 1; fi
 owned_args --listen-address=127.0.0.1

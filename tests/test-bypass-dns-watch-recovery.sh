@@ -12,6 +12,7 @@ sed -n -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' -e '
         -e "s@/var/run/asclash-lan-dns-recover.flock@$work/recovery.lock@g" > "$work/recover"
 sed -n '/^start_service() {/,/^}/p' "$bypass" |
     sed -e "s@/tmp/clash/device-bypass.suspended@$marker@g" \
+        -e "s@/opt/clash/bin/clash-rules@$work/rules@g" \
         -e "s@/opt/clash/settings@$work/settings@g" > "$work/start"
 cat > "$work/rules" <<'RULES'
 #!/bin/sh
@@ -19,6 +20,9 @@ case "$*" in
     device-bypass-selected) test -f "$FIXTURE/selected" ;;
     'wan-dns-ready loopback') test -f "$FIXTURE/owned" && test ! -f "$FIXTURE/degraded" ;;
     wan-dns-owned-loopback) test -f "$FIXTURE/owned" ;;
+    'wan-dns-owned-loopback degraded')
+        test -f "$FIXTURE/owned" && test -f "$FIXTURE/degraded"
+        ;;
     device-bypass-ready) test -f "$FIXTURE/active-lan" ;;
     device-bypass-recover)
         printf '%s\n' restore-nft >> "$FIXTURE/calls"
@@ -42,6 +46,10 @@ bypass_dns_parameters() {
         return 2
     fi
     bypass_dns_upstreams=192.0.2.53
+    if [ ! -f "$FIXTURE/selected" ]; then
+        if [ -f "$FIXTURE/concurrent-wan" ]; then rm -f "$FIXTURE/degraded"; fi
+        return 0
+    fi
     if [ -f "$FIXTURE/local-ready" ]; then
         bypass_dns_interface=br-lan
         bypass_dns_domain=lan
@@ -60,7 +68,10 @@ procd_open_instance() { :; }
 procd_set_param() {
     if [ "$1" = command ]; then printf '%s\n' "$@" > "$FIXTURE/candidate"; fi
 }
-procd_close_instance() { printf '%s\n' published >> "$FIXTURE/calls"; }
+procd_close_instance() {
+    printf '%s\n' published >> "$FIXTURE/calls"
+    rm -f "$FIXTURE/degraded"
+}
 start_service
 INIT
 chmod +x "$work/rules" "$work/init"
@@ -130,10 +141,44 @@ test "$(cat "$work/calls")" = restore-nft
 test ! -e "$marker"
 printf '%s\n' 'WAN-only DNS promoted to a guarded LAN listener after dnsmasq recovery, without a network event.'
 
+# Standalone WAN DNS has no DIRECT marker. Recover only an owned degraded
+# listener and keep it on loopback after IPv4 DNS becomes available.
+rm "$work/selected" "$work/candidate" "$work/owned"
+: > "$work/calls"
+touch "$work/degraded" "$work/no-fresh-dns"
+recover_core watch
+test ! -s "$work/calls"
+touch "$work/owned"
+printf '%s\n' WAN_DNS_ENABLED=false > "$SETTINGS_FILE"
+recover_core watch
+test ! -s "$work/calls"
+printf '%s\n' WAN_DNS_ENABLED=true > "$SETTINGS_FILE"
+recover_core watch
+test ! -e "$work/candidate"
+rm "$work/no-fresh-dns"
+touch "$work/concurrent-wan"
+recover_core watch
+test ! -e "$work/candidate"
+rm "$work/concurrent-wan"
+touch "$work/degraded"
+recover_core watch
+if [ ! -f "$work/candidate" ]; then
+    echo 'Standalone WAN DNS did not recover after IPv4 DNS returned' >&2
+    exit 1
+fi
+grep -Fxq -- '--server=192.0.2.53' "$work/candidate"
+grep -Fxq -- '--listen-address=127.0.0.1' "$work/candidate"
+if grep -q '^--interface=' "$work/candidate"; then exit 1; fi
+test ! -e "$marker"
+recover_core watch
+test "$(grep -c '^published$' "$work/calls")" -eq 1
+
 # DIRECT-only: no LAN listener survived the failure, no WAN-only listener
 # exists, and the main local zone is healthy again without LAN hotplug.
 printf '%s\n' WAN_DNS_ENABLED=false > "$SETTINGS_FILE"
+: > "$work/selected"
 printf '%s\n' suspended > "$marker"
+: > "$work/calls"
 rm -f "$work/owned" "$work/candidate" "$work/active-lan"
 recover_core watch
 grep -Fxq -- '--interface=br-lan' "$work/candidate"
