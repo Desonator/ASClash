@@ -2905,8 +2905,11 @@ apply_nft_force_dns_redirect() {
     [ "$FORCE_DNS_REDIRECT" = "true" ] || return 0
 
     local dnsmasq_port
-    dnsmasq_port=$(uci get dhcp.@dnsmasq[0].port 2>/dev/null)
-    [ -n "$dnsmasq_port" ] || dnsmasq_port="53"
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
+    dnsmasq_port=$(dnsmasq_read_option port 53) || {
+        warn "Could not read the dnsmasq port; keeping the current firewall policy"
+        return 1
+    }
     if [ "$dnsmasq_port" != "53" ]; then
         warn "Forced DNS redirect is not applied: dnsmasq listens on port '$dnsmasq_port' instead of 53"
         return 0

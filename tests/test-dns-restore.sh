@@ -7,8 +7,7 @@ export CLASH_DIR="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
-sed -n -e '/^dnsmasq_option_is_absent() {/,/^}/p' -e '/^dnsmasq_read_option() {/,/^}/p' \
-    -e '/^dnsmasq_restore_option() {/,/^}/p' -e '/^dnsmasq_option_matches_backup() {/,/^}/p' \
+sed -n -e '/^dnsmasq_restore_option() {/,/^}/p' -e '/^dnsmasq_option_matches_backup() {/,/^}/p' \
     -e '/^dnsmasq_read_servers() {/,/^}/p' -e '/^restore_dns() {/,/^}/p' \
     -e '/^restore_dnsmasq() {/,/^}/p' "$INIT_SCRIPT" > "$TEST_DIR/restore.sh"
 sed -n -e '/^write_dns_backup() {/,/^}/p' -e '/^general_dns_servers() {/,/^}/p' \

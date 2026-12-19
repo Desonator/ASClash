@@ -15,6 +15,17 @@ unshare -Urn sh -eu -c '
     uci() {
         case "$*" in
             "get network.wan.device") printf "%s\n" wan-configured ;;
+            "get dhcp.@dnsmasq[0].port"|"-q get dhcp.@dnsmasq[0].port")
+                [ "${fail_port_read:-false}" = false ] && [ -n "${fixture_port:-}" ] || return 1
+                printf "%s\n" "$fixture_port"
+                ;;
+            "-q show dhcp.@dnsmasq[0]")
+                [ "${fail_section_read:-false}" = false ] || return 1
+                printf "%s\n" "dhcp.cfg0001=dnsmasq"
+                if [ -n "${fixture_port:-}" ]; then
+                    printf "%s\n" "dhcp.cfg0001.port=$fixture_port"
+                fi
+                ;;
             *) printf "%s\n" 53 ;;
         esac
     }
@@ -31,6 +42,7 @@ unshare -Urn sh -eu -c '
         esac
     }
     msg() { :; }
+    warn() { :; }
     MODE=exclude FORCE_DNS_REDIRECT=true AUTO_DETECT_WAN=true
     DETECTED_WAN=wan-old EXCLUDED_INTERFACES=guest-excluded
     ip link set lo up
@@ -66,6 +78,21 @@ unshare -Urn sh -eu -c '
     test "$(DETECTED_WAN= get_excluded_interfaces)" = "$(printf "%s\n" guest-excluded wan-configured)"
     ip route add default dev wan-old metric 10
     ip route add default dev wan-backup metric 200
+    if fixture_port=5353 fail_port_read=true apply_nft_force_dns_redirect; then
+        echo "Failed UCI port read unexpectedly enabled forced DNS" >&2
+        exit 1
+    fi
+    if fail_section_read=true apply_nft_force_dns_redirect; then
+        echo "Unreadable UCI section unexpectedly enabled forced DNS" >&2
+        exit 1
+    fi
+    fixture_port=5353 apply_nft_force_dns_redirect
+    fixture_port=0 apply_nft_force_dns_redirect
+    if nft list chain inet clash dns_redirect >/dev/null 2>&1; then
+        echo "Unexpected DNS redirect when port 53 was not confirmed" >&2
+        exit 1
+    fi
+    # A readable section without an explicit port selects the default.
     apply_nft_force_dns_redirect
     # Initial policy excludes both WANs before any forced redirect.
     assert_guard() {

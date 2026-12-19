@@ -1,4 +1,25 @@
 # Shared, read-only DNS listener and uplink checks.
+dnsmasq_option_is_absent() {
+	local option="$1" section
+	section=$(uci -q show 'dhcp.@dnsmasq[0]') || return 1
+	printf '%s\n' "$section" | awk -F= -v option="$option" '
+		/^dhcp\.[^.]+=dnsmasq$/ { found = 1 }
+		$1 ~ /^dhcp\.[^.]+\.[^.]+$/ && split($1, path, /\./) == 3 && path[3] == option { present = 1 }
+		END { exit !(found && !present) }
+	'
+}
+
+dnsmasq_read_option() {
+	local option="$1" value
+	if value=$(uci -q get "dhcp.@dnsmasq[0].$option"); then
+		printf '%s\n' "$value"
+		return 0
+	fi
+	# A failed get is safe to treat as absent only if a readable section confirms it.
+	dnsmasq_option_is_absent "$option" || return 1
+	printf '%s\n' "${2:-}"
+}
+
 asclash_default_uplink() {
     local routes
     routes=$(ip -4 route show default) || return 1

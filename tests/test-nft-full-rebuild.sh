@@ -6,7 +6,8 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/state"
 sed '/^case "$1" in$/,$d' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
     sed -e "s@/tmp/clash@$work/state@g" -e "s@/var/run/asclash-rules.flock@$work/state/operation.flock@g" \
-        -e "s@/opt/clash/lib/grouped-go@$work/bin@g" > "$work/functions"
+        -e "s@/opt/clash/lib/grouped-go@$work/bin@g" \
+        -e "s@/opt/clash/lib/asclash-dns-listener.sh@$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh@g" > "$work/functions"
 "${GO_BIN:-go}" build -o "$work/bin/cidr-intersect" \
     "$root/luci-app-asclash/experimental/cidr-prepare.go" \
     "$root/luci-app-asclash/experimental/nft-generation_linux.go" \
@@ -51,7 +52,18 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     prepare_device_bypass() { return 0; }
     get_included_interfaces() { printf "br-lan\n"; }
     get_wan_interface() { printf "pppoe-wan\n"; }
-    uci() { printf "53\n"; }
+    uci() {
+        case "$*" in
+            "-q get dhcp.@dnsmasq[0].port")
+                [ "${fail_port_read:-false}" = false ] || return 1
+                printf "53\n"
+                ;;
+            "-q show dhcp.@dnsmasq[0]")
+                printf "%s\n" "dhcp.cfg0001=dnsmasq" "dhcp.cfg0001.port=53"
+                ;;
+            *) printf "53\n" ;;
+        esac
+    }
     MODE=explicit GROUPED_FAKEIP_PORT_RULES_ENABLED=true GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
     FAKE_IP_FILTER_MODE=whitelist
     : > "$FAKEIP_WHITELIST_IPS_FILE"
@@ -73,6 +85,13 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         command nft list chain inet clash dns_redirect |
             grep -q "iifname \"lo\".*$transport dport 53.*return"
     done
+    command nft -s list table inet clash > "$w/before-port-error"
+    if fail_port_read=true apply_nft_rules_impl "" 198.18.0.0/15 whitelist; then
+        echo "Rebuilt firewall with an unreadable dnsmasq port" >&2
+        exit 1
+    fi
+    command nft -s list table inet clash > "$w/after-port-error"
+    cmp "$w/before-port-error" "$w/after-port-error"
     # A provider can populate the initially empty set without a full rebuild.
     [ ! -s "$FAKEIP_WHITELIST_IPS_FILE" ]
     for chain in CLASH_MARK output; do

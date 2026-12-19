@@ -150,6 +150,7 @@ general_dns_servers() {
 
 setup_dns() {
 	local dns_server="$1" dns_server_owned servers
+	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
 
 	# Check if the server is already added
 	local existing_server
@@ -242,26 +243,6 @@ EOF
 	return 0
 }
 
-dnsmasq_option_is_absent() {
-	local option="$1" section
-	section=$(uci -q show 'dhcp.@dnsmasq[0]') || return 1
-	printf '%s\n' "$section" | awk -F= -v option="$option" '
-		/^dhcp\.[^.]+=dnsmasq$/ { found = 1 }
-		$1 ~ /^dhcp\.[^.]+\.[^.]+$/ && split($1, path, /\./) == 3 && path[3] == option { present = 1 }
-		END { exit !(found && !present) }
-	'
-}
-
-dnsmasq_read_option() {
-	local option="$1" value
-	if value=$(uci -q get "dhcp.@dnsmasq[0].$option"); then
-		printf '%s\n' "$value"
-		return 0
-	fi
-	# A failed get is safe to treat as absent only if a readable section confirms it.
-	dnsmasq_option_is_absent "$option"
-}
-
 dnsmasq_restore_option() {
 	local option="$1" original="$2"
 	if [ -n "$original" ]; then
@@ -296,6 +277,7 @@ restore_dns() {
 		msg "DEBUG: No DNS backup found; leaving dnsmasq settings unchanged"
 		return 0
 	fi
+	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
 
 	local dns_server=""
 	local dns_server_owned="1"
