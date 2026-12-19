@@ -8,6 +8,7 @@ trap 'rm -rf "$work"' EXIT
 for fn in apply_nft_direct_source_ports nft_stage_command build_nft_rules direct_subnet_elements; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done > "$work/functions"
+sed -n -e '/^MARK_TPROXY=/p' -e '/^MARK_TUN_UDP=/p' -e '/^readonly REDIRECT_CT_BIT=/p' "$rules" >> "$work/functions"
 . "$work/functions"
 nft() { nft_stage_command "$@"; }
 msg() { :; }

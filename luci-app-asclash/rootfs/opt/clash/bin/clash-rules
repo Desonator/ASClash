@@ -283,6 +283,7 @@ with_operation_lock() {
 MARK_TPROXY="0x0001"
 MARK_CLASH_ROUTING="0x0002"
 MARK_TUN_UDP="0x0003"
+readonly REDIRECT_CT_BIT=0x40000000
 TABLE_TPROXY="100"
 TABLE_TUN_UDP="101"
 PREF_TPROXY="1000"
@@ -3123,11 +3124,11 @@ device_bypass_lan() {
 apply_nft_traffic_observation() {
     local lan
     lan=$(device_bypass_lan) || return 0
-    # Sample new IPv4 TCP/UDP traffic after ASClash marks it. Local services
-    # and traffic outside the detected LAN are outside this observation.
-    nft add chain inet clash traffic_observation '{ type filter hook prerouting priority -140; policy accept; }' &&
+    # Sample final marks on the LAN. An ASClash TCP REDIRECT now has a local
+    # destination, so only the unmarked path needs to exclude local services.
+    nft add chain inet clash traffic_observation '{ type filter hook prerouting priority -97; policy accept; }' &&
     nft add rule inet clash traffic_observation iifname "$lan" meta nfproto ipv4 meta l4proto '{ tcp, udp }' \
-        ct state new fib daddr type unicast meta mark "{ $MARK_TPROXY, $MARK_TUN_UDP }" \
+        ct state new meta mark "{ $MARK_TPROXY, $MARK_TUN_UDP }" \
         counter comment asclash-observed-core &&
     nft add rule inet clash traffic_observation iifname "$lan" meta nfproto ipv4 meta l4proto '{ tcp, udp }' \
         ct state new fib daddr type unicast meta mark '!=' "{ $MARK_TPROXY, $MARK_TUN_UDP }" \
@@ -3324,23 +3325,22 @@ recover_device_bypass_unlocked() {
 # TUN:     no TPROXY; all traffic routed to clash-tun by kernel via fwmark 0x0001
 apply_nft_tcp_redirect() {
     case "$PROXY_MODE" in redirect_tun|redirect_tproxy) ;; *) return 0 ;; esac
-    local hook redirect_ct_bit=0x40000000
+    local hook
     for hook in prerouting output; do
-        # Run after fw4 destination NAT and both ASClash DNS redirects.
+        # Preserve earlier destination NAT, including ASClash's DNS redirects.
         nft add chain inet clash "tcp_redirect_$hook" "{ type nat hook $hook priority -99; policy accept; }"
         nft add rule inet clash "tcp_redirect_$hook" ct status dnat return
         nft add rule inet clash "tcp_redirect_$hook" meta nfproto ipv4 fib daddr type local return
-        nft add rule inet clash "tcp_redirect_$hook" meta nfproto ipv4 meta mark "$MARK_TPROXY" meta l4proto tcp ct mark set ct mark or "$redirect_ct_bit" counter redirect to ":$REDIRECT_PORT"
+        nft add rule inet clash "tcp_redirect_$hook" meta nfproto ipv4 meta mark "$MARK_TPROXY" meta l4proto tcp ct mark set ct mark or "$REDIRECT_CT_BIT" counter redirect to ":$REDIRECT_PORT"
     done
     nft add chain inet clash tcp_redirect_guard '{ type filter hook input priority -1; policy accept; }'
-    nft add rule inet clash tcp_redirect_guard meta nfproto ipv4 tcp dport "$REDIRECT_PORT" ct status dnat ct mark and "$redirect_ct_bit" != 0 accept
+    nft add rule inet clash tcp_redirect_guard meta nfproto ipv4 tcp dport "$REDIRECT_PORT" ct status dnat ct mark and "$REDIRECT_CT_BIT" != 0 accept
     nft add rule inet clash tcp_redirect_guard tcp dport "$REDIRECT_PORT" counter drop
 }
 
 apply_nft_tproxy_proxy() {
     case "$PROXY_MODE" in
         redirect_tproxy)
-            nft add rule inet clash proxy ct status dnat return
             nft add rule inet clash proxy meta nfproto ipv4 meta mark "$MARK_TUN_UDP" meta l4proto udp counter tproxy ip to 127.0.0.1:"$TPROXY_PORT"
             ;;
         "tun"|redirect_tun)
@@ -4049,14 +4049,21 @@ build_nft_rules() {
         nft delete table inet clash || return 1
     fi
 
-    # Create table and chains with two-stage approach and proper priority ordering:
-    # Stage 1: Mangle chain (priority -150) - interface filtering, exclusions, and packet marking
-    # Stage 2: Proxy chain (priority -100) - TPROXY redirection for marked packets
-    # Output chain (priority mangle) - handle locally generated traffic
+    # Classify before destination NAT so TCP REDIRECT can read the mark.
+    # At -98 fw4 and ASClash DNAT have run. Resolve conflicting marks
+    # before the packet reaches observation, TPROXY, or policy routing.
     nft add table inet clash
     nft add chain inet clash mangle '{ type filter hook prerouting priority -150; policy accept; }'
-    nft add chain inet clash proxy '{ type filter hook prerouting priority -100; policy accept; }'
+    nft add chain inet clash dnat_prerouting '{ type filter hook prerouting priority -98; policy accept; }' || return 1
+    nft add chain inet clash proxy '{ type filter hook prerouting priority -96; policy accept; }'
     nft add chain inet clash output '{ type route hook output priority mangle; policy accept; }'
+    nft add chain inet clash dnat_output '{ type route hook output priority -98; policy accept; }' || return 1
+    local dnat_chain
+    for dnat_chain in dnat_prerouting dnat_output; do
+        nft add rule inet clash "$dnat_chain" meta nfproto ipv4 ct status dnat ct mark and "$REDIRECT_CT_BIT" == 0 \
+            meta mark "{ $MARK_TPROXY, $MARK_TUN_UDP }" meta mark set 0 || return 1
+    done
+    nft add rule inet clash proxy ct status dnat return || return 1
     nft add chain inet clash CLASH_MARK "{ comment \"asclash-fake-ip:${fake_ip_range}|${fake_ip_filter_mode}\"; }" || return 1
     apply_nft_encrypted_dns_block || return 1
     nft add set inet clash direct_subnets '{ type ipv4_addr; flags interval; auto-merge; }' || return 1
@@ -4070,17 +4077,16 @@ build_nft_rules() {
     fi
     if [ "$FORCE_DNS_REDIRECT_ACTIVE" = "true" ]; then
         # DNS must not receive a TPROXY/TUN mark before the NAT redirect.
-        # Keep this first in CLASH_MARK so grouped and generic marks cannot win.
         nft add rule inet clash CLASH_MARK meta nfproto ipv4 udp dport 53 return
         nft add rule inet clash CLASH_MARK meta nfproto ipv4 tcp dport 53 return
     fi
 
     apply_nft_direct_source_ports || return 1
 
-    # Exclude forwarded traffic (DNAT) from TPROXY to prevent conflicts.
-    # This ensures that incoming connections for port forwarding are not hijacked
-    # by the transparent proxy and can reach their internal destination.
-    nft add rule inet clash mangle ct status dnat return
+    # Established DNAT can skip early classification. The later hooks cover
+    # the first packet, whose DNAT state does not exist here yet.
+    nft add rule inet clash mangle ct status dnat return || return 1
+    nft add rule inet clash output ct status dnat return || return 1
     msg "DEBUG: DNAT traffic exclusion rule applied"
     profile_run firewall_nft_device_bypass apply_nft_device_bypass "$fake_ip_range" || return 1
 

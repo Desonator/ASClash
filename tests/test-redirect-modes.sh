@@ -14,6 +14,7 @@ for fn in get_config_redirect_port apply_nft_tcp_redirect apply_nft_tproxy_proxy
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done > "$work/functions"
 sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' -e '/^TUN_FAIL_CLOSED_METRIC=/p' \
+    -e '/^readonly REDIRECT_CT_BIT=/p' \
     -e '/^snapshot_nft_policy_routes() (/,/^)/p' "$rules" >> "$work/functions"
 . "$work/functions"
 

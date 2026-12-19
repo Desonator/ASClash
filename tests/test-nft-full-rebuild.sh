@@ -436,7 +436,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
             BLOCK_QUIC="$block_quic" apply_nft_rules_impl "" 198.18.0.0/15 whitelist
             publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
             rm -rf "$NFT_REBUILD_PENDING"
-            command nft add chain inet clash audit_quic "{ type filter hook prerouting priority -140; policy accept; }"
+            command nft add chain inet clash audit_quic "{ type filter hook prerouting priority -97; policy accept; }"
             command nft add rule inet clash audit_quic ip daddr 198.18.0.9 udp dport 443 meta mark "$MARK_TUN_UDP" counter
             printf quic | nsenter -t "$peer" -n nc -u -w 1 198.18.0.9 443 >/dev/null 2>&1 || :
             live=$(command nft list chain inet clash CLASH_MARK)
@@ -455,7 +455,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         firewall_config_snapshot="$w/direct-snapshot" apply_nft_rules_impl "" 198.18.0.0/15 whitelist
         publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
         rm -rf "$NFT_REBUILD_PENDING"
-        command nft add chain inet clash audit_marks "{ type filter hook prerouting priority -140; policy accept; }"
+        command nft add chain inet clash audit_marks "{ type filter hook prerouting priority -97; policy accept; }"
         command nft add rule inet clash audit_marks ip daddr 203.0.113.1 tcp dport 443 meta mark 0 counter comment direct
         command nft add rule inet clash audit_marks ip daddr 203.0.113.2 tcp dport 443 meta mark 1 counter comment grouped
         for target in 203.0.113.1 203.0.113.2; do
@@ -550,7 +550,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     ip addr add 198.18.0.1/24 dev audit-out
     ip link set audit-out up
     ip link set audit-out-peer up
-    command nft add chain inet clash audit_output "{ type filter hook output priority -140; policy accept; }"
+    command nft add chain inet clash audit_output "{ type filter hook output priority -97; policy accept; }"
     command nft add rule inet clash audit_output ip daddr 198.18.0.2 udp dport 55300 meta mark "$MARK_TPROXY" counter comment intercepted
     command nft add rule inet clash audit_output ip daddr 198.18.0.2 udp dport 55300 meta mark 0 counter comment bypassed
     printf x | nc -u -w 1 198.18.0.2 55300 >/dev/null 2>&1 || :
@@ -657,5 +657,99 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     [ -z "$NFT_PREVIOUS_DELTA_GENERATION" ]
     summarize_profile | grep -Fxq "nft|full|baseline-format|1"
+
+    # A new fw4 port forward can match CIDR interception on its original
+    # destination. Test both forwarded and router-originated DNAT on the wire.
+    (
+        PROXY_MODE=redirect_tun MODE=explicit FORCE_DNS_REDIRECT=false BLOCK_QUIC=false
+        get_included_interfaces() { printf "%s\n" dnat-client; }
+        get_lan_interface() { printf "%s\n" dnat-client; }
+        command nft delete table inet clash
+        if ip link show clash-tun >/dev/null 2>&1; then ip link del clash-tun; fi
+        unshare -n sleep 30 & peer=$!
+        trap "kill $peer 2>/dev/null || :; wait $peer 2>/dev/null || :" EXIT
+        ip link add dnat-client type veth peer name dnat-peer
+        ip link set dnat-peer netns "$peer"
+        ip addr add 192.0.2.1/24 dev dnat-client
+        ip link set dnat-client up
+        nsenter -t "$peer" -n ip addr add 192.0.2.2/24 dev dnat-peer
+        nsenter -t "$peer" -n ip link set dnat-peer up
+        nsenter -t "$peer" -n ip route add default via 192.0.2.1
+        ip link add dnat-server type dummy
+        ip addr add 10.17.0.1/24 dev dnat-server
+        ip link set dnat-server up
+        ip link add clash-tun type dummy
+        ip link set clash-tun up
+        ip route replace default dev dnat-server
+        sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=0
+        command nft add chain inet fw4 fixture_dstnat "{ type nat hook prerouting priority -100; policy accept; }"
+        command nft add rule inet fw4 fixture_dstnat iifname dnat-client ip daddr 11.0.0.16 udp dport 8443 dnat ip to 10.17.0.2
+        command nft add chain inet fw4 fixture_output_nat "{ type nat hook output priority -100; policy accept; }"
+        command nft add rule inet fw4 fixture_output_nat ip daddr 198.18.0.9 udp dport 8444 dnat ip to 10.17.0.2
+        command nft add chain inet fw4 fixture_egress "{ type filter hook postrouting priority 0; policy accept; }"
+        command nft add rule inet fw4 fixture_egress ip daddr 10.17.0.2 oifname dnat-server udp dport 8443 counter comment expected-forward
+        command nft add rule inet fw4 fixture_egress ip daddr 10.17.0.2 oifname dnat-server udp dport 8444 counter comment expected-output
+        command nft add rule inet fw4 fixture_egress ip daddr 11.0.0.16 oifname clash-tun udp dport 8445 counter comment expected-tun
+        printf "%s\n" "11.0.0.16/32" > "$FAKEIP_WHITELIST_IPS_FILE"
+        apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+        setup_routing_rules
+        udp_probe="import socket, sys; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b\"ASClash\", (sys.argv[1], int(sys.argv[2])))"
+        nsenter -t "$peer" -n python3 -c "$udp_probe" 11.0.0.16 8443
+        python3 -c "$udp_probe" 198.18.0.9 8444
+        nsenter -t "$peer" -n python3 -c "$udp_probe" 11.0.0.16 8445
+        for verdict in expected-forward expected-output expected-tun; do
+            for attempt in 1 2 3 4 5; do
+                command nft list chain inet fw4 fixture_egress > "$w/dnat-egress"
+                if grep -Eq "counter packets 1 .*comment \"$verdict\"" "$w/dnat-egress"; then break; fi
+                sleep 0.1
+            done
+            if ! grep -Eq "counter packets 1 .*comment \"$verdict\"" "$w/dnat-egress"; then
+                echo "Unexpected routing after DNAT or interception: $verdict" >&2
+                cat "$w/dnat-egress" >&2
+                exit 1
+            fi
+        done
+        command nft list chain inet clash traffic_observation | grep -Eq "counter packets 1 .*asclash-observed-core"
+
+        # Check real listeners as well as marks. A later classification hook
+        # can still mark packets but leave the TCP REDIRECT rule without input.
+        PROXY_MODE=redirect_tproxy FORCE_DNS_REDIRECT=true
+        apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+        setup_routing_rules
+        ip link set lo up
+        python3 -c "
+import pathlib, socket, sys
+with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+    tcp.bind((\"0.0.0.0\", 17893))
+    tcp.listen()
+    tcp.settimeout(6)
+    udp.setsockopt(socket.SOL_IP, 19, 1)  # Linux IP_TRANSPARENT
+    udp.bind((\"0.0.0.0\", 7894))
+    udp.settimeout(6)
+    pathlib.Path(sys.argv[1]).touch()
+    client, _ = tcp.accept()
+    with client:
+        assert client.recv(64) == b\"R\"
+    assert udp.recvfrom(64)[0] == b\"ASClash\"
+" "$w/proxy-ready" > "$w/proxy-receive.log" 2>&1 &
+        receiver=$!
+        trap "kill $peer $receiver 2>/dev/null || :; wait 2>/dev/null || :" EXIT
+        for attempt in 1 2 3 4 5; do
+            [ ! -e "$w/proxy-ready" ] || break
+            sleep 0.1
+        done
+        if [ ! -e "$w/proxy-ready" ]; then cat "$w/proxy-receive.log" >&2; exit 1; fi
+        nsenter -t "$peer" -n python3 -c "import socket; socket.create_connection((\"11.0.0.16\", 8446), 2).sendall(b\"R\")"
+        nsenter -t "$peer" -n python3 -c "$udp_probe" 11.0.0.16 8445
+        wait "$receiver" || { cat "$w/proxy-receive.log" >&2; exit 1; }
+        command nft list chain inet clash traffic_observation | grep -Eq "counter packets 2 .*asclash-observed-core"
+        nsenter -t "$peer" -n python3 -c "$udp_probe" 11.0.0.16 53
+        for attempt in 1 2 3 4 5; do
+            command nft list chain inet clash dns_redirect > "$w/forced-dns"
+            if grep -Eq "counter packets 1 .*asclash-force-dns-udp" "$w/forced-dns"; then break; fi
+            sleep 0.1
+        done
+        grep -Eq "counter packets 1 .*asclash-force-dns-udp" "$w/forced-dns"
+    )
 ' sh "$work"
 echo 'Full nftables rebuild commits rules and fw4 hooks together, and preserves live state on failure.'
