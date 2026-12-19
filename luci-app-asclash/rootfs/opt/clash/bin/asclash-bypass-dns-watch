@@ -11,10 +11,17 @@ fi
 
 lan=false
 port=
+upstreams=
 for arg do
     case "$arg" in
         --interface=*) lan=true ;;
         --port=*) port=${arg#--port=} ;;
+        --server=*)
+            address=${arg#--server=}
+            # The init script supplies WAN upstreams as plain IPv4 addresses.
+            case "$address" in ''|*[!0-9.]*) continue ;; esac
+            upstreams="${upstreams:+$upstreams, }$address"
+            ;;
     esac
 done
 
@@ -22,17 +29,30 @@ guard_table=
 if [ "$lan" = true ]; then
     case "$port" in ''|0*|*[!0-9]*|??????*) exit 1 ;; esac
     [ "$port" -gt 53 ] && [ "$port" -le 65535 ] || exit 1
+fi
+if [ "$lan" = true ] || [ -n "$upstreams" ]; then
     guard_table=asclash_dns_guard_$$
-    # Keep this guard outside inet clash so firewall rebuilds and teardown
-    # cannot remove it while dnsmasq is listening. Test the original port
-    # before the selected clients' DNS redirects run at priority -102.
-    if ! nft -f - <<EOF
-create table inet $guard_table
+    # Keep the WAN egress exception and LAN guard alive with their listener,
+    # including across rebuilds of the main Clash table.
+    if ! {
+        printf 'create table inet %s\n' "$guard_table"
+        if [ -n "$upstreams" ]; then
+            # Reserve mark 2 before the earliest ASClash OUTPUT classifier.
+            # Leave packets already marked by other policies untouched.
+            cat <<EOF
+add chain inet $guard_table output { type filter hook output priority -151; policy accept; }
+add rule inet $guard_table output ip daddr { $upstreams } meta l4proto { tcp, udp } th dport 53 meta mark 0 meta mark set 0x0002
+EOF
+        fi
+        if [ "$lan" = true ]; then
+            # Check the original port before DIRECT DNS redirects at -102.
+            cat <<EOF
 add chain inet $guard_table prerouting { type filter hook prerouting priority -103; policy accept; }
 add rule inet $guard_table prerouting iifname != "lo" fib daddr type local meta l4proto { tcp, udp } th dport $port counter drop
 EOF
-    then
-        /opt/clash/bin/clash-rules device-bypass-failed
+        fi
+    } | nft -f -; then
+        [ "$lan" != true ] || /opt/clash/bin/clash-rules device-bypass-failed
         exit 1
     fi
 fi

@@ -26,6 +26,9 @@ sed -e "s@/usr/sbin/dnsmasq@$DNSMASQ_BIN@g" \
     -e "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" \
     "$runtime/bin/asclash-bypass-dns-watch" > "$work/watch"
 chmod +x "$work/watch"
+sed -n -e '/^apply_nft_output_rules() {/,/^}/p' \
+    -e '/^apply_nft_interface_exclusion_output() {/,/^}/p' \
+    -e '/^apply_nft_clash_exclusions_output() {/,/^}/p' "$runtime/bin/clash-rules" > "$work/output-functions"
 printf '%s\n' DEVICE_BYPASS_DNS_UPSTREAM=192.0.2.53 WAN_DNS_ENABLED=true > "$work/settings"
 
 unshare -Urn sh -eu -c '
@@ -51,6 +54,25 @@ unshare -Urn sh -eu -c '
 
     nsenter -t "$peer" -n "$DNSMASQ_BIN" --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
         --listen-address=192.0.2.53 --bind-interfaces --address=/audit-wan.test/203.0.113.53 > wan.log 2>&1 & upstream=$!
+    . ./output-functions
+    msg() { :; }
+    is_ipcidr_whitelist_mode() { return 0; }
+    PROXY_MODE=redirect_tun MARK_TPROXY=1 MARK_TUN_UDP=3 MARK_CLASH_ROUTING=2 TPROXY_PORT=7894
+    ip link add clash-tun type dummy
+    ip link set clash-tun up
+    ip route add default dev clash-tun table 101
+    ip rule add pref 1001 fwmark 3 table 101
+    nft add table inet clash
+    nft add chain inet clash output "{ type route hook output priority -98; policy accept; }"
+    nft add set inet clash direct_subnets "{ type ipv4_addr; }"
+    nft add set inet clash fakeip_whitelist "{ type ipv4_addr; }"
+    nft add element inet clash fakeip_whitelist "{ 192.0.2.53, 192.0.2.55 }"
+    apply_nft_output_rules "" whitelist 198.18.0.0/15
+    nft add chain inet clash witness "{ type filter hook postrouting priority 0; policy accept; }"
+    nft add rule inet clash witness oifname router0 ip daddr 192.0.2.53 udp dport 53 meta mark 2 counter comment wan-udp
+    nft add rule inet clash witness oifname router0 ip daddr 192.0.2.53 tcp dport 53 meta mark 2 counter comment wan-tcp
+    nft add rule inet clash witness oifname clash-tun ip daddr 192.0.2.53 udp dport 853 counter comment normal-cidr
+    nft add rule inet clash witness oifname clash-tun ip daddr 192.0.2.55 udp dport 53 counter comment other-dns
     mock_rules() {
         case "$1" in device-bypass-selected) return 0 ;; device-bypass-interface) printf "%s\n" router0 ;; *) return 1 ;; esac
     }
@@ -103,11 +125,31 @@ unshare -Urn sh -eu -c '
         "$@" --log-facility=- > bypass.log 2>&1 & watch_pid=$!
         for proto in udp tcp; do
             ./query "$proto" 127.0.0.1 router.home.arpa 192.0.2.1 127.0.0.1:1053
-            ./query "$proto" 127.0.0.1 audit-wan.test 203.0.113.53 127.0.0.1:1053
+            if ! ./query "$proto" 127.0.0.1 audit-wan.test 203.0.113.53 127.0.0.1:1053; then
+                echo "Selective interception captured WAN DNS over $proto" >&2
+                exit 1
+            fi
         done
+        python3 -c "import socket; sock=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sock.sendto(b\"ASClash\", (\"192.0.2.53\", 853)); sock.sendto(b\"ASClash\", (\"192.0.2.55\", 53))"
         kill "$watch_pid" "$main"
         wait "$watch_pid" "$main" 2>/dev/null || :
+        if nft list table inet "asclash_dns_guard_$watch_pid" >/dev/null 2>&1; then
+            echo "WAN DNS left its nft policy behind after shutdown" >&2
+            exit 1
+        fi
         watch_pid= main=
+    done
+    ./watch --no-daemon --conf-file=/dev/null --no-resolv --no-hosts --port=1053 \
+        --listen-address=127.0.0.1 --bind-interfaces --server=192.0.2.53 > wan-only.log 2>&1 & watch_pid=$!
+    for proto in udp tcp; do
+        ./query "$proto" 127.0.0.1 audit-wan.test 203.0.113.53 127.0.0.1:1053
+    done
+    kill "$watch_pid"
+    wait "$watch_pid"
+    if nft list table inet "asclash_dns_guard_$watch_pid" >/dev/null 2>&1; then exit 1; fi
+    watch_pid=
+    for witness in wan-udp wan-tcp normal-cidr other-dns; do
+        nft list chain inet clash witness | grep -Eq "counter packets [1-9][0-9]* .*$witness"
     done
 ' sh "$work"
 echo 'The bypass resolver forwards the local DNS zone to the managed LAN-only dnsmasq over UDP and TCP.'
