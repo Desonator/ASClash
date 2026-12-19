@@ -1426,7 +1426,8 @@ recover_bypass_dns_lan() (
     case "$state" in
         wan-only)
             if grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE"; then
-                "$CLASH_RULES" wan-dns-ready loopback >/dev/null 2>&1 || exit 0
+                # Recovery can replace our loopback listener even before DNS is ready.
+                "$CLASH_RULES" wan-dns-owned-loopback >/dev/null 2>&1 || exit 0
             fi
             ;;
         suspended)

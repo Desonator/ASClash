@@ -3180,8 +3180,8 @@ asclash_bypass_dns_owned() {
     printf '%s\n' "$args"
 }
 
-wan_dns_listener_status() {
-    local pid args="" upstream address addresses='127.0.0.1 0.0.0.0'
+wan_dns_listener_args() {
+    local pid args="" address addresses='127.0.0.1 0.0.0.0'
     [ "${1:-}" != loopback ] || addresses=127.0.0.1
     for address in $addresses; do
         pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" "$address" pid) || continue
@@ -3193,6 +3193,12 @@ wan_dns_listener_status() {
     if [ "${1:-}" = loopback ]; then
         printf '%s\n' "$args" | grep -Fxq -- --listen-address=127.0.0.1 || return 1
     fi
+    printf '%s\n' "$args"
+}
+
+wan_dns_listener_status() {
+    local args upstream
+    args=$(wan_dns_listener_args "${1:-}") || return 1
     upstream=$(printf '%s\n' "$args" | awk -F= '
         $1 == "--server" && $2 ~ /^[0-9.]+$/ { printf "%s%s", separator, $2; separator = "," }
     ')
@@ -7108,6 +7114,11 @@ case "$1" in
     wan-dns-ready)
         load_all_settings_once
         wan_dns_listener_status "${2:-}" >/dev/null
+        exit $?
+        ;;
+    wan-dns-owned-loopback)
+        load_all_settings_once
+        wan_dns_listener_args loopback >/dev/null
         exit $?
         ;;
     diagnostic-bypass-dns-target)

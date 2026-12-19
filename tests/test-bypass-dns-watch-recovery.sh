@@ -17,7 +17,8 @@ cat > "$work/rules" <<'RULES'
 #!/bin/sh
 case "$*" in
     device-bypass-selected) test -f "$FIXTURE/selected" ;;
-    'wan-dns-ready loopback') test -f "$FIXTURE/owned" ;;
+    'wan-dns-ready loopback') test -f "$FIXTURE/owned" && test ! -f "$FIXTURE/degraded" ;;
+    wan-dns-owned-loopback) test -f "$FIXTURE/owned" ;;
     device-bypass-ready) test -f "$FIXTURE/active-lan" ;;
     device-bypass-recover)
         printf '%s\n' restore-nft >> "$FIXTURE/calls"
@@ -36,6 +37,10 @@ test "$*" = start
 printf '%s\n' probe >> "$FIXTURE/calls"
 bypass_dns_parameters() {
     bypass_dns_port=1053
+    if [ -f "$FIXTURE/no-fresh-dns" ]; then
+        bypass_dns_wan_device=wan-new
+        return 2
+    fi
     bypass_dns_upstreams=192.0.2.53
     if [ -f "$FIXTURE/local-ready" ]; then
         bypass_dns_interface=br-lan
@@ -97,6 +102,11 @@ recover_core
 test ! -e "$work/candidate"
 rm "$work/concurrent"
 printf '%s\n' wan-only > "$marker"
+touch "$work/degraded" "$work/no-fresh-dns"
+recover_core watch
+test ! -e "$work/candidate"
+test "$(cat "$marker")" = wan-only
+rm "$work/no-fresh-dns"
 
 # Main DNS comes back with no LAN/WAN event. A failure of the separate
 # primary DNS health probe must not suppress local-zone recovery.
@@ -104,7 +114,7 @@ rc=0
 DNS_RC=2 recover_core watch || rc=$?
 test "$rc" -eq 2
 if [ ! -f "$work/candidate" ]; then
-    echo 'LAN listener was not republished after dnsmasq recovery' >&2
+    echo 'LAN listener was not republished after IPv4 DNS returned to a degraded WAN' >&2
     exit 1
 fi
 grep -Fxq -- '--interface=br-lan' "$work/candidate"
