@@ -79,10 +79,18 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     # Test both ingress paths and the exclude-mode output path.
     (
         FORCE_DNS_REDIRECT=false AUTO_DETECT_WAN=true EXCLUDED_INTERFACES=guest-excluded
+        force_dns_confirmed_lan_device() { return 1; }
+        unshare -n sleep 30 & peer=$!
+        trap "kill $peer 2>/dev/null || :; wait $peer 2>/dev/null || :" EXIT
         ip link add wan-primary type dummy
-        ip link add wan-standby type dummy
+        ip link add wan-standby type veth peer name standby-peer
+        ip link set standby-peer netns "$peer"
+        ip addr add 192.0.2.1/24 dev wan-standby
         ip link set wan-primary up
         ip link set wan-standby up
+        nsenter -t "$peer" -n ip addr add 192.0.2.2/24 dev standby-peer
+        nsenter -t "$peer" -n ip link set standby-peer up
+        nsenter -t "$peer" -n ip route add default via 192.0.2.1
         ip route add default dev wan-primary metric 10
         ip route add default dev wan-standby metric 200
         for MODE in explicit exclude; do
@@ -97,6 +105,38 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         grep -Fq "\"wan-primary\"" "$w/wan-rollback"
         grep -Fq "\"wan-standby\"" "$w/wan-rollback"
         unshare -n "$REAL_NFT" -c -f "$NFT_PREVIOUS_TABLE_SNAPSHOT"
+
+        # A successful full rebuild must keep known uplinks until their role is resolved.
+        ip route del default dev wan-standby metric 200
+        apply_nft_rules_impl "" "" ""
+        if ! command nft -s list set inet clash wan_intercept_exclusions | grep -Fq "\"wan-standby\""; then
+            echo "Full rebuild dropped the known standby WAN while its default route was absent" >&2
+            exit 1
+        fi
+        command nft add table inet fixture
+        command nft add chain inet fixture ingress "{ type filter hook prerouting priority -151; policy accept; }"
+        command nft add rule inet fixture ingress iifname wan-standby udp dport 8443 counter
+        send_standby_probe() {
+            nsenter -t "$peer" -n python3 -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b\"ASClash\", (\"198.19.0.16\", 8443))"
+            for attempt in 1 2 3 4 5; do
+                if command nft list chain inet fixture ingress | grep -Fq "counter packets $1 bytes"; then
+                    return 0
+                fi
+                sleep 0.1
+            done
+            return 1
+        }
+        send_standby_probe 1
+        command nft list chain inet clash CLASH_MARK | grep -Eq "counter packets 0 .*asclash-full-udp"
+        force_dns_confirmed_lan_device() { printf "%s\n" wan-standby; }
+        apply_nft_rules_impl "" "" ""
+        if command nft -s list set inet clash wan_intercept_exclusions | grep -Fq "\"wan-standby\""; then
+            echo "Full rebuild retained a WAN exclusion after the interface became LAN" >&2
+            exit 1
+        fi
+        send_standby_probe 2
+        command nft list chain inet clash CLASH_MARK | grep -Eq "counter packets 1 .*asclash-full-udp"
+        command nft delete table inet fixture
         command nft delete table inet clash
         ip link del wan-primary
         ip link del wan-standby

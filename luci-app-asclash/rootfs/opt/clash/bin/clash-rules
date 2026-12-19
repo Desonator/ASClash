@@ -2872,9 +2872,22 @@ wan_intercept_elements() {
     done
 }
 
+wan_intercept_known_interfaces() {
+    local current
+    current=$(nft -s list set inet clash wan_intercept_exclusions 2>/dev/null) || return 1
+    printf '%s\n' "$current" | awk -F '"' '{ for (i=2; i<NF; i+=2) print $i }' | LC_ALL=C sort -u
+}
+
 apply_nft_wan_intercept_exclusions() {
-    local interfaces
-    interfaces=$(get_auto_wan_interfaces) || return 1
+    local interfaces routes known
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
+    routes=$(asclash_default_uplink "" all) || return 1
+    # nft list reads the live set even after the staged batch queued its deletion.
+    known=$(wan_intercept_known_interfaces) || known=""
+    interfaces=$(force_dns_wan_exclusions "$routes" "$known") || return 1
+    if [ -z "$interfaces" ]; then
+        interfaces=$(get_wan_interface true) || return 1
+    fi
     nft add set inet clash wan_intercept_exclusions '{ type ifname; }' || return 1
     if [ -n "$interfaces" ]; then
         wan_intercept_elements "$interfaces" | nft -f - || return 1
@@ -2883,9 +2896,8 @@ apply_nft_wan_intercept_exclusions() {
 }
 
 refresh_wan_intercept_exclusions() {
-    local current known routes desired
-    current=$(nft -s list set inet clash wan_intercept_exclusions 2>/dev/null) || return 0
-    known=$(printf '%s\n' "$current" | awk -F '"' '{ for (i=2; i<NF; i+=2) print $i }' | LC_ALL=C sort -u)
+    local known routes desired
+    known=$(wan_intercept_known_interfaces) || return 0
     . /opt/clash/lib/asclash-dns-listener.sh || return 1
     routes=$(asclash_default_uplink "" all) || return 1
     desired=$(force_dns_wan_exclusions "$routes" "$known") || return 1
