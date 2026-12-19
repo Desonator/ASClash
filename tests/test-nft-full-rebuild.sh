@@ -428,12 +428,13 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         trap "kill $peer 2>/dev/null || :; wait $peer 2>/dev/null || :" EXIT
         ip link add br-lan type veth peer name audit-peer
         ip link set audit-peer netns "$peer"
-        ip addr add 203.0.113.1/24 dev br-lan
-        ip addr add 203.0.113.2/32 dev br-lan
+        ip addr add 203.0.113.254/24 dev br-lan
         ip link set br-lan up
         nsenter -t "$peer" -n ip addr add 203.0.113.3/24 dev audit-peer
         nsenter -t "$peer" -n ip link set audit-peer up
-        nsenter -t "$peer" -n ip route add 198.18.0.9/32 via 203.0.113.1
+        for target in 198.18.0.9 203.0.113.1 203.0.113.2; do
+            nsenter -t "$peer" -n ip route add "$target/32" via 203.0.113.254
+        done
         for block_quic in true false true; do
             BLOCK_QUIC="$block_quic" apply_nft_rules_impl "" 198.18.0.0/15 whitelist
             publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
@@ -459,7 +460,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         rm -rf "$NFT_REBUILD_PENDING"
         command nft add chain inet clash audit_marks "{ type filter hook prerouting priority -97; policy accept; }"
         command nft add rule inet clash audit_marks ip daddr 203.0.113.1 tcp dport 443 meta mark 0 counter comment direct
-        command nft add rule inet clash audit_marks ip daddr 203.0.113.2 tcp dport 443 meta mark 1 counter comment grouped
+        command nft add rule inet clash audit_marks ct original ip daddr 203.0.113.2 meta l4proto tcp meta mark 1 counter comment grouped
         for target in 203.0.113.1 203.0.113.2; do
             nsenter -t "$peer" -n nc -w 1 "$target" 443 </dev/null || :
         done
@@ -889,6 +890,66 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
                 exit 1
             fi
         done
+
+        # The same CIDR contains an address on the router and a remote
+        # destination. Verify which socket receives each real connection.
+        PROXY_MODE=tproxy
+        printf "%s\n" "192.0.2.0/24" > "$FAKEIP_WHITELIST_IPS_FILE"
+        firewall_config_snapshot="$w/reply-policy" apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+        setup_routing_rules
+        nsenter -t "$peer" -n ip route add 192.0.2.20/32 via 192.0.2.1
+        python3 -c "
+import pathlib, socket, sys
+from contextlib import ExitStack
+
+def listener(stack, kind, port, transparent=False):
+    sock = stack.enter_context(socket.socket(socket.AF_INET, kind))
+    if transparent:
+        sock.setsockopt(socket.SOL_IP, 19, 1)  # Linux IP_TRANSPARENT
+    sock.bind((\"0.0.0.0\", port))
+    sock.settimeout(5)
+    if kind == socket.SOCK_STREAM:
+        sock.listen()
+    return sock
+
+with ExitStack() as stack:
+    local_udp = listener(stack, socket.SOCK_DGRAM, 8623)
+    local_tcp = listener(stack, socket.SOCK_STREAM, 8623)
+    proxy_udp = listener(stack, socket.SOCK_DGRAM, 7894, True)
+    proxy_tcp = listener(stack, socket.SOCK_STREAM, 7894, True)
+    pathlib.Path(sys.argv[1]).touch()
+    for sock, expected in ((local_tcp, b\"lan\"), (proxy_tcp, b\"remote\")):
+        connection, _ = sock.accept()
+        with connection:
+            assert connection.recv(32) == expected
+    assert local_udp.recvfrom(32)[0] == b\"lan\"
+    assert local_udp.recvfrom(32)[0] == b\"router\"
+    assert proxy_udp.recvfrom(32)[0] == b\"remote\"
+" "$w/local-service-ready" > "$w/local-service.log" 2>&1 &
+        local_service=$!
+        trap "kill $peer $server $local_service 2>/dev/null || :; wait 2>/dev/null || :" EXIT
+        for attempt in 1 2 3 4 5; do
+            [ ! -e "$w/local-service-ready" ] || break
+            sleep 0.1
+        done
+        [ -e "$w/local-service-ready" ] || { cat "$w/local-service.log" >&2; exit 1; }
+        if ! nsenter -t "$peer" -n python3 -c "
+import socket
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+    for address, payload in ((\"192.0.2.1\", b\"lan\"), (\"192.0.2.20\", b\"remote\")):
+        udp.sendto(payload, (address, 8623))
+        with socket.create_connection((address, 8623), 2) as tcp:
+            tcp.sendall(payload)
+"; then
+            echo "Selective interception prevented a service connection" >&2
+            exit 1
+        fi
+        python3 -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b\"router\", (\"192.0.2.1\", 8623))"
+        if ! wait "$local_service"; then
+            echo "Selective interception sent traffic to the wrong socket" >&2
+            cat "$w/local-service.log" >&2
+            exit 1
+        fi
     )
 ' sh "$work"
 echo 'Full nftables rebuild commits rules and fw4 hooks together, and preserves live state on failure.'

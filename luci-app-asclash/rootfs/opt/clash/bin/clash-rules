@@ -3030,25 +3030,6 @@ apply_nft_quic_blocking_mangle() {
     fi
 }
 
-# For nftables - exclude Clash process and ports in mangle chain
-apply_nft_clash_exclusions_mangle() {
-    # Only traffic to router-local listeners should bypass interception.
-    # A remote host can legitimately use one of the same ports.
-    nft add rule inet clash CLASH_MARK fib daddr type local tcp dport {7890, 7891, 7892, 7893, 7894} return
-    nft add rule inet clash CLASH_MARK fib daddr type local udp dport {7890, 7891, 7892, 7893, 7894} return
-    case " 7890 7891 7892 7893 7894 " in
-        *" $TPROXY_PORT "*) ;;
-        *)
-            nft add rule inet clash CLASH_MARK fib daddr type local tcp dport "$TPROXY_PORT" return
-            nft add rule inet clash CLASH_MARK fib daddr type local udp dport "$TPROXY_PORT" return
-            ;;
-    esac
-    if [ -n "${REDIRECT_PORT:-}" ]; then
-        nft add rule inet clash CLASH_MARK fib daddr type local tcp dport "$REDIRECT_PORT" return
-    fi
-    msg "DEBUG: Clash ports excluded from proxy in mangle"
-}
-
 # For nftables - exclude proxy server IPs in mangle chain
 apply_nft_server_exclusions_mangle() {
     # The set `proxy_servers` is populated in `apply_nft_rules`.
@@ -3532,6 +3513,7 @@ apply_nft_output_rules() {
 
     # Replies from local services must keep their normal route.
     nft add rule inet clash output ct direction reply return || return 1
+    nft add rule inet clash output fib daddr type local return || return 1
     # Exclude already marked packets
     nft add rule inet clash output meta mark "$MARK_CLASH_ROUTING" return
     nft add rule inet clash output meta mark and 0xff00 != 0 return
@@ -3557,10 +3539,6 @@ apply_nft_output_rules() {
     # In MIXED mode router-originated UDP must use the TUN mark (0x0003 → table 101 → clash-tun)
     local output_udp_mark="$MARK_TPROXY"
     case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) output_udp_mark="$MARK_TUN_UDP" ;; esac
-
-    if [ -n "${REDIRECT_PORT:-}" ]; then
-        nft add rule inet clash output fib daddr type local tcp dport "$REDIRECT_PORT" return
-    fi
 
     # Mark fake-ip destinations before the root-process bypass below. Router
     # tools such as curl run as root, but DNS can still resolve proxied domains
@@ -4169,9 +4147,10 @@ build_nft_rules() {
     # Only the original direction should be classified by CIDR or grouped
     # rules. A direct connection can have a reply destination on those lists.
     nft add rule inet clash CLASH_MARK meta nfproto ipv4 ct direction reply return || return 1
+    # CIDR matches must leave services on the router reachable on every port.
+    nft add rule inet clash CLASH_MARK fib daddr type local return || return 1
     # Apply common exclusion and marking rules
     apply_nft_loop_prevention_mangle
-    apply_nft_clash_exclusions_mangle
     apply_nft_quic_blocking_mangle
 
     # Skip exclusion rules in whitelist mode

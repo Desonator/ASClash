@@ -23,7 +23,6 @@ apply_nft_output_rules() { :; }
 get_excluded_interfaces() { printf '%s\n' wan; }
 apply_nft_interface_exclusion_mangle() { :; }
 apply_nft_loop_prevention_mangle() { :; }
-apply_nft_clash_exclusions_mangle() { :; }
 apply_nft_quic_blocking_mangle() { :; }
 apply_nft_dhcp_mangle() { :; }
 apply_nft_reserved_networks_mangle() { :; }
