@@ -36,7 +36,7 @@ asclash_default_uplink() {
                 }
             }
         }
-        END { if (best == "") exit 1; if (selection != "all") print best }
+        END { if (selection != "all") { if (best == "") exit 1; print best } }
     '
 }
 

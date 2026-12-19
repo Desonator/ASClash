@@ -11,7 +11,7 @@ replace_sleep() {
         mv -f "$work/bin/sleep.next" "$work/bin/sleep"
 }
 printf 'external-controller: 127.0.0.1:9090\nsecret: fixture-secret\n' > "$work/config.yaml"
-: > "$work/settings"
+printf '%s\n' INTERFACE_MODE=explicit > "$work/settings"
 sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/opt/clash/settings@$work/settings@g" \
     -e "s@/opt/clash/bin/clash-rules@$work/bin/clash-rules@g" \
@@ -35,7 +35,7 @@ cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh" "$work/
 
 cat > "$work/bin/clash-rules" <<'EOF'
 #!/bin/sh
-if [ "$1" = refresh-force-dns-wan ]; then
+if [ "$1" = refresh-wan-exclusions ]; then
     printf '%s\n' "$1" >> "$TEST_ROOT/forced-dns-refresh"
     exit 0
 fi
@@ -132,12 +132,17 @@ printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$TEST_ROOT/messages"' > "$work
 chmod +x "$work/bin/"*
 PATH="$work/bin:$PATH"
 export PATH
+cat > "$work/bin/nft" <<'EOF'
+#!/bin/sh
+[ "$*" = '-t list set inet clash wan_intercept_exclusions' ] && [ -e "$TEST_ROOT/active-wan-set" ]
+EOF
+chmod +x "$work/bin/nft"
 
 ACTION=ifup INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
 [ ! -e "$work/http" ]
 # Firewall WAN exclusions refresh even with the optional resolver disabled
 # and while the shared provider lock is occupied.
-printf '%s\n' FORCE_DNS_REDIRECT=true > "$work/settings"
+printf '%s\n' FORCE_DNS_REDIRECT=false INTERFACE_MODE=exclude AUTO_DETECT_WAN=true > "$work/settings"
 (
     flock -n 8
     ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" 8>&-
@@ -145,7 +150,7 @@ printf '%s\n' FORCE_DNS_REDIRECT=true > "$work/settings"
         [ ! -e "$work/forced-dns-refresh" ] || break
         /bin/sleep .1
     done
-    [ "$(cat "$work/forced-dns-refresh")" = refresh-force-dns-wan ]
+    [ "$(cat "$work/forced-dns-refresh")" = refresh-wan-exclusions ]
     [ ! -e "$work/http" ] && [ ! -e "$work/dns-calls" ]
     flock -u 8
 ) 8>>"$work/lockfile"
@@ -156,8 +161,19 @@ for n in $(seq 1 30); do
     [ ! -e "$work/forced-dns-refresh" ] || break
     /bin/sleep .1
 done
-[ "$(cat "$work/forced-dns-refresh")" = refresh-force-dns-wan ]
+[ "$(cat "$work/forced-dns-refresh")" = refresh-wan-exclusions ]
 [ ! -e "$work/http" ] && [ ! -e "$work/dns-calls" ]
+
+rm -f "$work/forced-dns-refresh"
+printf '%s\n' FORCE_DNS_REDIRECT=false INTERFACE_MODE=explicit > "$work/settings"
+: > "$work/active-wan-set"
+ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+for n in $(seq 1 30); do
+    [ ! -e "$work/forced-dns-refresh" ] || break
+    /bin/sleep .1
+done
+[ "$(cat "$work/forced-dns-refresh")" = refresh-wan-exclusions ]
+rm "$work/active-wan-set"
 
 printf '%s\n' WAN_DNS_ENABLED=true > "$work/settings"
 touch "$work/route-missing"

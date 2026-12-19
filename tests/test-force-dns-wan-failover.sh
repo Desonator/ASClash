@@ -4,7 +4,7 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-for f in get_wan_interface get_excluded_interfaces apply_nft_interface_exclusion_mangle apply_nft_interface_exclusion_output apply_nft_force_dns_redirect \
+for f in get_wan_interface get_auto_wan_interfaces get_excluded_interfaces apply_nft_interface_exclusion_mangle apply_nft_interface_exclusion_output apply_nft_force_dns_redirect \
     force_dns_wan_devices force_dns_known_wan_devices force_dns_confirmed_lan_device force_dns_wan_exclusions force_dns_wan_rules \
     refresh_force_dns_wan_unlocked; do
     sed -n "/^$f() {/,/^}/p" "$rules"

@@ -55,23 +55,26 @@ wan_dns_enabled() {
        /opt/clash/bin/clash-rules device-bypass-selected
 }
 
-force_dns_enabled() {
-    grep -qx 'FORCE_DNS_REDIRECT=true' /opt/clash/settings
+wan_exclusions_needed() {
+    grep -qx 'FORCE_DNS_REDIRECT=true' /opt/clash/settings ||
+        ! grep -Eqx 'INTERFACE_MODE=explicit|AUTO_DETECT_WAN=false' /opt/clash/settings ||
+        nft -t list set inet clash wan_intercept_exclusions >/dev/null 2>&1 ||
+        nft -t list chain inet clash dns_wan_guard >/dev/null 2>&1
 }
 
-refresh_force_dns_guard() {
-    if force_dns_enabled; then
-        # The nft-only guard must not wait for the provider refresh or
+refresh_wan_exclusions() {
+    if wan_exclusions_needed; then
+        # The nft-only refresh must not wait for the provider refresh or
         # depend on the optional WAN dnsmasq listener being enabled.
         (
-            /opt/clash/bin/clash-rules refresh-force-dns-wan ||
-                logger -p daemon.warn -t clash-hotplug "Could not update the forced-DNS WAN exclusions"
+            /opt/clash/bin/clash-rules refresh-wan-exclusions ||
+                logger -p daemon.warn -t clash-hotplug "Could not update WAN exclusions"
         ) </dev/null >/dev/null 2>&1 &
     fi
 }
 
 refresh_wan_dns() {
-    refresh_force_dns_guard
+    refresh_wan_exclusions
     if wan_dns_enabled; then
         /opt/clash/bin/asclash-bypass-dns start ||
             logger -p daemon.warn -t clash-hotplug "Could not refresh the WAN DNS listener"
@@ -111,7 +114,7 @@ refresh_dns_after_ifup() {
     [ "${ASCLASH_WAN_PROVIDER_WAIT:-0}" != 1 ] || return 0
     if has_uplink_route; then
         refresh_wan_dns
-    elif [ "$INTERFACE" = wan ] && { wan_dns_enabled || force_dns_enabled; }; then
+    elif [ "$INTERFACE" = wan ] && { wan_dns_enabled || wan_exclusions_needed; }; then
         case "$DEVICE" in ''|*[!a-zA-Z0-9_.:@-]*) return 0 ;; esac
         (
             exec 6>>"/var/run/asclash-wan-dns-$DEVICE.flock" || exit 1
@@ -134,7 +137,7 @@ pending_failover=/var/run/asclash-wan-backup-pending
 umask 077
 case "$ACTION" in ifup|ifupdate) recover_lan_dns ;; esac
 case "$ACTION:$INTERFACE" in
-    ifup:lan|ifupdate:lan) has_uplink_route || refresh_force_dns_guard ;;
+    ifup:lan|ifupdate:lan) has_uplink_route || refresh_wan_exclusions ;;
 esac
 [ "$ACTION" != ifup ] || refresh_dns_after_ifup
 # A down event can switch the default route to an already-up interface.

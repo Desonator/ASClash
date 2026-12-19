@@ -2692,16 +2692,25 @@ get_included_interfaces() {
 }
 
 # Function to get all interfaces to exclude (exclude mode) - with deduplication and clear logging
+get_auto_wan_interfaces() {
+    local interfaces
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
+    interfaces=$(asclash_default_uplink "" all 2>/dev/null) || interfaces=""
+    if [ -n "$interfaces" ]; then
+        printf '%s\n' "$interfaces"
+    else
+        get_wan_interface
+    fi
+}
+
 get_excluded_interfaces() {
     local auto_detected_list=""
     local user_selected_list=""
     local combined_list=""
 
     # Exclude every active uplink, including standby and multipath members.
-    if [ "$AUTO_DETECT_WAN" = "true" ]; then
-        . /opt/clash/lib/asclash-dns-listener.sh || return 1
-        auto_detected_list=$(asclash_default_uplink "" all 2>/dev/null) ||
-            auto_detected_list=$(get_wan_interface)
+    if [ "$AUTO_DETECT_WAN" = "true" ] && [ "${1:-all}" != manual ]; then
+        auto_detected_list=$(get_auto_wan_interfaces) || return 1
     fi
 
     # Get user-selected interfaces and log them clearly
@@ -2839,6 +2848,52 @@ refresh_force_dns_wan() {
     # The feature may be disabled, or a previous-version table still live.
     nft -t list chain inet clash dns_wan_guard >/dev/null 2>&1 || return 0
     with_operation_lock refresh_force_dns_wan_unlocked
+}
+
+wan_intercept_elements() {
+    local iface
+    for iface in $1; do
+        case "$iface" in ''|lo|clash-tun|*[!A-Za-z0-9_.:@-]*) continue ;; esac
+        printf 'add element inet clash wan_intercept_exclusions { "%s" }\n' "$iface"
+    done
+}
+
+apply_nft_wan_intercept_exclusions() {
+    local interfaces
+    interfaces=$(get_auto_wan_interfaces) || return 1
+    nft add set inet clash wan_intercept_exclusions '{ type ifname; }' || return 1
+    if [ -n "$interfaces" ]; then
+        wan_intercept_elements "$interfaces" | nft -f - || return 1
+    fi
+    nft add rule inet clash mangle iifname @wan_intercept_exclusions return
+}
+
+refresh_wan_intercept_exclusions() {
+    local current known routes desired
+    current=$(nft -s list set inet clash wan_intercept_exclusions 2>/dev/null) || return 0
+    known=$(printf '%s\n' "$current" | awk -F '"' '{ for (i=2; i<NF; i+=2) print $i }' | LC_ALL=C sort -u)
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
+    routes=$(asclash_default_uplink "" all) || return 1
+    desired=$(force_dns_wan_exclusions "$routes" "$known") || return 1
+    [ "$known" != "$desired" ] || return 0
+    {
+        printf '%s\n' 'flush set inet clash wan_intercept_exclusions'
+        wan_intercept_elements "$desired"
+    } | nft -f -
+}
+
+refresh_wan_exclusions_unlocked() {
+    local rc=0
+    refresh_wan_intercept_exclusions || rc=1
+    refresh_force_dns_wan_unlocked || rc=1
+    return "$rc"
+}
+
+refresh_wan_exclusions() {
+    if nft -t list set inet clash wan_intercept_exclusions >/dev/null 2>&1 ||
+       nft -t list chain inet clash dns_wan_guard >/dev/null 2>&1; then
+        with_operation_lock refresh_wan_exclusions_unlocked
+    fi
 }
 
 # Redirect client DNS to the router's dnsmasq listener. The separate NAT hook
@@ -2981,9 +3036,11 @@ apply_nft_marking_mangle() {
         # The existing CLASH_MARK jump determines the eligible interfaces.
         # Exclude the detected uplink even if it was included manually, and
         # keep replies, router-local services and packets from the core out.
-        wan=$(get_wan_interface true) || return 1
-        if [ -n "$wan" ]; then
-            nft add rule inet clash CLASH_MARK meta nfproto ipv4 iifname "$wan" return || return 1
+        if [ "${MODE:-}" != exclude ] || [ "${AUTO_DETECT_WAN:-false}" != true ]; then
+            wan=$(get_wan_interface true) || return 1
+            if [ -n "$wan" ]; then
+                nft add rule inet clash CLASH_MARK meta nfproto ipv4 iifname "$wan" return || return 1
+            fi
         fi
         nft add rule inet clash CLASH_MARK meta nfproto ipv4 iifname lo return || return 1
         nft add rule inet clash CLASH_MARK meta nfproto ipv4 iifname clash-tun return || return 1
@@ -3481,6 +3538,9 @@ apply_nft_output_rules() {
     # route, which can point to an excluded WAN. Apply its mark before the
     # interface return so the OUTPUT route hook can reroute it to the core.
     # The WAN exclusion still takes precedence over real-IP CIDR interception.
+    if [ "${4:-false}" = true ]; then
+        nft add rule inet clash output oifname @wan_intercept_exclusions return || return 1
+    fi
     apply_nft_interface_exclusion_output "$excluded_interfaces" || return 1
 
     if [ -n "$fake_ip_range" ] && is_ipcidr_whitelist_mode "$fake_ip_filter_mode"; then
@@ -4032,12 +4092,15 @@ build_nft_rules() {
             ;;
         *) # exclude mode
             local excluded_interfaces
-            excluded_interfaces=$(get_excluded_interfaces) || return 1
+            excluded_interfaces=$(get_excluded_interfaces manual) || return 1
+            if [ "${AUTO_DETECT_WAN:-false}" = true ]; then
+                apply_nft_wan_intercept_exclusions || return 1
+            fi
             apply_nft_interface_exclusion_mangle "$excluded_interfaces" || return 1
             nft add rule inet clash mangle jump CLASH_MARK
 
             # In exclude mode, we also need to process locally generated traffic
-            profile_run firewall_nft_output apply_nft_output_rules "$excluded_interfaces" "$fake_ip_filter_mode" "$fake_ip_range" || return 1
+            profile_run firewall_nft_output apply_nft_output_rules "$excluded_interfaces" "$fake_ip_filter_mode" "$fake_ip_range" "${AUTO_DETECT_WAN:-false}" || return 1
             msg "DEBUG: nftables output rules applied (exclude mode)"
             ;;
     esac
@@ -7030,9 +7093,13 @@ case "$1" in
         refresh_force_dns_wan
         exit $?
         ;;
+    refresh-wan-exclusions)
+        refresh_wan_exclusions
+        exit $?
+        ;;
     wan-update)
-        refresh_force_dns_wan ||
-            warn "Could not update the forced-DNS WAN exclusions"
+        refresh_wan_exclusions ||
+            warn "Could not update WAN exclusions"
         run_prepared_update "wan" "ready"
         exit $?
         ;;
