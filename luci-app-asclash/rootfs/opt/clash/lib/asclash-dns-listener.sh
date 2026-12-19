@@ -212,8 +212,8 @@ dnsmasq_is_instance_process() {
 }
 
 main_dnsmasq_listeners() {
-	local port required="${1:-}" selected_pid="${2:-}"
-	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
+	local port="${3:-}" required="${1:-}" selected_pid="${2:-}"
+	[ -n "$port" ] || port=$(dnsmasq_read_option port 53) || return 1
 	case "$port" in ''|0|*[!0-9]*) return 1 ;; esac
 	netstat -lnp 2>/dev/null | awk -v port="$port" -v required="$required" -v selected_pid="$selected_pid" '
 		$4 ~ ("^[0-9.]+:" port "$") && $NF ~ "^[0-9]+/dnsmasq$" {

@@ -5,6 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 {
     sed -n -e '/^main_dnsmasq_instance_pid() {/,/^}/p' \
+        -e '/^dnsmasq_option_is_absent() {/,/^}/p' -e '/^dnsmasq_read_option() {/,/^}/p' \
         -e '/^dnsmasq_is_instance_process() {/,/^}/p' \
         -e '/^main_dnsmasq_listeners() {/,/^}/p' "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
     sed -n -e '/^dns_upstream_health() {/,/^}/p' -e '/^check_dnsmasq_upstream() {/,/^}/p' \
@@ -36,7 +37,8 @@ chmod +x "$work/lib/grouped-go/cidr-intersect"
 uci() {
     case "$*" in
         '-q -X show dhcp.@dnsmasq[0]') printf 'dhcp.%s=dnsmasq\n' "$TEST_PRIMARY_SECTION" ;;
-        '-q get dhcp.@dnsmasq[0].port') printf '%s\n' 53 ;;
+        '-q get dhcp.@dnsmasq[0].port') [ "${FAIL_PORT_READ:-false}" = false ] && printf '%s\n' 53 ;;
+        '-q show dhcp.@dnsmasq[0]') printf '%s\n' 'dhcp.main=dnsmasq' 'dhcp.main.port=8053' ;;
         *) return 1 ;;
     esac
 }
@@ -96,6 +98,12 @@ done
 TEST_PRIMARY_SECTION=main
 TEST_OWNER=42
 wait_for_main_dnsmasq " "
+: > "$work/queries"
+if FAIL_PORT_READ=true wait_for_main_dnsmasq " "; then
+    echo 'Readiness accepted a listener on port 53 after a UCI port read error' >&2
+    exit 1
+fi
+[ ! -s "$work/queries" ]
 
 # Both LAN addresses belong to the managed instance. A working first address
 # must not hide a failed second address, even if the first probe was unavailable.

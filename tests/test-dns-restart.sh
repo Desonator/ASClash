@@ -359,8 +359,8 @@ cmp "$work/expected" "$work/calls"
     cmp "$work/expected" "$work/calls"
 )
 (
-    eval "$(sed -n '/^main_dnsmasq_listeners() {/,/^}/p' "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
-        sed -n -e '/^forced_dns_lan_addresses() {/,/^}/p' -e '/^dns_upstream_health() {/,/^}/p' \
+    . "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
+    eval "$(sed -n -e '/^forced_dns_lan_addresses() {/,/^}/p' -e '/^dns_upstream_health() {/,/^}/p' \
         -e '/^check_dnsmasq_upstream() {/,/^}/p' \
         -e '/^wait_for_main_dnsmasq() {/,/^}/p' "$script")"
     uci() { printf '%s\n' 53; }
@@ -457,14 +457,23 @@ iifname \"wan\" meta nfproto ipv4 tcp dport 53 counter accept comment \"asclash-
     if GUEST_IPV4=false wait_for_main_dnsmasq " " check-upstream; then exit 1; fi
 )
 (
+    . "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
     eval "$(sed -n -e '/^restart_dnsmasq() {/,/^}/p' -e '/^restore_dnsmasq() {/,/^}/p' "$script" |
         sed 's@/etc/init.d/dnsmasq@mock_dnsmasq_init@g')"
     DNS_BACKUP_FILE="$work/dns-ready-backup"
     : > "$DNS_BACKUP_FILE"
-    uci() { printf '%s\n' "${port:-53}"; }
-    main_dnsmasq_listeners() { printf '%s\n' 41; }
-    wait_for_main_dnsmasq() { [ "$1" = " 41 " ] && [ "${ready:-false}" = true ]; }
-    mock_dnsmasq_init() { [ "$1" = restart ]; }
+    uci() {
+        case "$2" in
+            get) [ "${FAIL_PORT_READ:-false}" = false ] && printf '%s\n' "${port:-53}" ;;
+            show) printf '%s\n' 'dhcp.cfg0001=dnsmasq' "dhcp.cfg0001.port=${port:-53}" ;;
+            *) return 1 ;;
+        esac
+    }
+    main_dnsmasq_listeners() { [ "$3" = "${port:-53}" ] && printf '%s\n' 41; }
+    wait_for_main_dnsmasq() {
+        [ "$1" = " 41 " ] && [ "$4" = "${port:-53}" ] && [ "${ready:-false}" = true ]
+    }
+    mock_dnsmasq_init() { [ "$1" = restart ] && : > "$work/dnsmasq-restarted"; }
     restore_dns() { :; }
     if restart_dnsmasq || restore_dnsmasq; then exit 1; fi
     [ -f "$DNS_BACKUP_FILE" ]
@@ -474,6 +483,13 @@ iifname \"wan\" meta nfproto ipv4 tcp dport 53 counter accept comment \"asclash-
     [ ! -f "$DNS_BACKUP_FILE" ]
     if port=0 restart_dnsmasq; then exit 1; fi
     port=0 restart_dnsmasq allow-disabled
+    rm -f "$work/dnsmasq-restarted"
+    if FAIL_PORT_READ=true port=0 restart_dnsmasq; then exit 1; fi
+    if [ -e "$work/dnsmasq-restarted" ]; then
+        echo 'dnsmasq restarted after an error reading its port' >&2
+        exit 1
+    fi
+    port=8053 ready=true restart_dnsmasq
 )
 (
     : > "$work/calls"

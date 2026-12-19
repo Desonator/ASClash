@@ -418,18 +418,27 @@ remove_firewall_rules() {
 restart_dnsmasq() {
 	local output old_pids port rc=0
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
-	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
+	port=$(dnsmasq_read_option port 53) || {
+		msg "ERROR: Could not read the main dnsmasq port before restart"
+		return 1
+	}
+	case "$port" in
+		''|*[!0-9]*) msg "ERROR: Invalid main dnsmasq port"; return 1 ;;
+	esac
 	if [ "$port" = 0 ] && [ "${1:-}" != allow-disabled ]; then
 		msg "ERROR: Main dnsmasq has DNS disabled"
 		return 1
 	fi
-	old_pids=$(main_dnsmasq_listeners | tr '\n' ' ')
+	if [ "$port" != 0 ]; then
+		old_pids=$(main_dnsmasq_listeners "" "" "$port") || return 1
+		old_pids=$(printf '%s' "$old_pids" | tr '\n' ' ')
+	fi
 	if ! output=$(/etc/init.d/dnsmasq restart 2>&1); then
 		msg "ERROR: Failed to restart dnsmasq${output:+: $output}"
 		return 1
 	fi
 	if [ "$port" != 0 ]; then
-		wait_for_main_dnsmasq " $old_pids" "${1:-}" "${2:-}" || rc=$?
+		wait_for_main_dnsmasq " $old_pids " "${1:-}" "${2:-}" "$port" || rc=$?
 		case "$rc" in
 			0) ;;
 			2)
@@ -1115,12 +1124,12 @@ check_dnsmasq_upstream() {
 }
 
 wait_for_main_dnsmasq() {
-	local before="$1" verify="${2:-}" verified_core="${3:-}" attempt=0 pid pids addresses port
+	local before="$1" verify="${2:-}" verified_core="${3:-}" attempt=0 pid pids addresses port="${4:-}"
 	local instance_pid candidates address helper="$CLASH_DIR/lib/grouped-go/cidr-intersect"
-	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
+	[ -n "$port" ] || port=$(dnsmasq_read_option port 53) || return 1
 	while [ "$attempt" -lt 5 ]; do
 		if instance_pid=$(main_dnsmasq_instance_pid) && addresses=$(forced_dns_lan_addresses); then
-			pids=$(main_dnsmasq_listeners "$addresses") || return 1
+			pids=$(main_dnsmasq_listeners "$addresses" "" "$port") || return 1
 		else
 			pids=""
 		fi
@@ -1132,7 +1141,7 @@ wait_for_main_dnsmasq() {
 				# Wildcard sockets can still discard queries for excluded interfaces.
 				GOMAXPROCS=1 GOGC=25 "$helper" dns-listener ready "$port" $addresses || break
 			else
-				candidates=$(main_dnsmasq_listeners "" "$pid") || break
+				candidates=$(main_dnsmasq_listeners "" "$pid" "$port") || break
 				for address in $candidates; do
 					[ "$address" != 0.0.0.0 ] || address=127.0.0.1
 					if GOMAXPROCS=1 GOGC=25 "$helper" dns-listener ready "$port" "$address"; then

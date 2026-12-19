@@ -15,7 +15,8 @@ sed -n -e '/^restart_dnsmasq() {/,/^}/p' \
 DNS_BACKUP_FILE="$work/backup"
 CLASH_DIR="$work"
 mkdir -p "$CLASH_DIR/lib"
-: > "$CLASH_DIR/lib/asclash-dns-listener.sh"
+sed -n -e '/^dnsmasq_option_is_absent() {/,/^}/p' -e '/^dnsmasq_read_option() {/,/^}/p' \
+    "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh" > "$CLASH_DIR/lib/asclash-dns-listener.sh"
 log() { printf '%s\n' "$*" >> "$work/calls"; }
 msg() { :; }
 uci() { printf '%s\n' 53; }
