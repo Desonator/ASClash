@@ -65,12 +65,14 @@ if wan_dns_listener_status; then exit 1; fi
 netstat() { emit_sockets 127.0.0.1 124; emit_sockets 0.0.0.0 123; }
 wan_dns_listener_status >/dev/null
 if wan_dns_listener_status loopback; then exit 1; fi
-owned_args --except-interface=lo
+owned_args --except-interface=lo --interface=br-lan
 if wan_dns_listener_status; then exit 1; fi
 extract_device_bypass_sources() { echo 192.168.1.11; }
 device_bypass_lan() { echo br-lan; }
 ip() { printf '%s\n' '1: br-lan inet 192.168.1.1/24 brd 192.168.1.255 scope global br-lan'; }
 [ "$(diagnostic_bypass_dns_target)" = '192.168.1.1:1053' ]
+owned_args --except-interface=lo --interface=br-other
+if diagnostic_bypass_dns_target; then exit 1; fi
 netstat() { :; }
 if wan_dns_listener_status; then exit 1; fi
 if diagnostic_bypass_dns_target; then exit 1; fi

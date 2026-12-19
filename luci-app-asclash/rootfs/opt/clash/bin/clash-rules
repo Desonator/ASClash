@@ -3143,6 +3143,7 @@ apply_nft_traffic_observation() {
 }
 
 prepare_device_bypass() {
+    local expected_pid="${1:-}" pid args
     device_bypass_sources=$(extract_device_bypass_sources) || return 1
     [ -n "$device_bypass_sources" ] || return 0
     case "$DEVICE_BYPASS_DNS_PORT" in
@@ -3150,9 +3151,11 @@ prepare_device_bypass() {
     esac
     [ "$DEVICE_BYPASS_DNS_PORT" -gt 53 ] && [ "$DEVICE_BYPASS_DNS_PORT" -le 65535 ] || return 1
     device_bypass_interface=$(device_bypass_lan) || return 1
-    local pid
     pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid) || return 1
-    asclash_bypass_dns_owned "$pid" >/dev/null
+    [ -z "$expected_pid" ] || [ "$pid" = "$expected_pid" ] || return 1
+    args=$(asclash_bypass_dns_owned "$pid") || return 1
+    # dnsmasq can own wildcard sockets while serving only another interface.
+    printf '%s\n' "$args" | grep -Fxq -- "--interface=$device_bypass_interface"
 }
 
 device_bypass_dns_listening() {
@@ -3316,17 +3319,15 @@ disable_device_bypass_unlocked() {
 }
 
 recover_device_bypass_unlocked() {
-    local pid="${1:-}" listener fake_ip_config fake_ip_range="" existing=false
+    local fake_ip_config fake_ip_range="" existing=false
     local device_bypass_sources="" device_bypass_interface=""
-    local mangle jump old_interface jump_handle="" args
+    local mangle jump old_interface jump_handle=""
     local marker=/tmp/clash/device-bypass.suspended
     [ -f "$marker" ] || return 0
     if grep -Fxq wan-only "$marker"; then return 1; fi
     nft -t list table inet clash >/dev/null 2>&1 || return 0
     load_all_settings_once
-    listener=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid) || return 1
-    [ -z "$pid" ] || [ "$listener" = "$pid" ] || return 1
-    prepare_device_bypass || return 1
+    prepare_device_bypass "${1:-}" || return 1
     [ -n "$device_bypass_sources" ] || return 0
     fake_ip_config=$(extract_fake_ip_config) || return 1
     [ -z "$fake_ip_config" ] || fake_ip_range="${fake_ip_config%|*}"
@@ -3343,8 +3344,6 @@ recover_device_bypass_unlocked() {
         ') || return 1
         old_interface=${jump% *}
         if [ "$old_interface" != "$device_bypass_interface" ]; then
-            args=$(asclash_bypass_dns_owned "$listener") || return 1
-            printf '%s\n' "$args" | grep -Fxq -- "--interface=$device_bypass_interface" || return 1
             jump_handle=${jump##* }
         fi
         existing=true

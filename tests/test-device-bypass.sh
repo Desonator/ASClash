@@ -494,6 +494,25 @@ unshare -Urn sh -eu -c '
         if recover_device_bypass_unlocked 321; then
             echo "DIRECT recovered using an unrelated DNS process" >&2; exit 1
         fi
+        # The existing jump still points to router0. An owned wildcard
+        # dnsmasq configured for another LAN cannot receive its redirects.
+        kill "$dns_pid"
+        wait "$dns_pid" 2>/dev/null || :
+        ip link add otherlan type dummy
+        ip addr add 198.51.100.1/24 dev otherlan
+        ip link set otherlan up
+        start_dns --port=1053 --interface=otherlan --server=127.0.0.1#1054
+        if TEST_DNS_INTERFACE=otherlan recover_device_bypass_unlocked 123; then
+            echo "DIRECT recovered with an owned DNS listener on the wrong LAN" >&2; exit 1
+        fi
+        [ "$(cat "$w/suspended")" = suspended ]
+        if nft list chain inet clash device_bypass_dns | grep -q "redirect"; then exit 1; fi
+        for protocol in udp tcp; do
+            nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 198.18.0.4
+        done
+        kill "$dns_pid"
+        wait "$dns_pid" 2>/dev/null || :
+        start_dns --port=1053 --interface=router0 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
         recover_device_bypass_unlocked 123
         [ ! -e "$w/suspended" ]
         for protocol in udp tcp; do
