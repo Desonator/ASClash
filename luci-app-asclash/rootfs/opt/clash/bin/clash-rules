@@ -182,8 +182,17 @@ nft_stage_command() {
     for token do
         case "$previous" in
             iifname|oifname|comment)
-                case "$token" in *[!A-Za-z0-9_.:-]*|'') return 1 ;; esac
-                printf '"%s" ' "$token" ;;
+                case "$previous:$token" in
+                    iifname:@*|oifname:@*)
+                        case "${token#@}" in *[!A-Za-z0-9_]*|'') return 1 ;; esac
+                        printf '%s ' "$token"
+                        ;;
+                    *)
+                        case "$token" in *[!A-Za-z0-9_.:-]*|'') return 1 ;; esac
+                        printf '"%s" ' "$token"
+                        ;;
+                esac
+                ;;
             *) printf '%s ' "$token" ;;
         esac
         previous="$token"
@@ -2699,7 +2708,7 @@ get_auto_wan_interfaces() {
     if [ -n "$interfaces" ]; then
         printf '%s\n' "$interfaces"
     else
-        get_wan_interface
+        get_wan_interface true
     fi
 }
 
@@ -2745,6 +2754,11 @@ apply_nft_explicit_interface_mangle() {
     local included_interfaces
     included_interfaces=$(get_included_interfaces) || return 1
     if [ -n "$included_interfaces" ]; then
+        # Full interception protects every uplink, including a manually selected
+        # interface that becomes WAN after the initial firewall build.
+        if [ -z "$1" ]; then
+            apply_nft_wan_intercept_exclusions || return 1
+        fi
         msg "DEBUG: Processing traffic from interfaces: $(echo "$included_interfaces" | tr '\n' ' ')"
         echo "$included_interfaces" | while IFS= read -r iface; do
             [ -n "$iface" ] && nft add rule inet clash mangle iifname "$iface" jump CLASH_MARK
@@ -3038,9 +3052,9 @@ apply_nft_marking_mangle() {
 
     if [ -z "$fake_ip_range" ]; then
         # The existing CLASH_MARK jump determines the eligible interfaces.
-        # Exclude the detected uplink even if it was included manually, and
-        # keep replies, router-local services and packets from the core out.
-        if [ "${MODE:-}" != exclude ] || [ "${AUTO_DETECT_WAN:-false}" != true ]; then
+        # The caller installs the dynamic WAN set in explicit and automatic
+        # exclude modes. Keep the single-uplink safeguard for manual exclude.
+        if [ "${MODE:-}" != explicit ] && { [ "${MODE:-}" != exclude ] || [ "${AUTO_DETECT_WAN:-false}" != true ]; }; then
             wan=$(get_wan_interface true) || return 1
             if [ -n "$wan" ]; then
                 nft add rule inet clash CLASH_MARK meta nfproto ipv4 iifname "$wan" return || return 1
@@ -4088,7 +4102,7 @@ build_nft_rules() {
 
     case "$MODE" in
         "explicit")
-            apply_nft_explicit_interface_mangle || return 1
+            apply_nft_explicit_interface_mangle "$fake_ip_range" || return 1
             if [ -n "$fake_ip_range" ]; then
                 profile_run firewall_nft_output apply_nft_output_rules "" "$fake_ip_filter_mode" "$fake_ip_range"
                 msg "DEBUG: nftables output rules applied for local fake-ip traffic (explicit mode)"

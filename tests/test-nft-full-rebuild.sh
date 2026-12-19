@@ -75,6 +75,32 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     command nft add chain inet fw4 input
     command nft add chain inet fw4 forward
     PROXY_MODE=mixed
+    # The real staged rebuild must accept ifname set references as expressions.
+    # Test both ingress paths and the exclude-mode output path.
+    (
+        FORCE_DNS_REDIRECT=false AUTO_DETECT_WAN=true EXCLUDED_INTERFACES=guest-excluded
+        ip link add wan-primary type dummy
+        ip link add wan-standby type dummy
+        ip link set wan-primary up
+        ip link set wan-standby up
+        ip route add default dev wan-primary metric 10
+        ip route add default dev wan-standby metric 200
+        for MODE in explicit exclude; do
+            apply_nft_rules_impl "" "" ""
+            command nft -s list chain inet clash mangle | grep -Fq "iifname @wan_intercept_exclusions return"
+            command nft -s list set inet clash wan_intercept_exclusions > "$w/wan"
+            grep -Fq "\"wan-primary\"" "$w/wan"
+            grep -Fq "\"wan-standby\"" "$w/wan"
+        done
+        command nft -s list chain inet clash output | grep -Fq "oifname @wan_intercept_exclusions return"
+        grep -F "add set inet clash wan_intercept_exclusions" "$NFT_PREVIOUS_TABLE_SNAPSHOT" > "$w/wan-rollback"
+        grep -Fq "\"wan-primary\"" "$w/wan-rollback"
+        grep -Fq "\"wan-standby\"" "$w/wan-rollback"
+        unshare -n "$REAL_NFT" -c -f "$NFT_PREVIOUS_TABLE_SNAPSHOT"
+        command nft delete table inet clash
+        ip link del wan-primary
+        ip link del wan-standby
+    )
     repair_forward_rules
     ! command nft list table inet fw4 | grep -q asclash-fwd
     command nft add table inet clash

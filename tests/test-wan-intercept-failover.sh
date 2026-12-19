@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 runtime="$root/luci-app-asclash/rootfs/opt/clash"
 for function in get_wan_interface get_auto_wan_interfaces get_excluded_interfaces \
-    apply_nft_interface_exclusion_mangle apply_nft_marking_mangle \
+    apply_nft_interface_exclusion_mangle apply_nft_explicit_interface_mangle apply_nft_marking_mangle \
     wan_intercept_elements apply_nft_wan_intercept_exclusions refresh_wan_intercept_exclusions \
     force_dns_confirmed_lan_device force_dns_wan_exclusions; do
     sed -n "/^$function() {/,/^}/p" "$runtime/bin/clash-rules"
@@ -85,5 +85,37 @@ unshare -Urn sh -eu -c '
     if set_contents | grep -Fq "\"wan-new\""; then exit 1; fi
     set_contents | grep -Fq "\"wan-old\""
     if nft -s list chain inet clash CLASH_MARK | grep -Fq "iifname \"wan-old\""; then exit 1; fi
+
+    # Explicit mode still protects an included standby WAN during full interception.
+    MODE=explicit AUTO_DETECT_WAN=false
+    get_included_interfaces() { printf "%s\n" wan-old wan-new; }
+    force_dns_confirmed_lan_device() { return 1; }
+    ip route add default via 10.249.0.2 dev wan-new metric 200
+    nft flush chain inet clash mangle
+    nft flush chain inet clash CLASH_MARK
+    nft delete set inet clash wan_intercept_exclusions
+    nft add rule inet clash mangle iifname wan-new udp dport 8081 counter comment fixture-ingress
+    apply_nft_explicit_interface_mangle ""
+    apply_nft_marking_mangle ""
+    send_packet
+    wait_for_ingress 1
+    if [ "$(udp_packets)" -ne 0 ]; then
+        echo "Explicit interception marked a packet from the standby WAN" >&2
+        exit 1
+    fi
+    set_contents | grep -Fq "\"wan-old\""
+    set_contents | grep -Fq "\"wan-new\""
+
+    # A lost default does not retire the guard, but a confirmed move to LAN does.
+    ip route del default via 10.249.0.2 dev wan-new metric 200
+    refresh_wan_intercept_exclusions
+    send_packet
+    wait_for_ingress 2
+    [ "$(udp_packets)" -eq 0 ]
+    force_dns_confirmed_lan_device() { printf "%s\n" wan-new; }
+    refresh_wan_intercept_exclusions
+    send_packet
+    wait_for_ingress 3
+    [ "$(udp_packets)" -eq 1 ]
 ' sh "$work"
-printf '%s\n' 'Live WAN exclusions stop marking ingress after failover and preserve the previous set on transaction error.'
+printf '%s\n' 'Live WAN exclusions protect ingress in both interface modes and preserve the previous set on transaction error.'

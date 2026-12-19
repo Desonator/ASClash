@@ -703,6 +703,51 @@ func ownedIPv4Set(name string) bool {
 	}
 }
 
+const wanInterceptSet = "wan_intercept_exclusions"
+
+var nftInterfaceName = regexp.MustCompile(`^[A-Za-z0-9_.:@-]{1,15}$`)
+
+func writeNftRollbackWANSet(w *bufio.Writer) error {
+	data, err := exec.Command("nft", "-j", "-s", "list", "set", "inet", "clash", wanInterceptSet).Output()
+	if err != nil {
+		return err
+	}
+	var response struct {
+		NFTables []struct {
+			Set *nftIPv4Set `json:"set"`
+		} `json:"nftables"`
+	}
+	if err := decodeNftSnapshot(bytes.NewReader(data), &response); err != nil {
+		return err
+	}
+	var set *nftIPv4Set
+	for _, object := range response.NFTables {
+		if object.Set == nil {
+			continue
+		}
+		if set != nil || object.Set.Name != wanInterceptSet || object.Set.Family != "inet" ||
+			object.Set.Table != "clash" || string(object.Set.Type) != `"ifname"` || len(object.Set.Flags) != 0 {
+			return fmt.Errorf("unexpected WAN set in nft rollback snapshot")
+		}
+		set = object.Set
+	}
+	if set == nil {
+		return fmt.Errorf("missing WAN set in nft rollback snapshot")
+	}
+	names := make([]string, 0, len(set.Elem))
+	for _, raw := range set.Elem {
+		var name string
+		if err := json.Unmarshal(raw, &name); err != nil || !nftInterfaceName.MatchString(name) {
+			return fmt.Errorf("invalid interface in nft rollback snapshot")
+		}
+		names = append(names, strconv.Quote(name))
+	}
+	if len(names) != 0 {
+		fmt.Fprintf(w, "elements = { %s }; ", strings.Join(names, ", "))
+	}
+	return nil
+}
+
 // writeNftRollbackTable declares the named sets before replaying the remaining
 // terse dump. This keeps the saved rules, counters and anonymous operands.
 func writeNftRollbackTable(input io.Reader, output io.Writer, textPath string, readSet nftIPv4RangeReader) error {
@@ -728,12 +773,17 @@ func writeNftRollbackTable(input io.Reader, output io.Writer, textPath string, r
 		if set == nil {
 			continue
 		}
-		if !ownedIPv4Set(set.Name) || sets[set.Name] {
+		if (set.Name != wanInterceptSet && !ownedIPv4Set(set.Name)) || sets[set.Name] {
 			return fmt.Errorf("unsupported or duplicate nft rollback set %q", set.Name)
 		}
-		if set.Family != "inet" || set.Table != "clash" || string(set.Type) != `"ipv4_addr"` ||
-			!slices.Equal(set.Flags, []string{"interval"}) || len(set.Elem) != 0 ||
-			(set.Merge != nil && !*set.Merge) || (set.Merge == nil && (set.Handle == 0 || merge[set.Name] != set.Handle)) {
+		valid := set.Family == "inet" && set.Table == "clash" && len(set.Elem) == 0
+		if set.Name == wanInterceptSet {
+			valid = valid && string(set.Type) == `"ifname"` && len(set.Flags) == 0 && set.Merge == nil
+		} else {
+			valid = valid && string(set.Type) == `"ipv4_addr"` && slices.Equal(set.Flags, []string{"interval"}) &&
+				((set.Merge != nil && *set.Merge) || (set.Merge == nil && set.Handle != 0 && merge[set.Name] == set.Handle))
+		}
+		if !valid {
 			return fmt.Errorf("unsupported metadata for nft rollback set %q", set.Name)
 		}
 		sets[set.Name] = true
@@ -755,7 +805,13 @@ func writeNftRollbackTable(input io.Reader, output io.Writer, textPath string, r
 		if current != "" {
 			switch {
 			case trimmed == "}":
-				if err := writeNftRollbackSet(w, current, readSet); err != nil {
+				var err error
+				if current == wanInterceptSet {
+					err = writeNftRollbackWANSet(w)
+				} else {
+					err = writeNftRollbackSet(w, current, readSet)
+				}
+				if err != nil {
 					return err
 				}
 				w.WriteString("}\n")
