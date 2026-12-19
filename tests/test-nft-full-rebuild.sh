@@ -810,6 +810,85 @@ with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as
             sleep 0.1
         done
         grep -Eq "counter packets 1 .*asclash-force-dns-udp" "$w/forced-dns"
+
+        # The client address matches a plain CIDR or a grouped UDP rule
+        # only on the return leg. Neither match should capture the reply.
+        PROXY_MODE=redirect_tun FORCE_DNS_REDIRECT=false
+        get_included_interfaces() { printf "%s\n" dnat-client dnat-server; }
+        ip link del dnat-server
+        unshare -n sleep 20 & server=$!
+        trap "kill $peer $server 2>/dev/null || :; wait 2>/dev/null || :" EXIT
+        ip link add dnat-server type veth peer name responder
+        ip link set responder netns "$server"
+        ip addr add 10.17.0.1/24 dev dnat-server
+        ip link set dnat-server up
+        nsenter -t "$server" -n ip addr add 10.17.0.2/24 dev responder
+        nsenter -t "$server" -n ip link set responder up
+        nsenter -t "$server" -n ip route add default via 10.17.0.1
+        nsenter -t "$peer" -n ip addr add 192.0.2.3/24 dev dnat-peer
+        mkdir "$w/reply-policy"
+        : > "$w/reply-policy/direct-subnets"
+        printf "%s\n" "192.0.2.2/32" "11.0.0.16/32" > "$FAKEIP_WHITELIST_IPS_FILE"
+        printf "%s\n" "set_0123456789ab|udp|8554|proxy" > "$w/state/fakeip_port_groups"
+        printf "%s\n" "192.0.2.3/32" "11.0.0.17/32" > "$w/state/fakeip_port_group_set_0123456789ab.cidr"
+        printf "%s\n" reply-fixture > "$GROUPED_FAKEIP_DIGEST_FILE"
+        firewall_config_snapshot="$w/reply-policy" apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+        setup_routing_rules
+        command nft add rule inet fw4 fixture_egress ip daddr 11.0.0.16 oifname clash-tun udp dport 8554 counter comment original-plain
+        command nft add rule inet fw4 fixture_egress ip daddr 11.0.0.17 oifname clash-tun udp dport 8554 counter comment original-grouped
+        command nft add rule inet fw4 fixture_egress iifname dnat-server ip daddr 192.0.2.2 oifname dnat-client udp dport 8554 ct direction reply counter comment reply-plain
+        command nft add rule inet fw4 fixture_egress iifname dnat-server ip daddr 192.0.2.3 oifname dnat-client udp dport 8554 ct direction reply counter comment reply-grouped
+        command nft add rule inet fw4 fixture_egress ip saddr 192.0.2.1 ip daddr 192.0.2.2 oifname dnat-client udp dport 8554 ct direction reply counter comment reply-local
+        nsenter -t "$peer" -n python3 -c "$udp_probe" 11.0.0.16 8554
+        nsenter -t "$peer" -n python3 -c "$udp_probe" 11.0.0.17 8554
+        echo_server="
+import pathlib, socket, sys
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.bind((sys.argv[1], 8553))
+    sock.settimeout(6)
+    pathlib.Path(sys.argv[2]).touch()
+    for _ in range(int(sys.argv[3])):
+        data, source = sock.recvfrom(64)
+        sock.sendto(data, source)
+"
+        nsenter -t "$server" -n python3 -c "$echo_server" 10.17.0.2 "$w/forward-reply-ready" 2 &
+        forward_echo=$!
+        python3 -c "$echo_server" 192.0.2.1 "$w/local-reply-ready" 1 &
+        local_echo=$!
+        trap "kill $peer $server $forward_echo $local_echo 2>/dev/null || :; wait 2>/dev/null || :" EXIT
+        for attempt in 1 2 3 4 5; do
+            if [ -f "$w/forward-reply-ready" ] && [ -f "$w/local-reply-ready" ]; then break; fi
+            sleep 0.1
+        done
+        [ -f "$w/forward-reply-ready" ] && [ -f "$w/local-reply-ready" ] || exit 1
+        reply_probe="
+import socket, sys
+source, destination = sys.argv[1:]
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.bind((source, 8554))
+    sock.settimeout(1)
+    sock.sendto(b\"ASClash\", (destination, 8553))
+    assert sock.recvfrom(64)[0] == b\"ASClash\"
+"
+        assert_reply() {
+            if ! nsenter -t "$peer" -n python3 -c "$reply_probe" "$1" "$2"; then
+                echo "Selective policy intercepted a reply on $1 $2" >&2
+                exit 1
+            fi
+        }
+        assert_reply 192.0.2.2 10.17.0.2
+        assert_reply 192.0.2.3 10.17.0.2
+        assert_reply 192.0.2.2 192.0.2.1
+        wait "$forward_echo"
+        wait "$local_echo"
+        command nft list chain inet fw4 fixture_egress > "$w/reply-egress"
+        for verdict in original-plain original-grouped reply-plain reply-grouped reply-local; do
+            if ! grep -Eq "counter packets 1 .*comment \"$verdict\"" "$w/reply-egress"; then
+                echo "Unexpected selective routing: $verdict" >&2
+                cat "$w/reply-egress" >&2
+                exit 1
+            fi
+        done
     )
 ' sh "$work"
 echo 'Full nftables rebuild commits rules and fw4 hooks together, and preserves live state on failure.'
