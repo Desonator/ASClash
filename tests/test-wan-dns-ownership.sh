@@ -77,6 +77,40 @@ netstat() { :; }
 if wan_dns_listener_status; then exit 1; fi
 if diagnostic_bypass_dns_target; then exit 1; fi
 
+# Exercise the output LuCI consumes even when old DIRECT rules are still live.
+sed -n '/^    device-bypass-status)/,/^        ;;/p' "$rules" | sed '1d;$d' > "$work/status-command"
+load_all_settings_once() { :; }
+nft() {
+    case "$*" in
+        'list chain inet clash mangle') printf '%s\n' 'iifname "br-lan" jump device_bypass' ;;
+        'list chain inet clash device_bypass') printf '%s\n' 'ip saddr 192.168.1.11 counter packets 1 bytes 20 accept' ;;
+        'list chain inet clash device_bypass_dns') printf '%s\n' 'ip saddr 192.168.1.11 udp dport 53 counter redirect to :1053' ;;
+        *) return 1 ;;
+    esac
+}
+netstat() { emit_sockets 0.0.0.0 123; }
+owned_args --interface=br-other
+( . "$work/status-command" ) > "$work/status"
+if grep -Fxq 'listener|active' "$work/status"; then
+    echo 'DIRECT diagnostics reported an active listener on a different LAN' >&2
+    exit 1
+fi
+grep -Fxq 'wan-dns|127.0.0.1:1053|192.0.2.53' "$work/status"
+grep -Fxq direct "$work/status"
+grep -q 'redirect to :1053' "$work/status"
+owned_args --interface=br-lan --except-interface=lo
+( . "$work/status-command" ) > "$work/status"
+grep -Fxq 'listener|active' "$work/status"
+if grep -q '^wan-dns|' "$work/status"; then exit 1; fi
+extract_device_bypass_sources() { :; }
+( . "$work/status-command" ) > "$work/status"
+if grep -Fxq 'listener|active' "$work/status"; then exit 1; fi
+netstat() { emit_sockets 127.0.0.1 123; }
+owned_args --listen-address=127.0.0.1
+( . "$work/status-command" ) > "$work/status"
+grep -Fxq 'wan-dns|127.0.0.1:1053|192.0.2.53' "$work/status"
+if grep -Fxq 'listener|active' "$work/status"; then exit 1; fi
+
 # Mirror OpenWrt rc_procd: service replacement is unconditional if the
 # service callback returns. No viable WAN DNS must abort the invocation.
 sed -n '/^start_service() {/,/^}/p' "$init" > "$work/start"

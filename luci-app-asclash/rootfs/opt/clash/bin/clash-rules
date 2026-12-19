@@ -7117,8 +7117,7 @@ case "$1" in
     device-bypass-status)
         CLASH_RULES_QUIET=1
         load_all_settings_once
-        if listener_pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid) &&
-           asclash_bypass_dns_owned "$listener_pid" >/dev/null; then
+        if prepare_device_bypass && [ -n "$device_bypass_sources" ]; then
             printf 'listener|active\n'
         fi
         wan_dns_listener_status || :
