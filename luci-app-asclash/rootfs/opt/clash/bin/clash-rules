@@ -3274,27 +3274,45 @@ apply_nft_device_bypass() {
 }
 
 disable_device_bypass_unlocked() {
-    local marker=/tmp/clash/device-bypass.suspended reason=suspended
+    local marker=/tmp/clash/device-bypass.suspended reason=suspended table tables staged flushed=false
     if [ "${1:-}" = wan-only ] || grep -Fxq wan-only "$marker" 2>/dev/null; then
         reason=wan-only
     fi
-    mkdir -p "${marker%/*}" && printf '%s\n' "$reason" > "$marker" || return 1
-    nft list chain inet clash device_bypass >/dev/null 2>&1 || return 0
-    local guard_exists=false
-    nft list chain inet clash device_bypass_dns_input >/dev/null 2>&1 && guard_exists=true
-    if ! {
-        printf '%s\n' 'flush chain inet clash device_bypass' 'flush chain inet clash device_bypass_dns'
-        if [ "$guard_exists" = true ]; then
-            printf '%s\n' 'flush chain inet clash device_bypass_dns_input'
-            printf 'add rule inet clash device_bypass_dns_input iifname != "lo" meta l4proto { tcp, udp } th dport %s counter drop\n' \
-                "$DEVICE_BYPASS_DNS_PORT"
-        fi
-    } | nft -f -; then
-        warn "Device bypass could not be suspended"
+    if ! table=$(nft -t list table inet clash 2>/dev/null); then
+        tables=$(nft -t list tables) || return 1
+        if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then return 1; fi
+        table=
+    fi
+    mkdir -p "${marker%/*}" && [ ! -d "$marker" ] || return 1
+    staged=$(mktemp "$marker.XXXXXX") || return 1
+    if ! printf '%s\n' "$reason" > "$staged"; then
+        rm -f "$staged"
         return 1
     fi
-    rm -f "$GROUPED_REFRESH_POLICY_FILE"
-    warn "Device bypass suspended; selected devices returned to the ordinary firewall policy"
+    if printf '%s\n' "$table" | grep -Eq '^[[:space:]]*chain device_bypass \{'; then
+        if ! {
+            printf '%s\n' 'flush chain inet clash device_bypass' 'flush chain inet clash device_bypass_dns'
+            if printf '%s\n' "$table" | grep -Eq '^[[:space:]]*chain device_bypass_dns_input \{'; then
+                printf '%s\n' 'flush chain inet clash device_bypass_dns_input'
+                printf 'add rule inet clash device_bypass_dns_input iifname != "lo" meta l4proto { tcp, udp } th dport %s counter drop\n' \
+                    "$DEVICE_BYPASS_DNS_PORT"
+            fi
+        } | nft -f -; then
+            rm -f "$staged"
+            warn "Device bypass could not be suspended"
+            return 1
+        fi
+        flushed=true
+        rm -f "$GROUPED_REFRESH_POLICY_FILE"
+    fi
+    if ! mv -f "$staged" "$marker"; then
+        rm -f "$staged"
+        warn "Could not record device bypass suspension"
+        return 1
+    fi
+    if [ "$flushed" = true ]; then
+        warn "Device bypass suspended; selected devices returned to the ordinary firewall policy"
+    fi
 }
 
 recover_device_bypass_unlocked() {

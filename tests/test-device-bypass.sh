@@ -372,9 +372,14 @@ unshare -Urn sh -eu -c '
         printf "%s\n" "--interface=${TEST_DNS_INTERFACE:-router0}"
     }
     nft() {
-        if [ "${TEST_REJECT_REPLACE:-false}" = true ] && [ "$*" = "-f -" ]; then
+        if [ "${TEST_REJECT_TABLE_READ:-false}" = true ] && [ "$*" = "-t list table inet clash" ]; then
+            return 1
+        fi
+        if [ "$*" = "-f -" ] &&
+            { [ "${TEST_REJECT_REPLACE:-false}" = true ] || [ "${TEST_REJECT_SUSPEND:-false}" = true ]; }; then
             cat > "$w/test-batch"
-            if grep -q "^replace rule inet clash mangle " "$w/test-batch"; then
+            if { [ "${TEST_REJECT_REPLACE:-false}" = true ] && grep -q "^replace rule inet clash mangle " "$w/test-batch"; } ||
+               { [ "${TEST_REJECT_SUSPEND:-false}" = true ] && grep -qx "flush chain inet clash device_bypass" "$w/test-batch"; }; then
                 printf "%s\n" "delete chain inet clash nonexistent_for_test" >> "$w/test-batch"
             fi
             command "$nft_bin" "$@" < "$w/test-batch"
@@ -403,6 +408,9 @@ unshare -Urn sh -eu -c '
     nsenter -t "$peer" -n ip addr add 192.0.2.3/24 dev client0
     nsenter -t "$peer" -n ip link set client0 up
 
+    disable_device_bypass_unlocked wan-only
+    [ "$(cat "$w/suspended")" = wan-only ]
+    rm -f "$w/suspended"
     nft add table inet clash
     nft add chain inet clash mangle "{ type filter hook prerouting priority -150; policy accept; }"
     apply_nft_device_bypass 198.18.0.0/15
@@ -448,6 +456,25 @@ unshare -Urn sh -eu -c '
         warn() { :; }
         GROUPED_REFRESH_POLICY_FILE="$w/grouped-baseline"
         touch "$GROUPED_REFRESH_POLICY_FILE"
+        nft list chain inet clash device_bypass_dns > "$w/dns-rules-before"
+        if TEST_REJECT_TABLE_READ=true disable_device_bypass_unlocked wan-only; then
+            echo "Unreadable nft table was treated as absent" >&2; exit 1
+        fi
+        [ ! -e "$w/suspended" ]
+        if TEST_REJECT_SUSPEND=true disable_device_bypass_unlocked wan-only 2>"$w/suspend-failed"; then
+            echo "DIRECT reported suspension despite a rejected nft transaction" >&2; exit 1
+        fi
+        grep -Fq nonexistent_for_test "$w/suspend-failed"
+        if [ -e "$w/suspended" ]; then
+            echo "Rejected nft suspension published a WAN-only marker" >&2; exit 1
+        fi
+        [ -e "$GROUPED_REFRESH_POLICY_FILE" ]
+        printf "%s\n" suspended > "$w/suspended"
+        if TEST_REJECT_SUSPEND=true disable_device_bypass_unlocked wan-only 2>"$w/suspend-failed"; then
+            exit 1
+        fi
+        [ "$(cat "$w/suspended")" = suspended ]
+        nft list chain inet clash device_bypass_dns | cmp "$w/dns-rules-before" -
         disable_device_bypass_unlocked wan-only
         [ "$(cat "$w/suspended")" = wan-only ] && [ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
         disable_device_bypass_unlocked
