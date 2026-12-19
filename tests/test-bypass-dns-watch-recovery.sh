@@ -29,7 +29,14 @@ case "$*" in
         test ! -f "$FIXTURE/nft-failure" || exit 1
         rm -f "$FIXTURE/marker"
         ;;
-    device-bypass-interface) printf '%s\n' br-lan ;;
+    'device-bypass-failed wan-only')
+        printf '%s\n' keep-wan-only >> "$FIXTURE/calls"
+        test ! -f "$FIXTURE/nft-failure"
+        ;;
+    device-bypass-interface)
+        test ! -f "$FIXTURE/no-lan-device" || exit 1
+        printf '%s\n' br-lan
+        ;;
     *) exit 1 ;;
 esac
 RULES
@@ -46,8 +53,8 @@ bypass_dns_parameters() {
         return 2
     fi
     bypass_dns_upstreams=192.0.2.53
+    if [ -f "$FIXTURE/concurrent-wan" ]; then rm -f "$FIXTURE/degraded"; fi
     if [ ! -f "$FIXTURE/selected" ]; then
-        if [ -f "$FIXTURE/concurrent-wan" ]; then rm -f "$FIXTURE/degraded"; fi
         return 0
     fi
     if [ -f "$FIXTURE/local-ready" ]; then
@@ -119,13 +126,41 @@ test ! -e "$work/candidate"
 test "$(cat "$marker")" = wan-only
 rm "$work/no-fresh-dns"
 
+# IPv4 upstreams can return before either the LAN device or local DNS zone.
+# Keep DIRECT redirects suspended and bring loopback WAN DNS back first.
+rm "$work/local-ready"
+touch "$work/no-lan-device" "$work/concurrent-wan"
+recover_core watch
+test ! -e "$work/candidate"
+rm "$work/concurrent-wan"
+touch "$work/degraded" "$work/nft-failure"
+recover_core watch
+test ! -e "$work/candidate"
+rm "$work/nft-failure"
+: > "$work/calls"
+recover_core watch
+if [ ! -f "$work/candidate" ]; then
+    echo 'WAN DNS did not recover while the DIRECT LAN was unavailable' >&2
+    exit 1
+fi
+grep -Fxq -- '--listen-address=127.0.0.1' "$work/candidate"
+grep -Fxq -- '--server=192.0.2.53' "$work/candidate"
+if grep -q '^--interface=' "$work/candidate"; then exit 1; fi
+test "$(cat "$marker")" = wan-only
+recover_core watch
+test "$(grep -c '^published$' "$work/calls")" -eq 1
+test "$(grep -c '^keep-wan-only$' "$work/calls")" -eq 1
+rm "$work/no-lan-device" "$work/candidate"
+touch "$work/local-ready"
+: > "$work/calls"
+
 # Main DNS comes back with no LAN/WAN event. A failure of the separate
 # primary DNS health probe must not suppress local-zone recovery.
 rc=0
 DNS_RC=2 recover_core watch || rc=$?
 test "$rc" -eq 2
 if [ ! -f "$work/candidate" ]; then
-    echo 'LAN listener was not republished after IPv4 DNS returned to a degraded WAN' >&2
+    echo 'LAN listener was not republished after the local zone returned' >&2
     exit 1
 fi
 grep -Fxq -- '--interface=br-lan' "$work/candidate"

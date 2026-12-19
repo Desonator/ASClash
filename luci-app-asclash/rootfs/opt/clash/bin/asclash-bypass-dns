@@ -118,6 +118,7 @@ start_service() {
     local bypass_dns_port bypass_dns_upstreams bypass_dns_interface='' bypass_dns_domain bypass_dns_server bypass_dns_main_port upstream
     local bypass_dns_wan_only=false marker=/tmp/clash/device-bypass.suspended
     local bypass_dns_wan_device="" previous_wan status=0 no_ipv4_dns=false
+    local recovery_device="${ASCLASH_BYPASS_DNS_RECOVER_DEVICE:-}" recovery_state="${ASCLASH_BYPASS_DNS_RECOVER_STATE:-}"
     # rc.common publishes a replacement even if start_service returns
     # nonzero. Exit the invocation before submitting an empty instance
     # list when netifd temporarily has no route or DNS during reconnect.
@@ -127,7 +128,7 @@ start_service() {
         2)
             # The last useful instance can survive a short metadata gap
             # on the same WAN, but not a confirmed switch to another WAN.
-            [ -z "${ASCLASH_BYPASS_DNS_RECOVER_DEVICE:-}" ] || exit 1
+            [ -z "$recovery_device$recovery_state" ] || exit 1
             [ "${ASCLASH_BYPASS_DNS_RECOVER_WAN:-0}" != 1 ] || exit 1
             previous_wan=$(bypass_dns_previous_wan) || exit 1
             [ "$previous_wan" != "$bypass_dns_wan_device" ] || exit 0
@@ -146,13 +147,19 @@ start_service() {
             grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings &&
             /opt/clash/bin/clash-rules wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 1
     fi
-    if [ -n "${ASCLASH_BYPASS_DNS_RECOVER_DEVICE:-}" ]; then
-        if [ -n "${ASCLASH_BYPASS_DNS_RECOVER_STATE:-}" ]; then
-            grep -Fxq -- "$ASCLASH_BYPASS_DNS_RECOVER_STATE" "$marker" 2>/dev/null || exit 1
+    if [ -n "$recovery_device$recovery_state" ]; then
+        if [ -n "$recovery_state" ]; then
+            grep -Fxq -- "$recovery_state" "$marker" 2>/dev/null || exit 1
         fi
-        # A LAN recovery attempt may only publish a usable LAN listener.
-        [ "$bypass_dns_interface" = "$ASCLASH_BYPASS_DNS_RECOVER_DEVICE" ] &&
+        if [ -n "$recovery_device" ] && [ "$bypass_dns_interface" = "$recovery_device" ]; then
             grep -Eq '^(wan-only|suspended)$' "$marker" 2>/dev/null || exit 1
+        else
+            # Restore WAN DNS while DIRECT still waits for a usable LAN zone.
+            [ "$recovery_state" = wan-only ] && [ "$bypass_dns_wan_only" = true ] &&
+                [ -z "$bypass_dns_interface" ] &&
+                grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings &&
+                /opt/clash/bin/clash-rules wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 1
+        fi
     fi
     if [ "$bypass_dns_wan_only" = true ]; then
         # Drop the LAN DNS redirects before replacing the LAN listener.
