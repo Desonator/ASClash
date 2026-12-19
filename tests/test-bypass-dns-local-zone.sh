@@ -51,11 +51,6 @@ unshare -Urn sh -eu -c '
 
     nsenter -t "$peer" -n "$DNSMASQ_BIN" --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
         --listen-address=192.0.2.53 --bind-interfaces --address=/audit-wan.test/203.0.113.53 > wan.log 2>&1 & upstream=$!
-    "$DNSMASQ_BIN" --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
-        --listen-address=192.0.2.1 --bind-interfaces --local=/home.arpa/ \
-        --address=/router.home.arpa/192.0.2.1 > main.log 2>&1 & main=$!
-    ./query udp 192.0.2.1 router.home.arpa 192.0.2.1 192.0.2.1:53
-
     mock_rules() {
         case "$1" in device-bypass-selected) return 0 ;; device-bypass-interface) printf "%s\n" router0 ;; *) return 1 ;; esac
     }
@@ -64,7 +59,7 @@ unshare -Urn sh -eu -c '
             "-q -X show dhcp.@dnsmasq[0]") printf "%s\n" dhcp.cfg01=dnsmasq ;;
             *.domain) printf "%s\n" home.arpa ;;
             *.local) printf "%s\n" /home.arpa/ ;;
-            *.port) printf "%s\n" 53 ;;
+            *.port) printf "%s\n" "$MAIN_PORT" ;;
             *) return 1 ;;
         esac
     }
@@ -88,21 +83,31 @@ unshare -Urn sh -eu -c '
         shift
         printf "%s\n" "$@" > args
     }
-    start_service
-    if ! grep -Fxq -- "--server=/home.arpa/192.0.2.1#53" args; then
-        echo "The bypass resolver did not choose the LAN-bound main dnsmasq" >&2
-        exit 1
-    fi
-    set --
-    while IFS= read -r arg; do
-        # The test user namespace cannot switch to the dnsmasq system group.
-        [ "$arg" != --keep-in-foreground ] || arg=--no-daemon
-        set -- "$@" "$arg"
-    done < args
-    "$@" --log-facility=- > bypass.log 2>&1 & watch_pid=$!
-    for proto in udp tcp; do
-        ./query "$proto" 127.0.0.1 router.home.arpa 192.0.2.1 127.0.0.1:1053
-        ./query "$proto" 127.0.0.1 audit-wan.test 203.0.113.53 127.0.0.1:1053
+    for MAIN_PORT in 53 8053; do
+        "$DNSMASQ_BIN" --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
+            --listen-address=192.0.2.1 --port="$MAIN_PORT" --bind-interfaces --local=/home.arpa/ \
+            --address=/router.home.arpa/192.0.2.1 > main.log 2>&1 & main=$!
+        ./query udp 192.0.2.1 router.home.arpa 192.0.2.1 "192.0.2.1:$MAIN_PORT"
+        if ! (start_service) ||
+           ! grep -Fxq -- "--interface=router0" args ||
+           ! grep -Fxq -- "--server=/home.arpa/192.0.2.1#$MAIN_PORT" args; then
+            echo "The bypass resolver did not keep LAN DNS with main port $MAIN_PORT" >&2
+            exit 1
+        fi
+        set --
+        while IFS= read -r arg; do
+            # The test user namespace cannot switch to the dnsmasq system group.
+            [ "$arg" != --keep-in-foreground ] || arg=--no-daemon
+            set -- "$@" "$arg"
+        done < args
+        "$@" --log-facility=- > bypass.log 2>&1 & watch_pid=$!
+        for proto in udp tcp; do
+            ./query "$proto" 127.0.0.1 router.home.arpa 192.0.2.1 127.0.0.1:1053
+            ./query "$proto" 127.0.0.1 audit-wan.test 203.0.113.53 127.0.0.1:1053
+        done
+        kill "$watch_pid" "$main"
+        wait "$watch_pid" "$main" 2>/dev/null || :
+        watch_pid= main=
     done
 ' sh "$work"
 echo 'The bypass resolver forwards the local DNS zone to the managed LAN-only dnsmasq over UDP and TCP.'

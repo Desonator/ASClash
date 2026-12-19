@@ -5,20 +5,19 @@ USE_PROCD=1
 CLASH_DIR=/opt/clash
 
 bypass_dns_local_server() {
-    local interface_addresses="$1" instance_pid pids pid listeners address
-    . "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
+    local interface_addresses="$1" port="$2" instance_pid pids pid listeners address
     instance_pid=$(main_dnsmasq_instance_pid) || return 1
-    pids=$(main_dnsmasq_listeners) || return 1
+    pids=$(main_dnsmasq_listeners "" "" "$port") || return 1
     for pid in $pids; do
         dnsmasq_is_instance_process "$pid" "$instance_pid" || continue
-        listeners=$(main_dnsmasq_listeners "" "$pid") || return 1
+        listeners=$(main_dnsmasq_listeners "" "$pid" "$port") || return 1
         if printf '%s\n' "$listeners" | grep -Fxq 0.0.0.0; then
             listeners=$(printf '%s\n' "$interface_addresses" | awk -v iface="$bypass_dns_interface" '
                 BEGIN { print "127.0.0.1" }
                 $2 == iface && $3 == "inet" { split($4, addr, "/"); print addr[1] }')
         fi
         for address in $listeners; do
-            if GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener local-zone "$address" 53 "$bypass_dns_domain" >/dev/null 2>&1; then
+            if GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener local-zone "$address" "$port" "$bypass_dns_domain" >/dev/null 2>&1; then
                 printf '%s\n' "$address"
                 return 0
             fi
@@ -90,7 +89,8 @@ EOF
 }
 
 bypass_dns_lan_parameters() {
-    local addresses="$1" main_port
+    local addresses="$1"
+    . "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
     bypass_dns_interface=$(/opt/clash/bin/clash-rules device-bypass-interface) || return 1
     case "$bypass_dns_interface" in ''|lo|clash-tun|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
     bypass_dns_domain=$(uci -q get 'dhcp.@dnsmasq[0].domain') || return 1
@@ -98,13 +98,14 @@ bypass_dns_lan_parameters() {
     # Only delegate the zone when the primary dnsmasq is configured to answer
     # it locally, including negative answers, without consulting Mihomo.
     [ "$(uci -q get 'dhcp.@dnsmasq[0].local')" = "/$bypass_dns_domain/" ] || return 1
-    main_port=$(uci -q get 'dhcp.@dnsmasq[0].port') || main_port=53
-    [ "$main_port" = 53 ] || return 1
-    bypass_dns_server=$(bypass_dns_local_server "$addresses") || return 1
+    bypass_dns_main_port=$(dnsmasq_read_option port 53) || return 1
+    case "$bypass_dns_main_port" in ''|0*|*[!0-9]*|??????*) return 1 ;; esac
+    [ "$bypass_dns_main_port" -le 65535 ] && [ "$bypass_dns_main_port" -ne "$bypass_dns_port" ] || return 1
+    bypass_dns_server=$(bypass_dns_local_server "$addresses" "$bypass_dns_main_port") || return 1
 }
 
 start_service() {
-    local bypass_dns_port bypass_dns_upstreams bypass_dns_interface='' bypass_dns_domain bypass_dns_server upstream
+    local bypass_dns_port bypass_dns_upstreams bypass_dns_interface='' bypass_dns_domain bypass_dns_server bypass_dns_main_port upstream
     local bypass_dns_wan_only=false marker=/tmp/clash/device-bypass.suspended
     local bypass_dns_wan_device="" previous_wan status=0 no_ipv4_dns=false
     # rc.common publishes a replacement even if start_service returns
@@ -148,7 +149,7 @@ start_service() {
         set -- "$@" "--server=$upstream"
     done
     if [ -n "$bypass_dns_interface" ]; then
-        set -- "$@" "--interface=$bypass_dns_interface" "--server=/$bypass_dns_domain/$bypass_dns_server#53"
+        set -- "$@" "--interface=$bypass_dns_interface" "--server=/$bypass_dns_domain/$bypass_dns_server#$bypass_dns_main_port"
         if ! grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings; then
             set -- "$@" --except-interface=lo
         fi

@@ -224,10 +224,14 @@ EOF
         esac
     }
     uci() {
+        if [ "$2" = show ]; then
+            printf '%s\n' 'dhcp.cfg0001=dnsmasq' "dhcp.cfg0001.port=${TEST_MAIN_PORT:-53}"
+            return 0
+        fi
         case "$3" in
             *.domain) printf '%s\n' lan ;;
             *.local) [ "${TEST_LOCAL_UNAVAILABLE:-false}" = false ] && printf '%s\n' /lan/ ;;
-            *.port) printf '%s\n' 53 ;;
+            *.port) [ "${TEST_MAIN_PORT_READ_FAIL:-false}" = false ] && printf '%s\n' "${TEST_MAIN_PORT:-53}" ;;
         esac
     }
     bypass_dns_parameters
@@ -263,6 +267,16 @@ EOF
     TEST_LOCAL_DNS=192.0.2.1 start_service
     grep -Fxq -- '--server=/lan/192.0.2.1#53' "$work/dns-args"
     if grep -Fxq -- --except-interface=lo "$work/dns-args"; then exit 1; fi
+    for port_state in collision unreadable; do
+        if [ "$port_state" = collision ]; then
+            TEST_MAIN_PORT=2053 start_service
+        else
+            TEST_MAIN_PORT=8053 TEST_MAIN_PORT_READ_FAIL=true start_service
+        fi
+        grep -Fxq -- --listen-address=127.0.0.1 "$work/dns-args"
+        if grep -Fq -- '--server=/lan/' "$work/dns-args"; then exit 1; fi
+    done
+    rm -f "$work/suspended"
     TEST_SELECTED=false start_service
     grep -Fxq -- --listen-address=127.0.0.1 "$work/dns-args"
     grep -Fxq -- --bind-interfaces "$work/dns-args"
