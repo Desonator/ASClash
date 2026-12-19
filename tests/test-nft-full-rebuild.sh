@@ -240,12 +240,14 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     fi
     command nft delete element inet clash proxy_servers "{ 192.0.2.99 }"
     verify_unchanged_grouped_policy
-    command nft "add chain inet clash output_route { policy drop; }"
-    if verify_unchanged_grouped_policy; then
-        echo "Accepted changed output policy with identical rules" >&2
-        exit 1
-    fi
-    command nft "add chain inet clash output_route { policy accept; }"
+    for hook_chain in output_route mangle_prerouting dnat_prerouting; do
+        command nft "add chain inet clash $hook_chain { policy drop; }"
+        if verify_unchanged_grouped_policy; then
+            echo "Accepted changed $hook_chain policy with identical rules" >&2
+            exit 1
+        fi
+        command nft "add chain inet clash $hook_chain { policy accept; }"
+    done
     verify_unchanged_grouped_policy
     command nft insert rule inet clash mangle return comment audit_bypass
     if verify_unchanged_grouped_policy; then
@@ -710,6 +712,34 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
             fi
         done
         command nft list chain inet clash traffic_observation | grep -Eq "counter packets 1 .*asclash-observed-core"
+
+        # The QUIC toggle covers ordinary traffic. An explicit UDP/443
+        # port forward and a destination in the DIRECT set keep their paths.
+        command nft add rule inet fw4 fixture_dstnat iifname dnat-client ip daddr 11.0.0.17 udp dport 443 counter dnat ip to 10.17.0.2
+        command nft add rule inet fw4 fixture_egress ip daddr 10.17.0.2 oifname dnat-server udp dport 443 counter comment quic-forwarded
+        command nft add rule inet fw4 fixture_egress ip daddr 11.0.0.16 oifname clash-tun udp dport 443 counter comment quic-tun
+        command nft add rule inet fw4 fixture_egress ip daddr 11.0.0.18 oifname dnat-server udp dport 443 counter comment quic-direct
+        probes=0
+        for block_quic in false true; do
+            BLOCK_QUIC="$block_quic" apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+            command nft add element inet clash direct_subnets "{ 11.0.0.18 }"
+            for target in 11.0.0.16 11.0.0.17 11.0.0.18; do
+                nsenter -t "$peer" -n python3 -c "$udp_probe" "$target" 443
+            done
+            probes=$((probes + 1))
+            for attempt in 1 2 3 4 5; do
+                command nft list chain inet fw4 fixture_egress > "$w/quic-egress"
+                if grep -Eq "counter packets $probes .*quic-direct" "$w/quic-egress"; then break; fi
+                sleep 0.1
+            done
+            grep -Eq "counter packets $probes .*quic-direct" "$w/quic-egress"
+            if ! grep -Eq "counter packets $probes .*quic-forwarded" "$w/quic-egress"; then
+                echo "QUIC policy interrupted an explicit fw4 UDP/443 port forward" >&2
+                cat "$w/quic-egress" >&2
+                exit 1
+            fi
+            grep -Eq "counter packets 1 .*quic-tun" "$w/quic-egress"
+        done
 
         # A failing TUN route must affect only packets still eligible after
         # output DNAT has had a chance to change their destination.

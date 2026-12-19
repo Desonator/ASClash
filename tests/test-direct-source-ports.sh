@@ -37,6 +37,7 @@ apply_nft_tun_forward_rules() { :; }
 firewall_config_snapshot="$work"
 NFT_PREVIOUS_TABLE_SNAPSHOT=
 FORCE_DNS_REDIRECT=true
+BLOCK_QUIC=false
 PROXY_MODE=tproxy
 FAKEIP_WHITELIST_IPS_FILE="$work/unused"
 # Prepared union of a manual LAN bypass and a remote GitHub prefix.

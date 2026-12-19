@@ -550,7 +550,7 @@ func trackedNftChain(chain *nftClashChain) bool {
 
 func isNftBypassChain(chain string) bool {
 	switch chain {
-	case "mangle", "output", "output_route", "output_redirect", "device_bypass":
+	case "mangle", "mangle_prerouting", "dnat_prerouting", "output", "output_route", "output_redirect", "device_bypass":
 		return true
 	}
 	return false

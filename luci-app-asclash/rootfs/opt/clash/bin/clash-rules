@@ -4049,10 +4049,11 @@ build_nft_rules() {
         nft delete table inet clash || return 1
     fi
 
-    # Classify ingress before destination NAT so TCP REDIRECT can read the mark.
-    # After NAT, clear conflicting marks before TPROXY and policy routing.
+    # TCP REDIRECT needs early classification. Defer UDP/443 when QUIC
+    # blocking is active so the same policy can see and preserve fw4 DNAT.
     nft add table inet clash
-    nft add chain inet clash mangle '{ type filter hook prerouting priority -150; policy accept; }'
+    nft add chain inet clash mangle || return 1
+    nft add chain inet clash mangle_prerouting '{ type filter hook prerouting priority -150; policy accept; }' || return 1
     nft add chain inet clash dnat_prerouting '{ type filter hook prerouting priority -98; policy accept; }' || return 1
     nft add chain inet clash proxy '{ type filter hook prerouting priority -96; policy accept; }'
     nft add chain inet clash output || return 1
@@ -4062,6 +4063,11 @@ build_nft_rules() {
         nft add rule inet clash "$dnat_chain" meta nfproto ipv4 ct status dnat ct mark and "$REDIRECT_CT_BIT" == 0 \
             meta mark "{ $MARK_TPROXY, $MARK_TUN_UDP }" meta mark set 0 || return 1
     done
+    if [ "$BLOCK_QUIC" = "true" ]; then
+        nft add rule inet clash mangle_prerouting udp dport 443 return || return 1
+        nft add rule inet clash dnat_prerouting udp dport 443 jump mangle || return 1
+    fi
+    nft add rule inet clash mangle_prerouting jump mangle || return 1
     # Defer local classification until after DNAT so an unreachable TUN
     # route cannot interrupt a connection that fw4 would redirect.
     # Only TCP REDIRECT needs the output mark during the earlier NAT pass.
