@@ -11,13 +11,19 @@ mkdir -p "$work/lib/grouped-go"
     "${GO_BIN:-go}" build -mod=readonly -tags listparser -o "$work/lib/grouped-go/cidr-intersect" .
 )
 uci() {
+    if [ "$2" = show ]; then
+        [ "${PRIMARY:-yes}" = yes ] && [ "${FAIL_SECTION_READ:-0}" = 0 ] || return 1
+        printf '%s\n' 'dhcp.cfg0001=dnsmasq'
+        if [ -n "${PORT:-}" ]; then printf 'dhcp.cfg0001.port=%s\n' "$PORT"; fi
+        return 0
+    fi
     case "$3" in
         'dhcp.@dnsmasq[0]') test "${PRIMARY:-yes}" = yes ;;
         *.disabled) printf '%s\n' "${DISABLED:-0}" ;;
         *.listen_address) [ -n "${LISTEN_ADDRESS:-}" ] && printf '%s\n' "$LISTEN_ADDRESS" ;;
         *.interface) [ -n "${DNS_INTERFACE:-}" ] && printf '%s\n' "$DNS_INTERFACE" ;;
         *.notinterface) [ -n "${DNS_EXCLUDED_INTERFACE:-}" ] && printf '%s\n' "$DNS_EXCLUDED_INTERFACE" ;;
-        *.port) test -n "${PORT:-}" && printf '%s\n' "$PORT" ;;
+        *.port) [ "${FAIL_PORT_READ:-0}" = 0 ] && [ -n "${PORT:-}" ] && printf '%s\n' "$PORT" ;;
         *.server) printf '%s\n' "${SERVERS:-}" ;;
         *) return 1 ;;
     esac
@@ -34,16 +40,18 @@ expect() {
         "$host" "$upstream" > "$work/config.yaml"
     asclash_dns_spec "$work/config.yaml" >"$work/spec" 2>"$work/err" || actual=$?
     [ "$actual" -eq "$wanted" ] || { printf "expected %s got %s for %s\n" "$wanted" "$actual" "$upstream"; cat "$work/spec" "$work/err"; return 1; }
-    if [ "$wanted" -eq 24 ]; then
-        grep -Fq 'DNS loop:' "$work/err"
-    else
-        grep -Fxq '127.0.0.1|127.0.0.1|7874' "$work/spec"
-    fi
+    case "$wanted" in
+        24) grep -Fq 'DNS loop:' "$work/err" ;;
+        1) [ ! -s "$work/spec" ] && grep -Fq 'Could not read the main dnsmasq port' "$work/err" ;;
+        0) grep -Fxq '127.0.0.1|127.0.0.1|7874' "$work/spec" ;;
+    esac
 }
 expect 24 53
 expect 0 1053
 SERVERS='192.0.2.53' expect 0 1053
 PORT=8053 expect 24 8053
+PORT=8053 FAIL_PORT_READ=1 expect 1 8053
+FAIL_SECTION_READ=1 expect 1 53
 PORT=8053 expect 0 53
 PORT=0 expect 0 53
 PRIMARY=no expect 0 53

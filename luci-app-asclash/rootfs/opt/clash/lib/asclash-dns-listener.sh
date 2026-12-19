@@ -73,7 +73,10 @@ asclash_dns_spec() {
     # separately so explicit bindings are checked against the core upstreams.
     if uci -q get "$section" >/dev/null &&
        [ "$(uci -q get "$section.disabled" || :)" != 1 ]; then
-        port=$(uci -q get "$section.port" || printf 53)
+        port=$(dnsmasq_read_option port 53) || {
+            printf '%s\n' 'Could not read the main dnsmasq port for DNS loop validation.' >&2
+            return 1
+        }
         case "$port" in 0|*[!0-9]*) port= ;; esac
         addresses=$(uci -q get "$section.listen_address" || :)
         # Without interface restrictions, a bound address that currently
