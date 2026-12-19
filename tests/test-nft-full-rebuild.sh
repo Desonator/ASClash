@@ -891,6 +891,34 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             fi
         done
 
+        # An earlier routing policy selects a different table independently
+        # of whether the destination matches an ASClash interception rule.
+        ip route replace default dev dnat-server table 122
+        ip rule add pref 730 fwmark 0x10000 table 122
+        command nft add chain inet fw4 fixture_classifier "{ type filter hook prerouting priority -152; policy accept; }"
+        command nft add rule inet fw4 fixture_classifier iifname dnat-client udp sport 8555 udp dport 8554 meta mark set 0x10000
+        command nft add rule inet fw4 fixture_egress iifname dnat-client oifname dnat-server udp sport 8555 udp dport 8554 meta mark 0x10000 counter comment external-route
+        command nft add rule inet fw4 fixture_egress iifname dnat-client oifname clash-tun udp sport 8555 udp dport 8554 counter comment external-escaped
+        for address in 11.0.0.19 11.0.0.16 11.0.0.17 198.18.0.9; do
+            nsenter -t "$peer" -n python3 -c "
+import socket, sys
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.bind((\"192.0.2.2\", 8555))
+    sock.sendto(b\"ASClash\", (sys.argv[1], 8554))
+" "$address"
+        done
+        for attempt in 1 2 3 4 5; do
+            command nft list chain inet fw4 fixture_egress > "$w/external-egress"
+            if grep -Eq "counter packets 4 .*external-route" "$w/external-egress"; then break; fi
+            sleep 0.1
+        done
+        if ! grep -Eq "counter packets 4 .*external-route" "$w/external-egress"; then
+            echo "Selective interception overrode external policy routing" >&2
+            cat "$w/external-egress" >&2
+            exit 1
+        fi
+        grep -Eq "counter packets 0 .*external-escaped" "$w/external-egress"
+
         # The same CIDR contains an address on the router and a remote
         # destination. Verify which socket receives each real connection.
         PROXY_MODE=tproxy

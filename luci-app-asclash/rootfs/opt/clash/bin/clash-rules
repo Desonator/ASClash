@@ -4163,6 +4163,9 @@ build_nft_rules() {
         msg "DEBUG: Minimal exclusion rules applied (fake-ip-filter-mode: whitelist - only system protection)"
     fi
 
+    # A previous routing decision takes precedence over every classifier.
+    nft add rule inet clash CLASH_MARK meta mark '!=' 0 return || return 1
+
     # Apply grouped provider/port rules after service, reserved-network and
     # proxy-server exclusions so those returns always take precedence.
     if is_ipcidr_whitelist_mode "$fake_ip_filter_mode"; then
