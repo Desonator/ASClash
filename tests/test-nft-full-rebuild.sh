@@ -1014,5 +1014,41 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
             exit 1
         fi
     )
+    (
+        PROXY_MODE=mixed MODE=explicit DEVICE_BYPASS_DNS_PORT=1053
+        marker="$w/state/device-bypass.suspended"
+        prepare_device_bypass() {
+            device_bypass_sources=192.0.2.2/32
+            device_bypass_interface=br-lan
+            [ "$TEST_DIRECT_READY" = true ]
+        }
+        TEST_DIRECT_READY=true apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+        rm -rf "$NFT_REBUILD_PENDING"
+        command nft list chain inet clash device_bypass_dns > "$w/direct-before"
+        grep -q "redirect to :1053" "$w/direct-before"
+        if TEST_DIRECT_READY=false FAIL_NFT_COMMIT=true apply_nft_rules_impl "" 198.18.0.0/15 whitelist 2>"$w/direct-rebuild-error"; then
+            echo "DIRECT suspension test unexpectedly committed" >&2; exit 1
+        fi
+        grep -Fq chain_that_does_not_exist "$w/direct-rebuild-error"
+        command nft list chain inet clash device_bypass_dns | cmp "$w/direct-before" -
+        if [ -e "$marker" ]; then
+            echo "Rejected rebuild left a DIRECT suspension marker" >&2; exit 1
+        fi
+        TEST_DIRECT_READY=true apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+        rm -rf "$NFT_REBUILD_PENDING"
+        command nft list chain inet clash device_bypass_dns | grep -q "redirect to :1053"
+        TEST_DIRECT_READY=false apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+        [ ! -e "$marker" ]
+        # Routing failure discards the staged marker along with the rebuild.
+        rollback_nft_rules "" || :
+        rm -rf "$NFT_REBUILD_PENDING"
+        [ ! -e "$marker" ]
+        command nft list chain inet clash device_bypass_dns | grep -q "redirect to :1053"
+        TEST_DIRECT_READY=false apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+        warn() { return 1; }
+        publish_nft_rebuild_device_bypass "$NFT_REBUILD_PENDING"
+        [ "$(cat "$marker")" = suspended ]
+        if command nft list chain inet clash device_bypass_dns 2>/dev/null | grep -q "redirect to :1053"; then exit 1; fi
+    )
 ' sh "$work"
 echo 'Full nftables rebuild commits rules and fw4 hooks together, and preserves live state on failure.'

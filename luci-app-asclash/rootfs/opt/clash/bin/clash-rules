@@ -3836,7 +3836,7 @@ apply_nft_rules_impl() {
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local device_bypass_sources="" device_bypass_interface=""
     local nft_rebuild_replace_table=false generation required tables classify="" delta=false expected_generation
-    local nft_full_reason=no-live-table
+    local nft_full_reason=no-live-table suspend_device_bypass=false
     if [ -s /tmp/clash/nft-rebuild-shape ]; then
         classify=classify
     fi
@@ -3846,8 +3846,7 @@ apply_nft_rules_impl() {
         return 75
     fi
     if [ ! -e /tmp/clash/device-bypass.suspended ] && ! prepare_device_bypass; then
-        warn "Device bypass requires an independent TCP/UDP DNS listener and a known LAN interface"
-        printf 'suspended\n' > /tmp/clash/device-bypass.suspended || return 1
+        suspend_device_bypass=true
         device_bypass_sources=""
     fi
     local previous_snapshot="/tmp/clash/inet_clash_previous.$$"
@@ -3867,6 +3866,9 @@ apply_nft_rules_impl() {
         if (
             set -e
             : > "$nft_rebuild_batch"
+            if [ "$suspend_device_bypass" = true ]; then
+                printf 'suspended\n' > "$nft_rebuild_dir/device-bypass.suspended" || exit 1
+            fi
             for file in $(nft_rebuild_grouped_files); do
                 # A rebuild may reuse render output, but must prove application anew.
                 case "$file" in
@@ -4039,6 +4041,13 @@ grouped_policy_drift_confirmed() {
         5) return 0 ;; # The verifier decoded the snapshot and found differing rules.
         *) warn "Could not verify the live grouped policy; skipping drift-triggered rebuild"; return 1 ;;
     esac
+}
+
+publish_nft_rebuild_device_bypass() {
+    local staged="$1/device-bypass.suspended" marker=/tmp/clash/device-bypass.suspended
+    [ -f "$staged" ] && [ ! -e "$marker" ] || return 0
+    mv -f "$staged" "$marker" || return 1
+    warn "Device bypass requires an independent TCP/UDP DNS listener and a known LAN interface" || :
 }
 
 publish_nft_rebuild_grouped_files() {
@@ -5635,7 +5644,7 @@ apply_firewall_policy() {
 
     set_list_progress "applying"
     msg "DEBUG: Using nftables for traffic redirection"
-    local rebuild_confirmed=true apply_rc firewall_nft_result=unknown previous_proxy_mode=""
+    local rebuild_confirmed=true apply_rc firewall_nft_result=unknown previous_proxy_mode="" rebuild_failure=""
     if [ "$reason" = update ]; then
         previous_proxy_mode=$(active_nft_proxy_mode) || previous_proxy_mode=""
     fi
@@ -5644,7 +5653,12 @@ apply_firewall_policy() {
             warn "Could not invalidate the previous firewall confirmations"
         fi
         if ! profile_run firewall_policy_routing setup_routing_rules "$previous_proxy_mode"; then
-            warn "Policy-routing setup failed; rolling back nftables rules"
+            rebuild_failure="Policy-routing setup failed"
+        elif ! publish_nft_rebuild_device_bypass "$NFT_REBUILD_PENDING"; then
+            rebuild_failure="Could not record device bypass suspension"
+        fi
+        if [ -n "$rebuild_failure" ]; then
+            warn "$rebuild_failure; rolling back nftables rules"
             teardown_routing_rules || warn "Could not clean up policy routes before rollback"
             rollback_nft_rules "" true
             rm -rf "$NFT_REBUILD_PENDING"
