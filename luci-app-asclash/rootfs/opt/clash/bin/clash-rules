@@ -3102,7 +3102,10 @@ apply_nft_encrypted_dns_block() {
         return 0
     }
     sources=$(extract_device_bypass_sources) || return 1
-    nft add chain inet clash encrypted_dns_block '{ type filter hook prerouting priority -151; policy accept; }' || return 1
+    nft add chain inet clash encrypted_dns_block '{ type filter hook prerouting priority -98; policy accept; }' || return 1
+    # Respect explicit DNAT, but do not let ASClash's own TCP REDIRECT
+    # hide an external DoT connection behind the local listener port.
+    nft add rule inet clash encrypted_dns_block ct status dnat ct mark and "$REDIRECT_CT_BIT" == 0 return || return 1
     for source in $sources; do
         nft add rule inet clash encrypted_dns_block iifname "$lan" ip saddr "$source" return || return 1
     done
@@ -3110,6 +3113,8 @@ apply_nft_encrypted_dns_block() {
         nft add rule inet clash encrypted_dns_block iifname "$lan" meta nfproto ipv4 \
             fib daddr type unicast "$proto" dport 853 counter drop || return 1
     done
+    nft add rule inet clash encrypted_dns_block iifname "$lan" meta nfproto ipv4 meta l4proto tcp \
+        ct mark and "$REDIRECT_CT_BIT" != 0 ct original proto-dst 853 counter drop
 }
 
 device_bypass_lan() {
