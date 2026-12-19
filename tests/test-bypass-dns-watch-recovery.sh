@@ -41,6 +41,7 @@ bypass_dns_parameters() {
         bypass_dns_interface=br-lan
         bypass_dns_domain=lan
         bypass_dns_server=127.0.0.1
+        bypass_dns_main_port=53
     else
         bypass_dns_wan_only=true
     fi

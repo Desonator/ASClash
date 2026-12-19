@@ -32,7 +32,18 @@ jsonfilter() {
     cat >/dev/null
     case "$2" in
         *.l3_device) [ "$FIXTURE_REGISTERED" = true ] && printf '%s\n' "$wan" ;;
-        *dns-server*) [ -n "$FIXTURE_CANDIDATES" ] && printf '%s\n' "$FIXTURE_CANDIDATES" ;;
+        *dns-server*'[*]')
+            [ "${FIXTURE_DNS_READ_OK:-true}" = true ] && [ -n "$FIXTURE_CANDIDATES" ] &&
+                printf '%s\n' "$FIXTURE_CANDIDATES"
+            ;;
+        *dns-server*)
+            [ "${FIXTURE_DNS_ARRAY_OK:-true}" = true ] || return 1
+            if [ -n "$FIXTURE_CANDIDATES" ]; then
+                printf '[ "%s" ]\n' "$FIXTURE_CANDIDATES"
+            else
+                printf '%s\n' '[ ]'
+            fi
+            ;;
         *.command*)
             [ "${FIXTURE_PROCD_JSON_OK:-true}" = true ] || return 1
             [ ! -f "$work/args" ] || cat "$work/args"
@@ -81,7 +92,23 @@ if [ "$rc" -ne 1 ] || ! cmp -s "$work/args" "$work/old" || [ -e "$work/suspended
     exit 1
 fi
 
-# A confirmed failover with only IPv6 DNS cannot reuse the old IPv4 server.
+# An unreadable DNS list on a new WAN cannot start a degraded listener.
+if ( wan=wan-new FIXTURE_CANDIDATES=198.51.100.53 FIXTURE_DNS_READ_OK=false selected=true start_service ); then
+    echo 'A failed DNS server lookup replaced the listener on WAN failover' >&2
+    exit 1
+fi
+if ( wan=wan-new FIXTURE_CANDIDATES='' FIXTURE_DNS_ARRAY_OK=false selected=true start_service ); then
+    echo 'An unreadable DNS server array was treated as an empty array' >&2
+    exit 1
+fi
+cmp "$work/args" "$work/old"
+[ ! -e "$work/suspended" ]
+
+# Confirmed absence of IPv4 DNS cannot reuse the old IPv4 server.
+( wan=wan-empty FIXTURE_CANDIDATES='' selected=true start_service )
+grep -Fxq -- '--asclash-wan-device=wan-empty' "$work/args"
+grep -Fxq -- '--asclash-wan-no-ipv4' "$work/args"
+test "$(cat "$work/suspended")" = wan-only
 if ! ( wan=wan-new FIXTURE_CANDIDATES=2001:db8::53 selected=true start_service ); then
     echo 'WAN change with no IPv4 DNS did not publish the degraded listener' >&2
     exit 1

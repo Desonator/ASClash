@@ -36,7 +36,7 @@ bypass_dns_previous_wan() {
 }
 
 bypass_dns_parameters() {
-    local addresses candidates candidate wan_status wan_device registered
+    local addresses candidates candidate wan_status wan_device registered dns_selector dns_arrays
     bypass_dns_wan_device=
     bypass_dns_port=$(sed -n 's/^DEVICE_BYPASS_DNS_PORT=//p' /opt/clash/settings)
     candidates=$(sed -n 's/^DEVICE_BYPASS_DNS_UPSTREAM=//p' /opt/clash/settings)
@@ -53,8 +53,18 @@ bypass_dns_parameters() {
             jsonfilter -e "@.interface[@.l3_device='$wan_device'].l3_device") || return 1
         printf '%s\n' "$registered" | grep -Fxq -- "$wan_device" || return 1
         bypass_dns_wan_device="$wan_device"
-        candidates=$(printf '%s\n' "$wan_status" |
-            jsonfilter -e "@.interface[@.l3_device='$wan_device'][\"dns-server\"][*]") || candidates=""
+        dns_selector="@.interface[@.l3_device='$wan_device'][\"dns-server\"]"
+        if ! candidates=$(printf '%s\n' "$wan_status" | jsonfilter -e "$dns_selector[*]") ||
+           [ -z "$candidates" ]; then
+            # A wildcard lookup can fail for both an empty array and a
+            # read error. Only successfully read empty arrays justify failover.
+            dns_arrays=$(printf '%s\n' "$wan_status" | jsonfilter -e "$dns_selector") || return 1
+            printf '%s\n' "$dns_arrays" | awk '
+                !/^[[:space:]]*\[[[:space:]]*\][[:space:]]*$/ { invalid = 1 }
+                END { exit (NR == 0 || invalid) }
+            ' || return 1
+            candidates=""
+        fi
     fi
     addresses=$(ip -o -4 addr show) || return 1
     bypass_dns_upstreams=""
