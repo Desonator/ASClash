@@ -77,7 +77,9 @@ unshare -Urn sh -eu -c '
     assert_guard wan-old wan-backup
     nft -s list chain inet clash dns_redirect > "$1/rules-before"
     grep -Fq "jump dns_wan_guard" "$1/rules-before"
-    grep -Fq "iifname \"guest-excluded\"" "$1/rules-before"
+    for proto in udp tcp; do
+        grep -F "iifname \"guest-excluded\"" "$1/rules-before" | grep -Fq "$proto dport 53 counter return"
+    done
 
     # Make a previously unknown uplink the default, retaining the two
     # earlier exclusions even during a period with no usable route.
@@ -141,6 +143,10 @@ unshare -Urn sh -eu -c '
     refresh_force_dns_wan_unlocked
     assert_guard wan-backup wan-new
     if force_dns_known_wan_devices | grep -Fxq wan-old; then exit 1; fi
+    if nft -s list chain inet clash dns_redirect | grep -Fq "iifname \"wan-old\""; then
+        echo "The reassigned LAN still bypasses forced DNS through a static WAN rule" >&2
+        exit 1
+    fi
     nft -s list chain inet clash dns_redirect | cmp - "$1/rules-before"
 
     # A staged rebuild still reads the previous live chain until commit.

@@ -2948,7 +2948,8 @@ apply_nft_force_dns_redirect() {
             nft add rule inet clash dns_redirect iifname "$iface" meta nfproto ipv4 tcp dport 53 counter redirect to :53 comment "asclash-force-dns-tcp"
         done
     else
-        interfaces=$(get_excluded_interfaces) || return 1
+        # Automatic WAN exclusions are maintained by dns_wan_guard.
+        interfaces=$(get_excluded_interfaces manual) || return 1
         for iface in $interfaces; do
             case "$iface" in lo|clash-tun) continue ;; esac
             [ -n "$iface" ] || continue
