@@ -6,7 +6,7 @@ trap 'rm -rf "$work"' EXIT
 runtime="$root/luci-app-asclash/rootfs/opt/clash"
 for function in get_wan_interface get_auto_wan_interfaces get_excluded_interfaces \
     apply_nft_interface_exclusion_mangle apply_nft_explicit_interface_mangle apply_nft_marking_mangle \
-    wan_intercept_elements wan_intercept_known_interfaces apply_nft_wan_intercept_exclusions refresh_wan_intercept_exclusions \
+    read_live_wan_policy wan_intercept_elements wan_intercept_known_interfaces apply_nft_wan_intercept_exclusions refresh_wan_intercept_exclusions \
     force_dns_confirmed_lan_device force_dns_wan_exclusions; do
     sed -n "/^$function() {/,/^}/p" "$runtime/bin/clash-rules"
 done | sed "s@/opt/clash/lib/asclash-dns-listener.sh@$runtime/lib/asclash-dns-listener.sh@" > "$work/functions"

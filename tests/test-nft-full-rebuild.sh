@@ -16,6 +16,12 @@ cat > "$work/bin/nft" <<'EOF'
 #!/bin/sh
 batch=""
 case "$*" in
+    "-s list set inet clash wan_intercept_exclusions")
+        [ "${FAIL_WAN_READ:-}" != set ] || exit 1
+        ;;
+    "-s list chain inet clash dns_wan_guard")
+        [ "${FAIL_WAN_READ:-}" != chain ] || exit 1
+        ;;
     "-f "*) batch="$2" ;;
     *" -e "*|" -e "*|"-e "*) echo "Unexpected nft transaction echo" >&2; exit 1 ;;
 esac
@@ -78,7 +84,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     # The real staged rebuild must accept ifname set references as expressions.
     # Test both ingress paths and the exclude-mode output path.
     (
-        FORCE_DNS_REDIRECT=false AUTO_DETECT_WAN=true EXCLUDED_INTERFACES=guest-excluded
+        FORCE_DNS_REDIRECT=true AUTO_DETECT_WAN=true EXCLUDED_INTERFACES=guest-excluded
         force_dns_confirmed_lan_device() { return 1; }
         unshare -n sleep 30 & peer=$!
         trap "kill $peer 2>/dev/null || :; wait $peer 2>/dev/null || :" EXIT
@@ -108,6 +114,19 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
 
         # A successful full rebuild must keep known uplinks until their role is resolved.
         ip route del default dev wan-standby metric 200
+        command nft -s list table inet clash > "$w/wan-active"
+        for object in set chain; do
+            if FAIL_WAN_READ="$object" refresh_wan_exclusions_unlocked; then
+                echo "Reported a successful refresh with an unreadable WAN $object" >&2
+                exit 1
+            fi
+            if FAIL_WAN_READ="$object" apply_nft_rules_impl "" "" ""; then
+                echo "Rebuilt firewall after losing access to the live WAN $object" >&2
+                exit 1
+            fi
+            command nft -s list table inet clash > "$w/wan-after-read-failure"
+            cmp "$w/wan-active" "$w/wan-after-read-failure"
+        done
         apply_nft_rules_impl "" "" ""
         if ! command nft -s list set inet clash wan_intercept_exclusions | grep -Fq "\"wan-standby\""; then
             echo "Full rebuild dropped the known standby WAN while its default route was absent" >&2
