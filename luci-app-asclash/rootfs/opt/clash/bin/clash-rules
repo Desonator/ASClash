@@ -2697,10 +2697,11 @@ get_excluded_interfaces() {
     local user_selected_list=""
     local combined_list=""
 
-    # Get auto-detected WAN interface if enabled
+    # Exclude every active uplink, including standby and multipath members.
     if [ "$AUTO_DETECT_WAN" = "true" ]; then
-        # The get_wan_interface function already logs what it finds.
-        auto_detected_list=$(get_wan_interface)
+        . /opt/clash/lib/asclash-dns-listener.sh || return 1
+        auto_detected_list=$(asclash_default_uplink "" all 2>/dev/null) ||
+            auto_detected_list=$(get_wan_interface)
     fi
 
     # Get user-selected interfaces and log them clearly
@@ -2892,7 +2893,7 @@ apply_nft_force_dns_redirect() {
             nft add rule inet clash dns_redirect iifname "$iface" meta nfproto ipv4 tcp dport 53 counter redirect to :53 comment "asclash-force-dns-tcp"
         done
     else
-        interfaces=$(get_excluded_interfaces)
+        interfaces=$(get_excluded_interfaces) || return 1
         for iface in $interfaces; do
             case "$iface" in lo|clash-tun) continue ;; esac
             [ -n "$iface" ] || continue
@@ -4030,8 +4031,9 @@ build_nft_rules() {
             fi
             ;;
         *) # exclude mode
-            local excluded_interfaces=$(get_excluded_interfaces)
-            apply_nft_interface_exclusion_mangle "$excluded_interfaces"
+            local excluded_interfaces
+            excluded_interfaces=$(get_excluded_interfaces) || return 1
+            apply_nft_interface_exclusion_mangle "$excluded_interfaces" || return 1
             nft add rule inet clash mangle jump CLASH_MARK
 
             # In exclude mode, we also need to process locally generated traffic

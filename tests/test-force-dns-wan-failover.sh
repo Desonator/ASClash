@@ -4,15 +4,20 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-for f in get_wan_interface get_excluded_interfaces apply_nft_force_dns_redirect \
+for f in get_wan_interface get_excluded_interfaces apply_nft_interface_exclusion_mangle apply_nft_interface_exclusion_output apply_nft_force_dns_redirect \
     force_dns_wan_devices force_dns_known_wan_devices force_dns_confirmed_lan_device force_dns_wan_exclusions force_dns_wan_rules \
     refresh_force_dns_wan_unlocked; do
     sed -n "/^$f() {/,/^}/p" "$rules"
-done > "$work/functions"
+done | sed "s@/opt/clash/lib/asclash-dns-listener.sh@$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh@" > "$work/functions"
 
 unshare -Urn sh -eu -c '
     . "$1/functions"
-    uci() { printf "%s\n" 53; }
+    uci() {
+        case "$*" in
+            "get network.wan.device") printf "%s\n" wan-configured ;;
+            *) printf "%s\n" 53 ;;
+        esac
+    }
     ubus() {
         [ "$*" = "call network.interface dump" ] && [ "${lan_known:-false}" = true ]
     }
@@ -36,6 +41,31 @@ unshare -Urn sh -eu -c '
     ip route add default dev wan-old metric 10
     ip route add default dev wan-backup metric 200
     nft add table inet clash
+    expected_excluded=$(printf "%s\n" guest-excluded wan-backup wan-old)
+    if [ "$(get_excluded_interfaces)" != "$expected_excluded" ]; then
+        echo "General interception did not exclude both WAN uplinks" >&2
+        exit 1
+    fi
+
+    # Exercise general interception independently of the forced DNS guard.
+    ip route flush table main default
+    ip -4 addr add 192.0.2.2/24 dev wan-old
+    ip -4 addr add 198.51.100.2/24 dev wan-backup
+    ip route add default nexthop via 192.0.2.1 dev wan-old weight 1 nexthop via 198.51.100.1 dev wan-backup weight 1
+    test "$(get_excluded_interfaces)" = "$expected_excluded"
+    test "$(AUTO_DETECT_WAN=false get_excluded_interfaces)" = guest-excluded
+    nft add chain inet clash mangle
+    nft add chain inet clash output
+    apply_nft_interface_exclusion_mangle "$(get_excluded_interfaces)"
+    apply_nft_interface_exclusion_output "$(get_excluded_interfaces)"
+    for dev in wan-old wan-backup guest-excluded; do
+        nft -s list chain inet clash mangle | grep -Fq "iifname \"$dev\" return"
+        nft -s list chain inet clash output | grep -Fq "oifname \"$dev\" return"
+    done
+    ip route flush table main default
+    test "$(DETECTED_WAN= get_excluded_interfaces)" = "$(printf "%s\n" guest-excluded wan-configured)"
+    ip route add default dev wan-old metric 10
+    ip route add default dev wan-backup metric 200
     apply_nft_force_dns_redirect
     # Initial policy excludes both WANs before any forced redirect.
     assert_guard() {

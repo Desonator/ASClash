@@ -2,7 +2,7 @@
 asclash_default_uplink() {
     local routes
     routes=$(ip -4 route show default) || return 1
-    printf '%s\n' "$routes" | awk -v wanted="${1:-}" '
+    printf '%s\n' "$routes" | awk -v wanted="${1:-}" -v selection="${2:-best}" '
         function consider(first, last,    i, device) {
             for (i = first; i <= last; i++) {
                 if ($i == "linkdown" || $i == "dead") return
@@ -10,6 +10,7 @@ asclash_default_uplink() {
             }
             if (device == "" || device == "lo" || device == "clash-tun" ||
                 (wanted != "" && device != wanted)) return
+            if (selection == "all" && !seen[device]++) print device
             if (best == "" || metric < best_metric) {
                 best = device
                 best_metric = metric
@@ -35,7 +36,7 @@ asclash_default_uplink() {
                 }
             }
         }
-        END { if (best == "") exit 1; print best }
+        END { if (best == "") exit 1; if (selection != "all") print best }
     '
 }
 
