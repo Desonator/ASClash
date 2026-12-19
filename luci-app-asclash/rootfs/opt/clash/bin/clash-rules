@@ -4049,20 +4049,32 @@ build_nft_rules() {
         nft delete table inet clash || return 1
     fi
 
-    # Classify before destination NAT so TCP REDIRECT can read the mark.
-    # At -98 fw4 and ASClash DNAT have run. Resolve conflicting marks
-    # before the packet reaches observation, TPROXY, or policy routing.
+    # Classify ingress before destination NAT so TCP REDIRECT can read the mark.
+    # After NAT, clear conflicting marks before TPROXY and policy routing.
     nft add table inet clash
     nft add chain inet clash mangle '{ type filter hook prerouting priority -150; policy accept; }'
     nft add chain inet clash dnat_prerouting '{ type filter hook prerouting priority -98; policy accept; }' || return 1
     nft add chain inet clash proxy '{ type filter hook prerouting priority -96; policy accept; }'
-    nft add chain inet clash output '{ type route hook output priority mangle; policy accept; }'
-    nft add chain inet clash dnat_output '{ type route hook output priority -98; policy accept; }' || return 1
+    nft add chain inet clash output || return 1
+    nft add chain inet clash output_route '{ type route hook output priority -98; policy accept; }' || return 1
     local dnat_chain
-    for dnat_chain in dnat_prerouting dnat_output; do
+    for dnat_chain in dnat_prerouting output_route; do
         nft add rule inet clash "$dnat_chain" meta nfproto ipv4 ct status dnat ct mark and "$REDIRECT_CT_BIT" == 0 \
             meta mark "{ $MARK_TPROXY, $MARK_TUN_UDP }" meta mark set 0 || return 1
     done
+    # Defer local classification until after DNAT so an unreachable TUN
+    # route cannot interrupt a connection that fw4 would redirect.
+    # Only TCP REDIRECT needs the output mark during the earlier NAT pass.
+    case "$PROXY_MODE" in
+        redirect_tun|redirect_tproxy)
+            nft add chain inet clash output_redirect '{ type route hook output priority mangle; policy accept; }' || return 1
+            nft add rule inet clash output_redirect meta l4proto tcp jump output || return 1
+            nft add rule inet clash output_route meta l4proto '!=' tcp jump output || return 1
+            ;;
+        *)
+            nft add rule inet clash output_route jump output || return 1
+            ;;
+    esac
     nft add rule inet clash proxy ct status dnat return || return 1
     nft add chain inet clash CLASH_MARK "{ comment \"asclash-fake-ip:${fake_ip_range}|${fake_ip_filter_mode}\"; }" || return 1
     apply_nft_encrypted_dns_block || return 1

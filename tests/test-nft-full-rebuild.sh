@@ -240,12 +240,12 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     fi
     command nft delete element inet clash proxy_servers "{ 192.0.2.99 }"
     verify_unchanged_grouped_policy
-    command nft "add chain inet clash output { policy drop; }"
+    command nft "add chain inet clash output_route { policy drop; }"
     if verify_unchanged_grouped_policy; then
         echo "Accepted changed output policy with identical rules" >&2
         exit 1
     fi
-    command nft "add chain inet clash output { policy accept; }"
+    command nft "add chain inet clash output_route { policy accept; }"
     verify_unchanged_grouped_policy
     command nft insert rule inet clash mangle return comment audit_bypass
     if verify_unchanged_grouped_policy; then
@@ -711,6 +711,34 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         done
         command nft list chain inet clash traffic_observation | grep -Eq "counter packets 1 .*asclash-observed-core"
 
+        # A failing TUN route must affect only packets still eligible after
+        # output DNAT has had a chance to change their destination.
+        command nft add rule inet fw4 fixture_egress ip daddr 198.18.0.9 oifname dnat-server udp dport 8447 counter comment unexpected-wan
+        for PROXY_MODE in redirect_tun mixed tun; do
+            apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+            setup_routing_rules
+            tun_table="$TABLE_TUN_UDP"
+            [ "$PROXY_MODE" != tun ] || tun_table="$TABLE_TPROXY"
+            ip route del default dev clash-tun table "$tun_table"
+            if ! python3 -c "$udp_probe" 198.18.0.9 8444; then
+                echo "Local output DNAT failed while the TUN route was absent in $PROXY_MODE" >&2
+                exit 1
+            fi
+            python3 -c "
+import errno, socket, sys
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    try:
+        sock.sendto(b\"ASClash\", (\"198.18.0.9\", 8447))
+    except OSError as exc:
+        if exc.errno not in (errno.EHOSTUNREACH, errno.ENETUNREACH):
+            raise
+    else:
+        sys.exit(\"Untranslated Fake-IP packet bypassed fail-closed routing\")
+"
+        done
+        command nft list chain inet fw4 fixture_egress | grep -Eq "counter packets 4 .*expected-output"
+        command nft list chain inet fw4 fixture_egress | grep -Eq "counter packets 0 .*unexpected-wan"
+
         # Check real listeners as well as marks. A later classification hook
         # can still mark packets but leave the TCP REDIRECT rule without input.
         PROXY_MODE=redirect_tproxy FORCE_DNS_REDIRECT=true
@@ -727,9 +755,10 @@ with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as
     udp.bind((\"0.0.0.0\", 7894))
     udp.settimeout(6)
     pathlib.Path(sys.argv[1]).touch()
-    client, _ = tcp.accept()
-    with client:
-        assert client.recv(64) == b\"R\"
+    for payload in (b\"R\", b\"L\"):
+        client, _ = tcp.accept()
+        with client:
+            assert client.recv(64) == payload
     assert udp.recvfrom(64)[0] == b\"ASClash\"
 " "$w/proxy-ready" > "$w/proxy-receive.log" 2>&1 &
         receiver=$!
@@ -740,6 +769,7 @@ with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as
         done
         if [ ! -e "$w/proxy-ready" ]; then cat "$w/proxy-receive.log" >&2; exit 1; fi
         nsenter -t "$peer" -n python3 -c "import socket; socket.create_connection((\"11.0.0.16\", 8446), 2).sendall(b\"R\")"
+        python3 -c "import socket; socket.create_connection((\"198.18.0.9\", 8446), 2).sendall(b\"L\")"
         nsenter -t "$peer" -n python3 -c "$udp_probe" 11.0.0.16 8445
         wait "$receiver" || { cat "$w/proxy-receive.log" >&2; exit 1; }
         command nft list chain inet clash traffic_observation | grep -Eq "counter packets 2 .*asclash-observed-core"
