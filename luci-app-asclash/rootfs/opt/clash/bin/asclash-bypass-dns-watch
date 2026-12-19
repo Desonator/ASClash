@@ -30,6 +30,38 @@ if [ "$lan" = true ]; then
     case "$port" in ''|0*|*[!0-9]*|??????*) exit 1 ;; esac
     [ "$port" -gt 53 ] && [ "$port" -le 65535 ] || exit 1
 fi
+
+remove_guard() {
+    [ -n "$guard_table" ] || return 0
+    local attempt tables
+    for attempt in 1 2 3; do
+        nft delete table inet "$guard_table" 2>/dev/null && return 0
+        if tables=$(nft -t list tables 2>/dev/null) &&
+           ! printf '%s\n' "$tables" | grep -Fxq "table inet $guard_table"; then
+            return 0
+        fi
+        [ "$attempt" -eq 3 ] || sleep 1
+    done
+    logger -p daemon.warn -t clash "Could not remove WAN DNS guard $guard_table" || :
+    return 1
+}
+
+child=
+stop_requested=false
+stop_child() {
+    # During setup, let the transaction and PID assignment finish.
+    if [ -z "$child" ]; then
+        stop_requested=true
+        return
+    fi
+    trap '' HUP INT TERM
+    kill "$child" 2>/dev/null || :
+    wait "$child" 2>/dev/null || :
+    remove_guard
+    exit $?
+}
+trap stop_child HUP INT TERM
+
 if [ "$lan" = true ] || [ -n "$upstreams" ]; then
     guard_table=asclash_dns_guard_$$
     # Keep the WAN egress exception and LAN guard alive with their listener,
@@ -56,30 +88,20 @@ EOF
         exit 1
     fi
 fi
-
-remove_guard() {
-    [ -z "$guard_table" ] || nft delete table inet "$guard_table"
-}
-
-child=
-stop_child() {
+if [ "$stop_requested" = true ]; then
     trap '' HUP INT TERM
-    # A signal during launch can arrive before the PID is assigned.
-    # Keep the guard if there is no child we can stop and wait for.
-    [ -n "$child" ] || exit 1
-    kill "$child" 2>/dev/null || :
-    wait "$child" 2>/dev/null || :
     remove_guard
     exit $?
-}
-trap stop_child HUP INT TERM
+fi
 /usr/sbin/dnsmasq "$@" &
 child=$!
+[ "$stop_requested" = false ] || stop_child
 if [ "$lan" = true ] && [ -e /tmp/clash/device-bypass.suspended ]; then
     /opt/clash/bin/clash-rules device-bypass-recover "$child" </dev/null &
 fi
 wait "$child"
 rc=$?
+trap '' HUP INT TERM
 child=
 remove_guard
 if [ "$lan" = true ]; then

@@ -15,8 +15,33 @@ sed -e "s@/usr/sbin/dnsmasq@$DNSMASQ_BIN@g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns-watch" > "$work/watch"
 sed -n '/^apply_nft_device_bypass() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/functions"
+mkdir "$work/bin"
+cat > "$work/bin/nft" <<'EOF'
+#!/bin/sh
+case "$*" in
+    "-f -")
+        if [ -n "${PAUSE_GUARD_CREATE:-}" ]; then
+            "$REAL_NFT" "$@" || exit 1
+            : > "$PAUSE_GUARD_CREATE"
+            sleep 2
+            exit 0
+        fi
+        ;;
+    "delete table inet asclash_dns_guard_"*)
+        if [ ! -e "$FAILURE_FILE" ]; then
+            : > "$FAILURE_FILE"
+            exit 1
+        fi
+        ;;
+esac
+exec "$REAL_NFT" "$@"
+EOF
+chmod +x "$work/bin/nft"
+REAL_NFT=$(command -v nft)
+FAILURE_FILE="$work/guard-delete-failed"
+export REAL_NFT FAILURE_FILE
 
-unshare -Urn sh -eu -c '
+PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     cd "$1"
     . ./functions
     unshare -n sleep 50 & peer=$!
@@ -69,9 +94,34 @@ unshare -Urn sh -eu -c '
         check_direct_blocked "$proto" teardown
     done
     kill "$watcher"
-    wait "$watcher"
+    if ! wait "$watcher"; then
+        echo "The watcher did not recover from a transient guard deletion failure" >&2
+        exit 1
+    fi
+    [ -e "$FAILURE_FILE" ]
     if nft list table inet "asclash_dns_guard_$watcher" >/dev/null 2>&1; then
         echo "The stopped resolver left its guard installed" >&2
+        exit 1
+    fi
+    "$DNSMASQ_BIN" --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
+        --interface=router0 --port="$DEVICE_BYPASS_DNS_PORT" \
+        --address=/audit.test/203.0.113.53 > replacement.log 2>&1 & watcher=$!
+    for proto in udp tcp; do
+        nsenter -t "$peer" -n ./query "$proto" 192.0.2.3 audit.test 203.0.113.53 "192.0.2.1:$DEVICE_BYPASS_DNS_PORT"
+    done
+    kill "$watcher"
+    wait "$watcher" 2>/dev/null || :
+    PAUSE_GUARD_CREATE="$1/guard-created" sh ./watch --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
+        --interface=router0 --port="$DEVICE_BYPASS_DNS_PORT" > startup.log 2>&1 & watcher=$!
+    for attempt in 1 2 3 4 5; do
+        [ ! -e "$1/guard-created" ] || break
+        sleep 0.1
+    done
+    [ -e "$1/guard-created" ]
+    kill "$watcher"
+    wait "$watcher"
+    if nft list table inet "asclash_dns_guard_$watcher" >/dev/null 2>&1; then
+        echo "A signal during watcher startup left the guard installed" >&2
         exit 1
     fi
     watcher=
