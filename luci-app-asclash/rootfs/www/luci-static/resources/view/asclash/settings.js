@@ -13,7 +13,7 @@ async function quicPolicyNeedsRestart(blockQuic, reportPolicy) {
     const result = await L.resolveDefault(fs.exec('/usr/sbin/nft',
         ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']), null);
     const rejected = result?.code === 0 && /\bchain CLASH_MARK\s*\{/.test(result.stdout || '')
-        ? /^\s*udp dport 443 reject\s*$/m.test(result.stdout) : null;
+        ? /^\s*(?:meta nfproto ipv4 )?udp dport 443 reject(?: with icmp port-unreachable)?\s*$/m.test(result.stdout) : null;
     reportPolicy?.(rejected);
     return rejected !== null && rejected !== blockQuic;
 }

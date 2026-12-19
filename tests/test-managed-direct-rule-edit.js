@@ -152,12 +152,14 @@ async function checkSettingsRestart() {
     const observed = [];
     let result = null;
     let liveReject = false;
+    let ipv4Only = true;
     const mocks = {
         fs: {
             exec: async (command, args) => {
                 assert.equal(command, '/usr/sbin/nft');
                 assert.deepEqual(args, ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']);
-                return { code: 0, stdout: 'chain CLASH_MARK {\n' + (liveReject ? '\tudp dport 443 reject\n' : '') + '}' };
+                const rule = ipv4Only ? 'udp dport 443 reject with icmp port-unreachable' : 'udp dport 443 reject';
+                return { code: 0, stdout: 'chain CLASH_MARK {\n' + (liveReject ? '\t' + rule + '\n' : '') + '}' };
             }
         },
         L: { resolveDefault: (promise, fallback) => promise.catch(() => fallback) },
@@ -194,6 +196,9 @@ async function checkSettingsRestart() {
     liveReject = true;
     assert.equal(await quicPolicyNeedsRestart(false), true);
     assert.equal(await quicPolicyNeedsRestart(true), false);
+    ipv4Only = false;
+    assert.equal(await quicPolicyNeedsRestart(true), false);
+    ipv4Only = true;
     liveReject = false;
 
     await restart.click();

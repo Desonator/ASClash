@@ -445,7 +445,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
             live=$(command nft list chain inet clash CLASH_MARK)
             observed=$(command nft list chain inet clash audit_quic)
             if [ "$block_quic" = true ]; then
-                printf "%s\n" "$live" | grep -Eq "udp dport 443 reject"
+                printf "%s\n" "$live" | grep -Eq "meta nfproto ipv4 udp dport 443 reject|udp dport 443 reject with icmp port-unreachable"
                 printf "%s\n" "$observed" | grep -Fq "counter packets 0 bytes 0"
             else
                 if printf "%s\n" "$live" | grep -Eq "udp dport 443 reject"; then exit 1; fi
@@ -716,6 +716,12 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
 
         # The QUIC toggle covers ordinary traffic. An explicit UDP/443
         # port forward and a destination in the DIRECT set keep their paths.
+        sysctl -qw net.ipv6.conf.all.forwarding=1
+        ip -6 addr add 2001:db8:11::1/64 dev dnat-client nodad
+        ip -6 addr add 2001:db8:12::1/64 dev dnat-server nodad
+        nsenter -t "$peer" -n ip -6 addr add 2001:db8:11::2/64 dev dnat-peer nodad
+        nsenter -t "$peer" -n ip -6 route add default via 2001:db8:11::1
+        command nft add rule inet fw4 fixture_egress oifname dnat-server ip6 daddr 2001:db8:12::2 udp dport 443 counter comment quic-ipv6
         command nft add rule inet fw4 fixture_dstnat iifname dnat-client ip daddr 11.0.0.17 udp dport 443 counter dnat ip to 10.17.0.2
         command nft add rule inet fw4 fixture_egress ip daddr 10.17.0.2 oifname dnat-server udp dport 443 counter comment quic-forwarded
         command nft add rule inet fw4 fixture_egress ip daddr 11.0.0.16 oifname clash-tun udp dport 443 counter comment quic-tun
@@ -724,6 +730,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         for block_quic in false true; do
             BLOCK_QUIC="$block_quic" apply_nft_rules_impl "" 198.18.0.0/15 whitelist
             command nft add element inet clash direct_subnets "{ 11.0.0.18 }"
+            nsenter -t "$peer" -n python3 -c "import socket; socket.socket(socket.AF_INET6, socket.SOCK_DGRAM).sendto(b\"ASClash\", (\"2001:db8:12::2\", 443))"
             for target in 11.0.0.16 11.0.0.17 11.0.0.18; do
                 nsenter -t "$peer" -n python3 -c "$udp_probe" "$target" 443
             done
@@ -740,6 +747,15 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
                 exit 1
             fi
             grep -Eq "counter packets 1 .*quic-tun" "$w/quic-egress"
+            for attempt in 1 2 3 4 5; do
+                command nft list chain inet fw4 fixture_egress > "$w/quic-ipv6"
+                if grep -Eq "counter packets $probes .*quic-ipv6" "$w/quic-ipv6"; then break; fi
+                sleep 0.1
+            done
+            if ! grep -Eq "counter packets $probes .*quic-ipv6" "$w/quic-ipv6"; then
+                echo "IPv4 QUIC policy interrupted IPv6 forwarding" >&2
+                exit 1
+            fi
         done
 
         # A failing TUN route must affect only packets still eligible after

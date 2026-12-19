@@ -3023,7 +3023,7 @@ apply_nft_reserved_networks_mangle() {
 apply_nft_quic_blocking_mangle() {
     if [ "$BLOCK_QUIC" = "true" ]; then
         # Block QUIC traffic (UDP port 443) for improved proxy effectiveness
-        nft add rule inet clash CLASH_MARK udp dport 443 reject
+        nft add rule inet clash CLASH_MARK meta nfproto ipv4 udp dport 443 reject || return 1
         msg "DEBUG: QUIC traffic blocked in mangle"
     else
         msg "DEBUG: QUIC blocking disabled"
@@ -4049,8 +4049,8 @@ build_nft_rules() {
             meta mark "{ $MARK_TPROXY, $MARK_TUN_UDP }" meta mark set 0 || return 1
     done
     if [ "$BLOCK_QUIC" = "true" ]; then
-        nft add rule inet clash mangle_prerouting udp dport 443 return || return 1
-        nft add rule inet clash dnat_prerouting udp dport 443 jump mangle || return 1
+        nft add rule inet clash mangle_prerouting meta nfproto ipv4 udp dport 443 return || return 1
+        nft add rule inet clash dnat_prerouting meta nfproto ipv4 udp dport 443 jump mangle || return 1
     fi
     nft add rule inet clash mangle_prerouting jump mangle || return 1
     # Defer local classification until after DNAT so an unreachable TUN
@@ -4151,7 +4151,7 @@ build_nft_rules() {
     nft add rule inet clash CLASH_MARK fib daddr type local return || return 1
     # Apply common exclusion and marking rules
     apply_nft_loop_prevention_mangle
-    apply_nft_quic_blocking_mangle
+    apply_nft_quic_blocking_mangle || return 1
 
     # Skip exclusion rules in whitelist mode
     if [ "$fake_ip_filter_mode" != "whitelist" ]; then
