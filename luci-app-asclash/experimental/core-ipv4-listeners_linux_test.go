@@ -160,6 +160,72 @@ func TestCoreIPv4Listeners(t *testing.T) {
 			}
 		}
 	})
+	t.Run("shared TPROXY ports", func(t *testing.T) {
+		for _, tc := range []struct {
+			protocol string
+			kind     int
+			family   int
+		}{
+			{"tcp", syscall.SOCK_STREAM, syscall.AF_INET6},
+			{"udp", syscall.SOCK_DGRAM, syscall.AF_INET},
+		} {
+			t.Run(tc.protocol, func(t *testing.T) {
+				open := func(port int, transparent bool) (int, int) {
+					fd, err := syscall.Socket(tc.family, tc.kind|syscall.SOCK_CLOEXEC, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { syscall.Close(fd) })
+					if err := syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, coreReusePortOption(), 1); err != nil {
+						t.Fatal(err)
+					}
+					if transparent {
+						if err := syscall.SetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_TRANSPARENT, 1); err != nil {
+							if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+								t.Skipf("setting the transparent socket flag requires privileges: %v", err)
+							}
+							t.Fatal(err)
+						}
+					}
+					var address syscall.Sockaddr = &syscall.SockaddrInet4{Port: port, Addr: [4]byte{127, 0, 0, 1}}
+					if tc.family == syscall.AF_INET6 {
+						if err := syscall.SetsockoptInt(fd, syscall.IPPROTO_IPV6, syscall.IPV6_V6ONLY, 0); err != nil {
+							t.Fatal(err)
+						}
+						address = &syscall.SockaddrInet6{Port: port}
+					}
+					if err := syscall.Bind(fd, address); err != nil {
+						t.Fatal(err)
+					}
+					if tc.kind == syscall.SOCK_STREAM {
+						if err := syscall.Listen(fd, 1); err != nil {
+							t.Fatal(err)
+						}
+					}
+					_, listener := coreIPv4Listener(fd)
+					return fd, int(listener.Port())
+				}
+				_, port := open(0, true)
+				plain, _ := open(port, false)
+				tcp, udp := port, 0
+				if tc.protocol == "udp" {
+					tcp, udp = 0, port
+				}
+				if err := check(tcp, udp, tc.protocol); err == nil {
+					t.Error("mixed SO_REUSEPORT group confirmed as ready")
+				}
+				if err := check(tcp, udp, "none"); err != nil {
+					t.Fatalf("ordinary listener with a shared port: %v", err)
+				}
+				if err := syscall.SetsockoptInt(plain, syscall.IPPROTO_IP, syscall.IP_TRANSPARENT, 1); err != nil {
+					t.Fatal(err)
+				}
+				if err := check(tcp, udp, tc.protocol); err != nil {
+					t.Fatalf("all-transparent SO_REUSEPORT group: %v", err)
+				}
+			})
+		}
+	})
 }
 
 func TestCoreTPROXYIngress(t *testing.T) {

@@ -62,6 +62,10 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func(
 		return fmt.Errorf("read core socket descriptors: %w", err)
 	}
 	tcpDevices, udpDevices := make(map[string]bool), make(map[string]bool)
+	tcpTransparent := tcp != 0 && (transparent == "tcp" || transparent == "both")
+	udpTransparent := udp != 0 && (transparent == "udp" || transparent == "both")
+	tcpReady, udpReady := tcp == 0, udp == 0
+	reuseGroups := make(map[coreReusePortGroup]bool)
 	for _, entry := range entries {
 		target, err := os.Readlink(filepath.Join(dir, entry.Name()))
 		if err != nil || !strings.HasPrefix(target, "socket:[") {
@@ -80,28 +84,31 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func(
 		}
 		kind, listener := coreIPv4Listener(int(copyFD))
 		port := int(listener.Port())
-		if kind == syscall.SOCK_STREAM && tcp != 0 && port == tcp {
-			if transparent != "tcp" && transparent != "both" || confirmCoreTPROXYSocket(int(copyFD), listener.Addr(), tcpDevices) {
-				tcp = 0
-			}
-		}
-		if kind == syscall.SOCK_DGRAM && udp != 0 && port == udp {
-			if transparent != "udp" && transparent != "both" || confirmCoreTPROXYSocket(int(copyFD), listener.Addr(), udpDevices) {
-				udp = 0
-			}
+		var checkErr error
+		switch {
+		case kind == syscall.SOCK_STREAM && tcp != 0 && port == tcp:
+			tcpReady, checkErr = confirmCoreListener(int(copyFD), kind, listener, tcpTransparent, tcpReady, tcpDevices, reuseGroups)
+		case kind == syscall.SOCK_DGRAM && udp != 0 && port == udp:
+			udpReady, checkErr = confirmCoreListener(int(copyFD), kind, listener, udpTransparent, udpReady, udpDevices, reuseGroups)
 		}
 		syscall.Close(int(copyFD))
-		if tcp == 0 && udp == 0 {
+		if checkErr != nil {
+			return checkErr
+		}
+		if tcpReady && udpReady && !tcpTransparent && !udpTransparent {
 			return nil
 		}
 	}
-	if (tcp == 0 || len(tcpDevices) != 0) && (udp == 0 || len(udpDevices) != 0) {
+	if tcpReady && udpReady {
+		return nil
+	}
+	if (tcpReady || len(tcpDevices) != 0) && (udpReady || len(udpDevices) != 0) {
 		devices, err := ingress()
 		if err != nil {
 			return err
 		}
 		for _, name := range devices {
-			if tcp != 0 && !tcpDevices[name] || udp != 0 && !udpDevices[name] {
+			if !tcpReady && !tcpDevices[name] || !udpReady && !udpDevices[name] {
 				return fmt.Errorf("core has no TPROXY listener for ingress %s", name)
 			}
 		}
@@ -110,31 +117,71 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func(
 	return fmt.Errorf("core has no confirmed IPv4 listener for TCP port %d or UDP port %d (transparent: %s, zero means not required)", tcp, udp, transparent)
 }
 
-// confirmCoreTPROXYSocket reports an unrestricted listener immediately and
-// records the ingress device for a restricted listener.
-func confirmCoreTPROXYSocket(fd int, address netip.Addr, devices map[string]bool) bool {
+type coreReusePortGroup struct {
+	kind, family, device int
+	endpoint             netip.AddrPort
+	uid                  uint32
+}
+
+func coreReusePortOption() int {
+	if runtime.GOARCH == "mips" || runtime.GOARCH == "mipsle" {
+		return 0x200
+	}
+	return 15
+}
+
+// Restricted listeners cover only their own ingress device. Even after an
+// unrestricted TPROXY listener is found, another socket can share its port.
+func confirmCoreListener(fd, kind int, listener netip.AddrPort, tproxy, ready bool,
+	devices map[string]bool, reuseGroups map[coreReusePortGroup]bool) (bool, error) {
+	if !tproxy {
+		return true, nil
+	}
 	// clash-rules sends IPv4 TPROXY traffic to 127.0.0.1.
+	address := listener.Addr()
 	if !address.IsUnspecified() && address != netip.AddrFrom4([4]byte{127, 0, 0, 1}) {
-		return false
+		return ready, nil
 	}
 	enabled, err := syscall.GetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_TRANSPARENT)
-	if err != nil || enabled != 1 {
-		return false
+	if err != nil {
+		return false, fmt.Errorf("read TPROXY socket transparency: %w", err)
 	}
 	// SO_BINDTOIFINDEX reports zero for an unrestricted socket.
 	const bindToIfIndex = 62
 	index, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, bindToIfIndex)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("read TPROXY socket ingress device: %w", err)
+	}
+	reuse, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, coreReusePortOption())
+	if err != nil {
+		return false, fmt.Errorf("read TPROXY port sharing: %w", err)
+	}
+	if reuse != 0 {
+		family, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_DOMAIN)
+		if err != nil {
+			return false, fmt.Errorf("read TPROXY socket family: %w", err)
+		}
+		var stat syscall.Stat_t
+		if err := syscall.Fstat(fd, &stat); err != nil {
+			return false, fmt.Errorf("read TPROXY socket owner: %w", err)
+		}
+		key := coreReusePortGroup{kind: kind, family: family, device: index, endpoint: listener, uid: stat.Uid}
+		if previous, found := reuseGroups[key]; found && previous != (enabled == 1) {
+			return false, fmt.Errorf("mixed transparent and ordinary sockets share TPROXY endpoint %s via SO_REUSEPORT", listener)
+		}
+		reuseGroups[key] = enabled == 1
+	}
+	if enabled != 1 {
+		return ready, nil
 	}
 	if index == 0 {
-		return true
+		return true, nil
 	}
 	device, err := net.InterfaceByIndex(index)
 	if err == nil {
 		devices[device.Name] = true
 	}
-	return false
+	return ready, nil
 }
 
 func liveCoreTPROXYIngress() ([]string, error) {
@@ -229,6 +276,11 @@ func coreIPv4Listener(fd int) (int, netip.AddrPort) {
 	if kind == syscall.SOCK_STREAM {
 		accept, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_ACCEPTCONN)
 		if err != nil || accept != 1 {
+			return 0, netip.AddrPort{}
+		}
+	}
+	if kind == syscall.SOCK_DGRAM {
+		if _, err := syscall.Getpeername(fd); err != syscall.ENOTCONN {
 			return 0, netip.AddrPort{}
 		}
 	}
