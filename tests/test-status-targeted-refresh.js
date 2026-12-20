@@ -22,8 +22,7 @@ assert.equal(compareVersions('4.8.6.4', 'v4.8.6.4'), 0);
 const kernelSection = kernel.slice(kernel.indexOf('function createKernelManagementSection()'));
 assert(!kernelSection.includes('window.location.reload()'), 'Kernel runtime badge polling must not reload the page');
 assert(kernelSection.includes('updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation)'), 'Kernel runtime badges must refresh independently');
-assert(kernelSection.includes('now - recoveryCheckedAt >= 10000 ? view_asclash_utils.getRecoveryStatus() : null'),
-    'Recovery checks in the status row must be throttled separately');
+assert(!kernelSection.includes('getRecoveryStatus('), 'Recovery monitoring is shown and polled on Diagnostics');
 
 assert(status.includes('firewallContainer.replaceChildren(...buildFirewallSections())'), 'Firewall summaries must refresh their cards in place');
 assert(status.includes('}, 30000);'), 'Firewall status polling should use a modest 30-second interval');

@@ -210,6 +210,7 @@ async function checkPolling() {
 	for (const section of Object.values(diagnostics.renderSections(incomplete))) assertNoNullChildren(section);
 	failSettings = false;
 	const initial = await diagnostics.load(incomplete);
+	assert.equal(initial.recovery.state, 'monitoring');
 	assert.strictEqual(initial.listener, true);
 	assert.strictEqual(initial.wanDnsEnabled, true);
 	assert.deepStrictEqual(initial.wanDns.slice(1), ['127.0.0.1:1053', '1.1.1.1,9.9.9.9']);
@@ -225,6 +226,7 @@ async function checkPolling() {
 	calls.length = 0;
 	packets = 10;
 	const refreshed = await diagnostics.load(initial);
+	assert.equal(refreshed.recovery.state, 'monitoring');
 	assert(calls.some(call => call.endsWith(' CLASH_GROUPED')));
 	assert(!calls.some(call => call.endsWith('fakeip-port-summary.txt')));
 	assert.strictEqual(refreshed.bypass[0].previous.direct, 8);
