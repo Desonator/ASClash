@@ -303,6 +303,20 @@ func TestStageNftRebuildDefersBeforeWritingWholeBatch(t *testing.T) {
 	}
 }
 
+func TestNftRebuildShapeIgnoresTableIdentity(t *testing.T) {
+	const rules = "add chain inet clash proxy\n"
+	want, _, err := nftRebuildShape(strings.NewReader("delete table inet clash\nadd table inet clash\n"+rules), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"create table inet clash\n", "delete table inet handle 17\ncreate table inet clash\n"} {
+		got, _, err := nftRebuildShape(strings.NewReader(prefix+rules), false)
+		if err != nil || got != want {
+			t.Fatalf("identity changed the rebuild shape for %q: %v", prefix, err)
+		}
+	}
+}
+
 func TestPlanNftSetUpdateEmitsOnlyChangedSets(t *testing.T) {
 	batch := func(cidr string) string {
 		var text strings.Builder

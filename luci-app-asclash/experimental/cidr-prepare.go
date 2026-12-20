@@ -958,9 +958,10 @@ func (err nftSetUpdateUnsupported) Error() string { return string(err) }
 const nftIntervalSetOptions = "type ipv4_addr; flags interval; auto-merge;"
 
 var nftForwardDelete = regexp.MustCompile(`^delete rule inet fw4 (input|forward) handle [0-9]+$`)
+var nftClashTableDelete = regexp.MustCompile(`^delete table inet handle [0-9]+$`)
 
 // The digest covers the builder's complete command sequence except for owned
-// set membership and the handles of the fw4 hooks being recreated.
+// set membership and the handles of the table and fw4 hooks being recreated.
 func nftRebuildShape(input io.Reader, keepEntries bool) (string, map[string][]ipv4Range, error) {
 	digest := sha256.New()
 	sets := make(map[string][]ipv4Range)
@@ -972,7 +973,9 @@ func nftRebuildShape(input io.Reader, keepEntries bool) (string, map[string][]ip
 		}
 		line = strings.TrimSpace(line)
 		switch {
-		case line == "", line == "delete table inet clash", nftForwardDelete.MatchString(line):
+		case line == "", line == "delete table inet clash", nftClashTableDelete.MatchString(line), nftForwardDelete.MatchString(line):
+		case line == "create table inet clash":
+			fmt.Fprintln(digest, "add table inet clash") // Retain compatibility with existing shape digests.
 		case strings.HasPrefix(line, "add set inet clash "):
 			name, body, found := strings.Cut(strings.TrimPrefix(line, "add set inet clash "), " {")
 			if !found || !ownedIPv4Set(name) || strings.TrimSpace(body) != nftIntervalSetOptions+" }" {

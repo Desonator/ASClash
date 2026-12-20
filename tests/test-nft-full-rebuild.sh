@@ -26,7 +26,7 @@ case "$*" in
     *" -e "*|" -e "*|"-e "*) echo "Unexpected nft transaction echo" >&2; exit 1 ;;
 esac
 if [ "${batch##*/}" = transaction ]; then
-    if grep -Fxq 'add table inet clash' "$batch" &&
+    if grep -Eq '^(add|create) table inet clash$' "$batch" &&
        grep -Eq '^add element inet clash (direct_subnets|proxy_servers|fakeip_whitelist|fp_[0-9a-f]+) ' "$batch"; then
         echo "Full rebuild submitted standalone additions to an ASClash set" >&2
         exit 1
@@ -104,6 +104,31 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     grep -Fq "nft set transaction rejected" "$w/batch-rejected"
     command nft list set inet clash direct_subnets | grep -Fq "255.255.255.255"
     command nft delete table inet clash
+    for current in absent present; do
+        if [ "$current" = present ]; then
+            apply_nft_rules_impl "" "" ""
+        fi
+        command nft -a -s list table inet fw4 > "$w/fw4-before-clash-race"
+        (
+            profile_run() {
+                local step="$1"
+                shift
+                if [ "$step" = firewall_nft_commit ]; then
+                    if [ "$current" = present ]; then command nft delete table inet clash; fi
+                    command nft add table inet clash
+                    command nft add chain inet clash foreign_chain
+                    command nft -a -s list table inet clash > "$w/live-clash-race"
+                fi
+                "$@"
+            }
+            if apply_nft_rules_impl "" "" "" 2>"$w/clash-race-error"; then
+                echo "Full rebuild overwrote a concurrent table with initial state $current" >&2; exit 1
+            fi
+            command nft -a -s list table inet clash | cmp "$w/live-clash-race" -
+            command nft -a -s list table inet fw4 | cmp "$w/fw4-before-clash-race" -
+        )
+        command nft delete table inet clash
+    done
     # The real staged rebuild must accept ifname set references as expressions.
     # Test both ingress paths and the exclude-mode output path.
     (

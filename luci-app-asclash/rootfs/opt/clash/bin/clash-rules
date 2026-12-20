@@ -155,9 +155,6 @@ prepare_nft_set_update() {
     current=$(nft_rebuild_live_shape "$stage") || return 6
     nft_full_reason=live-shape-changed
     [ "${current%% *}" = "$live" ] || return 6
-    nft_full_reason=live-read-failed
-    command nft -a -s -t list table inet clash > "$stage/live-rules" || return 6
-    nft_delta_table_handle=$(read_nft_clash_table_handle < "$stage/live-rules") || return 6
     nft_full_reason=set-plan-unsupported
     GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-set-update "$shape" \
         "$stage/delta" /proc/meminfo "$digests" "$generation" \
@@ -3918,7 +3915,7 @@ apply_nft_rules_impl() {
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local device_bypass_sources="" device_bypass_interface=""
     local nft_rebuild_replace_table=false generation required tables classify="" delta=false expected_generation
-    local nft_full_reason=no-live-table suspend_device_bypass=false nft_delta_table_handle=""
+    local nft_full_reason=no-live-table suspend_device_bypass=false nft_rebuild_table_handle=""
     if [ -s /tmp/clash/nft-rebuild-shape ]; then
         classify=classify
     fi
@@ -3940,6 +3937,10 @@ apply_nft_rules_impl() {
     tables=$(command nft -t list tables) || return 1
     if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then
         nft_rebuild_replace_table=true
+        local table_identity
+        table_identity=$(command nft -a -s -t list table inet clash) &&
+            nft_rebuild_table_handle=$(printf '%s\n' "$table_identity" | read_nft_clash_table_handle) || return 1
+        unset table_identity
     fi
 
     if nft_rebuild_dir=$(mktemp -d /tmp/clash/.nft-rebuild.XXXXXX); then
@@ -4031,7 +4032,7 @@ apply_nft_rules_impl() {
                     fi
                     if [ "$commit_rc" -eq 0 ]; then
                         if [ "$delta" = true ]; then
-                            NFT_ROLLBACK_TABLE_HANDLE="$nft_delta_table_handle"
+                            NFT_ROLLBACK_TABLE_HANDLE="$nft_rebuild_table_handle"
                         else
                             if [ "$(grouped_nft_generation nft-generation)" = "$expected_generation" ] &&
                                command nft -a -s -t list table inet clash > "$nft_rebuild_dir/identity" &&
@@ -4190,12 +4191,13 @@ build_nft_rules() {
     local server_ips="$1" fake_ip_range="$2" fake_ip_filter_mode="$3"
     teardown_nft_tun_forward_rules
     if [ "${nft_rebuild_replace_table:-false}" = true ]; then
-        nft delete table inet clash || return 1
+        [ -n "$nft_rebuild_table_handle" ] || return 1
+        nft delete table inet handle "$nft_rebuild_table_handle" || return 1
     fi
 
     # TCP REDIRECT needs early classification. Defer UDP/443 when QUIC
     # blocking is active so the same policy can see and preserve fw4 DNAT.
-    nft add table inet clash
+    nft create table inet clash || return 1
     nft add chain inet clash mangle || return 1
     nft add chain inet clash mangle_prerouting '{ type filter hook prerouting priority -150; policy accept; }' || return 1
     nft add chain inet clash dnat_prerouting '{ type filter hook prerouting priority -98; policy accept; }' || return 1
