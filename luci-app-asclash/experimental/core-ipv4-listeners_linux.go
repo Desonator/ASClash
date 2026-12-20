@@ -3,11 +3,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -32,13 +34,16 @@ func runCoreIPv4Listeners(args []string) error {
 	}
 	switch args[3] {
 	case "none", "tcp", "udp", "both":
+		if err := checkForeignTPROXYListeners(int(pid), int(tcp), int(udp), args[3], os.Stdin); err != nil {
+			return err
+		}
 		return checkCoreIPv4Listeners(int(pid), int(tcp), int(udp), args[3], liveCoreTPROXYIngress)
 	default:
 		return errors.New("invalid transparent listener protocol")
 	}
 }
 
-func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func() ([]string, error)) error {
+func visitProcessSockets(pid int, inspect func(int) (bool, error)) error {
 	// The supported OpenWrt architectures use the common syscall numbers,
 	// with the Linux o32 syscall base on MIPS.
 	var base uintptr
@@ -47,25 +52,20 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func(
 	case "mips", "mipsle":
 		base = 4000
 	default:
-		return errors.New("core IPv4 listener inspection is unavailable on this architecture")
+		return errors.New("IPv4 listener inspection is unavailable on this architecture")
 	}
 	const pidfdOpen, pidfdGetfd = 434, 438
 	pidfd, _, errno := syscall.Syscall(base+pidfdOpen, uintptr(pid), 0, 0)
 	if errno != 0 {
-		return fmt.Errorf("open core PID for IPv4 listener inspection: %w", errno)
+		return fmt.Errorf("open PID %d for IPv4 listener inspection: %w", pid, errno)
 	}
 	defer syscall.Close(int(pidfd))
 
 	dir := fmt.Sprintf("/proc/%d/fd", pid)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return fmt.Errorf("read core socket descriptors: %w", err)
+		return fmt.Errorf("read socket descriptors for PID %d: %w", pid, err)
 	}
-	tcpDevices, udpDevices := make(map[string]bool), make(map[string]bool)
-	tcpTransparent := tcp != 0 && (transparent == "tcp" || transparent == "both")
-	udpTransparent := udp != 0 && (transparent == "udp" || transparent == "both")
-	tcpReady, udpReady := tcp == 0, udp == 0
-	reuseGroups := make(map[coreReusePortGroup]bool)
 	for _, entry := range entries {
 		target, err := os.Readlink(filepath.Join(dir, entry.Name()))
 		if err != nil || !strings.HasPrefix(target, "socket:[") {
@@ -80,24 +80,37 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func(
 			continue // The core closed this descriptor after the directory read.
 		}
 		if errno != 0 {
-			return fmt.Errorf("inspect core socket for IPv4 support: %w", errno)
+			return fmt.Errorf("inspect IPv4 socket for PID %d: %w", pid, errno)
 		}
-		kind, listener := coreIPv4Listener(int(copyFD))
+		done, err := inspect(int(copyFD))
+		syscall.Close(int(copyFD))
+		if done || err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func() ([]string, error)) error {
+	tcpDevices, udpDevices := make(map[string]bool), make(map[string]bool)
+	tcpTransparent := tcp != 0 && (transparent == "tcp" || transparent == "both")
+	udpTransparent := udp != 0 && (transparent == "udp" || transparent == "both")
+	tcpReady, udpReady := tcp == 0, udp == 0
+	reuseGroups := make(map[coreReusePortGroup]bool)
+	err := visitProcessSockets(pid, func(fd int) (bool, error) {
+		kind, listener := coreIPv4Listener(fd)
 		port := int(listener.Port())
 		var checkErr error
 		switch {
 		case kind == syscall.SOCK_STREAM && tcp != 0 && port == tcp:
-			tcpReady, checkErr = confirmCoreListener(int(copyFD), kind, listener, tcpTransparent, tcpReady, tcpDevices, reuseGroups)
+			tcpReady, checkErr = confirmCoreListener(fd, kind, listener, tcpTransparent, tcpReady, tcpDevices, reuseGroups)
 		case kind == syscall.SOCK_DGRAM && udp != 0 && port == udp:
-			udpReady, checkErr = confirmCoreListener(int(copyFD), kind, listener, udpTransparent, udpReady, udpDevices, reuseGroups)
+			udpReady, checkErr = confirmCoreListener(fd, kind, listener, udpTransparent, udpReady, udpDevices, reuseGroups)
 		}
-		syscall.Close(int(copyFD))
-		if checkErr != nil {
-			return checkErr
-		}
-		if tcpReady && udpReady && !tcpTransparent && !udpTransparent {
-			return nil
-		}
+		return tcpReady && udpReady && !tcpTransparent && !udpTransparent, checkErr
+	})
+	if err != nil {
+		return err
 	}
 	if tcpReady && udpReady {
 		return nil
@@ -115,6 +128,92 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func(
 		return nil
 	}
 	return fmt.Errorf("core has no confirmed IPv4 listener for TCP port %d or UDP port %d (transparent: %s, zero means not required)", tcp, udp, transparent)
+}
+
+func checkForeignTPROXYListeners(pid, tcp, udp int, transparent string, input io.Reader) error {
+	if transparent == "none" {
+		return nil
+	}
+	checked := make(map[[3]int]bool)
+	scanner := bufio.NewScanner(input)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 5 {
+			continue
+		}
+		var kind, port int
+		switch fields[0] {
+		case "tcp", "tcp6":
+			if tcp == 0 || transparent == "udp" || len(fields) < 6 || fields[5] != "LISTEN" {
+				continue
+			}
+			kind, port = syscall.SOCK_STREAM, tcp
+		case "udp", "udp6":
+			if udp == 0 || transparent == "tcp" {
+				continue
+			}
+			kind, port = syscall.SOCK_DGRAM, udp
+		default:
+			continue
+		}
+		local := fields[3]
+		colon := strings.LastIndexByte(local, ':')
+		if colon < 0 || local[colon+1:] != strconv.Itoa(port) {
+			continue
+		}
+		owner, _, _ := strings.Cut(fields[len(fields)-1], "/")
+		ownerPID, _ := strconv.Atoi(owner)
+		if ownerPID == pid {
+			continue
+		}
+		host := strings.Trim(local[:colon], "[]")
+		address, err := netip.ParseAddr(host)
+		if err == nil && address.Is4In6() {
+			address = address.Unmap()
+		}
+		if err == nil && !address.IsUnspecified() && address != netip.AddrFrom4([4]byte{127, 0, 0, 1}) {
+			continue
+		}
+		if err != nil || address.Is4() || ownerPID < 2 {
+			return fmt.Errorf("TPROXY %s listener at %s is not owned by core PID %d", fields[0], local, pid)
+		}
+		// BusyBox can label both families tcp/udp, so identify IPv6 by the address.
+		key := [3]int{ownerPID, kind, port}
+		if !checked[key] {
+			if err := verifyIPv6OnlyWildcard(ownerPID, kind, port); err != nil {
+				return fmt.Errorf("cannot rule out IPv4 conflict with PID %d on %s: %w", ownerPID, local, err)
+			}
+			checked[key] = true
+		}
+	}
+	return scanner.Err()
+}
+
+func verifyIPv6OnlyWildcard(pid, kind, port int) error {
+	found := false
+	err := visitProcessSockets(pid, func(fd int) (bool, error) {
+		sockaddr, err := syscall.Getsockname(fd)
+		address, ok := sockaddr.(*syscall.SockaddrInet6)
+		if err != nil || !ok || address.Port != port || address.Addr != [16]byte{} || coreSocketKind(fd) != kind {
+			return false, nil
+		}
+		v6only, err := syscall.GetsockoptInt(fd, syscall.IPPROTO_IPV6, syscall.IPV6_V6ONLY)
+		if err != nil {
+			return true, err
+		}
+		if v6only != 1 {
+			return true, errors.New("foreign dual-stack listener")
+		}
+		found = true
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	if !found {
+		return errors.New("foreign IPv6 wildcard listener was not found")
+	}
+	return nil
 }
 
 type coreReusePortGroup struct {
@@ -269,20 +368,24 @@ func coreIPv4Listener(fd int) (int, netip.AddrPort) {
 	default:
 		return 0, netip.AddrPort{}
 	}
+	return coreSocketKind(fd), listener
+}
+
+func coreSocketKind(fd int) int {
 	kind, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_TYPE)
 	if err != nil {
-		return 0, netip.AddrPort{}
+		return 0
 	}
 	if kind == syscall.SOCK_STREAM {
 		accept, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_ACCEPTCONN)
 		if err != nil || accept != 1 {
-			return 0, netip.AddrPort{}
+			return 0
 		}
 	}
 	if kind == syscall.SOCK_DGRAM {
 		if _, err := syscall.Getpeername(fd); err != syscall.ENOTCONN {
-			return 0, netip.AddrPort{}
+			return 0
 		}
 	}
-	return kind, listener
+	return kind
 }

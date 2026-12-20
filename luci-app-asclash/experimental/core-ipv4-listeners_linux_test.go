@@ -4,10 +4,12 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -226,6 +228,50 @@ func TestCoreIPv4Listeners(t *testing.T) {
 			})
 		}
 	})
+	t.Run("foreign wildcard sockets", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			port   int
+			v6only bool
+		}{
+			{"IPv6-only", udp6, true},
+			{"dual-stack", udp, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				// BusyBox prints "udp" for an IPv6 socket too.
+				snapshot := fmt.Sprintf("udp 0 0 :::%d :::* %d/fixture\n", tc.port, os.Getpid())
+				err := checkForeignTPROXYListeners(os.Getpid()+1, 0, tc.port, "udp", strings.NewReader(snapshot))
+				if (err == nil) != tc.v6only {
+					t.Fatalf("foreign %s wildcard: %v", tc.name, err)
+				}
+			})
+		}
+	})
+}
+
+func TestForeignTPROXYListeners(t *testing.T) {
+	for _, tc := range []struct {
+		name, snapshot, protocol string
+		conflict                 bool
+	}{
+		{"owned by core", "udp 0 0 127.0.0.1:7894 0.0.0.0:* 42/clash", "udp", false},
+		{"foreign wildcard", "udp 0 0 0.0.0.0:7894 0.0.0.0:* 43/dnsmasq", "udp", true},
+		{"mapped IPv4", "udp6 0 0 ::ffff:127.0.0.1:7894 :::* 43/other", "udp", true},
+		{"unknown owner", "udp 0 0 127.0.0.1:7894 0.0.0.0:* -", "udp", true},
+		{"unavailable foreign owner", "udp 0 0 :::7894 :::* 999999999/other", "udp", true},
+		{"other address", "udp 0 0 192.0.2.1:7894 0.0.0.0:* 43/other", "udp", false},
+		{"IPv6 loopback", "udp 0 0 ::1:7894 :::* 43/other", "udp", false},
+		{"unrelated REDIRECT", "tcp 0 0 0.0.0.0:7894 0.0.0.0:* LISTEN 43/other", "udp", false},
+		{"foreign TCP", "tcp 0 0 127.0.0.1:7894 0.0.0.0:* LISTEN 43/other", "tcp", true},
+		{"TCP connection", "tcp 0 0 127.0.0.1:7894 192.0.2.1:88 ESTABLISHED 43/other", "tcp", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkForeignTPROXYListeners(42, 7894, 7894, tc.protocol, strings.NewReader(tc.snapshot))
+			if (err != nil) != tc.conflict {
+				t.Fatalf("conflict = %v, error = %v", tc.conflict, err)
+			}
+		})
+	}
 }
 
 func TestCoreTPROXYIngress(t *testing.T) {

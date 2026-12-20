@@ -200,7 +200,8 @@ get_config_tproxy_port() { printf '%s\n' 7894; }
 cat > "$work/core-listener-probe" <<'SH'
 #!/bin/sh
 [ "$1" = core-ipv4-listeners ] && [ "$2" = "$EXPECTED_CORE_PID" ] &&
-    [ "$3 $4 $5" = "$EXPECTED_PENDING_PORTS" ] && [ "$PROBE_RESULT" = ok ]
+    [ "$3 $4 $5" = "$EXPECTED_PENDING_PORTS" ] && [ "$PROBE_RESULT" = ok ] || exit 1
+grep -Fq "$EXPECTED_CORE_PID/clash"
 SH
 chmod +x "$work/core-listener-probe"
 EXPECTED_CORE_PID=$$
@@ -220,7 +221,7 @@ for mode in tproxy tun mixed redirect_tun redirect_tproxy; do
         redirect_tproxy) EXPECTED_PENDING_PORTS='0 7894 udp' ;;
         *) EXPECTED_PENDING_PORTS=unused ;;
     esac
-    core_listeners_ready "$$"
+    core_listeners_ready "$$" </dev/null
 done
 if PROBE_RESULT=fail core_listeners_ready "$$"; then
     echo 'An unverified transparent UDP listener passed readiness in redirect_tproxy mode' >&2

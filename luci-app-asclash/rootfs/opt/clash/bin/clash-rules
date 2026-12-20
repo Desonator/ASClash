@@ -6609,7 +6609,7 @@ core_listeners_ready() {
         }
     ') || return 1
     [ "$pending" = "0 0" ] && return 0
-    GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect core-ipv4-listeners \
+    printf '%s\n' "$sockets" | GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect core-ipv4-listeners \
         "$core_pid" "${pending% *}" "${pending#* }" "$transparent"
 }
 
