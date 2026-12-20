@@ -92,6 +92,7 @@ NFT_PREVIOUS_TABLE_SNAPSHOT=""
 NFT_PREVIOUS_TUN_FORWARD="false"
 NFT_REBUILD_PENDING=""
 NFT_PREVIOUS_DELTA_GENERATION=""
+NFT_PREVIOUS_DELTA_TABLE_HANDLE=""
 nft_rebuild_live_shape() {
     local stage="$1" tables
     tables=$(command nft -t list tables) || return 1
@@ -157,6 +158,7 @@ prepare_nft_set_update() {
     [ "${current%% *}" = "$live" ] || return 6
     nft_full_reason=live-read-failed
     command nft -a -t list table inet clash > "$stage/live-rules" || return 6
+    nft_delta_table_handle=$(read_nft_clash_table_handle < "$stage/live-rules") || return 6
     nft_full_reason=set-plan-unsupported
     GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-set-update "$stage/live-rules" "$shape" \
         "$stage/delta" "$stage/delta-reverse" /proc/meminfo "$digests" "$generation" \
@@ -3640,11 +3642,15 @@ rollback_nft_rules() {
                 msg "Restored the previous nftables sets after the failed update"
             fi
         else
+            if [ "$restore_policy" = true ] && ! protect_nft_delta_rollback; then
+                warn "CRITICAL: Could not block traffic after the nftables set rollback was refused"
+            fi
             warn "CRITICAL: Could not roll back the nftables set update; snapshot preserved at $previous_snapshot"
         fi
         rm -f /tmp/clash/nft-rebuild-shape
         NFT_PREVIOUS_TABLE_SNAPSHOT=""
         NFT_PREVIOUS_DELTA_GENERATION=""
+        NFT_PREVIOUS_DELTA_TABLE_HANDLE=""
         return 1
     fi
     nft_rebuild_batch=$(mktemp /tmp/clash/.nft-rollback.XXXXXX) || return 1
@@ -3680,14 +3686,46 @@ rollback_nft_rules() {
 }
 
 stage_nft_rollback_route_guard() {
-    local mark
+    local mark table="${2:-clash}"
     # Catch marked packets that would fall through to the main routing table.
-    printf '%s\n' \
-        'add chain inet clash routing_rollback_guard { type filter hook postrouting priority -151; policy accept; }' \
-        'flush chain inet clash routing_rollback_guard' || return 1
+    printf 'add chain inet %s routing_rollback_guard { type filter hook postrouting priority -151; policy accept; }\n' "$table" &&
+        printf 'flush chain inet %s routing_rollback_guard\n' "$table" || return 1
     for mark in $1; do
-        printf 'add rule inet clash routing_rollback_guard meta nfproto ipv4 meta mark %s counter drop\n' "$mark" || return 1
+        printf 'add rule inet %s routing_rollback_guard meta nfproto ipv4 meta mark %s counter drop\n' "$table" "$mark" || return 1
     done
+}
+
+read_nft_clash_table_handle() {
+    awk '
+        /^table inet clash \{ # handle [0-9]+$/ { print $7; found = 1; exit }
+        END { if (!found) exit 1 }
+    '
+}
+
+protect_nft_delta_rollback() {
+    local rules handle
+    [ -n "$NFT_PREVIOUS_DELTA_TABLE_HANDLE" ] || return 1
+    rules=$(command nft -a -t list table inet clash 2>/dev/null) || return 1
+    handle=$(printf '%s\n' "$rules" | read_nft_clash_table_handle) || return 1
+    [ "$handle" = "$NFT_PREVIOUS_DELTA_TABLE_HANDLE" ] || return 0
+    # The old set batch is unsafe. Protect reserved marks without mutating
+    # the active table, which can change independently of our operation lock.
+    {
+        printf '%s\n' 'add table inet asclash_delta_rollback_guard' &&
+            stage_nft_rollback_route_guard "$MARK_TPROXY $MARK_TUN_UDP" asclash_delta_rollback_guard
+    } | command nft -f -
+}
+
+remove_nft_delta_rollback_guard() {
+    local tables
+    if [ "$#" -ne 0 ]; then
+        tables="$1"
+    else
+        tables=$(nft -t list tables) || return 1
+    fi
+    if printf '%s\n' "$tables" | grep -Fxq 'table inet asclash_delta_rollback_guard'; then
+        nft delete table inet asclash_delta_rollback_guard
+    fi
 }
 
 finish_nft_rollback_routing() {
@@ -3889,7 +3927,7 @@ apply_nft_rules_impl() {
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local device_bypass_sources="" device_bypass_interface=""
     local nft_rebuild_replace_table=false generation required tables classify="" delta=false expected_generation
-    local nft_full_reason=no-live-table suspend_device_bypass=false
+    local nft_full_reason=no-live-table suspend_device_bypass=false nft_delta_table_handle=""
     if [ -s /tmp/clash/nft-rebuild-shape ]; then
         classify=classify
     fi
@@ -3906,6 +3944,7 @@ apply_nft_rules_impl() {
     NFT_PREVIOUS_TABLE_SNAPSHOT=""
     NFT_PREVIOUS_TUN_FORWARD="false"
     NFT_PREVIOUS_DELTA_GENERATION=""
+    NFT_PREVIOUS_DELTA_TABLE_HANDLE=""
     mkdir -p /tmp/clash || return 1
     generation=$(grouped_nft_generation nft-generation) || return 1
     tables=$(command nft -t list tables) || return 1
@@ -3995,6 +4034,7 @@ apply_nft_rules_impl() {
                     if [ "$commit_rc" -eq 0 ]; then
                         if [ "$delta" = true ]; then
                             NFT_PREVIOUS_DELTA_GENERATION="$expected_generation"
+                            NFT_PREVIOUS_DELTA_TABLE_HANDLE="$nft_delta_table_handle"
                         fi
                         if [ ! -s "$nft_rebuild_batch" ]; then
                             firewall_nft_result=unchanged
@@ -4694,6 +4734,7 @@ recover_orphaned_policy_routes() {
     tables=$(nft -t list tables) || return 1
     # A firewall rebuild may have completed while recovery waited for the operation lock.
     if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then return 1; fi
+    remove_nft_delta_rollback_guard "$tables" || return 1
     teardown_routing_rules
 }
 
@@ -5713,6 +5754,8 @@ apply_firewall_policy() {
         fi
         if ! profile_run firewall_policy_routing setup_routing_rules "$previous_proxy_mode"; then
             rebuild_failure="Policy-routing setup failed"
+        elif ! remove_nft_delta_rollback_guard; then
+            rebuild_failure="Could not remove the delta rollback traffic guard"
         elif ! publish_nft_rebuild_device_bypass "$NFT_REBUILD_PENDING"; then
             rebuild_failure="Could not record device bypass suspension"
         fi
@@ -5755,6 +5798,7 @@ apply_firewall_policy() {
             rm -f "$NFT_PREVIOUS_TABLE_SNAPSHOT" "$NFT_PREVIOUS_TABLE_SNAPSHOT.routes"
         NFT_PREVIOUS_TABLE_SNAPSHOT=""
         NFT_PREVIOUS_DELTA_GENERATION=""
+        NFT_PREVIOUS_DELTA_TABLE_HANDLE=""
     else
         apply_rc=$?
         if [ "$apply_rc" -eq 75 ]; then
@@ -5914,6 +5958,7 @@ stop_unlocked() {
                 return 1
             fi
         fi
+        remove_nft_delta_rollback_guard "$tables" || return 1
         rm -f "$GROUPED_REFRESH_POLICY_FILE"
         remove_firewall_reload_hook || warn "Could not remove the TUN firewall reload hook"
         teardown_nft_tun_forward_rules

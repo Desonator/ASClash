@@ -14,6 +14,9 @@ awk '
 sed -n -e '/^nft_stage_command() {/,/^}/p' -e '/^nft() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
 sed -n '/^restore_nft_policy_routes() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
 sed -n '/^stage_nft_rollback_route_guard() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
+sed -n -e '/^read_nft_clash_table_handle() {/,/^}/p' \
+    -e '/^protect_nft_delta_rollback() {/,/^}/p' \
+    -e '/^remove_nft_delta_rollback_guard() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
 sed -n '/^finish_nft_rollback_routing() {/,/^}/p' "$RULES_SCRIPT" |
     sed "s@/tmp/clash@$TEST_DIR@g" >> "$TEST_DIR/rollback.sh"
 sed -n '/^apply_nft_traffic_observation() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
@@ -204,5 +207,36 @@ unshare -Urn sh -eu -c '
         command nft delete table inet clash
         teardown_routing_rules
     done
+    command nft add table inet clash
+    command nft add chain inet clash mark_path "{ type route hook output priority mangle; policy accept; }"
+    command nft add rule inet clash mark_path ip daddr 198.51.100.2 meta mark set 1
+    command nft -a -t list table inet clash > "$w/active-delta"
+    delta_handle=$(sed -n "s/^table inet clash { # handle //p" "$w/active-delta")
+    [ -n "$delta_handle" ]
+    grouped_nft_generation() { echo 124; }
+    printf "%s\n" "add chain inet clash stale_reverse_batch" > "$rollback_routes"
+    printf "%s\n" "100|local" "100|rule" > "$rollback_routes.routes"
+    NFT_PREVIOUS_TABLE_SNAPSHOT="$rollback_routes"
+    NFT_PREVIOUS_DELTA_GENERATION=123
+    NFT_PREVIOUS_DELTA_TABLE_HANDLE="$delta_handle"
+    if rollback_nft_rules "" true; then exit 1; fi
+    command nft -a -t list table inet clash | cmp "$w/active-delta" -
+    if ! command nft list table inet asclash_delta_rollback_guard >/dev/null; then
+        echo "A changed nft generation left marked egress unprotected" >&2; exit 1
+    fi
+    ping -m 1 -c 1 -W 1 198.51.100.2 >/dev/null 2>&1 || :
+    command nft list chain inet asclash_delta_rollback_guard routing_rollback_guard |
+        grep -Eq "meta mark 0x00000001.*counter packets [1-9][0-9]* .*drop"
+    remove_nft_delta_rollback_guard
+    command nft delete table inet clash
+    command nft add table inet clash
+    command nft add chain inet clash foreign_chain
+    command nft -a -t list table inet clash > "$w/replacement"
+    NFT_PREVIOUS_TABLE_SNAPSHOT="$rollback_routes"
+    NFT_PREVIOUS_DELTA_GENERATION=123
+    NFT_PREVIOUS_DELTA_TABLE_HANDLE="$delta_handle"
+    if rollback_nft_rules "" true; then exit 1; fi
+    command nft -a -t list table inet clash | cmp "$w/replacement" -
+    if command nft list table inet asclash_delta_rollback_guard 2>/dev/null; then exit 1; fi
 ' sh "$TEST_DIR"
 printf '%s\n' 'nftables rollback snapshot tests passed.'
