@@ -557,6 +557,11 @@ SETTINGS_FILE="$work/settings"
 clash_start_prepared=true
 ubus() { :; }
 jsonfilter() { printf '%s\n' 42; }
+asclash_dns_core_pid() {
+    local reply
+    reply=$(ubus call service list '{"name":"clash"}') || return 1
+    jsonfilter -s "$reply" -e '@.clash.instances.*.pid'
+}
 ip() { return 0; }
 sleep() { :; }
 activate_clash_dns() { record dns; }
@@ -588,6 +593,33 @@ if grep -Fxq dns "$work/calls"; then exit 1; fi
     wait_for_clash_runtime
     [ "$clash_runtime_pid" = 43 ]
     [ "$(cat "$work/calls")" = "$(printf 'core-listeners-ready\nvalidate_policy')" ]
+)
+
+(
+    printf '%s\n' 'PROXY_MODE=mixed' > "$SETTINGS_FILE"
+    : > "$work/calls"
+    startup_pid=42
+    ubus() { printf '%s\n' "$startup_pid"; }
+    jsonfilter() { printf '%s\n' "$2"; }
+    ip() { [ "$startup_pid" = 43 ]; }
+    sleep() { startup_pid=43; }
+    if service_started; then
+        echo 'Startup accepted a replacement PID after waiting for TUN' >&2
+        exit 1
+    fi
+    printf '%s\n' core-listeners-ready tun_route_setup repair_forward_rules validate_policy cleanup > "$work/expected"
+    cmp "$work/expected" "$work/calls"
+)
+(
+    printf '%s\n' 'PROXY_MODE=redirect_tproxy' > "$SETTINGS_FILE"
+    : > "$work/calls"
+    asclash_dns_core_pid() { printf '%s\n' 42; return 1; }
+    if keep_firewall=true service_started; then
+        echo 'Startup accepted a PID from a failed final procd lookup' >&2
+        exit 1
+    fi
+    printf '%s\n' core-listeners-ready validate_policy > "$work/expected"
+    cmp "$work/expected" "$work/calls"
 )
 
 tr() { command tr -d e; }

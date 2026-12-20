@@ -952,7 +952,7 @@ wait_for_firewall_providers() {
 }
 
 wait_for_clash_runtime() {
-	local status pid="" attempt=0 proxy_mode="" listener_limit=6
+	local status pid="" current_pid attempt=0 proxy_mode="" listener_limit=6
 	# Parsing preloaded geodata can still take longer on a slow target.
 	[ -z "${core_asset_stage:-}" ] || listener_limit=30
 	while [ "$attempt" -lt "$listener_limit" ]; do
@@ -982,6 +982,11 @@ wait_for_clash_runtime() {
 			;;
 	esac
 	CLASH_RULES_QUIET=1 "$CLASH_RULES" validate_policy || return 1
+	# procd may have replaced the process while TUN or routing was being checked.
+	if ! current_pid=$(asclash_dns_core_pid) || [ "$current_pid" != "$pid" ]; then
+		msg "ERROR: Could not confirm the Clash PID after routing checks"
+		return 1
+	fi
 	clash_runtime_pid="$pid"
 	msg "DEBUG: Policy routing verified: mode=${proxy_mode:-default}"
 }
