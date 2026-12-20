@@ -11,7 +11,7 @@ sed -n -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' -e '
     -e '/^request_dns_guard_check() {/,/^}/p' "$service" |
     sed -e "s@/tmp/clash/device-bypass.suspended@$marker@g" \
         -e "s@/var/run/asclash-lan-dns-recover.flock@$work/recovery.lock@g" > "$work/recover"
-sed -n '/^start_service() {/,/^}/p' "$bypass" |
+sed -n -e '/^start_service() {/,/^}/p' -e '/^bypass_dns_stopped_port_free() (/,/^)/p' "$bypass" |
     sed -e "s@/tmp/clash/device-bypass.suspended@$marker@g" \
         -e "s@/opt/clash/bin/clash-rules@$work/rules@g" \
         -e "s@/opt/clash/settings@$work/settings@g" > "$work/start"
@@ -55,6 +55,42 @@ set -eu
 . "$FIXTURE/start"
 test "$*" = start
 printf '%s\n' probe >> "$FIXTURE/calls"
+CLASH_DIR=${TEST_DNS_LIB%/lib/*}
+ubus() {
+    test "$*" = 'call service list {"name":"asclash-bypass-dns"}'
+    test ! -e "$FIXTURE/locked-list-failed" || return 1
+    printf '%s\n' "${LOCKED_GUARD_STATE:-stopped}"
+}
+json_cleanup() { locked_state=absent; }
+json_load() {
+    case "$1" in invalid) : ;; *) locked_state=$1 ;; esac
+}
+json_select() {
+    case "$1:$locked_state" in
+        guard-watch:absent) return 1 ;;
+        asclash-bypass-dns:*|instances:*|guard-watch:*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+json_is_a() { test "$*" = 'running boolean' && test "$locked_state" != missing-running; }
+json_get_var() {
+    test "$*" = 'running running'
+    case "$locked_state" in running) running=1 ;; *) running=0 ;; esac
+}
+json_get_keys() {
+    test "$*" = keys
+    case "$locked_state" in
+        respawning) keys='running respawn' ;;
+        respawn-policy) keys='running respawn_policy' ;;
+        pending) keys='running next_restart' ;;
+        *) keys=running ;;
+    esac
+}
+netstat() {
+    test "$*" = -lnp
+    test ! -e "$FIXTURE/socket-read-failed" || return 1
+    if [ -f "$FIXTURE/sockets" ]; then cat "$FIXTURE/sockets"; fi
+}
 bypass_dns_parameters() {
     bypass_dns_port=1053
     if [ -f "$FIXTURE/no-fresh-dns" ]; then
@@ -95,6 +131,7 @@ procd_close_instance() {
 start_service
 INIT
 chmod +x "$work/rules" "$work/init"
+export TEST_DNS_LIB="$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
 . "$work/recover"
 CLASH_RULES="$work/rules"
 BYPASS_DNS_INIT="$work/init"
@@ -280,6 +317,40 @@ if grep -q '^--interface=' "$work/candidate"; then exit 1; fi
 test ! -e "$marker"
 recover_core watch
 test "$(grep -c '^published$' "$work/calls")" -eq 1
+
+# A stopped standalone instance can be republished once procd has exhausted
+# its retries, provided the current port remains free under the procd lock.
+rm "$work/candidate" "$work/owned"
+: > "$work/calls"
+for state in running respawning respawn-policy pending absent invalid missing-running; do
+    GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped LOCKED_GUARD_STATE="$state" recover_core watch
+    test ! -e "$work/candidate"
+done
+for fault in locked-list-failed socket-read-failed no-fresh-dns; do
+    touch "$work/$fault"
+    GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch
+    test ! -e "$work/candidate"
+    rm "$work/$fault"
+done
+for socket in 'tcp 0 0 127.0.0.1:1053 0.0.0.0:* LISTEN 123/other' \
+              'udp 0 0 0.0.0.0:1053 0.0.0.0:* 123/other' \
+              'udp6 0 0 :::1053 :::* 123/other'; do
+    printf '%s\n' "$socket" > "$work/sockets"
+    GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch
+    test ! -e "$work/candidate"
+done
+printf '%s\n' 'tcp 0 0 192.0.2.1:1053 0.0.0.0:* LISTEN 123/other' > "$work/sockets"
+GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch
+if [ ! -f "$work/candidate" ]; then
+    echo 'The stopped standalone WAN DNS instance was not restarted on a free loopback port' >&2
+    exit 1
+fi
+grep -Fxq -- '--server=192.0.2.53' "$work/candidate"
+grep -Fxq -- '--listen-address=127.0.0.1' "$work/candidate"
+test ! -e "$marker"
+recover_core watch
+test "$(grep -c '^published$' "$work/calls")" -eq 1
+rm "$work/sockets"
 
 # DIRECT-only: no LAN listener survived the failure, no WAN-only listener
 # exists, and the main local zone is healthy again without LAN hotplug.

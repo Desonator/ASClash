@@ -114,11 +114,29 @@ bypass_dns_lan_parameters() {
     bypass_dns_server=$(bypass_dns_local_server "$addresses" "$bypass_dns_main_port") || return 1
 }
 
+bypass_dns_stopped_port_free() (
+    local status running keys probes
+    status=$(ubus call service list '{"name":"asclash-bypass-dns"}') || exit 1
+    # json_load can return success with an empty parser result.
+    json_cleanup
+    json_load "$status" &&
+        json_select asclash-bypass-dns && json_select instances && json_select guard-watch &&
+        json_is_a running boolean && json_get_var running running && [ "$running" = 0 ] &&
+        json_get_keys keys || exit 1
+    # procd omits the respawn policy once its retry budget is exhausted.
+    case " $keys " in *" respawn "*|*" respawn_policy "*|*" next_restart "*) exit 1 ;; esac
+    . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
+    probes=$(asclash_dns_socket_table preflight 127.0.0.1 "$1" "") || exit 1
+    # An IPv6 wildcard may also occupy this IPv4 port.
+    [ -z "$probes" ]
+)
+
 start_service() {
     local bypass_dns_port bypass_dns_upstreams bypass_dns_interface='' bypass_dns_domain bypass_dns_server bypass_dns_main_port upstream
     local bypass_dns_wan_only=false marker=/tmp/clash/device-bypass.suspended
     local bypass_dns_wan_device="" previous_wan status=0 no_ipv4_dns=false
     local recovery_device="${ASCLASH_BYPASS_DNS_RECOVER_DEVICE:-}" recovery_state="${ASCLASH_BYPASS_DNS_RECOVER_STATE:-}"
+    local recover_wan="${ASCLASH_BYPASS_DNS_RECOVER_WAN:-0}"
     # rc.common publishes a replacement even if start_service returns
     # nonzero. Exit the invocation before submitting an empty instance
     # list when netifd temporarily has no route or DNS during reconnect.
@@ -129,7 +147,7 @@ start_service() {
             # The last useful instance can survive a short metadata gap
             # on the same WAN, but not a confirmed switch to another WAN.
             [ -z "$recovery_device$recovery_state" ] || exit 1
-            [ "${ASCLASH_BYPASS_DNS_RECOVER_WAN:-0}" != 1 ] || exit 1
+            [ "$recover_wan" = 0 ] || exit 1
             previous_wan=$(bypass_dns_previous_wan) || exit 1
             [ "$previous_wan" != "$bypass_dns_wan_device" ] || exit 0
             no_ipv4_dns=true
@@ -139,13 +157,17 @@ start_service() {
             ;;
         *) exit 1 ;;
     esac
-    if [ "${ASCLASH_BYPASS_DNS_RECOVER_WAN:-0}" = 1 ]; then
+    if [ "$recover_wan" != 0 ]; then
         # Recheck after taking the procd lock. A WAN event may have already
         # replaced the instance while the periodic recovery was queued.
         [ ! -e "$marker" ] && [ -z "$bypass_dns_interface" ] &&
             [ "$bypass_dns_wan_only" = false ] &&
-            grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings &&
-            /opt/clash/bin/clash-rules wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 1
+            grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings || exit 1
+        case "$recover_wan" in
+            1) /opt/clash/bin/clash-rules wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 1 ;;
+            stopped) bypass_dns_stopped_port_free "$bypass_dns_port" || exit 1 ;;
+            *) exit 1 ;;
+        esac
     fi
     if [ -n "$recovery_device$recovery_state" ]; then
         if [ -n "$recovery_state" ]; then
