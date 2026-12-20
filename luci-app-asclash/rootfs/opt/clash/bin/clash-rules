@@ -6600,7 +6600,12 @@ core_listeners_ready() {
         index($NF, pid "/") != 1 { next }
         # BusyBox uses tcp/udp labels for both address families.
         { family = $4 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$/ ? "ipv4" : "probe" }
-        $1 ~ /^tcp6?$/ && $6 == "LISTEN" && $4 ~ (":" tcp_port "$") { tcp[family]=1 }
+        $1 ~ /^tcp6?$/ && $6 == "LISTEN" && $4 ~ (":" tcp_port "$") {
+            # REDIRECT targets the ingress address or loopback, depending on the hook.
+            if (family == "ipv4" && (transparent == "none" || transparent == "udp") &&
+                $4 != "0.0.0.0:" tcp_port) next
+            tcp[family]=1
+        }
         $1 ~ /^udp6?$/ && $4 ~ (":" udp_port "$") { udp[family]=1 }
         END {
             if ((tcp_port != "" && !tcp["ipv4"] && !tcp["probe"]) ||

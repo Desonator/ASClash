@@ -103,6 +103,10 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func(
 		var checkErr error
 		switch {
 		case kind == syscall.SOCK_STREAM && tcp != 0 && port == tcp:
+			// REDIRECT targets the ingress address in prerouting and loopback in output.
+			if !tcpTransparent && !listener.Addr().IsUnspecified() {
+				break
+			}
 			tcpReady, checkErr = confirmCoreListener(fd, kind, listener, tcpTransparent, tcpReady, tcpDevices, reuseGroups)
 		case kind == syscall.SOCK_DGRAM && udp != 0 && port == udp:
 			udpReady, checkErr = confirmCoreListener(fd, kind, listener, udpTransparent, udpReady, udpDevices, reuseGroups)

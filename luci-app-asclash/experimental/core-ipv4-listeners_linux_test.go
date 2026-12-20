@@ -89,6 +89,8 @@ func TestCoreIPv4Listeners(t *testing.T) {
 	udp6 := socket(t, syscall.AF_INET6, syscall.SOCK_DGRAM, 1, false, false)
 	tcpUnlistening := socket(t, syscall.AF_INET6, syscall.SOCK_STREAM, 0, false, false)
 	udp4 := socket(t, syscall.AF_INET, syscall.SOCK_DGRAM, 0, false, false)
+	tcp4Loopback := socket(t, syscall.AF_INET, syscall.SOCK_STREAM, 0, true, false, "127.0.0.1")
+	tcpMappedLoopback := socket(t, syscall.AF_INET6, syscall.SOCK_STREAM, 0, true, false, "::ffff:127.0.0.1")
 	for _, tc := range []struct {
 		name        string
 		tcp         int
@@ -98,6 +100,8 @@ func TestCoreIPv4Listeners(t *testing.T) {
 		{"IPv6-only TCP", tcp6, udp, "none"},
 		{"IPv6-only UDP", tcp, udp6, "none"},
 		{"bound TCP without listen", tcpUnlistening, udp, "none"},
+		{"REDIRECT TCP bound to IPv4 loopback", tcp4Loopback, 0, "none"},
+		{"REDIRECT TCP bound to mapped IPv4 loopback", tcpMappedLoopback, 0, "none"},
 		{"ordinary IPv4 UDP", tcp, udp4, "udp"},
 		{"ordinary dual-stack TCP", tcp, udp, "tcp"},
 		{"ordinary dual-stack UDP", tcp, udp, "udp"},
@@ -135,8 +139,8 @@ func TestCoreIPv4Listeners(t *testing.T) {
 		if err := check(loopbackTCP, lanUDP, "both"); err == nil {
 			t.Error("TPROXY accepted UDP bound only to a mapped LAN address")
 		}
-		if err := check(lanTCP, loopbackUDP, "udp"); err != nil {
-			t.Fatalf("REDIRECT TCP must not inherit the TPROXY bind check: %v", err)
+		if err := check(lanTCP, loopbackUDP, "udp"); err == nil {
+			t.Error("REDIRECT TCP accepted a listener restricted to one LAN address")
 		}
 		loTCP := socket(t, syscall.AF_INET, syscall.SOCK_STREAM, 0, true, true, "127.0.0.1", "lo")
 		loUDP := socket(t, syscall.AF_INET6, syscall.SOCK_DGRAM, 0, false, true, "::ffff:127.0.0.1", "lo")

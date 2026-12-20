@@ -268,12 +268,23 @@ if WITHOUT_TCP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
     printf 'PROXY_MODE=redirect_tun\n' > "$SETTINGS_FILE"
     netstat() { printf '%s\n' "tcp 0 0 $bind_address:17893 :::* LISTEN $$/clash"; }
     EXPECTED_PENDING_PORTS='17893 0 none'
-    for bind_address in :: ::1 ::ffff:127.0.0.1; do
-        if PROBE_RESULT=fail core_listeners_ready "$$"; then
-            echo "REDIRECT trusted an unverified BusyBox tcp row for $bind_address" >&2
+    bind_address=::
+    if PROBE_RESULT=fail core_listeners_ready "$$"; then
+        echo "REDIRECT trusted an unverified BusyBox dual-stack candidate" >&2
+        exit 1
+    fi
+    core_listeners_ready "$$"
+    for bind_address in 127.0.0.1 192.0.2.1; do
+        if core_listeners_ready "$$"; then
+            echo "REDIRECT accepted a listener restricted to $bind_address" >&2
             exit 1
         fi
-        core_listeners_ready "$$"
+    done
+    for bind_address in ::1 ::ffff:127.0.0.1 ::ffff:192.0.2.1; do
+        if PROBE_RESULT=fail core_listeners_ready "$$"; then
+            echo "REDIRECT trusted an unverified BusyBox TCP row for $bind_address" >&2
+            exit 1
+        fi
     done
     bind_address=0.0.0.0
     PROBE_RESULT=fail core_listeners_ready "$$"
