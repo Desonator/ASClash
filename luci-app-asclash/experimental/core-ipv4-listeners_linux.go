@@ -34,7 +34,7 @@ func runCoreIPv4Listeners(args []string) error {
 	}
 	switch args[3] {
 	case "none", "tcp", "udp", "both":
-		if err := checkForeignTPROXYListeners(int(pid), int(tcp), int(udp), args[3], os.Stdin); err != nil {
+		if err := checkForeignCoreListeners(int(pid), int(tcp), int(udp), args[3], os.Stdin); err != nil {
 			return err
 		}
 		return checkCoreIPv4Listeners(int(pid), int(tcp), int(udp), args[3], liveCoreTPROXYIngress)
@@ -134,10 +134,7 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func(
 	return fmt.Errorf("core has no confirmed IPv4 listener for TCP port %d or UDP port %d (transparent: %s, zero means not required)", tcp, udp, transparent)
 }
 
-func checkForeignTPROXYListeners(pid, tcp, udp int, transparent string, input io.Reader) error {
-	if transparent == "none" {
-		return nil
-	}
+func checkForeignCoreListeners(pid, tcp, udp int, transparent string, input io.Reader) error {
 	checked := make(map[[3]int]bool)
 	scanner := bufio.NewScanner(input)
 	for scanner.Scan() {
@@ -146,14 +143,18 @@ func checkForeignTPROXYListeners(pid, tcp, udp int, transparent string, input io
 			continue
 		}
 		var kind, port int
+		mode := "TPROXY"
 		switch fields[0] {
 		case "tcp", "tcp6":
-			if tcp == 0 || transparent == "udp" || len(fields) < 6 || fields[5] != "LISTEN" {
+			if tcp == 0 || len(fields) < 6 || fields[5] != "LISTEN" {
 				continue
 			}
 			kind, port = syscall.SOCK_STREAM, tcp
+			if transparent == "none" || transparent == "udp" {
+				mode = "REDIRECT"
+			}
 		case "udp", "udp6":
-			if udp == 0 || transparent == "tcp" {
+			if udp == 0 || (transparent != "udp" && transparent != "both") {
 				continue
 			}
 			kind, port = syscall.SOCK_DGRAM, udp
@@ -175,11 +176,14 @@ func checkForeignTPROXYListeners(pid, tcp, udp int, transparent string, input io
 		if err == nil && address.Is4In6() {
 			address = address.Unmap()
 		}
-		if err == nil && !address.IsUnspecified() && address != netip.AddrFrom4([4]byte{127, 0, 0, 1}) {
-			continue
+		if err == nil && !address.IsUnspecified() {
+			// REDIRECT can target any ingress IPv4 address. TPROXY targets loopback.
+			if !address.Is4() || (mode == "TPROXY" && address != netip.AddrFrom4([4]byte{127, 0, 0, 1})) {
+				continue
+			}
 		}
 		if err != nil || address.Is4() || ownerPID < 2 {
-			return fmt.Errorf("TPROXY %s listener at %s is not owned by core PID %d", fields[0], local, pid)
+			return fmt.Errorf("%s %s listener at %s is not owned by core PID %d", mode, fields[0], local, pid)
 		}
 		// BusyBox can label both families tcp/udp, so identify IPv6 by the address.
 		key := [3]int{ownerPID, kind, port}
