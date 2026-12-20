@@ -95,6 +95,10 @@ unshare -Urn sh -eu -c '
         if [ "$*" = "-4 rule show" ] && [ "${TEST_FAIL_RULE_READ:-false}" = true ]; then
             return 2
         fi
+        if [ "$*" = "-4 route replace local default dev lo table 100" ] &&
+            [ "${TEST_FAIL_ROUTE_RESTORE:-false}" = true ]; then
+            return 2
+        fi
         command ip "$@"
     }
     [ -z "$(snapshot_nft_policy_routes)" ]
@@ -109,6 +113,21 @@ unshare -Urn sh -eu -c '
     snapshot_nft_policy_routes > "$w/healthy"
     grep -Fxq "100|local" "$w/healthy"
     grep -Fxq "100|rule" "$w/healthy"
+    ip -4 route add local default dev lo table 101
+    ip -4 rule add pref 1001 fwmark 0x3 table 101
+    snapshot_nft_policy_routes > "$w/both-tables"
+    teardown_routing_rules
+    if TEST_FAIL_ROUTE_RESTORE=true restore_nft_policy_routes "$w/both-tables"; then
+        echo "Route restore reported success despite a failed route" >&2; exit 1
+    fi
+    if policy_rule_exists 0x1 100 1000; then
+        echo "Restore installed the TPROXY mark rule without its route" >&2; exit 1
+    fi
+    policy_rule_exists 0x3 101 1001
+    ip -4 route show table 101 | grep -q "^local default dev lo"
+    teardown_routing_rules
+    restore_nft_policy_routes "$w/both-tables"
+    snapshot_nft_policy_routes | cmp "$w/both-tables" -
     teardown_routing_rules
     ip link add clash-tun type dummy
     ip link set clash-tun up

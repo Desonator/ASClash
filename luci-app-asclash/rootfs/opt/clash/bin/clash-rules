@@ -3750,22 +3750,34 @@ Dump terminated') continue ;;
 )
 
 restore_nft_policy_routes() {
-    local table entry rc=0
+    local table snapshot_table entry route_failed restore_rule mark pref rc=0
     [ -f "$1" ] || return 1
-    while IFS='|' read -r table entry; do
-        case "$entry" in
-            local) ip -4 route replace local default dev lo table "$table" || rc=1 ;;
-            tun) ip -4 route replace default dev clash-tun table "$table" || rc=1 ;;
-            unreachable) ip -4 route replace unreachable default table "$table" || rc=1 ;;
-            guard) ip -4 route add unreachable default metric 42760 table "$table" proto "$TUN_RESTART_GUARD_PROTOCOL" || rc=1 ;;
-            fail-closed) ensure_tun_fail_closed_guard "$table" || rc=1 ;;
-            rule)
-                case "$table" in
-                    "$TABLE_TPROXY") ip -4 rule add pref "$PREF_TPROXY" fwmark "$MARK_TPROXY" table "$table" || rc=1 ;;
-                    "$TABLE_TUN_UDP") ip -4 rule add pref "$PREF_TUN_UDP" fwmark "$MARK_TUN_UDP" table "$table" || rc=1 ;;
-                esac ;;
-        esac
-    done < "$1"
+    for table in "$TABLE_TPROXY" "$TABLE_TUN_UDP"; do
+        route_failed=false
+        restore_rule=false
+        while IFS='|' read -r snapshot_table entry; do
+            [ "$snapshot_table" = "$table" ] || continue
+            if ! case "$entry" in
+                local) ip -4 route replace local default dev lo table "$table" ;;
+                tun) ip -4 route replace default dev clash-tun table "$table" ;;
+                unreachable) ip -4 route replace unreachable default table "$table" ;;
+                guard) ip -4 route add unreachable default metric 42760 table "$table" proto "$TUN_RESTART_GUARD_PROTOCOL" ;;
+                fail-closed) ensure_tun_fail_closed_guard "$table" ;;
+                rule) restore_rule=true ;;
+            esac; then
+                route_failed=true
+                rc=1
+            fi
+        done < "$1" || return 1
+        # Activate the rule only after all routes for its own table are ready.
+        if [ "$restore_rule" = true ] && [ "$route_failed" = false ]; then
+            case "$table" in
+                "$TABLE_TPROXY") mark="$MARK_TPROXY"; pref="$PREF_TPROXY" ;;
+                "$TABLE_TUN_UDP") mark="$MARK_TUN_UDP"; pref="$PREF_TUN_UDP" ;;
+            esac
+            ip -4 rule add pref "$pref" fwmark "$mark" table "$table" || rc=1
+        fi
+    done
     return "$rc"
 }
 
