@@ -263,26 +263,51 @@ func TestGroupedRefreshBatch(t *testing.T) {
 	more := "add element inet clash fp_0123456789ab { 198.51.100.0/24, 203.0.113.0/24 }\n"
 	rule := "add rule inet clash CLASH_MARK ip daddr @fp_0123456789ab tcp dport 443 counter meta mark set 0x0001\n"
 	previous := first + second + strings.Replace(elements, "192.0.2.128/25", "192.0.2.0/25", 1) + rule
+	const chain = `{"chain":{"family":"inet","table":"clash","name":"CLASH_GROUPED"}}`
+	const liveRule = `{"rule":{"family":"inet","table":"clash","chain":"CLASH_GROUPED","handle":17,"expr":[
+		{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"@fp_0123456789ab"}},
+		{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":443}},
+		{"counter":null},{"mangle":{"key":{"meta":{"key":"mark"}},"value":1}}]}}`
+	snapshot := func(entries ...string) string {
+		return `{"nftables":[` + strings.Join(entries, ",") + `]}`
+	}
 	var got bytes.Buffer
-	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader(first+elements+more+rule), &got); err != nil {
+	refresh := func(old, next, live string) error {
+		got.Reset()
+		return groupedRefreshBatch(strings.NewReader(old), strings.NewReader(next), strings.NewReader(live), nil, &got)
+	}
+	if err := refresh(previous, first+elements+more+rule, snapshot(chain, liveRule)); err != nil {
 		t.Fatal(err)
 	}
-	deletions := "flush chain inet clash CLASH_GROUPED\ndelete set inet clash fp_0123456789ab\ndelete set inet clash fp_abcdef012345\n"
+	deletions := "delete rule inet clash CLASH_GROUPED handle 17\ndelete set inet clash fp_0123456789ab\ndelete set inet clash fp_abcdef012345\n"
 	want := deletions + "add set inet clash fp_0123456789ab { type ipv4_addr; flags interval; auto-merge; elements = { 192.0.2.128/25, 198.51.100.0/24, 203.0.113.0/24 }; }\n" +
 		strings.Replace(rule, "CLASH_MARK", "CLASH_GROUPED", 1)
 	if got.String() != want {
 		t.Fatalf("batch = %q; want %q", got.String(), want)
 	}
-	got.Reset()
-	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader(""), &got); err != nil {
+	if err := refresh(previous, "", snapshot(chain, liveRule)); err != nil {
 		t.Fatal(err)
 	}
 	if got.String() != deletions {
 		t.Fatalf("empty replacement batch = %q", got.String())
 	}
-	got.Reset()
-	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader("delete table inet clash\n"), &got); err == nil || got.Len() != 0 {
+	if err := refresh(previous, "delete table inet clash\n", snapshot(chain, liveRule)); err == nil || got.Len() != 0 {
 		t.Fatalf("invalid replacement emitted %q, err=%v", got.String(), err)
+	}
+	for _, test := range []struct {
+		name, old, live string
+	}{
+		{"missing chain", previous, snapshot(liveRule)},
+		{"missing handle", previous, snapshot(chain, strings.Replace(liveRule, `"handle":17,`, "", 1))},
+		{"duplicate handle", previous + rule, snapshot(chain, liveRule, liveRule)},
+		{"extra rule", previous, snapshot(chain, liveRule, strings.Replace(liveRule, `"handle":17`, `"handle":18`, 1))},
+		{"different port", previous, snapshot(chain, strings.Replace(liveRule, `"right":443`, `"right":8443`, 1))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := refresh(test.old, "", test.live); err == nil || got.Len() != 0 {
+				t.Fatalf("unsafe snapshot emitted %q, err=%v", got.String(), err)
+			}
+		})
 	}
 }
 

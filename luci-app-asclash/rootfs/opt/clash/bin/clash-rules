@@ -6490,8 +6490,6 @@ try_grouped_refresh_transaction() (
     case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) udp_mark="$MARK_TUN_UDP" ;; esac
     profile_run grouped_nft_render render_grouped_port_nft_batch "$stage/next" "$udp_mark" &&
         [ -s "$stage/next" ] || fallback render-failed
-    GOMAXPROCS=1 GOGC=25 "$helper" grouped-refresh-batch "$batch" "$stage/next" > "$stage/transaction" || fallback transaction-build-failed
-    bypass_set_memory_available "$whitelist_entries" "$stage/transaction" || exit 75
     checksum=$(md5sum "$stage/next") || fallback staging-failed
     printf '%s\n' "${checksum%% *}" > "$stage/checksum" &&
         printf 'ranges-v2|%s|%s|%s|%s' "$source_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" > "$stage/key" || fallback staging-failed
@@ -6510,6 +6508,11 @@ try_grouped_refresh_transaction() (
         components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
         fallback "policy-changed (${components:-unknown})"
     fi
+    if ! GOMAXPROCS=1 GOGC=25 "$helper" grouped-refresh-batch "$batch" "$stage/next" "$stage/clash-before" > "$stage/transaction"; then
+        warn "Could not prepare grouped refresh from live rules; keeping active nftables rules"
+        exit 1
+    fi
+    bypass_set_memory_available "$whitelist_entries" "$stage/transaction" || exit 75
     if [ "$whitelist_entries" != /dev/null ]; then
         if ! render_bypass_set_replacement fakeip_whitelist "$whitelist_entries" "$stage" ||
            ! cat "$stage/bypass-replacement.nft" >> "$stage/transaction"; then

@@ -31,18 +31,7 @@ sed -e 's@192.0.2.0/25@192.0.2.128/25@g' -e '/fp_abcdef012345/d' "$work/old" > "
 : > "$work/empty"
 printf '%s\n' 192.0.2.128/25 > "$work/old-whitelist"
 printf '%s\n' 192.0.2.0/25 > "$work/new-whitelist"
-"$work/helper" grouped-refresh-batch "$work/empty" "$work/old" "$work/old-whitelist" > "$work/seed"
-"$work/helper" grouped-refresh-batch "$work/old" "$work/new" > "$work/refresh"
-if grep -Eq '^(add|delete) (set|element) inet clash fp_000000000000\b' "$work/refresh"; then
-    echo 'unchanged set was rewritten' >&2
-    exit 1
-fi
-"$work/helper" grouped-refresh-batch "$work/new" "$work/empty" "$work/empty" > "$work/clear"
 printf '%s\n' "not-a-CIDR" > "$work/invalid-whitelist"
-if "$work/helper" grouped-refresh-batch "$work/old" "$work/new" "$work/invalid-whitelist" > "$work/invalid" 2>/dev/null; then
-    echo 'invalid whitelist unexpectedly accepted' >&2
-    exit 1
-fi
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 sed -n '/^render_bypass_set_replacement() {/,/^}/p' "$rules" > "$work/replacement"
 sed -n '/^run_grouped_nft_batch() (/,/^)/p' "$rules" |
@@ -57,7 +46,19 @@ unshare -Urn sh -eu -c '
         "$nft" -a -t list table inet clash > "$w/$1.text"
     }
     "$nft" -f "$w/initial"
+    capture_table before-seed
+    "$w/helper" grouped-refresh-batch "$w/empty" "$w/old" "$w/before-seed.json" "$w/old-whitelist" > "$w/seed"
     "$nft" -f "$w/seed"
+    capture_table before-refresh
+    "$w/helper" grouped-refresh-batch "$w/old" "$w/new" "$w/before-refresh.json" > "$w/refresh"
+    if grep -Eq "^(add|delete) (set|element) inet clash fp_000000000000\b" "$w/refresh"; then
+        echo "unchanged set was rewritten" >&2
+        exit 1
+    fi
+    if "$w/helper" grouped-refresh-batch "$w/old" "$w/new" "$w/before-refresh.json" "$w/invalid-whitelist" > "$w/invalid" 2>/dev/null; then
+        echo "invalid whitelist unexpectedly accepted" >&2
+        exit 1
+    fi
     nft() { command "$nft" "$@"; }
     . "$w/replacement"
     render_bypass_set_replacement fakeip_whitelist "$w/new-whitelist" "$w"
@@ -72,7 +73,21 @@ unshare -Urn sh -eu -c '
     fi
     "$nft" -a list table inet clash > "$w/after-rejection"
     cmp "$w/before" "$w/after-rejection"
+    # A late rule referencing a set slated for deletion must reject the whole batch.
+    "$nft" add rule inet clash CLASH_GROUPED ip daddr @fp_0123456789ab counter comment concurrent_reference
+    "$nft" -a list table inet clash > "$w/before-reference"
+    if "$nft" -f "$w/refresh" 2>"$w/reference-error"; then
+        echo "Refresh deleted a set referenced by a concurrent rule" >&2
+        exit 1
+    fi
+    "$nft" -a list table inet clash | cmp - "$w/before-reference"
+    handle=$("$nft" -a list chain inet clash CLASH_GROUPED | awk "/concurrent_reference/ {print \$NF}")
+    "$nft" delete rule inet clash CLASH_GROUPED handle "$handle"
+    "$nft" add rule inet clash CLASH_GROUPED counter comment concurrent_edit
     "$nft" -f "$w/refresh"
+    handle=$("$nft" -a list chain inet clash CLASH_GROUPED | awk "/concurrent_edit/ {print \$NF}")
+    [ -n "$handle" ] || { echo "Refresh erased a concurrent rule" >&2; exit 1; }
+    "$nft" delete rule inet clash CLASH_GROUPED handle "$handle"
     "$nft" -a list chain inet clash CLASH_MARK | grep -Fq "counter packets 17 bytes 680"
     "$nft" list chain inet clash CLASH_MARK > "$w/parent"
     "$nft" list table inet clash > "$w/incremental"
@@ -146,6 +161,8 @@ unshare -Urn sh -eu -c '
     "$nft" -f "$w/grouped-rules"
     grep -Fq "192.0.2.128/25" "$w/incremental"
     if grep -Fq "fp_abcdef012345" "$w/incremental"; then exit 1; fi
+    capture_table before-clear
+    "$w/helper" grouped-refresh-batch "$w/new" "$w/empty" "$w/before-clear.json" "$w/empty" > "$w/clear"
     "$nft" -f "$w/clear"
     "$nft" list table inet clash > "$w/cleared"
     if grep -Fq "fp_0123456789ab" "$w/cleared" || grep -Fq "192.0.2.0/25" "$w/cleared"; then exit 1; fi

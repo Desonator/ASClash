@@ -51,7 +51,7 @@ bypass_set_memory_available() {
 render_grouped_port_nft_batch() { sed 's@192.0.2.0/25@192.0.2.128/25@' "$work/previous" > "$1"; }
 capture_grouped_refresh_policy() {
     if [ -n "${3:-}" ]; then
-        TEST_MOVED_JUMP=false TEST_MISSING_JUMP=false nft -j -s list table inet clash > "$3" || return 1
+        TEST_MOVED_JUMP=false TEST_MISSING_JUMP=false TEST_PORT_DRIFT=false TEST_ACTION_DRIFT=false nft -j -s list table inet clash > "$3" || return 1
         [ "${TEST_PRECOMMIT_DRIFT:-false}" != true ] || : > "$work/generation-drift"
     fi
     printf '%s  ./routes\n' "${TEST_POLICY:-before}"
@@ -111,6 +111,7 @@ nft() {
         priority=-150
         [ ! -e "$work/priority-drift" ] || priority=-149
         printf ',{"chain":{"family":"inet","table":"clash","name":"mangle","type":"filter","hook":"prerouting","prio":%s,"policy":"accept"}}' "$priority"
+        printf ',{"chain":{"family":"inet","table":"clash","name":"CLASH_GROUPED"}}'
         for name in direct_subnets proxy_servers; do
             element=192.0.2.51
             [ ! -f "$work/drift-$name" ] || element=192.0.2.52
@@ -126,7 +127,7 @@ nft() {
             [ ! -f "$work/drift-$chain" ] || verdict=drop
             printf ',{"rule":{"family":"inet","table":"clash","chain":"%s","expr":[{"%s":null}]}}' "$chain" "$verdict"
         done
-        printf ',{"rule":{"family":"inet","table":"clash","chain":"CLASH_GROUPED","expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"@fp_0123456789ab"}},{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":%s}},{"counter":{"packets":4,"bytes":200}},{"mangle":{"key":{"meta":{"key":"mark"}},"value":%s}}]}}' "$port" "$mark"
+        printf ',{"rule":{"family":"inet","table":"clash","chain":"CLASH_GROUPED","handle":43,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"@fp_0123456789ab"}},{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":%s}},{"counter":{"packets":4,"bytes":200}},{"mangle":{"key":{"meta":{"key":"mark"}},"value":%s}}]}}' "$port" "$mark"
         printf ']}\n'
         return 0
     fi
@@ -213,7 +214,7 @@ TEST_MIXED_AUTO_MERGE=true try_grouped_refresh_transaction new-plain new
 [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = new ]
 [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]
 grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
-grep -Fq 'flush chain inet clash CLASH_GROUPED' "$work/submitted"
+grep -Fxq 'delete rule inet clash CLASH_GROUPED handle 43' "$work/submitted"
 grep -Fq '192.0.2.128/25' "$work/fakeip_port_groups.nft"
 nft -j -s list table inet clash > "$work/verified-policy"
 try_grouped_refresh_transaction new-plain newer
@@ -297,7 +298,7 @@ grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = next ]
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = next-plain ]
     grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
-    grep -Fq 'flush chain inet clash CLASH_GROUPED' "$work/submitted"
+    grep -Fxq 'delete rule inet clash CLASH_GROUPED handle 43' "$work/submitted"
 
     rm -f "$GROUPED_FAKEIP_DIGEST_FILE" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
     update_rules() { :; }

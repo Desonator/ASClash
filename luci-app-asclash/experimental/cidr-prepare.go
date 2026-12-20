@@ -514,6 +514,7 @@ type nftClashSnapshot struct {
 	groupedTransitions       int
 	unconditionalGroupedJump bool
 	groupedRules             [][]json.RawMessage
+	groupedHandles           []uint64
 	markRules                [][]json.RawMessage
 	bypassRules              map[string][][]json.RawMessage
 	chains                   map[string]nftClashChain
@@ -532,6 +533,7 @@ type nftClashChain struct {
 }
 
 type nftClashRule struct {
+	Handle uint64            `json:"handle,omitempty"`
 	Family string            `json:"family"`
 	Table  string            `json:"table"`
 	Chain  string            `json:"chain"`
@@ -616,6 +618,7 @@ func readNftClashSnapshot(input io.Reader) (nftClashSnapshot, error) {
 		switch rule.Chain {
 		case "CLASH_GROUPED":
 			snapshot.groupedRules = append(snapshot.groupedRules, rule.Expr)
+			snapshot.groupedHandles = append(snapshot.groupedHandles, rule.Handle)
 		case "CLASH_MARK":
 			snapshot.markRules = append(snapshot.markRules, rule.Expr)
 			for _, raw := range rule.Expr {
@@ -3081,12 +3084,6 @@ func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 var groupedSetName = regexp.MustCompile(`^fp_[0-9a-f]{12}$`)
 
 // groupedRefreshBatch replaces the contents of a dedicated regular chain.
-// The caller must own the chain and supply its last successfully applied batch.
-// All commands are emitted as one transaction and no kernel state is read here.
-func groupedRefreshBatch(previous, next io.Reader, output io.Writer) error {
-	return fakeIPRefreshBatch(previous, next, nil, output)
-}
-
 func readGroupedBatch(input io.Reader) (map[string][]string, []string, error) {
 	sets := make(map[string][]string)
 	var rules []string
@@ -3362,13 +3359,8 @@ func verifyGroupedPolicy(input io.Reader, confirmed io.Writer, batchPath, whitel
 			}
 		}
 	}
-	if len(live.groupedRules) != len(expectedRules) {
-		return groupedPolicyMismatch("live CLASH_GROUPED rule count differs from the generated batch")
-	}
-	for i, rule := range expectedRules {
-		if err := verifyGroupedRule(rule, live.groupedRules[i]); err != nil {
-			return groupedPolicyMismatch("live CLASH_GROUPED rule %d: %w", i+1, err)
-		}
+	if err := verifyGroupedRules(expectedRules, live); err != nil {
+		return err
 	}
 	merge, err := readNftAutoMerge(textPath)
 	if err != nil {
@@ -3421,14 +3413,43 @@ func verifyGroupedPolicy(input io.Reader, confirmed io.Writer, batchPath, whitel
 	return nil
 }
 
-func fakeIPRefreshBatch(previous, next, whitelist io.Reader, output io.Writer) error {
-	sets, _, err := readGroupedBatch(previous)
+func verifyGroupedRules(expected []string, live nftClashSnapshot) error {
+	if len(live.groupedRules) != len(expected) {
+		return groupedPolicyMismatch("live CLASH_GROUPED rule count differs from the generated batch")
+	}
+	for i, rule := range expected {
+		if err := verifyGroupedRule(rule, live.groupedRules[i]); err != nil {
+			return groupedPolicyMismatch("live CLASH_GROUPED rule %d: %w", i+1, err)
+		}
+	}
+	return nil
+}
+
+func groupedRefreshBatch(previous, next, snapshot, whitelist io.Reader, output io.Writer) error {
+	sets, previousRules, err := readGroupedBatch(previous)
 	if err != nil {
 		return err
 	}
 	nextSets, rules, err := readGroupedBatch(next)
 	if err != nil {
 		return err
+	}
+	live, err := readNftClashSnapshot(snapshot)
+	if err != nil {
+		return err
+	}
+	if chain, ok := live.chains["CLASH_GROUPED"]; !ok || chain.Hook != "" {
+		return groupedPolicyMismatch("live CLASH_GROUPED regular chain is missing")
+	}
+	if err := verifyGroupedRules(previousRules, live); err != nil {
+		return err
+	}
+	seen := make(map[uint64]bool, len(live.groupedHandles))
+	for _, handle := range live.groupedHandles {
+		if handle == 0 || seen[handle] {
+			return groupedPolicyMismatch("invalid or duplicate live CLASH_GROUPED rule handle %d", handle)
+		}
+		seen[handle] = true
 	}
 	w := bufio.NewWriter(output)
 	if whitelist != nil {
@@ -3437,7 +3458,9 @@ func fakeIPRefreshBatch(previous, next, whitelist io.Reader, output io.Writer) e
 			return err
 		}
 	}
-	fmt.Fprintln(w, "flush chain inet clash CLASH_GROUPED")
+	for _, handle := range live.groupedHandles {
+		fmt.Fprintf(w, "delete rule inet clash CLASH_GROUPED handle %d\n", handle)
+	}
 	for _, name := range slices.Sorted(maps.Keys(sets)) {
 		if !slices.Equal(sets[name], nextSets[name]) {
 			fmt.Fprintln(w, "delete set inet clash "+name)
@@ -4634,7 +4657,7 @@ func run(args []string) error {
 		}
 		return summarizeGroupedProviders(args[1], args[2])
 	}
-	if (len(args) == 3 || len(args) == 4) && args[0] == "grouped-refresh-batch" {
+	if (len(args) == 4 || len(args) == 5) && args[0] == "grouped-refresh-batch" {
 		previous, err := os.Open(args[1])
 		if err != nil {
 			return err
@@ -4645,15 +4668,20 @@ func run(args []string) error {
 			return err
 		}
 		defer next.Close()
-		if len(args) == 4 {
-			whitelist, err := os.Open(args[3])
+		snapshot, err := os.Open(args[3])
+		if err != nil {
+			return err
+		}
+		defer snapshot.Close()
+		if len(args) == 5 {
+			whitelist, err := os.Open(args[4])
 			if err != nil {
 				return err
 			}
 			defer whitelist.Close()
-			return fakeIPRefreshBatch(previous, next, whitelist, os.Stdout)
+			return groupedRefreshBatch(previous, next, snapshot, whitelist, os.Stdout)
 		}
-		return groupedRefreshBatch(previous, next, os.Stdout)
+		return groupedRefreshBatch(previous, next, snapshot, nil, os.Stdout)
 	}
 	if len(args) == 2 && args[0] == "validate-direct-source-ports" {
 		_, err := directSourcePortRows(args[1])
@@ -4719,7 +4747,7 @@ func run(args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(config)
 	}
-	return fmt.Errorf("usage: cidr-prepare [extract-ipcidr | extract-classical | prepare-classical | prepare-classical-and | filter-cidr | filter-cidr-unique | intersect-cidr LEFT RIGHT | render-grouped DIRECTORY TCP_MARK UDP_MARK | normalize-grouped-sets INPUT_DIR OUTPUT_DIR | finalize-grouped INPUT_DIR OUTPUT_DIR | grouped-refresh-batch PREVIOUS NEXT [WHITELIST] | read-proxy-providers | read-proxy-servers | select-provider-rows MANIFEST ORDER | subtract-sorted-rows EXCLUDED | read-firewall-config [OUTPUT_DIR]]")
+	return fmt.Errorf("usage: cidr-prepare [extract-ipcidr | extract-classical | prepare-classical | prepare-classical-and | filter-cidr | filter-cidr-unique | intersect-cidr LEFT RIGHT | render-grouped DIRECTORY TCP_MARK UDP_MARK | normalize-grouped-sets INPUT_DIR OUTPUT_DIR | finalize-grouped INPUT_DIR OUTPUT_DIR | grouped-refresh-batch PREVIOUS NEXT LIVE [WHITELIST] | read-proxy-providers | read-proxy-servers | select-provider-rows MANIFEST ORDER | subtract-sorted-rows EXCLUDED | read-firewall-config [OUTPUT_DIR]]")
 }
 
 func sortedUnique(rows []string) []string {
