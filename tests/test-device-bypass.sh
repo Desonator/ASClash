@@ -377,6 +377,7 @@ EOF
     cmp "$work/wan-before-gap" "$work/dns-args"
 )
 sed -n -e '/^device_bypass_lan() {/,/^}/p' -e '/^prepare_device_bypass() {/,/^}/p' \
+    -e '/^device_bypass_local_zone_ready() {/,/^}/p' \
     -e '/^device_bypass_dns_listening() {/,/^}/p' \
     -e '/^read_device_bypass_table() {/,/^}/p' \
     -e '/^apply_nft_device_bypass() {/,/^}/p' -e '/^disable_device_bypass_unlocked() {/,/^}/p' \
@@ -384,12 +385,18 @@ sed -n -e '/^device_bypass_lan() {/,/^}/p' -e '/^prepare_device_bypass() {/,/^}/
     sed "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" > "$work/functions"
 if [ -n "${DNSMASQ_BIN:-}" ]; then
     "${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"
+    mkdir -p "$work/lib/grouped-go"
+    (
+        cd "$root/luci-app-asclash/experimental"
+        "${GO_BIN:-go}" build -mod=readonly -tags listparser -o "$work/lib/grouped-go/cidr-intersect" .
+    )
 fi
 
 unshare -Urn sh -eu -c '
     w=$1
     nft_bin=$2
     . "$w/functions"
+    CLASH_DIR=$w
     DEVICE_BYPASS_DNS_PORT=1053
     MARK_TPROXY=0x0001 MARK_TUN_UDP=0x0003
     load_all_settings_once() { :; }
@@ -402,7 +409,7 @@ unshare -Urn sh -eu -c '
     }
     asclash_bypass_dns_owned() {
         [ "$1" = 123 ] && [ "${TEST_FOREIGN_DNS:-false}" != true ] || return 1
-        printf "%s\n" "--interface=${TEST_DNS_INTERFACE:-router0}"
+        printf "%s\n" "--interface=${TEST_DNS_INTERFACE:-router0}" "--server=/home.arpa/127.0.0.1#53"
     }
     nft() {
         if [ "${TEST_REJECT_TABLE_READ:-false}" = true ] && [ "$*" = "-t list table inet clash" ]; then
@@ -451,7 +458,10 @@ unshare -Urn sh -eu -c '
 
     disable_device_bypass_unlocked wan-only
     [ "$(cat "$w/suspended")" = wan-only ]
-    recover_device_bypass_unlocked 123
+    (
+        device_bypass_local_zone_ready() { :; }
+        recover_device_bypass_unlocked 123
+    )
     [ "$(cat "$w/suspended")" = suspended ]
     if nft -t list table inet clash >/dev/null 2>&1; then exit 1; fi
     rm -f "$w/suspended"
@@ -467,6 +477,7 @@ unshare -Urn sh -eu -c '
             dns_pid=$!
         }
         start_dns --port=53 --local=/home.arpa/ --address=/router.home.arpa/192.0.2.1 --address=/public.test/198.18.0.4
+        main_dns_pid=$dns_pid
         start_dns --port=1054 --address=/public.test/203.0.113.4
         start_dns --port=1053 --interface=router0 --all-servers --server=127.0.0.1#1055 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
         bypass_dns_pid=$dns_pid
@@ -602,6 +613,18 @@ unshare -Urn sh -eu -c '
         fi
         ready_pid=$(prepare_device_bypass "" pid)
         [ "$ready_pid" = 123 ]
+        kill "$main_dns_pid"
+        wait "$main_dns_pid" 2>/dev/null || :
+        if recover_device_bypass_unlocked "$ready_pid"; then
+            echo "DIRECT resumed with its delegated DNS zone down" >&2; exit 1
+        fi
+        [ "$(cat "$w/suspended")" = wan-only ]
+        if nft list chain inet clash device_bypass_dns | grep -q "redirect"; then exit 1; fi
+        "$w/query" udp 127.0.0.1 public.test 203.0.113.4 127.0.0.1:1053
+        bypass_dns_pid=$dns_pid
+        start_dns --port=53 --local=/home.arpa/ --address=/router.home.arpa/192.0.2.1 --address=/public.test/198.18.0.4
+        dns_pid=$bypass_dns_pid
+        "$w/query" tcp 127.0.0.1 router.home.arpa 192.0.2.1
         TEST_REJECT_GUARD_READ=true recover_device_bypass_unlocked "$ready_pid"
         [ ! -e "$w/suspended" ]
         nft list chain inet clash device_bypass_dns_input | awk "

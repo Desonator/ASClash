@@ -3158,6 +3158,20 @@ apply_nft_traffic_observation() {
         counter comment asclash-observed-direct
 }
 
+device_bypass_local_zone_ready() {
+    local route upstream
+    route=$(printf '%s\n' "$1" | awk -F/ '
+        $1 == "--server=" && NF == 3 && $2 ~ /^[a-zA-Z0-9.-]+$/ && $3 ~ /^[0-9.]+#[0-9]+$/ {
+            route = $2 "/" $3
+            count++
+        }
+        END { if (count != 1) exit 1; print route }
+    ') || return 1
+    upstream=${route#*/}
+    GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener local-zone \
+        "${upstream%#*}" "${upstream##*#}" "${route%%/*}" >/dev/null 2>&1
+}
+
 prepare_device_bypass() {
     local expected_pid="${1:-}" pid args
     device_bypass_sources=$(extract_device_bypass_sources) || return 1
@@ -3172,9 +3186,10 @@ prepare_device_bypass() {
     args=$(asclash_bypass_dns_owned "$pid") || return 1
     # dnsmasq can own wildcard sockets while serving only another interface.
     printf '%s\n' "$args" | grep -Fxq -- "--interface=$device_bypass_interface" || return 1
-    if [ "${2:-}" = pid ]; then
-        printf '%s\n' "$pid"
-    fi
+    case "${2:-}" in
+        pid) printf '%s\n' "$pid" ;;
+        recover) device_bypass_local_zone_ready "$args" ;;
+    esac
 }
 
 device_bypass_dns_listening() {
@@ -3438,7 +3453,7 @@ recover_device_bypass_unlocked() {
     local marker=/tmp/clash/device-bypass.suspended expected_pid="${1:-}" promote=false staged
     [ -f "$marker" ] || return 0
     if grep -Fxq wan-only "$marker"; then
-        # Only the replacement LAN watcher may promote a WAN-only listener.
+        # WAN-only promotion requires the PID of the LAN listener.
         [ -n "$expected_pid" ] || return 1
         promote=true
     fi
@@ -3449,7 +3464,7 @@ recover_device_bypass_unlocked() {
         return 1
     fi
     load_all_settings_once
-    prepare_device_bypass "$expected_pid" || return 1
+    prepare_device_bypass "$expected_pid" recover || return 1
     [ -n "$device_bypass_sources" ] || return 0
     if [ "$promote" = true ]; then
         staged=$(mktemp "$marker.XXXXXX") || return 1
