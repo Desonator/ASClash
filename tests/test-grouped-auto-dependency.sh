@@ -11,7 +11,7 @@ for name in fakeip_whitelist_header fakeip_whitelist_managed legacy_fakeip_white
         active { print }
     ' "$RULES_SCRIPT"
 done | sed "s@/tmp/clash@$TEST_DIR/runtime@g; s@/opt/clash/lib/grouped-go@$TEST_DIR@g" > "$TEST_DIR/functions"
-"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/experimental/cidr-prepare.go"
+"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
 ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/cidr-intersect"
 export ASCLASH_PROVIDER_GO_HELPER
 . "$TEST_DIR/functions"
@@ -44,7 +44,7 @@ msg() { :; }
 warn() { printf '%s\n' "$*" >&2; }
 generate_grouped_port_sources_impl
 original=$(cat "$GROUPED_FAKEIP_DIGEST_FILE")
-digest_helper="$SCRIPT_DIR/../luci-app-asclash/experimental/grouped-and-generation-digest.sh"
+digest_helper="$SCRIPT_DIR/../tools/grouped-and/grouped-and-generation-digest.sh"
 recomputed=$(sh "$digest_helper" "$RULES_SCRIPT" "$CONFIG_FILE" "$FAKEIP_WHITELIST_FILE" 32 150000)
 [ "$recomputed" = "$original" ] || { echo 'Standalone digest differs from production generator' >&2; exit 1; }
 printf '%s\n' 'another.test' >> "$TEST_DIR/names.txt"

@@ -2,13 +2,13 @@
 set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-verify="$root/luci-app-asclash/experimental/grouped-and-verify-provider-cache.sh"
+verify="$root/tools/grouped-and/grouped-and-verify-provider-cache.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 ASCLASH_PROVIDER_GO_HELPER="$tmp/provider-go"
 export ASCLASH_PROVIDER_GO_HELPER
 (
-    cd "$root/luci-app-asclash/experimental"
+    cd "$root/luci-app-asclash/src/cidr-intersect"
     GO111MODULE=on "${GO_BIN:-go}" build -mod=readonly -tags listparser -o "$ASCLASH_PROVIDER_GO_HELPER" .
 )
 mkdir "$tmp/parsed"

@@ -31,7 +31,7 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scalar.sh"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh" "$work/asclash-dns-listener.sh"
-"${GO_BIN:-go}" build -o "$work/bin/provider-helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+"${GO_BIN:-go}" build -o "$work/bin/provider-helper" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
 
 cat > "$work/bin/clash-rules" <<'EOF'
 #!/bin/sh

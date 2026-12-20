@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
-script="$root/luci-app-asclash/experimental/grouped-and-snapshot.sh"
+script="$root/tools/grouped-and/grouped-and-snapshot.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf 'alpha\n' > "$tmp/a"

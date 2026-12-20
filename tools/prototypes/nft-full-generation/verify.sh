@@ -2,15 +2,15 @@
 set -eu
 
 prototype_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-root=$(CDPATH= cd -- "$prototype_dir/../../../.." && pwd)
+root=$(CDPATH= cd -- "$prototype_dir/../../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/state"
 
 go build -o "$work/bin/full-generation" "$prototype_dir/main_linux_amd64.go"
-experimental="$root/luci-app-asclash/experimental"
+go_source="$root/luci-app-asclash/src/cidr-intersect"
 (
-    cd "$experimental"
+    cd "$go_source"
     go build -mod=readonly -o "$work/bin/cidr-intersect" \
         cidr-prepare.go nft-generation_linux.go nft-set-elements_linux.go
 )

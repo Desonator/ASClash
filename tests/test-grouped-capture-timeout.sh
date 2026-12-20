@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
-exp="$root/luci-app-asclash/experimental"
+tools="$root/tools/grouped-and"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -16,7 +16,7 @@ sleep 3
 exec /bin/cp "$@"
 EOF
 chmod +x "$tmp/bin/cp"
-if PATH="$tmp/bin:$PATH" sh "$exp/grouped-and-short-lock.sh" "$tmp/lock" 1 sh "$exp/grouped-and-capture-under-lock.sh" \
+if PATH="$tmp/bin:$PATH" sh "$tools/grouped-and-short-lock.sh" "$tmp/lock" 1 sh "$tools/grouped-and-capture-under-lock.sh" \
     "$tmp/manifest" "$tmp/output" "$tmp/lock" "$rules" "$tmp/config" "$tmp/whitelist" "$tmp/cache" 32 150000 > "$tmp/log" 2>&1; then
     echo 'Capture unexpectedly succeeded after timeout' >&2; exit 1
 fi

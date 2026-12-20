@@ -21,7 +21,7 @@ extract_function() {
 	extract_function prepare_grouped_ipcidr_file
 	extract_function extract_classical_and_ipcidr_entries
 } | sed "s@/opt/clash/lib/grouped-go@$TEST_DIR@g; s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/functions.sh"
-"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/experimental/cidr-prepare.go"
+"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
 {
 	cat "$TEST_DIR/functions.sh"
 	printf '%s\n' 'extract_classical_and_ipcidr_entries "$1"'

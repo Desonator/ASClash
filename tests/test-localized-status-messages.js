@@ -4,12 +4,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const rootfs = path.resolve(__dirname, '../luci-app-asclash/rootfs');
+const packageDir = path.resolve(__dirname, '../luci-app-asclash');
+const rootfs = path.join(packageDir, 'rootfs');
 const views = path.join(rootfs, 'www/luci-static/resources/view/asclash');
 const read = name => fs.readFileSync(path.join(views, name + '.js'), 'utf8');
 
 function catalog(language) {
-    const text = fs.readFileSync(path.join(rootfs, 'po', language, 'asclash.po'), 'utf8');
+    const text = fs.readFileSync(path.join(packageDir, 'po', language, 'asclash.po'), 'utf8');
     return new Map([...text.matchAll(/^msgid ("(?:\\.|[^"\\])*")\r?\nmsgstr ("(?:\\.|[^"\\])*")/gm)]
         .map(([, id, translation]) => [JSON.parse(id), JSON.parse(translation)]));
 }

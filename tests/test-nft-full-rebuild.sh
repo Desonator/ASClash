@@ -10,9 +10,9 @@ sed '/^case "$1" in$/,$d' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rul
         -e "s@/opt/clash/lib/grouped-go@$work/bin@g" \
         -e "s@/opt/clash/lib/asclash-dns-listener.sh@$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh@g" > "$work/functions"
 "${GO_BIN:-go}" build -o "$work/bin/cidr-intersect" \
-    "$root/luci-app-asclash/experimental/cidr-prepare.go" \
-    "$root/luci-app-asclash/experimental/nft-generation_linux.go" \
-    "$root/luci-app-asclash/experimental/nft-set-elements_linux.go"
+    "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go" \
+    "$root/luci-app-asclash/src/cidr-intersect/nft-generation_linux.go" \
+    "$root/luci-app-asclash/src/cidr-intersect/nft-set-elements_linux.go"
 cat > "$work/bin/nft" <<'EOF'
 #!/bin/sh
 batch=""

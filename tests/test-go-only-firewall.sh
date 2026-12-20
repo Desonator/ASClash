@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 helper="$work/cidr-intersect"
-"${GO_BIN:-go}" build -o "$helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+"${GO_BIN:-go}" build -o "$helper" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
 
 mkdir "$work/providers" "$work/runtime"
 printf '%s\n' 198.51.100.0/24 > "$work/providers/alpha.txt"

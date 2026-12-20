@@ -4,9 +4,9 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 "${GO_BIN:-go}" build -o "$work/helper" \
-    "$root/luci-app-asclash/experimental/cidr-prepare.go" \
-    "$root/luci-app-asclash/experimental/nft-generation_linux.go" \
-    "$root/luci-app-asclash/experimental/nft-set-elements_linux.go"
+    "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go" \
+    "$root/luci-app-asclash/src/cidr-intersect/nft-generation_linux.go" \
+    "$root/luci-app-asclash/src/cidr-intersect/nft-set-elements_linux.go"
 
 sed -n -e '/^extract_server_ips() {/,/^}/p' -e '/^collect_firewall_server_ips() {/,/^}/p' \
     -e '/^live_nft_set_digest() (/,/^)/p' -e '/^proxy_servers_live_digest() {/,/^}/p' -e '/^update_rules() {/,/^}/p' \

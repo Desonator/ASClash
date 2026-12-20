@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 go_bin=${GO_BIN:-go}
-"$go_bin" build -o "$work/helper-go" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+"$go_bin" build -o "$work/helper-go" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
 cat > "$work/helper" <<'EOF'
 #!/bin/sh
 case "$1" in

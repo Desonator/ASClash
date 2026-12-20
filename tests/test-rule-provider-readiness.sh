@@ -4,7 +4,7 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-"${GO_BIN:-go}" build -o "$work/helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+"${GO_BIN:-go}" build -o "$work/helper" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
 awk '
     /^[A-Za-z_][A-Za-z_0-9]*\(\) \{/ {
         name=$1; sub(/\(\)$/, "", name)

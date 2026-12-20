@@ -52,7 +52,7 @@ endef
 define Build/Compile/GoIntersect
 	@test -n "$(ASCLASH_GOARCH)" || { echo "Unsupported ASClash architecture: $(ARCH_PACKAGES)" >&2; exit 1; }
 	mkdir -p $(PKG_BUILD_DIR)
-	cd experimental && GO111MODULE=on GOOS=linux GOARCH=$(ASCLASH_GOARCH) GOARM64=v8.0 GOAMD64=v1 GOARM=7 GOMIPS=softfloat CGO_ENABLED=0 GOTOOLCHAIN=local \
+	cd src/cidr-intersect && GO111MODULE=on GOOS=linux GOARCH=$(ASCLASH_GOARCH) GOARM64=v8.0 GOAMD64=v1 GOARM=7 GOMIPS=softfloat CGO_ENABLED=0 GOTOOLCHAIN=local \
 		"$(ASCLASH_GO)" build -mod=readonly -tags listparser -trimpath -ldflags="-s -w" -o "$(PKG_BUILD_DIR)/cidr-intersect" .
 endef
 
@@ -62,9 +62,9 @@ define Build/Compile
 	fi
 	$(Build/Compile/GoIntersect)
 	@mkdir -p $(PKG_BUILD_DIR)/po/ru
-	@if [ -f "./rootfs/po/ru/asclash.po" ]; then \
+	@if [ -f "./po/ru/asclash.po" ]; then \
 		$(STAGING_DIR_HOSTPKG)/bin/po2lmo \
-			"./rootfs/po/ru/asclash.po" \
+			"./po/ru/asclash.po" \
 			"$(PKG_BUILD_DIR)/po/ru/asclash.lmo"; \
 	fi
 endef
