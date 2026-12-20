@@ -3629,15 +3629,16 @@ apply_nft_output_rules() {
 rollback_nft_rules() {
     local restore_policy="${2:-false}"
     local previous_snapshot="$NFT_PREVIOUS_TABLE_SNAPSHOT"
-    local nft_rebuild_batch current_proxy_mode rc=0
+    local nft_rebuild_batch current_proxy_mode rc=0 guard_staged=false
     NFT_FAILURE_TRACKER=""
     [ -n "$1" ] && rm -f "$1"
     if [ -n "${NFT_PREVIOUS_DELTA_GENERATION:-}" ]; then
         if [ "$(grouped_nft_generation nft-generation)" = "$NFT_PREVIOUS_DELTA_GENERATION" ] &&
-           { [ ! -s "$previous_snapshot" ] || command nft -f "$previous_snapshot"; } &&
-           { [ "$restore_policy" != "true" ] || restore_nft_policy_routes "$previous_snapshot.routes"; }; then
-            rm -f "$previous_snapshot" "$previous_snapshot.routes"
-            msg "Restored the previous nftables sets after the failed update"
+           { [ ! -s "$previous_snapshot" ] || command nft -f "$previous_snapshot"; }; then
+            if [ "$restore_policy" != true ] || finish_nft_rollback_routing "$previous_snapshot.routes" false; then
+                rm -f "$previous_snapshot" "$previous_snapshot.routes"
+                msg "Restored the previous nftables sets after the failed update"
+            fi
         else
             warn "CRITICAL: Could not roll back the nftables set update; snapshot preserved at $previous_snapshot"
         fi
@@ -3658,14 +3659,16 @@ rollback_nft_rules() {
             PROXY_MODE="$current_proxy_mode"
         fi
     fi
+    if [ -n "$previous_snapshot" ] && [ -s "$previous_snapshot" ] && [ "$restore_policy" = true ]; then
+        # Publish the restored rules with protection in the same transaction.
+        stage_nft_rollback_route_guard "$MARK_TPROXY $MARK_TUN_UDP" >> "$nft_rebuild_batch" || rc=1
+        guard_staged=true
+    fi
     if [ "$rc" -eq 0 ] && command nft -f "$nft_rebuild_batch"; then
-        if [ -n "$previous_snapshot" ]; then
+        if [ -n "$previous_snapshot" ] &&
+           { [ "$restore_policy" != true ] || finish_nft_rollback_routing "$previous_snapshot.routes" "$guard_staged"; }; then
             msg "Restored the previous inet clash ruleset after the failed rebuild"
-            if [ "$restore_policy" = "true" ] && ! restore_nft_policy_routes "$previous_snapshot.routes"; then
-                warn "CRITICAL: Could not restore the previous policy routes; snapshot preserved at $previous_snapshot.routes"
-            else
-                rm -f "$previous_snapshot" "$previous_snapshot.routes"
-            fi
+            rm -f "$previous_snapshot" "$previous_snapshot.routes"
         fi
     else
         warn "CRITICAL: Failed to roll back inet clash; previous snapshot: ${previous_snapshot:-unavailable}"
@@ -3674,6 +3677,33 @@ rollback_nft_rules() {
     NFT_PREVIOUS_TABLE_SNAPSHOT=""
     NFT_PREVIOUS_TUN_FORWARD="false"
     return 1
+}
+
+stage_nft_rollback_route_guard() {
+    local mark
+    # Catch marked packets that would fall through to the main routing table.
+    printf '%s\n' \
+        'add chain inet clash routing_rollback_guard { type filter hook postrouting priority -151; policy accept; }' \
+        'flush chain inet clash routing_rollback_guard' || return 1
+    for mark in $1; do
+        printf 'add rule inet clash routing_rollback_guard meta nfproto ipv4 meta mark %s counter drop\n' "$mark" || return 1
+    done
+}
+
+finish_nft_rollback_routing() {
+    local snapshot="$1" guard_staged="$2" nft_rollback_blocked_marks=""
+    if ! restore_nft_policy_routes "$snapshot"; then
+        stage_nft_rollback_route_guard "${nft_rollback_blocked_marks:-$MARK_TPROXY $MARK_TUN_UDP}" | command nft -f - ||
+            warn "CRITICAL: Could not update the rollback traffic guard"
+        rm -f /tmp/clash/nft-rebuild-shape
+        warn "CRITICAL: Could not restore the previous policy routes; snapshot preserved at $snapshot"
+        return 1
+    fi
+    if [ "$guard_staged" = true ] && ! command nft delete chain inet clash routing_rollback_guard; then
+        rm -f /tmp/clash/nft-rebuild-shape
+        warn "CRITICAL: Could not remove the rollback traffic guard"
+        return 1
+    fi
 }
 
 tun_guard_tables() {
@@ -3751,8 +3781,13 @@ Dump terminated') continue ;;
 
 restore_nft_policy_routes() {
     local table snapshot_table entry route_failed restore_rule mark pref rc=0
+    nft_rollback_blocked_marks=""
     [ -f "$1" ] || return 1
     for table in "$TABLE_TPROXY" "$TABLE_TUN_UDP"; do
+        case "$table" in
+            "$TABLE_TPROXY") mark="$MARK_TPROXY"; pref="$PREF_TPROXY" ;;
+            "$TABLE_TUN_UDP") mark="$MARK_TUN_UDP"; pref="$PREF_TUN_UDP" ;;
+        esac
         route_failed=false
         restore_rule=false
         while IFS='|' read -r snapshot_table entry; do
@@ -3766,16 +3801,15 @@ restore_nft_policy_routes() {
                 rule) restore_rule=true ;;
             esac; then
                 route_failed=true
-                rc=1
             fi
-        done < "$1" || return 1
+        done < "$1" || { nft_rollback_blocked_marks=""; return 1; }
         # Activate the rule only after all routes for its own table are ready.
         if [ "$restore_rule" = true ] && [ "$route_failed" = false ]; then
-            case "$table" in
-                "$TABLE_TPROXY") mark="$MARK_TPROXY"; pref="$PREF_TPROXY" ;;
-                "$TABLE_TUN_UDP") mark="$MARK_TUN_UDP"; pref="$PREF_TUN_UDP" ;;
-            esac
-            ip -4 rule add pref "$pref" fwmark "$mark" table "$table" || rc=1
+            ip -4 rule add pref "$pref" fwmark "$mark" table "$table" || route_failed=true
+        fi
+        if [ "$route_failed" = true ]; then
+            nft_rollback_blocked_marks="$nft_rollback_blocked_marks $mark"
+            rc=1
         fi
     done
     return "$rc"

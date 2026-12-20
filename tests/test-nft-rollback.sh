@@ -13,6 +13,9 @@ awk '
 ' "$RULES_SCRIPT" | sed "s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/rollback.sh"
 sed -n -e '/^nft_stage_command() {/,/^}/p' -e '/^nft() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
 sed -n '/^restore_nft_policy_routes() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
+sed -n '/^stage_nft_rollback_route_guard() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
+sed -n '/^finish_nft_rollback_routing() {/,/^}/p' "$RULES_SCRIPT" |
+    sed "s@/tmp/clash@$TEST_DIR@g" >> "$TEST_DIR/rollback.sh"
 sed -n '/^apply_nft_traffic_observation() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
 
 (
@@ -156,6 +159,50 @@ unshare -Urn sh -eu -c '
         grep -q "^900:" "$w/rules-after"
         ip -4 route del unreachable default table 100 metric 42760 proto "$TUN_RESTART_GUARD_PROTOCOL"
         printf "Rollback routing parity: %s\n" "$mode"
+    done
+    teardown_routing_rules
+    . "$w/rollback.sh"
+    msg() { :; }
+    warn() { :; }
+    teardown_nft_tun_forward_rules() { :; }
+    ip link add auditwan type dummy
+    ip addr add 198.51.100.1/24 dev auditwan
+    ip link set auditwan up
+    rollback_routes="$w/previous-policy.nft"
+    for rollback_mode in full delta; do
+        command nft add table inet clash
+        NFT_PREVIOUS_TABLE_SNAPSHOT="$rollback_routes"
+        NFT_PREVIOUS_TUN_FORWARD=false
+        NFT_PREVIOUS_DELTA_GENERATION=""
+        if [ "$rollback_mode" = full ]; then
+            printf "%s\n" "add table inet clash" > "$rollback_routes"
+        else
+            : > "$rollback_routes"
+            NFT_PREVIOUS_DELTA_GENERATION=123
+            grouped_nft_generation() { echo 123; }
+        fi
+        printf "%s\n" "100|local" "101|local" "100|rule" "101|rule" > "$rollback_routes.routes"
+        if TEST_FAIL_ROUTE_RESTORE=true rollback_nft_rules "" true; then exit 1; fi
+        [ -s "$rollback_routes.routes" ]
+        if ! command nft list chain inet clash routing_rollback_guard > "$w/guard"; then
+            echo "Failed policy rollback left mark 1 without an egress guard ($rollback_mode)" >&2; exit 1
+        fi
+        grep -q "meta mark 0x00000001.*drop" "$w/guard"
+        if grep -q "meta mark 0x00000003" "$w/guard"; then exit 1; fi
+        ping -m 1 -c 1 -W 1 198.51.100.2 >/dev/null 2>&1 || :
+        command nft list chain inet clash routing_rollback_guard |
+            grep -Eq "meta mark 0x00000001.*counter packets [1-9][0-9]* .*drop"
+        policy_rule_exists 0x3 101 1001
+        if [ "$rollback_mode" = full ]; then
+            teardown_routing_rules
+            NFT_PREVIOUS_TABLE_SNAPSHOT="$rollback_routes"
+            if rollback_nft_rules "" true; then exit 1; fi
+            policy_rule_exists 0x1 100 1000
+            policy_rule_exists 0x3 101 1001
+            if command nft list chain inet clash routing_rollback_guard 2>/dev/null; then exit 1; fi
+        fi
+        command nft delete table inet clash
+        teardown_routing_rules
     done
 ' sh "$TEST_DIR"
 printf '%s\n' 'nftables rollback snapshot tests passed.'
