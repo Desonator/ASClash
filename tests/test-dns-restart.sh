@@ -673,7 +673,7 @@ cmp "$work/expected" "$work/calls"
     : > "$work/calls"
     unrelated=true apply_dns_and_confirm_policy restore 127.0.0.1#7874
     [ ! -s "$work/calls" ]
-    if matching=false apply_dns_and_confirm_policy setup 127.0.0.1#7874; then
+    if matching=false apply_dns_and_confirm_policy setup 127.0.0.1#7874 42; then
         echo 'DNS setup succeeded despite a failed readback' >&2
         exit 1
     fi

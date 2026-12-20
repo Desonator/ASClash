@@ -37,6 +37,7 @@ wait_for_main_dnsmasq() {
 }
 
 target=127.0.0.1#7874
+asclash_dns_core_pid() { printf '%s\n' 42; }
 expected() {
     printf '%s\n' "setup $target" 'dnsmasq restart' 'ready check-upstream' \
         "readback $target" "$@" > "$work/expected"
@@ -45,16 +46,16 @@ expected() {
 }
 
 rc=0
-VERIFY_RC=2 apply_dns_and_confirm_policy setup "$target" || rc=$?
+VERIFY_RC=2 apply_dns_and_confirm_policy setup "$target" 42 || rc=$?
 [ "$rc" = 2 ]
 expected restore
 
 rc=0
-READBACK_MATCHES=false VERIFY_RC=2 apply_dns_and_confirm_policy setup "$target" || rc=$?
+READBACK_MATCHES=false VERIFY_RC=2 apply_dns_and_confirm_policy setup "$target" 42 || rc=$?
 [ "$rc" = 1 ]
 expected
 
-apply_dns_and_confirm_policy setup "$target"
+apply_dns_and_confirm_policy setup "$target" 42
 expected
 
 DNS_COLD_RETRY="$work/cold-retry"
@@ -64,7 +65,6 @@ clash_dns_target="$target"
 report_clash_startup() { :; }
 wait_for_clash_runtime() { clash_runtime_pid=42; }
 wait_for_core_dns() { [ "$1" = "$target" ] && [ "${2:-}" = 42 ]; }
-asclash_dns_core_pid() { printf '%s\n' 42; }
 stop() { log stop; [ "${STOP_FAILS:-false}" = false ]; }
 
 (
@@ -81,6 +81,36 @@ stop() { log stop; [ "${STOP_FAILS:-false}" = false ]; }
         exit 1
     fi
     rm -f "$DNS_BACKUP_FILE"
+)
+: > "$work/calls"
+
+(
+    phase=probe
+    asclash_dns_core_pid() {
+        if [ -f "$work/replaced" ]; then printf '%s\n' 43; else printf '%s\n' 42; fi
+    }
+    dns_upstream_health() {
+        [ "$phase" != probe ] || : > "$work/replaced"
+        printf '%s\n' healthy
+    }
+    restart_dnsmasq() { log 'dnsmasq restart'; : > "$work/replaced"; return "$restart_result"; }
+    action=boot
+    restart_result=2
+    if complete_clash_start || [ "$(cat "$work/calls")" != stop ]; then
+        echo 'DNS setup proceeded after replacement during the upstream probe' >&2
+        exit 1
+    fi
+    phase=restart
+    for restart_result in 0 2; do
+        rm -f "$work/replaced"
+        : > "$work/calls"
+        if complete_clash_start || [ -e "$DNS_COLD_RETRY" ]; then
+            echo 'DNS handoff accepted readiness or a cold retry for the replacement PID' >&2
+            exit 1
+        fi
+        printf '%s\n' "setup $target" 'dnsmasq restart' "readback $target" restore stop > "$work/expected"
+        cmp "$work/expected" "$work/calls"
+    done
 )
 : > "$work/calls"
 

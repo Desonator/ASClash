@@ -63,6 +63,7 @@ jsonfilter() {
 dns_core_answering() { return "${probe:-0}"; }
 dns_settings_match() { [ "${managed:-true}" = true ] && [ -f "$DNS_BACKUP_FILE" ]; }
 setup_dns_and_confirm_policy() {
+    [ "${2:-}" = "$pid" ] || return 1
     record attach "$1"
     printf 'DNS_SERVER=%s\n' "$1" > "$DNS_BACKUP_FILE"
     [ "${attach_fails:-false}" = false ]

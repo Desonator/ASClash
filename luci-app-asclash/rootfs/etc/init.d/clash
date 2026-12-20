@@ -1071,7 +1071,7 @@ activate_clash_dns() {
 		msg "ERROR: Could not confirm the Clash PID before switching dnsmasq"
 		return 1
 	fi
-	setup_dns_and_confirm_policy "$clash_dns_target" || {
+	setup_dns_and_confirm_policy "$clash_dns_target" "$clash_runtime_pid" || {
 		clash_dns_status=$?
 		return 1
 	}
@@ -1176,12 +1176,12 @@ wait_for_main_dnsmasq() {
 }
 
 setup_dns_and_confirm_policy() {
-	apply_dns_and_confirm_policy setup "$1"
+	apply_dns_and_confirm_policy setup "$1" "$2"
 }
 
 apply_dns_and_confirm_policy() (
 	local operation="$1" target="$2" stage="" before after snapshot restart_rc=0
-	local verified_core=""
+	local expected_pid="${3:-}" current_pid verified_core=""
 	if [ -s /tmp/clash/grouped-refresh-policy.sources ] &&
 	   stage=$(mktemp -d /tmp/clash/.startup-dns.XXXXXX); then
 		trap 'rm -rf "$stage"' EXIT
@@ -1193,11 +1193,22 @@ apply_dns_and_confirm_policy() (
 	fi
 	case "$operation" in
 		setup)
+			[ -n "$expected_pid" ] || return 1
 			if [ "$(dns_upstream_health "$target")" = healthy ]; then
 				verified_core="$target"
 			fi
+			if ! current_pid=$(asclash_dns_core_pid) || [ "$current_pid" != "$expected_pid" ]; then
+				msg "ERROR: Could not confirm the Clash PID after the DNS upstream check"
+				return 1
+			fi
 			setup_dns "$target" || return 1
 			restart_dnsmasq check-upstream "$verified_core" || restart_rc=$?
+			if ! current_pid=$(asclash_dns_core_pid) || [ "$current_pid" != "$expected_pid" ]; then
+				if dns_settings_match "$target" && ! restore_dnsmasq; then
+					msg "ERROR: Could not restore dnsmasq after losing the verified Clash PID"
+				fi
+				return 1
+			fi
 			if [ "$restart_rc" = 2 ] && dns_settings_match "$target"; then
 				if restore_dnsmasq; then
 					return 2
@@ -1327,7 +1338,7 @@ recover_running_dns() {
 			msg "dnsmasq settings changed during fallback; leaving forwarding unchanged"
 			return 0
 		fi
-		if ! setup_dns_and_confirm_policy "$target"; then
+		if ! setup_dns_and_confirm_policy "$target" "$pid"; then
 			restore_dnsmasq || return 1
 			return 1
 		fi
