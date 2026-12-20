@@ -9,7 +9,7 @@ go_bin=${GO_BIN:-go}
 cat > "$work/helper" <<'EOF'
 #!/bin/sh
 case "$1" in
-    plan-fakeip-whitelist-update)
+    plan-nft-ipv4-set-update)
         [ "${TEST_LOW_GROUPED_MEMORY:-false}" != true ] || exit 75
         [ "${TEST_EMPTY_DELTA:-false}" != true ] || exit 0
         printf '%s\n' 'set fakeip_whitelist' '3221225984 3221226111'
@@ -35,7 +35,8 @@ printf '%s\n' '{"nftables":[]}' | "$work/helper" verify-empty-grouped-policy 2>"
 [ "$rc" -eq 5 ]
 sed -n -e '/^changed_firewall_policy_components() {/,/^}/p' \
     -e '/^try_grouped_refresh_transaction() (/,/^)/p' \
-    -e '/^plan_fakeip_whitelist_update() {/,/^}/p' \
+    -e '/^plan_nft_ipv4_set_update() {/,/^}/p' \
+    -e '/^read_bypass_set_references() {/,/^}/p' \
     -e '/^render_bypass_set_replacement() {/,/^}/p' \
     -e '/^grouped_policy_drift_confirmed() {/,/^}/p' \
     -e '/^run_update_cycle() {/,/^}/p' "$rules" |

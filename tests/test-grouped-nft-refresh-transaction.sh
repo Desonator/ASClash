@@ -35,8 +35,9 @@ printf '%s\n' 192.0.2.128/25 > "$work/old-whitelist"
 printf '%s\n' 192.0.2.0/25 > "$work/new-whitelist"
 printf '%s\n' "not-a-CIDR" > "$work/invalid-whitelist"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-sed -n -e '/^plan_fakeip_whitelist_update() {/,/^}/p' \
+sed -n -e '/^plan_nft_ipv4_set_update() {/,/^}/p' \
     -e '/^apply_fakeip_whitelist_replacement() (/,/^)/p' \
+    -e '/^read_bypass_set_references() {/,/^}/p' \
     -e '/^render_bypass_set_replacement() {/,/^}/p' "$rules" |
     sed "s@/tmp/clash/@$work/@g" > "$work/replacement"
 sed -n '/^run_grouped_nft_batch() (/,/^)/p' "$rules" |

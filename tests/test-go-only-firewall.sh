@@ -43,17 +43,17 @@ for fn in prepare_firewall_config_snapshot with_firewall_config_snapshot start_u
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done | sed "s@/tmp/clash@$work/runtime@g; s@/opt/clash/lib/grouped-go/cidr-intersect@$helper@g" > "$work/functions"
 sed -n -e '/^apply_fakeip_whitelist_replacement() (/,/^)/p' \
-    -e '/^plan_fakeip_whitelist_update() {/,/^}/p' "$rules" |
+    -e '/^plan_nft_ipv4_set_update() {/,/^}/p' "$rules" |
     sed "s@/tmp/clash@$work/runtime@g" >> "$work/functions"
 . "$work/functions"
 ASCLASH_PROVIDER_GO_HELPER="$work/nft-helper"
 cat > "$ASCLASH_PROVIDER_GO_HELPER" <<'EOF'
 #!/bin/sh
 case "$1" in
-    plan-fakeip-whitelist-update)
+    plan-nft-ipv4-set-update)
         grep -Fq '"auto-merge":true' || exit 1
         printf '%s\n' 'set fakeip_whitelist'
-        cat "$2"
+        cat "$3"
         ;;
     apply-nft-set-update)
         [ "$2" = 1 ] || exit 1

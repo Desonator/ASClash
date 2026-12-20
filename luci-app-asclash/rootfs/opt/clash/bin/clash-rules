@@ -4390,18 +4390,29 @@ replace_proxy_servers() (
         exit 0
     fi
     generation=$("$helper" nft-generation) || exit 1
-    if ! render_bypass_set_replacement proxy_servers "$work/proxy-servers" "$work"; then
+    if ! read_bypass_set_references proxy_servers "$work"; then
         warn "Could not prepare atomic proxy_servers replacement; keeping the active set"
         exit 1
     fi
+    plan_nft_ipv4_set_update proxy_servers "$work/proxy-servers" "$work" "$helper" || exit "$?"
     [ "$("$helper" nft-generation)" = "$generation" ] || exit 1
-    # Clear the confirmation before submission so interrupted updates are retried.
-    rm -f "$PROXY_SERVERS_APPLIED_FILE" || exit 1
-    nft -f "$work/bypass-replacement.nft" || submit_rc=$?
+    # An interrupted submission leaves the active contents unconfirmed.
+    if [ -e "$PROXY_SERVERS_APPLIED_FILE" ] &&
+       ! mv -f "$PROXY_SERVERS_APPLIED_FILE" "$work/previous-proxy-servers"; then
+        exit 1
+    fi
+    if [ -s "$work/transaction" ]; then
+        profile_run proxy_nft_commit env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+            < "$work/transaction" || submit_rc=$?
+    fi
     if [ "$submit_rc" -ne 0 ]; then
         if [ "$submit_rc" -gt 128 ]; then
             warn "Proxy server nft submission was interrupted; active set contents are unconfirmed"
         else
+            if [ -f "$work/previous-proxy-servers" ] &&
+               ! mv -f "$work/previous-proxy-servers" "$PROXY_SERVERS_APPLIED_FILE"; then
+                warn "Could not restore the previous proxy server confirmation"
+            fi
             warn "Failed to update proxy_servers set; previous entries were preserved"
         fi
         exit 1
@@ -5092,15 +5103,15 @@ verify_live_fakeip_whitelist() (
     [ "$after" = "$generation" ]
 )
 
-plan_fakeip_whitelist_update() {
-    local entries="$1" stage="$2" helper="$3" text_snapshot=""
-    nft -a -j -s -t list set inet clash fakeip_whitelist > "$stage/whitelist-set.json" || return 1
-    if ! grep -Eq '"auto-merge"[[:space:]]*:' "$stage/whitelist-set.json"; then
-        text_snapshot="$stage/whitelist-set.text"
-        nft -a -s -t list set inet clash fakeip_whitelist > "$text_snapshot" || return 1
+plan_nft_ipv4_set_update() {
+    local name="$1" entries="$2" stage="$3" helper="$4" text_snapshot=""
+    nft -a -j -s -t list set inet clash "$name" > "$stage/set.json" || return 1
+    if ! grep -Eq '"auto-merge"[[:space:]]*:' "$stage/set.json"; then
+        text_snapshot="$stage/set.text"
+        nft -a -s -t list set inet clash "$name" > "$text_snapshot" || return 1
     fi
-    GOMAXPROCS=1 GOGC=25 "$helper" plan-fakeip-whitelist-update "$entries" "$text_snapshot" \
-        < "$stage/whitelist-set.json" > "$stage/transaction"
+    GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-ipv4-set-update "$name" "$entries" "$text_snapshot" \
+        < "$stage/set.json" > "$stage/transaction"
 }
 
 apply_fakeip_whitelist_replacement() (
@@ -5111,7 +5122,7 @@ apply_fakeip_whitelist_replacement() (
     trap 'rm -rf "$stage"' EXIT
     trap 'exit 1' HUP INT TERM
     generation=$(grouped_nft_generation nft-generation) || exit 1
-    plan_fakeip_whitelist_update "$entries" "$stage" "$helper" || exit "$?"
+    plan_nft_ipv4_set_update fakeip_whitelist "$entries" "$stage" "$helper" || exit "$?"
     [ "$(grouped_nft_generation nft-generation)" = "$generation" ] || exit 1
     [ -s "$stage/transaction" ] || exit 0
     if [ -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] &&
@@ -6535,7 +6546,7 @@ try_grouped_refresh_transaction() (
         set_only=true
         : > "$stage/transaction" || exit 1
         if [ "$whitelist_entries" != /dev/null ]; then
-            plan_fakeip_whitelist_update "$whitelist_entries" "$stage" "$helper" || plan_rc=$?
+            plan_nft_ipv4_set_update fakeip_whitelist "$whitelist_entries" "$stage" "$helper" || plan_rc=$?
             [ "$plan_rc" -ne 75 ] || exit 75
             if [ "$plan_rc" -ne 0 ]; then
                 warn "Could not prepare atomic Fake-IP whitelist update; keeping the active policy"
@@ -6931,9 +6942,8 @@ bypass_set_memory_available() {
          END { exit !(available >= 16384 + int((entries + 1) / 2)) }' /proc/meminfo "$1" "${2:-/dev/null}"
 }
 
-render_bypass_set_replacement() {
-    local set_name="$1" entries="$2" work="$3" chain field handle expression
-    local temporary_set=asclash_bypass_update
+read_bypass_set_references() {
+    local set_name="$1" work="$2"
     case "$set_name" in
         direct_subnets|proxy_servers) nft -a -s -t list table inet clash ;;
         fakeip_whitelist) nft -a -t list table inet clash ;;
@@ -6973,7 +6983,13 @@ render_bypass_set_replacement() {
             if (found != 1 || type != 1 || interval != 1 || merge != 1 ||
                 (set_name == "direct_subnets" && !seen["CLASH_MARK", "daddr"])) exit 1
         }
-    ' "$work/bypass-table" > "$work/bypass-rules" || return 1
+    ' "$work/bypass-table" > "$work/bypass-rules"
+}
+
+render_bypass_set_replacement() {
+    local set_name="$1" entries="$2" work="$3" chain field handle expression
+    local temporary_set=asclash_bypass_update
+    read_bypass_set_references "$set_name" "$work" || return 1
     # Redirect known rules to a temporary set while recreating the original
     # name. Both rule replacements and temporary-set cleanup commit together.
     {

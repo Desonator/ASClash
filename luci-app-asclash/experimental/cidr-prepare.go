@@ -4539,23 +4539,23 @@ func run(args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(cache)
 	}
-	if len(args) == 3 && args[0] == "plan-fakeip-whitelist-update" {
-		if readLiveNftIPv4Ranges == nil {
-			return fmt.Errorf("nft whitelist updates require Linux")
+	if len(args) == 4 && args[0] == "plan-nft-ipv4-set-update" {
+		name := args[1]
+		if readLiveNftIPv4Ranges == nil || !ownedIPv4Set(name) {
+			return fmt.Errorf("nft IPv4 set updates require Linux and an ASClash-managed set")
 		}
-		const name = "fakeip_whitelist"
 		live, err := readNftClashSnapshot(os.Stdin)
 		if err != nil {
 			return err
 		}
-		merge, err := readNftAutoMerge(args[2])
+		merge, err := readNftAutoMerge(args[3])
 		if err != nil {
 			return err
 		}
 		if _, err := nftIPv4SetMetadata(live.sets, name, merge); err != nil {
 			return err
 		}
-		ranges, err := readRanges(args[1])
+		ranges, err := readRanges(args[2])
 		if err != nil {
 			return err
 		}

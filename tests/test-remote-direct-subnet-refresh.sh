@@ -8,6 +8,7 @@ DIRECT_SUBNETS_PENDING_FILE="$work/pending"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 sed -n -e '/^direct_subnet_elements() {/,/^}/p' -e '/^publish_direct_subnets() {/,/^}/p' \
     -e '/^verify_live_direct_subnets() {/,/^}/p' \
+    -e '/^read_bypass_set_references() {/,/^}/p' \
     -e '/^render_bypass_set_replacement() {/,/^}/p' \
     -e '/^live_nft_set_digest() (/,/^)/p' \
     -e '/^direct_subnets_refresh_timestamp() {/,/^}/p' "$rules" |

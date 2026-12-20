@@ -25,7 +25,7 @@ sed -n -e '/^update_rules() {/,/^}/p' \
     -e '/^fakeip_whitelist_source_key() {/,/^}/p' \
     -e '/^refresh_fakeip_whitelist_file_impl() {/,/^}/p' \
     -e '/^apply_fakeip_whitelist_replacement() (/,/^)/p' \
-    -e '/^plan_fakeip_whitelist_update() {/,/^}/p' \
+    -e '/^plan_nft_ipv4_set_update() {/,/^}/p' \
     -e '/^update_fakeip_whitelist_sets() {/,/^}/p' "$RULES_SCRIPT" |
     sed "s@/tmp/clash@$TEST_DIR@g; s@/opt/clash/lst@$TEST_DIR/lst@g" > "$TEST_DIR/update-function.sh"
 
@@ -180,7 +180,7 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/plain-helper"
     cat > "$ASCLASH_PROVIDER_GO_HELPER" <<'EOF'
 #!/bin/sh
-[ "$1" = plan-fakeip-whitelist-update ] || exit 1
+[ "$1:$2" = plan-nft-ipv4-set-update:fakeip_whitelist ] || exit 1
 grep -Fq '"auto-merge":true' || exit 1
 printf '%s\n' 'set fakeip_whitelist' '3221225984 3221226239'
 EOF
