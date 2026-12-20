@@ -3287,6 +3287,7 @@ func writeGroupedParentSnapshot(output io.Writer, live nftClashSnapshot) error {
 
 var readNftGeneration func() (uint32, error)
 var applyNftSetUpdate func(io.Reader, uint32) error
+var applyNftWANExclusions func(io.Reader, uint32) error
 var errNftSetUpdateUnconfirmed = errors.New("nft set transaction unconfirmed")
 
 type groupedPolicyMismatchError struct{ error }
@@ -4564,12 +4565,16 @@ func run(args []string) error {
 			return nftRebuildAvailable("/proc/meminfo")
 		}, make(map[string]string))
 	}
-	if len(args) == 2 && args[0] == "apply-nft-set-update" {
+	if len(args) == 2 && (args[0] == "apply-nft-set-update" || args[0] == "apply-nft-wan-exclusions") {
+		apply := applyNftSetUpdate
+		if args[0] == "apply-nft-wan-exclusions" {
+			apply = applyNftWANExclusions
+		}
 		generation, err := strconv.ParseUint(args[1], 10, 32)
-		if err != nil || generation == 0 || applyNftSetUpdate == nil {
+		if err != nil || generation == 0 || apply == nil {
 			return fmt.Errorf("nft set updates require Linux and a nonzero expected generation")
 		}
-		return applyNftSetUpdate(os.Stdin, uint32(generation))
+		return apply(os.Stdin, uint32(generation))
 	}
 	if len(args) == 2 && args[0] == "write-nft-rollback-table" {
 		if readLiveNftIPv4Ranges == nil {

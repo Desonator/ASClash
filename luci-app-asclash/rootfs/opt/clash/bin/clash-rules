@@ -2891,6 +2891,10 @@ wan_intercept_elements() {
 wan_intercept_known_interfaces() {
     local current
     current=$(read_live_wan_policy set wan_intercept_exclusions) || return $?
+    if [ "${1:-}" = typed ] &&
+       ! printf '%s\n' "$current" | grep -Eq '^[[:space:]]*type ifname[[:space:]]*$'; then
+        return 1
+    fi
     printf '%s\n' "$current" | awk -F '"' '{ for (i=2; i<NF; i+=2) print $i }' | LC_ALL=C sort -u
 }
 
@@ -2913,18 +2917,17 @@ apply_nft_wan_intercept_exclusions() {
 }
 
 refresh_wan_intercept_exclusions() {
-    local known routes desired read_rc=0
-    known=$(wan_intercept_known_interfaces) || read_rc=$?
+    local known routes desired generation read_rc=0
+    local helper=/opt/clash/lib/grouped-go/cidr-intersect
+    generation=$(GOMAXPROCS=1 "$helper" nft-generation) || return 1
+    known=$(wan_intercept_known_interfaces typed) || read_rc=$?
     [ "$read_rc" -ne 2 ] || return 0
     [ "$read_rc" -eq 0 ] || return 1
     . /opt/clash/lib/asclash-dns-listener.sh || return 1
     routes=$(asclash_default_uplink "" all) || return 1
     desired=$(force_dns_wan_exclusions "$routes" "$known") || return 1
     [ "$known" != "$desired" ] || return 0
-    {
-        printf '%s\n' 'flush set inet clash wan_intercept_exclusions'
-        wan_intercept_elements "$desired"
-    } | nft -f -
+    printf '%s\n' "$desired" | GOMAXPROCS=1 "$helper" apply-nft-wan-exclusions "$generation"
 }
 
 refresh_wan_exclusions_unlocked() {

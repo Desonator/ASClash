@@ -15,6 +15,7 @@ import (
 func init() {
 	readLiveNftIPv4Ranges = linuxNftIPv4Ranges
 	applyNftSetUpdate = linuxApplyNftSetUpdate
+	applyNftWANExclusions = linuxApplyNftWANExclusions
 }
 
 const (
@@ -105,10 +106,26 @@ func appendNftBatchMessage(buf []byte, kind, flags uint16, seq uint32, family by
 	return append(buf, attrs...)
 }
 
-func nftSetUpdateBatch(changes []nftSetChange, generation uint32) []byte {
-	const batchBegin, batchEnd = 0x10, 0x11
-	packet := appendNftBatchMessage(nil, batchBegin, syscall.NLM_F_ACK, 1, 0,
+func beginNftSetBatch(generation uint32) []byte {
+	return appendNftBatchMessage(nil, 0x10, syscall.NLM_F_ACK, 1, 0,
 		appendNftUintAttr(nil, 1, generation)) // NFNL_BATCH_GENID
+}
+
+func endNftSetBatch(packet []byte) []byte {
+	return appendNftBatchMessage(packet, 0x11, syscall.NLM_F_ACK, 2, 0, nil)
+}
+
+func appendNftSetElements(packet, attrs, elements []byte) []byte {
+	if len(elements) == 0 {
+		return packet
+	}
+	message := appendNftAttrHeader(slices.Clone(attrs), 1<<15|3, len(elements))
+	message = append(message, elements...)
+	return appendNftBatchMessage(packet, nftSetElemNew, syscall.NLM_F_CREATE, 1, nftFamilyInet, message)
+}
+
+func nftSetUpdateBatch(changes []nftSetChange, generation uint32) []byte {
+	packet := beginNftSetBatch(generation)
 	elements := make([]byte, 0, 16*1024)
 	for _, change := range changes {
 		attrs := appendNftStringAttr(nil, 1, "clash")
@@ -119,27 +136,53 @@ func nftSetUpdateBatch(changes []nftSetChange, generation uint32) []byte {
 		if len(change.after) > 0 && change.after[0].first > 0 {
 			elements = appendNftBoundary(elements, 0, true)
 		}
-		writeElements := func() {
-			if len(elements) == 0 {
-				return
-			}
-			message := appendNftAttrHeader(slices.Clone(attrs), 1<<15|3, len(elements))
-			message = append(message, elements...)
-			packet = appendNftBatchMessage(packet, nftSetElemNew, syscall.NLM_F_CREATE, 1, nftFamilyInet, message)
-			elements = elements[:0]
-		}
 		for _, interval := range change.after {
 			elements = appendNftBoundary(elements, interval.first, false)
 			if interval.last < math.MaxUint32 {
 				elements = appendNftBoundary(elements, interval.last+1, true)
 			}
 			if len(elements) >= 16*1024-36 {
-				writeElements()
+				packet = appendNftSetElements(packet, attrs, elements)
+				elements = elements[:0]
 			}
 		}
-		writeElements()
+		packet = appendNftSetElements(packet, attrs, elements)
 	}
-	return appendNftBatchMessage(packet, batchEnd, syscall.NLM_F_ACK, 2, 0, nil)
+	return endNftSetBatch(packet)
+}
+
+func linuxApplyNftWANExclusions(input io.Reader, generation uint32) error {
+	const nested, ifNameBytes = 1 << 15, 16 // IFNAMSIZ, including NUL padding.
+	attrs := appendNftStringAttr(nil, 1, "clash")
+	attrs = appendNftStringAttr(attrs, 2, wanInterceptSet)
+	packet := beginNftSetBatch(generation)
+	packet = appendNftBatchMessage(packet, nftSetElemDel, 0, 1, nftFamilyInet, attrs)
+	var elements []byte
+	scanner := bufio.NewScanner(input)
+	for scanner.Scan() {
+		name := scanner.Text()
+		if name == "" || name == "lo" || name == "clash-tun" {
+			continue
+		}
+		if !nftInterfaceName.MatchString(name) {
+			return fmt.Errorf("invalid interface in WAN exclusions")
+		}
+		elements = appendNftAttrHeader(elements, nested|1, 8+ifNameBytes)
+		elements = appendNftAttrHeader(elements, nested|1, 4+ifNameBytes)
+		elements = appendNftAttrHeader(elements, 1, ifNameBytes)
+		start := len(elements)
+		elements = append(elements, make([]byte, ifNameBytes)...)
+		copy(elements[start:], name)
+		if len(elements) >= 16*1024 {
+			packet = appendNftSetElements(packet, attrs, elements)
+			elements = elements[:0]
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	packet = appendNftSetElements(packet, attrs, elements)
+	return sendNftSetBatch(endNftSetBatch(packet))
 }
 
 func linuxApplyNftSetUpdate(input io.Reader, generation uint32) error {
@@ -147,7 +190,10 @@ func linuxApplyNftSetUpdate(input io.Reader, generation uint32) error {
 	if err != nil || len(changes) == 0 {
 		return err
 	}
-	packet := nftSetUpdateBatch(changes, generation)
+	return sendNftSetBatch(nftSetUpdateBatch(changes, generation))
+}
+
+func sendNftSetBatch(packet []byte) error {
 	fd, err := openNftNetlink()
 	if err != nil {
 		return err
