@@ -2784,8 +2784,8 @@ force_dns_wan_devices() {
 }
 
 read_live_wan_policy() {
-    local kind="$1" name="$2" contents objects
-    if contents=$(nft -s list "$kind" inet clash "$name" 2>/dev/null); then
+    local kind="$1" name="$2" handles="${3:-}" contents objects
+    if contents=$(nft ${handles:+-a} -s list "$kind" inet clash "$name" 2>/dev/null); then
         printf '%s\n' "$contents"
         return 0
     fi
@@ -2833,45 +2833,60 @@ force_dns_wan_exclusions() {
 }
 
 force_dns_wan_rules() {
-    local iface="$1"
+    local iface="$1" proto
     case "$iface" in ''|lo|clash-tun|*[!A-Za-z0-9_.:-]*) return 0 ;; esac
     # An accept verdict ends only this ASClash NAT hook; later fw4
     # hooks still enforce their own policy. Returning from the regular
     # chain would continue in the caller and redirect this packet.
-    printf 'add rule inet clash dns_wan_guard iifname "%s" meta nfproto ipv4 udp dport 53 counter accept comment "asclash-force-dns-wan"\n' "$iface"
-    printf 'add rule inet clash dns_wan_guard iifname "%s" meta nfproto ipv4 tcp dport 53 counter accept comment "asclash-force-dns-wan"\n' "$iface"
+    for proto in ${2:-udp tcp}; do
+        printf 'add rule inet clash dns_wan_guard iifname "%s" meta nfproto ipv4 %s dport 53 counter accept comment "asclash-force-dns-wan"\n' \
+            "$iface" "$proto"
+    done
 }
 
 # Reconcile only the dedicated guard, atomically and under the rules lock.
 refresh_force_dns_wan_unlocked() {
-    local known routes desired iface reset=false missing="" read_rc=0
-    known=$(force_dns_known_wan_devices) || read_rc=$?
+    local chain guards known routes desired changes action iface proto read_rc=0
+    chain=$(read_live_wan_policy chain dns_wan_guard handles) || read_rc=$?
     [ "$read_rc" -ne 2 ] || return 0
     [ "$read_rc" -eq 0 ] || return 1
+    guards=$(printf '%s\n' "$chain" | awk '
+        /^[[:space:]]*iifname "[A-Za-z0-9_.:-]+" meta nfproto ipv4 (udp|tcp) dport 53 counter accept comment "asclash-force-dns-wan" # handle [1-9][0-9]*[[:space:]]*$/ {
+            gsub(/"/, "", $2)
+            print $2, $6, $NF
+        }
+    ') || return 1
+    known=$(printf '%s\n' "$guards" | awk 'NF && !seen[$1]++ { print $1 }') || return 1
     routes=$(force_dns_wan_devices) || return 1
     desired=$(force_dns_wan_exclusions "$routes" "$known") || return 1
-    for iface in $known; do
-        if ! printf '%s\n' "$desired" | grep -Fxq -- "$iface"; then
-            reset=true
-            break
-        fi
-    done
-    if [ "$reset" = true ]; then
-        {
-            printf '%s\n' 'flush chain inet clash dns_wan_guard'
-            for iface in $desired; do force_dns_wan_rules "$iface"; done
-        } | nft -f -
-        return $?
-    fi
-    for iface in $desired; do
-        if ! printf '%s\n' "$known" | grep -Fxq -- "$iface"; then
-            missing="${missing:+$missing }$iface"
-        fi
-    done
-    [ -n "$missing" ] || return 0
-    for iface in $missing; do
-        force_dns_wan_rules "$iface"
-    done | nft -f -
+    changes=$(printf '%s\n' "$guards" | awk -v desired="$desired" '
+        BEGIN {
+            count = split(desired, ordered, "\n")
+            for (i = 1; i <= count; i++) keep[ordered[i]] = 1
+        }
+        NF {
+            if (!($1 in keep)) print "delete", $3
+            else present[$1, $2] = 1
+        }
+        END {
+            for (i = 1; i <= count; i++) {
+                iface = ordered[i]
+                if (!((iface, "udp") in present)) print "add", iface, "udp"
+                if (!((iface, "tcp") in present)) print "add", iface, "tcp"
+            }
+        }
+    ') || return 1
+    [ -n "$changes" ] || return 0
+    {
+        while read -r action iface proto; do
+            case "$action" in
+                delete) printf 'delete rule inet clash dns_wan_guard handle %s\n' "$iface" ;;
+                add) force_dns_wan_rules "$iface" "$proto" ;;
+            esac
+        done <<EOF
+$changes
+EOF
+    } | nft -f -
 }
 
 refresh_force_dns_wan() {

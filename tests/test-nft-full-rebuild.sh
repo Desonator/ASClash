@@ -20,7 +20,7 @@ case "$*" in
     "-s list set inet clash wan_intercept_exclusions")
         [ "${FAIL_WAN_READ:-}" != set ] || exit 1
         ;;
-    "-s list chain inet clash dns_wan_guard")
+    "-s list chain inet clash dns_wan_guard"|"-a -s list chain inet clash dns_wan_guard")
         [ "${FAIL_WAN_READ:-}" != chain ] || exit 1
         ;;
     "-f "*) batch="$2" ;;

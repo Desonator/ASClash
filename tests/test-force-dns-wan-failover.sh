@@ -167,14 +167,37 @@ unshare -Urn sh -eu -c '
     assert_guard wan-old wan-backup wan-new
     unset -f nft
     nft -s list chain inet clash dns_wan_guard > "$1/old-guard"
+    nft -a -s list chain inet clash dns_wan_guard | grep -F "iifname \"wan-backup\"" > "$1/backup-before"
+    nft add rule inet clash dns_wan_guard counter comment fixture-custom
+    nft() {
+        if [ "$1" = -f ]; then
+            command nft add rule inet clash dns_wan_guard counter comment fixture-late || return 1
+        fi
+        command nft "$@"
+    }
     refresh_force_dns_wan_unlocked
+    unset -f nft
     assert_guard wan-backup wan-new
+    for fixture in fixture-custom fixture-late; do
+        if ! nft -s list chain inet clash dns_wan_guard | grep -Fq "$fixture"; then
+            echo "DNS WAN refresh erased $fixture" >&2
+            exit 1
+        fi
+    done
+    nft -a -s list chain inet clash dns_wan_guard | grep -F "iifname \"wan-backup\"" | cmp - "$1/backup-before"
     if force_dns_known_wan_devices | grep -Fxq wan-old; then exit 1; fi
     if nft -s list chain inet clash dns_redirect | grep -Fq "iifname \"wan-old\""; then
         echo "The reassigned LAN still bypasses forced DNS through a static WAN rule" >&2
         exit 1
     fi
     nft -s list chain inet clash dns_redirect | cmp - "$1/rules-before"
+    udp_handle=$(nft -a -s list chain inet clash dns_wan_guard |
+        awk "/iifname \"wan-new\" .*udp dport 53/ { print \$NF }")
+    tcp_before=$(nft -a -s list chain inet clash dns_wan_guard | grep -F "iifname \"wan-new\"" | grep -F "tcp dport 53")
+    nft delete rule inet clash dns_wan_guard handle "$udp_handle"
+    refresh_force_dns_wan_unlocked
+    assert_guard wan-new
+    nft -a -s list chain inet clash dns_wan_guard | grep -Fxq "$tcp_before"
 
     # A staged rebuild still reads the previous live chain until commit.
     MODE=explicit
