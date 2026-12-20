@@ -376,13 +376,15 @@ unshare -Urn sh -eu -c '
             return 1
         fi
         if [ "$*" = "-f -" ] &&
-            { [ "${TEST_REJECT_REPLACE:-false}" = true ] || [ "${TEST_REJECT_SUSPEND:-false}" = true ]; }; then
+            { [ "${TEST_REJECT_REPLACE:-false}" = true ] || [ "${TEST_REJECT_SUSPEND:-false}" = true ] ||
+              [ "${TEST_INTERRUPT_SUSPEND:-false}" = true ]; }; then
             cat > "$w/test-batch"
             if { [ "${TEST_REJECT_REPLACE:-false}" = true ] && grep -q "^replace rule inet clash mangle " "$w/test-batch"; } ||
                { [ "${TEST_REJECT_SUSPEND:-false}" = true ] && grep -qx "flush chain inet clash device_bypass" "$w/test-batch"; }; then
                 printf "%s\n" "delete chain inet clash nonexistent_for_test" >> "$w/test-batch"
             fi
-            command "$nft_bin" "$@" < "$w/test-batch"
+            command "$nft_bin" "$@" < "$w/test-batch" || return $?
+            if [ "${TEST_INTERRUPT_SUSPEND:-false}" = true ]; then return 143; fi
         else
             command "$nft_bin" "$@"
         fi
@@ -461,6 +463,18 @@ unshare -Urn sh -eu -c '
             echo "Unreadable nft table was treated as absent" >&2; exit 1
         fi
         [ ! -e "$w/suspended" ]
+        mv() {
+            if [ "${TEST_REJECT_MARKER:-false}" = true ]; then return 1; fi
+            command mv "$@"
+        }
+        if TEST_REJECT_MARKER=true disable_device_bypass_unlocked wan-only; then
+            echo "DIRECT reported suspension despite a failed marker write" >&2; exit 1
+        fi
+        [ ! -e "$w/suspended" ]
+        if ! nft list chain inet clash device_bypass_dns | cmp "$w/dns-rules-before" -; then
+            echo "Failed marker write changed live DIRECT rules" >&2; exit 1
+        fi
+        [ -e "$GROUPED_REFRESH_POLICY_FILE" ]
         if TEST_REJECT_SUSPEND=true disable_device_bypass_unlocked wan-only 2>"$w/suspend-failed"; then
             echo "DIRECT reported suspension despite a rejected nft transaction" >&2; exit 1
         fi
@@ -475,8 +489,11 @@ unshare -Urn sh -eu -c '
         fi
         [ "$(cat "$w/suspended")" = suspended ]
         nft list chain inet clash device_bypass_dns | cmp "$w/dns-rules-before" -
-        disable_device_bypass_unlocked wan-only
+        if TEST_INTERRUPT_SUSPEND=true disable_device_bypass_unlocked wan-only; then
+            echo "DIRECT reported success after an interrupted nft submission" >&2; exit 1
+        fi
         [ "$(cat "$w/suspended")" = wan-only ] && [ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
+        if nft list chain inet clash device_bypass_dns | grep -q "redirect"; then exit 1; fi
         disable_device_bypass_unlocked
         [ "$(cat "$w/suspended")" = wan-only ]
         for protocol in udp tcp; do
