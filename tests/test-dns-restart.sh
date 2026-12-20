@@ -99,6 +99,7 @@ start() {
     stop_device_bypass_dns() { record bypass; [ "${bypass_fail:-false}" = false ]; }
     nft() { printf '%s\n' "${tables:-}"; }
     mock_clash_rules() {
+        [ "$*" != cleanup-dns-guards ] || return 0
         [ "$*" = recover-orphaned-policy-routes ] || return 1
         if [ "${orphan_routes:-false}" = true ]; then record orphan-routes; fi
         [ "${orphan_routes_fail:-false}" = false ]

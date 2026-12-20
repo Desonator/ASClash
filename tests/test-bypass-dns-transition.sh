@@ -29,6 +29,7 @@ sed -e "s@/usr/sbin/dnsmasq@$DNSMASQ_BIN@g" \
     -e "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns-watch" > "$work/watch"
 sed -n -e '/^apply_nft_device_bypass() {/,/^}/p' -e '/^cleanup_dns_guards() {/,/^}/p' \
+    -e '/^read_dns_guard_handle() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/functions"
 mkdir "$work/bin"
 cat > "$work/bin/nft" <<'EOF'
@@ -192,6 +193,28 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     fi
     nft list table inet "asclash_dns_guard_$peer" >/dev/null
     nft list table inet asclash_dns_guard_99999999 >/dev/null
+    for race in read delete replace; do
+        candidate=asclash_dns_guard_99999998
+        command nft "create table inet $candidate { comment \"asclash-wan-dns-guard\"; }"
+        nft() {
+            case "$race:$*" in
+                "read:-a -t list table inet $candidate"|"delete:delete table inet handle "*|"replace:delete table inet handle "*)
+                    command nft delete table inet "$candidate" || return 1
+                    if [ "$race" = replace ]; then
+                        command nft "create table inet $candidate { comment \"other owner\"; }" || return 1
+                    fi
+                    ;;
+            esac
+            command nft "$@"
+        }
+        cleanup_dns_guards
+        unset -f nft
+        if [ "$race" = replace ]; then
+            nft list table inet "$candidate" | grep -Fq "\"other owner\""
+        elif nft list table inet "$candidate" >/dev/null 2>&1; then
+            exit 1
+        fi
+    done
 
     sh ./watch --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
         --listen-address=127.0.0.1 --bind-interfaces --port="$DEVICE_BYPASS_DNS_PORT" \

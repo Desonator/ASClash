@@ -16,6 +16,8 @@ recover_bypass_dns_lan() { :; }
 request_dns_guard_check() { :; }
 CLASH_DIR=$work
 CLASH_RULES=$work/no-rules
+printf '%s\n' '#!/bin/sh' 'test "$*" = cleanup-dns-guards' > "$CLASH_RULES"
+chmod +x "$CLASH_RULES"
 DNS_COLD_RETRY=$work/cold-retry
 DNS_HEALTH_FILE=$work/health
 DNS_BACKUP_FILE=$work/dns-backup

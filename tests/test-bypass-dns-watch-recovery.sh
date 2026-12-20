@@ -18,7 +18,10 @@ sed -n '/^start_service() {/,/^}/p' "$bypass" |
 cat > "$work/rules" <<'RULES'
 #!/bin/sh
 case "$*" in
-    cleanup-dns-guards) touch "$FIXTURE/guard-cleanup" ;;
+    cleanup-dns-guards)
+        touch "$FIXTURE/guard-cleanup"
+        [ ! -e "$FIXTURE/guard-cleanup-failed" ] || exit 9
+        ;;
     device-bypass-selected) test -f "$FIXTURE/selected" ;;
     'wan-dns-ready loopback') test -f "$FIXTURE/owned" && test ! -f "$FIXTURE/degraded" ;;
     wan-dns-owned-loopback) test -f "$FIXTURE/owned" ;;
@@ -333,4 +336,23 @@ test "$rc" -eq 2
 test "$(cat "$work/calls")" = restore-nft
 test ! -e "$marker"
 assert_watch_state error
+printf '%s\n' suspended > "$marker"
+: > "$work/guard-cleanup-failed"
+: > "$work/calls"
+rc=0
+recover_core watch || rc=$?
+if [ "$rc" -eq 0 ]; then
+    echo 'Recovery watcher ignored a failed DNS guard cleanup' >&2
+    exit 1
+fi
+test "$rc" -eq 9
+test "$(cat "$work/calls")" = restore-nft
+test ! -e "$marker"
+assert_watch_state error
+rc=0
+GUARD_SIGNAL_RC=6 recover_core watch || rc=$?
+test "$rc" -eq 6
+rm "$work/guard-cleanup-failed"
+recover_core watch
+assert_watch_state monitoring
 echo 'DIRECT DNS returns without hotplug and a failed nft restore retries without replacing the listener.'

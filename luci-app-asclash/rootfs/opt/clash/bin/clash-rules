@@ -3288,8 +3288,27 @@ apply_nft_device_bypass() {
     } | nft -f -
 }
 
+read_dns_guard_handle() {
+    local table="$1" require_owner="$2" snapshot tables
+    if ! snapshot=$(nft -a -t list table inet "$table" 2>/dev/null); then
+        tables=$(nft -t list tables) || return 1
+        if printf '%s\n' "$tables" | grep -Fxq "table inet $table"; then return 1; fi
+        return 2
+    fi
+    printf '%s\n' "$snapshot" | awk -v name="$table" -v require_owner="$require_owner" '
+        $1 == "table" && $2 == "inet" && $3 == name && $4 == "{" &&
+            $5 == "#" && $6 == "handle" && $7 ~ /^[1-9][0-9]*$/ { handle = $7 }
+        /^\tcomment "asclash-wan-dns-guard"[[:space:]]*$/ { owned = 1 }
+        END {
+            if (require_owner == "true" && !owned) exit
+            if (handle == "") exit 1
+            print handle
+        }
+    '
+}
+
 cleanup_dns_guards() {
-    local tables candidates table pid snapshot handle rc=0
+    local tables candidates table pid handle current read_rc rc=0
     [ -d "/proc/$$" ] || return 1
     tables=$(nft -t list tables) || return 1
     candidates=$(printf '%s\n' "$tables" |
@@ -3297,19 +3316,23 @@ cleanup_dns_guards() {
     for table in $candidates; do
         pid=${table#asclash_dns_guard_}
         [ ! -d "/proc/$pid" ] || continue
-        if ! snapshot=$(nft -a -t list table inet "$table" 2>/dev/null); then
-            rc=1
-            continue
-        fi
-        handle=$(printf '%s\n' "$snapshot" | awk -v name="$table" '
-            $1 == "table" && $2 == "inet" && $3 == name && $4 == "{" &&
-                $5 == "#" && $6 == "handle" && $7 ~ /^[1-9][0-9]*$/ { handle = $7 }
-            /^\tcomment "asclash-wan-dns-guard"[[:space:]]*$/ { owned = 1 }
-            END { if (owned && handle != "") print handle }
-        ') || return 1
+        read_rc=0
+        handle=$(read_dns_guard_handle "$table" true) || read_rc=$?
+        case "$read_rc" in
+            0) ;;
+            2) continue ;;
+            *) rc=1; continue ;;
+        esac
         [ -n "$handle" ] && [ ! -d "/proc/$pid" ] || continue
         # A new table with the same name must survive a concurrent replacement.
-        nft delete table inet handle "$handle" || rc=1
+        nft delete table inet handle "$handle" 2>/dev/null && continue
+        read_rc=0
+        current=$(read_dns_guard_handle "$table" false) || read_rc=$?
+        case "$read_rc" in
+            0) [ "$current" != "$handle" ] || rc=1 ;;
+            2) ;; # Already removed by another operation.
+            *) rc=1 ;;
+        esac
     done
     return "$rc"
 }
