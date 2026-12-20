@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-asclash
-PKG_VERSION:=4.9.1.1
+PKG_VERSION:=4.9.1.2
 PKG_RELEASE:=1
 PKG_MAINTAINER:=Desonator <https://github.com/Desonator>
 
@@ -13,7 +13,8 @@ PKG_MAINTAINER:=Desonator <https://github.com/Desonator>
 PKG_FILE_MODES:=/etc/init.d/clash:root:root:0755
 
 LUCI_TITLE:=ASClash LuCI Support
-LUCI_DEPENDS:=+luci-base +coreutils-base64 +firewall4 +kmod-nft-tproxy +kmod-tun +curl
+# Policy snapshots need the numeric route protocol from iproute2.
+LUCI_DEPENDS:=+luci-base +coreutils-base64 +firewall4 +kmod-nft-tproxy +kmod-tun +curl +ip
 LUCI_PKGARCH:=$(ARCH_PACKAGES)
 
 PKG_BUILD_DEPENDS:=luci-base/host
@@ -107,6 +108,9 @@ define Package/$(PKG_NAME)/install
 
 	$(INSTALL_DIR) $(1)/opt/clash
 	$(INSTALL_DATA) ./rootfs/opt/clash/config.yaml $(1)/opt/clash/
+
+	$(INSTALL_DIR) $(1)/usr/share/nftables.d/ruleset-post
+	$(INSTALL_DATA) ./rootfs/usr/share/nftables.d/ruleset-post/90-asclash-tun.nft $(1)/usr/share/nftables.d/ruleset-post/
 
 	$(INSTALL_DIR) $(1)/usr/share/asclash/default-ui
 	$(CP) ./rootfs/opt/clash/ui/* $(1)/usr/share/asclash/default-ui/
@@ -280,17 +284,48 @@ fi
 	# Arm the procd timer on upgrades even if the running core is kept.
 	/etc/init.d/clash recover_watch_sync || exit 1
 	# Retain the firewall list refresh; migrate only our exact old job.
-	CRON_FILE="/etc/crontabs/root"
+	CRON_ENTRY="/etc/crontabs/root"
+	CRON_RETRY="/var/run/asclash-source-cron.retry"
 	CRON_RULES="*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1"
 	CRON_RECOVER="* * * * * [ -x /etc/init.d/clash ] && /etc/init.d/clash recover_core >/dev/null 2>&1"
 
 	(
 		exec 9>>/var/run/asclash-source-cron.flock || exit 1
 		flock 9 || exit 1
+		CRON_LINKED=false
+		[ ! -L "$$CRON_ENTRY" ] || CRON_LINKED=true
+		CRON_FILE=$$(readlink -fn "$$CRON_ENTRY" && printf '.') || exit 1
+		CRON_FILE=$${CRON_FILE%.}
+		[ "$$CRON_LINKED" != true ] || [ -f "$$CRON_FILE" ] || exit 1
+		cron_destination_matches() {
+			CRON_CURRENT=$$(readlink -fn "$$CRON_ENTRY" && printf '.') || return 1
+			[ "$${CRON_CURRENT%.}" = "$$CRON_FILE" ] && [ ! -L "$$CRON_FILE" ] || return 1
+			case "$$CRON_LINKED" in
+				true) [ -L "$$CRON_ENTRY" ] && [ -f "$$CRON_FILE" ] ;;
+				*) [ ! -L "$$CRON_ENTRY" ] && { [ ! -e "$$CRON_ENTRY" ] || [ -f "$$CRON_ENTRY" ]; } ;;
+			esac
+		}
 		[ -f "$$CRON_FILE" ] || touch "$$CRON_FILE" || exit 1
 		CRON_SNAPSHOT=""
 		CRON_STAGE=""
 		CRON_PUBLISHED=""
+		cron_metadata() {
+			local listing
+			listing=$$(LC_ALL=C ls -ldn -- "$$1") || return 1
+			printf '%s\\n' "$$listing" | awk '
+				NR == 1 && NF >= 4 && $$3 ~ /^[0-9]+$$/ && $$4 ~ /^[0-9]+$$/ {
+					print $$1 ":" $$3 ":" $$4
+					ok = 1
+				}
+				END { if (!ok) exit 1 }
+			'
+		}
+		cron_matches_file() {
+			local saved current
+			cmp -s "$$1" "$$CRON_FILE" || return 1
+			saved=$$(cron_metadata "$$1") && current=$$(cron_metadata "$$CRON_FILE") || return 1
+			[ "$$saved" = "$$current" ] && cron_destination_matches
+		}
 		trap 'rm -f "$$CRON_SNAPSHOT" "$$CRON_STAGE" "$$CRON_PUBLISHED"' EXIT
 		CRON_SNAPSHOT="$$(mktemp "$$CRON_FILE.asclash-prev.XXXXXX")" || exit 1
 		CRON_STAGE="$$(mktemp "$$CRON_FILE.asclash.XXXXXX")" || exit 1
@@ -305,16 +340,20 @@ fi
 		if ! cmp -s "$$CRON_STAGE" "$$CRON_SNAPSHOT"; then
 			CRON_PUBLISHED="$$(mktemp "$$CRON_FILE.asclash-published.XXXXXX")" || exit 1
 			cp -p "$$CRON_STAGE" "$$CRON_PUBLISHED" || exit 1
-			cmp -s "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
+			: > "$$CRON_RETRY" || exit 1
+			cron_matches_file "$$CRON_SNAPSHOT" || exit 1
 			mv -f "$$CRON_STAGE" "$$CRON_FILE" || exit 1
+		fi
+		if [ -e "$$CRON_RETRY" ]; then
 			if ! /etc/init.d/cron restart >/dev/null 2>&1; then
 				# Restore only our own write, preserving any concurrent edit.
-				if cmp -s "$$CRON_PUBLISHED" "$$CRON_FILE"; then
+				if [ -n "$$CRON_PUBLISHED" ] && cron_matches_file "$$CRON_PUBLISHED"; then
 					mv -f "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
-					/etc/init.d/cron restart >/dev/null 2>&1 || :
+					/etc/init.d/cron restart >/dev/null 2>&1 && rm -f "$$CRON_RETRY"
 				fi
 				exit 1
 			fi
+			rm -f "$$CRON_RETRY" || exit 1
 		fi
 	) || exit 1
 	/opt/clash/bin/asclash-config-save source sync-cron || exit 1
@@ -329,47 +368,92 @@ define Package/$(PKG_NAME)/postrm
 [ "$${PKG_UPGRADE:-}" != "1" ] || exit 0
 [ "$${1:-}" != "upgrade" ] || exit 0
 [ -n "$$IPKG_INSTROOT" ] || {
-	ubus call service delete '{"name":"asclash-recovery"}' >/dev/null 2>&1 || true
-	rm -f /tmp/asclash-recovery-status
+	POSTRM_RC=0
+	if WATCH_STATUS=$$(ubus call service list '{"name":"asclash-recovery"}') &&
+	   { [ "$$(printf '%s\n' "$$WATCH_STATUS" | awk '{ gsub(/[[:space:]]/, ""); printf "%s", $$0 }')" = '{}' ] ||
+	     ubus call service delete '{"name":"asclash-recovery"}' >/dev/null; }; then
+		rm -f /tmp/asclash-recovery-status || POSTRM_RC=1
+	else
+		echo "ASClash: could not stop the DNS recovery timer" >&2
+		POSTRM_RC=1
+	fi
 	# Remove the exact cron entries emitted by ASClash releases.
-	CRON_FILE="/etc/crontabs/root"
+	CRON_ENTRY="/etc/crontabs/root"
+	CRON_RETRY="/var/run/asclash-source-cron.retry"
 	(
 		exec 9>>/var/run/asclash-source-cron.flock || exit 1
 		flock 9 || exit 1
-		[ -f "$$CRON_FILE" ] || exit 0
-		CRON_SNAPSHOT=""
-		CRON_STAGE=""
-		trap 'rm -f "$$CRON_SNAPSHOT" "$$CRON_STAGE"' EXIT
-		CRON_SNAPSHOT="$$(mktemp "$$CRON_FILE.asclash-prev.XXXXXX")" || exit 1
-		CRON_STAGE="$$(mktemp "$$CRON_FILE.asclash.XXXXXX")" || exit 1
-		cp -p "$$CRON_FILE" "$$CRON_SNAPSHOT" || exit 1
-		awk '
-			BEGIN {
-				source_job = "/opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1"
-				daily = "* * * * * " source_job
-				interval = "*/15 * * * * " source_job
-				marker = " # ASCLASH:CONFIG-SOURCE"
-				rules = "*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1"
-				recover = "* * * * * [ -x /etc/init.d/clash ] && /etc/init.d/clash recover_core >/dev/null 2>&1"
-			}
-			$$0 != rules && $$0 != recover && $$0 != daily && $$0 != interval &&
-			$$0 != daily marker && $$0 != interval marker
-		' "$$CRON_SNAPSHOT" > "$$CRON_STAGE" || exit 1
-		cmp -s "$$CRON_STAGE" "$$CRON_SNAPSHOT" && exit 0
-		cmp -s "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
-		mv -f "$$CRON_STAGE" "$$CRON_FILE" || exit 1
-		/etc/init.d/cron restart >/dev/null 2>&1
-	) || true
+		CRON_LINKED=false
+		[ ! -L "$$CRON_ENTRY" ] || CRON_LINKED=true
+		CRON_FILE=$$(readlink -fn "$$CRON_ENTRY" && printf '.') || exit 1
+		CRON_FILE=$${CRON_FILE%.}
+		[ "$$CRON_LINKED" != true ] || [ -f "$$CRON_FILE" ] || exit 1
+		cron_destination_matches() {
+			CRON_CURRENT=$$(readlink -fn "$$CRON_ENTRY" && printf '.') || return 1
+			[ "$${CRON_CURRENT%.}" = "$$CRON_FILE" ] && [ ! -L "$$CRON_FILE" ] || return 1
+			case "$$CRON_LINKED" in
+				true) [ -L "$$CRON_ENTRY" ] && [ -f "$$CRON_FILE" ] ;;
+				*) [ ! -L "$$CRON_ENTRY" ] && { [ ! -e "$$CRON_ENTRY" ] || [ -f "$$CRON_ENTRY" ]; } ;;
+			esac
+		}
+		cron_metadata() {
+			local listing
+			listing=$$(LC_ALL=C ls -ldn -- "$$1") || return 1
+			printf '%s\\n' "$$listing" | awk '
+				NR == 1 && NF >= 4 && $$3 ~ /^[0-9]+$$/ && $$4 ~ /^[0-9]+$$/ {
+					print $$1 ":" $$3 ":" $$4
+					ok = 1
+				}
+				END { if (!ok) exit 1 }
+			'
+		}
+		if [ -f "$$CRON_FILE" ]; then
+			CRON_SNAPSHOT=""
+			CRON_STAGE=""
+			trap 'rm -f "$$CRON_SNAPSHOT" "$$CRON_STAGE"' EXIT
+			CRON_SNAPSHOT="$$(mktemp "$$CRON_FILE.asclash-prev.XXXXXX")" || exit 1
+			CRON_STAGE="$$(mktemp "$$CRON_FILE.asclash.XXXXXX")" || exit 1
+			cp -p "$$CRON_FILE" "$$CRON_SNAPSHOT" || exit 1
+			cp -p "$$CRON_SNAPSHOT" "$$CRON_STAGE" || exit 1
+			awk '
+				BEGIN {
+					source_job = "/opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1"
+					daily = "* * * * * " source_job
+					interval = "*/15 * * * * " source_job
+					marker = " # ASCLASH:CONFIG-SOURCE"
+					rules = "*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1"
+					recover = "* * * * * [ -x /etc/init.d/clash ] && /etc/init.d/clash recover_core >/dev/null 2>&1"
+				}
+				$$0 != rules && $$0 != recover && $$0 != daily && $$0 != interval &&
+				$$0 != daily marker && $$0 != interval marker
+			' "$$CRON_SNAPSHOT" > "$$CRON_STAGE" || exit 1
+			if ! cmp -s "$$CRON_STAGE" "$$CRON_SNAPSHOT"; then
+				: > "$$CRON_RETRY" || exit 1
+				cmp -s "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
+				CRON_SAVED_ATTRS=$$(cron_metadata "$$CRON_SNAPSHOT") || exit 1
+				CRON_CURRENT_ATTRS=$$(cron_metadata "$$CRON_FILE") || exit 1
+				[ "$$CRON_SAVED_ATTRS" = "$$CRON_CURRENT_ATTRS" ] && cron_destination_matches || exit 1
+				mv -f "$$CRON_STAGE" "$$CRON_FILE" || exit 1
+			fi
+		fi
+		if [ -e "$$CRON_RETRY" ]; then
+			/etc/init.d/cron restart >/dev/null 2>&1 && rm -f "$$CRON_RETRY"
+		fi
+	) || {
+		echo "ASClash: could not clean up scheduled cron jobs" >&2
+		POSTRM_RC=1
+	}
 
 	rm -f /opt/clash/ruleset
-	rm -f /opt/clash/.dns_backup
+	# Keep a remaining .dns_backup for recovery if DNS rollback failed.
 	rm -rf /tmp/clash
 	rm -rf /www/luci-static/resources/view/asclash /www/luci-static/resources/view/ssclash
 	rm -f /usr/lib/lua/luci/i18n/asclash.*.lmo /usr/lib/lua/luci/i18n/ssclash.*.lmo
 	rm -f /opt/clash/.config.yaml.upgrade.bak
 	rm -f /etc/hotplug.d/iface/40-clash
 	rm -f /etc/hotplug.d/net/99-clash-tun
-	rm -f /etc/apk/protected_paths.d/asclash.list /etc/apk/protected_paths.d/ssclash.list
+	rm -f /etc/apk/protected_paths.d/asclash.list /etc/apk/protected_paths.d/ssclash.list || exit 1
+	exit "$$POSTRM_RC"
 }
 endef
 

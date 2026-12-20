@@ -6,8 +6,10 @@ const assert = require('node:assert/strict');
 
 const sourcePath = path.join(__dirname, '..', 'luci-app-asclash', 'rootfs', 'www', 'luci-static', 'resources', 'view', 'asclash', 'kernel.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
-const { interceptionCounters, observedTrafficScope, accumulateTrafficScope, trafficPollInterval } = new Function(source.slice(
-	source.indexOf('function interceptionCounters('), source.indexOf('async function updateRuntimeBadges(')) +
+const trafficUtils = fs.readFileSync(path.join(path.dirname(sourcePath), 'utils.js'), 'utf8');
+const { interceptionCounters, observedTrafficScope, accumulateTrafficScope, trafficPollInterval } = new Function(
+	trafficUtils.slice(trafficUtils.indexOf('function interceptionCounters('), trafficUtils.indexOf('function createInlineAlert(')) +
+	source.slice(source.indexOf('const TRAFFIC_WARMUP_MS'), source.indexOf('async function updateRuntimeBadges(')) +
 	'\nreturn { interceptionCounters, observedTrafficScope, accumulateTrafficScope, trafficPollInterval };')();
 const traffic = (core, direct, chain = 7) => interceptionCounters(
 	'chain traffic_observation { # handle ' + chain + '\n' +
@@ -209,8 +211,6 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 				} };
 			},
 			getClashRunning: async () => getServiceState?.() ?? null,
-			getRecoveryStatus: async () => ({ state: 'inactive' }),
-			recoveryStatusLabel: status => status.state,
 			runClashServiceAction,
 			detectMihomoArchitecture: detectArchitecture,
 			findMihomoReleaseAsset: release => release?.compatible ? { browser_download_url: release.url } : null
@@ -232,7 +232,7 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 		ui: { addNotification() {} }
 	};
 	const makeSection = new Function(...Object.keys(dependencies),
-		source.slice(source.indexOf('function normalizeVersion('), source.indexOf('function interceptionCounters(')) +
+		source.slice(source.indexOf('function normalizeVersion('), source.indexOf('const { interceptionCounters,')) +
 		source.slice(end, source.lastIndexOf('return L.Class.extend(')) + '\nreturn createKernelManagementSection;');
 	elements.set('kernel layout', makeSection(...Object.values(dependencies))());
 	await new Promise(setImmediate);
@@ -259,9 +259,9 @@ async function checkServiceAndKernelLayout() {
 	});
 	const { kernelSection: kernel, serviceControls: [badges, actions], serviceAlert } = elements.get('kernel layout');
 	assert.equal(elements.has('Clash Service'), false);
-	assert.equal(badges.children.length, 3);
+	assert.equal(badges.children.length, 2);
 	assert.ok(badges.children.every(badge => badge.tag === 'span'));
-	const [serviceBadge, trafficBadge, recoveryBadge] = badges.children;
+	const [serviceBadge, trafficBadge] = badges.children;
 	const [[heading, kernelBadge], kernelActions] = kernel.children[0].children.map(group => group.children);
 	assert.equal(heading.textContent, 'Installed kernel');
 	assert.equal(kernelBadge.tag, 'span');
@@ -269,7 +269,6 @@ async function checkServiceAndKernelLayout() {
 	assert.match(trafficBadge.attributes.style, /background-color:#777;/);
 	assert.equal(trafficBadge.attributes.style, serviceBadge.attributes.style);
 	assert.equal(trafficBadge.attributes.style, kernelBadge.attributes.style);
-	assert.match(recoveryBadge.attributes.style, /display:none;/);
 	assert.deepEqual(actions.children, [elements.get('Restart Service'), elements.get('Start Service')]);
 	assert.equal(serviceAlert, elements.get('service alerts'));
 	assert.equal(kernel.children[1], elements.get('Checking kernel status...'));

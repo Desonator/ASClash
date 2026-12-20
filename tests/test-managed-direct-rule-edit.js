@@ -149,14 +149,17 @@ async function checkSettingsRestart() {
     const alerts = [];
     const checked = [{ value: 'wan' }];
     const saveFeedback = [];
+    const observed = [];
     let result = null;
     let liveReject = false;
+    let ipv4Only = true;
     const mocks = {
         fs: {
             exec: async (command, args) => {
                 assert.equal(command, '/usr/sbin/nft');
                 assert.deepEqual(args, ['list', 'chain', 'inet', 'clash', 'CLASH_MARK']);
-                return { code: 0, stdout: 'chain CLASH_MARK {\n' + (liveReject ? '\tudp dport 443 reject\n' : '') + '}' };
+                const rule = ipv4Only ? 'udp dport 443 reject with icmp port-unreachable' : 'udp dport 443 reject';
+                return { code: 0, stdout: 'chain CLASH_MARK {\n' + (liveReject ? '\t' + rule + '\n' : '') + '}' };
             }
         },
         L: { resolveDefault: (promise, fallback) => promise.catch(() => fallback) },
@@ -172,6 +175,7 @@ async function checkSettingsRestart() {
             return result;
         } },
         showSaveFeedback: () => saveFeedback.push('updated'),
+        recordActiveQuic: blocked => observed.push(blocked),
         detectLanBridge: async () => 'br-lan', detectWanInterface: async () => 'wan',
         modeSelector: { querySelector: () => ({ value: 'exclude' }) },
         autoDetectOptions: { querySelector: () => ({ checked: false }) },
@@ -192,6 +196,9 @@ async function checkSettingsRestart() {
     liveReject = true;
     assert.equal(await quicPolicyNeedsRestart(false), true);
     assert.equal(await quicPolicyNeedsRestart(true), false);
+    ipv4Only = false;
+    assert.equal(await quicPolicyNeedsRestart(true), false);
+    ipv4Only = true;
     liveReject = false;
 
     await restart.click();
@@ -209,6 +216,7 @@ async function checkSettingsRestart() {
     await restart.click();
     assert.equal(isPending(), false);
     assert.deepEqual(saveFeedback, ['updated', 'updated']);
+    assert.deepEqual(observed, [true, false]);
     assert.deepEqual(checked, [{ value: 'wan-backup' }]);
     assert.equal(alerts.at(-1).tone, 'success');
     assert.equal(mocks.saveButton.disabled, false);
@@ -234,9 +242,11 @@ function checkInterfaceClearPlacement() {
 		return buttonContainer;`);
 	const actions = makeButtons((tag, attrs, children) => ({ tag, attrs, children }), text => text,
 		selector, { children: 'Save Settings' }, { element: {} }, { element: {} });
-	assert.equal(selector.clear.children, 'Clear All Interfaces');
-	assert.deepEqual(actions.children[0].children.map(button => button.children), ['Save Settings', 'Restart Service']);
-	selector.clear.attrs.click();
+	assert.equal(selector.clear.attrs.class, 'asclash-settings-actions');
+	assert.equal(selector.clear.children.children, 'Clear All Interfaces');
+	assert.deepEqual(actions.children.find(child => child.attrs.class === 'asclash-settings-actions')
+		.children.map(button => button.children), ['Save Settings', 'Restart Service']);
+	selector.clear.children.attrs.click();
 	assert.deepEqual(entries.map(entry => [entry.checked, entry.nextElementSibling.style.borderColor]),
 		[[false, 'default'], [false, 'auto']]);
 }
@@ -253,7 +263,8 @@ async function checkFlowOffloadControls() {
     const end = source.indexOf('function createProxyModeSection(', start);
     const create = new Function('E', '_', 'fs', 'view_asclash_utils', 'settingsFaq', 'setTimeout', 'clearTimeout', `
         const SETTINGS_DESCRIPTION_STYLE = '', SETTINGS_SUBHEADING_STYLE = '',
-            PANEL_BORDER = '', PANEL_STATUS_BG = '', PANEL_TEXT = '';
+            PANEL_BORDER = '', PANEL_STATUS_BG = '', PANEL_TEXT = '', PANEL_CARD_BG = '';
+        ${source.slice(source.indexOf('function settingsCardStyle('), source.indexOf('function settingsDisclosure('))}
         ${source.slice(start, end)}
         return createFlowOffloadControls();
     `);

@@ -4,7 +4,8 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n '/^stop_unlocked() {/,/^}/p' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/functions"
+sed -n -e '/^stop_unlocked() {/,/^}/p' -e '/^remove_nft_delta_rollback_guard() {/,/^}/p' \
+    "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/functions"
 . "$work/functions"
 
 GROUPED_REFRESH_POLICY_FILE="$work/policy"
@@ -15,7 +16,15 @@ warn() { :; }
 load_all_settings_once() { :; }
 hash() { :; }
 teardown_nft_tun_forward_rules() { record fw4-cleanup; }
-teardown_routing_rules() { record route-cleanup; }
+snapshot_nft_policy_routes() {
+    record route-snapshot
+    [ "$state" != route_error ] || return 1
+    printf '%s\n' '101|rule'
+}
+teardown_routing_rules() {
+    [ "$#" -eq 1 ] && [ "$1" = '101|rule' ] || return 1
+    record route-cleanup
+}
 remove_firewall_reload_hook() { record hook-cleanup; }
 restore_bridge_nf_call() { record bridge-cleanup; }
 nft() {
@@ -24,44 +33,69 @@ nft() {
             record list
             [ "$state" != read_error ] || return 1
             printf '%s\n' 'table inet fw4' 'table inet clash_other' 'table ip clash'
-            [ "$state" = absent ] || printf '%s\n' 'table inet clash'
+            case "$state" in absent|guard_only) ;; *) printf '%s\n' 'table inet clash' ;; esac
+            case "$state" in guard_only|guard_error) printf '%s\n' 'table inet asclash_delta_rollback_guard' ;; esac
             ;;
         "delete table inet clash")
             record delete
             [ "$state" != delete_error ]
             ;;
+        "delete table inet asclash_delta_rollback_guard")
+            record delete-guard
+            [ "$state" != guard_error ]
+            ;;
         *) return 1 ;;
     esac
 }
 
-for state in read_error delete_error absent present; do
+for state in read_error route_error delete_error absent present guard_only guard_error; do
     : > "$work/calls"
     : > "$GROUPED_REFRESH_POLICY_FILE"
     : > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
     status=0
     stop_unlocked || status=$?
     case "$state" in
-        read_error|delete_error)
+        read_error|route_error|delete_error|guard_error)
             [ "$status" -ne 0 ]
-            [ -f "$GROUPED_REFRESH_POLICY_FILE" ] && [ -f "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
-            ! grep -q cleanup "$work/calls"
+            [ -f "$GROUPED_REFRESH_POLICY_FILE" ]
+            [ -f "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+            if grep -q cleanup "$work/calls"; then
+                echo "Unexpected cleanup after $state" >&2
+                exit 1
+            fi
             ;;
         *)
             [ "$status" -eq 0 ]
-            [ ! -e "$GROUPED_REFRESH_POLICY_FILE" ] && [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+            [ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
+            [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
             grep -Fxq route-cleanup "$work/calls"
             ;;
     esac
     case "$state" in
-        read_error|absent) ! grep -Fxq delete "$work/calls" ;;
+        read_error|route_error|absent|guard_only)
+            if grep -Fxq delete "$work/calls"; then
+                echo "Unexpected firewall deletion in $state" >&2
+                exit 1
+            fi
+            ;;
         *) grep -Fxq delete "$work/calls" ;;
+    esac
+    case "$state" in
+        guard_only|guard_error) grep -Fxq delete-guard "$work/calls" ;;
+        *)
+            if grep -Fxq delete-guard "$work/calls"; then
+                echo "Unexpected rollback guard deletion in $state" >&2
+                exit 1
+            fi
+            ;;
     esac
 done
 printf '%s\n' 'Firewall stop preserves routing and policy state on nft read/delete failures.'
 
 sed -n -e '/^recover_orphaned_policy_routes() {/,/^}/p' \
-    -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
-    -e '/^restart_tun_guard_tables() {/,/^}/p' \
+    -e '/^remove_nft_delta_rollback_guard() {/,/^}/p' \
+    -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' -e '/^TUN_FAIL_CLOSED_METRIC=/p' \
+    -e '/^restart_tun_guard_tables() {/,/^}/p' -e '/^tun_guard_tables() {/,/^}/p' -e '/^tun_fail_closed_guard_present() {/,/^}/p' -e '/^ensure_tun_fail_closed_guard() {/,/^}/p' \
     -e '/^teardown_routing_rules() {/,/^}/p' \
     -e '/^snapshot_nft_policy_routes() (/,/^)/p' \
     -e '/^policy_rule_exists() {/,/^}/p' \

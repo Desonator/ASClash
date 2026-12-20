@@ -2534,8 +2534,8 @@ msgstr "Уже выполняется операция с источником �
 msgid "Could not start the configuration source worker (exit %s)."
 msgstr "Не удалось запустить обработчик источника конфигурации (код %s)."
 
-msgid "Active configuration from URL (read-only). Switch to manual configuration to edit your local YAML."
-msgstr "Активна конфигурация из URL (только чтение). Чтобы изменить локальный YAML, переключитесь на ручную конфигурацию."
+msgid "Read-only. Select Local configuration to edit your YAML."
+msgstr "Только чтение. Для правок выберите «Локальная конфигурация»."
 
 msgid "Local configuration"
 msgstr "Локальная конфигурация"
@@ -2615,8 +2615,8 @@ msgstr "Скопировать в локальный редактор"
 msgid "Download opens a fresh, validated URL configuration. Use the local editor for changes. Make active applies the selected configuration and restarts Clash if it is running. An interval of 0 disables scheduled URL updates."
 msgstr "«Скачать из URL» загружает и проверяет свежий YAML. Для правок используйте локальный редактор. «Сделать активным» применяет выбранную конфигурацию и перезапускает Clash, если служба запущена. Интервал 0 отключает обновления по расписанию."
 
-msgid "URL configuration preview (read-only). Copy it to the local editor to make changes."
-msgstr "Предпросмотр конфигурации из URL (только чтение). Чтобы внести правки, скопируйте YAML в локальный редактор."
+msgid "Read-only. Copy to the local editor to make changes."
+msgstr "Только чтение. Для правок скопируйте YAML в локальный редактор."
 
 msgid "Replace the contents of the local editor with the URL configuration?"
 msgstr "Заменить содержимое локального редактора конфигурацией из URL?"
@@ -2666,14 +2666,20 @@ msgstr "Сохранение настроек…"
 msgid "Could not confirm the saved URL download setting."
 msgstr "Не удалось подтвердить, что настройка скачивания по URL сохранилась."
 
-msgid "Use for changes to rules and groups while keeping active connections."
-msgstr "Для изменения правил и групп с сохранением активных соединений."
+msgid "Without restarting"
+msgstr "Без перезапуска"
 
-msgid "Use after changing listeners, TUN or interception. Active connections must reconnect."
-msgstr "После изменения слушателей, TUN или перехвата. Активным соединениям потребуется переподключение."
+msgid "Rules and groups. Connections stay open."
+msgstr "Правила и группы. Соединения сохраняются."
 
-msgid "Save a draft to keep your changes for later, or make the local configuration active to apply it."
-msgstr "Сохраните черновик, чтобы вернуться к правкам позже, или сделайте локальную конфигурацию активной, чтобы применить её."
+msgid "With restart"
+msgstr "С перезапуском"
+
+msgid "Listeners, TUN, Fake-IP mode or interception. Connections must reconnect."
+msgstr "Слушатели, TUN, режим Fake-IP или перехват. Соединения потребуется установить заново."
+
+msgid "Save a draft for later, or make it active to apply the changes."
+msgstr "Сохраните черновик или сделайте его активным, чтобы применить правки."
 
 msgid "Advanced profile parameters"
 msgstr "Дополнительные параметры"
@@ -3631,6 +3637,9 @@ msgstr "Сторож восстановления не запущен"
 msgid "Recovery status unavailable"
 msgstr "Статус восстановления недоступен"
 
+msgid "Recovery status is stale"
+msgstr "Статус восстановления устарел"
+
 msgid "Recovery monitoring active"
 msgstr "Контроль восстановления активен"
 
@@ -3684,3 +3693,168 @@ msgstr "Правила файрвола без изменений"
 
 msgid "List check completed"
 msgstr "Проверка списков завершена"
+
+msgid "Copy diagnostics report"
+msgstr "Скопировать отчёт диагностики"
+
+msgid "Copy the selected report manually."
+msgstr "Скопируйте выделенный отчёт вручную."
+
+msgid "DNS"
+msgstr "DNS"
+
+msgid "Diagnostics report"
+msgstr "Отчёт диагностики"
+
+msgid "Diagnostics report copied"
+msgstr "Отчёт диагностики скопирован"
+
+msgid "Installed core"
+msgstr "Установленное ядро"
+
+msgid "LAN traffic counters are unavailable."
+msgstr "Счётчики трафика LAN недоступны."
+
+msgid "LAN traffic counters changed or became unavailable. Run the test again."
+msgstr "Счётчики трафика LAN сбросились или стали недоступны. Повторите проверку."
+
+msgid "LAN traffic test"
+msgstr "Проверка трафика LAN"
+
+msgid "Last recovery action"
+msgstr "Последнее действие автовосстановления"
+
+msgid "Last successful check"
+msgstr "Последняя успешная проверка"
+
+msgid "New LAN packets marked for interception: %d · Bypassing interception: %d"
+msgstr "Новые пакеты LAN с меткой перехвата: %d · В обход перехвата: %d"
+
+msgid "No new LAN connections were observed during the test."
+msgstr "За время проверки новых соединений из LAN не обнаружено."
+
+msgid "Open a new IPv4 connection from a LAN device now."
+msgstr "Откройте новое IPv4-соединение с устройства в LAN."
+
+msgid "Recent events"
+msgstr "Последние события"
+
+msgid "Rule lists"
+msgstr "Списки правил"
+
+msgid "Test LAN traffic"
+msgstr "Проверить трафик LAN"
+
+msgid "Traffic interception"
+msgstr "Перехват трафика"
+
+msgid "Last router DNS test"
+msgstr "Последняя проверка DNS с роутера"
+
+msgid "Check rule lists"
+msgstr "Проверить списки правил"
+
+msgid "ASClash status"
+msgstr "Состояние ASClash"
+
+msgid "Service running"
+msgstr "Служба запущена"
+
+msgid "Truncated UDP reply. TCP answered."
+msgstr "UDP-ответ усечён. Получен ответ по TCP."
+
+msgid "DNS and QUIC"
+msgstr "DNS и QUIC"
+
+msgid "Interface and assistants"
+msgstr "Интерфейс и помощники"
+
+msgid "Last firewall check: %s"
+msgstr "Последняя проверка файрвола: %s"
+
+msgid "Performance"
+msgstr "Производительность"
+
+msgid "QUIC allowed"
+msgstr "QUIC разрешён"
+
+msgid "QUIC blocked"
+msgstr "QUIC заблокирован"
+
+msgid "Restart required"
+msgstr "Требуется перезапуск"
+
+msgid "Save network settings before restarting. The alerts show when a restart is needed."
+msgstr "Перед перезапуском сохраните сетевые настройки. Уведомление подскажет, когда нужен перезапуск."
+
+msgid "Saved QUIC policy: %s"
+msgstr "Сохранённая настройка QUIC: %s"
+
+msgid "Saving and restarting"
+msgstr "Сохранение и перезапуск"
+
+msgid "Settings sections"
+msgstr "Разделы настроек"
+
+msgid "ASClash package checksum verification failed. The package was not installed."
+msgstr "Контрольная сумма пакета ASClash не совпала. Пакет не установлен."
+
+msgid "ASClash update was interrupted. Check the system log and retry."
+msgstr "Обновление ASClash прервалось. Проверьте системный журнал и повторите попытку."
+
+msgid "The ASClash package checksum was verified"
+msgstr "Контрольная сумма пакета ASClash подтверждена"
+
+msgid "Verifying ASClash package checksum…"
+msgstr "Проверка контрольной суммы пакета ASClash…"
+
+msgid "All except excluded interfaces"
+msgstr "Все, кроме исключённых интерфейсов"
+
+msgid "Choose how TCP and UDP reach Mihomo and which interfaces ASClash processes."
+msgstr "Режим передачи TCP и UDP в Mihomo и выбор интерфейсов для перехвата."
+
+msgid "Choose how the router handles client DNS and QUIC traffic."
+msgstr "Перенаправление DNS, резолвер WAN и блокировка шифрованных протоколов."
+
+msgid "Choose which LuCI tools, helpers and configuration options are visible."
+msgstr "Видимость вкладок, помощники LuCI и параметры конфигурации."
+
+msgid "Configure flow offload and where rule and provider files are stored."
+msgstr "Ускорение потоков и место хранения правил и провайдеров."
+
+msgid "Device selection unavailable"
+msgstr "Выбор устройств недоступен"
+
+msgid "Devices: %d"
+msgstr "Устройства: %d"
+
+msgid "Diagnostics visibility unavailable"
+msgstr "Видимость диагностики неизвестна"
+
+msgid "DoT and DoQ blocking"
+msgstr "Блокировка DoT и DoQ"
+
+msgid "Enabled"
+msgstr "Включено"
+
+msgid "GitHub sources: %d"
+msgstr "Источники GitHub: %d"
+
+msgid "Lists stored in RAM"
+msgstr "Списки в RAM"
+
+msgid "Lists stored on disk"
+msgstr "Списки на накопителе"
+
+msgid "Select devices, destination subnets and source ports that bypass Mihomo."
+msgstr "Устройства, подсети назначения и исходные порты для прямого выхода."
+
+msgid "Selected interfaces only"
+msgstr "Только выбранные интерфейсы"
+
+msgid "Source ports: %d"
+msgstr "Исходные порты: %d"
+
+msgid "Subnets: %d"
+msgstr "Подсети: %d"

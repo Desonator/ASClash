@@ -3,8 +3,8 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
-    -e '/^restart_tun_guard_tables() {/,/^}/p' \
+sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' -e '/^TUN_FAIL_CLOSED_METRIC=/p' \
+    -e '/^restart_tun_guard_tables() {/,/^}/p' -e '/^tun_guard_tables() {/,/^}/p' -e '/^tun_fail_closed_guard_present() {/,/^}/p' -e '/^ensure_tun_fail_closed_guard() {/,/^}/p' \
     -e '/^restart_reuse_tun_guard() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/guard"
 . "$work/guard"
@@ -72,6 +72,7 @@ unshare -Urn sh -eu -c '
         ip link add clash-tun type dummy
         ip link set clash-tun up
         ip route replace default dev clash-tun table 101
+        ensure_tun_fail_closed_guard 101
         restart_reuse_tun_guard hold
     }
 

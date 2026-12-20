@@ -18,15 +18,15 @@ abort_restart_tun_guard() { :; }
 DNS_COLD_RETRY="$work/cold"
 DNS_HEALTH_FILE="$work/health"
 action=restart
+CLASH_RULES="$work/no-rules"
 
-keep_dns=true keep_firewall=true stop_service > "$work/log"
-grep -Fxq 'Keeping DNS forwarding and firewall policy for restart' "$work/log"
+keep_firewall=true stop_service > "$work/log"
+grep -Fxq 'DNS cleanup complete; keeping firewall policy for restart' "$work/log"
+if (keep_dns=true keep_firewall=true restore_fails=true stop_service) > "$work/log"; then exit 1; fi
+grep -Fq 'ERROR: DNS could not be restored' "$work/log"
 if grep -q 'cleanup complete' "$work/log"; then exit 1; fi
 
-keep_dns=true keep_firewall=false stop_service > "$work/log"
-grep -Fxq 'Firewall cleanup complete; keeping DNS forwarding for restart' "$work/log"
-
-keep_dns=false keep_firewall=false stop_service > "$work/log"
+keep_firewall=false stop_service > "$work/log"
 grep -Fxq 'Clash firewall and DNS cleanup complete' "$work/log"
 if (restore_fails=true stop_service) > "$work/log"; then exit 1; fi
 grep -Fq 'ERROR: DNS could not be restored' "$work/log"

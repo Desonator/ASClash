@@ -13,6 +13,7 @@ sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
     -e '/^confirm_start_dns_policy() (/,/^)/p' \
     -e '/^check_restart_reuse_shadow() (/,/^)/p' "$rules" |
     sed -e "s@/tmp/clash/.grouped-policy@$work/.grouped-policy@g" \
+        -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/core-listener-probe@g" \
         -e "s@/tmp/clash/.restart-shadow@$work/.restart-shadow@g" > "$work/functions"
 . "$work/functions"
 capture_restart_reuse_sources() { printf '%s\n' "${TEST_REUSE_SOURCES:-whitelist|fixture}"; }
@@ -196,16 +197,100 @@ unshare -Urn sh -eu -c '
 
 get_config_redirect_port() { printf '%s\n' 17893; }
 get_config_tproxy_port() { printf '%s\n' 7894; }
+cat > "$work/core-listener-probe" <<'SH'
+#!/bin/sh
+[ "$1" = core-ipv4-listeners ] && [ "$2" = "$EXPECTED_CORE_PID" ] &&
+    [ "$3 $4 $5" = "$EXPECTED_PENDING_PORTS" ] && [ "$PROBE_RESULT" = ok ] || exit 1
+grep -Fq "$EXPECTED_CORE_PID/clash"
+SH
+chmod +x "$work/core-listener-probe"
+EXPECTED_CORE_PID=$$
+PROBE_RESULT=ok
+export EXPECTED_CORE_PID EXPECTED_PENDING_PORTS PROBE_RESULT
 netstat() {
     printf '%s\n' "tcp 0 0 0.0.0.0:17893 0.0.0.0:* LISTEN $$/clash"
     [ "${WITHOUT_TCP_TPROXY:-0}" -eq 1 ] || printf '%s\n' "tcp 0 0 0.0.0.0:7894 0.0.0.0:* LISTEN $$/clash"
     [ "${WITHOUT_UDP_TPROXY:-0}" -eq 1 ] || printf '%s\n' "udp 0 0 0.0.0.0:7894 0.0.0.0:* $$/clash"
+    [ "${NETSTAT_FAILED:-false}" = false ]
 }
 for mode in tproxy tun mixed redirect_tun redirect_tproxy; do
     printf 'PROXY_MODE=%s\n' "$mode" > "$SETTINGS_FILE"
-    core_listeners_ready "$$"
+    case "$mode" in
+        tproxy) EXPECTED_PENDING_PORTS='7894 7894 both' ;;
+        mixed) EXPECTED_PENDING_PORTS='7894 0 tcp' ;;
+        redirect_tproxy) EXPECTED_PENDING_PORTS='17893 7894 udp' ;;
+        redirect_tun) EXPECTED_PENDING_PORTS='17893 0 none' ;;
+        *) EXPECTED_PENDING_PORTS=unused ;;
+    esac
+    core_listeners_ready "$$" </dev/null
 done
+if PROBE_RESULT=fail core_listeners_ready "$$"; then
+    echo 'An unverified transparent UDP listener passed readiness in redirect_tproxy mode' >&2
+    exit 1
+fi
+(
+    printf 'PROXY_MODE=redirect_tun\n' > "$SETTINGS_FILE"
+    if PROBE_RESULT=fail core_listeners_ready "$$"; then
+        echo 'REDIRECT accepted an unverified IPv4 wildcard socket' >&2
+        exit 1
+    fi
+)
+printf 'PROXY_MODE=redirect_tproxy\n' > "$SETTINGS_FILE"
 if WITHOUT_UDP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
+if NETSTAT_FAILED=true core_listeners_ready "$$"; then
+    echo 'A failed socket snapshot confirmed readiness of the TPROXY core' >&2
+    exit 1
+fi
+(
+    sed() { printf '%s\n' tun; return 1; }
+    if core_listeners_ready "$$"; then
+        echo 'A failed settings read bypassed core listener readiness' >&2
+        exit 1
+    fi
+)
 printf 'PROXY_MODE=mixed\n' > "$SETTINGS_FILE"
 if WITHOUT_TCP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
+(
+    printf 'PROXY_MODE=tproxy\n' > "$SETTINGS_FILE"
+    EXPECTED_PENDING_PORTS='7894 7894 both'
+    netstat() {
+        printf '%s\n' "tcp6 0 0 :::7894 :::* LISTEN $$/clash" "udp6 0 0 :::7894 :::* $$/clash"
+    }
+    if PROBE_RESULT=fail core_listeners_ready "$$"; then
+        echo 'Unverified IPv6 sockets passed IPv4 readiness' >&2
+        exit 1
+    fi
+    core_listeners_ready "$$"
+    printf 'PROXY_MODE=redirect_tproxy\n' > "$SETTINGS_FILE"
+    netstat() {
+        printf '%s\n' "tcp 0 0 0.0.0.0:17893 0.0.0.0:* LISTEN $$/clash" "udp6 0 0 :::7894 :::* $$/clash"
+    }
+    EXPECTED_PENDING_PORTS='17893 7894 udp' core_listeners_ready "$$"
+)
+(
+    # BusyBox uses "tcp" for IPv6 sockets as well as native IPv4.
+    printf 'PROXY_MODE=redirect_tun\n' > "$SETTINGS_FILE"
+    netstat() { printf '%s\n' "tcp 0 0 $bind_address:17893 :::* LISTEN $$/clash"; }
+    EXPECTED_PENDING_PORTS='17893 0 none'
+    bind_address=::
+    if PROBE_RESULT=fail core_listeners_ready "$$"; then
+        echo "REDIRECT trusted an unverified BusyBox dual-stack candidate" >&2
+        exit 1
+    fi
+    core_listeners_ready "$$"
+    for bind_address in 127.0.0.1 192.0.2.1; do
+        if core_listeners_ready "$$"; then
+            echo "REDIRECT accepted a listener restricted to $bind_address" >&2
+            exit 1
+        fi
+    done
+    for bind_address in ::1 ::ffff:127.0.0.1 ::ffff:192.0.2.1; do
+        if PROBE_RESULT=fail core_listeners_ready "$$"; then
+            echo "REDIRECT trusted an unverified BusyBox TCP row for $bind_address" >&2
+            exit 1
+        fi
+    done
+    bind_address=0.0.0.0
+    core_listeners_ready "$$"
+)
 echo 'Grouped refresh policy evidence and failure tests passed.'

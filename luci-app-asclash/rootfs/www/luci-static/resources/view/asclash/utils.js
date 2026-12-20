@@ -386,9 +386,15 @@ async function getRecoveryStatus() {
         if (services?.['asclash-recovery']?.instances?.timer?.running !== true)
             return { state: 'inactive' };
         const raw = await L.resolveDefault(fs.read('/tmp/asclash-recovery-status'), '');
-        const [checkedAt, state, eventAt, event] = raw.trim().split('|');
-        return { state: ['waiting-wan', 'dns-fallback', 'error'].includes(state) ? state : 'monitoring',
-            checkedAt: Number(checkedAt) || 0, eventAt: Number(eventAt) || 0, event };
+        const [timestamp, state, eventAt, event] = raw.trim().split('|');
+        const checkedAt = Number(timestamp);
+        const age = Math.floor(Date.now() / 1000) - checkedAt;
+        if (!Number.isSafeInteger(checkedAt) || checkedAt <= 0 || age < -60 ||
+            !['monitoring', 'waiting-wan', 'dns-fallback', 'error'].includes(state))
+            return { state: 'unknown' };
+        // The watchdog normally checks once a minute. Allow time for a held service lock.
+        return { state: age > 180 ? 'stale' : state,
+            checkedAt, eventAt: Number(eventAt) || 0, event };
     } catch (_error) {
         return { state: 'unknown' };
     }
@@ -398,6 +404,7 @@ function recoveryStatusLabel(status, serviceRunning) {
     const labels = {
         inactive: _('Recovery monitor inactive'),
         unknown: _('Recovery status unavailable'),
+        stale: _('Recovery status is stale'),
         monitoring: _('Recovery monitoring active'),
         'waiting-wan': _('Waiting for WAN'),
         'dns-fallback': _('Using dnsmasq fallback'),
@@ -488,6 +495,26 @@ async function applyStagedConfigWithRestart(tempPath, revision, timeoutMs) {
         await new Promise(resolve => setTimeout(resolve, 750));
     }
     return { state: 'unknown' };
+}
+
+function interceptionCounters(text) {
+    const chain = /\bchain traffic_observation\s*\{\s*# handle (\d+)/.exec(text)?.[1];
+    const counters = {};
+    for (const line of text.split('\n')) {
+        const match = /\bcounter packets (\d+) bytes \d+\s+comment "asclash-observed-(core|direct)"/.exec(line);
+        if (match) counters[match[2]] = Number(match[1]);
+    }
+    return chain && Number.isSafeInteger(counters.core) && Number.isSafeInteger(counters.direct)
+        ? { chain, ...counters } : null;
+}
+
+function observedTrafficScope(previous, current) {
+    if (!previous || !current || previous.chain !== current.chain ||
+        current.core < previous.core || current.direct < previous.direct)
+        return 'unknown';
+    const core = current.core > previous.core;
+    const direct = current.direct > previous.direct;
+    return core ? (direct ? 'selective' : 'all') : direct ? 'direct' : 'idle';
 }
 
 function createInlineAlert(light) {
@@ -748,7 +775,91 @@ function githubSubnetListKey(value) {
     }
 }
 
+function yamlScalar(value) {
+    const text = String(value || '').trim().replace(/\s+#.*$/, '').replace(/,$/, '').trim();
+    if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))
+        return text.slice(1, -1);
+    return text;
+}
+
+function extractSmartGroupNames(configContent) {
+    const lines = String(configContent || '').split(/\r?\n/);
+    const smartAnchors = new Set();
+    const typeField = /(?:^|[,{])\s*(?:type|"type"|'type')\s*:\s*("[^"]*"|'[^']*'|[^,}#]+)/;
+    const readType = text => yamlScalar(text.match(typeField)?.[1]);
+
+    for (let i = 0; i < lines.length; i++) {
+        if (/^\s*#/.test(lines[i])) continue;
+        const anchor = lines[i].match(/&([A-Za-z0-9_-]+)/);
+        if (!anchor) continue;
+        let isSmart = readType(lines[i]) === 'smart';
+        const baseIndent = (lines[i].match(/^\s*/) || [''])[0].length;
+        for (let j = i + 1; !isSmart && j < lines.length; j++) {
+            const next = lines[j];
+            if (!next.trim() || /^\s*#/.test(next)) continue;
+            const indent = (next.match(/^\s*/) || [''])[0].length;
+            if (indent <= baseIndent) break;
+            if (readType(next) === 'smart') isSmart = true;
+        }
+        if (isSmart) smartAnchors.add(anchor[1]);
+    }
+
+    const names = new Set();
+    let inGroups = false;
+    let groupIndent = null;
+    let current = null;
+
+    function finishGroup() {
+        if (current?.name && (current.type ? current.type === 'smart' : current.smartMerge))
+            names.add(current.name);
+        current = null;
+    }
+
+    function inspectGroupFields(text) {
+        if (!current) return;
+        const nameMatch = text.match(/(?:^|[,{])\s*name\s*:\s*("[^"]*"|'[^']*'|[^,}#]+)/i);
+        if (nameMatch && !current.name) current.name = yamlScalar(nameMatch[1]);
+        current.type ||= readType(text);
+        const merge = text.match(/(?:^|[,{])\s*<<\s*:\s*(\[[^\]]*\]|\*[A-Za-z0-9_-]+)/);
+        const aliases = (merge?.[1] || '').matchAll(/\*([A-Za-z0-9_-]+)/g);
+        for (const alias of aliases) {
+            if (smartAnchors.has(alias[1])) current.smartMerge = true;
+        }
+    }
+
+    for (const line of lines) {
+        if (/^(?:proxy-groups|"proxy-groups"|'proxy-groups')\s*:\s*(?:#.*)?$/.test(line)) {
+            inGroups = true;
+            groupIndent = null;
+            continue;
+        }
+        if (inGroups && /^[^\s#-][^:]*:/.test(line)) {
+            finishGroup();
+            inGroups = false;
+            continue;
+        }
+        if (!inGroups || /^\s*#/.test(line) || !line.trim()) continue;
+
+        const item = line.match(/^(\s*)-\s*(.*)$/);
+        if (item) {
+            const indent = item[1].length;
+            if (groupIndent == null) groupIndent = indent;
+            if (indent === groupIndent) {
+                finishGroup();
+                current = { name: '', type: '', smartMerge: false };
+                inspectGroupFields(item[2]);
+                continue;
+            }
+        }
+        if (current) inspectGroupFields(line.trim());
+    }
+    finishGroup();
+    return Array.from(names);
+}
+
 return L.Class.extend({
+    yamlScalar,
+    extractSmartGroupNames,
     githubSubnetListKey,
     createVersionFooter: createVersionFooter,
     createFaq,
@@ -780,6 +891,8 @@ return L.Class.extend({
     waitForServiceStatus: waitForServiceStatus,
     updateListsAfterReload: updateListsAfterReload,
     applyStagedConfigWithRestart: applyStagedConfigWithRestart,
+    interceptionCounters,
+    observedTrafficScope,
     createInlineAlert: createInlineAlert,
     createOperationProgress: createOperationProgress,
     runClashServiceAction: runClashServiceAction,

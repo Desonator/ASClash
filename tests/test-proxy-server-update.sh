@@ -10,7 +10,8 @@ trap 'rm -rf "$work"' EXIT
 
 sed -n -e '/^extract_server_ips() {/,/^}/p' -e '/^collect_firewall_server_ips() {/,/^}/p' \
     -e '/^live_nft_set_digest() (/,/^)/p' -e '/^proxy_servers_live_digest() {/,/^}/p' -e '/^update_rules() {/,/^}/p' \
-    -e '/^render_bypass_set_replacement() {/,/^}/p' -e '/^replace_proxy_servers() (/,/^)/p' \
+    -e '/^read_bypass_set_references() {/,/^}/p' -e '/^replace_proxy_servers() (/,/^)/p' \
+    -e '/^plan_nft_ipv4_set_update() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
     sed "s@/tmp/clash@$work@g" > "$work/functions"
 sed -n -e '/^extract_subscription_ips() {/,/^}/p' -e '/^cache_subscription_ips() {/,/^}/p' \
@@ -62,14 +63,6 @@ resolve_domain() {
 nft() {
     if [ "${FAIL_TABLE_READ:-false}" = true ] && [ "$*" = '-a -s -t list table inet clash' ]; then
         return 1
-    elif [ "${FAIL_COMMIT:-false}" = true ] && [ "$1" = -f ]; then
-        { cat "$2"; printf '%s\n' 'delete chain inet clash invalid_chain'; } | command "$real_nft" -f -
-    elif [ "$1" = -f ] && [ "${DRIFT_AFTER_COMMIT:-false}" = true ]; then
-        command "$real_nft" "$@" &&
-            command "$real_nft" 'add element inet clash proxy_servers { 192.0.2.99 }'
-    elif [ "$1" = -f ] && [ "${INTERRUPT_AFTER_COMMIT:-false}" = true ]; then
-        command "$real_nft" "$@" || return $?
-        return 143
     elif [ "$1" = -j ] && [ "${FAIL_READBACK:-false}" = true ]; then
         return 1
     elif [ "$1" = -j ] && [ "${LEGACY_JSON:-false}" = true ]; then
@@ -82,6 +75,23 @@ nft() {
     else
         command "$real_nft" "$@"
     fi
+}
+profile_run() {
+    profile="$1"
+    shift
+    if [ "$profile" != proxy_nft_commit ]; then
+        "$@"
+        return $?
+    fi
+    if [ "${DRIFT_BEFORE_COMMIT:-false}" = true ]; then
+        command "$real_nft" 'add element inet clash proxy_servers { 192.0.2.99 }' || return 1
+    fi
+    [ "${FAIL_COMMIT:-false}" = false ] || return 1
+    "$@" || return $?
+    if [ "${DRIFT_AFTER_COMMIT:-false}" = true ]; then
+        command "$real_nft" 'add element inet clash proxy_servers { 192.0.2.99 }' || return 1
+    fi
+    [ "${INTERRUPT_AFTER_COMMIT:-false}" = false ] || return 143
 }
 hash() { [ "$1" = nft ]; }
 
@@ -120,12 +130,22 @@ fi
 printf '%s\n' 192.0.2.10 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
 nft list set inet clash proxy_servers | grep -q 192.0.2.10
 
+if DRIFT_BEFORE_COMMIT=true update_rules; then
+    echo 'Stale proxy transaction unexpectedly succeeded' >&2
+    exit 1
+fi
+printf '%s\n' 192.0.2.10 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
+grep -Fxq preserved "$PROXY_SERVERS_APPLIED_FILE.nft-digest"
+nft list set inet clash proxy_servers | grep -Fq 192.0.2.99
+nft 'delete element inet clash proxy_servers { 192.0.2.99 }'
+
 if FAIL_COMMIT=true update_rules; then
     echo 'Injected nft commit failure was ignored' >&2
     exit 1
 fi
 [ "$(cat "$SUBSCRIPTION_CACHE_FILE")" = 192.0.2.11 ]
-[ ! -e "$PROXY_SERVERS_APPLIED_FILE" ]
+printf '%s\n' 192.0.2.10 192.0.2.20 | cmp - "$PROXY_SERVERS_APPLIED_FILE"
+grep -Fxq preserved "$PROXY_SERVERS_APPLIED_FILE.nft-digest"
 nft list set inet clash proxy_servers | grep -q 192.0.2.10
 
 # An unreadable subscription with no cache must not flush live exclusions.
@@ -258,7 +278,6 @@ for TEST_FIRST_IP in 40 41; do
     if nft list set inet clash proxy_servers | grep -Fq 192.0.2.99; then exit 1; fi
 done
 : > "$work/lookups"
-profile_run() { shift; "$@"; }
 FAIL_DNS=true collect_firewall_server_ips update > "$work/rebuild-ips"
 cmp "$PROXY_SERVERS_APPLIED_FILE" "$work/rebuild-ips"
 [ ! -s "$work/lookups" ]

@@ -5,7 +5,26 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 go_bin=${GO_BIN:-go}
-"$go_bin" build -o "$work/helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+"$go_bin" build -o "$work/helper-go" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+cat > "$work/helper" <<'EOF'
+#!/bin/sh
+case "$1" in
+    plan-nft-ipv4-set-update)
+        [ "${TEST_LOW_GROUPED_MEMORY:-false}" != true ] || exit 75
+        [ "${TEST_EMPTY_DELTA:-false}" != true ] || exit 0
+        printf '%s\n' 'set fakeip_whitelist' '3221225984 3221226111'
+        ;;
+    apply-nft-set-update)
+        [ "$2" = 2 ] || exit 3
+        [ ! -e "${0%/*}/whitelist-digest" ] || exit 3
+        cat > "${0%/*}/submitted"
+        [ "${TEST_REJECT:-0}" -eq 0 ] || exit 1
+        exit "${TEST_NFT_RC:-0}"
+        ;;
+    *) exec "${0%/*}/helper-go" "$@" ;;
+esac
+EOF
+chmod +x "$work/helper"
 
 # Distinguish an unreadable snapshot from a decoded, divergent policy.
 rc=0
@@ -16,6 +35,8 @@ printf '%s\n' '{"nftables":[]}' | "$work/helper" verify-empty-grouped-policy 2>"
 [ "$rc" -eq 5 ]
 sed -n -e '/^changed_firewall_policy_components() {/,/^}/p' \
     -e '/^try_grouped_refresh_transaction() (/,/^)/p' \
+    -e '/^plan_nft_ipv4_set_update() {/,/^}/p' \
+    -e '/^read_bypass_set_references() {/,/^}/p' \
     -e '/^render_bypass_set_replacement() {/,/^}/p' \
     -e '/^grouped_policy_drift_confirmed() {/,/^}/p' \
     -e '/^run_update_cycle() {/,/^}/p' "$rules" |
@@ -51,7 +72,7 @@ bypass_set_memory_available() {
 render_grouped_port_nft_batch() { sed 's@192.0.2.0/25@192.0.2.128/25@' "$work/previous" > "$1"; }
 capture_grouped_refresh_policy() {
     if [ -n "${3:-}" ]; then
-        TEST_MOVED_JUMP=false TEST_MISSING_JUMP=false nft -j -s list table inet clash > "$3" || return 1
+        TEST_MOVED_JUMP=false TEST_MISSING_JUMP=false TEST_PORT_DRIFT=false TEST_ACTION_DRIFT=false nft -j -s list table inet clash > "$3" || return 1
         [ "${TEST_PRECOMMIT_DRIFT:-false}" != true ] || : > "$work/generation-drift"
     fi
     printf '%s  ./routes\n' "${TEST_POLICY:-before}"
@@ -66,6 +87,11 @@ grouped_nft_generation() {
 }
 capture_live_grouped_evidence() {
     nft -j -s list table inet clash > "$1"
+}
+policy_routes_match_mode() {
+    [ "$1" = "$PROXY_MODE" ] &&
+        [ "${TEST_PRECOMMIT_ROUTE_DRIFT:-false}" != true ] &&
+        [ ! -e "$work/route-drift" ]
 }
 verify_grouped_refresh_snapshot() {
     "$work/helper" verify-grouped-policy "$1/next" "$FAKEIP_WHITELIST_IPS_FILE" "$1/clash-before" "$2" < "$1/live-policy"
@@ -88,6 +114,10 @@ mv() {
     command mv "$@"
 }
 nft() {
+    if [ "$*" = '-a -j -s -t list set inet clash fakeip_whitelist' ]; then
+        printf '%s\n' '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","flags":["interval"],"auto-merge":true}}]}'
+        return 0
+    fi
     if [ "$*" = '-a -t list table inet clash' ]; then
         printf '%s\n' 'table inet clash {' 'set fakeip_whitelist { # handle 9' 'type ipv4_addr' 'flags interval' 'auto-merge' '}' '}'
         return 0
@@ -111,6 +141,7 @@ nft() {
         priority=-150
         [ ! -e "$work/priority-drift" ] || priority=-149
         printf ',{"chain":{"family":"inet","table":"clash","name":"mangle","type":"filter","hook":"prerouting","prio":%s,"policy":"accept"}}' "$priority"
+        printf ',{"chain":{"family":"inet","table":"clash","name":"CLASH_GROUPED"}}'
         for name in direct_subnets proxy_servers; do
             element=192.0.2.51
             [ ! -f "$work/drift-$name" ] || element=192.0.2.52
@@ -126,7 +157,7 @@ nft() {
             [ ! -f "$work/drift-$chain" ] || verdict=drop
             printf ',{"rule":{"family":"inet","table":"clash","chain":"%s","expr":[{"%s":null}]}}' "$chain" "$verdict"
         done
-        printf ',{"rule":{"family":"inet","table":"clash","chain":"CLASH_GROUPED","expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"@fp_0123456789ab"}},{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":%s}},{"counter":{"packets":4,"bytes":200}},{"mangle":{"key":{"meta":{"key":"mark"}},"value":%s}}]}}' "$port" "$mark"
+        printf ',{"rule":{"family":"inet","table":"clash","chain":"CLASH_GROUPED","handle":43,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"@fp_0123456789ab"}},{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":%s}},{"counter":{"packets":4,"bytes":200}},{"mangle":{"key":{"meta":{"key":"mark"}},"value":%s}}]}}' "$port" "$mark"
         printf ']}\n'
         return 0
     fi
@@ -141,6 +172,7 @@ nft() {
     [ "${TEST_REJECT:-0}" -eq 0 ] || return 1
     [ -z "${TEST_BYPASS_DRIFT:-}" ] || : > "$work/drift-$TEST_BYPASS_DRIFT"
     [ "${TEST_PRIORITY_DRIFT:-false}" != true ] || : > "$work/priority-drift"
+    [ "${TEST_POSTCOMMIT_ROUTE_DRIFT:-false}" != true ] || : > "$work/route-drift"
     return "${TEST_NFT_RC:-0}"
 }
 
@@ -155,6 +187,25 @@ TEST_PRECOMMIT_DRIFT=true try_grouped_refresh_transaction new-plain new || rc=$?
 [ ! -e "$work/submitted" ]
 [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = old-plain ]
 rm "$work/generation-drift"
+nft -j -s list table inet clash > "$work/verified-policy"
+if TEST_PRECOMMIT_ROUTE_DRIFT=true try_grouped_refresh_transaction new-plain new; then
+    echo 'Submitted grouped refresh without matching policy routes' >&2
+    exit 1
+fi
+[ ! -e "$work/submitted" ]
+[ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = old-plain ]
+if TEST_POSTCOMMIT_ROUTE_DRIFT=true try_grouped_refresh_transaction new-plain new; then
+    echo 'Confirmed grouped refresh after policy routes changed during submission' >&2
+    exit 1
+fi
+[ -s "$work/submitted" ]
+[ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
+[ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
+[ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
+cmp "$work/previous" "$work/fakeip_port_groups.nft"
+rm "$work/route-drift" "$work/submitted"
+remember_grouped_refresh_policy
+printf '%s\n' old-plain > "$FAKEIP_WHITELIST_DIGEST_FILE"
 rc=0
 TEST_REJECT=1 try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 1 ]
@@ -213,16 +264,16 @@ TEST_MIXED_AUTO_MERGE=true try_grouped_refresh_transaction new-plain new
 [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = new ]
 [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = new-plain ]
 grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
-grep -Fq 'flush chain inet clash CLASH_GROUPED' "$work/submitted"
+grep -Fxq 'delete rule inet clash CLASH_GROUPED handle 43' "$work/submitted"
 grep -Fq '192.0.2.128/25' "$work/fakeip_port_groups.nft"
 nft -j -s list table inet clash > "$work/verified-policy"
+rm "$work/submitted"
 try_grouped_refresh_transaction new-plain newer
-if grep -Fq fakeip_whitelist "$work/submitted"; then
-    echo 'unchanged whitelist was rewritten' >&2
-    exit 1
-fi
+[ ! -e "$work/submitted" ]
+TEST_EMPTY_DELTA=true grouped_refresh_force_whitelist=true try_grouped_refresh_transaction new-plain newer
+[ ! -e "$work/submitted" ]
 grouped_refresh_force_whitelist=true try_grouped_refresh_transaction new-plain newer
-grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
+grep -Fxq 'set fakeip_whitelist' "$work/submitted"
 
 # If every previous grouped rule is now unsupported, the digest disappears.
 # The active batch still has to be replaced, except in dry-run.
@@ -296,8 +347,7 @@ grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
     run_update_cycle whitelist-update ready
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = next ]
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = next-plain ]
-    grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
-    grep -Fq 'flush chain inet clash CLASH_GROUPED' "$work/submitted"
+    grep -Fxq 'set fakeip_whitelist' "$work/submitted"
 
     rm -f "$GROUPED_FAKEIP_DIGEST_FILE" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
     update_rules() { :; }

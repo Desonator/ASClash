@@ -11,12 +11,13 @@ replace_sleep() {
         mv -f "$work/bin/sleep.next" "$work/bin/sleep"
 }
 printf 'external-controller: 127.0.0.1:9090\nsecret: fixture-secret\n' > "$work/config.yaml"
-: > "$work/settings"
+printf '%s\n' INTERFACE_MODE=explicit > "$work/settings"
 sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/opt/clash/settings@$work/settings@g" \
     -e "s@/opt/clash/bin/clash-rules@$work/bin/clash-rules@g" \
     -e "s@/opt/clash/bin/asclash-bypass-dns@$work/bin/bypass-dns@g" \
     -e "s@/opt/clash/lib/yaml-scalar.sh@$work/yaml-scalar.sh@g" \
+    -e "s@/opt/clash/lib/asclash-dns-listener.sh@$work/asclash-dns-listener.sh@g" \
     -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/bin/provider-helper@g" \
     -e "s@/tmp/asclash-wan-provider-update.lock@$work/lock@g" \
     -e "s@/var/run/asclash-wan-provider-update.flock@$work/lockfile@g" \
@@ -29,10 +30,15 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/etc/hotplug.d/iface/40-clash@$work/hotplug@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scalar.sh"
+cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh" "$work/asclash-dns-listener.sh"
 "${GO_BIN:-go}" build -o "$work/bin/provider-helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
 
 cat > "$work/bin/clash-rules" <<'EOF'
 #!/bin/sh
+if [ "$1" = refresh-wan-exclusions ]; then
+    printf '%s\n' "$1" >> "$TEST_ROOT/forced-dns-refresh"
+    exit 0
+fi
 [ "$1" = wan-update ] || exit 1
 case "${LOCAL_FIXTURE:-success}" in
     temporary) if [ -e "$TEST_ROOT/local" ]; then rc=0; else rc=75; fi ;;
@@ -126,9 +132,49 @@ printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$TEST_ROOT/messages"' > "$work
 chmod +x "$work/bin/"*
 PATH="$work/bin:$PATH"
 export PATH
+cat > "$work/bin/nft" <<'EOF'
+#!/bin/sh
+[ "$*" = '-t list set inet clash wan_intercept_exclusions' ] && [ -e "$TEST_ROOT/active-wan-set" ]
+EOF
+chmod +x "$work/bin/nft"
 
 ACTION=ifup INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
 [ ! -e "$work/http" ]
+# Firewall WAN exclusions refresh even with the optional resolver disabled
+# and while the shared provider lock is occupied.
+printf '%s\n' FORCE_DNS_REDIRECT=false INTERFACE_MODE=exclude AUTO_DETECT_WAN=true > "$work/settings"
+(
+    flock -n 8
+    ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" 8>&-
+    for n in $(seq 1 30); do
+        [ ! -e "$work/forced-dns-refresh" ] || break
+        /bin/sleep .1
+    done
+    [ "$(cat "$work/forced-dns-refresh")" = refresh-wan-exclusions ]
+    [ ! -e "$work/http" ] && [ ! -e "$work/dns-calls" ]
+    flock -u 8
+) 8>>"$work/lockfile"
+
+rm -f "$work/forced-dns-refresh"
+ACTION=ifupdate INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
+for n in $(seq 1 30); do
+    [ ! -e "$work/forced-dns-refresh" ] || break
+    /bin/sleep .1
+done
+[ "$(cat "$work/forced-dns-refresh")" = refresh-wan-exclusions ]
+[ ! -e "$work/http" ] && [ ! -e "$work/dns-calls" ]
+
+rm -f "$work/forced-dns-refresh"
+printf '%s\n' FORCE_DNS_REDIRECT=false INTERFACE_MODE=explicit > "$work/settings"
+: > "$work/active-wan-set"
+ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+for n in $(seq 1 30); do
+    [ ! -e "$work/forced-dns-refresh" ] || break
+    /bin/sleep .1
+done
+[ "$(cat "$work/forced-dns-refresh")" = refresh-wan-exclusions ]
+rm "$work/active-wan-set"
+
 printf '%s\n' WAN_DNS_ENABLED=true > "$work/settings"
 touch "$work/route-missing"
 LOCAL_FIXTURE=persistent ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" &
@@ -340,7 +386,9 @@ ACTION=ifdown INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 cat > "$work/route-list" <<'EOF'
 default dev pppoe-wan metric 1 linkdown
 default dev tertiary metric 30
-default dev pppoe-backup metric 20
+default metric 20
+    nexthop via 192.0.2.1 dev pppoe-wan weight 1 dead
+    nexthop via 198.51.100.1 dev pppoe-backup weight 1
 EOF
 ACTION=ifdown INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
 for n in 1 2 3 4 5; do

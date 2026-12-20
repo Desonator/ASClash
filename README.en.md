@@ -79,7 +79,7 @@ apk --print-arch         # OpenWrt 25.12
 
 Check `DISTRIB_ARCH`, download the matching release asset, and copy it to `/tmp`. Refresh the feeds with `opkg update` or `apk update`. Install the file with `opkg install /tmp/FILE.ipk` or `apk add --allow-untrusted /tmp/FILE.apk`, using the full filename. The APK flag allows installation of the local release asset. After a manual install, download the core from LuCI.
 
-Package dependencies include LuCI, firewall4, `kmod-nft-tproxy`, `kmod-tun`, `coreutils-base64` and `curl`. Availability of a core for your architecture depends on the selected repository. Check firmware builds outside the build matrix separately. A matching package extension alone does not establish compatibility.
+Package dependencies include LuCI, firewall4, `kmod-nft-tproxy`, `kmod-tun`, `coreutils-base64`, `curl` and iproute2. OpenWrt can install `ip-tiny` automatically or use an existing `ip-full` installation. Availability of a core for your architecture depends on the selected repository. Check firmware builds outside the build matrix separately. A matching package extension alone does not establish compatibility.
 
 </details>
 
@@ -642,6 +642,8 @@ The parsed-provider cache uses file contents and parsing parameters as its key. 
 ## Updates, backups and removal
 
 **App updates:** check for an update on the Status tab and install it there, or download the matching IPK/APK from Releases. **Core updates:** on the same tab, select a source and download the matching core. The auto-installer can update both components in one run.
+
+Before upgrading, refresh the package index with `opkg update` on 24.10 or `apk update` on 25.12. The built-in updater delegates installation of the package and its dependencies to the package manager. On 24.10, the service may briefly restart during installation.
 
 Before upgrading, back up `/opt/clash/config.yaml`, `/opt/clash/settings` and custom lists in `/opt/clash/lst/`. If your configuration or dashboard uses symbolic links, back up their targets too. For a custom core, check that a build is available for your architecture and that it supports the APIs you use.
 

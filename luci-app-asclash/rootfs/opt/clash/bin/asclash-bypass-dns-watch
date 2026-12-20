@@ -1,60 +1,220 @@
 #!/bin/sh
+trap '' USR1
+
+wan_device=""
+case "${1:-}" in
+    --asclash-wan-device=*) wan_device=${1#*=}; shift ;;
+esac
+if [ "${1:-}" = --asclash-wan-no-ipv4 ]; then
+    shift
+    logger -p daemon.warn -t clash "WAN DNS unavailable: active uplink $wan_device has no usable IPv4 DNS servers" || :
+fi
 
 lan=false
 port=
+upstreams=
 for arg do
     case "$arg" in
         --interface=*) lan=true ;;
         --port=*) port=${arg#--port=} ;;
+        --server=*)
+            address=${arg#--server=}
+            # The init script supplies WAN upstreams as plain IPv4 addresses.
+            case "$address" in ''|*[!0-9.]*) continue ;; esac
+            upstreams="${upstreams:+$upstreams, }$address"
+            ;;
     esac
 done
 
 guard_table=
+guard_handle=
+guard_layout=
 if [ "$lan" = true ]; then
     case "$port" in ''|0*|*[!0-9]*|??????*) exit 1 ;; esac
     [ "$port" -gt 53 ] && [ "$port" -le 65535 ] || exit 1
+fi
+
+read_guard_handle() {
+    awk -v name="$guard_table" '
+        $1 == "table" && $2 == "inet" && $3 == name && $4 == "{" &&
+            $5 == "#" && $6 == "handle" && $7 ~ /^[1-9][0-9]*$/ { print $7; exit }
+    '
+}
+
+guard_is_current() {
+    [ -n "$guard_handle" ] || return 0
+    local snapshot
+    snapshot=$(nft -a -s -t list table inet "$guard_table" 2>/dev/null) || return 1
+    # Strip only nesting/spacing; preserve rules, handles and hook properties.
+    snapshot=$(printf '%s\n' "$snapshot" | awk '
+        { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+        NF && $0 != "}" { print }
+    ') || return 1
+    [ "$snapshot" = "$guard_layout" ]
+}
+
+remove_guard() {
+    [ -n "$guard_handle" ] || return 0
+    local attempt tables snapshot current
+    for attempt in 1 2 3; do
+        nft delete table inet handle "$guard_handle" 2>/dev/null && return 0
+        if snapshot=$(nft -a -t list table inet "$guard_table" 2>/dev/null); then
+            current=$(printf '%s\n' "$snapshot" | read_guard_handle)
+            if [ -n "$current" ] && [ "$current" != "$guard_handle" ]; then
+                return 0
+            fi
+        elif tables=$(nft -t list tables 2>/dev/null) &&
+             ! printf '%s\n' "$tables" | grep -Fxq "table inet $guard_table"; then
+            return 0
+        fi
+        [ "$attempt" -eq 3 ] || sleep 1
+    done
+    logger -p daemon.warn -t clash "Could not remove WAN DNS guard $guard_table" || :
+    return 1
+}
+
+child=
+stop_requested=false
+listener_failed() {
+    [ "$lan" = true ] || return 0
+    /opt/clash/bin/clash-rules device-bypass-failed listener-lost "$@" && return 0
+    # The operation lock may have prevented the helper from recording the loss.
+    # Publish only if another operation has not already set a marker.
+    local marker=/tmp/clash/device-bypass.suspended staged
+    [ ! -d "$marker" ] && mkdir -p "${marker%/*}" || return 1
+    staged=$(mktemp "$marker.XXXXXX") || return 1
+    if printf 'suspended\n' > "$staged"; then
+        ln "$staged" "$marker" 2>/dev/null || [ -f "$marker" ] ||
+            logger -p daemon.warn -t clash "Could not record the lost DIRECT DNS listener"
+    fi
+    rm -f "$staged"
+}
+
+stop_child() {
+    local status="${1:-0}" cleanup_rc=0
+    # During setup, let the transaction and PID assignment finish.
+    if [ -z "$child" ]; then
+        stop_requested=true
+        return
+    fi
+    trap '' HUP INT TERM USR1
+    kill "$child" 2>/dev/null || :
+    wait "$child" 2>/dev/null || :
+    listener_failed nowait
+    remove_guard || cleanup_rc=$?
+    [ "$status" -eq 0 ] || exit "$status"
+    exit "$cleanup_rc"
+}
+trap stop_child HUP INT TERM
+
+if [ "$lan" = true ] || [ -n "$upstreams" ]; then
     guard_table=asclash_dns_guard_$$
-    # Keep this guard outside inet clash so firewall rebuilds and teardown
-    # cannot remove it while dnsmasq is listening. Test the original port
-    # before the selected clients' DNS redirects run at priority -102.
-    if ! nft -f - <<EOF
-create table inet $guard_table
+    if ! . /opt/clash/lib/asclash-dns-listener.sh || ! start_time=$(asclash_process_start_time "$$"); then
+        logger -p daemon.warn -t clash "Could not identify the owner of WAN DNS guard $guard_table" || :
+        listener_failed
+        exit 1
+    fi
+    guard_owner=asclash-wan-dns-guard:$start_time
+    # Keep the WAN egress exception and LAN guard alive with their listener,
+    # including across rebuilds of the main Clash table.
+    if ! created=$({
+        printf 'create table inet %s { comment "%s"; }\n' "$guard_table" "$guard_owner"
+        if [ -n "$upstreams" ]; then
+            # Reserve mark 2 before the earliest ASClash OUTPUT classifier.
+            # Leave packets already marked by other policies untouched.
+            cat <<EOF
+add chain inet $guard_table output { type filter hook output priority -151; policy accept; }
+add rule inet $guard_table output ip daddr { $upstreams } meta l4proto { tcp, udp } th dport 53 meta mark 0 meta mark set 0x0002
+EOF
+        fi
+        if [ "$lan" = true ]; then
+            # Check the original port before DIRECT DNS redirects at -102.
+            cat <<EOF
 add chain inet $guard_table prerouting { type filter hook prerouting priority -103; policy accept; }
 add rule inet $guard_table prerouting iifname != "lo" fib daddr type local meta l4proto { tcp, udp } th dport $port counter drop
 EOF
-    then
-        /opt/clash/bin/clash-rules device-bypass-failed
+        fi
+    } | nft -a -s -e -f -); then
+        listener_failed
+        exit 1
+    fi
+    guard_handle=$(printf '%s\n' "$created" | awk -v name="$guard_table" '
+        NF == 7 && ($1 == "create" || $1 == "add") && $2 == "table" && $3 == "inet" && $4 == name &&
+            $5 == "#" && $6 == "handle" && $7 ~ /^[1-9][0-9]*$/ { count++; handle = $7 }
+        END { if (count == 1) print handle }
+    ')
+    if [ -z "$guard_handle" ]; then
+        logger -p daemon.warn -t clash "Could not confirm the handle of WAN DNS guard $guard_table" || :
+        listener_failed
+        exit 1
+    fi
+    # The echo describes the actual committed rules, normalized by the same
+    # nft binary that will read them back. Do not establish trust from a later
+    # snapshot, which can already have lost rules under the same table handle.
+    if ! guard_layout=$(printf '%s\n' "$created" | awk \
+        -v name="$guard_table" -v handle="$guard_handle" -v owner="$guard_owner" -v lan="$lan" -v wan="$upstreams" '
+        BEGIN {
+            expected = (lan == "true") + (wan != "")
+            print "table inet " name " { # handle " handle
+            print "comment \"" owner "\""
+        }
+        $1 == "add" && $3 == "inet" && $4 == name && $2 == "chain" {
+            if ($6 != "{" || $(NF-3) != "}" || $(NF-2) != "#" ||
+                $(NF-1) != "handle" || $NF !~ /^[1-9][0-9]*$/) exit 1
+            print "chain " $5 " { # handle " $NF
+            sub(/^[^{]*\{ /, "")
+            sub(/ \} # handle [0-9]+$/, "")
+            print
+            chains++
+        }
+        $1 == "add" && $3 == "inet" && $4 == name && $2 == "rule" {
+            sub(/^[^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ /, "")
+            print
+            rules++
+        }
+        END { if (chains != expected || rules != expected) exit 1 }
+    '); then
+        logger -p daemon.warn -t clash "Could not confirm the layout of WAN DNS guard $guard_table" || :
+        listener_failed
+        remove_guard
         exit 1
     fi
 fi
-
-remove_guard() {
-    [ -z "$guard_table" ] || nft delete table inet "$guard_table"
-}
-
-child=
-stop_child() {
+if [ "$stop_requested" = false ] && ! guard_is_current; then
+    logger -p daemon.warn -t clash "Could not verify WAN DNS guard $guard_table before starting dnsmasq" || :
+    listener_failed
+    remove_guard
+    exit 1
+fi
+if [ "$stop_requested" = true ]; then
     trap '' HUP INT TERM
-    # A signal during launch can arrive before the PID is assigned.
-    # Keep the guard if there is no child we can stop and wait for.
-    [ -n "$child" ] || exit 1
-    kill "$child" 2>/dev/null || :
-    wait "$child" 2>/dev/null || :
+    listener_failed nowait
     remove_guard
     exit $?
-}
-trap stop_child HUP INT TERM
+fi
 /usr/sbin/dnsmasq "$@" &
 child=$!
+[ "$stop_requested" = false ] || stop_child
 if [ "$lan" = true ] && [ -e /tmp/clash/device-bypass.suspended ]; then
     /opt/clash/bin/clash-rules device-bypass-recover "$child" </dev/null &
 fi
-wait "$child"
-rc=$?
+check_guard() {
+    guard_check_interrupted=true
+    guard_is_current && return 0
+    logger -p daemon.warn -t clash "Lost WAN DNS guard $guard_table; stopping dnsmasq" || :
+    stop_child 1
+}
+trap check_guard USR1
+while :; do
+    guard_check_interrupted=false
+    wait "$child"
+    rc=$?
+    [ "$guard_check_interrupted" = true ] && [ "$rc" -gt 128 ] &&
+        kill -0 "$child" 2>/dev/null || break
+done
+trap '' HUP INT TERM USR1
 child=
+listener_failed
 remove_guard
-if [ "$lan" = true ]; then
-    /opt/clash/bin/clash-rules device-bypass-failed
-fi
 [ "$rc" -ne 0 ] || rc=1
 exit "$rc"

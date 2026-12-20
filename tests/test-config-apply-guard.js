@@ -17,6 +17,53 @@ const operationProgressSource = utils.slice(utils.indexOf('function createOperat
 const translate = value => value.includes('%s') ? { format: (...args) => value.replace(/%s/g, () => args.shift()) } : value;
 const createOperationProgress = new Function('_', operationProgressSource + '\nreturn createOperationProgress;')(translate);
 
+function checkSourceStartsCollapsed() {
+    const start = config.indexOf('function createConfigSourcePanel(');
+    const end = config.indexOf('function compareFakeIPEntries(', start);
+    const element = (tag, attrs, content) => ({
+        tag, attrs, id: attrs.id, style: {}, value: attrs.value ?? '', hidden: Object.hasOwn(attrs, 'hidden'),
+        children: Array.isArray(content) ? content : [content],
+        classList: { toggle() {}, add() {} },
+        addEventListener() {},
+        setAttribute(key, value) { this.attrs[key] = value; }
+    });
+    const makePanel = new Function('E', '_', 'view_asclash_utils', 'createSubscriptionProfileCard',
+        'serviceActionInProgress', config.slice(start, end) + '\nreturn createConfigSourcePanel;')(
+        element, translate, {
+            isLightTheme: () => false,
+            createInlineAlert: () => ({ element: element('div', {}), show() {} }),
+            createFaq: () => ({ button: element('button', {}), panel: element('div', {}) })
+        },
+        () => element('section', { id: 'asclash-subscription-profile' }), false);
+    for (const state of [
+        { mode: 'manual', urlEnabled: false },
+        { mode: 'manual', urlEnabled: true },
+        { mode: 'remote', urlEnabled: true, profile: { url: 'https://example.com/config.yaml' } },
+        { mode: 'remote', urlEnabled: false, profileVisible: false },
+        { mode: 'manual', urlEnabled: false, profileVisible: false }
+    ]) {
+        const panel = makePanel(state, () => assert.fail('Expanding the source must not switch the editor'),
+            () => '', () => false, () => false, () => {}, () => {}, () => false, [], () => false, []);
+        const [header, , body] = panel.source.children;
+        const [opener] = header.children;
+        assert.equal(body.hidden, true, 'Source settings start collapsed for every source');
+        assert.ok(JSON.stringify(header).includes(state.mode === 'remote' ? 'Source configuration is active' : 'Manual configuration is active'));
+        assert.ok(panel.actions.children.some(action => action.style.display !== 'none'), 'Actions remain available while folded');
+        if (state.mode === 'manual' && !state.urlEnabled && state.profileVisible === false) {
+            assert.equal(opener.tag, 'div');
+            continue;
+        }
+        assert.equal(opener.attrs['aria-expanded'], 'false');
+        opener.attrs.click();
+        assert.equal(body.hidden, false);
+        assert.equal(opener.attrs['aria-expanded'], 'true');
+        opener.attrs.click();
+        assert.equal(body.hidden, true);
+    }
+}
+
+checkSourceStartsCollapsed();
+
 for (const operation of ['saveAndRestartCore', 'saveAndReloadConfig']) {
     const start = config.indexOf(`const ${operation} = async function()`);
     if (start < 0) throw new Error(`Missing ${operation}`);

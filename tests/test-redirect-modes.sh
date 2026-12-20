@@ -7,12 +7,14 @@ trap 'rm -rf "$work"' EXIT
 
 for fn in get_config_redirect_port apply_nft_tcp_redirect apply_nft_tproxy_proxy \
     apply_nft_marking_mangle setup_routing_rules teardown_routing_rules restart_tun_guard_tables \
-    active_nft_proxy_mode tun_route_fallback_unlocked tun_route_setup_unlocked \
+    active_nft_proxy_mode policy_routes_match_mode tun_guard_tables tun_fail_closed_guard_present ensure_tun_fail_closed_guard tun_route_fallback_unlocked tun_route_setup_unlocked \
     tun_route_ensure_policy_state tun_route_ensure_rule validate_policy_routing_state \
-    repair_policy_routing_state policy_route_exists policy_rule_exists; do
+    repair_policy_routing_state policy_route_exists policy_rule_exists \
+    apply_nft_output_rules apply_nft_interface_exclusion_output apply_nft_clash_exclusions_output; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done > "$work/functions"
-sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
+sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' -e '/^TUN_FAIL_CLOSED_METRIC=/p' \
+    -e '/^readonly REDIRECT_CT_BIT=/p' \
     -e '/^snapshot_nft_policy_routes() (/,/^)/p' "$rules" >> "$work/functions"
 . "$work/functions"
 
@@ -79,6 +81,39 @@ unshare -Urn sh -eu -c '
     ip link add wan-test type dummy
     ip link set wan-test up
 
+    # For a same-mode update, not a single route/rule mutation is allowed.
+    # A final-state-only test cannot see an intermediate fall-through to WAN.
+    ip() {
+        case "$*" in
+            *" route del "*|*" route add "*|*" route replace "*|*" rule del "*|*" rule add "*)
+                [ "${preserve_routes:-0}" -eq 0 ] || { echo "unexpected route mutation: $*" >&2; exit 97; }
+                ;;
+        esac
+        command ip "$@"
+    }
+    for scenario in redirect_tproxy redirect_tun tun mixed tproxy; do
+        PROXY_MODE=$scenario
+        setup_routing_rules
+        preserve_routes=1
+        setup_routing_rules "$scenario"
+        preserve_routes=0
+        validate_policy_routing_state quiet "$scenario"
+    done
+
+    # A real mode switch must still reconcile; a missing route or stale
+    # ASClash-owned rule must not be accepted by the preserve shortcut.
+    PROXY_MODE=redirect_tproxy
+    setup_routing_rules tproxy
+    validate_policy_routing_state quiet redirect_tproxy
+    if policy_rule_exists 0x1 100 1000; then exit 1; fi
+    ip -4 route del local default dev lo table 101
+    setup_routing_rules redirect_tproxy
+    validate_policy_routing_state quiet redirect_tproxy
+    ip -4 route add local default dev lo table 100
+    ip -4 rule add pref 1000 fwmark 0x1 table 100
+    setup_routing_rules redirect_tproxy
+    if policy_rule_exists 0x1 100 1000; then exit 1; fi
+
     nft -f "$1/redirect_tproxy.nft"
     [ "$(active_nft_proxy_mode)" = redirect_tproxy ]
     PROXY_MODE=redirect_tproxy
@@ -130,6 +165,85 @@ unshare -Urn sh -eu -c '
     ip -4 route get 203.0.113.4 mark 0x3 | grep -Fq "dev clash-tun table 101"
 ' sh "$work"
 printf '%s\n' 'TCP REDIRECT and both UDP paths passed nftables validation.'
+
+
+# Locally generated synthetic Fake-IP traffic has an initial WAN route.
+# Exercise actual nft OUTPUT rules, without reaching external interfaces.
+unshare -Urn sh -eu -c '
+    . "$1/functions"
+    nft_bin=$2
+    nft() { command "$nft_bin" "$@"; }
+    msg() { :; }
+    is_ipcidr_whitelist_mode() { [ "$1" = rule ]; }
+    PROXY_MODE=redirect_tproxy MARK_TPROXY=0x1 MARK_TUN_UDP=0x3 MARK_CLASH_ROUTING=0x2
+    TPROXY_PORT=7894 REDIRECT_PORT=17893 RESERVED_NETWORKS=
+    ip link set lo up
+    ip link add wan-test type dummy
+    ip addr add 192.0.2.1/24 dev wan-test
+    ip link set wan-test up
+    ip route add default dev wan-test
+    ip -4 route get 198.18.0.11 | grep -Fq "dev wan-test"
+    ip route add local default dev lo table 101
+    ip rule add pref 1001 fwmark 0x3 table 101
+
+    for scope in exclude explicit; do
+        excluded=
+        [ "$scope" != exclude ] || excluded=wan-test
+        nft add table inet clash
+        nft add chain inet clash output "{ type route hook output priority mangle; policy accept; }"
+        nft add chain inet clash observed "{ type filter hook output priority -149; policy accept; }"
+        nft add set inet clash direct_subnets "{ type ipv4_addr; }"
+        nft add element inet clash direct_subnets "{ 198.18.0.22 }"
+        nft add set inet clash fakeip_whitelist "{ type ipv4_addr; }"
+        nft add element inet clash fakeip_whitelist "{ 203.0.113.20 }"
+        nft add set inet clash proxy_servers "{ type ipv4_addr; }"
+        apply_nft_output_rules "$excluded" rule 198.18.0.0/15
+
+        nft add rule inet clash observed ip daddr 198.18.0.11 tcp dport 18443 meta mark 0x1 counter comment fake_tcp
+        nft add rule inet clash observed ip daddr 198.18.0.11 udp dport 18443 meta mark 0x3 counter comment fake_udp
+        nft add rule inet clash observed ip daddr 198.18.0.22 udp dport 18443 meta mark 0 counter comment direct
+        nft add rule inet clash observed ip daddr 198.18.0.33 udp dport 18443 meta mark 0x2 counter comment loop_guard
+        nft add rule inet clash observed ip daddr 198.18.0.44 udp dport 18443 meta mark 0x8000 counter comment foreign_mark
+        nft add rule inet clash observed ip daddr 203.0.113.21 udp dport 18443 meta mark 0 counter comment ordinary
+        real_mark=0
+        [ "$scope" != explicit ] || real_mark=0x3
+        nft add rule inet clash observed ip daddr 203.0.113.20 udp dport 18443 meta mark "$real_mark" counter comment real_cidr
+        python3 - <<"PYTHON"
+import socket
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+    listener.bind(("0.0.0.0", 18443))
+    listener.settimeout(1)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as source:
+        source.sendto(b"fake-ip", ("198.18.0.11", 18443))
+    assert listener.recv(7) == b"fake-ip", "Fake-IP UDP never reached the local route"
+
+for ip, kind, mark in [
+    ("198.18.0.11", socket.SOCK_STREAM, 0),
+    ("198.18.0.22", socket.SOCK_DGRAM, 0),
+    ("198.18.0.33", socket.SOCK_DGRAM, 2),
+    ("198.18.0.44", socket.SOCK_DGRAM, 0x8000),
+    ("203.0.113.20", socket.SOCK_DGRAM, 0),
+    ("203.0.113.21", socket.SOCK_DGRAM, 0),
+]:
+    with socket.socket(socket.AF_INET, kind) as sock:
+        if mark:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, mark)
+        if kind == socket.SOCK_STREAM:
+            sock.setblocking(False)
+            sock.connect_ex((ip, 18443))
+        else:
+            sock.sendto(b"test", (ip, 18443))
+PYTHON
+        observed=$(nft list chain inet clash observed)
+        for label in fake_tcp fake_udp direct loop_guard foreign_mark ordinary real_cidr; do
+            printf "%s\n" "$observed" | grep -Eq "counter packets [1-9][0-9]* bytes [0-9]+ comment \"${label}\"$" ||
+                { printf "%s: missing expected OUTPUT mark for %s\n%s\n" "$scope" "$label" "$observed" >&2; exit 1; }
+        done
+        nft delete table inet clash
+    done
+' sh "$work" "${NFT_BIN:-nft}"
+printf '%s\n' 'Router-local Fake-IP OUTPUT and WAN exclusions passed nftables validation.'
 
 if [ -n "${DNSMASQ_BIN:-}" ]; then
     "${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"

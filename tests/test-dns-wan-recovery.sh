@@ -6,18 +6,26 @@ trap 'rm -rf "$work"' EXIT
 init="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 sed -n -e '/^complete_clash_start() {/,/^}/p' -e '/^activate_clash_dns() {/,/^}/p' \
     -e '/^report_clash_startup() {/,/^}/p' \
+    -e '/^clash_procd_has_no_instances() {/,/^}/p' \
     -e '/^recover_wan() {/,/^}/p' -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' \
     -e '/^recover_running_dns() {/,/^}/p' -e '/^dns_health_record() (/,/^)/p' \
-    -e '/^dnsmasq_settings_fingerprint() {/,/^}/p' "$init" > "$work/functions"
+    -e '/^dnsmasq_settings_fingerprint() {/,/^}/p' -e '/^committed_dhcp_fingerprint() {/,/^}/p' "$init" |
+    sed "s@/etc/config/dhcp@$work/dhcp@g" > "$work/functions"
 . "$work/functions"
+recover_bypass_dns_lan() { :; }
+request_dns_guard_check() { :; }
 CLASH_DIR=$work
 CLASH_RULES=$work/no-rules
+printf '%s\n' '#!/bin/sh' 'test "$*" = cleanup-dns-guards' > "$CLASH_RULES"
+chmod +x "$CLASH_RULES"
 DNS_COLD_RETRY=$work/cold-retry
 DNS_HEALTH_FILE=$work/health
 DNS_BACKUP_FILE=$work/dns-backup
 RECOVERY_STATUS_FILE=$work/recovery
+printf '%s\n' 'config dnsmasq' > "$work/dhcp"
 mkdir "$work/lib"
-cat > "$work/lib/asclash-dns-listener.sh" <<'SH'
+cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh" "$work/lib/"
+cat >> "$work/lib/asclash-dns-listener.sh" <<'SH'
 asclash_dns_spec() { printf '%s\n' "$clash_dns_target"; }
 asclash_dns_target() { printf '%s\n' "$1"; }
 asclash_dns_core_pid() { printf '%s\n' "$pid"; }
@@ -32,6 +40,10 @@ procd_lock() { locked=true; }
 ip() { printf '%s\n' "$route"; }
 ubus() { printf '%s\n' "$registration"; }
 uci() {
+    if [ "$*" = '-q changes dhcp' ]; then
+        [ -z "${test_staged_changes:-}" ] || printf '%s\n' "$test_staged_changes"
+        return 0
+    fi
     [ "$*" = '-q show dhcp.@dnsmasq[0]' ] && [ "${uci_error:-false}" = false ] || return 1
     printf 'dhcp.cfg0001.server=%s\n' "${dnsmasq_server:-192.0.2.53}"
 }
@@ -40,12 +52,18 @@ jsonfilter() {
         '{"active":true}:@.clash.instances.*.running') printf '%s\n' true ;;
         '{"clash":{"instances":{}}}:@.clash') printf '%s\n' '{"instances":{}}' ;;
         '{"clash":{"instances":{}}}:@.clash.instances') printf '%s\n' '{}' ;;
+        '{"clash":{"instances":{"core":{"running":true}}}}:@.clash') printf '%s\n' '{"instances":{"core":{"running":true}}}' ;;
+        '{"clash":{"instances":{"core":{"running":true}}}}:@.clash.instances')
+            [ "${INSTANCES_UNREADABLE:-false}" = false ] || return 1
+            printf '%s\n' '{"core":{"running":true}}' ;;
+        '{"clash":{"triggers":[]}}:@.clash') printf '%s\n' '{"triggers":[]}' ;;
         *) return 1 ;;
     esac
 }
 dns_core_answering() { return "${probe:-0}"; }
 dns_settings_match() { [ "${managed:-true}" = true ] && [ -f "$DNS_BACKUP_FILE" ]; }
 setup_dns_and_confirm_policy() {
+    [ "${2:-}" = "$pid" ] || return 1
     record attach "$1"
     printf 'DNS_SERVER=%s\n' "$1" > "$DNS_BACKUP_FILE"
     [ "${attach_fails:-false}" = false ]
@@ -53,7 +71,7 @@ setup_dns_and_confirm_policy() {
 restore_dnsmasq() {
     record restore
     [ "${restore_fails:-false}" = false ] || return 1
-    rm -f "$DNS_BACKUP_FILE"
+    [ "${1:-}" = keep-backup ] || rm -f "$DNS_BACKUP_FILE"
 }
 expect_calls() { printf '%s\n' "$@" > "$work/expected"; cmp "$work/expected" "$work/calls"; }
 clash_start_prepared=true
@@ -75,7 +93,15 @@ recover_wan
 route='default via 192.0.2.1 dev wan0 linkdown'
 recover_wan
 [ -f "$DNS_COLD_RETRY" ]
-route='default via 192.0.2.1 dev wan0'
+route='default metric 10
+    nexthop via 192.0.2.1 dev wan0 weight 1 linkdown
+    nexthop via 198.51.100.1 dev wan1 weight 1 dead'
+recover_wan
+[ -f "$DNS_COLD_RETRY" ]
+expect_calls stop
+route='default metric 10
+    nexthop via 192.0.2.1 dev wan0 weight 1 linkdown
+    nexthop via 198.51.100.1 dev wan1 weight 1'
 recover_wan
 recover_wan
 [ ! -e "$DNS_COLD_RETRY" ]
@@ -123,6 +149,26 @@ recover_wan
 [ -e "$DNS_COLD_RETRY" ]
 rm -f "$DNS_COLD_RETRY"
 
+# If procd metadata cannot be read, keep the only retry available until the
+# router can confirm that procd has no registered Clash instance.
+(
+    : > "$work/calls"
+    : > "$DNS_COLD_RETRY"
+    registration='{"clash":{"instances":{"core":{"running":true}}}}'
+    route='default via 192.0.2.1 dev wan0'
+    INSTANCES_UNREADABLE=true recover_wan
+    [ -f "$DNS_COLD_RETRY" ]
+    [ ! -s "$work/calls" ]
+    recover_wan
+    [ -f "$DNS_COLD_RETRY" ]
+    [ ! -s "$work/calls" ]
+    registration='{"clash":{"triggers":[]}}'
+    recover_wan
+    recover_wan
+    [ ! -e "$DNS_COLD_RETRY" ]
+    expect_calls start
+)
+
 # Two consecutive upstream failures on the same live core fall back to
 # dnsmasq; healthy recovery takes no service restart or cleanup.
 action=recover_core
@@ -159,6 +205,37 @@ recover_core watch
 grep -Eq '^[0-9]+\|monitoring\|[0-9]+\|dns-restored$' "$RECOVERY_STATUS_FILE"
 expect_calls restore "attach $clash_dns_target"
 [ -f "$DNS_BACKUP_FILE" ] && [ ! -e "$DNS_HEALTH_FILE" ]
+
+# UCI may fail on the very tick that switches to normal DNS. Resume only
+# against the same committed configuration and with no staged DHCP edits.
+(
+    for edit in unchanged committed staged; do
+        : > "$work/calls"
+        probe=2
+        recover_core
+        if uci_error=true recover_core; then exit 1; fi
+        expect_calls restore
+        [ ! -e "$DNS_BACKUP_FILE" ]
+        grep -Eq '^fallback 42 .* dhcp:[0-9a-f]{64}$' "$DNS_HEALTH_FILE"
+        probe=0
+        if uci_error=true recover_core; then exit 1; fi
+        expect_calls restore
+        case "$edit" in
+            committed) printf '%s\n' "option local '/changed/'" >> "$work/dhcp" ;;
+            staged) test_staged_changes="dhcp.cfg0001.server='192.0.2.54'" ;;
+        esac
+        recover_core
+        [ ! -e "$DNS_HEALTH_FILE" ]
+        if [ "$edit" = unchanged ]; then
+            expect_calls restore "attach $clash_dns_target"
+            [ -f "$DNS_BACKUP_FILE" ]
+        else
+            expect_calls restore
+            [ ! -e "$DNS_BACKUP_FILE" ]
+            printf 'DNS_SERVER=%s\n' "$clash_dns_target" > "$DNS_BACKUP_FILE"
+        fi
+    done
+)
 
 # Do not forward to a stale PID or take over user-managed dnsmasq.
 : > "$work/calls"

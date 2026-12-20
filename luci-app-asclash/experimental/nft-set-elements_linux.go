@@ -1,22 +1,30 @@
 package main
 
 import (
+	"bufio"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
 func init() {
 	readLiveNftIPv4Ranges = linuxNftIPv4Ranges
+	applyNftSetUpdate = linuxApplyNftSetUpdate
+	applyNftWANExclusions = linuxApplyNftWANExclusions
 }
 
 const (
 	nftSetElemNew = nftNetlinkSubsystem | 12 // NFT_MSG_NEWSETELEM
 	nftSetElemGet = nftNetlinkSubsystem | 13 // NFT_MSG_GETSETELEM
+	nftSetElemDel = nftNetlinkSubsystem | 14 // NFT_MSG_DELSETELEM
 	nftFamilyInet = 1                        // NFPROTO_INET
 	netlinkSeq    = 1
+	nftSetAckSeq  = 2
 	netlinkHdr    = syscall.NLMSG_HDRLEN + 4 // struct nfgenmsg
 )
 
@@ -37,6 +45,217 @@ func walkNftAttrs(attrs []byte, visit func(uint16, []byte) error) error {
 		attrs = attrs[padded:]
 	}
 	return nil
+}
+
+func readNftSetUpdate(input io.Reader) ([]nftSetChange, error) {
+	var changes []nftSetChange
+	scanner := bufio.NewScanner(input)
+	for scanner.Scan() {
+		first, last, found := strings.Cut(scanner.Text(), " ")
+		if first == "set" && ownedIPv4Set(last) &&
+			(len(changes) == 0 || changes[len(changes)-1].name < last) {
+			changes = append(changes, nftSetChange{name: last})
+			continue
+		}
+		start, startErr := strconv.ParseUint(first, 10, 32)
+		end, endErr := strconv.ParseUint(last, 10, 32)
+		if !found || len(changes) == 0 || startErr != nil || endErr != nil || start > end {
+			return nil, fmt.Errorf("invalid nft set update line %q", scanner.Text())
+		}
+		change := &changes[len(changes)-1]
+		if n := len(change.after); n > 0 && start <= uint64(change.after[n-1].last)+1 {
+			return nil, fmt.Errorf("nft set update intervals must be ordered and merged")
+		}
+		change.after = append(change.after, ipv4Range{uint32(start), uint32(end)})
+	}
+	return changes, scanner.Err()
+}
+
+func appendNftAttrHeader(buf []byte, kind uint16, length int) []byte {
+	buf = binary.NativeEndian.AppendUint16(buf, uint16(4+length))
+	return binary.NativeEndian.AppendUint16(buf, kind)
+}
+
+func appendNftUintAttr(buf []byte, kind uint16, value uint32) []byte {
+	return binary.BigEndian.AppendUint32(appendNftAttrHeader(buf, kind, 4), value)
+}
+
+func appendNftBoundary(buf []byte, address uint32, end bool) []byte {
+	const nested = 1 << 15
+	length := 12 // Nested NFTA_SET_ELEM_KEY carrying NFTA_DATA_VALUE.
+	if end {
+		length += 8
+	}
+	buf = appendNftAttrHeader(buf, nested|1, length)
+	buf = appendNftAttrHeader(buf, nested|1, 8)
+	buf = appendNftUintAttr(buf, 1, address)
+	if end {
+		buf = appendNftUintAttr(buf, 3, 1) // NFT_SET_ELEM_INTERVAL_END
+	}
+	return buf
+}
+
+func appendNftBatchMessage(buf []byte, kind, flags uint16, seq uint32, family byte, attrs []byte) []byte {
+	start := len(buf)
+	buf = append(buf, make([]byte, netlinkHdr)...)
+	binary.NativeEndian.PutUint32(buf[start:], uint32(netlinkHdr+len(attrs)))
+	binary.NativeEndian.PutUint16(buf[start+4:], kind)
+	binary.NativeEndian.PutUint16(buf[start+6:], syscall.NLM_F_REQUEST|flags)
+	binary.NativeEndian.PutUint32(buf[start+8:], seq)
+	buf[start+syscall.NLMSG_HDRLEN] = family
+	binary.BigEndian.PutUint16(buf[start+syscall.NLMSG_HDRLEN+2:], nftNetlinkSubsystem>>8)
+	return append(buf, attrs...)
+}
+
+func beginNftSetBatch(generation uint32) []byte {
+	return appendNftBatchMessage(nil, 0x10, 0, 1, 0,
+		appendNftUintAttr(nil, 1, generation)) // NFNL_BATCH_GENID
+}
+
+func endNftSetBatch(packet []byte) []byte {
+	// Before Linux 6.10, BATCH_END does not send an ACK. The kernel sends
+	// operation ACKs after processing the whole batch, including commit or abort.
+	// Every set batch contains at least one mutation (a set flush).
+	last := 0
+	for offset := 0; offset < len(packet); {
+		last = offset
+		length := int(binary.NativeEndian.Uint32(packet[offset:]))
+		offset += (length + 3) &^ 3
+	}
+	header := packet[last:]
+	flags := binary.NativeEndian.Uint16(header[6:])
+	binary.NativeEndian.PutUint16(header[6:], flags|syscall.NLM_F_ACK)
+	binary.NativeEndian.PutUint32(header[8:], nftSetAckSeq)
+	return appendNftBatchMessage(packet, 0x11, 0, nftSetAckSeq+1, 0, nil)
+}
+
+func appendNftSetElements(packet, attrs, elements []byte) []byte {
+	if len(elements) == 0 {
+		return packet
+	}
+	message := appendNftAttrHeader(slices.Clone(attrs), 1<<15|3, len(elements))
+	message = append(message, elements...)
+	return appendNftBatchMessage(packet, nftSetElemNew, syscall.NLM_F_CREATE, 1, nftFamilyInet, message)
+}
+
+func nftSetUpdateBatch(changes []nftSetChange, generation uint32) []byte {
+	packet := beginNftSetBatch(generation)
+	elements := make([]byte, 0, 16*1024)
+	for _, change := range changes {
+		attrs := appendNftStringAttr(nil, 1, "clash")
+		attrs = appendNftStringAttr(attrs, 2, change.name)
+		// DELSETELEM without an element list flushes the existing set.
+		packet = appendNftBatchMessage(packet, nftSetElemDel, 0, 1, nftFamilyInet, attrs)
+		elements = elements[:0]
+		if len(change.after) > 0 && change.after[0].first > 0 {
+			elements = appendNftBoundary(elements, 0, true)
+		}
+		for _, interval := range change.after {
+			elements = appendNftBoundary(elements, interval.first, false)
+			if interval.last < math.MaxUint32 {
+				elements = appendNftBoundary(elements, interval.last+1, true)
+			}
+			if len(elements) >= 16*1024-36 {
+				packet = appendNftSetElements(packet, attrs, elements)
+				elements = elements[:0]
+			}
+		}
+		packet = appendNftSetElements(packet, attrs, elements)
+	}
+	return endNftSetBatch(packet)
+}
+
+func linuxApplyNftWANExclusions(input io.Reader, generation uint32) error {
+	const nested, ifNameBytes = 1 << 15, 16 // IFNAMSIZ, including NUL padding.
+	attrs := appendNftStringAttr(nil, 1, "clash")
+	attrs = appendNftStringAttr(attrs, 2, wanInterceptSet)
+	packet := beginNftSetBatch(generation)
+	packet = appendNftBatchMessage(packet, nftSetElemDel, 0, 1, nftFamilyInet, attrs)
+	var elements []byte
+	scanner := bufio.NewScanner(input)
+	for scanner.Scan() {
+		name := scanner.Text()
+		if name == "" || name == "lo" || name == "clash-tun" {
+			continue
+		}
+		if !nftInterfaceName.MatchString(name) {
+			return fmt.Errorf("invalid interface in WAN exclusions")
+		}
+		elements = appendNftAttrHeader(elements, nested|1, 8+ifNameBytes)
+		elements = appendNftAttrHeader(elements, nested|1, 4+ifNameBytes)
+		elements = appendNftAttrHeader(elements, 1, ifNameBytes)
+		start := len(elements)
+		elements = append(elements, make([]byte, ifNameBytes)...)
+		copy(elements[start:], name)
+		if len(elements) >= 16*1024 {
+			packet = appendNftSetElements(packet, attrs, elements)
+			elements = elements[:0]
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	packet = appendNftSetElements(packet, attrs, elements)
+	return sendNftSetBatch(endNftSetBatch(packet))
+}
+
+func linuxApplyNftSetUpdate(input io.Reader, generation uint32) error {
+	changes, err := readNftSetUpdate(input)
+	if err != nil || len(changes) == 0 {
+		return err
+	}
+	return sendNftSetBatch(nftSetUpdateBatch(changes, generation))
+}
+
+func sendNftSetBatch(packet []byte) error {
+	fd, err := openNftNetlink()
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(fd)
+	const solNetlink, netlinkCapAck = 270, 10 // SOL_NETLINK, NETLINK_CAP_ACK
+	if err := syscall.SetsockoptInt(fd, solNetlink, netlinkCapAck, 1); err != nil {
+		return fmt.Errorf("limit nft set acknowledgement size: %w", err)
+	}
+	size, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_SNDBUF)
+	if err != nil {
+		return err
+	}
+	if len(packet)+32 > size {
+		if err := syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_SNDBUFFORCE, len(packet)+32); err != nil {
+			return fmt.Errorf("size nft set transaction socket: %w", err)
+		}
+	}
+	kernel := syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}
+	if err := syscall.Sendto(fd, packet, 0, &kernel); err != nil {
+		return fmt.Errorf("submit nft set transaction: %w", err)
+	}
+	var response [4096]byte
+	for {
+		n, _, flags, sender, err := syscall.Recvmsg(fd, response[:], nil, 0)
+		if err != nil {
+			return fmt.Errorf("%w: %v", errNftSetUpdateUnconfirmed, err)
+		}
+		if address, ok := sender.(*syscall.SockaddrNetlink); !ok || address.Pid != 0 ||
+			flags&syscall.MSG_TRUNC != 0 || n == 0 {
+			return fmt.Errorf("%w: invalid netlink response", errNftSetUpdateUnconfirmed)
+		}
+		messages, err := syscall.ParseNetlinkMessage(response[:n])
+		if err != nil {
+			return fmt.Errorf("%w: %v", errNftSetUpdateUnconfirmed, err)
+		}
+		for _, msg := range messages {
+			if msg.Header.Type != syscall.NLMSG_ERROR || len(msg.Data) < 4 {
+				return fmt.Errorf("%w: unexpected netlink response", errNftSetUpdateUnconfirmed)
+			}
+			if status := int32(binary.NativeEndian.Uint32(msg.Data)); status != 0 {
+				return fmt.Errorf("nft set transaction rejected: %w", syscall.Errno(-status))
+			}
+			if msg.Header.Seq == nftSetAckSeq {
+				return nil
+			}
+		}
+	}
 }
 
 func appendNftStringAttr(buf []byte, kind uint16, value string) []byte {

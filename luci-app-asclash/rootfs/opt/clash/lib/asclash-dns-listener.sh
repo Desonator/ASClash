@@ -1,4 +1,74 @@
-# Shared, read-only DNS listener checks for LuCI and the init script.
+# Shared, read-only DNS listener and uplink checks.
+asclash_process_start_time() {
+    awk '
+        # Strip PID and comm, which can itself contain spaces and parentheses.
+        sub(/^.*\) /, "") && $20 ~ /^[0-9]+$/ { print $20; found = 1 }
+        END { exit !found }
+    ' "/proc/$1/stat" 2>/dev/null
+}
+
+dnsmasq_option_is_absent() {
+	local option="$1" section
+	section=$(uci -q show 'dhcp.@dnsmasq[0]') || return 1
+	printf '%s\n' "$section" | awk -F= -v option="$option" '
+		/^dhcp\.[^.]+=dnsmasq$/ { found = 1 }
+		$1 ~ /^dhcp\.[^.]+\.[^.]+$/ && split($1, path, /\./) == 3 && path[3] == option { present = 1 }
+		END { exit !(found && !present) }
+	'
+}
+
+dnsmasq_read_option() {
+	local option="$1" value
+	if value=$(uci -q get "dhcp.@dnsmasq[0].$option"); then
+		printf '%s\n' "$value"
+		return 0
+	fi
+	# A failed get is safe to treat as absent only if a readable section confirms it.
+	dnsmasq_option_is_absent "$option" || return 1
+	printf '%s\n' "${2:-}"
+}
+
+asclash_default_uplink() {
+    local routes
+    routes=$(ip -4 route show default) || return 1
+    printf '%s\n' "$routes" | awk -v wanted="${1:-}" -v selection="${2:-best}" '
+        function consider(first, last,    i, device) {
+            for (i = first; i <= last; i++) {
+                if ($i == "linkdown" || $i == "dead") return
+                if ($i == "dev" && i < last) device = $(i + 1)
+            }
+            if (device == "" || device == "lo" || device == "clash-tun" ||
+                (wanted != "" && device != wanted)) return
+            if (selection == "all" && !seen[device]++) print device
+            if (best == "" || metric < best_metric) {
+                best = device
+                best_metric = metric
+            }
+        }
+        $1 != "nexthop" {
+            active = ($1 == "default")
+            if (!active) next
+            metric = 0
+            for (first = 2; first <= NF && $first != "nexthop"; first++) {
+                if ($first == "metric" && first < NF) metric = $(first + 1) + 0
+                if ($first == "linkdown" || $first == "dead") active = 0
+            }
+            if (!active) next
+            if (first > NF) consider(2, NF)
+        }
+        $1 == "nexthop" { first = 1 }
+        active {
+            for (last = first + 1; last <= NF + 1; last++) {
+                if (last > NF || $last == "nexthop") {
+                    consider(first + 1, last - 1)
+                    first = last
+                }
+            }
+        }
+        END { if (selection != "all") { if (best == "") exit 1; print best } }
+    '
+}
+
 asclash_general_dns_servers() {
     # These selectors match every domain, unlike the unqualified-name selector "//".
     awk -F/ 'NF && $0 !~ /^\// { print; next }
@@ -11,7 +81,10 @@ asclash_dns_spec() {
     # separately so explicit bindings are checked against the core upstreams.
     if uci -q get "$section" >/dev/null &&
        [ "$(uci -q get "$section.disabled" || :)" != 1 ]; then
-        port=$(uci -q get "$section.port" || printf 53)
+        port=$(dnsmasq_read_option port 53) || {
+            printf '%s\n' 'Could not read the main dnsmasq port for DNS loop validation.' >&2
+            return 1
+        }
         case "$port" in 0|*[!0-9]*) port= ;; esac
         addresses=$(uci -q get "$section.listen_address" || :)
         # Without interface restrictions, a bound address that currently
@@ -147,10 +220,11 @@ dnsmasq_is_instance_process() {
 }
 
 main_dnsmasq_listeners() {
-	local port required="${1:-}" selected_pid="${2:-}"
-	port=$(uci -q get dhcp.@dnsmasq[0].port) || port=53
+	local port="${3:-}" required="${1:-}" selected_pid="${2:-}" sockets
+	[ -n "$port" ] || port=$(dnsmasq_read_option port 53) || return 1
 	case "$port" in ''|0|*[!0-9]*) return 1 ;; esac
-	netstat -lnp 2>/dev/null | awk -v port="$port" -v required="$required" -v selected_pid="$selected_pid" '
+	sockets=$(netstat -lnp 2>/dev/null) || return 1
+	printf '%s\n' "$sockets" | awk -v port="$port" -v required="$required" -v selected_pid="$selected_pid" '
 		$4 ~ ("^[0-9.]+:" port "$") && $NF ~ "^[0-9]+/dnsmasq$" {
 			endpoint=$4 SUBSEP $NF
 			if ($1 == "tcp" && $6 == "LISTEN") tcp[endpoint]=$NF

@@ -5,20 +5,19 @@ USE_PROCD=1
 CLASH_DIR=/opt/clash
 
 bypass_dns_local_server() {
-    local interface_addresses="$1" instance_pid pids pid listeners address
-    . "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
+    local interface_addresses="$1" port="$2" instance_pid pids pid listeners address
     instance_pid=$(main_dnsmasq_instance_pid) || return 1
-    pids=$(main_dnsmasq_listeners) || return 1
+    pids=$(main_dnsmasq_listeners "" "" "$port") || return 1
     for pid in $pids; do
         dnsmasq_is_instance_process "$pid" "$instance_pid" || continue
-        listeners=$(main_dnsmasq_listeners "" "$pid") || return 1
+        listeners=$(main_dnsmasq_listeners "" "$pid" "$port") || return 1
         if printf '%s\n' "$listeners" | grep -Fxq 0.0.0.0; then
             listeners=$(printf '%s\n' "$interface_addresses" | awk -v iface="$bypass_dns_interface" '
                 BEGIN { print "127.0.0.1" }
                 $2 == iface && $3 == "inet" { split($4, addr, "/"); print addr[1] }')
         fi
         for address in $listeners; do
-            if GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener local-zone "$address" 53 "$bypass_dns_domain" >/dev/null 2>&1; then
+            if GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener local-zone "$address" "$port" "$bypass_dns_domain" >/dev/null 2>&1; then
                 printf '%s\n' "$address"
                 return 0
             fi
@@ -27,32 +26,45 @@ bypass_dns_local_server() {
     return 1
 }
 
+bypass_dns_previous_wan() {
+    local status args
+    status=$(ubus call service list '{"name":"asclash-bypass-dns"}') || return 1
+    # A failed parse is not evidence that the previous WAN changed.
+    args=$(printf '%s\n' "$status" |
+        jsonfilter -e '@["asclash-bypass-dns"].instances.*.command[*]') || return 1
+    printf '%s\n' "$args" | sed -n 's/^--asclash-wan-device=//p' | head -n 1
+}
+
 bypass_dns_parameters() {
-    local addresses candidates candidate wan_status wan_device
+    local addresses candidates candidate wan_status wan_device registered dns_selector dns_arrays
+    bypass_dns_wan_device=
     bypass_dns_port=$(sed -n 's/^DEVICE_BYPASS_DNS_PORT=//p' /opt/clash/settings)
     candidates=$(sed -n 's/^DEVICE_BYPASS_DNS_UPSTREAM=//p' /opt/clash/settings)
     bypass_dns_port=${bypass_dns_port:-1053}
     case "$bypass_dns_port" in ''|0*|*[!0-9]*|??????*) return 1 ;; esac
     [ "$bypass_dns_port" -gt 53 ] && [ "$bypass_dns_port" -le 65535 ] || return 1
     if [ -z "$candidates" ]; then
-        wan_device=$(ip -4 route show default | awk '
-            $1 == "default" {
-                device = ""; metric = 0; inactive = 0
-                for (i=2; i<=NF; i++) {
-                    if ($i == "dev" && i < NF && device == "") device = $(i+1)
-                    if ($i == "metric" && i < NF) metric = $(i+1) + 0
-                    if ($i == "linkdown" || $i == "dead") inactive = 1
-                }
-                if (!inactive && device != "" && (best == "" || metric < best_metric)) {
-                    best = device; best_metric = metric
-                }
-            }
-            END { if (best != "") print best }
-        ')
+        . "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
+        wan_device=$(asclash_default_uplink) || return 1
         case "$wan_device" in ''|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
         wan_status=$(ubus call network.interface dump) || return 1
-        candidates=$(printf '%s\n' "$wan_status" |
-            jsonfilter -e "@.interface[@.l3_device='$wan_device'][\"dns-server\"][*]") || return 1
+        # Missing netifd metadata is not an authoritative empty DNS list.
+        registered=$(printf '%s\n' "$wan_status" |
+            jsonfilter -e "@.interface[@.l3_device='$wan_device'].l3_device") || return 1
+        printf '%s\n' "$registered" | grep -Fxq -- "$wan_device" || return 1
+        bypass_dns_wan_device="$wan_device"
+        dns_selector="@.interface[@.l3_device='$wan_device'][\"dns-server\"]"
+        if ! candidates=$(printf '%s\n' "$wan_status" | jsonfilter -e "$dns_selector[*]") ||
+           [ -z "$candidates" ]; then
+            # A wildcard lookup can fail for both an empty array and a
+            # read error. Only successfully read empty arrays justify failover.
+            dns_arrays=$(printf '%s\n' "$wan_status" | jsonfilter -e "$dns_selector") || return 1
+            printf '%s\n' "$dns_arrays" | awk '
+                !/^[[:space:]]*\[[[:space:]]*\][[:space:]]*$/ { invalid = 1 }
+                END { exit (NR == 0 || invalid) }
+            ' || return 1
+            candidates=""
+        fi
     fi
     addresses=$(ip -o -4 addr show) || return 1
     bypass_dns_upstreams=""
@@ -69,7 +81,12 @@ bypass_dns_parameters() {
     done <<EOF
 $candidates
 EOF
-    [ -n "$bypass_dns_upstreams" ] || return 1
+    if [ -z "$bypass_dns_upstreams" ]; then
+        # 2 means an identified automatic WAN has no usable IPv4 DNS.
+        # An invalid explicit override remains an ordinary input error.
+        [ -z "$bypass_dns_wan_device" ] || return 2
+        return 1
+    fi
 
     if /opt/clash/bin/clash-rules device-bypass-selected >/dev/null 2>&1; then
         if bypass_dns_lan_parameters "$addresses"; then
@@ -82,7 +99,8 @@ EOF
 }
 
 bypass_dns_lan_parameters() {
-    local addresses="$1" main_port
+    local addresses="$1"
+    . "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
     bypass_dns_interface=$(/opt/clash/bin/clash-rules device-bypass-interface) || return 1
     case "$bypass_dns_interface" in ''|lo|clash-tun|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
     bypass_dns_domain=$(uci -q get 'dhcp.@dnsmasq[0].domain') || return 1
@@ -90,28 +108,103 @@ bypass_dns_lan_parameters() {
     # Only delegate the zone when the primary dnsmasq is configured to answer
     # it locally, including negative answers, without consulting Mihomo.
     [ "$(uci -q get 'dhcp.@dnsmasq[0].local')" = "/$bypass_dns_domain/" ] || return 1
-    main_port=$(uci -q get 'dhcp.@dnsmasq[0].port') || main_port=53
-    [ "$main_port" = 53 ] || return 1
-    bypass_dns_server=$(bypass_dns_local_server "$addresses") || return 1
+    bypass_dns_main_port=$(dnsmasq_read_option port 53) || return 1
+    case "$bypass_dns_main_port" in ''|0*|*[!0-9]*|??????*) return 1 ;; esac
+    [ "$bypass_dns_main_port" -le 65535 ] && [ "$bypass_dns_main_port" -ne "$bypass_dns_port" ] || return 1
+    bypass_dns_server=$(bypass_dns_local_server "$addresses" "$bypass_dns_main_port") || return 1
 }
 
+bypass_dns_recovery_port_free() (
+    local status running keys probes
+    status=$(ubus call service list '{"name":"asclash-bypass-dns"}') || exit 1
+    if [ "$3" = absent ]; then
+        [ "$(printf '%s' "$status" | tr -d '[:space:]')" = '{}' ] || exit 1
+    else
+        # json_load can return success with an empty parser result.
+        json_cleanup
+        json_load "$status" &&
+            json_select asclash-bypass-dns && json_select instances && json_select guard-watch &&
+            json_is_a running boolean && json_get_var running running && [ "$running" = 0 ] &&
+            json_get_keys keys || exit 1
+        # procd omits the respawn policy once its retry budget is exhausted.
+        case " $keys " in *" respawn "*|*" respawn_policy "*|*" next_restart "*) exit 1 ;; esac
+    fi
+    . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
+    probes=$(asclash_dns_socket_table preflight "$2" "$1" "") || exit 1
+    # An IPv6 wildcard may also occupy this IPv4 port.
+    [ -z "$probes" ]
+)
+
 start_service() {
-    local bypass_dns_port bypass_dns_upstreams bypass_dns_interface='' bypass_dns_domain bypass_dns_server upstream
+    local bypass_dns_port bypass_dns_upstreams bypass_dns_interface='' bypass_dns_domain bypass_dns_server bypass_dns_main_port upstream
     local bypass_dns_wan_only=false marker=/tmp/clash/device-bypass.suspended
+    local bypass_dns_wan_device="" previous_wan status=0 no_ipv4_dns=false
+    local recovery_device="${ASCLASH_BYPASS_DNS_RECOVER_DEVICE:-}" recovery_state="${ASCLASH_BYPASS_DNS_RECOVER_STATE:-}"
+    local recover_wan="${ASCLASH_BYPASS_DNS_RECOVER_WAN:-0}"
     # rc.common publishes a replacement even if start_service returns
     # nonzero. Exit the invocation before submitting an empty instance
     # list when netifd temporarily has no route or DNS during reconnect.
-    bypass_dns_parameters || exit 1
-    if [ -n "${ASCLASH_BYPASS_DNS_RECOVER_DEVICE:-}" ]; then
-        # A LAN recovery attempt may only publish a usable LAN listener.
-        [ "$bypass_dns_interface" = "$ASCLASH_BYPASS_DNS_RECOVER_DEVICE" ] &&
+    bypass_dns_parameters || status=$?
+    case "$status" in
+        0) ;;
+        2)
+            # The last useful instance can survive a short metadata gap
+            # on the same WAN, but not a confirmed switch to another WAN.
+            [ -z "$recovery_device$recovery_state" ] || exit 1
+            [ "$recover_wan" = 0 ] || exit 1
+            previous_wan=$(bypass_dns_previous_wan) || exit 1
+            [ "$previous_wan" != "$bypass_dns_wan_device" ] || exit 0
+            no_ipv4_dns=true
+            if /opt/clash/bin/clash-rules device-bypass-selected >/dev/null 2>&1; then
+                bypass_dns_wan_only=true
+            fi
+            ;;
+        *) exit 1 ;;
+    esac
+    if [ "$recover_wan" != 0 ]; then
+        # Recheck after taking the procd lock. A WAN event may have already
+        # replaced the instance while the periodic recovery was queued.
+        grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings || exit 1
+        case "$recover_wan:$recovery_state" in
+            1:|stopped:|absent:)
+                [ ! -e "$marker" ] && [ -z "$bypass_dns_interface" ] &&
+                    [ "$bypass_dns_wan_only" = false ] || exit 1 ;;
+            stopped:wan-only|stopped:suspended|absent:wan-only|absent:suspended) ;;
+            *) exit 1 ;;
+        esac
+        case "$recover_wan" in
+            1) /opt/clash/bin/clash-rules wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 1 ;;
+            stopped|absent)
+                local bind_address=127.0.0.1
+                # The LAN listener uses wildcard binds and filters by interface.
+                [ -z "$bypass_dns_interface" ] || bind_address=0.0.0.0
+                bypass_dns_recovery_port_free "$bypass_dns_port" "$bind_address" "$recover_wan" || exit 1 ;;
+        esac
+    fi
+    if [ -n "$recovery_device$recovery_state" ]; then
+        if [ -n "$recovery_state" ]; then
+            grep -Fxq -- "$recovery_state" "$marker" 2>/dev/null || exit 1
+        fi
+        if [ -n "$recovery_device" ] && [ "$bypass_dns_interface" = "$recovery_device" ]; then
             grep -Eq '^(wan-only|suspended)$' "$marker" 2>/dev/null || exit 1
+        else
+            # Restore WAN DNS while DIRECT still waits for a usable LAN zone.
+            case "$recovery_state:$recover_wan" in
+                wan-only:*|suspended:stopped|suspended:absent) ;;
+                *) exit 1 ;;
+            esac
+            [ "$bypass_dns_wan_only" = true ] &&
+                [ -z "$bypass_dns_interface" ] &&
+                grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings || exit 1
+            case "$recover_wan" in
+                stopped|absent) ;;
+                *) /opt/clash/bin/clash-rules wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 1 ;;
+            esac
+        fi
     fi
     if [ "$bypass_dns_wan_only" = true ]; then
         # Drop the LAN DNS redirects before replacing the LAN listener.
         /opt/clash/bin/clash-rules device-bypass-failed wan-only || exit 1
-    elif [ -n "$bypass_dns_interface" ] && grep -Fxq wan-only "$marker" 2>/dev/null; then
-        printf 'suspended\n' > "$marker" || exit 1
     fi
     set -- /opt/clash/bin/asclash-bypass-dns-watch --keep-in-foreground --conf-file=/dev/null \
         --pid-file=/var/run/asclash-bypass-dns.pid --no-resolv --no-hosts --cache-size=0 \
@@ -121,14 +214,24 @@ start_service() {
         set -- "$@" "--server=$upstream"
     done
     if [ -n "$bypass_dns_interface" ]; then
-        set -- "$@" "--interface=$bypass_dns_interface" "--server=/$bypass_dns_domain/$bypass_dns_server#53"
+        set -- "$@" "--interface=$bypass_dns_interface" "--server=/$bypass_dns_domain/$bypass_dns_server#$bypass_dns_main_port"
         if ! grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings; then
             set -- "$@" --except-interface=lo
         fi
     else
         set -- "$@" --listen-address=127.0.0.1 --bind-interfaces
     fi
-    procd_open_instance
+    # The watch wrapper consumes these private arguments; dnsmasq never
+    # receives them. Keeping the last automatic uplink in procd avoids a
+    # separate state file getting out of sync with the live instance.
+    if [ -n "$bypass_dns_wan_device" ]; then
+        shift
+        if [ "$no_ipv4_dns" = true ]; then
+            set -- --asclash-wan-no-ipv4 "$@"
+        fi
+        set -- /opt/clash/bin/asclash-bypass-dns-watch "--asclash-wan-device=$bypass_dns_wan_device" "$@"
+    fi
+    procd_open_instance guard-watch
     procd_set_param command "$@"
     procd_set_param respawn 3600 1 5
     procd_set_param stderr 1

@@ -5,6 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 {
     sed -n -e '/^main_dnsmasq_instance_pid() {/,/^}/p' \
+        -e '/^dnsmasq_option_is_absent() {/,/^}/p' -e '/^dnsmasq_read_option() {/,/^}/p' \
         -e '/^dnsmasq_is_instance_process() {/,/^}/p' \
         -e '/^main_dnsmasq_listeners() {/,/^}/p' "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
     sed -n -e '/^dns_upstream_health() {/,/^}/p' -e '/^check_dnsmasq_upstream() {/,/^}/p' \
@@ -20,6 +21,8 @@ cat > "$work/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "${0%/lib/grouped-go/cidr-intersect}/queries"
 case "$*" in
+    'dns-listener ready 53 192.0.2.1')
+        [ "${LOCAL_PROBES_DOWN:-false}" = false ] ;;
     'dns-listener upstream-health 192.0.2.1 53')
         [ "${FIRST_HEALTH:-healthy}" != unavailable ] || exit 1
         printf '%s\n' "${FIRST_HEALTH:-healthy}" ;;
@@ -34,7 +37,8 @@ chmod +x "$work/lib/grouped-go/cidr-intersect"
 uci() {
     case "$*" in
         '-q -X show dhcp.@dnsmasq[0]') printf 'dhcp.%s=dnsmasq\n' "$TEST_PRIMARY_SECTION" ;;
-        '-q get dhcp.@dnsmasq[0].port') printf '%s\n' 53 ;;
+        '-q get dhcp.@dnsmasq[0].port') [ "${FAIL_PORT_READ:-false}" = false ] && printf '%s\n' 53 ;;
+        '-q show dhcp.@dnsmasq[0]') printf '%s\n' 'dhcp.main=dnsmasq' 'dhcp.main.port=8053' ;;
         *) return 1 ;;
     esac
 }
@@ -53,7 +57,10 @@ jsonfilter() {
 }
 forced_dns_lan_addresses() { :; }
 sleep() { :; }
-netstat() { printf '%s\n' "$sockets"; }
+netstat() {
+    printf '%s\n' "$sockets"
+    [ "${NETSTAT_FAILED:-false}" = false ]
+}
 listener() {
     printf 'tcp 0 0 %s:53 0.0.0.0:* LISTEN %s/dnsmasq\n' "$1" "$2"
     printf 'udp 0 0 %s:53 0.0.0.0:* %s/dnsmasq\n' "$1" "$2"
@@ -69,6 +76,15 @@ fi
 [ ! -e "$work/queries" ]
 sockets="$sockets
 $(listener 192.0.2.1 42)"
+if pid=$(NETSTAT_FAILED=true main_dnsmasq_listeners 192.0.2.1 "" 53) || [ -n "$pid" ]; then
+    echo 'A failed socket snapshot reported a dnsmasq owner' >&2
+    exit 1
+fi
+if NETSTAT_FAILED=true wait_for_main_dnsmasq " " check-upstream; then
+    echo 'A failed socket snapshot confirmed main DNS readiness' >&2
+    exit 1
+fi
+[ ! -e "$work/queries" ]
 wait_for_main_dnsmasq " " check-upstream
 printf '%s\n' 'dns-listener ready 53 192.0.2.1' \
     'dns-listener upstream-health 192.0.2.1 53' > "$work/expected"
@@ -78,10 +94,28 @@ if wait_for_main_dnsmasq " 42 " check-upstream; then exit 1; fi
 if PRIMARY_MISSING=true wait_for_main_dnsmasq " " check-upstream; then exit 1; fi
 cmp "$work/expected" "$work/queries"
 
+for verify in '' check-upstream; do
+    : > "$work/queries"
+    rc=0
+    LOCAL_PROBES_DOWN=true wait_for_main_dnsmasq " " "$verify" || rc=$?
+    if [ "$rc" != 1 ]; then
+        echo 'Readiness accepted open TCP/UDP sockets without a local DNS reply' >&2
+        exit 1
+    fi
+    [ "$(grep -c '^dns-listener ready 53 192.0.2.1$' "$work/queries")" = 5 ]
+    [ "$(wc -l < "$work/queries")" = 5 ]
+done
+
 # An unjailed named instance owns the sockets itself.
 TEST_PRIMARY_SECTION=main
 TEST_OWNER=42
 wait_for_main_dnsmasq " "
+: > "$work/queries"
+if FAIL_PORT_READ=true wait_for_main_dnsmasq " "; then
+    echo 'Readiness accepted a listener on port 53 after a UCI port read error' >&2
+    exit 1
+fi
+[ ! -s "$work/queries" ]
 
 # Both LAN addresses belong to the managed instance. A working first address
 # must not hide a failed second address, even if the first probe was unavailable.

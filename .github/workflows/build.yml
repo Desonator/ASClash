@@ -217,6 +217,7 @@ jobs:
             "$SDK_HOME/staging_dir/host/bin/apk" adbdump "$package" > "$metadata"
             grep -Fxq '  arch: ${{ matrix.package_arch }}' "$metadata"
             grep -Fxq "    - '!luci-app-ssclash'" "$metadata"
+            grep -Fxq '    - ip' "$metadata"
             apk_version=$(sed -n 's/^  version: //p' "$metadata")
             if [[ -z "$apk_version" || "$filename" != "$PACKAGE_NAME-$apk_version.apk" ]]; then
               echo "APK filename does not match the package metadata: $filename" >&2
@@ -228,6 +229,8 @@ jobs:
             echo "Unexpected IPK architecture: $filename" >&2
             exit 1
           else
+            tar -xzOf "$package" ./control.tar.gz | tar -xzOf - ./control > "$contents/control"
+            grep -Eq '^Depends:.*[ ,]ip([ ,]|$)' "$contents/control"
             mkdir -p "$contents/${helper%/*}"
             tar -xzOf "$package" ./data.tar.gz | tar -xzOf - "./$helper" > "$contents/$helper"
           fi

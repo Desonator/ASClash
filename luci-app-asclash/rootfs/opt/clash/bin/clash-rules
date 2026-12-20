@@ -91,7 +91,7 @@ NFT_FAILURE_TRACKER=""
 NFT_PREVIOUS_TABLE_SNAPSHOT=""
 NFT_PREVIOUS_TUN_FORWARD="false"
 NFT_REBUILD_PENDING=""
-NFT_PREVIOUS_DELTA_GENERATION=""
+NFT_ROLLBACK_TABLE_HANDLE=""
 nft_rebuild_live_shape() {
     local stage="$1" tables
     tables=$(command nft -t list tables) || return 1
@@ -132,7 +132,7 @@ remember_nft_rebuild_shape() {
         generation=$(cat "$stage/expected-generation") &&
         [ "$(grouped_nft_generation nft-generation)" = "$generation" ] && {
             # The set planner already verified the saved shape at this generation.
-            if [ "$NFT_PREVIOUS_DELTA_GENERATION" = "$generation" ] && [ -s "$baseline" ] &&
+            if [ -s "$baseline" ] &&
                [ -f "$stage/transaction" ] && [ ! -s "$stage/transaction" ]; then
                 return 0
             fi
@@ -144,7 +144,7 @@ remember_nft_rebuild_shape() {
 }
 
 prepare_nft_set_update() {
-    local stage="$1" previous="$2" generation="$3" helper="$4"
+    local stage="$1" generation="$2" helper="$3"
     local baseline=/tmp/clash/nft-rebuild-shape version shape live current rc=0
     local digests=/tmp/clash/nft-set-digests
     nft_full_reason=baseline-format
@@ -155,22 +155,20 @@ prepare_nft_set_update() {
     current=$(nft_rebuild_live_shape "$stage") || return 6
     nft_full_reason=live-shape-changed
     [ "${current%% *}" = "$live" ] || return 6
-    nft_full_reason=live-read-failed
-    command nft -a -t list table inet clash > "$stage/live-rules" || return 6
     nft_full_reason=set-plan-unsupported
-    GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-set-update "$stage/live-rules" "$shape" \
-        "$stage/delta" "$stage/delta-reverse" /proc/meminfo "$digests" "$generation" \
+    GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-set-update "$shape" \
+        "$stage/delta" /proc/meminfo "$digests" "$generation" \
         < "$stage/transaction" > "$stage/digests" || rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
+    nft_full_reason=policy-routing-unconfirmed
+    policy_routes_match_mode "$PROXY_MODE" || return 6
     [ "$(grouped_nft_generation nft-generation)" = "$generation" ] || return 1
     # This file proves the pre-submit contents only. A successful transaction
     # advances the generation, so the next planner cannot reuse those digests.
     mv -f "$stage/digests" "$digests" || :
-    snapshot_nft_policy_routes > "$previous.routes" &&
-        mv -f "$stage/delta-reverse" "$previous" &&
-        mv -f "$stage/delta" "$stage/transaction" || return 1
-    NFT_PREVIOUS_TABLE_SNAPSHOT="$previous"
+    mv -f "$stage/delta" "$stage/transaction"
 }
+
 nft_stage_command() {
     local token previous=""
     case "$1" in
@@ -182,8 +180,17 @@ nft_stage_command() {
     for token do
         case "$previous" in
             iifname|oifname|comment)
-                case "$token" in *[!A-Za-z0-9_.:-]*|'') return 1 ;; esac
-                printf '"%s" ' "$token" ;;
+                case "$previous:$token" in
+                    iifname:@*|oifname:@*)
+                        case "${token#@}" in *[!A-Za-z0-9_]*|'') return 1 ;; esac
+                        printf '%s ' "$token"
+                        ;;
+                    *)
+                        case "$token" in *[!A-Za-z0-9_.:-]*|'') return 1 ;; esac
+                        printf '"%s" ' "$token"
+                        ;;
+                esac
+                ;;
             *) printf '%s ' "$token" ;;
         esac
         previous="$token"
@@ -252,11 +259,11 @@ with_operation_lock() {
         "$operation" "$@"
         return $?
     fi
-    local lock_rc=0
+    local lock_rc=0 wait_seconds="${asclash_operation_lock_wait:-30}"
     if [ "${startup_profile:-false}" = true ]; then
-        profile_run firewall_lock_wait acquire_update_lock 30 || lock_rc=$?
+        profile_run firewall_lock_wait acquire_update_lock "$wait_seconds" || lock_rc=$?
     else
-        acquire_update_lock 30 || lock_rc=$?
+        acquire_update_lock "$wait_seconds" || lock_rc=$?
     fi
     if [ "$lock_rc" -ne 0 ]; then
         warn "Could not acquire the ASClash rules operation lock"
@@ -274,11 +281,13 @@ with_operation_lock() {
 MARK_TPROXY="0x0001"
 MARK_CLASH_ROUTING="0x0002"
 MARK_TUN_UDP="0x0003"
+readonly REDIRECT_CT_BIT=0x40000000
 TABLE_TPROXY="100"
 TABLE_TUN_UDP="101"
 PREF_TPROXY="1000"
 PREF_TUN_UDP="1001"
 TUN_RESTART_GUARD_PROTOCOL=242
+TUN_FAIL_CLOSED_METRIC=42761
 # Tables 100/101 and rule priorities 1000/1001 are reserved for ASClash.
 # Keep these IDs unique if adding another policy-routing service to the router.
 
@@ -2615,23 +2624,35 @@ get_wan_interface() {
         return
     fi
 
-    # First, try to use saved result
-    if [ -n "$DETECTED_WAN" ] && [ -d "/sys/class/net/$DETECTED_WAN" ]; then
-        msg "DEBUG: Using saved WAN interface: $DETECTED_WAN"
-        echo "$DETECTED_WAN"
-        return 0
+    local wan_interface="" routes
+    # Prefer the live IPv4 route over a persisted auto-detection hint.
+    # PPPoE may have no gateway, and the first printed route need not win.
+    if routes=$(ip -4 route show default 2>/dev/null); then
+        wan_interface=$(printf '%s\n' "$routes" | awk '
+            $1 == "default" {
+                device=""; metric=0; inactive=0
+                for (i=2; i<=NF; i++) {
+                    if ($i == "dev" && i < NF && device == "") device=$(i+1)
+                    if ($i == "metric" && i < NF) metric=$(i+1)+0
+                    if ($i == "linkdown" || $i == "dead") inactive=1
+                }
+                if (!inactive && device != "" && (best == "" || metric < best_metric)) {
+                    best=device; best_metric=metric
+                }
+            }
+            END { if (best != "") print best }
+        ')
+    elif [ -z "$DETECTED_WAN" ] || [ ! -d "/sys/class/net/$DETECTED_WAN" ]; then
+        # Legacy fallback only if the live route query itself failed.
+        wan_interface=$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route 2>/dev/null)
     fi
 
-    # Fallback to detection if saved result is invalid
-    msg "DEBUG: Saved WAN interface not found or invalid, detecting..."
-    local wan_interface=""
-
-    # Get interface through which default route passes
-    wan_interface=$(ip route show default 2>/dev/null | awk '/default via/ {print $5}' | head -1)
-
-    # Check routing table
-    if [ -z "$wan_interface" ]; then
-        wan_interface=$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route 2>/dev/null)
+    # During cold boot there may be no live default yet. Keep configured
+    # exclusions usable without letting the hint override a real uplink.
+    if [ -z "$wan_interface" ] && [ -n "$DETECTED_WAN" ] &&
+       [ -d "/sys/class/net/$DETECTED_WAN" ]; then
+        msg "DEBUG: Using saved WAN interface: $DETECTED_WAN"
+        wan_interface="$DETECTED_WAN"
     fi
 
     # Check UCI configuration
@@ -2679,15 +2700,25 @@ get_included_interfaces() {
 }
 
 # Function to get all interfaces to exclude (exclude mode) - with deduplication and clear logging
+get_auto_wan_interfaces() {
+    local interfaces
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
+    interfaces=$(asclash_default_uplink "" all 2>/dev/null) || interfaces=""
+    if [ -n "$interfaces" ]; then
+        printf '%s\n' "$interfaces"
+    else
+        get_wan_interface true
+    fi
+}
+
 get_excluded_interfaces() {
     local auto_detected_list=""
     local user_selected_list=""
     local combined_list=""
 
-    # Get auto-detected WAN interface if enabled
-    if [ "$AUTO_DETECT_WAN" = "true" ]; then
-        # The get_wan_interface function already logs what it finds.
-        auto_detected_list=$(get_wan_interface)
+    # Exclude every active uplink, including standby and multipath members.
+    if [ "$AUTO_DETECT_WAN" = "true" ] && [ "${1:-all}" != manual ]; then
+        auto_detected_list=$(get_auto_wan_interfaces) || return 1
     fi
 
     # Get user-selected interfaces and log them clearly
@@ -2722,12 +2753,209 @@ apply_nft_explicit_interface_mangle() {
     local included_interfaces
     included_interfaces=$(get_included_interfaces) || return 1
     if [ -n "$included_interfaces" ]; then
+        # Full interception protects every uplink, including a manually selected
+        # interface that becomes WAN after the initial firewall build.
+        if [ -z "$1" ]; then
+            apply_nft_wan_intercept_exclusions || return 1
+        fi
         msg "DEBUG: Processing traffic from interfaces: $(echo "$included_interfaces" | tr '\n' ' ')"
         echo "$included_interfaces" | while IFS= read -r iface; do
             [ -n "$iface" ] && nft add rule inet clash mangle iifname "$iface" jump CLASH_MARK
         done
     else
         return 1
+    fi
+}
+
+# Include all IPv4 default-route devices, not just the lowest-metric uplink.
+# A standby (or temporarily inactive) WAN must not be treated as a LAN.
+force_dns_wan_devices() {
+    local routes
+    routes=$(ip -4 route show default 2>/dev/null) || return 1
+    printf '%s\n' "$routes" | awk '
+        $1 == "default" || $1 == "nexthop" {
+            for (i=2; i<NF; i++) {
+                if ($i == "dev" && $(i+1) ~ /^[A-Za-z0-9_.:-]+$/ &&
+                    $(i+1) != "lo" && $(i+1) != "clash-tun" && !seen[$(i+1)]++)
+                    print $(i+1)
+            }
+        }
+    '
+}
+
+read_live_wan_policy() {
+    local kind="$1" name="$2" handles="${3:-}" contents objects
+    if contents=$(nft ${handles:+-a} -s list "$kind" inet clash "$name" 2>/dev/null); then
+        printf '%s\n' "$contents"
+        return 0
+    fi
+    # Only a successful inventory can confirm that this object is absent.
+    objects=$(nft -t list "${kind}s" inet 2>/dev/null) || return 1
+    printf '%s\n' "$objects" | awk -v kind="$kind" -v name="$name" '
+        $1 == "table" { owned = ($2 == "inet" && $3 == "clash") }
+        owned && $1 == kind && $2 == name { found = 1 }
+        END { exit (found ? 1 : 2) }
+    '
+}
+
+# Keep known WAN ingress protected even if its default route disappears.
+# Read only the names generated by our dedicated chain.
+force_dns_known_wan_devices() {
+    local chain
+    chain=$(read_live_wan_policy chain dns_wan_guard) || return $?
+    printf '%s\n' "$chain" | awk -F '"' '/comment "asclash-force-dns-wan"/ && $2 ~ /^[A-Za-z0-9_.:-]+$/ { print $2 }'
+}
+
+force_dns_confirmed_lan_device() {
+    local status up device roles
+    status=$(ubus call network.interface dump) || return 1
+    up=$(printf '%s\n' "$status" | jsonfilter -e "@.interface[@.interface='lan'].up") || return 1
+    [ "$up" = true ] || return 1
+    device=$(printf '%s\n' "$status" | jsonfilter -e "@.interface[@.interface='lan'].l3_device") || return 1
+    case "$device" in ''|lo|clash-tun|*[!A-Za-z0-9_.:-]*) return 1 ;; esac
+    # Do not retire a guard for a device also registered to another
+    # logical network, even when its default route is temporarily absent.
+    roles=$(printf '%s\n' "$status" |
+        jsonfilter -e "@.interface[@.l3_device='$device'].interface") || return 1
+    [ "$roles" = lan ] || return 1
+    printf '%s\n' "$device"
+}
+
+force_dns_wan_exclusions() {
+    local routes="$1" known="$2" lan=""
+    # A confirmed active LAN is only enough to retire a historical guard
+    # when we also have live uplink routes to compare against it.
+    if [ -n "$routes" ] && [ -n "$known" ]; then
+        lan=$(force_dns_confirmed_lan_device) || lan=""
+    fi
+    printf '%s\n%s\n' "$routes" "$(printf '%s\n' "$known" | awk -v lan="$lan" '$0 != lan')" |
+        LC_ALL=C sort -u | sed '/^$/d'
+}
+
+force_dns_wan_rules() {
+    local iface="$1" proto
+    case "$iface" in ''|lo|clash-tun|*[!A-Za-z0-9_.:-]*) return 0 ;; esac
+    # An accept verdict ends only this ASClash NAT hook; later fw4
+    # hooks still enforce their own policy. Returning from the regular
+    # chain would continue in the caller and redirect this packet.
+    for proto in ${2:-udp tcp}; do
+        printf 'add rule inet clash dns_wan_guard iifname "%s" meta nfproto ipv4 %s dport 53 counter accept comment "asclash-force-dns-wan"\n' \
+            "$iface" "$proto"
+    done
+}
+
+# Reconcile only the dedicated guard, atomically and under the rules lock.
+refresh_force_dns_wan_unlocked() {
+    local chain guards known routes desired changes action iface proto read_rc=0
+    chain=$(read_live_wan_policy chain dns_wan_guard handles) || read_rc=$?
+    [ "$read_rc" -ne 2 ] || return 0
+    [ "$read_rc" -eq 0 ] || return 1
+    guards=$(printf '%s\n' "$chain" | awk '
+        /^[[:space:]]*iifname "[A-Za-z0-9_.:-]+" meta nfproto ipv4 (udp|tcp) dport 53 counter accept comment "asclash-force-dns-wan" # handle [1-9][0-9]*[[:space:]]*$/ {
+            gsub(/"/, "", $2)
+            print $2, $6, $NF
+        }
+    ') || return 1
+    known=$(printf '%s\n' "$guards" | awk 'NF && !seen[$1]++ { print $1 }') || return 1
+    routes=$(force_dns_wan_devices) || return 1
+    desired=$(force_dns_wan_exclusions "$routes" "$known") || return 1
+    changes=$(printf '%s\n' "$guards" | awk -v desired="$desired" '
+        BEGIN {
+            count = split(desired, ordered, "\n")
+            for (i = 1; i <= count; i++) keep[ordered[i]] = 1
+        }
+        NF {
+            if (!($1 in keep)) print "delete", $3
+            else present[$1, $2] = 1
+        }
+        END {
+            for (i = 1; i <= count; i++) {
+                iface = ordered[i]
+                if (!((iface, "udp") in present)) print "add", iface, "udp"
+                if (!((iface, "tcp") in present)) print "add", iface, "tcp"
+            }
+        }
+    ') || return 1
+    [ -n "$changes" ] || return 0
+    {
+        while read -r action iface proto; do
+            case "$action" in
+                delete) printf 'delete rule inet clash dns_wan_guard handle %s\n' "$iface" ;;
+                add) force_dns_wan_rules "$iface" "$proto" ;;
+            esac
+        done <<EOF
+$changes
+EOF
+    } | nft -f -
+}
+
+refresh_force_dns_wan() {
+    # The feature may be disabled, or a previous-version table still live.
+    nft -t list chain inet clash dns_wan_guard >/dev/null 2>&1 || return 0
+    with_operation_lock refresh_force_dns_wan_unlocked
+}
+
+wan_intercept_elements() {
+    local iface
+    for iface in $1; do
+        case "$iface" in ''|lo|clash-tun|*[!A-Za-z0-9_.:@-]*) continue ;; esac
+        printf 'add element inet clash wan_intercept_exclusions { "%s" }\n' "$iface"
+    done
+}
+
+wan_intercept_known_interfaces() {
+    local current
+    current=$(read_live_wan_policy set wan_intercept_exclusions) || return $?
+    if [ "${1:-}" = typed ] &&
+       ! printf '%s\n' "$current" | grep -Eq '^[[:space:]]*type ifname[[:space:]]*$'; then
+        return 1
+    fi
+    printf '%s\n' "$current" | awk -F '"' '{ for (i=2; i<NF; i+=2) print $i }' | LC_ALL=C sort -u
+}
+
+apply_nft_wan_intercept_exclusions() {
+    local interfaces routes known read_rc=0
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
+    routes=$(asclash_default_uplink "" all) || return 1
+    # nft list reads the live set even after the staged batch queued its deletion.
+    known=$(wan_intercept_known_interfaces) || read_rc=$?
+    [ "$read_rc" -eq 0 ] || [ "$read_rc" -eq 2 ] || return 1
+    interfaces=$(force_dns_wan_exclusions "$routes" "$known") || return 1
+    if [ -z "$interfaces" ]; then
+        interfaces=$(get_wan_interface true) || return 1
+    fi
+    nft add set inet clash wan_intercept_exclusions '{ type ifname; }' || return 1
+    if [ -n "$interfaces" ]; then
+        wan_intercept_elements "$interfaces" | nft -f - || return 1
+    fi
+    nft add rule inet clash mangle iifname @wan_intercept_exclusions return
+}
+
+refresh_wan_intercept_exclusions() {
+    local known routes desired generation read_rc=0
+    local helper=/opt/clash/lib/grouped-go/cidr-intersect
+    generation=$(GOMAXPROCS=1 "$helper" nft-generation) || return 1
+    known=$(wan_intercept_known_interfaces typed) || read_rc=$?
+    [ "$read_rc" -ne 2 ] || return 0
+    [ "$read_rc" -eq 0 ] || return 1
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
+    routes=$(asclash_default_uplink "" all) || return 1
+    desired=$(force_dns_wan_exclusions "$routes" "$known") || return 1
+    [ "$known" != "$desired" ] || return 0
+    printf '%s\n' "$desired" | GOMAXPROCS=1 "$helper" apply-nft-wan-exclusions "$generation"
+}
+
+refresh_wan_exclusions_unlocked() {
+    local rc=0
+    refresh_wan_intercept_exclusions || rc=1
+    refresh_force_dns_wan_unlocked || rc=1
+    return "$rc"
+}
+
+refresh_wan_exclusions() {
+    if nft -t list set inet clash wan_intercept_exclusions >/dev/null 2>&1 ||
+       nft -t list chain inet clash dns_wan_guard >/dev/null 2>&1; then
+        with_operation_lock refresh_wan_exclusions_unlocked
     fi
 }
 
@@ -2740,8 +2968,11 @@ apply_nft_force_dns_redirect() {
     [ "$FORCE_DNS_REDIRECT" = "true" ] || return 0
 
     local dnsmasq_port
-    dnsmasq_port=$(uci get dhcp.@dnsmasq[0].port 2>/dev/null)
-    [ -n "$dnsmasq_port" ] || dnsmasq_port="53"
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
+    dnsmasq_port=$(dnsmasq_read_option port 53) || {
+        warn "Could not read the dnsmasq port; keeping the current firewall policy"
+        return 1
+    }
     if [ "$dnsmasq_port" != "53" ]; then
         warn "Forced DNS redirect is not applied: dnsmasq listens on port '$dnsmasq_port' instead of 53"
         return 0
@@ -2750,7 +2981,7 @@ apply_nft_force_dns_redirect() {
     nft add chain inet clash dns_redirect '{ type nat hook prerouting priority -101; policy accept; }'
     nft add rule inet clash dns_redirect meta nfproto ipv4 meta l4proto udp ct original proto-dst 53 ct status dnat counter return comment "asclash-force-dns-existing-dnat"
     nft add rule inet clash dns_redirect meta nfproto ipv4 meta l4proto tcp ct original proto-dst 53 ct status dnat counter return comment "asclash-force-dns-existing-dnat"
-    local interfaces iface wan_interface
+    local interfaces iface wan_interfaces wan_routes known_wan read_rc=0
     # Locally generated DNS, including readiness queries to a LAN address,
     # must reach the chosen listener without another redirect on loopback.
     for iface in lo clash-tun; do
@@ -2758,12 +2989,22 @@ apply_nft_force_dns_redirect() {
         nft add rule inet clash dns_redirect iifname "$iface" meta nfproto ipv4 tcp dport 53 counter return comment "asclash-force-dns-excluded-interface"
     done
 
-    # Never expose a DNS redirect on the WAN, even if it was manually selected
-    # or WAN auto-detection is disabled for proxy processing.
-    wan_interface=$(get_wan_interface true)
-    if [ -n "$wan_interface" ]; then
-        nft add rule inet clash dns_redirect iifname "$wan_interface" meta nfproto ipv4 udp dport 53 counter return comment "asclash-force-dns-excluded-interface"
-        nft add rule inet clash dns_redirect iifname "$wan_interface" meta nfproto ipv4 tcp dport 53 counter return comment "asclash-force-dns-excluded-interface"
+    # Keep this independent of the proxy interface selection. Read prior
+    # exclusions from the live table before the staged rebuild deletes it.
+    wan_routes=$(force_dns_wan_devices) || wan_routes=""
+    known_wan=$(force_dns_known_wan_devices) || read_rc=$?
+    [ "$read_rc" -eq 0 ] || [ "$read_rc" -eq 2 ] || return 1
+    wan_interfaces=$(force_dns_wan_exclusions "$wan_routes" "$known_wan") || return 1
+    if [ -z "$wan_routes" ]; then
+        wan_interfaces=$(printf '%s\n%s\n' "$(get_wan_interface true)" "$wan_interfaces" |
+            LC_ALL=C sort -u | sed '/^$/d')
+    fi
+    nft add chain inet clash dns_wan_guard || return 1
+    nft add rule inet clash dns_redirect jump dns_wan_guard || return 1
+    if [ -n "$wan_interfaces" ]; then
+        for iface in $wan_interfaces; do
+            force_dns_wan_rules "$iface"
+        done | nft -f - || return 1
     fi
 
     if [ "$MODE" = "explicit" ]; then
@@ -2774,12 +3015,10 @@ apply_nft_force_dns_redirect() {
             nft add rule inet clash dns_redirect iifname "$iface" meta nfproto ipv4 tcp dport 53 counter redirect to :53 comment "asclash-force-dns-tcp"
         done
     else
-        interfaces=$(get_excluded_interfaces)
-        if [ -n "$wan_interface" ]; then
-            interfaces=$(printf '%s\n%s\n' "$interfaces" "$wan_interface" | grep -v '^$' | sort -u)
-        fi
+        # Automatic WAN exclusions are maintained by dns_wan_guard.
+        interfaces=$(get_excluded_interfaces manual) || return 1
         for iface in $interfaces; do
-            case "$iface" in lo|clash-tun|"$wan_interface") continue ;; esac
+            case "$iface" in lo|clash-tun) continue ;; esac
             [ -n "$iface" ] || continue
             nft add rule inet clash dns_redirect iifname "$iface" meta nfproto ipv4 udp dport 53 counter return comment "asclash-force-dns-excluded-interface"
             nft add rule inet clash dns_redirect iifname "$iface" meta nfproto ipv4 tcp dport 53 counter return comment "asclash-force-dns-excluded-interface"
@@ -2821,30 +3060,11 @@ apply_nft_reserved_networks_mangle() {
 apply_nft_quic_blocking_mangle() {
     if [ "$BLOCK_QUIC" = "true" ]; then
         # Block QUIC traffic (UDP port 443) for improved proxy effectiveness
-        nft add rule inet clash CLASH_MARK udp dport 443 reject
+        nft add rule inet clash CLASH_MARK meta nfproto ipv4 udp dport 443 reject || return 1
         msg "DEBUG: QUIC traffic blocked in mangle"
     else
         msg "DEBUG: QUIC blocking disabled"
     fi
-}
-
-# For nftables - exclude Clash process and ports in mangle chain
-apply_nft_clash_exclusions_mangle() {
-    # Only traffic to router-local listeners should bypass interception.
-    # A remote host can legitimately use one of the same ports.
-    nft add rule inet clash CLASH_MARK fib daddr type local tcp dport {7890, 7891, 7892, 7893, 7894} return
-    nft add rule inet clash CLASH_MARK fib daddr type local udp dport {7890, 7891, 7892, 7893, 7894} return
-    case " 7890 7891 7892 7893 7894 " in
-        *" $TPROXY_PORT "*) ;;
-        *)
-            nft add rule inet clash CLASH_MARK fib daddr type local tcp dport "$TPROXY_PORT" return
-            nft add rule inet clash CLASH_MARK fib daddr type local udp dport "$TPROXY_PORT" return
-            ;;
-    esac
-    if [ -n "${REDIRECT_PORT:-}" ]; then
-        nft add rule inet clash CLASH_MARK fib daddr type local tcp dport "$REDIRECT_PORT" return
-    fi
-    msg "DEBUG: Clash ports excluded from proxy in mangle"
 }
 
 # For nftables - exclude proxy server IPs in mangle chain
@@ -2863,11 +3083,13 @@ apply_nft_marking_mangle() {
 
     if [ -z "$fake_ip_range" ]; then
         # The existing CLASH_MARK jump determines the eligible interfaces.
-        # Exclude the detected uplink even if it was included manually, and
-        # keep replies, router-local services and packets from the core out.
-        wan=$(get_wan_interface true) || return 1
-        if [ -n "$wan" ]; then
-            nft add rule inet clash CLASH_MARK meta nfproto ipv4 iifname "$wan" return || return 1
+        # The caller installs the dynamic WAN set in explicit and automatic
+        # exclude modes. Keep the single-uplink safeguard for manual exclude.
+        if [ "${MODE:-}" != explicit ] && { [ "${MODE:-}" != exclude ] || [ "${AUTO_DETECT_WAN:-false}" != true ]; }; then
+            wan=$(get_wan_interface true) || return 1
+            if [ -n "$wan" ]; then
+                nft add rule inet clash CLASH_MARK meta nfproto ipv4 iifname "$wan" return || return 1
+            fi
         fi
         nft add rule inet clash CLASH_MARK meta nfproto ipv4 iifname lo return || return 1
         nft add rule inet clash CLASH_MARK meta nfproto ipv4 iifname clash-tun return || return 1
@@ -2898,7 +3120,10 @@ apply_nft_encrypted_dns_block() {
         return 0
     }
     sources=$(extract_device_bypass_sources) || return 1
-    nft add chain inet clash encrypted_dns_block '{ type filter hook prerouting priority -151; policy accept; }' || return 1
+    nft add chain inet clash encrypted_dns_block '{ type filter hook prerouting priority -98; policy accept; }' || return 1
+    # Respect explicit DNAT, but do not let ASClash's own TCP REDIRECT
+    # hide an external DoT connection behind the local listener port.
+    nft add rule inet clash encrypted_dns_block ct status dnat ct mark and "$REDIRECT_CT_BIT" == 0 return || return 1
     for source in $sources; do
         nft add rule inet clash encrypted_dns_block iifname "$lan" ip saddr "$source" return || return 1
     done
@@ -2906,6 +3131,8 @@ apply_nft_encrypted_dns_block() {
         nft add rule inet clash encrypted_dns_block iifname "$lan" meta nfproto ipv4 \
             fib daddr type unicast "$proto" dport 853 counter drop || return 1
     done
+    nft add rule inet clash encrypted_dns_block iifname "$lan" meta nfproto ipv4 meta l4proto tcp \
+        ct mark and "$REDIRECT_CT_BIT" != 0 ct original proto-dst 853 counter drop
 }
 
 device_bypass_lan() {
@@ -2920,18 +3147,46 @@ device_bypass_lan() {
 apply_nft_traffic_observation() {
     local lan
     lan=$(device_bypass_lan) || return 0
-    # Sample new IPv4 TCP/UDP traffic after ASClash marks it. Local services
-    # and traffic outside the detected LAN are outside this observation.
-    nft add chain inet clash traffic_observation '{ type filter hook prerouting priority -140; policy accept; }' &&
+    # Sample final marks on the LAN. An ASClash TCP REDIRECT now has a local
+    # destination, so only the unmarked path needs to exclude local services.
+    nft add chain inet clash traffic_observation '{ type filter hook prerouting priority -97; policy accept; }' &&
     nft add rule inet clash traffic_observation iifname "$lan" meta nfproto ipv4 meta l4proto '{ tcp, udp }' \
-        ct state new fib daddr type unicast meta mark "{ $MARK_TPROXY, $MARK_TUN_UDP }" \
+        ct state new meta mark "{ $MARK_TPROXY, $MARK_TUN_UDP }" \
         counter comment asclash-observed-core &&
     nft add rule inet clash traffic_observation iifname "$lan" meta nfproto ipv4 meta l4proto '{ tcp, udp }' \
         ct state new fib daddr type unicast meta mark '!=' "{ $MARK_TPROXY, $MARK_TUN_UDP }" \
         counter comment asclash-observed-direct
 }
 
+device_bypass_local_zone_ready() {
+    local route upstream host port instance pids pid
+    route=$(printf '%s\n' "$1" | awk -F/ '
+        $1 == "--server=" && NF == 3 && $2 ~ /^[a-zA-Z0-9.-]+$/ && $3 ~ /^[0-9.]+#[0-9]+$/ {
+            route = $2 "/" $3
+            count++
+        }
+        END { if (count != 1) exit 1; print route }
+    ') || return 1
+    upstream=${route#*/}
+    host=${upstream%#*}
+    port=${upstream##*#}
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
+    instance=$(main_dnsmasq_instance_pid) || return 1
+    pids=$(main_dnsmasq_listeners "$host" "" "$port") || return 1
+    for pid in $pids; do
+        dnsmasq_is_instance_process "$pid" "$instance" || continue
+        GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener local-zone \
+            "$host" "$port" "${route%%/*}" >/dev/null 2>&1 || return 1
+        [ "$(main_dnsmasq_instance_pid)" = "$instance" ] || return 1
+        pids=$(main_dnsmasq_listeners "$host" "" "$port") || return 1
+        printf '%s\n' "$pids" | grep -Fxq -- "$pid"
+        return $?
+    done
+    return 1
+}
+
 prepare_device_bypass() {
+    local expected_pid="${1:-}" pid args
     device_bypass_sources=$(extract_device_bypass_sources) || return 1
     [ -n "$device_bypass_sources" ] || return 0
     case "$DEVICE_BYPASS_DNS_PORT" in
@@ -2939,14 +3194,22 @@ prepare_device_bypass() {
     esac
     [ "$DEVICE_BYPASS_DNS_PORT" -gt 53 ] && [ "$DEVICE_BYPASS_DNS_PORT" -le 65535 ] || return 1
     device_bypass_interface=$(device_bypass_lan) || return 1
-    local pid
     pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid) || return 1
-    asclash_bypass_dns_owned "$pid" >/dev/null
+    [ -z "$expected_pid" ] || [ "$pid" = "$expected_pid" ] || return 1
+    args=$(asclash_bypass_dns_owned "$pid") || return 1
+    # dnsmasq can own wildcard sockets while serving only another interface.
+    printf '%s\n' "$args" | grep -Fxq -- "--interface=$device_bypass_interface" || return 1
+    case "${2:-}" in
+        pid) printf '%s\n' "$pid" ;;
+        recover) device_bypass_local_zone_ready "$args" ;;
+    esac
 }
 
 device_bypass_dns_listening() {
+    local sockets
     # A redirect reaches the LAN address, so a loopback-only socket is insufficient.
-    netstat -lnp 2>/dev/null | awk -v endpoint="${2:-0.0.0.0}:$1" -v report="${3:-}" '
+    sockets=$(netstat -lnp 2>/dev/null) || return 1
+    printf '%s\n' "$sockets" | awk -v endpoint="${2:-0.0.0.0}:$1" -v report="${3:-}" '
         $4 == endpoint && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "tcp" && $6 == "LISTEN" { tcp=$NF }
         $4 == endpoint && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "udp" { udp=$NF }
         END {
@@ -2957,10 +3220,10 @@ device_bypass_dns_listening() {
 }
 
 asclash_bypass_dns_owned() {
-    local pid="$1" watcher parent args
+    local pid="$1" status watcher parent args
     case "$pid" in ''|*[!0-9]*|0*) return 1 ;; esac
-    watcher=$(ubus call service list '{"name":"asclash-bypass-dns"}' |
-        jsonfilter -e '@["asclash-bypass-dns"].instances.*.pid') || return 1
+    status=$(ubus call service list '{"name":"asclash-bypass-dns"}') || return 1
+    watcher=$(jsonfilter -s "$status" -e '@["asclash-bypass-dns"].instances.*.pid') || return 1
     case "$watcher" in ''|*[!0-9]*|0*) return 1 ;; esac
     parent=$(awk '/^PPid:/ { print $2; exit }' "/proc/$pid/status" 2>/dev/null) || return 1
     [ "$watcher" = "$parent" ] || return 1
@@ -2969,8 +3232,8 @@ asclash_bypass_dns_owned() {
     printf '%s\n' "$args"
 }
 
-wan_dns_listener_status() {
-    local pid args="" upstream address addresses='127.0.0.1 0.0.0.0'
+wan_dns_listener_args() {
+    local pid args="" address addresses='127.0.0.1 0.0.0.0'
     [ "${1:-}" != loopback ] || addresses=127.0.0.1
     for address in $addresses; do
         pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" "$address" pid) || continue
@@ -2982,10 +3245,25 @@ wan_dns_listener_status() {
     if [ "${1:-}" = loopback ]; then
         printf '%s\n' "$args" | grep -Fxq -- --listen-address=127.0.0.1 || return 1
     fi
+    printf '%s\n' "$args"
+}
+
+wan_dns_listener_status() {
+    local args upstream
+    args=$(wan_dns_listener_args "${1:-}") || return 1
     upstream=$(printf '%s\n' "$args" | awk -F= '
         $1 == "--server" && $2 ~ /^[0-9.]+$/ { printf "%s%s", separator, $2; separator = "," }
     ')
+    [ -n "$upstream" ] || return 1
     printf 'wan-dns|127.0.0.1:%s|%s\n' "$DEVICE_BYPASS_DNS_PORT" "$upstream"
+}
+
+wan_dns_loopback_degraded() {
+    local status args
+    status=$(ubus call service list '{"name":"asclash-bypass-dns"}') || return 1
+    args=$(printf '%s\n' "$status" |
+        jsonfilter -e '@["asclash-bypass-dns"].instances.*.command[*]') || return 1
+    printf '%s\n' "$args" | grep -Fxq -- --asclash-wan-no-ipv4
 }
 
 diagnostic_bypass_dns_target() {
@@ -3007,11 +3285,7 @@ diagnostic_bypass_dns_target() {
 apply_nft_device_bypass() {
     [ -n "$device_bypass_sources" ] || return 0
     local fake_ip_range="$1" existing="${2:-false}" source proto
-    local jump_handle="${3:-}"
-    local guard_exists=false
-    if [ "$existing" = true ] && nft list chain inet clash device_bypass_dns_input >/dev/null 2>&1; then
-        guard_exists=true
-    fi
+    local jump_handle="${3:-}" guard_exists="${4:-false}"
     {
         if [ "$existing" = true ]; then
             if [ -n "$jump_handle" ]; then
@@ -3047,46 +3321,178 @@ apply_nft_device_bypass() {
     } | nft -f -
 }
 
+read_dns_guard_handle() {
+    local table="$1" require_owner="$2" snapshot tables
+    if ! snapshot=$(nft -a -t list table inet "$table" 2>/dev/null); then
+        tables=$(nft -t list tables) || return 1
+        if printf '%s\n' "$tables" | grep -Fxq "table inet $table"; then return 1; fi
+        return 2
+    fi
+    printf '%s\n' "$snapshot" | awk -v name="$table" -v require_owner="$require_owner" '
+        $1 == "table" && $2 == "inet" && $3 == name && $4 == "{" &&
+            $5 == "#" && $6 == "handle" && $7 ~ /^[1-9][0-9]*$/ { handle = $7 }
+        /^\tcomment "asclash-wan-dns-guard"[[:space:]]*$/ { owner = "legacy" }
+        /^\tcomment "asclash-wan-dns-guard:[0-9]+"[[:space:]]*$/ {
+            split($0, fields, /[:"]/)
+            owner = fields[3]
+        }
+        END {
+            if (require_owner == "true" && owner == "") exit
+            if (handle == "") exit 1
+            if (require_owner == "true") print handle, owner
+            else print handle
+        }
+    '
+}
+
+cleanup_dns_guards() {
+    local tables candidates table pid tagged handle owner start_time current read_rc rc=0
+    [ -d "/proc/$$" ] || return 1
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
+    tables=$(nft -t list tables) || return 1
+    candidates=$(printf '%s\n' "$tables" |
+        awk '$1 == "table" && $2 == "inet" && $3 ~ /^asclash_dns_guard_[1-9][0-9]*$/ { print $3 }') || return 1
+    for table in $candidates; do
+        pid=${table#asclash_dns_guard_}
+        read_rc=0
+        tagged=$(read_dns_guard_handle "$table" true) || read_rc=$?
+        case "$read_rc" in
+            0) ;;
+            2) continue ;;
+            *) rc=1; continue ;;
+        esac
+        [ -n "$tagged" ] || continue
+        handle=${tagged%% *}
+        owner=${tagged#* }
+        if [ -d "/proc/$pid" ]; then
+            [ "$owner" != legacy ] || continue
+            if start_time=$(asclash_process_start_time "$pid"); then
+                [ "$start_time" != "$owner" ] || continue
+            else
+                [ ! -d "/proc/$pid" ] || continue
+            fi
+        fi
+        # A new table with the same name must survive a concurrent replacement.
+        nft delete table inet handle "$handle" 2>/dev/null && continue
+        read_rc=0
+        current=$(read_dns_guard_handle "$table" false) || read_rc=$?
+        case "$read_rc" in
+            0) [ "$current" != "$handle" ] || rc=1 ;;
+            2) ;; # Already removed by another operation.
+            *) rc=1 ;;
+        esac
+    done
+    return "$rc"
+}
+
+read_device_bypass_table() {
+    local table tables
+    if table=$(nft -t list table inet clash 2>/dev/null); then
+        printf '%s\n' "$table"
+        return 0
+    fi
+    tables=$(nft -t list tables) || return 1
+    if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then return 1; fi
+    return 2
+}
+
 disable_device_bypass_unlocked() {
-    local marker=/tmp/clash/device-bypass.suspended reason=suspended
+    local marker=/tmp/clash/device-bypass.suspended reason=suspended table read_rc=0 staged previous="" submit_rc=0
+    if [ "${1:-}" = listener-lost ]; then
+        local device_bypass_sources="" device_bypass_interface=""
+        if prepare_device_bypass && [ -n "$device_bypass_sources" ]; then
+            return 0
+        fi
+    fi
     if [ "${1:-}" = wan-only ] || grep -Fxq wan-only "$marker" 2>/dev/null; then
         reason=wan-only
     fi
-    mkdir -p "${marker%/*}" && printf '%s\n' "$reason" > "$marker" || return 1
-    nft list chain inet clash device_bypass >/dev/null 2>&1 || return 0
-    local guard_exists=false
-    nft list chain inet clash device_bypass_dns_input >/dev/null 2>&1 && guard_exists=true
-    if ! {
-        printf '%s\n' 'flush chain inet clash device_bypass' 'flush chain inet clash device_bypass_dns'
-        if [ "$guard_exists" = true ]; then
-            printf '%s\n' 'flush chain inet clash device_bypass_dns_input'
-            printf 'add rule inet clash device_bypass_dns_input iifname != "lo" meta l4proto { tcp, udp } th dport %s counter drop\n' \
-                "$DEVICE_BYPASS_DNS_PORT"
+    table=$(read_device_bypass_table) || read_rc=$?
+    if [ "${1:-}" = listener-lost ]; then
+        [ "$read_rc" -ne 2 ] || return 0
+    else
+        [ "$read_rc" -eq 0 ] || [ "$read_rc" -eq 2 ] || return 1
+    fi
+    mkdir -p "${marker%/*}" && [ ! -d "$marker" ] || return 1
+    staged=$(mktemp "$marker.XXXXXX") || return 1
+    if [ "${1:-}" != listener-lost ] && [ -f "$marker" ]; then
+        previous=$(mktemp "$marker.XXXXXX") || { rm -f "$staged"; return 1; }
+        if ! cp "$marker" "$previous"; then
+            rm -f "$staged" "$previous"
+            return 1
         fi
-    } | nft -f -; then
-        warn "Device bypass could not be suspended"
+    fi
+    if ! printf '%s\n' "$reason" > "$staged"; then
+        rm -f "$staged" "$previous"
         return 1
     fi
-    rm -f "$GROUPED_REFRESH_POLICY_FILE"
-    warn "Device bypass suspended; selected devices returned to the ordinary firewall policy"
+    # Make recovery possible if the process ends after nft applies the batch.
+    if ! mv -f "$staged" "$marker"; then
+        rm -f "$staged" "$previous"
+        warn "Could not record device bypass suspension"
+        return 1
+    fi
+    [ "$read_rc" -eq 0 ] || [ "$read_rc" -eq 2 ] || return 1
+    if printf '%s\n' "$table" | grep -Eq '^[[:space:]]*chain device_bypass \{'; then
+        {
+            printf '%s\n' 'flush chain inet clash device_bypass' 'flush chain inet clash device_bypass_dns'
+            if printf '%s\n' "$table" | grep -Eq '^[[:space:]]*chain device_bypass_dns_input \{'; then
+                printf '%s\n' 'flush chain inet clash device_bypass_dns_input'
+                printf 'add rule inet clash device_bypass_dns_input iifname != "lo" meta l4proto { tcp, udp } th dport %s counter drop\n' \
+                    "$DEVICE_BYPASS_DNS_PORT"
+            fi
+        } | nft -f - || submit_rc=$?
+        if [ "$submit_rc" -gt 128 ]; then
+            rm -f "$previous" "$GROUPED_REFRESH_POLICY_FILE"
+            warn "Device bypass suspension was interrupted; active rules are unconfirmed"
+            return 1
+        elif [ "$submit_rc" -ne 0 ]; then
+            if [ -n "$previous" ]; then
+                mv -f "$previous" "$marker" || warn "Could not restore the previous device bypass suspension marker"
+            elif [ "${1:-}" != listener-lost ]; then
+                rm -f "$marker" || warn "Could not clear the device bypass suspension marker"
+            fi
+            warn "Device bypass could not be suspended"
+            return 1
+        fi
+        rm -f "$GROUPED_REFRESH_POLICY_FILE"
+        warn "Device bypass suspended; selected devices returned to the ordinary firewall policy"
+    fi
+    rm -f "$previous"
 }
 
 recover_device_bypass_unlocked() {
-    local pid="$1" listener fake_ip_config fake_ip_range="" existing=false
+    local fake_ip_config fake_ip_range="" existing=false guard_exists=false
     local device_bypass_sources="" device_bypass_interface=""
-    local mangle jump old_interface jump_handle="" args
-    local marker=/tmp/clash/device-bypass.suspended
+    local table read_rc=0 mangle jump old_interface jump_handle=""
+    local marker=/tmp/clash/device-bypass.suspended expected_pid="${1:-}" promote=false staged
     [ -f "$marker" ] || return 0
-    if grep -Fxq wan-only "$marker"; then return 1; fi
-    nft -t list table inet clash >/dev/null 2>&1 || return 0
+    if grep -Fxq wan-only "$marker"; then
+        # WAN-only promotion requires the PID of the LAN listener.
+        [ -n "$expected_pid" ] || return 1
+        promote=true
+    fi
+    table=$(read_device_bypass_table) || read_rc=$?
+    [ "$read_rc" -ne 2 ] || [ "$promote" = true ] || return 0
+    if [ "$read_rc" -ne 0 ] && [ "$read_rc" -ne 2 ]; then
+        warn "Could not read the active firewall for device bypass recovery"
+        return 1
+    fi
     load_all_settings_once
-    listener=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid) || return 1
-    [ "$listener" = "$pid" ] || return 1
-    prepare_device_bypass || return 1
+    prepare_device_bypass "$expected_pid" recover || return 1
     [ -n "$device_bypass_sources" ] || return 0
+    if [ "$promote" = true ]; then
+        staged=$(mktemp "$marker.XXXXXX") || return 1
+        if ! printf 'suspended\n' > "$staged" || ! mv -f "$staged" "$marker"; then
+            rm -f "$staged"
+            warn "Could not record the ready LAN DNS listener"
+            return 1
+        fi
+    fi
+    [ "$read_rc" -ne 2 ] || return 0
     fake_ip_config=$(extract_fake_ip_config) || return 1
     [ -z "$fake_ip_config" ] || fake_ip_range="${fake_ip_config%|*}"
-    if nft list chain inet clash device_bypass >/dev/null 2>&1; then
+    if printf '%s\n' "$table" | grep -Eq '^[[:space:]]*chain device_bypass \{'; then
         mangle=$(nft -a list chain inet clash mangle) || return 1
         jump=$(printf '%s\n' "$mangle" | awk '
             NF == 7 && $1 == "iifname" && $2 ~ /^"[a-zA-Z0-9_.-]+"$/ &&
@@ -3099,13 +3505,14 @@ recover_device_bypass_unlocked() {
         ') || return 1
         old_interface=${jump% *}
         if [ "$old_interface" != "$device_bypass_interface" ]; then
-            args=$(asclash_bypass_dns_owned "$listener") || return 1
-            printf '%s\n' "$args" | grep -Fxq -- "--interface=$device_bypass_interface" || return 1
             jump_handle=${jump##* }
         fi
         existing=true
     fi
-    if apply_nft_device_bypass "$fake_ip_range" "$existing" "$jump_handle" && rm -f "$marker"; then
+    if printf '%s\n' "$table" | grep -Eq '^[[:space:]]*chain device_bypass_dns_input \{'; then
+        guard_exists=true
+    fi
+    if apply_nft_device_bypass "$fake_ip_range" "$existing" "$jump_handle" "$guard_exists" && rm -f "$marker"; then
         rm -f "$GROUPED_REFRESH_POLICY_FILE"
         msg "Separate DNS recovered; device bypass resumed"
         return 0
@@ -3120,23 +3527,22 @@ recover_device_bypass_unlocked() {
 # TUN:     no TPROXY; all traffic routed to clash-tun by kernel via fwmark 0x0001
 apply_nft_tcp_redirect() {
     case "$PROXY_MODE" in redirect_tun|redirect_tproxy) ;; *) return 0 ;; esac
-    local hook redirect_ct_bit=0x40000000
+    local hook
     for hook in prerouting output; do
-        # Run after fw4 destination NAT and both ASClash DNS redirects.
+        # Preserve earlier destination NAT, including ASClash's DNS redirects.
         nft add chain inet clash "tcp_redirect_$hook" "{ type nat hook $hook priority -99; policy accept; }"
         nft add rule inet clash "tcp_redirect_$hook" ct status dnat return
         nft add rule inet clash "tcp_redirect_$hook" meta nfproto ipv4 fib daddr type local return
-        nft add rule inet clash "tcp_redirect_$hook" meta nfproto ipv4 meta mark "$MARK_TPROXY" meta l4proto tcp ct mark set ct mark or "$redirect_ct_bit" counter redirect to ":$REDIRECT_PORT"
+        nft add rule inet clash "tcp_redirect_$hook" meta nfproto ipv4 meta mark "$MARK_TPROXY" meta l4proto tcp ct mark set ct mark or "$REDIRECT_CT_BIT" counter redirect to ":$REDIRECT_PORT"
     done
     nft add chain inet clash tcp_redirect_guard '{ type filter hook input priority -1; policy accept; }'
-    nft add rule inet clash tcp_redirect_guard meta nfproto ipv4 tcp dport "$REDIRECT_PORT" ct status dnat ct mark and "$redirect_ct_bit" != 0 accept
+    nft add rule inet clash tcp_redirect_guard meta nfproto ipv4 tcp dport "$REDIRECT_PORT" ct status dnat ct mark and "$REDIRECT_CT_BIT" != 0 accept
     nft add rule inet clash tcp_redirect_guard tcp dport "$REDIRECT_PORT" counter drop
 }
 
 apply_nft_tproxy_proxy() {
     case "$PROXY_MODE" in
         redirect_tproxy)
-            nft add rule inet clash proxy ct status dnat return
             nft add rule inet clash proxy meta nfproto ipv4 meta mark "$MARK_TUN_UDP" meta l4proto udp counter tproxy ip to 127.0.0.1:"$TPROXY_PORT"
             ;;
         "tun"|redirect_tun)
@@ -3321,9 +3727,9 @@ apply_nft_output_rules() {
     local fake_ip_filter_mode="$2"
     local fake_ip_range="$3"
 
-    # Apply interface exclusions for output traffic
-    apply_nft_interface_exclusion_output "$excluded_interfaces"
-
+    # Replies from local services must keep their normal route.
+    nft add rule inet clash output ct direction reply return || return 1
+    nft add rule inet clash output fib daddr type local return || return 1
     # Exclude already marked packets
     nft add rule inet clash output meta mark "$MARK_CLASH_ROUTING" return
     nft add rule inet clash output meta mark and 0xff00 != 0 return
@@ -3350,25 +3756,28 @@ apply_nft_output_rules() {
     local output_udp_mark="$MARK_TPROXY"
     case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) output_udp_mark="$MARK_TUN_UDP" ;; esac
 
-    if [ -n "${REDIRECT_PORT:-}" ]; then
-        nft add rule inet clash output fib daddr type local tcp dport "$REDIRECT_PORT" return
-    fi
-
     # Mark fake-ip destinations before the root-process bypass below. Router
     # tools such as curl run as root, but DNS can still resolve proxied domains
     # to fake-ip addresses, which must be routed back into Mihomo.
     if [ -n "$fake_ip_range" ]; then
         nft add rule inet clash output ip daddr "$fake_ip_range" meta mark 0 meta l4proto tcp counter meta mark set "$MARK_TPROXY"
         nft add rule inet clash output ip daddr "$fake_ip_range" meta l4proto udp counter meta mark set "$output_udp_mark"
-        msg "DEBUG: OUTPUT: Marking applied only for fake-ip range: $fake_ip_range"
+        msg "DEBUG: OUTPUT: Marked synthetic Fake-IP destinations for $fake_ip_range"
+    fi
 
-        # Additionally mark locally generated traffic to fakeip whitelist
-        # IP-CIDR entries before root bypass.
-        if is_ipcidr_whitelist_mode "$fake_ip_filter_mode"; then
-            nft add rule inet clash output ip daddr @fakeip_whitelist meta mark 0 meta l4proto tcp counter meta mark set "$MARK_TPROXY"
-            nft add rule inet clash output ip daddr @fakeip_whitelist meta l4proto udp counter meta mark set "$output_udp_mark"
-            msg "DEBUG: OUTPUT: Marking also applied for fakeip whitelist IP-CIDR nft set"
-        fi
+    # A local packet to a synthetic Fake-IP initially follows the default
+    # route, which can point to an excluded WAN. Apply its mark before the
+    # interface return so the OUTPUT route hook can reroute it to the core.
+    # The WAN exclusion still takes precedence over real-IP CIDR interception.
+    if [ "${4:-false}" = true ]; then
+        nft add rule inet clash output oifname @wan_intercept_exclusions return || return 1
+    fi
+    apply_nft_interface_exclusion_output "$excluded_interfaces" || return 1
+
+    if [ -n "$fake_ip_range" ] && is_ipcidr_whitelist_mode "$fake_ip_filter_mode"; then
+        nft add rule inet clash output ip daddr @fakeip_whitelist meta mark 0 meta l4proto tcp counter meta mark set "$MARK_TPROXY"
+        nft add rule inet clash output ip daddr @fakeip_whitelist meta mark 0 meta l4proto udp counter meta mark set "$output_udp_mark"
+        msg "DEBUG: OUTPUT: Marking also applied for fakeip whitelist IP-CIDR nft set"
     fi
 
     # Apply Clash exclusions after fake-ip marking, so root-originated requests
@@ -3384,26 +3793,19 @@ apply_nft_output_rules() {
 rollback_nft_rules() {
     local restore_policy="${2:-false}"
     local previous_snapshot="$NFT_PREVIOUS_TABLE_SNAPSHOT"
-    local nft_rebuild_batch current_proxy_mode rc=0
+    local nft_rebuild_batch current_proxy_mode rc=0 guard_staged=false
     NFT_FAILURE_TRACKER=""
     [ -n "$1" ] && rm -f "$1"
-    if [ -n "${NFT_PREVIOUS_DELTA_GENERATION:-}" ]; then
-        if [ "$(grouped_nft_generation nft-generation)" = "$NFT_PREVIOUS_DELTA_GENERATION" ] &&
-           { [ ! -s "$previous_snapshot" ] || command nft -f "$previous_snapshot"; } &&
-           { [ "$restore_policy" != "true" ] || restore_nft_policy_routes "$previous_snapshot.routes"; }; then
-            rm -f "$previous_snapshot" "$previous_snapshot.routes"
-            msg "Restored the previous nftables sets after the failed update"
-        else
-            warn "CRITICAL: Could not roll back the nftables set update; snapshot preserved at $previous_snapshot"
-        fi
-        rm -f /tmp/clash/nft-rebuild-shape
-        NFT_PREVIOUS_TABLE_SNAPSHOT=""
-        NFT_PREVIOUS_DELTA_GENERATION=""
-        return 1
-    fi
+    case "${NFT_ROLLBACK_TABLE_HANDLE:-}" in
+        ''|*[!0-9]*)
+            warn "CRITICAL: Could not identify the active nftables table for rollback; snapshot preserved at $previous_snapshot"
+            return 1
+            ;;
+    esac
     nft_rebuild_batch=$(mktemp /tmp/clash/.nft-rollback.XXXXXX) || return 1
     teardown_nft_tun_forward_rules
-    nft delete table inet clash || rc=1
+    # A missing handle rejects the whole batch, including the fw4 changes.
+    nft delete table inet handle "$NFT_ROLLBACK_TABLE_HANDLE" || rc=1
     if [ -n "$previous_snapshot" ] && [ -s "$previous_snapshot" ]; then
         nft -f "$previous_snapshot" || rc=1
         if [ "$NFT_PREVIOUS_TUN_FORWARD" = "true" ]; then
@@ -3413,82 +3815,200 @@ rollback_nft_rules() {
             PROXY_MODE="$current_proxy_mode"
         fi
     fi
+    if [ -n "$previous_snapshot" ] && [ -s "$previous_snapshot" ] && [ "$restore_policy" = true ]; then
+        # Publish the restored rules with protection in the same transaction.
+        stage_nft_rollback_route_guard "$MARK_TPROXY $MARK_TUN_UDP" >> "$nft_rebuild_batch" || rc=1
+        guard_staged=true
+    fi
     if [ "$rc" -eq 0 ] && command nft -f "$nft_rebuild_batch"; then
-        if [ -n "$previous_snapshot" ]; then
+        if [ -n "$previous_snapshot" ] &&
+           { [ "$restore_policy" != true ] || finish_nft_rollback_routing "$previous_snapshot.routes" "$guard_staged"; }; then
             msg "Restored the previous inet clash ruleset after the failed rebuild"
-            if [ "$restore_policy" = "true" ] && ! restore_nft_policy_routes "$previous_snapshot.routes"; then
-                warn "CRITICAL: Could not restore the previous policy routes; snapshot preserved at $previous_snapshot.routes"
-            else
-                rm -f "$previous_snapshot" "$previous_snapshot.routes"
-            fi
+            rm -f "$previous_snapshot" "$previous_snapshot.routes"
         fi
     else
+        if [ "$restore_policy" = true ] && ! protect_nft_rollback; then
+            warn "CRITICAL: Could not block traffic after the full nftables rollback was refused"
+        fi
         warn "CRITICAL: Failed to roll back inet clash; previous snapshot: ${previous_snapshot:-unavailable}"
     fi
     rm -f "$nft_rebuild_batch"
     NFT_PREVIOUS_TABLE_SNAPSHOT=""
     NFT_PREVIOUS_TUN_FORWARD="false"
+    NFT_ROLLBACK_TABLE_HANDLE=""
     return 1
 }
 
-restart_tun_guard_tables() {
-    local routes
+stage_nft_rollback_route_guard() {
+    local mark table="${2:-clash}"
+    # Catch marked packets that would fall through to the main routing table.
+    printf 'add chain inet %s routing_rollback_guard { type filter hook postrouting priority -151; policy accept; }\n' "$table" &&
+        printf 'flush chain inet %s routing_rollback_guard\n' "$table" || return 1
+    for mark in $1; do
+        printf 'add rule inet %s routing_rollback_guard meta nfproto ipv4 meta mark %s counter drop\n' "$table" "$mark" || return 1
+    done
+}
+
+read_nft_clash_table_handle() {
+    awk '
+        /^table inet clash \{ # handle [0-9]+$/ { print $7; found = 1; exit }
+        END { if (!found) exit 1 }
+    '
+}
+
+protect_nft_rollback() {
+    local rules handle
+    [ -n "$NFT_ROLLBACK_TABLE_HANDLE" ] || return 1
+    rules=$(command nft -a -t list table inet clash 2>/dev/null) || return 1
+    handle=$(printf '%s\n' "$rules" | read_nft_clash_table_handle) || return 1
+    [ "$handle" = "$NFT_ROLLBACK_TABLE_HANDLE" ] || return 0
+    # The old batch is unsafe. Protect reserved marks without mutating
+    # the active table, which can change independently of our operation lock.
+    {
+        printf '%s\n' 'add table inet asclash_delta_rollback_guard' &&
+            stage_nft_rollback_route_guard "$MARK_TPROXY $MARK_TUN_UDP" asclash_delta_rollback_guard
+    } | command nft -f -
+}
+
+remove_nft_delta_rollback_guard() {
+    local tables
+    if [ "$#" -ne 0 ]; then
+        tables="$1"
+    else
+        tables=$(nft -t list tables) || return 1
+    fi
+    if printf '%s\n' "$tables" | grep -Fxq 'table inet asclash_delta_rollback_guard'; then
+        nft delete table inet asclash_delta_rollback_guard
+    fi
+}
+
+finish_nft_rollback_routing() {
+    local snapshot="$1" guard_staged="$2" nft_rollback_blocked_marks=""
+    if ! restore_nft_policy_routes "$snapshot"; then
+        stage_nft_rollback_route_guard "${nft_rollback_blocked_marks:-$MARK_TPROXY $MARK_TUN_UDP}" | command nft -f - ||
+            warn "CRITICAL: Could not update the rollback traffic guard"
+        rm -f /tmp/clash/nft-rebuild-shape
+        warn "CRITICAL: Could not restore the previous policy routes; snapshot preserved at $snapshot"
+        return 1
+    fi
+    if [ "$guard_staged" = true ] && ! command nft delete chain inet clash routing_rollback_guard; then
+        rm -f /tmp/clash/nft-rebuild-shape
+        warn "CRITICAL: Could not remove the rollback traffic guard"
+        return 1
+    fi
+}
+
+tun_guard_tables() {
+    local metric="$1" routes
     # Kernel protocol filtering keeps the guard identifiable across commands
     # and does not depend on local names for routing protocols.
     routes=$(ip -4 route show table all proto "$TUN_RESTART_GUARD_PROTOCOL") || return 1
-    printf '%s\n' "$routes" | awk -v tcp="$TABLE_TPROXY" -v udp="$TABLE_TUN_UDP" '
+    printf '%s\n' "$routes" | awk -v tcp="$TABLE_TPROXY" -v udp="$TABLE_TUN_UDP" -v wanted="$metric" '
         $1 == "unreachable" && $2 == "default" {
             table = metric = ""
             for (i = 3; i < NF; i++) {
                 if ($i == "table") table = $(i+1)
                 if ($i == "metric") metric = $(i+1)
             }
-            if ((table == tcp || table == udp) && metric == 42760) print table
+            if ((table == tcp || table == udp) && metric == wanted) print table
         }'
 }
 
+restart_tun_guard_tables() {
+    tun_guard_tables 42760
+}
+
+tun_fail_closed_guard_present() {
+    local routes
+    routes=$(tun_guard_tables "$TUN_FAIL_CLOSED_METRIC") || return 1
+    printf '%s\n' "$routes" | grep -Fxq -- "$1"
+}
+
+ensure_tun_fail_closed_guard() {
+    local table="$1"
+    tun_fail_closed_guard_present "$table" && return 0
+    # This route has no device dependency. Linux deletes the better
+    # clash-tun route on link removal; the mark must not fall through
+    # to the main table while the netifd handler is still waiting.
+    ip -4 route add unreachable default table "$table" metric "$TUN_FAIL_CLOSED_METRIC" \
+        proto "$TUN_RESTART_GUARD_PROTOCOL"
+}
+
 snapshot_nft_policy_routes() (
-    local table routes
-    local guards
-    guards=$(restart_tun_guard_tables) || exit 1
-    for table in "$TABLE_TPROXY" "$TABLE_TUN_UDP"; do
-        routes=$(ip -4 route show table "$table" 2>/dev/null) || {
-            # An unused routing table does not exist until the first route is added.
-            continue
-        }
-        printf '%s\n' "$routes" | awk -v table="$table" '
-            /^local default dev lo( scope host)?( linkdown)?[[:space:]]*$/ { print table "|local" }
-            /^default dev clash-tun( scope link)?( linkdown)?[[:space:]]*$/ { print table "|tun" }
-            /^unreachable default[[:space:]]*$/ { print table "|unreachable" }
-        '
-    done
-    if [ -n "$guards" ]; then
-        printf '%s\n' "$guards" | sed 's/$/|guard/'
-    fi
-    if policy_rule_exists "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY"; then
+    local routes rules
+    # Dump once: an unused numeric table is absent from this successful
+    # dump, so there is no need to interpret iproute2's error text.
+    # Keep the status of ip separate from the filter; a partial dump is unsafe.
+    routes=$(LC_ALL=C ip -4 -o -N route show table all) || exit 1
+    rules=$(ip -4 rule show 2>/dev/null) || exit 1
+    printf '%s\n' "$routes" | LC_ALL=C awk \
+        -v tcp="$TABLE_TPROXY" -v udp="$TABLE_TUN_UDP" \
+        -v guard_proto="$TUN_RESTART_GUARD_PROTOCOL" \
+        -v fail_closed_metric="$TUN_FAIL_CLOSED_METRIC" '
+        {
+            table = proto = metric = route = ""
+            for (i = 1; i <= NF; i++) {
+                if ($i == "table" && i < NF) { table = $(++i); continue }
+                if (i == 1 && ($i == "1" || $i == "unicast")) continue
+                if (i == 1 && $i == "2") $i = "local"
+                if (i == 1 && $i == "7") $i = "unreachable"
+                if ($i == "proto" && i < NF) proto = $(i+1)
+                if ($i == "metric" && i < NF) metric = $(i+1)
+                route = route (route == "" ? "" : " ") $i
+            }
+            if (table == "" || (table != tcp && table != udp)) next
+            if (route ~ /^local default dev lo( scope (host|254))?( linkdown)?$/)
+                print table "|local"
+            else if (route ~ /^default dev clash-tun( scope (link|253))?( linkdown)?$/)
+                print table "|tun"
+            else if (route == "unreachable default")
+                print table "|unreachable"
+            else if ($1 == "unreachable" && $2 == "default" && proto == guard_proto) {
+                if (metric == 42760) print table "|guard"
+                else if (metric == fail_closed_metric) print table "|fail-closed"
+            }
+        }' || exit 1
+    if policy_rule_exists "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" "$rules"; then
         printf '%s|rule\n' "$TABLE_TPROXY"
     fi
-    if policy_rule_exists "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP"; then
+    if policy_rule_exists "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "$rules"; then
         printf '%s|rule\n' "$TABLE_TUN_UDP"
     fi
 )
 
 restore_nft_policy_routes() {
-    local table entry rc=0
+    local table snapshot_table entry route_failed restore_rule mark pref rc=0
+    nft_rollback_blocked_marks=""
     [ -f "$1" ] || return 1
-    while IFS='|' read -r table entry; do
-        case "$entry" in
-            local) ip -4 route replace local default dev lo table "$table" || rc=1 ;;
-            tun) ip -4 route replace default dev clash-tun table "$table" || rc=1 ;;
-            unreachable) ip -4 route replace unreachable default table "$table" || rc=1 ;;
-            guard) ip -4 route add unreachable default metric 42760 table "$table" proto "$TUN_RESTART_GUARD_PROTOCOL" || rc=1 ;;
-            rule)
-                case "$table" in
-                    "$TABLE_TPROXY") ip -4 rule add pref "$PREF_TPROXY" fwmark "$MARK_TPROXY" table "$table" || rc=1 ;;
-                    "$TABLE_TUN_UDP") ip -4 rule add pref "$PREF_TUN_UDP" fwmark "$MARK_TUN_UDP" table "$table" || rc=1 ;;
-                esac ;;
+    for table in "$TABLE_TPROXY" "$TABLE_TUN_UDP"; do
+        case "$table" in
+            "$TABLE_TPROXY") mark="$MARK_TPROXY"; pref="$PREF_TPROXY" ;;
+            "$TABLE_TUN_UDP") mark="$MARK_TUN_UDP"; pref="$PREF_TUN_UDP" ;;
         esac
-    done < "$1"
+        route_failed=false
+        restore_rule=false
+        while IFS='|' read -r snapshot_table entry; do
+            [ "$snapshot_table" = "$table" ] || continue
+            if ! case "$entry" in
+                local) ip -4 route replace local default dev lo table "$table" ;;
+                tun) ip -4 route replace default dev clash-tun table "$table" ;;
+                unreachable) ip -4 route replace unreachable default table "$table" ;;
+                guard) ip -4 route add unreachable default metric 42760 table "$table" proto "$TUN_RESTART_GUARD_PROTOCOL" ;;
+                fail-closed) ensure_tun_fail_closed_guard "$table" ;;
+                rule) restore_rule=true ;;
+            esac; then
+                route_failed=true
+            fi
+        done < "$1" || { nft_rollback_blocked_marks=""; return 1; }
+        # Activate the rule only after all routes for its own table are ready.
+        if [ "$restore_rule" = true ] && [ "$route_failed" = false ]; then
+            ip -4 rule add pref "$pref" fwmark "$mark" table "$table" || route_failed=true
+        fi
+        if [ "$route_failed" = true ]; then
+            nft_rollback_blocked_marks="$nft_rollback_blocked_marks $mark"
+            rc=1
+        fi
+    done
     return "$rc"
 }
 
@@ -3566,7 +4086,7 @@ apply_nft_rules_impl() {
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local device_bypass_sources="" device_bypass_interface=""
     local nft_rebuild_replace_table=false generation required tables classify="" delta=false expected_generation
-    local nft_full_reason=no-live-table
+    local nft_full_reason=no-live-table suspend_device_bypass=false nft_rebuild_table_handle=""
     if [ -s /tmp/clash/nft-rebuild-shape ]; then
         classify=classify
     fi
@@ -3576,19 +4096,22 @@ apply_nft_rules_impl() {
         return 75
     fi
     if [ ! -e /tmp/clash/device-bypass.suspended ] && ! prepare_device_bypass; then
-        warn "Device bypass requires an independent TCP/UDP DNS listener and a known LAN interface"
-        printf 'suspended\n' > /tmp/clash/device-bypass.suspended || return 1
+        suspend_device_bypass=true
         device_bypass_sources=""
     fi
     local previous_snapshot="/tmp/clash/inet_clash_previous.$$"
     NFT_PREVIOUS_TABLE_SNAPSHOT=""
     NFT_PREVIOUS_TUN_FORWARD="false"
-    NFT_PREVIOUS_DELTA_GENERATION=""
+    NFT_ROLLBACK_TABLE_HANDLE=""
     mkdir -p /tmp/clash || return 1
     generation=$(grouped_nft_generation nft-generation) || return 1
     tables=$(command nft -t list tables) || return 1
     if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then
         nft_rebuild_replace_table=true
+        local table_identity
+        table_identity=$(command nft -a -s -t list table inet clash) &&
+            nft_rebuild_table_handle=$(printf '%s\n' "$table_identity" | read_nft_clash_table_handle) || return 1
+        unset table_identity
     fi
 
     if nft_rebuild_dir=$(mktemp -d /tmp/clash/.nft-rebuild.XXXXXX); then
@@ -3597,6 +4120,9 @@ apply_nft_rules_impl() {
         if (
             set -e
             : > "$nft_rebuild_batch"
+            if [ "$suspend_device_bypass" = true ]; then
+                printf 'suspended\n' > "$nft_rebuild_dir/device-bypass.suspended" || exit 1
+            fi
             for file in $(nft_rebuild_grouped_files); do
                 # A rebuild may reuse render output, but must prove application anew.
                 case "$file" in
@@ -3626,8 +4152,10 @@ apply_nft_rules_impl() {
                 if ! GOMAXPROCS=1 GOGC=25 "$helper" nft-rebuild-shape < "$nft_rebuild_batch" > "$nft_rebuild_dir/shape" 2>/dev/null; then
                     rm -f "$nft_rebuild_dir/shape"
                 fi
-                if [ -n "$classify" ] && [ "$nft_rebuild_replace_table" = true ] && [ -s "$nft_rebuild_dir/shape" ]; then
-                    prepare_nft_set_update "$nft_rebuild_dir" "$previous_snapshot" "$generation" "$helper" || prepare_rc=$?
+                if [ -n "$classify" ] && [ "$nft_rebuild_replace_table" = true ] && [ -s "$nft_rebuild_dir/shape" ] &&
+                   [ "$suspend_device_bypass" = false ] &&
+                   ! printf '%s\n' "$tables" | grep -Fxq 'table inet asclash_delta_rollback_guard'; then
+                    prepare_nft_set_update "$nft_rebuild_dir" "$generation" "$helper" || prepare_rc=$?
                     if [ "$prepare_rc" -eq 0 ]; then
                         delta=true
                     elif [ "$prepare_rc" -eq 6 ]; then
@@ -3662,14 +4190,28 @@ apply_nft_rules_impl() {
                    { [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] ||
                      mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$nft_rebuild_dir/previous-whitelist"; }; then
                     if [ -s "$nft_rebuild_batch" ]; then
-                        if [ "$delta" = true ]; then profile_nft_path sets changed; fi
-                        profile_run firewall_nft_commit submit_requested_list_batch command nft -f "$nft_rebuild_batch" || commit_rc=$?
+                        if [ "$delta" = true ]; then
+                            profile_nft_path sets changed
+                            profile_run firewall_nft_commit submit_requested_list_batch \
+                                env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+                                < "$nft_rebuild_batch" || commit_rc=$?
+                        else
+                            profile_run firewall_nft_commit submit_requested_list_batch command nft -f "$nft_rebuild_batch" || commit_rc=$?
+                        fi
                     else
                         profile_nft_path unchanged identical
                     fi
                     if [ "$commit_rc" -eq 0 ]; then
                         if [ "$delta" = true ]; then
-                            NFT_PREVIOUS_DELTA_GENERATION="$expected_generation"
+                            NFT_ROLLBACK_TABLE_HANDLE="$nft_rebuild_table_handle"
+                        else
+                            if [ "$(grouped_nft_generation nft-generation)" = "$expected_generation" ] &&
+                               command nft -a -s -t list table inet clash > "$nft_rebuild_dir/identity" &&
+                               [ "$(grouped_nft_generation nft-generation)" = "$expected_generation" ]; then
+                                NFT_ROLLBACK_TABLE_HANDLE=$(read_nft_clash_table_handle < "$nft_rebuild_dir/identity") ||
+                                    NFT_ROLLBACK_TABLE_HANDLE=""
+                            fi
+                            rm -f "$nft_rebuild_dir/identity"
                         fi
                         if [ ! -s "$nft_rebuild_batch" ]; then
                             firewall_nft_result=unchanged
@@ -3771,6 +4313,13 @@ grouped_policy_drift_confirmed() {
     esac
 }
 
+publish_nft_rebuild_device_bypass() {
+    local staged="$1/device-bypass.suspended" marker=/tmp/clash/device-bypass.suspended
+    [ -f "$staged" ] && [ ! -e "$marker" ] || return 0
+    mv -f "$staged" "$marker" || return 1
+    warn "Device bypass requires an independent TCP/UDP DNS listener and a known LAN interface" || :
+}
+
 publish_nft_rebuild_grouped_files() {
     local dir="$1" file staged expected_generation rc=0
     if [ -s "$dir/grouped-message" ]; then
@@ -3813,17 +4362,43 @@ build_nft_rules() {
     local server_ips="$1" fake_ip_range="$2" fake_ip_filter_mode="$3"
     teardown_nft_tun_forward_rules
     if [ "${nft_rebuild_replace_table:-false}" = true ]; then
-        nft delete table inet clash || return 1
+        [ -n "$nft_rebuild_table_handle" ] || return 1
+        nft delete table inet handle "$nft_rebuild_table_handle" || return 1
     fi
 
-    # Create table and chains with two-stage approach and proper priority ordering:
-    # Stage 1: Mangle chain (priority -150) - interface filtering, exclusions, and packet marking
-    # Stage 2: Proxy chain (priority -100) - TPROXY redirection for marked packets
-    # Output chain (priority mangle) - handle locally generated traffic
-    nft add table inet clash
-    nft add chain inet clash mangle '{ type filter hook prerouting priority -150; policy accept; }'
-    nft add chain inet clash proxy '{ type filter hook prerouting priority -100; policy accept; }'
-    nft add chain inet clash output '{ type route hook output priority mangle; policy accept; }'
+    # TCP REDIRECT needs early classification. Defer UDP/443 when QUIC
+    # blocking is active so the same policy can see and preserve fw4 DNAT.
+    nft create table inet clash || return 1
+    nft add chain inet clash mangle || return 1
+    nft add chain inet clash mangle_prerouting '{ type filter hook prerouting priority -150; policy accept; }' || return 1
+    nft add chain inet clash dnat_prerouting '{ type filter hook prerouting priority -98; policy accept; }' || return 1
+    nft add chain inet clash proxy '{ type filter hook prerouting priority -96; policy accept; }'
+    nft add chain inet clash output || return 1
+    nft add chain inet clash output_route '{ type route hook output priority -98; policy accept; }' || return 1
+    local dnat_chain
+    for dnat_chain in dnat_prerouting output_route; do
+        nft add rule inet clash "$dnat_chain" meta nfproto ipv4 ct status dnat ct mark and "$REDIRECT_CT_BIT" == 0 \
+            meta mark "{ $MARK_TPROXY, $MARK_TUN_UDP }" meta mark set 0 || return 1
+    done
+    if [ "$BLOCK_QUIC" = "true" ]; then
+        nft add rule inet clash mangle_prerouting meta nfproto ipv4 udp dport 443 return || return 1
+        nft add rule inet clash dnat_prerouting meta nfproto ipv4 udp dport 443 jump mangle || return 1
+    fi
+    nft add rule inet clash mangle_prerouting jump mangle || return 1
+    # Defer local classification until after DNAT so an unreachable TUN
+    # route cannot interrupt a connection that fw4 would redirect.
+    # Only TCP REDIRECT needs the output mark during the earlier NAT pass.
+    case "$PROXY_MODE" in
+        redirect_tun|redirect_tproxy)
+            nft add chain inet clash output_redirect '{ type route hook output priority mangle; policy accept; }' || return 1
+            nft add rule inet clash output_redirect meta l4proto tcp jump output || return 1
+            nft add rule inet clash output_route meta l4proto '!=' tcp jump output || return 1
+            ;;
+        *)
+            nft add rule inet clash output_route jump output || return 1
+            ;;
+    esac
+    nft add rule inet clash proxy ct status dnat return || return 1
     nft add chain inet clash CLASH_MARK "{ comment \"asclash-fake-ip:${fake_ip_range}|${fake_ip_filter_mode}\"; }" || return 1
     apply_nft_encrypted_dns_block || return 1
     nft add set inet clash direct_subnets '{ type ipv4_addr; flags interval; auto-merge; }' || return 1
@@ -3837,17 +4412,16 @@ build_nft_rules() {
     fi
     if [ "$FORCE_DNS_REDIRECT_ACTIVE" = "true" ]; then
         # DNS must not receive a TPROXY/TUN mark before the NAT redirect.
-        # Keep this first in CLASH_MARK so grouped and generic marks cannot win.
         nft add rule inet clash CLASH_MARK meta nfproto ipv4 udp dport 53 return
         nft add rule inet clash CLASH_MARK meta nfproto ipv4 tcp dport 53 return
     fi
 
     apply_nft_direct_source_ports || return 1
 
-    # Exclude forwarded traffic (DNAT) from TPROXY to prevent conflicts.
-    # This ensures that incoming connections for port forwarding are not hijacked
-    # by the transparent proxy and can reach their internal destination.
-    nft add rule inet clash mangle ct status dnat return
+    # Established DNAT can skip early classification. The later hooks cover
+    # the first packet, whose DNAT state does not exist here yet.
+    nft add rule inet clash mangle ct status dnat return || return 1
+    nft add rule inet clash output ct status dnat return || return 1
     msg "DEBUG: DNAT traffic exclusion rule applied"
     profile_run firewall_nft_device_bypass apply_nft_device_bypass "$fake_ip_range" || return 1
 
@@ -3881,27 +4455,35 @@ build_nft_rules() {
 
     case "$MODE" in
         "explicit")
-            apply_nft_explicit_interface_mangle || return 1
+            apply_nft_explicit_interface_mangle "$fake_ip_range" || return 1
             if [ -n "$fake_ip_range" ]; then
                 profile_run firewall_nft_output apply_nft_output_rules "" "$fake_ip_filter_mode" "$fake_ip_range"
                 msg "DEBUG: nftables output rules applied for local fake-ip traffic (explicit mode)"
             fi
             ;;
         *) # exclude mode
-            local excluded_interfaces=$(get_excluded_interfaces)
-            apply_nft_interface_exclusion_mangle "$excluded_interfaces"
+            local excluded_interfaces
+            excluded_interfaces=$(get_excluded_interfaces manual) || return 1
+            if [ "${AUTO_DETECT_WAN:-false}" = true ]; then
+                apply_nft_wan_intercept_exclusions || return 1
+            fi
+            apply_nft_interface_exclusion_mangle "$excluded_interfaces" || return 1
             nft add rule inet clash mangle jump CLASH_MARK
 
             # In exclude mode, we also need to process locally generated traffic
-            profile_run firewall_nft_output apply_nft_output_rules "$excluded_interfaces" "$fake_ip_filter_mode" "$fake_ip_range" || return 1
+            profile_run firewall_nft_output apply_nft_output_rules "$excluded_interfaces" "$fake_ip_filter_mode" "$fake_ip_range" "${AUTO_DETECT_WAN:-false}" || return 1
             msg "DEBUG: nftables output rules applied (exclude mode)"
             ;;
     esac
 
+    # Only the original direction should be classified by CIDR or grouped
+    # rules. A direct connection can have a reply destination on those lists.
+    nft add rule inet clash CLASH_MARK meta nfproto ipv4 ct direction reply return || return 1
+    # CIDR matches must leave services on the router reachable on every port.
+    nft add rule inet clash CLASH_MARK fib daddr type local return || return 1
     # Apply common exclusion and marking rules
     apply_nft_loop_prevention_mangle
-    apply_nft_clash_exclusions_mangle
-    apply_nft_quic_blocking_mangle
+    apply_nft_quic_blocking_mangle || return 1
 
     # Skip exclusion rules in whitelist mode
     if [ "$fake_ip_filter_mode" != "whitelist" ]; then
@@ -3912,6 +4494,9 @@ build_nft_rules() {
     else
         msg "DEBUG: Minimal exclusion rules applied (fake-ip-filter-mode: whitelist - only system protection)"
     fi
+
+    # A previous routing decision takes precedence over every classifier.
+    nft add rule inet clash CLASH_MARK meta mark '!=' 0 return || return 1
 
     # Apply grouped provider/port rules after service, reserved-network and
     # proxy-server exclusions so those returns always take precedence.
@@ -3976,18 +4561,29 @@ replace_proxy_servers() (
         exit 0
     fi
     generation=$("$helper" nft-generation) || exit 1
-    if ! render_bypass_set_replacement proxy_servers "$work/proxy-servers" "$work"; then
+    if ! read_bypass_set_references proxy_servers "$work"; then
         warn "Could not prepare atomic proxy_servers replacement; keeping the active set"
         exit 1
     fi
+    plan_nft_ipv4_set_update proxy_servers "$work/proxy-servers" "$work" "$helper" || exit "$?"
     [ "$("$helper" nft-generation)" = "$generation" ] || exit 1
-    # Clear the confirmation before submission so interrupted updates are retried.
-    rm -f "$PROXY_SERVERS_APPLIED_FILE" || exit 1
-    nft -f "$work/bypass-replacement.nft" || submit_rc=$?
+    # An interrupted submission leaves the active contents unconfirmed.
+    if [ -e "$PROXY_SERVERS_APPLIED_FILE" ] &&
+       ! mv -f "$PROXY_SERVERS_APPLIED_FILE" "$work/previous-proxy-servers"; then
+        exit 1
+    fi
+    if [ -s "$work/transaction" ]; then
+        profile_run proxy_nft_commit env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+            < "$work/transaction" || submit_rc=$?
+    fi
     if [ "$submit_rc" -ne 0 ]; then
         if [ "$submit_rc" -gt 128 ]; then
             warn "Proxy server nft submission was interrupted; active set contents are unconfirmed"
         else
+            if [ -f "$work/previous-proxy-servers" ] &&
+               ! mv -f "$work/previous-proxy-servers" "$PROXY_SERVERS_APPLIED_FILE"; then
+                warn "Could not restore the previous proxy server confirmation"
+            fi
             warn "Failed to update proxy_servers set; previous entries were preserved"
         fi
         exit 1
@@ -4191,7 +4787,51 @@ $proxy_dns_static
 # clash-tun is still up when procd fires the callback (interface did not
 # disappear between respawns), so tun_route_setup is called directly.
 
+policy_routes_match_mode() {
+    local live expected
+    live=$(snapshot_nft_policy_routes) || return 1
+    case "$1" in
+        redirect_tproxy)
+            expected=$(printf '%s\n' "$TABLE_TUN_UDP|local" "$TABLE_TUN_UDP|rule")
+            ;;
+        redirect_tun)
+            expected=$(printf '%s\n' "$TABLE_TUN_UDP|tun" "$TABLE_TUN_UDP|fail-closed" "$TABLE_TUN_UDP|rule")
+            ;;
+        tun)
+            expected=$(printf '%s\n' "$TABLE_TPROXY|tun" "$TABLE_TPROXY|fail-closed" "$TABLE_TPROXY|rule")
+            ;;
+        mixed)
+            expected=$(printf '%s\n' "$TABLE_TPROXY|local" "$TABLE_TUN_UDP|tun" \
+                "$TABLE_TUN_UDP|fail-closed" "$TABLE_TPROXY|rule" "$TABLE_TUN_UDP|rule")
+            ;;
+        tproxy)
+            expected=$(printf '%s\n' "$TABLE_TPROXY|local" "$TABLE_TPROXY|rule")
+            ;;
+        *) return 1 ;;
+    esac
+    if [ "${2:-}" = without-fail-closed ]; then
+        expected=$(printf '%s\n' "$expected" | sed '/|fail-closed$/d')
+    fi
+    [ "$live" = "$expected" ]
+}
+
 setup_routing_rules() {
+    # An update with the same verified mode must not tear down live routes.
+    # Startup, mode changes, and stale/missing ASClash routes still reconcile.
+    if [ "${1:-}" = "$PROXY_MODE" ]; then
+        policy_routes_match_mode "$PROXY_MODE" && return 0
+        # A running older build may have a healthy TUN route but no
+        # permanent guard yet. Add only the guard instead of replacing it.
+        local tun_table=""
+        case "$PROXY_MODE" in
+            tun) tun_table="$TABLE_TPROXY" ;;
+            mixed|redirect_tun) tun_table="$TABLE_TUN_UDP" ;;
+        esac
+        if [ -n "$tun_table" ] && policy_routes_match_mode "$PROXY_MODE" without-fail-closed; then
+            ensure_tun_fail_closed_guard "$tun_table"
+            return $?
+        fi
+    fi
     # Keep setup idempotent and mode-safe across restarts/reloads.
     teardown_routing_rules || return 1
     case "$PROXY_MODE" in
@@ -4200,6 +4840,7 @@ setup_routing_rules() {
             ip rule add pref "$PREF_TUN_UDP" fwmark "$MARK_TUN_UDP" table "$TABLE_TUN_UDP" 2>/dev/null
             ;;
         "tun")
+            ensure_tun_fail_closed_guard "$TABLE_TPROXY" || return 1
             # local default dev lo prevents marked packets from being
             # black-holed while clash-tun is still coming up; the hotplug
             # script replaces this with "default dev clash-tun" once the
@@ -4218,6 +4859,7 @@ setup_routing_rules() {
                 ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
                 ip rule add pref "$PREF_TPROXY" fwmark "$MARK_TPROXY" table "$TABLE_TPROXY" 2>/dev/null || return 1
             fi
+            ensure_tun_fail_closed_guard "$TABLE_TUN_UDP" || return 1
             # Keep marked UDP from falling through to the main table while
             # clash-tun is absent or being recreated.
             ip route replace unreachable default table "$TABLE_TUN_UDP" 2>/dev/null || return 1
@@ -4241,9 +4883,12 @@ setup_routing_rules() {
 # works correctly even if PROXY_MODE changed since start.
 teardown_routing_rules() {
     # Remove only the policy entries that match ASClash's route and rule signatures.
-    local routes table entry mark preference
-    ip -4 rule show >/dev/null || return 1
-    routes=$(snapshot_nft_policy_routes) || return 1
+    local routes table entry mark preference fail_closed=""
+    if [ "$#" -gt 0 ]; then
+        routes="$1"
+    else
+        routes=$(snapshot_nft_policy_routes) || return 1
+    fi
     [ -n "$routes" ] || return 0
     while IFS='|' read -r table entry; do
         case "$entry" in
@@ -4251,6 +4896,7 @@ teardown_routing_rules() {
             tun) ip -4 route del default dev clash-tun metric 0 table "$table" || return 1 ;;
             unreachable) ip -4 route del unreachable default metric 0 table "$table" || return 1 ;;
             guard) ip -4 route del unreachable default metric 42760 table "$table" proto "$TUN_RESTART_GUARD_PROTOCOL" || return 1 ;;
+            fail-closed) fail_closed="${fail_closed:+$fail_closed }$table" ;;
             rule)
                 if [ "$table" = "$TABLE_TPROXY" ]; then
                     mark="$MARK_TPROXY" preference="$PREF_TPROXY"
@@ -4265,6 +4911,11 @@ teardown_routing_rules() {
     done <<EOF
 $routes
 EOF
+    # Drop the terminal route only after ASClash's mark rules are gone.
+    for table in $fail_closed; do
+        ip -4 route del unreachable default table "$table" metric "$TUN_FAIL_CLOSED_METRIC" \
+            proto "$TUN_RESTART_GUARD_PROTOCOL" || return 1
+    done
     ip -4 rule show >/dev/null || return 1
     routes=$(snapshot_nft_policy_routes) || return 1
     [ -z "$routes" ] || { warn "ASClash policy routes are still present after cleanup"; return 1; }
@@ -4275,6 +4926,7 @@ recover_orphaned_policy_routes() {
     tables=$(nft -t list tables) || return 1
     # A firewall rebuild may have completed while recovery waited for the operation lock.
     if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then return 1; fi
+    remove_nft_delta_rollback_guard "$tables" || return 1
     teardown_routing_rules
 }
 
@@ -4625,20 +5277,41 @@ verify_live_fakeip_whitelist() (
     [ "$after" = "$generation" ]
 )
 
+plan_nft_ipv4_set_update() {
+    local name="$1" entries="$2" stage="$3" helper="$4" text_snapshot=""
+    nft -a -j -s -t list set inet clash "$name" > "$stage/set.json" || return 1
+    if ! grep -Eq '"auto-merge"[[:space:]]*:' "$stage/set.json"; then
+        text_snapshot="$stage/set.text"
+        nft -a -s -t list set inet clash "$name" > "$text_snapshot" || return 1
+    fi
+    GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-ipv4-set-update "$name" "$entries" "$text_snapshot" \
+        < "$stage/set.json" > "$stage/transaction"
+}
+
 apply_fakeip_whitelist_replacement() (
     local entries="$1" stage generation submit_rc=0
+    local helper="${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}"
     bypass_set_memory_available "$entries" || exit 75
     stage=$(mktemp -d /tmp/clash/.fakeip-whitelist.XXXXXX) || exit 1
     trap 'rm -rf "$stage"' EXIT
     trap 'exit 1' HUP INT TERM
     generation=$(grouped_nft_generation nft-generation) || exit 1
-    render_bypass_set_replacement fakeip_whitelist "$entries" "$stage" || exit 1
+    plan_nft_ipv4_set_update fakeip_whitelist "$entries" "$stage" "$helper" || exit "$?"
     [ "$(grouped_nft_generation nft-generation)" = "$generation" ] || exit 1
-    rm -f "$FAKEIP_WHITELIST_DIGEST_FILE" || exit 1
-    profile_run plain_nft nft -f "$stage/bypass-replacement.nft" || submit_rc=$?
+    [ -s "$stage/transaction" ] || exit 0
+    if [ -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] &&
+       ! mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$stage/previous-whitelist"; then
+        exit 1
+    fi
+    profile_run plain_nft env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+        < "$stage/transaction" || submit_rc=$?
     if [ "$submit_rc" -gt 128 ]; then
         warn "Fake-IP whitelist nft submission was interrupted; active set contents are unconfirmed"
     elif [ "$submit_rc" -ne 0 ]; then
+        if [ -f "$stage/previous-whitelist" ] &&
+           ! mv -f "$stage/previous-whitelist" "$FAKEIP_WHITELIST_DIGEST_FILE"; then
+            warn "Could not restore the previous Fake-IP whitelist confirmation"
+        fi
         warn "Failed to update nft fakeip_whitelist set; previous set contents were preserved"
     fi
     [ "$submit_rc" -eq 0 ]
@@ -4853,7 +5526,7 @@ tun_route_ensure_rule() {
 tun_route_ensure_policy_state() {
     case "$PROXY_MODE" in
         "tun")
-            ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
+            ensure_tun_fail_closed_guard "$TABLE_TPROXY" || return 1
             tun_route_ensure_rule "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY"
             ;;
         "mixed"|redirect_tun)
@@ -4861,7 +5534,7 @@ tun_route_ensure_policy_state() {
                 ip route replace local default dev lo table "$TABLE_TPROXY" 2>/dev/null || return 1
                 tun_route_ensure_rule "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" || return 1
             fi
-            ip route replace unreachable default table "$TABLE_TUN_UDP" 2>/dev/null || return 1
+            ensure_tun_fail_closed_guard "$TABLE_TUN_UDP" || return 1
             tun_route_ensure_rule "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" || return 1
             ;;
     esac
@@ -4936,6 +5609,7 @@ tun_route_fallback_unlocked() {
         # A queued remove can arrive after the replacement device is up.
         return 0
     fi
+    ensure_tun_fail_closed_guard "$table" || return 1
     # The temporary restart guard has a nonzero metric and may be removed
     # before a replacement TUN device is ready.
     if ip -4 route show table "$table" 2>/dev/null |
@@ -4963,6 +5637,12 @@ policy_rule_exists() {
     local mark="$1"
     local table="$2"
     local priority="$3"
+    local rules
+    if [ "$#" -ge 4 ]; then
+        rules="$4"
+    else
+        rules=$(ip -4 rule show 2>/dev/null) || return 1
+    fi
     local mark_raw="${mark#0x}"
     mark_raw=$(echo "$mark_raw" | tr 'A-F' 'a-f' | sed 's/^0*//')
     [ -z "$mark_raw" ] && mark_raw="0"
@@ -4970,7 +5650,7 @@ policy_rule_exists() {
     #  - fwmark 0x3 lookup 101
     #  - fwmark 0x0003/0xffffffff lookup 101
     #  - fwmark 3 lookup 101
-    ip -4 rule show 2>/dev/null | grep -Eiq "^$priority:[[:space:]]+from all fwmark (0x0*${mark_raw}|${mark_raw})(/(0x[fF]{8}|4294967295))?[[:space:]]+lookup ${table}[[:space:]]*$"
+    printf '%s\n' "$rules" | grep -Eiq "^$priority:[[:space:]]+from all fwmark (0x0*${mark_raw}|${mark_raw})(/(0x[fF]{8}|4294967295))?[[:space:]]+lookup ${table}[[:space:]]*$"
 }
 
 policy_route_exists() {
@@ -4994,19 +5674,27 @@ validate_policy_routing_state() {
             return 1
         fi
     }
+    check_tun_fail_closed() {
+        tun_fail_closed_guard_present "$1" && return 0
+        [ "$report" != report ] || warn "Missing fail-closed TUN route: table=$1 mode=$mode"
+        return 1
+    }
     case "$mode" in
         redirect_tun)
-            check_policy_route "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "default dev clash-tun"
+            check_policy_route "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "default dev clash-tun" &&
+                check_tun_fail_closed "$TABLE_TUN_UDP"
             ;;
         redirect_tproxy)
             check_policy_route "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "local default dev lo"
             ;;
         "tun")
-            check_policy_route "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" "default dev clash-tun"
+            check_policy_route "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" "default dev clash-tun" &&
+                check_tun_fail_closed "$TABLE_TPROXY"
             ;;
         "mixed")
             check_policy_route "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" "local default dev lo" &&
-                check_policy_route "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "default dev clash-tun"
+                check_policy_route "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "default dev clash-tun" &&
+                check_tun_fail_closed "$TABLE_TUN_UDP"
             ;;
         *)
             check_policy_route "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" "local default dev lo"
@@ -5269,15 +5957,16 @@ apply_firewall_policy() {
 
     set_list_progress "applying"
     msg "DEBUG: Using nftables for traffic redirection"
-    local rebuild_confirmed=true apply_rc firewall_nft_result=unknown
+    local rebuild_confirmed=true apply_rc firewall_nft_result=unknown previous_proxy_mode=""
+    if [ "$reason" = update ]; then
+        previous_proxy_mode=$(active_nft_proxy_mode) || previous_proxy_mode=""
+    fi
     if apply_nft_rules "$server_ips" "$fake_ip_range" "$fake_ip_filter_mode"; then
         if ! rm -f "$PROXY_SERVERS_APPLIED_FILE" "$GROUPED_REFRESH_POLICY_FILE"; then
             warn "Could not invalidate the previous firewall confirmations"
         fi
-        if ! profile_run firewall_policy_routing setup_routing_rules; then
-            warn "Policy-routing setup failed; rolling back nftables rules"
-            teardown_routing_rules || warn "Could not clean up policy routes before rollback"
-            rollback_nft_rules "" true
+        if ! finish_firewall_rebuild_routing "$firewall_nft_result" "$previous_proxy_mode"; then
+            discard_requested_list_result
             rm -rf "$NFT_REBUILD_PENDING"
             NFT_REBUILD_PENDING=""
             set_list_progress "failed"
@@ -5312,7 +6001,7 @@ apply_firewall_policy() {
         [ -z "$NFT_PREVIOUS_TABLE_SNAPSHOT" ] ||
             rm -f "$NFT_PREVIOUS_TABLE_SNAPSHOT" "$NFT_PREVIOUS_TABLE_SNAPSHOT.routes"
         NFT_PREVIOUS_TABLE_SNAPSHOT=""
-        NFT_PREVIOUS_DELTA_GENERATION=""
+        NFT_ROLLBACK_TABLE_HANDLE=""
     else
         apply_rc=$?
         if [ "$apply_rc" -eq 75 ]; then
@@ -5337,34 +6026,15 @@ apply_firewall_policy() {
     [ "$rebuild_confirmed" = true ] || verification=" grouped=unconfirmed"
     msg "${log_prefix}Firewall policy applied: reason=$reason nft=$firewall_nft_result mode=$PROXY_MODE interfaces=$MODE LAN=${DETECTED_LAN:-unknown} WAN=${DETECTED_WAN:-unknown} fake-ip=${fake_ip_range:-off} filter=${fake_ip_filter_mode:-none} CIDR=$cidr_count$verification"
 
-    # Register a fw4 include hook so our clash-tun forward accept rules survive
-    # any future firewall reload. When fw4 restarts it wipes the inet fw4 table
-    # (dropping our asclash-fwd rules) but leaves ip rules/routes and the inet
-    # clash table intact. The include file causes fw4 to call repair_forward_rules
-    # after it rebuilds its own tables. Only active in TUN/MIXED modes.
+    # Keep TUN forwarding in fw4's own reload transaction without writing
+    # the shared UCI firewall package (which can contain other staged edits).
     case "$PROXY_MODE" in
-        "tun"|"mixed"|redirect_tun)
-            mkdir -p /var/etc
-            # Remove the old include name during the package-name migration.
-            uci -q delete firewall.ssclash 2>/dev/null || true
-            rm -f /var/etc/ssclash.include
-            cat > /var/etc/asclash.include <<-'FW4EOF'
-if ! CLASH_RULES_QUIET=1 /opt/clash/bin/clash-rules repair_forward_rules reload 2>/dev/null; then
-    logger -p daemon.warn -t asclash-fw4 "TUN forwarding repair failed after firewall reload"
-fi
-FW4EOF
-            uci -q batch <<-'UCI_EOF'
-delete firewall.asclash
-set firewall.asclash=include
-set firewall.asclash.path=/var/etc/asclash.include
-set firewall.asclash.fw4_compatible=1
-commit firewall
-UCI_EOF
-            msg "DEBUG: Registered fw4 include hook: /var/etc/asclash.include"
+        tun|mixed|redirect_tun)
+            install_firewall_reload_hook || warn "Could not register persistent TUN forwarding rules"
             ;;
         *)
             if [ "${firewall_restart_requested:-false}" = true ]; then
-                remove_firewall_reload_hook
+                remove_firewall_reload_hook || warn "Could not remove the TUN firewall reload hook"
             fi
             ;;
     esac
@@ -5394,16 +6064,115 @@ UCI_EOF
     fi
 }
 
+finish_firewall_rebuild_routing() {
+    local nft_result="$1" previous_proxy_mode="$2" failure=""
+    if [ "$nft_result" = sets ] || [ "$nft_result" = unchanged ]; then
+        # A set update leaves routing alone. A concurrent change must never
+        # cause an inverse set update against a newer policy.
+        profile_run firewall_policy_routing policy_routes_match_mode "$PROXY_MODE" && return 0
+        rm -f /tmp/clash/nft-rebuild-shape
+        protect_nft_rollback || warn "CRITICAL: Could not block traffic after a policy-routing change"
+        warn "Policy routing changed during the nftables set update"
+        return 1
+    fi
+    if ! profile_run firewall_policy_routing setup_routing_rules "$previous_proxy_mode"; then
+        failure="Policy-routing setup failed"
+    elif ! remove_nft_delta_rollback_guard; then
+        failure="Could not remove the rollback traffic guard"
+    elif ! publish_nft_rebuild_device_bypass "$NFT_REBUILD_PENDING"; then
+        failure="Could not record device bypass suspension"
+    fi
+    [ -n "$failure" ] || return 0
+    warn "$failure; rolling back nftables rules"
+    teardown_routing_rules || warn "Could not clean up policy routes before rollback"
+    rollback_nft_rules "" true
+}
+
+write_firewall_hook_file() {
+    local file="$1" tmp
+    tmp=$(mktemp "$file.tmp.XXXXXX") || return 1
+    if ! cat > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    if cmp -s "$tmp" "$file"; then
+        rm -f "$tmp"
+    elif ! mv -f "$tmp" "$file"; then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+sync_legacy_firewall_reload_hooks() {
+    local enable="$1" section file installed=false rc=0
+    for section in asclash ssclash; do
+        file="/var/etc/$section.include"
+        if [ "$(uci -q get "firewall.$section")" != include ] ||
+           [ "$(uci -q get "firewall.$section.path")" != "$file" ]; then
+            rm -f "$file" || rc=1
+            continue
+        fi
+        case "$(uci -q get "firewall.$section.enabled")" in
+            0|false|no|off) rm -f "$file" || rc=1; continue ;;
+        esac
+        if [ "$enable" = true ] && [ "$installed" = false ]; then
+            # Honor installations that explicitly disabled automatic
+            # includes, but only reuse an existing compatible UCI hook.
+            if [ "$(uci -q get "firewall.$section.fw4_compatible")" = 1 ]; then
+                if write_firewall_hook_file "$file" <<-'FW4EOF'
+if ! CLASH_RULES_QUIET=1 /opt/clash/bin/clash-rules repair_forward_rules reload 2>/dev/null; then
+    logger -p daemon.warn -t asclash-fw4 "TUN forwarding repair failed after firewall reload"
+fi
+FW4EOF
+                then
+                    installed=true
+                else
+                    rc=1
+                fi
+                continue
+            fi
+        fi
+        # Leave the old UCI entry alone. An inert file prevents it from
+        # calling the repair path or warning about a missing script.
+        printf '%s\n' '# Legacy ASClash include; no runtime rules here.' |
+            write_firewall_hook_file "$file" || rc=1
+    done
+    [ "$enable" = false ] || [ "$installed" = true ] || return 1
+    return "$rc"
+}
+
+install_firewall_reload_hook() {
+    mkdir -p /var/etc || return 1
+    case "$(uci -q get 'firewall.@defaults[0].auto_includes')" in
+        0|false|no|off)
+            rm -f /var/etc/asclash-tun-forward.nft || return 1
+            sync_legacy_firewall_reload_hooks true
+            return $?
+            ;;
+    esac
+    # The packaged ruleset-post drop-in includes this volatile file only
+    # while a TUN mode is active. It is part of the same nft transaction.
+    write_firewall_hook_file /var/etc/asclash-tun-forward.nft <<-'NFT_EOF' || return 1
+insert rule inet fw4 input iifname "clash-tun" accept comment "asclash-fwd"
+insert rule inet fw4 forward iifname "clash-tun" accept comment "asclash-fwd"
+insert rule inet fw4 forward oifname "clash-tun" accept comment "asclash-fwd"
+NFT_EOF
+    sync_legacy_firewall_reload_hooks false
+}
+
 remove_firewall_reload_hook() {
-    # Delete the UCI entry first so fw4 cannot call a missing include file.
-    uci -q delete firewall.asclash 2>/dev/null
-    uci -q delete firewall.ssclash 2>/dev/null
-    uci -q commit firewall 2>/dev/null
-    rm -f /var/etc/asclash.include /var/etc/ssclash.include
+    rm -f /var/etc/asclash-tun-forward.nft || return 1
+    [ -d /var/etc ] || return 0
+    sync_legacy_firewall_reload_hooks false
+}
+
+stop_firewall_preflight_unlocked() {
+    nft -t list tables >/dev/null || return 1
+    snapshot_nft_policy_routes >/dev/null
 }
 
 stop_unlocked() {
-    local tables
+    local tables routes
     msg "DEBUG: Stopping Clash rules script"
 
     load_all_settings_once
@@ -5415,22 +6184,26 @@ stop_unlocked() {
             warn "Could not read nftables; preserving ASClash policy routes"
             return 1
         }
+        routes=$(snapshot_nft_policy_routes) || {
+            warn "Could not snapshot ASClash policy routes; preserving firewall rules"
+            return 1
+        }
         if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then
             if ! nft delete table inet clash; then
                 warn "Failed to remove the active ASClash firewall table"
                 return 1
             fi
         fi
+        remove_nft_delta_rollback_guard "$tables" || return 1
         rm -f "$GROUPED_REFRESH_POLICY_FILE"
+        remove_firewall_reload_hook || warn "Could not remove the TUN firewall reload hook"
         teardown_nft_tun_forward_rules
-        teardown_routing_rules || return 1
+        teardown_routing_rules "$routes" || return 1
         msg "DEBUG: nftables rules removed successfully"
     else
         msg "ERROR: nftables/firewall4 is unavailable"
         return 1
     fi
-
-    remove_firewall_reload_hook
 
     restore_bridge_nf_call
 
@@ -5823,10 +6596,10 @@ check_restart_reuse_shadow() (
 )
 
 core_listeners_ready() {
-    local core_pid="$1" mode tcp_port="" udp_port=""
+    local core_pid="$1" mode tcp_port="" udp_port="" transparent=none sockets
     case "$core_pid" in ''|*[!0-9]*) return 1 ;; esac
     kill -0 "$core_pid" 2>/dev/null || return 1
-    mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE" 2>/dev/null)
+    mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE" 2>/dev/null) || return 1
     case "${mode:-tproxy}" in
         redirect_tun|redirect_tproxy) tcp_port=$(get_config_redirect_port) || return 1 ;;
         tproxy|mixed) tcp_port=$(get_config_tproxy_port) || return 1 ;;
@@ -5834,14 +6607,29 @@ core_listeners_ready() {
         *) return 1 ;;
     esac
     case "${mode:-tproxy}" in
-        tproxy|redirect_tproxy) udp_port=$(get_config_tproxy_port) || return 1 ;;
+        tproxy) udp_port=$tcp_port; transparent=both ;;
+        redirect_tproxy) udp_port=$(get_config_tproxy_port) || return 1; transparent=udp ;;
+        mixed) transparent=tcp ;;
     esac
-    netstat -lnp 2>/dev/null | awk -v pid="$core_pid" -v tcp_port="$tcp_port" -v udp_port="$udp_port" '
+    sockets=$(netstat -lnp 2>/dev/null) || return 1
+    printf '%s\n' "$sockets" | awk -v pid="$core_pid" -v tcp_port="$tcp_port" \
+        -v udp_port="$udp_port" -v transparent="$transparent" '
         index($NF, pid "/") != 1 { next }
-        $1 ~ /^tcp6?$/ && $6 == "LISTEN" && $4 ~ (":" tcp_port "$") { tcp=1 }
+        $1 ~ /^tcp6?$/ && $6 == "LISTEN" && $4 ~ (":" tcp_port "$") {
+            # REDIRECT targets the ingress address or loopback, depending on the hook.
+            if ((transparent == "none" || transparent == "udp") &&
+                $4 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$/ &&
+                $4 != "0.0.0.0:" tcp_port) next
+            tcp=1
+        }
         $1 ~ /^udp6?$/ && $4 ~ (":" udp_port "$") { udp=1 }
-        END { exit !((tcp_port == "" || tcp) && (udp_port == "" || udp)) }
-    '
+        END {
+            if ((tcp_port != "" && !tcp) || (udp_port != "" && !udp)) exit 1
+        }
+    ' || return 1
+    # netstat shows the local address but cannot confirm interface binding.
+    printf '%s\n' "$sockets" | GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect core-ipv4-listeners \
+        "$core_pid" "${tcp_port:-0}" "${udp_port:-0}" "$transparent"
 }
 
 restart_reuse_tun_guard() {
@@ -5908,7 +6696,7 @@ try_grouped_refresh_transaction() (
     local whitelist_digest="$1" source_digest="$2"
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local batch=/tmp/clash/fakeip_port_groups.nft stage checksum udp_mark="$MARK_TPROXY" expected_generation
-    local whitelist_entries=/dev/null
+    local whitelist_entries=/dev/null generation set_only=false
     fallback() {
         msg "DEBUG: Grouped atomic refresh skipped: $*"
         exit 2
@@ -5932,8 +6720,6 @@ try_grouped_refresh_transaction() (
     case "$PROXY_MODE" in mixed|redirect_tun|redirect_tproxy) udp_mark="$MARK_TUN_UDP" ;; esac
     profile_run grouped_nft_render render_grouped_port_nft_batch "$stage/next" "$udp_mark" &&
         [ -s "$stage/next" ] || fallback render-failed
-    GOMAXPROCS=1 GOGC=25 "$helper" grouped-refresh-batch "$batch" "$stage/next" > "$stage/transaction" || fallback transaction-build-failed
-    bypass_set_memory_available "$whitelist_entries" "$stage/transaction" || exit 75
     checksum=$(md5sum "$stage/next") || fallback staging-failed
     printf '%s\n' "${checksum%% *}" > "$stage/checksum" &&
         printf 'ranges-v2|%s|%s|%s|%s' "$source_digest" "$PROXY_MODE" "$MARK_TPROXY" "$MARK_TUN_UDP" > "$stage/key" || fallback staging-failed
@@ -5942,7 +6728,8 @@ try_grouped_refresh_transaction() (
         printf '%s\n' "$source_digest" > "$stage/applied" &&
         printf '%s\n' "$whitelist_digest" > "$stage/whitelist" || fallback staging-failed
     # Keep the same snapshot that is hashed for the pre-commit policy comparison.
-    if ! expected_generation=$(grouped_nft_generation nft-next-generation) ||
+    if ! generation=$(grouped_nft_generation nft-generation) ||
+       ! expected_generation=$(grouped_nft_generation nft-next-generation) ||
        ! capture_grouped_refresh_policy "" "" "$stage/clash-before" > "$stage/current"; then
         warn "Could not read live Fake-IP policy before refresh; keeping active nftables rules"
         exit 1
@@ -5952,14 +6739,38 @@ try_grouped_refresh_transaction() (
         components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
         fallback "policy-changed (${components:-unknown})"
     fi
-    if [ "$whitelist_entries" != /dev/null ]; then
-        if ! render_bypass_set_replacement fakeip_whitelist "$whitelist_entries" "$stage" ||
-           ! cat "$stage/bypass-replacement.nft" >> "$stage/transaction"; then
-            warn "Could not prepare atomic Fake-IP whitelist replacement; keeping the active policy"
+    local plan_rc=0
+    if cmp -s "$batch" "$stage/next"; then
+        set_only=true
+        : > "$stage/transaction" || exit 1
+        if [ "$whitelist_entries" != /dev/null ]; then
+            plan_nft_ipv4_set_update fakeip_whitelist "$whitelist_entries" "$stage" "$helper" || plan_rc=$?
+            [ "$plan_rc" -ne 75 ] || exit 75
+            if [ "$plan_rc" -ne 0 ]; then
+                warn "Could not prepare atomic Fake-IP whitelist update; keeping the active policy"
+                exit 1
+            fi
+        fi
+        [ -s "$stage/transaction" ] || expected_generation="$generation"
+    else
+        if ! GOMAXPROCS=1 GOGC=25 "$helper" grouped-refresh-batch "$batch" "$stage/next" "$stage/clash-before" > "$stage/transaction"; then
+            warn "Could not prepare grouped refresh from live rules; keeping active nftables rules"
             exit 1
         fi
+        bypass_set_memory_available "$whitelist_entries" "$stage/transaction" || exit 75
+        if [ "$whitelist_entries" != /dev/null ]; then
+            if ! render_bypass_set_replacement fakeip_whitelist "$whitelist_entries" "$stage" ||
+               ! cat "$stage/bypass-replacement.nft" >> "$stage/transaction"; then
+                warn "Could not prepare atomic Fake-IP whitelist replacement; keeping the active policy"
+                exit 1
+            fi
+        fi
     fi
-    if [ "$(grouped_nft_generation nft-next-generation)" != "$expected_generation" ]; then
+    if ! policy_routes_match_mode "$PROXY_MODE"; then
+        warn "Policy routes do not match the active proxy mode; skipping grouped Fake-IP refresh"
+        exit 1
+    fi
+    if [ "$(grouped_nft_generation nft-generation)" != "$generation" ]; then
         warn "Live Fake-IP policy changed before refresh; keeping active nftables rules"
         exit 1
     fi
@@ -5971,7 +6782,14 @@ try_grouped_refresh_transaction() (
         exit 1
     fi
     local submit_rc=0
-    profile_run grouped_nft_atomic nft -f "$stage/transaction" || submit_rc=$?
+    if [ -s "$stage/transaction" ]; then
+        if [ "$set_only" = true ]; then
+            profile_run grouped_nft_atomic env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+                < "$stage/transaction" || submit_rc=$?
+        else
+            profile_run grouped_nft_atomic nft -f "$stage/transaction" || submit_rc=$?
+        fi
+    fi
     if [ "$submit_rc" -ne 0 ]; then
         if [ "$submit_rc" -gt 128 ]; then
             warn "Atomic Fake-IP nft submission was interrupted; active policy is unconfirmed"
@@ -5995,8 +6813,9 @@ try_grouped_refresh_transaction() (
         text_snapshot="$stage/live-policy.text"
     fi
     if ! verify_grouped_refresh_snapshot "$stage" "$text_snapshot" ||
+       ! policy_routes_match_mode "$PROXY_MODE" ||
        [ "$(grouped_nft_generation nft-generation)" != "$expected_generation" ]; then
-        warn "Fake-IP policy submitted but live sets and rules could not be confirmed"
+        warn "Fake-IP policy submitted but live sets, rules or policy routes could not be confirmed"
         exit 1
     fi
     if ! mv -f "$stage/next" "$batch" ||
@@ -6015,7 +6834,13 @@ try_grouped_refresh_transaction() (
         rm -f "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied"
     fi
     remember_grouped_refresh_policy "$stage/live-policy" "$stage/current"
-    msg "Atomically refreshed whitelist and grouped firewall rules"
+    if [ "$set_only" = false ]; then
+        msg "Atomically refreshed whitelist and grouped firewall rules"
+    elif [ -s "$stage/transaction" ]; then
+        msg "Atomically refreshed the Fake-IP whitelist"
+    else
+        msg "DEBUG: Fake-IP whitelist and grouped firewall rules unchanged"
+    fi
 )
 
 run_update_cycle() {
@@ -6315,9 +7140,8 @@ bypass_set_memory_available() {
          END { exit !(available >= 16384 + int((entries + 1) / 2)) }' /proc/meminfo "$1" "${2:-/dev/null}"
 }
 
-render_bypass_set_replacement() {
-    local set_name="$1" entries="$2" work="$3" chain field handle expression
-    local temporary_set=asclash_bypass_update
+read_bypass_set_references() {
+    local set_name="$1" work="$2"
     case "$set_name" in
         direct_subnets|proxy_servers) nft -a -s -t list table inet clash ;;
         fakeip_whitelist) nft -a -t list table inet clash ;;
@@ -6357,7 +7181,13 @@ render_bypass_set_replacement() {
             if (found != 1 || type != 1 || interval != 1 || merge != 1 ||
                 (set_name == "direct_subnets" && !seen["CLASH_MARK", "daddr"])) exit 1
         }
-    ' "$work/bypass-table" > "$work/bypass-rules" || return 1
+    ' "$work/bypass-table" > "$work/bypass-rules"
+}
+
+render_bypass_set_replacement() {
+    local set_name="$1" entries="$2" work="$3" chain field handle expression
+    local temporary_set=asclash_bypass_update
+    read_bypass_set_references "$set_name" "$work" || return 1
     # Redirect known rules to a temporary set while recreating the original
     # name. Both rule replacements and temporary-set cleanup commit together.
     {
@@ -6396,7 +7226,7 @@ verify_live_direct_subnets() {
 publish_direct_subnets() {
     local source="$1" candidate="$2" work="$3" mode="${4:-}"
     local cache="/opt/clash/direct-subnets-cache.json" helper="/opt/clash/lib/grouped-go/cidr-intersect"
-    local active=false apply=false tables generation
+    local active=false apply=false tables generation submit_rc=0 pending_saved=false
     [ "$(direct_subnet_source)" = "$source" ] || return 1
     [ ! -d "$cache" ] || { warn "DIRECT subnet cache path is a directory"; return 1; }
     if [ "$mode" != ready ]; then
@@ -6415,22 +7245,46 @@ publish_direct_subnets() {
             warn "DIRECT subnet refresh deferred due to limited available memory"
             return 75
         fi
+        generation=$("$helper" nft-generation) || return 1
         if [ -z "$mode" ] || ! verify_live_direct_subnets "$work" "$helper" >/dev/null 2>&1; then
-            generation=$("$helper" nft-generation) || return 1
-            if ! render_bypass_set_replacement direct_subnets "$work/direct-subnets" "$work"; then
+            if ! read_bypass_set_references direct_subnets "$work"; then
                 warn "Could not prepare atomic DIRECT subnet replacement; keeping the active set"
                 return 1
             fi
-            apply=true
+            local plan_rc=0
+            plan_nft_ipv4_set_update direct_subnets "$work/direct-subnets" "$work" "$helper" || plan_rc=$?
+            if [ "$plan_rc" -eq 75 ]; then
+                [ -e "$DIRECT_SUBNETS_PENDING_FILE" ] || printf 'deferred\n' > "$DIRECT_SUBNETS_PENDING_FILE" || return 1
+                warn "DIRECT subnet refresh deferred due to limited available memory"
+                return 75
+            elif [ "$plan_rc" -ne 0 ]; then
+                return "$plan_rc"
+            fi
+            [ ! -s "$work/transaction" ] || apply=true
         fi
     fi
     cmp -s "$SETTINGS_FILE" "$work/settings" && cmp -s "$CONFIG_FILE" "$work/config" || return 1
+    [ "$active" = false ] || [ "$("$helper" nft-generation)" = "$generation" ] || return 1
     if [ "$apply" = true ]; then
-        [ "$("$helper" nft-generation)" = "$generation" ] || return 1
         # An interrupted apply must bypass the next periodic freshness check.
+        if [ -e "$DIRECT_SUBNETS_PENDING_FILE" ]; then
+            cp "$DIRECT_SUBNETS_PENDING_FILE" "$work/previous-pending" || return 1
+            pending_saved=true
+        fi
         : > "$DIRECT_SUBNETS_PENDING_FILE" || return 1
-        if ! nft -f "$work/bypass-replacement.nft"; then
-            warn "DIRECT subnet transaction failed; the previous firewall set remains active"
+        profile_run direct_nft_commit env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+            < "$work/transaction" || submit_rc=$?
+        if [ "$submit_rc" -gt 128 ]; then
+            warn "DIRECT subnet submission was interrupted; active set contents are unconfirmed"
+            return 1
+        elif [ "$submit_rc" -ne 0 ]; then
+            if [ "$pending_saved" = true ]; then
+                mv -f "$work/previous-pending" "$DIRECT_SUBNETS_PENDING_FILE" ||
+                    warn "Could not restore the previous DIRECT subnet refresh marker"
+            else
+                rm -f "$DIRECT_SUBNETS_PENDING_FILE" || warn "Could not clear the DIRECT subnet refresh marker"
+            fi
+            warn "DIRECT subnet transaction rejected; the previous firewall set remains active"
             return 1
         fi
         verify_live_direct_subnets "$work" "$helper" || return 1
@@ -6663,17 +7517,31 @@ case "$1" in
         ;;
     device-bypass-failed)
         load_all_settings_once
-        with_operation_lock disable_device_bypass_unlocked "${2:-}"
+        if [ "${2:-}" = listener-lost ] && [ "${3:-}" = nowait ]; then
+            asclash_operation_lock_wait=0 with_operation_lock disable_device_bypass_unlocked listener-lost
+        else
+            with_operation_lock disable_device_bypass_unlocked "${2:-}"
+        fi
+        exit $?
+        ;;
+    cleanup-dns-guards)
+        cleanup_dns_guards
         exit $?
         ;;
     device-bypass-recover)
+        if [ "$#" -eq 1 ]; then
+            load_all_settings_once
+            with_operation_lock with_firewall_config_snapshot report recover_device_bypass_unlocked
+            exit $?
+        fi
         case "${2:-}" in ''|*[!0-9]*) exit 1 ;; esac
         load_all_settings_once
         attempt=0
         while [ "$attempt" -lt 5 ] && kill -0 "$2" 2>/dev/null; do
             if [ "$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid)" = "$2" ]; then
-                with_operation_lock with_firewall_config_snapshot report recover_device_bypass_unlocked "$2"
-                exit $?
+                with_operation_lock with_firewall_config_snapshot report recover_device_bypass_unlocked "$2" && exit 0
+                # A confirmed LAN listener can be retried by the periodic watcher.
+                grep -Fxq wan-only /tmp/clash/device-bypass.suspended 2>/dev/null || exit 1
             fi
             attempt=$((attempt + 1))
             sleep 1
@@ -6687,14 +7555,13 @@ case "$1" in
         ;;
     device-bypass-ready)
         load_all_settings_once
-        prepare_device_bypass
+        prepare_device_bypass "" "${2:-}"
         exit $?
         ;;
     device-bypass-status)
         CLASH_RULES_QUIET=1
         load_all_settings_once
-        if listener_pid=$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid) &&
-           asclash_bypass_dns_owned "$listener_pid" >/dev/null; then
+        if prepare_device_bypass && [ -n "$device_bypass_sources" ]; then
             printf 'listener|active\n'
         fi
         wan_dns_listener_status || :
@@ -6717,6 +7584,14 @@ case "$1" in
         wan_dns_listener_status "${2:-}" >/dev/null
         exit $?
         ;;
+    wan-dns-owned-loopback)
+        load_all_settings_once
+        if [ "${2:-}" = degraded ]; then
+            wan_dns_loopback_degraded || exit 1
+        fi
+        wan_dns_listener_args loopback >/dev/null
+        exit $?
+        ;;
     diagnostic-bypass-dns-target)
         [ "$#" -eq 1 ] || exit 2
         CLASH_RULES_QUIET=1
@@ -6726,6 +7601,9 @@ case "$1" in
         ;;
     start)
         start
+        ;;
+    stop-preflight)
+        with_operation_lock stop_firewall_preflight_unlocked
         ;;
     stop)
         stop
@@ -6763,7 +7641,17 @@ case "$1" in
         esac
         exit $?
         ;;
+    refresh-force-dns-wan)
+        refresh_force_dns_wan
+        exit $?
+        ;;
+    refresh-wan-exclusions)
+        refresh_wan_exclusions
+        exit $?
+        ;;
     wan-update)
+        refresh_wan_exclusions ||
+            warn "Could not update WAN exclusions"
         run_prepared_update "wan" "ready"
         exit $?
         ;;

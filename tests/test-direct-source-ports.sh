@@ -8,6 +8,7 @@ trap 'rm -rf "$work"' EXIT
 for fn in apply_nft_direct_source_ports nft_stage_command build_nft_rules direct_subnet_elements; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done > "$work/functions"
+sed -n -e '/^MARK_TPROXY=/p' -e '/^MARK_TUN_UDP=/p' -e '/^readonly REDIRECT_CT_BIT=/p' "$rules" >> "$work/functions"
 . "$work/functions"
 nft() { nft_stage_command "$@"; }
 msg() { :; }
@@ -22,7 +23,6 @@ apply_nft_output_rules() { :; }
 get_excluded_interfaces() { printf '%s\n' wan; }
 apply_nft_interface_exclusion_mangle() { :; }
 apply_nft_loop_prevention_mangle() { :; }
-apply_nft_clash_exclusions_mangle() { :; }
 apply_nft_quic_blocking_mangle() { :; }
 apply_nft_dhcp_mangle() { :; }
 apply_nft_reserved_networks_mangle() { :; }
@@ -36,6 +36,8 @@ apply_nft_tun_forward_rules() { :; }
 firewall_config_snapshot="$work"
 NFT_PREVIOUS_TABLE_SNAPSHOT=
 FORCE_DNS_REDIRECT=true
+BLOCK_QUIC=false
+PROXY_MODE=tproxy
 FAKEIP_WHITELIST_IPS_FILE="$work/unused"
 # Prepared union of a manual LAN bypass and a remote GitHub prefix.
 printf '%s\n' '172.18.0.0/16' '8.8.8.0/24' > "$work/direct-subnets"

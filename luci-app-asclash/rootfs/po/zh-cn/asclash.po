@@ -2852,3 +2852,189 @@ msgstr "Mihomo 已接受重载"
 
 msgid "Result could not be confirmed"
 msgstr "无法确认结果"
+
+msgid "Copy diagnostics report"
+msgstr "复制诊断报告"
+
+msgid "Copy the selected report manually."
+msgstr "请手动复制已选中的报告。"
+
+msgid "DNS"
+msgstr "DNS"
+
+msgid "Diagnostics report"
+msgstr "诊断报告"
+
+msgid "Diagnostics report copied"
+msgstr "诊断报告已复制"
+
+msgid "Installed core"
+msgstr "已安装的内核"
+
+msgid "LAN traffic counters are unavailable."
+msgstr "局域网流量计数器不可用。"
+
+msgid "LAN traffic counters changed or became unavailable. Run the test again."
+msgstr "局域网流量计数器已重置或不可用。请重新测试。"
+
+msgid "LAN traffic test"
+msgstr "局域网流量测试"
+
+msgid "Last recovery action"
+msgstr "最近一次自动恢复操作"
+
+msgid "Last successful check"
+msgstr "最近一次成功检查"
+
+msgid "New LAN packets marked for interception: %d · Bypassing interception: %d"
+msgstr "新收到的局域网数据包中，标记为拦截：%d · 绕过拦截：%d"
+
+msgid "No new LAN connections were observed during the test."
+msgstr "测试期间未观测到新的局域网连接。"
+
+msgid "Open a new IPv4 connection from a LAN device now."
+msgstr "请从局域网设备发起一个新的 IPv4 连接。"
+
+msgid "Recent events"
+msgstr "最近事件"
+
+msgid "Rule lists"
+msgstr "规则列表"
+
+msgid "Test LAN traffic"
+msgstr "测试局域网流量"
+
+msgid "Traffic interception"
+msgstr "流量拦截"
+
+msgid "Last router DNS test"
+msgstr "路由器最近一次 DNS 测试"
+
+msgid "Check rule lists"
+msgstr "检查规则列表"
+
+msgid "ASClash status"
+msgstr "ASClash 状态"
+
+msgid "Service running"
+msgstr "服务运行中"
+
+msgid "Truncated UDP reply. TCP answered."
+msgstr "UDP 响应被截断。TCP 已返回响应。"
+
+msgid "DNS and QUIC"
+msgstr "DNS 与 QUIC"
+
+msgid "Interface and assistants"
+msgstr "界面与助手"
+
+msgid "Last firewall check: %s"
+msgstr "最近一次防火墙检查：%s"
+
+msgid "Performance"
+msgstr "性能"
+
+msgid "QUIC allowed"
+msgstr "允许 QUIC"
+
+msgid "QUIC blocked"
+msgstr "阻止 QUIC"
+
+msgid "Restart required"
+msgstr "需要重启"
+
+msgid "Save network settings before restarting. The alerts show when a restart is needed."
+msgstr "重启前请先保存网络设置。需要重启时会显示提示。"
+
+msgid "Saved QUIC policy: %s"
+msgstr "已保存的 QUIC 策略：%s"
+
+msgid "Saving and restarting"
+msgstr "保存和重启"
+
+msgid "Settings sections"
+msgstr "设置分区"
+
+msgid "ASClash package checksum verification failed. The package was not installed."
+msgstr "ASClash 软件包校验失败。软件包未安装。"
+
+msgid "ASClash update was interrupted. Check the system log and retry."
+msgstr "ASClash 更新已中断。请检查系统日志并重试。"
+
+msgid "The ASClash package checksum was verified"
+msgstr "已验证 ASClash 软件包的校验和"
+
+msgid "Verifying ASClash package checksum…"
+msgstr "正在验证 ASClash 软件包的校验和…"
+
+msgid "All except excluded interfaces"
+msgstr "所有未排除的接口"
+
+msgid "Choose how TCP and UDP reach Mihomo and which interfaces ASClash processes."
+msgstr "选择 TCP 和 UDP 进入 Mihomo 的方式，以及 ASClash 处理的接口。"
+
+msgid "Choose how the router handles client DNS and QUIC traffic."
+msgstr "配置客户端 DNS 转发、WAN 解析器和加密协议拦截。"
+
+msgid "Choose which LuCI tools, helpers and configuration options are visible."
+msgstr "控制 LuCI 页面、助手和配置选项的可见性。"
+
+msgid "Configure flow offload and where rule and provider files are stored."
+msgstr "配置流量分载以及规则和提供者文件的存储位置。"
+
+msgid "Device selection unavailable"
+msgstr "设备选择不可用"
+
+msgid "Devices: %d"
+msgstr "设备：%d"
+
+msgid "Diagnostics visibility unavailable"
+msgstr "诊断页面可见性未知"
+
+msgid "DoT and DoQ blocking"
+msgstr "拦截 DoT 和 DoQ"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "GitHub sources: %d"
+msgstr "GitHub 来源：%d"
+
+msgid "Lists stored in RAM"
+msgstr "列表存储在内存中"
+
+msgid "Lists stored on disk"
+msgstr "列表存储在磁盘上"
+
+msgid "Select devices, destination subnets and source ports that bypass Mihomo."
+msgstr "选择绕过 Mihomo 的设备、目标子网和源端口。"
+
+msgid "Selected interfaces only"
+msgstr "仅选定的接口"
+
+msgid "Source ports: %d"
+msgstr "源端口：%d"
+
+msgid "Subnets: %d"
+msgstr "子网：%d"
+
+msgid "Without restarting"
+msgstr "无需重启"
+
+msgid "Rules and groups. Connections stay open."
+msgstr "适用于规则和策略组，保留现有连接。"
+
+msgid "With restart"
+msgstr "需要重启"
+
+msgid "Listeners, TUN, Fake-IP mode or interception. Connections must reconnect."
+msgstr "适用于监听器、TUN、Fake-IP 模式或流量拦截。连接需要重新建立。"
+
+msgid "Save a draft for later, or make it active to apply the changes."
+msgstr "保存草稿以便稍后编辑，或将其设为活动配置以应用更改。"
+
+msgid "Read-only. Copy to the local editor to make changes."
+msgstr "只读。复制到本地编辑器后即可修改。"
+
+msgid "Read-only. Select Local configuration to edit your YAML."
+msgstr "只读。选择“本地配置”即可编辑 YAML。"

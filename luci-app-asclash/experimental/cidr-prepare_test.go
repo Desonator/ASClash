@@ -263,26 +263,51 @@ func TestGroupedRefreshBatch(t *testing.T) {
 	more := "add element inet clash fp_0123456789ab { 198.51.100.0/24, 203.0.113.0/24 }\n"
 	rule := "add rule inet clash CLASH_MARK ip daddr @fp_0123456789ab tcp dport 443 counter meta mark set 0x0001\n"
 	previous := first + second + strings.Replace(elements, "192.0.2.128/25", "192.0.2.0/25", 1) + rule
+	const chain = `{"chain":{"family":"inet","table":"clash","name":"CLASH_GROUPED"}}`
+	const liveRule = `{"rule":{"family":"inet","table":"clash","chain":"CLASH_GROUPED","handle":17,"expr":[
+		{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"@fp_0123456789ab"}},
+		{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":443}},
+		{"counter":null},{"mangle":{"key":{"meta":{"key":"mark"}},"value":1}}]}}`
+	snapshot := func(entries ...string) string {
+		return `{"nftables":[` + strings.Join(entries, ",") + `]}`
+	}
 	var got bytes.Buffer
-	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader(first+elements+more+rule), &got); err != nil {
+	refresh := func(old, next, live string) error {
+		got.Reset()
+		return groupedRefreshBatch(strings.NewReader(old), strings.NewReader(next), strings.NewReader(live), nil, &got)
+	}
+	if err := refresh(previous, first+elements+more+rule, snapshot(chain, liveRule)); err != nil {
 		t.Fatal(err)
 	}
-	deletions := "flush chain inet clash CLASH_GROUPED\ndelete set inet clash fp_0123456789ab\ndelete set inet clash fp_abcdef012345\n"
+	deletions := "delete rule inet clash CLASH_GROUPED handle 17\ndelete set inet clash fp_0123456789ab\ndelete set inet clash fp_abcdef012345\n"
 	want := deletions + "add set inet clash fp_0123456789ab { type ipv4_addr; flags interval; auto-merge; elements = { 192.0.2.128/25, 198.51.100.0/24, 203.0.113.0/24 }; }\n" +
 		strings.Replace(rule, "CLASH_MARK", "CLASH_GROUPED", 1)
 	if got.String() != want {
 		t.Fatalf("batch = %q; want %q", got.String(), want)
 	}
-	got.Reset()
-	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader(""), &got); err != nil {
+	if err := refresh(previous, "", snapshot(chain, liveRule)); err != nil {
 		t.Fatal(err)
 	}
 	if got.String() != deletions {
 		t.Fatalf("empty replacement batch = %q", got.String())
 	}
-	got.Reset()
-	if err := groupedRefreshBatch(strings.NewReader(previous), strings.NewReader("delete table inet clash\n"), &got); err == nil || got.Len() != 0 {
+	if err := refresh(previous, "delete table inet clash\n", snapshot(chain, liveRule)); err == nil || got.Len() != 0 {
 		t.Fatalf("invalid replacement emitted %q, err=%v", got.String(), err)
+	}
+	for _, test := range []struct {
+		name, old, live string
+	}{
+		{"missing chain", previous, snapshot(liveRule)},
+		{"missing handle", previous, snapshot(chain, strings.Replace(liveRule, `"handle":17,`, "", 1))},
+		{"duplicate handle", previous + rule, snapshot(chain, liveRule, liveRule)},
+		{"extra rule", previous, snapshot(chain, liveRule, strings.Replace(liveRule, `"handle":17`, `"handle":18`, 1))},
+		{"different port", previous, snapshot(chain, strings.Replace(liveRule, `"right":443`, `"right":8443`, 1))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := refresh(test.old, "", test.live); err == nil || got.Len() != 0 {
+				t.Fatalf("unsafe snapshot emitted %q, err=%v", got.String(), err)
+			}
+		})
 	}
 }
 
@@ -303,7 +328,21 @@ func TestStageNftRebuildDefersBeforeWritingWholeBatch(t *testing.T) {
 	}
 }
 
-func TestPlanNftSetUpdatePreservesRulesAndBuildsInverse(t *testing.T) {
+func TestNftRebuildShapeIgnoresTableIdentity(t *testing.T) {
+	const rules = "add chain inet clash proxy\n"
+	want, _, err := nftRebuildShape(strings.NewReader("delete table inet clash\nadd table inet clash\n"+rules), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"create table inet clash\n", "delete table inet handle 17\ncreate table inet clash\n"} {
+		got, _, err := nftRebuildShape(strings.NewReader(prefix+rules), false)
+		if err != nil || got != want {
+			t.Fatalf("identity changed the rebuild shape for %q: %v", prefix, err)
+		}
+	}
+}
+
+func TestPlanNftSetUpdateEmitsOnlyChangedSets(t *testing.T) {
 	batch := func(cidr string) string {
 		var text strings.Builder
 		text.WriteString("add table inet clash\n")
@@ -318,37 +357,23 @@ func TestPlanNftSetUpdatePreservesRulesAndBuildsInverse(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := batch("192.0.2.2")
-	live := "table inet clash { # handle 1\n chain mark { # handle 2\n" +
-		"ip saddr @direct_subnets ip daddr @proxy_servers counter packets 15 bytes 600 return comment \"@fakeip_whitelist\" # handle 3\n" +
-		"ip saddr @fakeip_whitelist ip daddr @fp_aaaaaaaaaaaa return # handle 4\n }\n}\n"
 	old, _ := parseCanonicalIPv4Range("192.0.2.1")
 	read := func(string) ([]ipv4Range, error) { return []ipv4Range{old}, nil }
-	var forward, reverse bytes.Buffer
+	var forward bytes.Buffer
 	plan := func(candidate string, available int64) error {
-		return planNftSetUpdate(strings.NewReader(candidate), strings.NewReader(live), shape,
-			&forward, &reverse, read, func() (int64, error) { return available, nil }, make(map[string]string))
+		return planNftSetUpdate(strings.NewReader(candidate), shape,
+			&forward, read, func() (int64, error) { return available, nil }, make(map[string]string))
 	}
 	if err := plan(input, 32768); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"direct_subnets", "proxy_servers", "fakeip_whitelist", "fp_aaaaaaaaaaaa"} {
-		for _, transaction := range []string{forward.String(), reverse.String()} {
-			if !strings.Contains(transaction, "create set inet clash "+name+" {") ||
-				!strings.Contains(transaction, "delete set inet clash asclash_delta_"+name) {
-				t.Fatalf("missing replacement for %s in %q", name, transaction)
-			}
+		if !strings.Contains(forward.String(), "set "+name+"\n3221225986 3221225986\n") {
+			t.Fatalf("missing replacement for %s in %q", name, &forward)
 		}
 	}
-	if !strings.Contains(forward.String(), "@asclash_delta_direct_subnets ip daddr @asclash_delta_proxy_servers") ||
-		!strings.Contains(forward.String(), `comment "@fakeip_whitelist"`) ||
-		!strings.Contains(forward.String(), "counter packets 15 bytes 600") ||
-		!strings.Contains(forward.String(), "add element inet clash direct_subnets { 192.0.2.2 }") ||
-		!strings.Contains(reverse.String(), "add element inet clash direct_subnets { 192.0.2.1 }") {
-		t.Fatalf("unexpected forward or reverse transaction: %s\n%s", &forward, &reverse)
-	}
 	forward.Reset()
-	reverse.Reset()
-	if err := plan(batch("192.0.2.1"), 32768); err != nil || forward.Len() != 0 || reverse.Len() != 0 {
+	if err := plan(batch("192.0.2.1"), 32768); err != nil || forward.Len() != 0 {
 		t.Fatalf("unchanged sets produced a transaction: %v", err)
 	}
 	if err := plan(input+"add chain inet clash changed\n", 32768); err == nil {
@@ -375,10 +400,10 @@ func TestNftSetDigestCacheIsBoundToGeneration(t *testing.T) {
 		reads++
 		return []ipv4Range{live}, nil
 	}
-	var forward, reverse bytes.Buffer
+	var forward bytes.Buffer
 	plan := func(confirmed map[string]string) error {
-		return planNftSetUpdate(strings.NewReader(batch), strings.NewReader(""), shape,
-			&forward, &reverse, read, func() (int64, error) { return 32768, nil }, confirmed)
+		return planNftSetUpdate(strings.NewReader(batch), shape,
+			&forward, read, func() (int64, error) { return 32768, nil }, confirmed)
 	}
 	path := filepath.Join(t.TempDir(), "digests")
 	cache := loadNftSetDigestCache(path, "21")
@@ -396,9 +421,11 @@ func TestNftSetDigestCacheIsBoundToGeneration(t *testing.T) {
 		t.Fatalf("warm plan read the kernel or emitted work: reads=%d err=%v", reads, err)
 	}
 	live = foreign
-	if err := plan(loadNftSetDigestCache(path, "22").Sets); err != nil || reads != 2 ||
-		!strings.Contains(reverse.String(), "192.0.2.2") {
-		t.Fatalf("generation change did not refresh rollback evidence: reads=%d err=%v", reads, err)
+	newCache := loadNftSetDigestCache(path, "22")
+	if err := plan(newCache.Sets); err != nil || reads != 2 ||
+		newCache.Sets[name] != nftRangeDigest([]ipv4Range{foreign}) ||
+		!strings.Contains(forward.String(), "set direct_subnets\n3221225985 3221225985\n") {
+		t.Fatalf("generation change did not refresh the live set: reads=%d err=%v", reads, err)
 	}
 }
 
