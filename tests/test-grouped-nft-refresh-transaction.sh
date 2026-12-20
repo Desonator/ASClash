@@ -81,7 +81,19 @@ unshare -Urn sh -eu -c '
     "$nft" list set inet clash fakeip_whitelist | grep -Fq "192.0.2.128/25"
     apply_fakeip_whitelist_replacement "$w/new-whitelist"
     "$nft" list set inet clash fakeip_whitelist | grep -Fq "192.0.2.0/25"
+
+    # An earlier mutation can fail even when the last operation gets an ACK.
+    # direct_subnets does not exist yet; the Fake-IP change must roll back.
     generation=$("$w/helper" nft-generation)
+    if printf "%s\n" "set direct_subnets" "set fakeip_whitelist" "0 0" |
+        "$w/helper" apply-nft-set-update "$generation" 2>"$w/early-mutation-error"; then
+        echo "The terminal ACK masked an earlier mutation error" >&2
+        exit 1
+    fi
+    grep -Fq "transaction rejected" "$w/early-mutation-error"
+    "$nft" list set inet clash fakeip_whitelist | grep -Fq "192.0.2.0/25"
+    [ "$("$w/helper" nft-generation)" = "$generation" ]
+
     apply_fakeip_whitelist_replacement "$w/new-whitelist"
     [ "$("$w/helper" nft-generation)" = "$generation" ]
     "$nft" -a list chain inet clash CLASH_GROUPED | cmp - "$w/grouped-before-whitelist"

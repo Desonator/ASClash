@@ -24,6 +24,7 @@ const (
 	nftSetElemDel = nftNetlinkSubsystem | 14 // NFT_MSG_DELSETELEM
 	nftFamilyInet = 1                        // NFPROTO_INET
 	netlinkSeq    = 1
+	nftSetAckSeq  = 2
 	netlinkHdr    = syscall.NLMSG_HDRLEN + 4 // struct nfgenmsg
 )
 
@@ -107,12 +108,25 @@ func appendNftBatchMessage(buf []byte, kind, flags uint16, seq uint32, family by
 }
 
 func beginNftSetBatch(generation uint32) []byte {
-	return appendNftBatchMessage(nil, 0x10, syscall.NLM_F_ACK, 1, 0,
+	return appendNftBatchMessage(nil, 0x10, 0, 1, 0,
 		appendNftUintAttr(nil, 1, generation)) // NFNL_BATCH_GENID
 }
 
 func endNftSetBatch(packet []byte) []byte {
-	return appendNftBatchMessage(packet, 0x11, syscall.NLM_F_ACK, 2, 0, nil)
+	// Before Linux 6.10, BATCH_END does not send an ACK. The kernel sends
+	// operation ACKs after processing the whole batch, including commit or abort.
+	// Every set batch contains at least one mutation (a set flush).
+	last := 0
+	for offset := 0; offset < len(packet); {
+		last = offset
+		length := int(binary.NativeEndian.Uint32(packet[offset:]))
+		offset += (length + 3) &^ 3
+	}
+	header := packet[last:]
+	flags := binary.NativeEndian.Uint16(header[6:])
+	binary.NativeEndian.PutUint16(header[6:], flags|syscall.NLM_F_ACK)
+	binary.NativeEndian.PutUint32(header[8:], nftSetAckSeq)
+	return appendNftBatchMessage(packet, 0x11, 0, nftSetAckSeq+1, 0, nil)
 }
 
 func appendNftSetElements(packet, attrs, elements []byte) []byte {
@@ -237,7 +251,7 @@ func sendNftSetBatch(packet []byte) error {
 			if status := int32(binary.NativeEndian.Uint32(msg.Data)); status != 0 {
 				return fmt.Errorf("nft set transaction rejected: %w", syscall.Errno(-status))
 			}
-			if msg.Header.Seq == 2 {
+			if msg.Header.Seq == nftSetAckSeq {
 				return nil
 			}
 		}
