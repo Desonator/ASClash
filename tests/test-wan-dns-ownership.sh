@@ -37,7 +37,18 @@ jsonfilter() {
         *) cat ;;
     esac
 }
-netstat() { emit_sockets 127.0.0.1 123; }
+netstat() {
+    emit_sockets 127.0.0.1 123
+    [ "${NETSTAT_FAILED:-false}" = false ]
+}
+if pid=$(NETSTAT_FAILED=true device_bypass_dns_listening 1053 127.0.0.1 pid) || [ -n "$pid" ]; then
+    echo 'A failed socket snapshot reported a DIRECT DNS owner' >&2
+    exit 1
+fi
+if NETSTAT_FAILED=true wan_dns_listener_status; then
+    echo 'WAN DNS reported ready after a failed socket snapshot' >&2
+    exit 1
+fi
 [ "$(wan_dns_listener_status)" = 'wan-dns|127.0.0.1:1053|192.0.2.53' ]
 [ "$(diagnostic_bypass_dns_target)" = '127.0.0.1:1053' ]
 printf '%s\000' /usr/sbin/dnsmasq --pid-file=/var/run/asclash-bypass-dns.pid \

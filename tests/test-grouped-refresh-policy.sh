@@ -200,12 +200,17 @@ netstat() {
     printf '%s\n' "tcp 0 0 0.0.0.0:17893 0.0.0.0:* LISTEN $$/clash"
     [ "${WITHOUT_TCP_TPROXY:-0}" -eq 1 ] || printf '%s\n' "tcp 0 0 0.0.0.0:7894 0.0.0.0:* LISTEN $$/clash"
     [ "${WITHOUT_UDP_TPROXY:-0}" -eq 1 ] || printf '%s\n' "udp 0 0 0.0.0.0:7894 0.0.0.0:* $$/clash"
+    [ "${NETSTAT_FAILED:-false}" = false ]
 }
 for mode in tproxy tun mixed redirect_tun redirect_tproxy; do
     printf 'PROXY_MODE=%s\n' "$mode" > "$SETTINGS_FILE"
     core_listeners_ready "$$"
 done
 if WITHOUT_UDP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
+if NETSTAT_FAILED=true core_listeners_ready "$$"; then
+    echo 'A failed socket snapshot confirmed readiness of the TPROXY core' >&2
+    exit 1
+fi
 printf 'PROXY_MODE=mixed\n' > "$SETTINGS_FILE"
 if WITHOUT_TCP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
 echo 'Grouped refresh policy evidence and failure tests passed.'

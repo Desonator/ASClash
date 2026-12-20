@@ -3206,8 +3206,10 @@ prepare_device_bypass() {
 }
 
 device_bypass_dns_listening() {
+    local sockets
     # A redirect reaches the LAN address, so a loopback-only socket is insufficient.
-    netstat -lnp 2>/dev/null | awk -v endpoint="${2:-0.0.0.0}:$1" -v report="${3:-}" '
+    sockets=$(netstat -lnp 2>/dev/null) || return 1
+    printf '%s\n' "$sockets" | awk -v endpoint="${2:-0.0.0.0}:$1" -v report="${3:-}" '
         $4 == endpoint && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "tcp" && $6 == "LISTEN" { tcp=$NF }
         $4 == endpoint && $NF ~ /^[0-9]+\/dnsmasq$/ && $1 == "udp" { udp=$NF }
         END {
@@ -6577,7 +6579,7 @@ check_restart_reuse_shadow() (
 )
 
 core_listeners_ready() {
-    local core_pid="$1" mode tcp_port="" udp_port=""
+    local core_pid="$1" mode tcp_port="" udp_port="" sockets
     case "$core_pid" in ''|*[!0-9]*) return 1 ;; esac
     kill -0 "$core_pid" 2>/dev/null || return 1
     mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE" 2>/dev/null)
@@ -6590,7 +6592,8 @@ core_listeners_ready() {
     case "${mode:-tproxy}" in
         tproxy|redirect_tproxy) udp_port=$(get_config_tproxy_port) || return 1 ;;
     esac
-    netstat -lnp 2>/dev/null | awk -v pid="$core_pid" -v tcp_port="$tcp_port" -v udp_port="$udp_port" '
+    sockets=$(netstat -lnp 2>/dev/null) || return 1
+    printf '%s\n' "$sockets" | awk -v pid="$core_pid" -v tcp_port="$tcp_port" -v udp_port="$udp_port" '
         index($NF, pid "/") != 1 { next }
         $1 ~ /^tcp6?$/ && $6 == "LISTEN" && $4 ~ (":" tcp_port "$") { tcp=1 }
         $1 ~ /^udp6?$/ && $4 ~ (":" udp_port "$") { udp=1 }
