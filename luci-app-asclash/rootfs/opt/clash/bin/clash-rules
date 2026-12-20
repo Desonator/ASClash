@@ -259,11 +259,11 @@ with_operation_lock() {
         "$operation" "$@"
         return $?
     fi
-    local lock_rc=0
+    local lock_rc=0 wait_seconds="${asclash_operation_lock_wait:-30}"
     if [ "${startup_profile:-false}" = true ]; then
-        profile_run firewall_lock_wait acquire_update_lock 30 || lock_rc=$?
+        profile_run firewall_lock_wait acquire_update_lock "$wait_seconds" || lock_rc=$?
     else
-        acquire_update_lock 30 || lock_rc=$?
+        acquire_update_lock "$wait_seconds" || lock_rc=$?
     fi
     if [ "$lock_rc" -ne 0 ]; then
         warn "Could not acquire the ASClash rules operation lock"
@@ -3310,8 +3310,10 @@ disable_device_bypass_unlocked() {
     if [ "${1:-}" = wan-only ] || grep -Fxq wan-only "$marker" 2>/dev/null; then
         reason=wan-only
     fi
-    if [ "${1:-}" != listener-lost ]; then
-        table=$(read_device_bypass_table) || read_rc=$?
+    table=$(read_device_bypass_table) || read_rc=$?
+    if [ "${1:-}" = listener-lost ]; then
+        [ "$read_rc" -ne 2 ] || return 0
+    else
         [ "$read_rc" -eq 0 ] || [ "$read_rc" -eq 2 ] || return 1
     fi
     mkdir -p "${marker%/*}" && [ ! -d "$marker" ] || return 1
@@ -3333,10 +3335,7 @@ disable_device_bypass_unlocked() {
         warn "Could not record device bypass suspension"
         return 1
     fi
-    if [ "${1:-}" = listener-lost ]; then
-        table=$(read_device_bypass_table) || read_rc=$?
-        [ "$read_rc" -eq 0 ] || [ "$read_rc" -eq 2 ] || return 1
-    fi
+    [ "$read_rc" -eq 0 ] || [ "$read_rc" -eq 2 ] || return 1
     if printf '%s\n' "$table" | grep -Eq '^[[:space:]]*chain device_bypass \{'; then
         {
             printf '%s\n' 'flush chain inet clash device_bypass' 'flush chain inet clash device_bypass_dns'
@@ -7389,7 +7388,11 @@ case "$1" in
         ;;
     device-bypass-failed)
         load_all_settings_once
-        with_operation_lock disable_device_bypass_unlocked "${2:-}"
+        if [ "${2:-}" = listener-lost ] && [ "${3:-}" = nowait ]; then
+            asclash_operation_lock_wait=0 with_operation_lock disable_device_bypass_unlocked listener-lost
+        else
+            with_operation_lock disable_device_bypass_unlocked "${2:-}"
+        fi
         exit $?
         ;;
     device-bypass-recover)

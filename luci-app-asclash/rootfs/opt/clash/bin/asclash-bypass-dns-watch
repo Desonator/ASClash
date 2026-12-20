@@ -50,7 +50,7 @@ child=
 stop_requested=false
 listener_failed() {
     [ "$lan" = true ] || return 0
-    /opt/clash/bin/clash-rules device-bypass-failed listener-lost && return 0
+    /opt/clash/bin/clash-rules device-bypass-failed listener-lost "$@" && return 0
     # The operation lock may have prevented the helper from recording the loss.
     # Publish only if another operation has not already set a marker.
     local marker=/tmp/clash/device-bypass.suspended staged
@@ -72,6 +72,7 @@ stop_child() {
     trap '' HUP INT TERM
     kill "$child" 2>/dev/null || :
     wait "$child" 2>/dev/null || :
+    listener_failed nowait
     remove_guard
     exit $?
 }
@@ -105,6 +106,7 @@ EOF
 fi
 if [ "$stop_requested" = true ]; then
     trap '' HUP INT TERM
+    listener_failed nowait
     remove_guard
     exit $?
 fi

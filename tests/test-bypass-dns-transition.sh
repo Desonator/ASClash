@@ -9,8 +9,23 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 "${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"
+cat > "$work/rules" <<'EOF'
+#!/bin/sh
+case "$*" in
+    'device-bypass-failed listener-lost nowait')
+        [ "${REJECT_SUSPEND:-false}" != true ] || exit 1
+        if "$REAL_NFT" -t list chain inet clash device_bypass_dns >/dev/null 2>&1; then
+            "$REAL_NFT" flush chain inet clash device_bypass_dns || exit 1
+            printf 'suspended\n' > suspended
+        fi
+        ;;
+    device-bypass-recover*) ;;
+    *) exit 1 ;;
+esac
+EOF
+chmod +x "$work/rules"
 sed -e "s@/usr/sbin/dnsmasq@$DNSMASQ_BIN@g" \
-    -e "s@/opt/clash/bin/clash-rules@/bin/true@g" \
+    -e "s@/opt/clash/bin/clash-rules@$work/rules@g" \
     -e "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns-watch" > "$work/watch"
 sed -n '/^apply_nft_device_bypass() {/,/^}/p' \
@@ -93,11 +108,20 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         probe "$proto"
         check_direct_blocked "$proto" teardown
     done
+    nft add table inet clash
+    nft add chain inet clash mangle "{ type filter hook prerouting priority -150; policy accept; }"
+    apply_nft_device_bypass 198.18.0.0/15
     kill "$watcher"
     if ! wait "$watcher"; then
         echo "The watcher did not recover from a transient guard deletion failure" >&2
         exit 1
     fi
+    if nft list chain inet clash device_bypass_dns | grep -Fq "redirect"; then
+        echo "Stopping LAN DNS left redirects to a closed port" >&2
+        exit 1
+    fi
+    grep -Fxq suspended suspended
+    nft delete table inet clash
     [ -e "$FAILURE_FILE" ]
     if nft list table inet "asclash_dns_guard_$watcher" >/dev/null 2>&1; then
         echo "The stopped resolver left its guard installed" >&2
@@ -111,7 +135,8 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     done
     kill "$watcher"
     wait "$watcher" 2>/dev/null || :
-    PAUSE_GUARD_CREATE="$1/guard-created" sh ./watch --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
+    rm suspended
+    REJECT_SUSPEND=true PAUSE_GUARD_CREATE="$1/guard-created" sh ./watch --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
         --interface=router0 --port="$DEVICE_BYPASS_DNS_PORT" > startup.log 2>&1 & watcher=$!
     for attempt in 1 2 3 4 5; do
         [ ! -e "$1/guard-created" ] || break
@@ -120,6 +145,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     [ -e "$1/guard-created" ]
     kill "$watcher"
     wait "$watcher"
+    grep -Fxq suspended suspended
     if nft list table inet "asclash_dns_guard_$watcher" >/dev/null 2>&1; then
         echo "A signal during watcher startup left the guard installed" >&2
         exit 1
