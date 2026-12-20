@@ -1,8 +1,15 @@
 # Go-помощник и инструменты диагностики ASClash
 
-[English developer README](README.md) · [Описание проекта на русском](../../README.md)
+[English developer README](README.md) · [Описание проекта на русском](../../../README.md)
 
 Пакеты OpenWrt собирают Go-код из этого каталога в бинарник `cidr-intersect` и устанавливают его в `/opt/clash/lib/grouped-go/`. ASClash вызывает его для подготовки и проверки конфигураций и списков. Скрипты `grouped-and-*.sh` помогают исследовать правила и собирать данные для регрессионных тестов.
+
+| В репозитории | На роутере |
+| --- | --- |
+| [`rootfs/`](../../rootfs/) | Пути относительно `/`. Например, `rootfs/etc/init.d/clash` устанавливается в `/etc/init.d/clash`. |
+| [`src/cidr-intersect/`](./) | `/opt/clash/lib/grouped-go/cidr-intersect` после сборки Go. |
+| [`po/`](../../po/) | Русский каталог собирается в `/usr/lib/lua/luci/i18n/asclash.ru.lmo`. |
+| [`tests/`](../../../tests/) и [`tools/`](../../../tools/) | Тесты, скрипты диагностики и прототипы запускаются из рабочей копии. |
 
 <a id="pipeline"></a>
 
@@ -26,7 +33,7 @@
 1. [cidr-prepare.go](cidr-prepare.go) извлекает CIDR из YAML, определяет нужных провайдеров и отдельно читает исключения по исходным портам из настроек ASClash. Правила `SRC-PORT` из YAML остаются в ядре.
 2. [list-parser.go](list-parser.go) разбирает данные провайдеров, включая поддерживаемые списки IP-CIDR в формате MRS. Пустой корректный список и ошибка чтения или разбора дают разные результаты.
 3. Для сгруппированных правил AND помощник пересекает IPv4-диапазоны и связывает результат с условиями по протоколу и порту назначения. Несколько условий могут использовать общий CIDR-набор. Смежные интервалы объединяются, а исходное количество CIDR остаётся доступным для отчётов.
-4. [clash-rules](../rootfs/opt/clash/bin/clash-rules) управляет блокировкой, выбирает обновление наборов или пересборку политики и применяет транзакцию nftables.
+4. [clash-rules](../../rootfs/opt/clash/bin/clash-rules) управляет блокировкой, выбирает обновление наборов или пересборку политики и применяет транзакцию nftables.
 
 </details>
 
@@ -51,9 +58,9 @@
 | [dashboard.go](dashboard.go) | Читает настройки панели и HTTP/HTTPS-адреса контроллера из активного YAML. LuCI выбирает адрес для браузера. |
 | [cidr-prepare.go](cidr-prepare.go) и [list-parser.go](list-parser.go) | Готовят кэш и наборы подсетей прямого доступа. Через диспетчер команд также доступны определение ядра и проверка WAN DNS. |
 
-Точки входа OpenWrt — [init-скрипт](../rootfs/etc/init.d/clash), [обработчик конфигурации](../rootfs/opt/clash/bin/asclash-config-save) и другие [скрипты пакета](../rootfs/opt/clash/bin/). [Makefile](../Makefile) собирает помощник с тегом `listparser` и выбирает целевую архитектуру.
+Точки входа OpenWrt — [init-скрипт](../../rootfs/etc/init.d/clash), [обработчик конфигурации](../../rootfs/opt/clash/bin/asclash-config-save) и другие [скрипты пакета](../../rootfs/opt/clash/bin/). [Makefile](../../Makefile) собирает помощник с тегом `listparser` и выбирает целевую архитектуру.
 
-[Вкладка «Диагностика»](../rootfs/www/luci-static/resources/view/asclash/diagnostics.js) вызывает `asclash-api dns-diagnostics` по кнопке. Команда определяет доступные локальные слушатели и возвращает результаты запросов `example.com` по UDP и TCP. Отчёт о применении загружается при раскрытии и связывает статус списков firewall с идентификатором операции. Эти сценарии и фоновый опрос покрывает [регрессия диагностики](../../tests/test-list-diagnostics-performance.js).
+[Вкладка «Диагностика»](../../rootfs/www/luci-static/resources/view/asclash/diagnostics.js) вызывает `asclash-api dns-diagnostics` по кнопке. Команда определяет доступные локальные слушатели и возвращает результаты запросов `example.com` по UDP и TCP. Отчёт о применении загружается при раскрытии и связывает статус списков firewall с идентификатором операции. Эти сценарии и фоновый опрос покрывает [регрессия диагностики](../../../tests/test-list-diagnostics-performance.js).
 
 </details>
 
@@ -64,7 +71,7 @@
 <details>
 <summary>Сбор данных, контрольные суммы и тесты</summary>
 
-[grouped-and-short-lock.sh](grouped-and-short-lock.sh) собирает данные с временной блокировкой. [grouped-and-snapshot.sh](grouped-and-snapshot.sh) копирует файлы из манифеста и сверяет контрольные суммы до и после копирования. [grouped-and-collect-input.sh](grouped-and-collect-input.sh) сохраняет данные конфигурации, правил и провайдеров. Отдельные скрипты проверяют [снимок](grouped-and-verify-snapshot.sh), [кэш провайдеров](grouped-and-verify-provider-cache.sh) и [входные данные](grouped-and-verify-evidence.sh). Перед публикацией снимка проверьте, нет ли в нём URL подписок и учётных данных.
+[grouped-and-short-lock.sh](../../../tools/grouped-and/grouped-and-short-lock.sh) собирает данные с временной блокировкой. [grouped-and-snapshot.sh](../../../tools/grouped-and/grouped-and-snapshot.sh) копирует файлы из манифеста и сверяет контрольные суммы до и после копирования. [grouped-and-collect-input.sh](../../../tools/grouped-and/grouped-and-collect-input.sh) сохраняет данные конфигурации, правил и провайдеров. Отдельные скрипты проверяют [снимок](../../../tools/grouped-and/grouped-and-verify-snapshot.sh), [кэш провайдеров](../../../tools/grouped-and/grouped-and-verify-provider-cache.sh) и [входные данные](../../../tools/grouped-and/grouped-and-verify-evidence.sh). Перед публикацией снимка проверьте, нет ли в нём URL подписок и учётных данных.
 
 Команда для запуска Go-тестов из этого каталога в Linux:
 
@@ -72,6 +79,6 @@
 go test -mod=readonly -tags listparser ./...
 ```
 
-В репозитории также есть тесты [атомарного обновления сгруппированных правил](../../tests/test-grouped-nft-refresh-transaction.sh), [недоступности провайдеров](../../tests/test-grouped-provider-outage.sh), [отката конфигурации](../../tests/test-config-save-worker.sh) и [загрузки панели](../../tests/test-dashboard-bootstrap.js).
+В репозитории также есть тесты [атомарного обновления сгруппированных правил](../../../tests/test-grouped-nft-refresh-transaction.sh), [недоступности провайдеров](../../../tests/test-grouped-provider-outage.sh), [отката конфигурации](../../../tests/test-config-save-worker.sh) и [загрузки панели](../../../tests/test-dashboard-bootstrap.js).
 
 </details>

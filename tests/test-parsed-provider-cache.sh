@@ -16,7 +16,7 @@ extract_function() {
 } | sed -e 's@/tmp/clash@'"$TEST_DIR"'/runtime@g' \
     -e 's@/opt/clash/lst/mrs_cache@'"$TEST_DIR"'/persistent@g' \
     -e "s@/opt/clash/lib/grouped-go@$TEST_DIR@g" > "$TEST_DIR/functions"
-"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect.real" "$SCRIPT_DIR/../luci-app-asclash/experimental/cidr-prepare.go"
+"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect.real" "$SCRIPT_DIR/../luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
 . "$TEST_DIR/functions"
 ASCLASH_PROFILE_FILE=""
 warn() { printf '%s\n' "$*" >&2; }

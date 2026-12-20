@@ -7,7 +7,7 @@
 Запуск на Linux x86-64 с Go, nftables и доступными `unshare -Urn` и `ptrace`.
 
 ```sh
-sh luci-app-asclash/experimental/prototypes/nft-full-generation/verify.sh
+sh tools/prototypes/nft-full-generation/verify.sh
 ```
 
 Скрипт создаёт изолированную сеть, строит полный батч существующим ASClash и считывает его только у своего дочернего процесса `nft --check`. Проверка без применения оставляет таблицы и поколение прежними. Прототип добавляет атрибут `NFNL_BATCH_GENID` и завершение батча, затем получает подтверждение ядра.

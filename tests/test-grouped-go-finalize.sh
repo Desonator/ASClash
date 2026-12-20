@@ -4,12 +4,12 @@ export LC_ALL=C
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-experimental="$root/luci-app-asclash/experimental"
+go_source="$root/luci-app-asclash/src/cidr-intersect"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 fixture="$root/tests/helpers/run-grouped-generator-fixture.sh"
 
 mkdir -p "$work/providers" "$work/go/go" "$work/failed/go"
-"${GO_BIN:-go}" build -o "$work/go/go/cidr-intersect" "$experimental/cidr-prepare.go"
+"${GO_BIN:-go}" build -o "$work/go/go/cidr-intersect" "$go_source/cidr-prepare.go"
 cat > "$work/manifest" <<'EOF'
 alpha|ipcidr|file|alpha.txt
 beta|ipcidr|file|beta.txt

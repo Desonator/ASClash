@@ -3,7 +3,7 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-source="$root/luci-app-asclash/experimental"
+source="$root/luci-app-asclash/src/cidr-intersect"
 "${GO_BIN:-go}" build -o "$work/helper" "$source/cidr-prepare.go" \
     "$source/nft-generation_linux.go" "$source/nft-set-elements_linux.go"
 

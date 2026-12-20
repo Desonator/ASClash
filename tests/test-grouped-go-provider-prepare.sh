@@ -22,7 +22,7 @@ run() {
     TEST_PROXY_RULE_SET_NAMES=classic TEST_APPLY_GROUPED=1 sh "$harness" "$1" "$w/providers" "$w/rules" "$w/manifest" "$w/$2"
 }
 helper="$w/go/go/cidr-intersect"
-"${GO_BIN:-go}" build -o "$helper.base" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+"${GO_BIN:-go}" build -o "$helper.base" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
 cat > "$helper" <<EOF
 #!/bin/sh
 set -eu
@@ -60,7 +60,7 @@ echo 'Grouped Go provider integration and failure tests passed.'
 # Exercise the real native conversion and persistent cache lifecycle.
 mkdir "$w/mrs-cache"
 (
-    cd "$root/luci-app-asclash/experimental"
+    cd "$root/luci-app-asclash/src/cidr-intersect"
     GO111MODULE=on "${GO_BIN:-go}" build -mod=readonly -tags listparser -o "$helper.real" .
 )
 cat > "$helper" <<'EOF'

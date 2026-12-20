@@ -66,7 +66,7 @@ func sourceTestWorker(t *testing.T, dir string) (string, string) {
 	if err != nil {
 		t.Skip("shell worker requires sh")
 	}
-	workerData, err := os.ReadFile("../rootfs/opt/clash/bin/asclash-config-save")
+	workerData, err := os.ReadFile(filepath.Join("..", "..", "rootfs", "opt", "clash", "bin", "asclash-config-save"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestMihomoUserAgentOnTheWireAndWithProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stock, err := os.ReadFile(filepath.Join("..", "rootfs", "opt", "clash", "config.yaml"))
+	stock, err := os.ReadFile(filepath.Join("..", "..", "rootfs", "opt", "clash", "config.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

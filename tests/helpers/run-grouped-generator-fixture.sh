@@ -34,7 +34,7 @@ if [ ! -x "$TEST_ROOT/go/cidr-intersect" ]; then
     if [ -n "${ASCLASH_TEST_GO_HELPER:-}" ]; then
         cp "$ASCLASH_TEST_GO_HELPER" "$TEST_ROOT/go/cidr-intersect"
     else
-        "${GO_BIN:-go}" build -o "$TEST_ROOT/go/cidr-intersect" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+        "${GO_BIN:-go}" build -o "$TEST_ROOT/go/cidr-intersect" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
     fi
 fi
 for name in \

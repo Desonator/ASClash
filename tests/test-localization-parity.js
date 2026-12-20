@@ -20,7 +20,7 @@ function unescapeLiteral(value) {
 }
 
 function readCatalog(language) {
-	const file = path.join(root, 'luci-app-asclash', 'rootfs', 'po', language, 'asclash.po');
+	const file = path.join(root, 'luci-app-asclash', 'po', language, 'asclash.po');
 	const messages = new Set();
 	const catalog = fs.readFileSync(file, 'utf8');
 	for (const [, id, value] of catalog.matchAll(/^msgid ("(?:\\.|[^"\\])*")\r?\nmsgstr ("(?:\\.|[^"\\])*")/gm)) {

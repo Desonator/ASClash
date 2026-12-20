@@ -7,7 +7,7 @@ CLASH_DIR="$work"
 mkdir -p "$work/lib/grouped-go"
 . "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
 (
-    cd "$root/luci-app-asclash/experimental"
+    cd "$root/luci-app-asclash/src/cidr-intersect"
     "${GO_BIN:-go}" build -mod=readonly -tags listparser -o "$work/lib/grouped-go/cidr-intersect" .
 )
 uci() {

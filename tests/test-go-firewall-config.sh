@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 package="$root/luci-app-asclash"
 rules="$package/rootfs/opt/clash/bin/clash-rules"
 
-"${GO_BIN:-go}" build -o "$work/helper" "$package/experimental/cidr-prepare.go"
+"${GO_BIN:-go}" build -o "$work/helper" "$package/src/cidr-intersect/cidr-prepare.go"
 for name in is_valid_ip is_valid_ipv4_cidr extract_fake_ip_config extract_rule_providers \
     extract_proxy_ip_cidr_rules extract_grouped_port_rules extract_proxy_rule_set_names \
     get_fakeip_whitelist_provider_names prepare_firewall_config_snapshot with_firewall_config_snapshot \

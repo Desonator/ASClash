@@ -227,7 +227,7 @@ nft list table inet clash
 ip -4 rule show
 ```
 
-[Set preparation and nftables transaction](luci-app-asclash/experimental/README.md#pipeline)
+[Set preparation and nftables transaction](luci-app-asclash/src/cidr-intersect/README.md#pipeline)
 
 </details>
 
@@ -405,7 +405,7 @@ The assistant uses domain rules and references to providers. Supported IPv4 fire
 <details>
 <summary>⚙️ OpenWrt · Fake-IP</summary>
 
-The [preview helper](luci-app-asclash/experimental/fakeip-preview.go) prepares a proposal for the LuCI editor. Viewing it leaves live nftables rules unchanged.
+The [preview helper](luci-app-asclash/src/cidr-intersect/fakeip-preview.go) prepares a proposal for the LuCI editor. Viewing it leaves live nftables rules unchanged.
 
 </details>
 
@@ -437,7 +437,7 @@ For a custom **AX6S** template in Remnawave, set the device model to `AX6S`, ena
 <details>
 <summary>⚙️ OpenWrt · HTTP</summary>
 
-The [downloader](luci-app-asclash/experimental/config-source.go) uses the profile in `/opt/clash/.subscription-profile.json`. Hiding the card preserves delivery settings. Redact HWID and subscription URLs from shared reports.
+The [downloader](luci-app-asclash/src/cidr-intersect/config-source.go) uses the profile in `/opt/clash/.subscription-profile.json`. Hiding the card preserves delivery settings. Redact HWID and subscription URLs from shared reports.
 
 </details>
 
@@ -618,7 +618,7 @@ Use this section to find configuration files, understand when the firewall is re
 | `/opt/clash/bin/kernel-origin.json`, `/opt/clash/bin/.kernel-pending/` and `/opt/clash/.kernel-last-config.yaml` | Installed binary origin, pending candidate and draft, and a YAML backup from before the switch. |
 | `/tmp/clash/` | Generated sets, batches and reports for the running service. |
 
-LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published packages are built by the [GitHub Actions matrix](.github/workflows/build.yml). The [developer README](luci-app-asclash/experimental/README.md) describes the Go helper. Check scenarios are available in [`tests/`](tests/).
+LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published packages are built by the [GitHub Actions matrix](.github/workflows/build.yml). The [developer README](luci-app-asclash/src/cidr-intersect/README.md) describes the Go helper. Check scenarios are available in [`tests/`](tests/).
 
 </details>
 

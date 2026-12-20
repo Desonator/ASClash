@@ -227,7 +227,7 @@ nft list table inet clash
 ip -4 rule show
 ```
 
-[Подготовка наборов и транзакция nftables](luci-app-asclash/experimental/README.ru.md#pipeline)
+[Подготовка наборов и транзакция nftables](luci-app-asclash/src/cidr-intersect/README.ru.md#pipeline)
 
 </details>
 
@@ -405,7 +405,7 @@ ASClash подставляет управляемые параметры реж�
 <details>
 <summary>⚙️ OpenWrt · Fake-IP</summary>
 
-[Предпросмотр](luci-app-asclash/experimental/fakeip-preview.go) подготавливает предложение для редактора LuCI. Пока вы его просматриваете, действующие правила nftables остаются прежними.
+[Предпросмотр](luci-app-asclash/src/cidr-intersect/fakeip-preview.go) подготавливает предложение для редактора LuCI. Пока вы его просматриваете, действующие правила nftables остаются прежними.
 
 </details>
 
@@ -437,7 +437,7 @@ ASClash подставляет управляемые параметры реж�
 <details>
 <summary>⚙️ OpenWrt · HTTP</summary>
 
-[Загрузчик](luci-app-asclash/experimental/config-source.go) использует профиль из `/opt/clash/.subscription-profile.json`. Скрытие карточки в LuCI сохраняет параметры отправки. Перед публикацией диагностики удалите из неё HWID и URL подписки.
+[Загрузчик](luci-app-asclash/src/cidr-intersect/config-source.go) использует профиль из `/opt/clash/.subscription-profile.json`. Скрытие карточки в LuCI сохраняет параметры отправки. Перед публикацией диагностики удалите из неё HWID и URL подписки.
 
 </details>
 
@@ -618,7 +618,7 @@ uci show firewall | grep '\.flow_offloading'
 | `/opt/clash/bin/kernel-origin.json`, `/opt/clash/bin/.kernel-pending/` и `/opt/clash/.kernel-last-config.yaml` | Происхождение установленного бинарника, ожидающий кандидат с черновиком и резервная копия YAML перед переключением. |
 | `/tmp/clash/` | Сформированные наборы, батчи и отчёты текущего запуска. |
 
-LuCI обращается к службе OpenWrt через `/etc/init.d/clash`. Готовые пакеты собираются матрицей [GitHub Actions](.github/workflows/build.yml). Устройство Go-помощника описано в [README для разработчиков](luci-app-asclash/experimental/README.ru.md). Сценарии проверок находятся в [`tests/`](tests/).
+LuCI обращается к службе OpenWrt через `/etc/init.d/clash`. Готовые пакеты собираются матрицей [GitHub Actions](.github/workflows/build.yml). Устройство Go-помощника описано в [README для разработчиков](luci-app-asclash/src/cidr-intersect/README.ru.md). Сценарии проверок находятся в [`tests/`](tests/).
 
 </details>
 

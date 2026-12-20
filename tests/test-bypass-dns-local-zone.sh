@@ -11,7 +11,7 @@ runtime="$root/luci-app-asclash/rootfs/opt/clash"
 mkdir -p "$work/lib/grouped-go"
 cp "$runtime/lib/asclash-dns-listener.sh" "$work/lib/"
 (
-    cd "$root/luci-app-asclash/experimental"
+    cd "$root/luci-app-asclash/src/cidr-intersect"
     "${GO_BIN:-go}" build -mod=readonly -tags listparser -o "$work/lib/grouped-go/cidr-intersect" .
 )
 "${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"
