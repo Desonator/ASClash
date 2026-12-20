@@ -55,6 +55,9 @@ func runListParser(args []string) error {
 	if len(args) > 0 && args[0] == "dns-listener" {
 		return runDNSListener(args[1:], os.Stdout)
 	}
+	if len(args) > 0 && args[0] == "core-ipv4-listeners" {
+		return runCoreIPv4Listeners(args[1:])
+	}
 	if len(args) > 0 && args[0] == "core-assets" {
 		return runCoreAssets(args[1:])
 	}

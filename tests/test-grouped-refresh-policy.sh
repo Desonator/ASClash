@@ -13,6 +13,7 @@ sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
     -e '/^confirm_start_dns_policy() (/,/^)/p' \
     -e '/^check_restart_reuse_shadow() (/,/^)/p' "$rules" |
     sed -e "s@/tmp/clash/.grouped-policy@$work/.grouped-policy@g" \
+        -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/core-listener-probe@g" \
         -e "s@/tmp/clash/.restart-shadow@$work/.restart-shadow@g" > "$work/functions"
 . "$work/functions"
 capture_restart_reuse_sources() { printf '%s\n' "${TEST_REUSE_SOURCES:-whitelist|fixture}"; }
@@ -220,4 +221,30 @@ fi
 )
 printf 'PROXY_MODE=mixed\n' > "$SETTINGS_FILE"
 if WITHOUT_TCP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
+(
+    printf 'PROXY_MODE=tproxy\n' > "$SETTINGS_FILE"
+    cat > "$work/core-listener-probe" <<'SH'
+#!/bin/sh
+[ "$1" = core-ipv4-listeners ] && [ "$2" = "$EXPECTED_CORE_PID" ] &&
+    [ "$3 $4" = "$EXPECTED_PENDING_PORTS" ] && [ "$DUAL_STACK" = true ]
+SH
+    chmod +x "$work/core-listener-probe"
+    EXPECTED_CORE_PID=$$
+    EXPECTED_PENDING_PORTS='7894 7894'
+    DUAL_STACK=false
+    export EXPECTED_CORE_PID EXPECTED_PENDING_PORTS DUAL_STACK
+    netstat() {
+        printf '%s\n' "tcp6 0 0 :::7894 :::* LISTEN $$/clash" "udp6 0 0 :::7894 :::* $$/clash"
+    }
+    if core_listeners_ready "$$"; then
+        echo 'Unverified IPv6 sockets passed IPv4 readiness' >&2
+        exit 1
+    fi
+    DUAL_STACK=true core_listeners_ready "$$"
+    printf 'PROXY_MODE=redirect_tproxy\n' > "$SETTINGS_FILE"
+    netstat() {
+        printf '%s\n' "tcp 0 0 0.0.0.0:17893 0.0.0.0:* LISTEN $$/clash" "udp6 0 0 :::7894 :::* $$/clash"
+    }
+    EXPECTED_PENDING_PORTS='0 7894' DUAL_STACK=true core_listeners_ready "$$"
+)
 echo 'Grouped refresh policy evidence and failure tests passed.'
