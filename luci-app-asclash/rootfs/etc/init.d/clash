@@ -1466,12 +1466,12 @@ recover_bypass_dns_lan() (
     case "$state" in
         wan-only)
             if grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE"; then
-                if [ "$1" = stopped ]; then
-                    wan_recovery=stopped
-                else
-                    # Recovery can replace our loopback listener even before DNS is ready.
-                    "$CLASH_RULES" wan-dns-owned-loopback >/dev/null 2>&1 || exit 0
-                fi
+                case "$1" in
+                    stopped|absent) wan_recovery=$1 ;;
+                    *)
+                        # Recovery can replace our loopback listener even before DNS is ready.
+                        "$CLASH_RULES" wan-dns-owned-loopback >/dev/null 2>&1 || exit 0 ;;
+                esac
             fi
             ;;
         suspended)
@@ -1480,15 +1480,18 @@ recover_bypass_dns_lan() (
                 exit $?
             fi
             "$CLASH_RULES" device-bypass-failed listener-lost >/dev/null 2>&1 || exit $?
-            if [ "$1" = stopped ] && grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE"; then
-                wan_recovery=stopped
-            fi
+            case "$1" in
+                stopped|absent)
+                    if grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE"; then
+                        wan_recovery=$1
+                    fi ;;
+            esac
             ;;
     esac
     device=$("$CLASH_RULES" device-bypass-interface) || device=
     case "$device" in
         ''|lo|clash-tun|*[!a-zA-Z0-9_.-]*)
-            { [ "$state" = wan-only ] || [ "$wan_recovery" = stopped ]; } &&
+            { [ "$state" = wan-only ] || [ "$wan_recovery" != 0 ]; } &&
                 grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE" || exit 0
             device=
             ;;

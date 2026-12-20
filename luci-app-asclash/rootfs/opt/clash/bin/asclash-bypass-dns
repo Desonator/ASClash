@@ -169,7 +169,7 @@ start_service() {
             1:|stopped:|absent:)
                 [ ! -e "$marker" ] && [ -z "$bypass_dns_interface" ] &&
                     [ "$bypass_dns_wan_only" = false ] || exit 1 ;;
-            stopped:wan-only|stopped:suspended) ;;
+            stopped:wan-only|stopped:suspended|absent:wan-only|absent:suspended) ;;
             *) exit 1 ;;
         esac
         case "$recover_wan" in
@@ -190,14 +190,16 @@ start_service() {
         else
             # Restore WAN DNS while DIRECT still waits for a usable LAN zone.
             case "$recovery_state:$recover_wan" in
-                wan-only:*|suspended:stopped) ;;
+                wan-only:*|suspended:stopped|suspended:absent) ;;
                 *) exit 1 ;;
             esac
             [ "$bypass_dns_wan_only" = true ] &&
                 [ -z "$bypass_dns_interface" ] &&
                 grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings || exit 1
-            [ "$recover_wan" = stopped ] ||
-                /opt/clash/bin/clash-rules wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 1
+            case "$recover_wan" in
+                stopped|absent) ;;
+                *) /opt/clash/bin/clash-rules wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 1 ;;
+            esac
         fi
     fi
     if [ "$bypass_dns_wan_only" = true ]; then

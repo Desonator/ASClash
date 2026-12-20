@@ -470,6 +470,35 @@ grep -Fxq -- '--server=/lan/127.0.0.1#53' "$work/candidate"
 test "$(cat "$marker")" = wan-only
 test "$(cat "$work/calls")" = "$(printf 'probe\npublished')"
 
+# Cold start with DIRECT may leave no instance at all. Cover both suspension
+# markers, including a retry after a transition wrote wan-only.
+rm -f "$work/owned" "$work/local-ready" "$work/candidate"
+touch "$work/no-lan-device"
+for state in suspended wan-only; do
+    printf '%s\n' "$state" > "$marker"
+    GUARD_SIGNAL_RC=4 GUARD_INSTANCE=absent LOCKED_GUARD_STATE=running recover_core watch
+    test ! -e "$work/candidate"
+    printf '%s\n' 'tcp 0 0 127.0.0.1:1053 0.0.0.0:* LISTEN 123/other' > "$work/sockets"
+    GUARD_SIGNAL_RC=4 GUARD_INSTANCE=absent LOCKED_GUARD_STATE=absent recover_core watch
+    test ! -e "$work/candidate"
+    rm "$work/sockets"
+    test "$(cat "$marker")" = "$state"
+    : > "$work/calls"
+    GUARD_SIGNAL_RC=4 GUARD_INSTANCE=absent LOCKED_GUARD_STATE=absent recover_core watch
+    if [ ! -f "$work/candidate" ]; then
+        echo "WAN DNS did not recover from $state without a registered procd instance" >&2
+        exit 1
+    fi
+    grep -Fxq -- '--listen-address=127.0.0.1' "$work/candidate"
+    grep -Fxq -- '--server=192.0.2.53' "$work/candidate"
+    test "$(cat "$marker")" = wan-only
+    test "$(grep -c '^published$' "$work/calls")" -eq 1
+    if grep -Fxq restore-nft "$work/calls"; then exit 1; fi
+    rm "$work/candidate"
+done
+rm "$work/no-lan-device"
+touch "$work/local-ready"
+
 # DIRECT-only: no LAN listener survived the failure, no WAN-only listener
 # exists, and the main local zone is healthy again without LAN hotplug.
 printf '%s\n' WAN_DNS_ENABLED=false > "$SETTINGS_FILE"
