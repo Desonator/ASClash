@@ -1052,6 +1052,7 @@ complete_clash_start() {
 }
 
 activate_clash_dns() {
+	local current_pid
 	if [ -z "$clash_dns_target" ]; then
 		restore_dnsmasq
 		return $?
@@ -1064,6 +1065,11 @@ activate_clash_dns() {
 	# A stale backup may belong to a different DNS listener after a crash.
 	if [ -f "$DNS_BACKUP_FILE" ] && ! dns_settings_match "$clash_dns_target"; then
 		restore_dnsmasq || return 1
+	fi
+	# Restoring dnsmasq can outlast the process that passed the DNS probe.
+	if ! current_pid=$(asclash_dns_core_pid) || [ "$current_pid" != "$clash_runtime_pid" ]; then
+		msg "ERROR: Could not confirm the Clash PID before switching dnsmasq"
+		return 1
 	fi
 	setup_dns_and_confirm_policy "$clash_dns_target" || {
 		clash_dns_status=$?

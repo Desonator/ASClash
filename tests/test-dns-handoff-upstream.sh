@@ -64,7 +64,25 @@ clash_dns_target="$target"
 report_clash_startup() { :; }
 wait_for_clash_runtime() { clash_runtime_pid=42; }
 wait_for_core_dns() { [ "$1" = "$target" ] && [ "${2:-}" = 42 ]; }
+asclash_dns_core_pid() { printf '%s\n' 42; }
 stop() { log stop; [ "${STOP_FAILS:-false}" = false ]; }
+
+(
+    : > "$work/calls"
+    : > "$DNS_BACKUP_FILE"
+    current_pid=42
+    asclash_dns_core_pid() { printf '%s\n' "$current_pid"; }
+    dns_settings_match() { return 1; }
+    restore_dnsmasq() { log restore; current_pid=43; }
+    if complete_clash_start; then exit 1; fi
+    printf '%s\n' restore stop > "$work/expected"
+    if ! cmp -s "$work/expected" "$work/calls"; then
+        echo 'DNS handoff attempted setup after restoring DNS for a replaced core' >&2
+        exit 1
+    fi
+    rm -f "$DNS_BACKUP_FILE"
+)
+: > "$work/calls"
 
 for action in boot start; do
     if VERIFY_RC=2 complete_clash_start; then exit 1; fi

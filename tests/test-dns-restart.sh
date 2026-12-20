@@ -41,6 +41,8 @@ setup_dns() { record setup; }
 setup_dns_and_confirm_policy() { setup_dns "$1" && restart_dnsmasq; }
 apply_dns_and_confirm_policy() { [ "$1" = restore ] && restore_dnsmasq; }
 wait_for_core_dns() { record probe; [ "${ready:-true}" = true ]; }
+asclash_dns_core_pid() { printf '%s\n' 42; }
+clash_runtime_pid=42
 validate_restart_config() { [ "${TEST_INVALID_CORE:-false}" = false ]; }
 running=false
 service_running() { [ "$running" = true ]; }
