@@ -108,6 +108,9 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         probe "$proto"
         check_direct_blocked "$proto" startup
     done
+    kill -USR1 "$watcher"
+    probe udp
+    probe tcp
 
     nft add table inet clash
     nft add chain inet clash mangle "{ type filter hook prerouting priority -150; policy accept; }"
@@ -216,5 +219,21 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
             nft list table inet "$(cat changed-guard)" | grep -Fq "\"replacement-at-launch\""
         fi
     done
+
+    rm -f suspended
+    sh ./watch --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
+        --interface=router0 --port="$DEVICE_BYPASS_DNS_PORT" \
+        --address=/audit.test/203.0.113.53 > lost-live-guard.log 2>&1 & watcher=$!
+    probe udp
+    nft delete table inet "asclash_dns_guard_$watcher"
+    kill -USR1 "$watcher"
+    rc=0
+    wait "$watcher" || rc=$?
+    [ "$rc" -eq 1 ]
+    watcher=
+    if ss -lntu | grep -Eq ":$DEVICE_BYPASS_DNS_PORT[[:space:]]"; then
+        echo "DNS sockets remained open after losing the active guard" >&2
+        exit 1
+    fi
 ' sh "$work"
 echo 'WAN DNS blocks direct LAN requests before apply and after teardown, preserving loopback and bypass redirects.'

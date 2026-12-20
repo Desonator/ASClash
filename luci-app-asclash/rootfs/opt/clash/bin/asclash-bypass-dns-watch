@@ -1,4 +1,5 @@
 #!/bin/sh
+trap '' USR1
 
 wan_device=""
 case "${1:-}" in
@@ -39,6 +40,13 @@ read_guard_handle() {
     '
 }
 
+guard_is_current() {
+    [ -n "$guard_handle" ] || return 0
+    local snapshot
+    snapshot=$(nft -a -t list table inet "$guard_table" 2>/dev/null) &&
+        [ "$(printf '%s\n' "$snapshot" | read_guard_handle)" = "$guard_handle" ]
+}
+
 remove_guard() {
     [ -n "$guard_handle" ] || return 0
     local attempt tables snapshot current
@@ -77,17 +85,19 @@ listener_failed() {
 }
 
 stop_child() {
+    local status="${1:-0}" cleanup_rc=0
     # During setup, let the transaction and PID assignment finish.
     if [ -z "$child" ]; then
         stop_requested=true
         return
     fi
-    trap '' HUP INT TERM
+    trap '' HUP INT TERM USR1
     kill "$child" 2>/dev/null || :
     wait "$child" 2>/dev/null || :
     listener_failed nowait
-    remove_guard
-    exit $?
+    remove_guard || cleanup_rc=$?
+    [ "$status" -eq 0 ] || exit "$status"
+    exit "$cleanup_rc"
 }
 trap stop_child HUP INT TERM
 
@@ -127,14 +137,11 @@ EOF
         exit 1
     fi
 fi
-if [ "$stop_requested" = false ] && [ -n "$guard_handle" ]; then
-    if ! snapshot=$(nft -a -t list table inet "$guard_table" 2>/dev/null) ||
-       [ "$(printf '%s\n' "$snapshot" | read_guard_handle)" != "$guard_handle" ]; then
-        logger -p daemon.warn -t clash "Could not verify WAN DNS guard $guard_table before starting dnsmasq" || :
-        listener_failed
-        remove_guard
-        exit 1
-    fi
+if [ "$stop_requested" = false ] && ! guard_is_current; then
+    logger -p daemon.warn -t clash "Could not verify WAN DNS guard $guard_table before starting dnsmasq" || :
+    listener_failed
+    remove_guard
+    exit 1
 fi
 if [ "$stop_requested" = true ]; then
     trap '' HUP INT TERM
@@ -148,9 +155,21 @@ child=$!
 if [ "$lan" = true ] && [ -e /tmp/clash/device-bypass.suspended ]; then
     /opt/clash/bin/clash-rules device-bypass-recover "$child" </dev/null &
 fi
-wait "$child"
-rc=$?
-trap '' HUP INT TERM
+check_guard() {
+    guard_check_interrupted=true
+    guard_is_current && return 0
+    logger -p daemon.warn -t clash "Lost WAN DNS guard $guard_table; stopping dnsmasq" || :
+    stop_child 1
+}
+trap check_guard USR1
+while :; do
+    guard_check_interrupted=false
+    wait "$child"
+    rc=$?
+    [ "$guard_check_interrupted" = true ] && [ "$rc" -gt 128 ] &&
+        kill -0 "$child" 2>/dev/null || break
+done
+trap '' HUP INT TERM USR1
 child=
 listener_failed
 remove_guard

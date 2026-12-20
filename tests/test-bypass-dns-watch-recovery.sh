@@ -76,7 +76,7 @@ bypass_dns_parameters() {
         printf '%s\n' suspended > "$FIXTURE/marker"
     fi
 }
-procd_open_instance() { :; }
+procd_open_instance() { test "$*" = guard-watch; }
 procd_set_param() {
     if [ "$1" = command ]; then printf '%s\n' "$@" > "$FIXTURE/candidate"; fi
 }
@@ -101,6 +101,10 @@ RECOVERY_STATUS_FILE="$work/recovery-status"
 action=recover_core
 procd_lock() { :; }
 ubus() { printf '%s\n' '{}'; }
+procd_send_signal() {
+    [ "$*" = "asclash-bypass-dns guard-watch USR1" ] || return 1
+    : > "$work/guard-check-requested"
+}
 jsonfilter() { printf '%s\n' true; }
 recover_running_dns() { return "${DNS_RC:-0}"; }
 assert_watch_state() { grep -Eq "^[0-9]+[|]$1[|]" "$RECOVERY_STATUS_FILE"; }
@@ -111,6 +115,7 @@ printf '%s\n' wan-only > "$marker"
 recover_core watch
 test ! -e "$work/calls"
 test -e "$work/guard-cleanup"
+test -e "$work/guard-check-requested"
 : > "$work/owned"
 
 # Main resolver not ready: preserve the working WAN-only instance.
