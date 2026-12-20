@@ -126,7 +126,7 @@ bypass_dns_stopped_port_free() (
     # procd omits the respawn policy once its retry budget is exhausted.
     case " $keys " in *" respawn "*|*" respawn_policy "*|*" next_restart "*) exit 1 ;; esac
     . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
-    probes=$(asclash_dns_socket_table preflight 127.0.0.1 "$1" "") || exit 1
+    probes=$(asclash_dns_socket_table preflight "$2" "$1" "") || exit 1
     # An IPv6 wildcard may also occupy this IPv4 port.
     [ -z "$probes" ]
 )
@@ -160,13 +160,21 @@ start_service() {
     if [ "$recover_wan" != 0 ]; then
         # Recheck after taking the procd lock. A WAN event may have already
         # replaced the instance while the periodic recovery was queued.
-        [ ! -e "$marker" ] && [ -z "$bypass_dns_interface" ] &&
-            [ "$bypass_dns_wan_only" = false ] &&
-            grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings || exit 1
+        grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings || exit 1
+        case "$recover_wan:$recovery_state" in
+            1:|stopped:)
+                [ ! -e "$marker" ] && [ -z "$bypass_dns_interface" ] &&
+                    [ "$bypass_dns_wan_only" = false ] || exit 1 ;;
+            stopped:wan-only) ;;
+            *) exit 1 ;;
+        esac
         case "$recover_wan" in
             1) /opt/clash/bin/clash-rules wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 1 ;;
-            stopped) bypass_dns_stopped_port_free "$bypass_dns_port" || exit 1 ;;
-            *) exit 1 ;;
+            stopped)
+                local bind_address=127.0.0.1
+                # The LAN listener uses wildcard binds and filters by interface.
+                [ -z "$bypass_dns_interface" ] || bind_address=0.0.0.0
+                bypass_dns_stopped_port_free "$bypass_dns_port" "$bind_address" || exit 1 ;;
         esac
     fi
     if [ -n "$recovery_device$recovery_state" ]; then
@@ -179,7 +187,8 @@ start_service() {
             # Restore WAN DNS while DIRECT still waits for a usable LAN zone.
             [ "$recovery_state" = wan-only ] && [ "$bypass_dns_wan_only" = true ] &&
                 [ -z "$bypass_dns_interface" ] &&
-                grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings &&
+                grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings || exit 1
+            [ "$recover_wan" = stopped ] ||
                 /opt/clash/bin/clash-rules wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 1
         fi
     fi

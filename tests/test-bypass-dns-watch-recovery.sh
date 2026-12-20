@@ -352,6 +352,45 @@ recover_core watch
 test "$(grep -c '^published$' "$work/calls")" -eq 1
 rm "$work/sockets"
 
+# A stopped WAN-only instance can be replaced while DIRECT is suspended.
+# Recover loopback first if the local zone is still unavailable.
+: > "$work/selected"
+rm -f "$work/local-ready" "$work/candidate"
+printf '%s\n' wan-only > "$marker"
+: > "$work/calls"
+GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch
+if [ ! -f "$work/candidate" ]; then
+    echo 'Stopped WAN-only DNS was not restored while DIRECT was suspended' >&2
+    exit 1
+fi
+grep -Fxq -- '--listen-address=127.0.0.1' "$work/candidate"
+grep -Fxq -- '--server=192.0.2.53' "$work/candidate"
+test "$(cat "$marker")" = wan-only
+test "$(cat "$work/calls")" = "$(printf 'probe\nkeep-wan-only\npublished')"
+
+# If the local zone is back, publish the guarded LAN listener directly.
+# Revalidate the marker, stopped instance and full LAN bind under the lock.
+: > "$work/local-ready"
+rm "$work/candidate"
+: > "$work/calls"
+touch "$work/concurrent"
+GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch
+test ! -e "$work/candidate"
+rm "$work/concurrent"
+printf '%s\n' wan-only > "$marker"
+LOCKED_GUARD_STATE=respawning GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch
+test ! -e "$work/candidate"
+printf '%s\n' 'tcp 0 0 192.0.2.1:1053 0.0.0.0:* LISTEN 123/other' > "$work/sockets"
+GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch
+test ! -e "$work/candidate"
+rm "$work/sockets"
+: > "$work/calls"
+GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch
+grep -Fxq -- '--interface=br-lan' "$work/candidate"
+grep -Fxq -- '--server=/lan/127.0.0.1#53' "$work/candidate"
+test "$(cat "$marker")" = wan-only
+test "$(cat "$work/calls")" = "$(printf 'probe\npublished')"
+
 # DIRECT-only: no LAN listener survived the failure, no WAN-only listener
 # exists, and the main local zone is healthy again without LAN hotplug.
 printf '%s\n' WAN_DNS_ENABLED=false > "$SETTINGS_FILE"
