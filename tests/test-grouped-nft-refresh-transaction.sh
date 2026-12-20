@@ -35,7 +35,10 @@ printf '%s\n' 192.0.2.128/25 > "$work/old-whitelist"
 printf '%s\n' 192.0.2.0/25 > "$work/new-whitelist"
 printf '%s\n' "not-a-CIDR" > "$work/invalid-whitelist"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-sed -n '/^render_bypass_set_replacement() {/,/^}/p' "$rules" > "$work/replacement"
+sed -n -e '/^plan_fakeip_whitelist_update() {/,/^}/p' \
+    -e '/^apply_fakeip_whitelist_replacement() (/,/^)/p' \
+    -e '/^render_bypass_set_replacement() {/,/^}/p' "$rules" |
+    sed "s@/tmp/clash/@$work/@g" > "$work/replacement"
 sed -n '/^run_grouped_nft_batch() (/,/^)/p' "$rules" |
     sed "s@/tmp/clash/.grouped-chain@$work/.grouped-chain@g" > "$work/submit"
 
@@ -43,6 +46,19 @@ sed -n '/^run_grouped_nft_batch() (/,/^)/p' "$rules" |
 unshare -Urn sh -eu -c '
     w=$1
     nft=$2
+    ASCLASH_PROVIDER_GO_HELPER="$w/helper"
+    FAKEIP_WHITELIST_DIGEST_FILE="$w/live-whitelist-digest"
+    . "$w/replacement"
+    bypass_set_memory_available() { :; }
+    grouped_nft_generation() { "$w/helper" "$1"; }
+    warn() { printf "%s\n" "$*" >&2; }
+    profile_run() {
+        shift
+        if [ "${insert_late_element:-false}" = true ]; then
+            "$nft" "add element inet clash fakeip_whitelist { 198.51.100.250 }" || return 1
+        fi
+        "$@"
+    }
     capture_table() {
         "$nft" -a -j -s list table inet clash > "$w/$1.json"
         "$nft" -a -t list table inet clash > "$w/$1.text"
@@ -52,26 +68,29 @@ unshare -Urn sh -eu -c '
     "$w/helper" grouped-refresh-batch "$w/empty" "$w/old" "$w/before-seed.json" "$w/old-whitelist" > "$w/seed"
     "$nft" -f "$w/seed"
     "$nft" -a list chain inet clash CLASH_GROUPED > "$w/grouped-before-whitelist"
-    generation=$("$w/helper" nft-generation)
-    "$w/helper" plan-grouped-whitelist-update "$w/old-whitelist" > "$w/unchanged-whitelist"
-    [ ! -s "$w/unchanged-whitelist" ]
-    "$w/helper" plan-grouped-whitelist-update "$w/new-whitelist" > "$w/whitelist-delta"
-    "$nft" "add element inet clash fakeip_whitelist { 198.51.100.250 }"
-    "$nft" -a list table inet clash > "$w/late-whitelist"
-    if "$w/helper" apply-nft-set-update "$generation" < "$w/whitelist-delta" 2>"$w/whitelist-error"; then
+    "$nft" -a list chain inet clash CLASH_MARK > "$w/plain-before-whitelist"
+    printf "%s\n" previous > "$FAKEIP_WHITELIST_DIGEST_FILE"
+    if insert_late_element=true apply_fakeip_whitelist_replacement "$w/new-whitelist" 2>"$w/whitelist-error"; then
         echo "Stale whitelist transaction unexpectedly succeeded" >&2
         exit 1
     fi
     grep -Fq "transaction rejected" "$w/whitelist-error"
-    "$nft" -a list table inet clash | cmp - "$w/late-whitelist"
-    generation=$("$w/helper" nft-generation)
-    "$w/helper" plan-grouped-whitelist-update "$w/new-whitelist" > "$w/whitelist-delta"
-    "$w/helper" apply-nft-set-update "$generation" < "$w/whitelist-delta"
+    [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = previous ]
+    "$nft" list set inet clash fakeip_whitelist | grep -Fq "198.51.100.250"
+    "$nft" list set inet clash fakeip_whitelist | grep -Fq "192.0.2.128/25"
+    apply_fakeip_whitelist_replacement "$w/new-whitelist"
     "$nft" list set inet clash fakeip_whitelist | grep -Fq "192.0.2.0/25"
-    "$nft" -a list chain inet clash CLASH_GROUPED | cmp - "$w/grouped-before-whitelist"
     generation=$("$w/helper" nft-generation)
-    "$w/helper" plan-grouped-whitelist-update "$w/old-whitelist" > "$w/whitelist-delta"
-    "$w/helper" apply-nft-set-update "$generation" < "$w/whitelist-delta"
+    apply_fakeip_whitelist_replacement "$w/new-whitelist"
+    [ "$("$w/helper" nft-generation)" = "$generation" ]
+    "$nft" -a list chain inet clash CLASH_GROUPED | cmp - "$w/grouped-before-whitelist"
+    "$nft" -a list chain inet clash CLASH_MARK | cmp - "$w/plain-before-whitelist"
+    apply_fakeip_whitelist_replacement /dev/null
+    if "$nft" list set inet clash fakeip_whitelist | grep -Fq "elements ="; then
+        echo "Empty Fake-IP list did not clear the live set" >&2
+        exit 1
+    fi
+    apply_fakeip_whitelist_replacement "$w/old-whitelist"
     capture_table before-refresh
     "$w/helper" grouped-refresh-batch "$w/old" "$w/new" "$w/before-refresh.json" > "$w/refresh"
     if grep -Eq "^(add|delete) (set|element) inet clash fp_000000000000\b" "$w/refresh"; then
@@ -83,7 +102,6 @@ unshare -Urn sh -eu -c '
         exit 1
     fi
     nft() { command "$nft" "$@"; }
-    . "$w/replacement"
     render_bypass_set_replacement fakeip_whitelist "$w/new-whitelist" "$w"
     cat "$w/bypass-replacement.nft" >> "$w/refresh"
     cp "$w/refresh" "$w/rejected"

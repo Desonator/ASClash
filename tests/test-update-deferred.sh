@@ -25,7 +25,7 @@ sed -n -e '/^update_rules() {/,/^}/p' \
     -e '/^fakeip_whitelist_source_key() {/,/^}/p' \
     -e '/^refresh_fakeip_whitelist_file_impl() {/,/^}/p' \
     -e '/^apply_fakeip_whitelist_replacement() (/,/^)/p' \
-    -e '/^render_bypass_set_replacement() {/,/^}/p' \
+    -e '/^plan_fakeip_whitelist_update() {/,/^}/p' \
     -e '/^update_fakeip_whitelist_sets() {/,/^}/p' "$RULES_SCRIPT" |
     sed "s@/tmp/clash@$TEST_DIR@g; s@/opt/clash/lst@$TEST_DIR/lst@g" > "$TEST_DIR/update-function.sh"
 
@@ -177,17 +177,34 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     FAKEIP_WHITELIST_IPS_FILE="$TEST_DIR/whitelist-ips"
     printf '%s\n' '192.0.2.0/24' > "$FAKEIP_WHITELIST_IPS_FILE"
     printf '%s\n' previous-plain > "$FAKEIP_WHITELIST_DIGEST_FILE"
+    ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/plain-helper"
+    cat > "$ASCLASH_PROVIDER_GO_HELPER" <<'EOF'
+#!/bin/sh
+[ "$1" = plan-fakeip-whitelist-update ] || exit 1
+grep -Fq '"auto-merge":true' || exit 1
+printf '%s\n' 'set fakeip_whitelist' '3221225984 3221226239'
+EOF
+    chmod +x "$ASCLASH_PROVIDER_GO_HELPER"
+    profile_run() {
+        if [ "$1" != plain_nft ]; then
+            shift
+            "$@"
+            return $?
+        fi
+        [ "$5:$6:$7" = "$ASCLASH_PROVIDER_GO_HELPER:apply-nft-set-update:1" ] || exit 2
+        [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] || exit 2
+        grep -Fxq 'set fakeip_whitelist' || exit 2
+        printf 'submit\n' >> "$TEST_DIR/plain-submissions"
+        return "${plain_submit_rc:-0}"
+    }
     nft() {
         case "$*" in
             '-t list chain inet clash CLASH_MARK')
                 printf '%s\n' 'comment "asclash-fake-ip:198.18.0.0/15|whitelist"' ;;
             '-t list set inet clash fakeip_whitelist') return 0 ;;
-            '-a -t list table inet clash')
-                printf '%s\n' 'set fakeip_whitelist { # handle 1' 'type ipv4_addr' 'flags interval' 'auto-merge' '}' ;;
-            "-f $TEST_DIR/"*)
-                [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] || exit 2
-                printf 'submit\n' >> "$TEST_DIR/plain-submissions"
-                return "${plain_submit_rc:-0}" ;;
+            '-a -j -s -t list set inet clash fakeip_whitelist')
+                [ "${fail_set_read:-false}" = false ] || return 1
+                printf '%s\n' '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","flags":["interval"],"auto-merge":true}}]}' ;;
             *) printf '%s\n' "$*" >> "$TEST_DIR/unexpected-nft"; return 1 ;;
         esac
     }
@@ -197,18 +214,14 @@ sh "$TEST_DIR/test.sh" "$TEST_DIR/update-function.sh"
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = previous-plain ]
     [ ! -e "$TEST_DIR/plain-submissions" ]
     ASCLASH_UPDATE_DEFERRED=false
-    awk() {
-        [ "${fail_awk:-false}" = false ] || return 1
-        command awk "$@"
-    }
-    fail_awk=true
+    fail_set_read=true
     if update_fakeip_whitelist_sets; then exit 1; fi
     [ "$progress" = failed ]
     [ ! -s "$TEST_DIR/unexpected-nft" ]
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = previous-plain ]
     [ ! -e "$TEST_DIR/plain-submissions" ]
 
-    fail_awk=false
+    fail_set_read=false
     verify_live_fakeip_whitelist() { [ -e "$TEST_DIR/plain-live" ]; }
     plain_submit_rc=143
     if update_fakeip_whitelist_sets; then exit 1; fi

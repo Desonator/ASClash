@@ -43,9 +43,26 @@ for fn in prepare_firewall_config_snapshot with_firewall_config_snapshot start_u
     sed -n "/^$fn() {/,/^}/p" "$rules"
 done | sed "s@/tmp/clash@$work/runtime@g; s@/opt/clash/lib/grouped-go/cidr-intersect@$helper@g" > "$work/functions"
 sed -n -e '/^apply_fakeip_whitelist_replacement() (/,/^)/p' \
-    -e '/^render_bypass_set_replacement() {/,/^}/p' "$rules" |
+    -e '/^plan_fakeip_whitelist_update() {/,/^}/p' "$rules" |
     sed "s@/tmp/clash@$work/runtime@g" >> "$work/functions"
 . "$work/functions"
+ASCLASH_PROVIDER_GO_HELPER="$work/nft-helper"
+cat > "$ASCLASH_PROVIDER_GO_HELPER" <<'EOF'
+#!/bin/sh
+case "$1" in
+    plan-fakeip-whitelist-update)
+        grep -Fq '"auto-merge":true' || exit 1
+        printf '%s\n' 'set fakeip_whitelist'
+        cat "$2"
+        ;;
+    apply-nft-set-update)
+        [ "$2" = 1 ] || exit 1
+        cat > "${0%/*}/plain-applied"
+        ;;
+    *) exec "${0%/*}/cidr-intersect" "$@" ;;
+esac
+EOF
+chmod +x "$ASCLASH_PROVIDER_GO_HELPER"
 
 CONFIG_FILE="$work/live.yaml"
 cp "$work/config" "$CONFIG_FILE"
@@ -105,9 +122,8 @@ nft() {
         return
     fi
     case "$1" in
-        -a) printf '%s\n' 'set fakeip_whitelist { # handle 1' 'type ipv4_addr' 'flags interval' 'auto-merge' '}' ;;
+        -a) printf '%s\n' '{"nftables":[{"set":{"family":"inet","table":"clash","name":"fakeip_whitelist","type":"ipv4_addr","flags":["interval"],"auto-merge":true}}]}' ;;
         -t) [ "$*" = '-t list set inet clash fakeip_whitelist' ] ;;
-        -f) cp "$2" "$work/plain-applied" ;;
         *) return 1 ;;
     esac
 }
@@ -116,7 +132,8 @@ start_unlocked
 restart_unlocked
 run_update_cycle update ready
 with_firewall_config_snapshot report update_fakeip_whitelist_sets
-grep -Fxq 'add element inet clash fakeip_whitelist { 192.0.2.1/32 }' "$work/plain-applied"
+grep -Fxq 'set fakeip_whitelist' "$work/plain-applied"
+grep -Fxq '192.0.2.1/32' "$work/plain-applied"
 cp "$work/plain-applied" "$work/plain-before"
 with_firewall_config_snapshot quiet rule_provider_files_ready --report
 with_firewall_config_snapshot quiet capture_restart_reuse_sources > "$work/reuse"

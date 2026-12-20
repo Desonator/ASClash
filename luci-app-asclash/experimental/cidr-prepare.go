@@ -4539,15 +4539,27 @@ func run(args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(cache)
 	}
-	if len(args) == 2 && args[0] == "plan-grouped-whitelist-update" {
+	if len(args) == 3 && args[0] == "plan-fakeip-whitelist-update" {
 		if readLiveNftIPv4Ranges == nil {
 			return fmt.Errorf("nft whitelist updates require Linux")
+		}
+		const name = "fakeip_whitelist"
+		live, err := readNftClashSnapshot(os.Stdin)
+		if err != nil {
+			return err
+		}
+		merge, err := readNftAutoMerge(args[2])
+		if err != nil {
+			return err
+		}
+		if _, err := nftIPv4SetMetadata(live.sets, name, merge); err != nil {
+			return err
 		}
 		ranges, err := readRanges(args[1])
 		if err != nil {
 			return err
 		}
-		sets := map[string][]ipv4Range{"fakeip_whitelist": ranges}
+		sets := map[string][]ipv4Range{name: ranges}
 		return planNftSetChanges(sets, os.Stdout, readLiveNftIPv4Ranges, func() (int64, error) {
 			return nftRebuildAvailable("/proc/meminfo")
 		}, make(map[string]string))

@@ -5092,20 +5092,41 @@ verify_live_fakeip_whitelist() (
     [ "$after" = "$generation" ]
 )
 
+plan_fakeip_whitelist_update() {
+    local entries="$1" stage="$2" helper="$3" text_snapshot=""
+    nft -a -j -s -t list set inet clash fakeip_whitelist > "$stage/whitelist-set.json" || return 1
+    if ! grep -Eq '"auto-merge"[[:space:]]*:' "$stage/whitelist-set.json"; then
+        text_snapshot="$stage/whitelist-set.text"
+        nft -a -s -t list set inet clash fakeip_whitelist > "$text_snapshot" || return 1
+    fi
+    GOMAXPROCS=1 GOGC=25 "$helper" plan-fakeip-whitelist-update "$entries" "$text_snapshot" \
+        < "$stage/whitelist-set.json" > "$stage/transaction"
+}
+
 apply_fakeip_whitelist_replacement() (
     local entries="$1" stage generation submit_rc=0
+    local helper="${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}"
     bypass_set_memory_available "$entries" || exit 75
     stage=$(mktemp -d /tmp/clash/.fakeip-whitelist.XXXXXX) || exit 1
     trap 'rm -rf "$stage"' EXIT
     trap 'exit 1' HUP INT TERM
     generation=$(grouped_nft_generation nft-generation) || exit 1
-    render_bypass_set_replacement fakeip_whitelist "$entries" "$stage" || exit 1
+    plan_fakeip_whitelist_update "$entries" "$stage" "$helper" || exit "$?"
     [ "$(grouped_nft_generation nft-generation)" = "$generation" ] || exit 1
-    rm -f "$FAKEIP_WHITELIST_DIGEST_FILE" || exit 1
-    profile_run plain_nft nft -f "$stage/bypass-replacement.nft" || submit_rc=$?
+    [ -s "$stage/transaction" ] || exit 0
+    if [ -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] &&
+       ! mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$stage/previous-whitelist"; then
+        exit 1
+    fi
+    profile_run plain_nft env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+        < "$stage/transaction" || submit_rc=$?
     if [ "$submit_rc" -gt 128 ]; then
         warn "Fake-IP whitelist nft submission was interrupted; active set contents are unconfirmed"
     elif [ "$submit_rc" -ne 0 ]; then
+        if [ -f "$stage/previous-whitelist" ] &&
+           ! mv -f "$stage/previous-whitelist" "$FAKEIP_WHITELIST_DIGEST_FILE"; then
+            warn "Could not restore the previous Fake-IP whitelist confirmation"
+        fi
         warn "Failed to update nft fakeip_whitelist set; previous set contents were preserved"
     fi
     [ "$submit_rc" -eq 0 ]
@@ -6514,7 +6535,7 @@ try_grouped_refresh_transaction() (
         set_only=true
         : > "$stage/transaction" || exit 1
         if [ "$whitelist_entries" != /dev/null ]; then
-            GOMAXPROCS=1 GOGC=25 "$helper" plan-grouped-whitelist-update "$whitelist_entries" > "$stage/transaction" || plan_rc=$?
+            plan_fakeip_whitelist_update "$whitelist_entries" "$stage" "$helper" || plan_rc=$?
             [ "$plan_rc" -ne 75 ] || exit 75
             if [ "$plan_rc" -ne 0 ]; then
                 warn "Could not prepare atomic Fake-IP whitelist update; keeping the active policy"
