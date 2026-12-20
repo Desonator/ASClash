@@ -303,7 +303,7 @@ func TestStageNftRebuildDefersBeforeWritingWholeBatch(t *testing.T) {
 	}
 }
 
-func TestPlanNftSetUpdatePreservesRulesAndBuildsInverse(t *testing.T) {
+func TestPlanNftSetUpdatePreservesRules(t *testing.T) {
 	batch := func(cidr string) string {
 		var text strings.Builder
 		text.WriteString("add table inet clash\n")
@@ -323,32 +323,28 @@ func TestPlanNftSetUpdatePreservesRulesAndBuildsInverse(t *testing.T) {
 		"ip saddr @fakeip_whitelist ip daddr @fp_aaaaaaaaaaaa return # handle 4\n }\n}\n"
 	old, _ := parseCanonicalIPv4Range("192.0.2.1")
 	read := func(string) ([]ipv4Range, error) { return []ipv4Range{old}, nil }
-	var forward, reverse bytes.Buffer
+	var forward bytes.Buffer
 	plan := func(candidate string, available int64) error {
 		return planNftSetUpdate(strings.NewReader(candidate), strings.NewReader(live), shape,
-			&forward, &reverse, read, func() (int64, error) { return available, nil }, make(map[string]string))
+			&forward, read, func() (int64, error) { return available, nil }, make(map[string]string))
 	}
 	if err := plan(input, 32768); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"direct_subnets", "proxy_servers", "fakeip_whitelist", "fp_aaaaaaaaaaaa"} {
-		for _, transaction := range []string{forward.String(), reverse.String()} {
-			if !strings.Contains(transaction, "create set inet clash "+name+" {") ||
-				!strings.Contains(transaction, "delete set inet clash asclash_delta_"+name) {
-				t.Fatalf("missing replacement for %s in %q", name, transaction)
-			}
+		if !strings.Contains(forward.String(), "create set inet clash "+name+" {") ||
+			!strings.Contains(forward.String(), "delete set inet clash asclash_delta_"+name) {
+			t.Fatalf("missing replacement for %s in %q", name, &forward)
 		}
 	}
 	if !strings.Contains(forward.String(), "@asclash_delta_direct_subnets ip daddr @asclash_delta_proxy_servers") ||
 		!strings.Contains(forward.String(), `comment "@fakeip_whitelist"`) ||
 		!strings.Contains(forward.String(), "counter packets 15 bytes 600") ||
-		!strings.Contains(forward.String(), "add element inet clash direct_subnets { 192.0.2.2 }") ||
-		!strings.Contains(reverse.String(), "add element inet clash direct_subnets { 192.0.2.1 }") {
-		t.Fatalf("unexpected forward or reverse transaction: %s\n%s", &forward, &reverse)
+		!strings.Contains(forward.String(), "add element inet clash direct_subnets { 192.0.2.2 }") {
+		t.Fatalf("unexpected set transaction: %s", &forward)
 	}
 	forward.Reset()
-	reverse.Reset()
-	if err := plan(batch("192.0.2.1"), 32768); err != nil || forward.Len() != 0 || reverse.Len() != 0 {
+	if err := plan(batch("192.0.2.1"), 32768); err != nil || forward.Len() != 0 {
 		t.Fatalf("unchanged sets produced a transaction: %v", err)
 	}
 	if err := plan(input+"add chain inet clash changed\n", 32768); err == nil {
@@ -375,10 +371,10 @@ func TestNftSetDigestCacheIsBoundToGeneration(t *testing.T) {
 		reads++
 		return []ipv4Range{live}, nil
 	}
-	var forward, reverse bytes.Buffer
+	var forward bytes.Buffer
 	plan := func(confirmed map[string]string) error {
 		return planNftSetUpdate(strings.NewReader(batch), strings.NewReader(""), shape,
-			&forward, &reverse, read, func() (int64, error) { return 32768, nil }, confirmed)
+			&forward, read, func() (int64, error) { return 32768, nil }, confirmed)
 	}
 	path := filepath.Join(t.TempDir(), "digests")
 	cache := loadNftSetDigestCache(path, "21")
@@ -396,9 +392,11 @@ func TestNftSetDigestCacheIsBoundToGeneration(t *testing.T) {
 		t.Fatalf("warm plan read the kernel or emitted work: reads=%d err=%v", reads, err)
 	}
 	live = foreign
-	if err := plan(loadNftSetDigestCache(path, "22").Sets); err != nil || reads != 2 ||
-		!strings.Contains(reverse.String(), "192.0.2.2") {
-		t.Fatalf("generation change did not refresh rollback evidence: reads=%d err=%v", reads, err)
+	newCache := loadNftSetDigestCache(path, "22")
+	if err := plan(newCache.Sets); err != nil || reads != 2 ||
+		newCache.Sets[name] != nftRangeDigest([]ipv4Range{foreign}) ||
+		!strings.Contains(forward.String(), "192.0.2.1") {
+		t.Fatalf("generation change did not refresh the live set: reads=%d err=%v", reads, err)
 	}
 }
 

@@ -1025,7 +1025,7 @@ func nftRebuildShape(input io.Reader, keepEntries bool) (string, map[string][]ip
 
 type nftSetChange struct {
 	name, temporary string
-	before, after   []ipv4Range
+	after           []ipv4Range
 }
 
 type nftSetRuleChange struct {
@@ -1071,7 +1071,7 @@ func nftSetUpdateRules(input io.Reader, changes []nftSetChange) ([]nftSetRuleCha
 	return rules, scanner.Err()
 }
 
-func writeNftSetUpdate(output io.Writer, changes []nftSetChange, rules []nftSetRuleChange, rollback bool) error {
+func writeNftSetUpdate(output io.Writer, changes []nftSetChange, rules []nftSetRuleChange) error {
 	w := bufio.NewWriter(output)
 	for _, change := range changes {
 		fmt.Fprintf(w, "create set inet clash %s { type ipv4_addr; flags interval; }\n", change.temporary)
@@ -1082,9 +1082,6 @@ func writeNftSetUpdate(output io.Writer, changes []nftSetChange, rules []nftSetR
 	var storage [31]byte
 	for _, change := range changes {
 		intervals := change.after
-		if rollback {
-			intervals = change.before
-		}
 		fmt.Fprintf(w, "delete set inet clash %s\ncreate set inet clash %s { %s }\n", change.name, change.name, nftIntervalSetOptions)
 		// nftables 1.0.2 silently drops elements embedded in create set.
 		if len(intervals) == 0 {
@@ -1131,7 +1128,7 @@ func nftRangeDigest(ranges []ipv4Range) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-func planNftSetUpdate(candidate, live io.Reader, expectedShape string, forward, reverse io.Writer,
+func planNftSetUpdate(candidate, live io.Reader, expectedShape string, forward io.Writer,
 	readSet nftIPv4RangeReader, available func() (int64, error), confirmed map[string]string) error {
 	shape, sets, err := nftRebuildShape(candidate, true)
 	if err != nil {
@@ -1147,8 +1144,8 @@ func planNftSetUpdate(candidate, live io.Reader, expectedShape string, forward, 
 		if err != nil {
 			return err
 		}
-		// Charge both files and budget kernel allocation for the larger batch.
-		required := 16384 + (768*int64(max(nextEntries, oldEntries))+32*int64(nextEntries+oldEntries)+1023)/1024
+		// Charge the forward batch and the larger live or replacement set.
+		required := 16384 + (768*int64(max(nextEntries, oldEntries))+32*int64(nextEntries)+1023)/1024
 		if kib < required {
 			return errNftRebuildMemory
 		}
@@ -1170,7 +1167,7 @@ func planNftSetUpdate(candidate, live io.Reader, expectedShape string, forward, 
 		if slices.Equal(next, previous) {
 			continue
 		}
-		changes = append(changes, nftSetChange{name, "asclash_delta_" + name, previous, next})
+		changes = append(changes, nftSetChange{name, "asclash_delta_" + name, next})
 		nextEntries += len(next)
 		oldEntries += len(previous)
 	}
@@ -1184,10 +1181,7 @@ func planNftSetUpdate(candidate, live io.Reader, expectedShape string, forward, 
 	if err != nil {
 		return err
 	}
-	if err := writeNftSetUpdate(forward, changes, rules, false); err != nil {
-		return err
-	}
-	if err := writeNftSetUpdate(reverse, changes, rules, true); err != nil {
+	if err := writeNftSetUpdate(forward, changes, rules); err != nil {
 		return err
 	}
 	return check()
@@ -4573,7 +4567,7 @@ func run(args []string) error {
 		}
 		return err
 	}
-	if len(args) == 8 && args[0] == "plan-nft-set-update" {
+	if len(args) == 7 && args[0] == "plan-nft-set-update" {
 		live, err := os.Open(args[1])
 		if err != nil {
 			return err
@@ -4584,14 +4578,9 @@ func run(args []string) error {
 			return err
 		}
 		defer forward.Close()
-		reverse, err := os.Create(args[4])
-		if err != nil {
-			return err
-		}
-		defer reverse.Close()
-		cache := loadNftSetDigestCache(args[6], args[7])
-		err = planNftSetUpdate(os.Stdin, live, args[2], forward, reverse, readLiveNftIPv4Ranges, func() (int64, error) {
-			return nftRebuildAvailable(args[5])
+		cache := loadNftSetDigestCache(args[5], args[6])
+		err = planNftSetUpdate(os.Stdin, live, args[2], forward, readLiveNftIPv4Ranges, func() (int64, error) {
+			return nftRebuildAvailable(args[4])
 		}, cache.Sets)
 		if err != nil {
 			return err

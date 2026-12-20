@@ -608,6 +608,9 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         echo "DIRECT fixture did not reorder the live declarations" >&2; exit 1
     fi
     ASCLASH_PROFILE_FILE="$w/selective/profile"
+    ip link add clash-tun type dummy
+    ip link set clash-tun up
+    setup_routing_rules
     : > "$ASCLASH_PROFILE_FILE"
     for file in "$firewall_config_snapshot/direct-subnets" "$FAKEIP_WHITELIST_IPS_FILE" "$w/state/fakeip_port_group_set_0123456789ab.cidr"; do
         printf "192.0.2.2\n" > "$file"
@@ -615,30 +618,18 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     printf "selective-after\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     [ "$firewall_nft_result" = sets ]
-    [ -n "$NFT_PREVIOUS_DELTA_GENERATION" ]
-    rollback_chain=$(cat "$NFT_REBUILD_PENDING/delta-rollback-chain")
-    command nft list chain inet clash "$rollback_chain" >/dev/null
+    [ -z "$NFT_PREVIOUS_TABLE_SNAPSHOT" ]
     summarize_profile | grep -Fxq "nft|sets|changed|1"
     for name in direct_subnets proxy_servers fakeip_whitelist fp_0123456789ab; do
         command nft list set inet clash "$name" | grep -Fq "192.0.2.2"
     done
-    # Apply the actual inverse before publishing the new baseline.
-    command nft -f "$NFT_PREVIOUS_TABLE_SNAPSHOT"
-    if command nft list chain inet clash "$rollback_chain" 2>/dev/null; then exit 1; fi
-    for name in direct_subnets proxy_servers fakeip_whitelist fp_0123456789ab; do
-        command nft list set inet clash "$name" | grep -Fq "192.0.2.1"
-    done
-    : > "$ASCLASH_PROFILE_FILE"
-    apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
-    [ -n "$NFT_PREVIOUS_DELTA_GENERATION" ]
-    rollback_chain=$(cat "$NFT_REBUILD_PENDING/delta-rollback-chain")
+    finish_firewall_rebuild_routing "$firewall_nft_result" mixed
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
-    if command nft list chain inet clash "$rollback_chain" 2>/dev/null; then exit 1; fi
     remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
     old_generation=$(grouped_nft_generation nft-generation)
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     [ "$firewall_nft_result" = unchanged ]
-    [ "$NFT_PREVIOUS_DELTA_GENERATION" = "$old_generation" ]
+    [ -z "$NFT_PREVIOUS_TABLE_SNAPSHOT" ]
     [ "$(grouped_nft_generation nft-generation)" = "$old_generation" ]
     summarize_profile | grep -Fxq "nft|unchanged|identical|1"
     grep -Fq "\"Generation\":\"$old_generation\"" "$w/state/nft-set-digests"
@@ -659,6 +650,13 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     grep -Fq "\"Generation\":\"$foreign_generation\"" "$w/state/nft-set-digests"
     [ "$(grouped_nft_generation nft-generation)" != "$foreign_generation" ]
     if command nft list set inet clash direct_subnets | grep -Fq "198.51.100.17"; then exit 1; fi
+    teardown_routing_rules
+    apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
+    [ "$firewall_nft_result" = full ]
+    [ -s "$NFT_PREVIOUS_TABLE_SNAPSHOT" ]
+    finish_firewall_rebuild_routing "$firewall_nft_result" mixed
+    publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+    remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
     # Move the second rule to the head without adding or deleting any expression.
     command nft -a -s list chain inet clash CLASH_MARK > "$w/mark-before"
     awk '\''/# handle [0-9]+$/ && /^\t\t/ && ++rule == 2 {
@@ -670,13 +668,13 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     command nft -f "$w/reorder-rules.nft"
     : > "$ASCLASH_PROFILE_FILE"
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
-    [ -z "$NFT_PREVIOUS_DELTA_GENERATION" ]
+    [ "$firewall_nft_result" = full ]
     summarize_profile | grep -Fxq "nft|full|live-shape-changed|1"
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
     command nft add chain inet clash structural_drift
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
-    [ -z "$NFT_PREVIOUS_DELTA_GENERATION" ]
+    [ "$firewall_nft_result" = full ]
     if command nft list chain inet clash structural_drift >/dev/null 2>&1; then exit 1; fi
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
@@ -685,7 +683,7 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     mv "$w/old-baseline" "$w/state/nft-rebuild-shape"
     : > "$ASCLASH_PROFILE_FILE"
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
-    [ -z "$NFT_PREVIOUS_DELTA_GENERATION" ]
+    [ "$firewall_nft_result" = full ]
     summarize_profile | grep -Fxq "nft|full|baseline-format|1"
 
     # A new fw4 port forward can match CIDR interception on its original

@@ -91,7 +91,6 @@ NFT_FAILURE_TRACKER=""
 NFT_PREVIOUS_TABLE_SNAPSHOT=""
 NFT_PREVIOUS_TUN_FORWARD="false"
 NFT_REBUILD_PENDING=""
-NFT_PREVIOUS_DELTA_GENERATION=""
 NFT_ROLLBACK_TABLE_HANDLE=""
 nft_rebuild_live_shape() {
     local stage="$1" tables
@@ -133,7 +132,7 @@ remember_nft_rebuild_shape() {
         generation=$(cat "$stage/expected-generation") &&
         [ "$(grouped_nft_generation nft-generation)" = "$generation" ] && {
             # The set planner already verified the saved shape at this generation.
-            if [ "$NFT_PREVIOUS_DELTA_GENERATION" = "$generation" ] && [ -s "$baseline" ] &&
+            if [ -s "$baseline" ] &&
                [ -f "$stage/transaction" ] && [ ! -s "$stage/transaction" ]; then
                 return 0
             fi
@@ -145,7 +144,7 @@ remember_nft_rebuild_shape() {
 }
 
 prepare_nft_set_update() {
-    local stage="$1" previous="$2" generation="$3" helper="$4"
+    local stage="$1" generation="$2" helper="$3"
     local baseline=/tmp/clash/nft-rebuild-shape version shape live current rc=0
     local digests=/tmp/clash/nft-set-digests
     nft_full_reason=baseline-format
@@ -161,28 +160,16 @@ prepare_nft_set_update() {
     nft_delta_table_handle=$(read_nft_clash_table_handle < "$stage/live-rules") || return 6
     nft_full_reason=set-plan-unsupported
     GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-set-update "$stage/live-rules" "$shape" \
-        "$stage/delta" "$stage/delta-reverse" /proc/meminfo "$digests" "$generation" \
+        "$stage/delta" /proc/meminfo "$digests" "$generation" \
         < "$stage/transaction" > "$stage/digests" || rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
-    stage_nft_delta_rollback_chain "$stage" || return 1
+    nft_full_reason=policy-routing-unconfirmed
+    policy_routes_match_mode "$PROXY_MODE" || return 6
     [ "$(grouped_nft_generation nft-generation)" = "$generation" ] || return 1
     # This file proves the pre-submit contents only. A successful transaction
     # advances the generation, so the next planner cannot reuse those digests.
     mv -f "$stage/digests" "$digests" || :
-    snapshot_nft_policy_routes > "$previous.routes" &&
-        mv -f "$stage/delta-reverse" "$previous" &&
-        mv -f "$stage/delta" "$stage/transaction" || return 1
-    NFT_PREVIOUS_TABLE_SNAPSHOT="$previous"
-}
-stage_nft_delta_rollback_chain() {
-    local stage="$1" suffix="${1##*.}" chain
-    [ -s "$stage/delta" ] || return 0
-    case "$suffix" in ''|*[!a-zA-Z0-9]*) return 1 ;; esac
-    chain="asclash_delta_$suffix"
-    # A replacement table cannot satisfy the inverse batch's deletion.
-    printf 'create chain inet clash %s\n' "$chain" >> "$stage/delta" &&
-        printf 'delete chain inet clash %s\n' "$chain" >> "$stage/delta-reverse" &&
-        printf '%s\n' "$chain" > "$stage/delta-rollback-chain"
+    mv -f "$stage/delta" "$stage/transaction"
 }
 
 nft_stage_command() {
@@ -3646,25 +3633,6 @@ rollback_nft_rules() {
     local nft_rebuild_batch current_proxy_mode rc=0 guard_staged=false
     NFT_FAILURE_TRACKER=""
     [ -n "$1" ] && rm -f "$1"
-    if [ -n "${NFT_PREVIOUS_DELTA_GENERATION:-}" ]; then
-        if [ "$(grouped_nft_generation nft-generation)" = "$NFT_PREVIOUS_DELTA_GENERATION" ] &&
-           { [ ! -s "$previous_snapshot" ] || command nft -f "$previous_snapshot"; }; then
-            if [ "$restore_policy" != true ] || finish_nft_rollback_routing "$previous_snapshot.routes" false; then
-                rm -f "$previous_snapshot" "$previous_snapshot.routes"
-                msg "Restored the previous nftables sets after the failed update"
-            fi
-        else
-            if [ "$restore_policy" = true ] && ! protect_nft_rollback; then
-                warn "CRITICAL: Could not block traffic after the nftables set rollback was refused"
-            fi
-            warn "CRITICAL: Could not roll back the nftables set update; snapshot preserved at $previous_snapshot"
-        fi
-        rm -f /tmp/clash/nft-rebuild-shape
-        NFT_PREVIOUS_TABLE_SNAPSHOT=""
-        NFT_PREVIOUS_DELTA_GENERATION=""
-        NFT_ROLLBACK_TABLE_HANDLE=""
-        return 1
-    fi
     case "${NFT_ROLLBACK_TABLE_HANDLE:-}" in
         ''|*[!0-9]*)
             warn "CRITICAL: Could not identify the active nftables table for rollback; snapshot preserved at $previous_snapshot"
@@ -3966,7 +3934,6 @@ apply_nft_rules_impl() {
     local previous_snapshot="/tmp/clash/inet_clash_previous.$$"
     NFT_PREVIOUS_TABLE_SNAPSHOT=""
     NFT_PREVIOUS_TUN_FORWARD="false"
-    NFT_PREVIOUS_DELTA_GENERATION=""
     NFT_ROLLBACK_TABLE_HANDLE=""
     mkdir -p /tmp/clash || return 1
     generation=$(grouped_nft_generation nft-generation) || return 1
@@ -4013,8 +3980,10 @@ apply_nft_rules_impl() {
                 if ! GOMAXPROCS=1 GOGC=25 "$helper" nft-rebuild-shape < "$nft_rebuild_batch" > "$nft_rebuild_dir/shape" 2>/dev/null; then
                     rm -f "$nft_rebuild_dir/shape"
                 fi
-                if [ -n "$classify" ] && [ "$nft_rebuild_replace_table" = true ] && [ -s "$nft_rebuild_dir/shape" ]; then
-                    prepare_nft_set_update "$nft_rebuild_dir" "$previous_snapshot" "$generation" "$helper" || prepare_rc=$?
+                if [ -n "$classify" ] && [ "$nft_rebuild_replace_table" = true ] && [ -s "$nft_rebuild_dir/shape" ] &&
+                   [ "$suspend_device_bypass" = false ] &&
+                   ! printf '%s\n' "$tables" | grep -Fxq 'table inet asclash_delta_rollback_guard'; then
+                    prepare_nft_set_update "$nft_rebuild_dir" "$generation" "$helper" || prepare_rc=$?
                     if [ "$prepare_rc" -eq 0 ]; then
                         delta=true
                     elif [ "$prepare_rc" -eq 6 ]; then
@@ -4056,7 +4025,6 @@ apply_nft_rules_impl() {
                     fi
                     if [ "$commit_rc" -eq 0 ]; then
                         if [ "$delta" = true ]; then
-                            NFT_PREVIOUS_DELTA_GENERATION="$expected_generation"
                             NFT_ROLLBACK_TABLE_HANDLE="$nft_delta_table_handle"
                         else
                             if [ "$(grouped_nft_generation nft-generation)" = "$expected_generation" ] &&
@@ -4174,22 +4142,8 @@ publish_nft_rebuild_device_bypass() {
     warn "Device bypass requires an independent TCP/UDP DNS listener and a known LAN interface" || :
 }
 
-finish_nft_delta_rebuild() {
-    local dir="$1" chain expected next
-    [ -f "$dir/delta-rollback-chain" ] || return 0
-    IFS= read -r chain < "$dir/delta-rollback-chain" && [ -n "$chain" ] || return 1
-    expected=$(cat "$dir/expected-generation") || return 1
-    next=$(grouped_nft_generation nft-next-generation) || return 1
-    [ "$(grouped_nft_generation nft-generation)" = "$expected" ] || return 1
-    command nft delete chain inet clash "$chain" || return 1
-    [ "$(grouped_nft_generation nft-generation)" = "$next" ] || return 1
-    printf '%s\n' "$next" > "$dir/expected-generation" &&
-        rm -f "$dir/delta-rollback-chain"
-}
-
 publish_nft_rebuild_grouped_files() {
     local dir="$1" file staged expected_generation rc=0
-    finish_nft_delta_rebuild "$dir" || return 1
     if [ -s "$dir/grouped-message" ]; then
         expected_generation=$(cat "$dir/expected-generation") && [ -n "$expected_generation" ] || return 1
         verify_live_grouped_policy "$dir" "$dir/fakeip_port_groups.nft" \
@@ -5789,7 +5743,7 @@ apply_firewall_policy() {
 
     set_list_progress "applying"
     msg "DEBUG: Using nftables for traffic redirection"
-    local rebuild_confirmed=true apply_rc firewall_nft_result=unknown previous_proxy_mode="" rebuild_failure=""
+    local rebuild_confirmed=true apply_rc firewall_nft_result=unknown previous_proxy_mode=""
     if [ "$reason" = update ]; then
         previous_proxy_mode=$(active_nft_proxy_mode) || previous_proxy_mode=""
     fi
@@ -5797,17 +5751,8 @@ apply_firewall_policy() {
         if ! rm -f "$PROXY_SERVERS_APPLIED_FILE" "$GROUPED_REFRESH_POLICY_FILE"; then
             warn "Could not invalidate the previous firewall confirmations"
         fi
-        if ! profile_run firewall_policy_routing setup_routing_rules "$previous_proxy_mode"; then
-            rebuild_failure="Policy-routing setup failed"
-        elif ! remove_nft_delta_rollback_guard; then
-            rebuild_failure="Could not remove the delta rollback traffic guard"
-        elif ! publish_nft_rebuild_device_bypass "$NFT_REBUILD_PENDING"; then
-            rebuild_failure="Could not record device bypass suspension"
-        fi
-        if [ -n "$rebuild_failure" ]; then
-            warn "$rebuild_failure; rolling back nftables rules"
-            teardown_routing_rules || warn "Could not clean up policy routes before rollback"
-            rollback_nft_rules "" true
+        if ! finish_firewall_rebuild_routing "$firewall_nft_result" "$previous_proxy_mode"; then
+            discard_requested_list_result
             rm -rf "$NFT_REBUILD_PENDING"
             NFT_REBUILD_PENDING=""
             set_list_progress "failed"
@@ -5842,7 +5787,6 @@ apply_firewall_policy() {
         [ -z "$NFT_PREVIOUS_TABLE_SNAPSHOT" ] ||
             rm -f "$NFT_PREVIOUS_TABLE_SNAPSHOT" "$NFT_PREVIOUS_TABLE_SNAPSHOT.routes"
         NFT_PREVIOUS_TABLE_SNAPSHOT=""
-        NFT_PREVIOUS_DELTA_GENERATION=""
         NFT_ROLLBACK_TABLE_HANDLE=""
     else
         apply_rc=$?
@@ -5904,6 +5848,30 @@ apply_firewall_policy() {
             remember_grouped_refresh_policy
         fi
     fi
+}
+
+finish_firewall_rebuild_routing() {
+    local nft_result="$1" previous_proxy_mode="$2" failure=""
+    if [ "$nft_result" = sets ] || [ "$nft_result" = unchanged ]; then
+        # A set update leaves routing alone. A concurrent change must never
+        # cause an inverse set update against a newer policy.
+        profile_run firewall_policy_routing policy_routes_match_mode "$PROXY_MODE" && return 0
+        rm -f /tmp/clash/nft-rebuild-shape
+        protect_nft_rollback || warn "CRITICAL: Could not block traffic after a policy-routing change"
+        warn "Policy routing changed during the nftables set update"
+        return 1
+    fi
+    if ! profile_run firewall_policy_routing setup_routing_rules "$previous_proxy_mode"; then
+        failure="Policy-routing setup failed"
+    elif ! remove_nft_delta_rollback_guard; then
+        failure="Could not remove the rollback traffic guard"
+    elif ! publish_nft_rebuild_device_bypass "$NFT_REBUILD_PENDING"; then
+        failure="Could not record device bypass suspension"
+    fi
+    [ -n "$failure" ] || return 0
+    warn "$failure; rolling back nftables rules"
+    teardown_routing_rules || warn "Could not clean up policy routes before rollback"
+    rollback_nft_rules "" true
 }
 
 write_firewall_hook_file() {
