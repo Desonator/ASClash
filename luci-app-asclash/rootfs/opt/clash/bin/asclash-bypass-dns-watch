@@ -26,18 +26,27 @@ for arg do
 done
 
 guard_table=
+guard_handle=
 if [ "$lan" = true ]; then
     case "$port" in ''|0*|*[!0-9]*|??????*) exit 1 ;; esac
     [ "$port" -gt 53 ] && [ "$port" -le 65535 ] || exit 1
 fi
 
 remove_guard() {
-    [ -n "$guard_table" ] || return 0
-    local attempt tables
+    [ -n "$guard_handle" ] || return 0
+    local attempt tables snapshot current
     for attempt in 1 2 3; do
-        nft delete table inet "$guard_table" 2>/dev/null && return 0
-        if tables=$(nft -t list tables 2>/dev/null) &&
-           ! printf '%s\n' "$tables" | grep -Fxq "table inet $guard_table"; then
+        nft delete table inet handle "$guard_handle" 2>/dev/null && return 0
+        if snapshot=$(nft -a -t list table inet "$guard_table" 2>/dev/null); then
+            current=$(printf '%s\n' "$snapshot" | awk -v name="$guard_table" '
+                $1 == "table" && $2 == "inet" && $3 == name && $4 == "{" &&
+                    $5 == "#" && $6 == "handle" && $7 ~ /^[1-9][0-9]*$/ { print $7; exit }
+            ')
+            if [ -n "$current" ] && [ "$current" != "$guard_handle" ]; then
+                return 0
+            fi
+        elif tables=$(nft -t list tables 2>/dev/null) &&
+             ! printf '%s\n' "$tables" | grep -Fxq "table inet $guard_table"; then
             return 0
         fi
         [ "$attempt" -eq 3 ] || sleep 1
@@ -82,7 +91,7 @@ if [ "$lan" = true ] || [ -n "$upstreams" ]; then
     guard_table=asclash_dns_guard_$$
     # Keep the WAN egress exception and LAN guard alive with their listener,
     # including across rebuilds of the main Clash table.
-    if ! {
+    if ! created=$({
         printf 'create table inet %s { comment "asclash-wan-dns-guard"; }\n' "$guard_table"
         if [ -n "$upstreams" ]; then
             # Reserve mark 2 before the earliest ASClash OUTPUT classifier.
@@ -99,7 +108,17 @@ add chain inet $guard_table prerouting { type filter hook prerouting priority -1
 add rule inet $guard_table prerouting iifname != "lo" fib daddr type local meta l4proto { tcp, udp } th dport $port counter drop
 EOF
         fi
-    } | nft -f -; then
+    } | nft -a -e -f -); then
+        listener_failed
+        exit 1
+    fi
+    guard_handle=$(printf '%s\n' "$created" | awk -v name="$guard_table" '
+        NF == 7 && ($1 == "create" || $1 == "add") && $2 == "table" && $3 == "inet" && $4 == name &&
+            $5 == "#" && $6 == "handle" && $7 ~ /^[1-9][0-9]*$/ { count++; handle = $7 }
+        END { if (count == 1) print handle }
+    ')
+    if [ -z "$guard_handle" ]; then
+        logger -p daemon.warn -t clash "Could not confirm the handle of WAN DNS guard $guard_table" || :
         listener_failed
         exit 1
     fi

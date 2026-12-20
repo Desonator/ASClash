@@ -15,9 +15,12 @@ printf '%s\n' 'exit "$TEST_SUSPEND_RC"' >> "$work/rules-probe"
 mkdir -p "$work/mock-bin"
 cat > "$work/mock-bin/nft" <<'EOF'
 #!/bin/sh
-if [ "$*" = '-f -' ]; then
-    cat >/dev/null
-    exit "${TEST_GUARD_RC:-0}"
+if [ "$*" = '-a -e -f -' ]; then
+    table=$(awk '$1 == "create" && $2 == "table" { print $4 }')
+    [ "${TEST_GUARD_RC:-0}" -eq 0 ] || exit "$TEST_GUARD_RC"
+    [ "${TEST_NO_GUARD_ECHO:-false}" != true ] || exit 0
+    printf 'create table inet %s # handle 1\n' "$table"
+    exit 0
 fi
 [ "$1 $2" = 'delete table' ]
 EOF
@@ -33,6 +36,10 @@ TEST_SUSPEND_RC=0 TEST_GUARD_RC=1 PATH="$work/mock-bin:$PATH" sh "$work/watch" -
 [ "$rc" -eq 1 ]
 [ "$(cat "$work/watcher-call")" = called ]
 [ ! -e "$work/dnsmasq-started" ]
+rm "$work/watcher-call"
+rc=0
+TEST_NO_GUARD_ECHO=true TEST_SUSPEND_RC=0 PATH="$work/mock-bin:$PATH" sh "$work/watch" --interface=br-lan --port=1053 || rc=$?
+[ "$rc" -eq 1 ] && [ ! -e "$work/dnsmasq-started" ] && [ -e "$work/watcher-call" ]
 rm "$work/watcher-call"
 rc=0
 sh "$work/watch" --listen-address=127.0.0.1 || rc=$?

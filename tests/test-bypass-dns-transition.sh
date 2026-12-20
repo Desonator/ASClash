@@ -36,20 +36,18 @@ cat > "$work/bin/nft" <<'EOF'
 case "$*" in
     "delete table inet handle "*)
         [ "${REJECT_GUARD_SWEEP:-false}" != true ] || exit 1
+        [ "${REJECT_GUARD_DELETE:-false}" != true ] || exit 1
+        if [ ! -e "$FAILURE_FILE" ]; then
+            : > "$FAILURE_FILE"
+            exit 1
+        fi
         ;;
-    "-f -")
+    "-a -e -f -")
         if [ -n "${PAUSE_GUARD_CREATE:-}" ]; then
             "$REAL_NFT" "$@" || exit 1
             : > "$PAUSE_GUARD_CREATE"
             sleep 2
             exit 0
-        fi
-        ;;
-    "delete table inet asclash_dns_guard_"*)
-        [ "${REJECT_GUARD_DELETE:-false}" != true ] || exit 1
-        if [ ! -e "$FAILURE_FILE" ]; then
-            : > "$FAILURE_FILE"
-            exit 1
         fi
         ;;
 esac
@@ -180,5 +178,20 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     fi
     nft list table inet "asclash_dns_guard_$peer" >/dev/null
     nft list table inet asclash_dns_guard_99999999 >/dev/null
+
+    sh ./watch --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
+        --listen-address=127.0.0.1 --bind-interfaces --port="$DEVICE_BYPASS_DNS_PORT" \
+        --server=192.0.2.53 --address=/audit.test/203.0.113.53 > swapped.log 2>&1 & watcher=$!
+    probe udp
+    swapped="asclash_dns_guard_$watcher"
+    nft delete table inet "$swapped"
+    nft "create table inet $swapped { comment \"replacement\"; }"
+    kill "$watcher"
+    wait "$watcher"
+    watcher=
+    if ! nft list table inet "$swapped" | grep -Fq "\"replacement\""; then
+        echo "Stopping the watcher deleted an unrelated replacement table" >&2
+        exit 1
+    fi
 ' sh "$work"
 echo 'WAN DNS blocks direct LAN requests before apply and after teardown, preserving loopback and bypass redirects.'
