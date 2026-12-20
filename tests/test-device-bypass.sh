@@ -299,8 +299,9 @@ EOF
     [ ! -e "$work/dns-args" ]
     [ "$(cat "$work/suspended")" = wan-only ]
     ASCLASH_BYPASS_DNS_RECOVER_DEVICE=br-lan start_service
-    [ "$(cat "$work/suspended")" = suspended ]
+    [ "$(cat "$work/suspended")" = wan-only ]
     grep -Fxq -- --interface=br-lan "$work/dns-args"
+    printf '%s\n' suspended > "$work/suspended"
     sed -i '/^WAN_DNS_ENABLED=/d' "$work/settings"
     rm "$work/dns-args"
     if ( ASCLASH_BYPASS_DNS_RECOVER_DEVICE=br-lan TEST_LOCAL_UNAVAILABLE=true start_service ); then exit 1; fi
@@ -361,6 +362,7 @@ unshare -Urn sh -eu -c '
     . "$w/functions"
     DEVICE_BYPASS_DNS_PORT=1053
     MARK_TPROXY=0x0001 MARK_TUN_UDP=0x0003
+    load_all_settings_once() { :; }
     extract_device_bypass_sources() { printf "192.0.2.2/32\n"; }
     get_wan_interface() { printf "wan0\n"; }
     get_lan_interface() { printf "%s\n" "${TEST_LAN:-router0}"; }
@@ -419,9 +421,9 @@ unshare -Urn sh -eu -c '
 
     disable_device_bypass_unlocked wan-only
     [ "$(cat "$w/suspended")" = wan-only ]
-    printf "%s\n" suspended > "$w/suspended"
-    recover_device_bypass_unlocked
+    recover_device_bypass_unlocked 123
     [ "$(cat "$w/suspended")" = suspended ]
+    if nft -t list table inet clash >/dev/null 2>&1; then exit 1; fi
     rm -f "$w/suspended"
     nft add table inet clash
     nft add chain inet clash mangle "{ type filter hook prerouting priority -150; policy accept; }"
@@ -511,12 +513,19 @@ unshare -Urn sh -eu -c '
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.3 public.test 198.18.0.4
         done
         start_dns --port=1053 --interface=router0 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
-        load_all_settings_once() { :; }
         extract_fake_ip_config() { printf "198.18.0.0/15|whitelist\n"; }
         msg() { :; }
-        if recover_device_bypass_unlocked 123; then
+        if TEST_DNS_INTERFACE=loopback recover_device_bypass_unlocked 123; then
             echo "DIRECT recovered while WAN DNS was configured as loopback-only" >&2; exit 1
         fi
+        if recover_device_bypass_unlocked || recover_device_bypass_unlocked 321; then
+            echo "DIRECT accepted WAN-only promotion without the new listener PID" >&2; exit 1
+        fi
+        if TEST_REJECT_MARKER=true recover_device_bypass_unlocked 123; then
+            echo "DIRECT resumed despite failure to save LAN readiness" >&2; exit 1
+        fi
+        [ "$(cat "$w/suspended")" = wan-only ]
+        if nft list chain inet clash device_bypass_dns | grep -q "redirect"; then exit 1; fi
         printf "%s\n" suspended > "$w/suspended"
         if TEST_REJECT_TABLE_READ=true recover_device_bypass_unlocked 123; then
             echo "DIRECT recovery accepted an unreadable active nft table" >&2; exit 1
@@ -548,6 +557,7 @@ unshare -Urn sh -eu -c '
         kill "$dns_pid"
         wait "$dns_pid" 2>/dev/null || :
         start_dns --port=1053 --interface=router0 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
+        printf "%s\n" wan-only > "$w/suspended"
         TEST_REJECT_GUARD_READ=true recover_device_bypass_unlocked 123
         [ ! -e "$w/suspended" ]
         nft list chain inet clash device_bypass_dns_input | awk "

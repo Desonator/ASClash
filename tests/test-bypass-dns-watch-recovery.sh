@@ -76,6 +76,10 @@ procd_set_param() {
     if [ "$1" = command ]; then printf '%s\n' "$@" > "$FIXTURE/candidate"; fi
 }
 procd_close_instance() {
+    if [ -f "$FIXTURE/reject-publication" ]; then
+        printf '%s\n' rejected >> "$FIXTURE/calls"
+        return 1
+    fi
     printf '%s\n' published >> "$FIXTURE/calls"
     rm -f "$FIXTURE/degraded"
 }
@@ -159,6 +163,16 @@ touch "$work/local-ready"
 
 # Main DNS comes back with no LAN/WAN event. A failure of the separate
 # primary DNS health probe must not suppress local-zone recovery.
+: > "$work/reject-publication"
+recover_core watch
+test "$(cat "$work/calls")" = "$(printf 'probe\nrejected')"
+if [ "$(cat "$marker")" != wan-only ]; then
+    echo 'Rejected LAN publication changed the WAN-only marker' >&2
+    exit 1
+fi
+test -e "$work/owned"
+rm "$work/reject-publication"
+: > "$work/calls"
 rc=0
 DNS_RC=2 recover_core watch || rc=$?
 test "$rc" -eq 2
@@ -170,8 +184,11 @@ grep -Fxq -- '--interface=br-lan' "$work/candidate"
 grep -Fxq -- '--server=192.0.2.53' "$work/candidate"
 grep -Fxq -- '--server=/lan/127.0.0.1#53' "$work/candidate"
 if grep -Fxq -- '--except-interface=lo' "$work/candidate"; then exit 1; fi
-test "$(cat "$marker")" = suspended
+test "$(cat "$marker")" = wan-only
 test "$(grep -c '^published$' "$work/calls")" -eq 1
+# Model the confirmed child callback. Merely publishing its command did
+# not change the marker, and the periodic retry is safe after readiness.
+printf '%s\n' suspended > "$marker"
 : > "$work/active-lan"
 : > "$work/calls"
 recover_core

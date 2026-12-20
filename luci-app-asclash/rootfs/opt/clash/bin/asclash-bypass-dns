@@ -164,8 +164,6 @@ start_service() {
     if [ "$bypass_dns_wan_only" = true ]; then
         # Drop the LAN DNS redirects before replacing the LAN listener.
         /opt/clash/bin/clash-rules device-bypass-failed wan-only || exit 1
-    elif [ -n "$bypass_dns_interface" ] && grep -Fxq wan-only "$marker" 2>/dev/null; then
-        printf 'suspended\n' > "$marker" || exit 1
     fi
     set -- /opt/clash/bin/asclash-bypass-dns-watch --keep-in-foreground --conf-file=/dev/null \
         --pid-file=/var/run/asclash-bypass-dns.pid --no-resolv --no-hosts --cache-size=0 \

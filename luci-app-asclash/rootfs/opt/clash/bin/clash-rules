@@ -3357,18 +3357,31 @@ recover_device_bypass_unlocked() {
     local fake_ip_config fake_ip_range="" existing=false guard_exists=false
     local device_bypass_sources="" device_bypass_interface=""
     local table read_rc=0 mangle jump old_interface jump_handle=""
-    local marker=/tmp/clash/device-bypass.suspended
+    local marker=/tmp/clash/device-bypass.suspended expected_pid="${1:-}" promote=false staged
     [ -f "$marker" ] || return 0
-    if grep -Fxq wan-only "$marker"; then return 1; fi
+    if grep -Fxq wan-only "$marker"; then
+        # Only the replacement LAN watcher may promote a WAN-only listener.
+        [ -n "$expected_pid" ] || return 1
+        promote=true
+    fi
     table=$(read_device_bypass_table) || read_rc=$?
-    [ "$read_rc" -ne 2 ] || return 0
-    if [ "$read_rc" -ne 0 ]; then
+    [ "$read_rc" -ne 2 ] || [ "$promote" = true ] || return 0
+    if [ "$read_rc" -ne 0 ] && [ "$read_rc" -ne 2 ]; then
         warn "Could not read the active firewall for device bypass recovery"
         return 1
     fi
     load_all_settings_once
-    prepare_device_bypass "${1:-}" || return 1
+    prepare_device_bypass "$expected_pid" || return 1
     [ -n "$device_bypass_sources" ] || return 0
+    if [ "$promote" = true ]; then
+        staged=$(mktemp "$marker.XXXXXX") || return 1
+        if ! printf 'suspended\n' > "$staged" || ! mv -f "$staged" "$marker"; then
+            rm -f "$staged"
+            warn "Could not record the ready LAN DNS listener"
+            return 1
+        fi
+    fi
+    [ "$read_rc" -ne 2 ] || return 0
     fake_ip_config=$(extract_fake_ip_config) || return 1
     [ -z "$fake_ip_config" ] || fake_ip_range="${fake_ip_config%|*}"
     if printf '%s\n' "$table" | grep -Eq '^[[:space:]]*chain device_bypass \{'; then
@@ -7378,8 +7391,9 @@ case "$1" in
         attempt=0
         while [ "$attempt" -lt 5 ] && kill -0 "$2" 2>/dev/null; do
             if [ "$(device_bypass_dns_listening "$DEVICE_BYPASS_DNS_PORT" 0.0.0.0 pid)" = "$2" ]; then
-                with_operation_lock with_firewall_config_snapshot report recover_device_bypass_unlocked "$2"
-                exit $?
+                with_operation_lock with_firewall_config_snapshot report recover_device_bypass_unlocked "$2" && exit 0
+                # A confirmed LAN listener can be retried by the periodic watcher.
+                grep -Fxq wan-only /tmp/clash/device-bypass.suspended 2>/dev/null || exit 1
             fi
             attempt=$((attempt + 1))
             sleep 1
