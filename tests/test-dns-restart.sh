@@ -14,6 +14,7 @@ sed -n -e '/^activate_clash_dns() {/,/^}/p' -e '/^restart_prepared() {/,/^}/p' \
     -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' "$script" > "$work/functions"
 . "$work/functions"
 recover_bypass_dns_lan() { :; }
+request_dns_guard_check() { :; }
 CLASH_DIR="$work"
 DNS_COLD_RETRY="$work/cold-retry"
 DNS_HEALTH_FILE="$work/dns-health"

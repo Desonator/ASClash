@@ -1410,12 +1410,31 @@ recover_watch_check() {
 	return "$rc"
 }
 
+request_dns_guard_check() {
+    local signal status instance signal_rc=0
+    signal=$(kill -l USR1 2>/dev/null) || return 1
+    case "$signal" in ''|*[!0-9]*) return 1 ;; esac
+    # procd_send_signal can return the status of JSON cleanup rather than ubus.
+    ubus call service signal "{\"name\":\"asclash-bypass-dns\",\"instance\":\"guard-watch\",\"signal\":$signal}" \
+        >/dev/null 2>&1 || signal_rc=$?
+    case "$signal_rc" in
+        0) return 0 ;;
+        4|252) ;; # Not Found can mean the optional instance stopped or never existed.
+        *) return "$signal_rc" ;;
+    esac
+    status=$(ubus call service list '{"name":"asclash-bypass-dns"}') || return 1
+    if instance=$(jsonfilter -s "$status" -e '@["asclash-bypass-dns"].instances["guard-watch"]'); then
+        [ "$(jsonfilter -s "$instance" -e '@.running')" = false ] || return "$signal_rc"
+    else
+        jsonfilter -s "$status" -e '@' >/dev/null || return 1
+    fi
+}
+
 # The existing procd recovery tick also runs when a restarted dnsmasq
 # comes back without any LAN/WAN hotplug event. A WAN-only listener remains
 # active while start_service tests that the main local zone is usable again.
 recover_bypass_dns_lan() (
     local marker=/tmp/clash/device-bypass.suspended device state
-    procd_send_signal asclash-bypass-dns guard-watch USR1 >/dev/null 2>&1 || :
     "$CLASH_RULES" cleanup-dns-guards >/dev/null 2>&1 || :
     state=$(cat "$marker" 2>/dev/null) || state=
     case "$state" in
@@ -1478,11 +1497,13 @@ recover_core() {
 	running=$(jsonfilter -s "$status" -e '@.clash.instances.*.running') || running=""
 	if [ "$running" = true ]; then
 		[ "${action:-}" = recover_core ] || return 0
-		local dns_rc=0 bypass_rc=0
+		local dns_rc=0 bypass_rc=0 guard_rc=0
 		recover_running_dns || dns_rc=$?
+		request_dns_guard_check || guard_rc=$?
 		recover_bypass_dns_lan || bypass_rc=$?
 		[ "$dns_rc" -eq 0 ] || return "$dns_rc"
-		return "$bypass_rc"
+		[ "$bypass_rc" -eq 0 ] || return "$bypass_rc"
+		return "$guard_rc"
 	fi
 	if [ -z "$running" ]; then
 		if [ "${action:-}" = recover_core ] && [ -f "$DNS_COLD_RETRY" ] &&

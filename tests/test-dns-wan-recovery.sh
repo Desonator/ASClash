@@ -13,6 +13,7 @@ sed -n -e '/^complete_clash_start() {/,/^}/p' -e '/^activate_clash_dns() {/,/^}/
     sed "s@/etc/config/dhcp@$work/dhcp@g" > "$work/functions"
 . "$work/functions"
 recover_bypass_dns_lan() { :; }
+request_dns_guard_check() { :; }
 CLASH_DIR=$work
 CLASH_RULES=$work/no-rules
 DNS_COLD_RETRY=$work/cold-retry

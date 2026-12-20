@@ -7,7 +7,8 @@ export FIXTURE="$work"
 service="${CLASH_TEST_INIT:-$root/luci-app-asclash/rootfs/etc/init.d/clash}"
 bypass="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns"
 marker="$work/marker"
-sed -n -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' -e '/^recover_bypass_dns_lan() (/,/^)/p' "$service" |
+sed -n -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' -e '/^recover_bypass_dns_lan() (/,/^)/p' \
+    -e '/^request_dns_guard_check() {/,/^}/p' "$service" |
     sed -e "s@/tmp/clash/device-bypass.suspended@$marker@g" \
         -e "s@/var/run/asclash-lan-dns-recover.flock@$work/recovery.lock@g" > "$work/recover"
 sed -n '/^start_service() {/,/^}/p' "$bypass" |
@@ -100,12 +101,32 @@ DNS_HEALTH_FILE="$work/dns-health"
 RECOVERY_STATUS_FILE="$work/recovery-status"
 action=recover_core
 procd_lock() { :; }
-ubus() { printf '%s\n' '{}'; }
-procd_send_signal() {
-    [ "$*" = "asclash-bypass-dns guard-watch USR1" ] || return 1
-    : > "$work/guard-check-requested"
+ubus() {
+    case "$*" in
+        'call service signal {"name":"asclash-bypass-dns","instance":"guard-watch","signal":10}')
+            : > "$work/guard-check-requested"
+            return "${GUARD_SIGNAL_RC:-0}"
+            ;;
+        'call service list {"name":"asclash-bypass-dns"}')
+            [ "${GUARD_LIST_RC:-0}" = 0 ] || return 1
+            printf '%s\n' "${GUARD_INSTANCE:-absent}"
+            ;;
+        'call service list {"name":"clash"}') printf '%s\n' '{}' ;;
+        *) return 1 ;;
+    esac
 }
-jsonfilter() { printf '%s\n' true; }
+kill() { [ "$*" = '-l USR1' ] && printf '%s\n' 10; }
+jsonfilter() {
+    case "$4" in
+        '@.clash.instances.*.running') printf '%s\n' true ;;
+        '@["asclash-bypass-dns"].instances["guard-watch"]')
+            case "$2" in running|stopped) printf '%s\n' "$2" ;; *) return 1 ;; esac
+            ;;
+        '@.running') [ "$2" = stopped ] && printf '%s\n' false || printf '%s\n' true ;;
+        '@') [ "$2" != invalid ] && printf '%s\n' '{}' ;;
+        *) return 1 ;;
+    esac
+}
 recover_running_dns() { return "${DNS_RC:-0}"; }
 assert_watch_state() { grep -Eq "^[0-9]+[|]$1[|]" "$RECOVERY_STATUS_FILE"; }
 printf '%s\n' WAN_DNS_ENABLED=true > "$SETTINGS_FILE"
@@ -142,6 +163,23 @@ recover_core watch
 test ! -e "$work/candidate"
 test "$(cat "$marker")" = wan-only
 assert_watch_state monitoring
+if GUARD_SIGNAL_RC=6 recover_core watch; then
+    echo 'Recovery watcher reported success despite a refused guard check' >&2
+    exit 1
+fi
+assert_watch_state error
+for state in absent legacy stopped; do
+    GUARD_SIGNAL_RC=4 GUARD_INSTANCE="$state" recover_core watch
+    assert_watch_state monitoring
+done
+GUARD_SIGNAL_RC=252 GUARD_INSTANCE=absent recover_core watch
+assert_watch_state monitoring
+for state in running invalid; do
+    if GUARD_SIGNAL_RC=4 GUARD_INSTANCE="$state" recover_core watch; then exit 1; fi
+    assert_watch_state error
+done
+if GUARD_SIGNAL_RC=4 GUARD_LIST_RC=1 recover_core watch; then exit 1; fi
+assert_watch_state error
 rm "$work/no-fresh-dns"
 
 # IPv4 upstreams can return before either the LAN device or local DNS zone.
@@ -288,4 +326,11 @@ assert_watch_state monitoring
 : > "$work/calls"
 recover_core watch
 test ! -s "$work/calls"
+printf '%s\n' suspended > "$marker"
+rc=0
+GUARD_SIGNAL_RC=6 DNS_RC=2 recover_core watch || rc=$?
+test "$rc" -eq 2
+test "$(cat "$work/calls")" = restore-nft
+test ! -e "$marker"
+assert_watch_state error
 echo 'DIRECT DNS returns without hotplug and a failed nft restore retries without replacing the listener.'
