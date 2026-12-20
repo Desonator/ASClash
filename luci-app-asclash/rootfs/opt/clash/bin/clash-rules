@@ -3653,9 +3653,16 @@ rollback_nft_rules() {
         NFT_ROLLBACK_TABLE_HANDLE=""
         return 1
     fi
+    case "${NFT_ROLLBACK_TABLE_HANDLE:-}" in
+        ''|*[!0-9]*)
+            warn "CRITICAL: Could not identify the active nftables table for rollback; snapshot preserved at $previous_snapshot"
+            return 1
+            ;;
+    esac
     nft_rebuild_batch=$(mktemp /tmp/clash/.nft-rollback.XXXXXX) || return 1
     teardown_nft_tun_forward_rules
-    nft delete table inet clash || rc=1
+    # A missing handle rejects the whole batch, including the fw4 changes.
+    nft delete table inet handle "$NFT_ROLLBACK_TABLE_HANDLE" || rc=1
     if [ -n "$previous_snapshot" ] && [ -s "$previous_snapshot" ]; then
         nft -f "$previous_snapshot" || rc=1
         if [ "$NFT_PREVIOUS_TUN_FORWARD" = "true" ]; then

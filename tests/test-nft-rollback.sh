@@ -50,6 +50,7 @@ set -eu
 NFT_FAILURE_TRACKER=''
 NFT_PREVIOUS_TABLE_SNAPSHOT="$2"
 NFT_PREVIOUS_TUN_FORWARD=true
+NFT_ROLLBACK_TABLE_HANDLE=17
 PROXY_MODE=tproxy
 NFT_CALLS="$3"
 msg() { :; }
@@ -69,7 +70,7 @@ EOF
 printf '%s\n' 'table inet clash { }' > "$TEST_DIR/previous.nft"
 printf '%s\n' '101|local' '101|rule' > "$TEST_DIR/previous.nft.routes"
 if PATH="$TEST_DIR:$PATH" sh "$TEST_DIR/test.sh" "$TEST_DIR/rollback.sh" "$TEST_DIR/previous.nft" "$TEST_DIR/nft-calls"; then :; fi
-grep -F -q 'delete table inet clash' "$TEST_DIR/nft-calls"
+grep -F -q 'delete table inet handle 17' "$TEST_DIR/nft-calls"
 grep -F -q 'table inet clash { }' "$TEST_DIR/nft-calls"
 grep -F -q 'forward-rules-restored-in-mixed' "$TEST_DIR/nft-calls"
 grep -Fxq 'ip -4 route replace local default dev lo table 101' "$TEST_DIR/nft-calls"
@@ -178,6 +179,7 @@ unshare -Urn sh -eu -c '
         NFT_PREVIOUS_TUN_FORWARD=false
         NFT_PREVIOUS_DELTA_GENERATION=""
         if [ "$rollback_mode" = full ]; then
+            NFT_ROLLBACK_TABLE_HANDLE=$(command nft -a -t list table inet clash | read_nft_clash_table_handle)
             printf "%s\n" "add table inet clash" > "$rollback_routes"
         else
             : > "$rollback_routes"
@@ -199,6 +201,7 @@ unshare -Urn sh -eu -c '
         if [ "$rollback_mode" = full ]; then
             teardown_routing_rules
             NFT_PREVIOUS_TABLE_SNAPSHOT="$rollback_routes"
+            NFT_ROLLBACK_TABLE_HANDLE=$(command nft -a -t list table inet clash | read_nft_clash_table_handle)
             if rollback_nft_rules "" true; then exit 1; fi
             policy_rule_exists 0x1 100 1000
             policy_rule_exists 0x3 101 1001
@@ -258,14 +261,31 @@ unshare -Urn sh -eu -c '
     command nft list chain inet asclash_delta_rollback_guard routing_rollback_guard |
         grep -Eq "meta mark 0x00000001.*counter packets [1-9][0-9]* .*drop"
     remove_nft_delta_rollback_guard
-    command nft delete table inet clash
-    command nft add table inet clash
-    command nft add chain inet clash foreign_chain
-    command nft -a -t list table inet clash > "$w/full-replacement"
+    command nft add table inet fw4
+    command nft add chain inet fw4 rollback_control
+    teardown_nft_tun_forward_rules() {
+        # Replace the candidate after rollback starts but before it submits.
+        command nft delete table inet clash
+        command nft add table inet clash
+        command nft add chain inet clash foreign_chain
+        command nft -a -t list table inet clash > "$w/full-replacement"
+        nft delete chain inet fw4 rollback_control
+    }
+    printf "%s\n" "add table inet clash" "add chain inet clash previous_owned" > "$rollback_routes"
     NFT_PREVIOUS_TABLE_SNAPSHOT="$rollback_routes"
     NFT_ROLLBACK_TABLE_HANDLE="$full_handle"
     if rollback_nft_rules "" true 2>"$w/full-rejection"; then exit 1; fi
-    command nft -a -t list table inet clash | cmp "$w/full-replacement" -
+    if ! command nft -a -t list table inet clash | cmp "$w/full-replacement" -; then
+        echo "Full rollback replaced a table it no longer owns" >&2; exit 1
+    fi
+    [ -s "$rollback_routes" ] && [ -s "$rollback_routes.routes" ]
+    command nft list chain inet fw4 rollback_control >/dev/null
     if command nft list table inet asclash_delta_rollback_guard 2>/dev/null; then exit 1; fi
+    NFT_PREVIOUS_TABLE_SNAPSHOT="$rollback_routes"
+    warn() { printf "%s\n" "$*" >&2; }
+    if rollback_nft_rules "" true 2>"$w/no-handle"; then exit 1; fi
+    grep -q "Could not identify the active nftables table" "$w/no-handle"
+    command nft -a -t list table inet clash | cmp "$w/full-replacement" -
+    command nft list chain inet fw4 rollback_control >/dev/null
 ' sh "$TEST_DIR"
 printf '%s\n' 'nftables rollback snapshot tests passed.'
