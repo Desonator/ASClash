@@ -253,6 +253,25 @@ status=0
 [ "$status" -eq 1 ]
 if grep -q '^unexpected-' "$work/calls"; then exit 1; fi
 
+# An unreadable route snapshot must not change DNS, firewall or core.
+(
+    : > "$work/calls"
+    CLASH_RULES="$work/failed-stop-preflight"
+    export STOP_PREFLIGHT_CALLS="$work/calls"
+    cat > "$CLASH_RULES" <<'SH'
+#!/bin/sh
+printf '%s\n' "$1" >> "$STOP_PREFLIGHT_CALLS"
+exit 1
+SH
+    chmod +x "$CLASH_RULES"
+    restore_dnsmasq() { record unexpected-dns-restore; }
+    remove_firewall_rules() { record unexpected-firewall-stop; }
+    stop_device_bypass_dns() { record unexpected-bypass-stop; }
+    stop_service
+    record unexpected-procd-kill
+) && exit 1
+[ "$(cat "$work/calls")" = stop-preflight ]
+
 # rc.common calls procd_kill even after a nonzero return from stop_service.
 # On DNS restore failure the init action must exit before removing anything.
 (
@@ -323,7 +342,7 @@ cat > "$work/clash-rules" <<'EOF'
 #!/bin/sh
 case "$1" in
     check-firewall-config) exit "${ASCLASH_TEST_PREFLIGHT_STATUS:-0}" ;;
-    restart-reuse-eligible|restart-reuse-tun-guard) exit 0 ;;
+    stop-preflight|restart-reuse-eligible|restart-reuse-tun-guard) exit 0 ;;
 esac
 exit 1
 EOF
@@ -337,7 +356,7 @@ CLASH_RULES="$work/clash-rules"
         case "$*" in
             'restart-reuse-tun-guard hold') record guard-held ;;
             'restart-reuse-tun-guard abort') record guard-aborted ;;
-            'check-firewall-config'|restart-reuse-eligible) : ;;
+            'check-firewall-config'|stop-preflight|restart-reuse-eligible) : ;;
             *) return 1 ;;
         esac
     }

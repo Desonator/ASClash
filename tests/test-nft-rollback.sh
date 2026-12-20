@@ -95,7 +95,7 @@ unshare -Urn sh -eu -c '
     MARK_TPROXY=0x1 MARK_TUN_UDP=0x3
     msg() { :; }
     ip() {
-        if [ "$*" = "-4 route show table 100" ] && [ "${TEST_FAIL_ROUTE_READ:-false}" = true ]; then
+        if [ "$*" = "-4 -o -N route show table all" ] && [ "${TEST_FAIL_ROUTE_READ:-false}" = true ]; then
             printf "%s\n" "RTNETLINK answers: Input/output error" >&2
             return 2
         fi

@@ -3935,34 +3935,39 @@ ensure_tun_fail_closed_guard() {
 }
 
 snapshot_nft_policy_routes() (
-    local table routes rules
-    local guards fail_closed
-    guards=$(restart_tun_guard_tables) || exit 1
-    fail_closed=$(tun_guard_tables "$TUN_FAIL_CLOSED_METRIC") || exit 1
+    local routes rules
+    # Dump once: an unused numeric table is absent from this successful
+    # dump, so there is no need to interpret iproute2's error text.
+    # Keep the status of ip separate from the filter; a partial dump is unsafe.
+    routes=$(LC_ALL=C ip -4 -o -N route show table all) || exit 1
     rules=$(ip -4 rule show 2>/dev/null) || exit 1
-    for table in "$TABLE_TPROXY" "$TABLE_TUN_UDP"; do
-        if ! routes=$(LC_ALL=C ip -4 route show table "$table" 2>&1); then
-            # iproute2 reports an unused table as an error. Reject other
-            # failures so rollback never relies on an incomplete snapshot.
-            routes=${routes#Error: ipv4: }
-            case "${routes#Error: }" in
-                'FIB table does not exist.'|'FIB table does not exist.
-Dump terminated') continue ;;
-                *) exit 1 ;;
-            esac
-        fi
-        printf '%s\n' "$routes" | awk -v table="$table" '
-            /^local default dev lo( scope host)?( linkdown)?[[:space:]]*$/ { print table "|local" }
-            /^default dev clash-tun( scope link)?( linkdown)?[[:space:]]*$/ { print table "|tun" }
-            /^unreachable default[[:space:]]*$/ { print table "|unreachable" }
-        '
-    done
-    if [ -n "$guards" ]; then
-        printf '%s\n' "$guards" | sed 's/$/|guard/'
-    fi
-    if [ -n "$fail_closed" ]; then
-        printf '%s\n' "$fail_closed" | sed 's/$/|fail-closed/'
-    fi
+    printf '%s\n' "$routes" | LC_ALL=C awk \
+        -v tcp="$TABLE_TPROXY" -v udp="$TABLE_TUN_UDP" \
+        -v guard_proto="$TUN_RESTART_GUARD_PROTOCOL" \
+        -v fail_closed_metric="$TUN_FAIL_CLOSED_METRIC" '
+        {
+            table = proto = metric = route = ""
+            for (i = 1; i <= NF; i++) {
+                if ($i == "table" && i < NF) { table = $(++i); continue }
+                if (i == 1 && ($i == "1" || $i == "unicast")) continue
+                if (i == 1 && $i == "2") $i = "local"
+                if (i == 1 && $i == "7") $i = "unreachable"
+                if ($i == "proto" && i < NF) proto = $(i+1)
+                if ($i == "metric" && i < NF) metric = $(i+1)
+                route = route (route == "" ? "" : " ") $i
+            }
+            if (table == "" || (table != tcp && table != udp)) next
+            if (route ~ /^local default dev lo( scope (host|254))?( linkdown)?$/)
+                print table "|local"
+            else if (route ~ /^default dev clash-tun( scope (link|253))?( linkdown)?$/)
+                print table "|tun"
+            else if (route == "unreachable default")
+                print table "|unreachable"
+            else if ($1 == "unreachable" && $2 == "default" && proto == guard_proto) {
+                if (metric == 42760) print table "|guard"
+                else if (metric == fail_closed_metric) print table "|fail-closed"
+            }
+        }' || exit 1
     if policy_rule_exists "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" "$rules"; then
         printf '%s|rule\n' "$TABLE_TPROXY"
     fi
@@ -4879,8 +4884,11 @@ setup_routing_rules() {
 teardown_routing_rules() {
     # Remove only the policy entries that match ASClash's route and rule signatures.
     local routes table entry mark preference fail_closed=""
-    ip -4 rule show >/dev/null || return 1
-    routes=$(snapshot_nft_policy_routes) || return 1
+    if [ "$#" -gt 0 ]; then
+        routes="$1"
+    else
+        routes=$(snapshot_nft_policy_routes) || return 1
+    fi
     [ -n "$routes" ] || return 0
     while IFS='|' read -r table entry; do
         case "$entry" in
@@ -6158,8 +6166,13 @@ remove_firewall_reload_hook() {
     sync_legacy_firewall_reload_hooks false
 }
 
+stop_firewall_preflight_unlocked() {
+    nft -t list tables >/dev/null || return 1
+    snapshot_nft_policy_routes >/dev/null
+}
+
 stop_unlocked() {
-    local tables
+    local tables routes
     msg "DEBUG: Stopping Clash rules script"
 
     load_all_settings_once
@@ -6169,6 +6182,10 @@ stop_unlocked() {
         # Keep policy routes intact unless we know interception was removed.
         tables=$(nft -t list tables) || {
             warn "Could not read nftables; preserving ASClash policy routes"
+            return 1
+        }
+        routes=$(snapshot_nft_policy_routes) || {
+            warn "Could not snapshot ASClash policy routes; preserving firewall rules"
             return 1
         }
         if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then
@@ -6181,7 +6198,7 @@ stop_unlocked() {
         rm -f "$GROUPED_REFRESH_POLICY_FILE"
         remove_firewall_reload_hook || warn "Could not remove the TUN firewall reload hook"
         teardown_nft_tun_forward_rules
-        teardown_routing_rules || return 1
+        teardown_routing_rules "$routes" || return 1
         msg "DEBUG: nftables rules removed successfully"
     else
         msg "ERROR: nftables/firewall4 is unavailable"
@@ -7584,6 +7601,9 @@ case "$1" in
         ;;
     start)
         start
+        ;;
+    stop-preflight)
+        with_operation_lock stop_firewall_preflight_unlocked
         ;;
     stop)
         stop
