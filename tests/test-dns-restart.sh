@@ -569,6 +569,27 @@ if FAIL_LISTENERS=true service_started; then exit 1; fi
 grep -Fxq cleanup "$work/calls"
 if grep -Fxq dns "$work/calls"; then exit 1; fi
 
+(
+    : > "$work/calls"
+    ubus() { printf '%s\n' 42; return 1; }
+    jsonfilter() { printf '%s\n' "$2"; }
+    if wait_for_clash_runtime || [ -s "$work/calls" ]; then
+        echo 'Runtime readiness accepted a PID from a failed procd lookup' >&2
+        exit 1
+    fi
+    ubus() {
+        if [ ! -e "$work/runtime-procd-retry" ]; then
+            touch "$work/runtime-procd-retry"
+            printf '%s\n' 42
+            return 1
+        fi
+        printf '%s\n' 43
+    }
+    wait_for_clash_runtime
+    [ "$clash_runtime_pid" = 43 ]
+    [ "$(cat "$work/calls")" = "$(printf 'core-listeners-ready\nvalidate_policy')" ]
+)
+
 tr() { command tr -d e; }
 printf 'PROXY_MODE= mixed\t\r\n' > "$SETTINGS_FILE"
 : > "$work/calls"

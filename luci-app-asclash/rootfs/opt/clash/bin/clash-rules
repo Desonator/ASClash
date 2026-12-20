@@ -3220,10 +3220,10 @@ device_bypass_dns_listening() {
 }
 
 asclash_bypass_dns_owned() {
-    local pid="$1" watcher parent args
+    local pid="$1" status watcher parent args
     case "$pid" in ''|*[!0-9]*|0*) return 1 ;; esac
-    watcher=$(ubus call service list '{"name":"asclash-bypass-dns"}' |
-        jsonfilter -e '@["asclash-bypass-dns"].instances.*.pid') || return 1
+    status=$(ubus call service list '{"name":"asclash-bypass-dns"}') || return 1
+    watcher=$(jsonfilter -s "$status" -e '@["asclash-bypass-dns"].instances.*.pid') || return 1
     case "$watcher" in ''|*[!0-9]*|0*) return 1 ;; esac
     parent=$(awk '/^PPid:/ { print $2; exit }' "/proc/$pid/status" 2>/dev/null) || return 1
     [ "$watcher" = "$parent" ] || return 1

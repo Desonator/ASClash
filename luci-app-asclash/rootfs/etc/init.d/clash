@@ -952,12 +952,12 @@ wait_for_firewall_providers() {
 }
 
 wait_for_clash_runtime() {
-	local pid="" attempt=0 proxy_mode="" listener_limit=6
+	local status pid="" attempt=0 proxy_mode="" listener_limit=6
 	# Parsing preloaded geodata can still take longer on a slow target.
 	[ -z "${core_asset_stage:-}" ] || listener_limit=30
 	while [ "$attempt" -lt "$listener_limit" ]; do
-		if pid=$(ubus call service list '{"name":"clash"}' |
-			jsonfilter -e '@.clash.instances.*.pid') &&
+		if status=$(ubus call service list '{"name":"clash"}') &&
+		   pid=$(jsonfilter -s "$status" -e '@.clash.instances.*.pid') &&
 		   "$CLASH_RULES" core-listeners-ready "$pid"; then
 			break
 		fi

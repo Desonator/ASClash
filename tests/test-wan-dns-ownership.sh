@@ -27,14 +27,18 @@ emit_sockets() {
     printf 'tcp 0 0 %s:1053 0.0.0.0:* LISTEN %s/dnsmasq\n' "$1" "$2"
     printf 'udp 0 0 %s:1053 0.0.0.0:* %s/dnsmasq\n' "$1" "${3:-$2}"
 }
-ubus() { [ "$4" = '{"name":"asclash-bypass-dns"}' ]; echo 456; }
+ubus() {
+    [ "$4" = '{"name":"asclash-bypass-dns"}' ] || return 1
+    echo 456
+    [ "${UBUS_FAILED:-false}" = false ]
+}
 jsonfilter() {
     case "$*" in
         *.command*)
             [ ! -f "$work/procd-read-error" ] || return 1
             cat "$work/procd-command"
             ;;
-        *) cat ;;
+        *) printf '%s\n' "$2" ;;
     esac
 }
 netstat() {
@@ -50,6 +54,10 @@ if NETSTAT_FAILED=true wan_dns_listener_status; then
     exit 1
 fi
 [ "$(wan_dns_listener_status)" = 'wan-dns|127.0.0.1:1053|192.0.2.53' ]
+if UBUS_FAILED=true wan_dns_listener_status; then
+    echo 'WAN DNS accepted a PID from a failed procd lookup' >&2
+    exit 1
+fi
 [ "$(diagnostic_bypass_dns_target)" = '127.0.0.1:1053' ]
 printf '%s\000' /usr/sbin/dnsmasq --pid-file=/var/run/asclash-bypass-dns.pid \
     --listen-address=127.0.0.1 > "$work/123/cmdline"
