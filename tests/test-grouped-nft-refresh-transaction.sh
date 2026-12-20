@@ -3,7 +3,9 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-"${GO_BIN:-go}" build -o "$work/helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+source="$root/luci-app-asclash/experimental"
+"${GO_BIN:-go}" build -o "$work/helper" "$source/cidr-prepare.go" \
+    "$source/nft-generation_linux.go" "$source/nft-set-elements_linux.go"
 
 cat > "$work/initial" <<'EOF'
 add table inet clash
@@ -49,6 +51,27 @@ unshare -Urn sh -eu -c '
     capture_table before-seed
     "$w/helper" grouped-refresh-batch "$w/empty" "$w/old" "$w/before-seed.json" "$w/old-whitelist" > "$w/seed"
     "$nft" -f "$w/seed"
+    "$nft" -a list chain inet clash CLASH_GROUPED > "$w/grouped-before-whitelist"
+    generation=$("$w/helper" nft-generation)
+    "$w/helper" plan-grouped-whitelist-update "$w/old-whitelist" > "$w/unchanged-whitelist"
+    [ ! -s "$w/unchanged-whitelist" ]
+    "$w/helper" plan-grouped-whitelist-update "$w/new-whitelist" > "$w/whitelist-delta"
+    "$nft" "add element inet clash fakeip_whitelist { 198.51.100.250 }"
+    "$nft" -a list table inet clash > "$w/late-whitelist"
+    if "$w/helper" apply-nft-set-update "$generation" < "$w/whitelist-delta" 2>"$w/whitelist-error"; then
+        echo "Stale whitelist transaction unexpectedly succeeded" >&2
+        exit 1
+    fi
+    grep -Fq "transaction rejected" "$w/whitelist-error"
+    "$nft" -a list table inet clash | cmp - "$w/late-whitelist"
+    generation=$("$w/helper" nft-generation)
+    "$w/helper" plan-grouped-whitelist-update "$w/new-whitelist" > "$w/whitelist-delta"
+    "$w/helper" apply-nft-set-update "$generation" < "$w/whitelist-delta"
+    "$nft" list set inet clash fakeip_whitelist | grep -Fq "192.0.2.0/25"
+    "$nft" -a list chain inet clash CLASH_GROUPED | cmp - "$w/grouped-before-whitelist"
+    generation=$("$w/helper" nft-generation)
+    "$w/helper" plan-grouped-whitelist-update "$w/old-whitelist" > "$w/whitelist-delta"
+    "$w/helper" apply-nft-set-update "$generation" < "$w/whitelist-delta"
     capture_table before-refresh
     "$w/helper" grouped-refresh-batch "$w/old" "$w/new" "$w/before-refresh.json" > "$w/refresh"
     if grep -Eq "^(add|delete) (set|element) inet clash fp_000000000000\b" "$w/refresh"; then

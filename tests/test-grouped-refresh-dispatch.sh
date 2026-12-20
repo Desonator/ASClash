@@ -5,7 +5,26 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 go_bin=${GO_BIN:-go}
-"$go_bin" build -o "$work/helper" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+"$go_bin" build -o "$work/helper-go" "$root/luci-app-asclash/experimental/cidr-prepare.go"
+cat > "$work/helper" <<'EOF'
+#!/bin/sh
+case "$1" in
+    plan-grouped-whitelist-update)
+        [ "${TEST_LOW_GROUPED_MEMORY:-false}" != true ] || exit 75
+        [ "${TEST_EMPTY_DELTA:-false}" != true ] || exit 0
+        printf '%s\n' 'set fakeip_whitelist' '3221225984 3221226111'
+        ;;
+    apply-nft-set-update)
+        [ "$2" = 2 ] || exit 3
+        [ ! -e "${0%/*}/whitelist-digest" ] || exit 3
+        cat > "${0%/*}/submitted"
+        [ "${TEST_REJECT:-0}" -eq 0 ] || exit 1
+        exit "${TEST_NFT_RC:-0}"
+        ;;
+    *) exec "${0%/*}/helper-go" "$@" ;;
+esac
+EOF
+chmod +x "$work/helper"
 
 # Distinguish an unreadable snapshot from a decoded, divergent policy.
 rc=0
@@ -217,13 +236,13 @@ grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
 grep -Fxq 'delete rule inet clash CLASH_GROUPED handle 43' "$work/submitted"
 grep -Fq '192.0.2.128/25' "$work/fakeip_port_groups.nft"
 nft -j -s list table inet clash > "$work/verified-policy"
+rm "$work/submitted"
 try_grouped_refresh_transaction new-plain newer
-if grep -Fq fakeip_whitelist "$work/submitted"; then
-    echo 'unchanged whitelist was rewritten' >&2
-    exit 1
-fi
+[ ! -e "$work/submitted" ]
+TEST_EMPTY_DELTA=true grouped_refresh_force_whitelist=true try_grouped_refresh_transaction new-plain newer
+[ ! -e "$work/submitted" ]
 grouped_refresh_force_whitelist=true try_grouped_refresh_transaction new-plain newer
-grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
+grep -Fxq 'set fakeip_whitelist' "$work/submitted"
 
 # If every previous grouped rule is now unsupported, the digest disappears.
 # The active batch still has to be replaced, except in dry-run.
@@ -297,8 +316,7 @@ grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
     run_update_cycle whitelist-update ready
     [ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = next ]
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = next-plain ]
-    grep -Fq 'delete set inet clash fakeip_whitelist' "$work/submitted"
-    grep -Fxq 'delete rule inet clash CLASH_GROUPED handle 43' "$work/submitted"
+    grep -Fxq 'set fakeip_whitelist' "$work/submitted"
 
     rm -f "$GROUPED_FAKEIP_DIGEST_FILE" "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
     update_rules() { :; }

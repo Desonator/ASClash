@@ -6466,7 +6466,7 @@ try_grouped_refresh_transaction() (
     local whitelist_digest="$1" source_digest="$2"
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local batch=/tmp/clash/fakeip_port_groups.nft stage checksum udp_mark="$MARK_TPROXY" expected_generation
-    local whitelist_entries=/dev/null
+    local whitelist_entries=/dev/null generation set_only=false
     fallback() {
         msg "DEBUG: Grouped atomic refresh skipped: $*"
         exit 2
@@ -6498,7 +6498,8 @@ try_grouped_refresh_transaction() (
         printf '%s\n' "$source_digest" > "$stage/applied" &&
         printf '%s\n' "$whitelist_digest" > "$stage/whitelist" || fallback staging-failed
     # Keep the same snapshot that is hashed for the pre-commit policy comparison.
-    if ! expected_generation=$(grouped_nft_generation nft-next-generation) ||
+    if ! generation=$(grouped_nft_generation nft-generation) ||
+       ! expected_generation=$(grouped_nft_generation nft-next-generation) ||
        ! capture_grouped_refresh_policy "" "" "$stage/clash-before" > "$stage/current"; then
         warn "Could not read live Fake-IP policy before refresh; keeping active nftables rules"
         exit 1
@@ -6508,19 +6509,34 @@ try_grouped_refresh_transaction() (
         components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
         fallback "policy-changed (${components:-unknown})"
     fi
-    if ! GOMAXPROCS=1 GOGC=25 "$helper" grouped-refresh-batch "$batch" "$stage/next" "$stage/clash-before" > "$stage/transaction"; then
-        warn "Could not prepare grouped refresh from live rules; keeping active nftables rules"
-        exit 1
-    fi
-    bypass_set_memory_available "$whitelist_entries" "$stage/transaction" || exit 75
-    if [ "$whitelist_entries" != /dev/null ]; then
-        if ! render_bypass_set_replacement fakeip_whitelist "$whitelist_entries" "$stage" ||
-           ! cat "$stage/bypass-replacement.nft" >> "$stage/transaction"; then
-            warn "Could not prepare atomic Fake-IP whitelist replacement; keeping the active policy"
+    local plan_rc=0
+    if cmp -s "$batch" "$stage/next"; then
+        set_only=true
+        : > "$stage/transaction" || exit 1
+        if [ "$whitelist_entries" != /dev/null ]; then
+            GOMAXPROCS=1 GOGC=25 "$helper" plan-grouped-whitelist-update "$whitelist_entries" > "$stage/transaction" || plan_rc=$?
+            [ "$plan_rc" -ne 75 ] || exit 75
+            if [ "$plan_rc" -ne 0 ]; then
+                warn "Could not prepare atomic Fake-IP whitelist update; keeping the active policy"
+                exit 1
+            fi
+        fi
+        [ -s "$stage/transaction" ] || expected_generation="$generation"
+    else
+        if ! GOMAXPROCS=1 GOGC=25 "$helper" grouped-refresh-batch "$batch" "$stage/next" "$stage/clash-before" > "$stage/transaction"; then
+            warn "Could not prepare grouped refresh from live rules; keeping active nftables rules"
             exit 1
         fi
+        bypass_set_memory_available "$whitelist_entries" "$stage/transaction" || exit 75
+        if [ "$whitelist_entries" != /dev/null ]; then
+            if ! render_bypass_set_replacement fakeip_whitelist "$whitelist_entries" "$stage" ||
+               ! cat "$stage/bypass-replacement.nft" >> "$stage/transaction"; then
+                warn "Could not prepare atomic Fake-IP whitelist replacement; keeping the active policy"
+                exit 1
+            fi
+        fi
     fi
-    if [ "$(grouped_nft_generation nft-next-generation)" != "$expected_generation" ]; then
+    if [ "$(grouped_nft_generation nft-generation)" != "$generation" ]; then
         warn "Live Fake-IP policy changed before refresh; keeping active nftables rules"
         exit 1
     fi
@@ -6532,7 +6548,14 @@ try_grouped_refresh_transaction() (
         exit 1
     fi
     local submit_rc=0
-    profile_run grouped_nft_atomic nft -f "$stage/transaction" || submit_rc=$?
+    if [ -s "$stage/transaction" ]; then
+        if [ "$set_only" = true ]; then
+            profile_run grouped_nft_atomic env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+                < "$stage/transaction" || submit_rc=$?
+        else
+            profile_run grouped_nft_atomic nft -f "$stage/transaction" || submit_rc=$?
+        fi
+    fi
     if [ "$submit_rc" -ne 0 ]; then
         if [ "$submit_rc" -gt 128 ]; then
             warn "Atomic Fake-IP nft submission was interrupted; active policy is unconfirmed"
@@ -6576,7 +6599,13 @@ try_grouped_refresh_transaction() (
         rm -f "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied"
     fi
     remember_grouped_refresh_policy "$stage/live-policy" "$stage/current"
-    msg "Atomically refreshed whitelist and grouped firewall rules"
+    if [ "$set_only" = false ]; then
+        msg "Atomically refreshed whitelist and grouped firewall rules"
+    elif [ -s "$stage/transaction" ]; then
+        msg "Atomically refreshed the Fake-IP whitelist"
+    else
+        msg "DEBUG: Fake-IP whitelist and grouped firewall rules unchanged"
+    fi
 )
 
 run_update_cycle() {

@@ -1077,6 +1077,11 @@ func planNftSetUpdate(candidate io.Reader, expectedShape string, forward io.Writ
 	if shape != expectedShape || len(sets) == 0 || readSet == nil {
 		return nftSetUpdateUnsupported("rebuild structure changed")
 	}
+	return planNftSetChanges(sets, forward, readSet, available, confirmed)
+}
+
+func planNftSetChanges(sets map[string][]ipv4Range, forward io.Writer, readSet nftIPv4RangeReader,
+	available func() (int64, error), confirmed map[string]string) error {
 	var changes []nftSetChange
 	var nextEntries, oldEntries int
 	check := func() error {
@@ -4533,6 +4538,19 @@ func run(args []string) error {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(cache)
+	}
+	if len(args) == 2 && args[0] == "plan-grouped-whitelist-update" {
+		if readLiveNftIPv4Ranges == nil {
+			return fmt.Errorf("nft whitelist updates require Linux")
+		}
+		ranges, err := readRanges(args[1])
+		if err != nil {
+			return err
+		}
+		sets := map[string][]ipv4Range{"fakeip_whitelist": ranges}
+		return planNftSetChanges(sets, os.Stdout, readLiveNftIPv4Ranges, func() (int64, error) {
+			return nftRebuildAvailable("/proc/meminfo")
+		}, make(map[string]string))
 	}
 	if len(args) == 2 && args[0] == "apply-nft-set-update" {
 		generation, err := strconv.ParseUint(args[1], 10, 32)
