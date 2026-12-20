@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"net"
 	"net/netip"
 	"os"
 	"syscall"
@@ -43,6 +44,11 @@ func TestCoreIPv4Listeners(t *testing.T) {
 				sa.Addr = ip.As4()
 			case *syscall.SockaddrInet6:
 				sa.Addr = ip.As16()
+			}
+		}
+		if len(bind) > 1 {
+			if err := syscall.BindToDevice(fd, bind[1]); err != nil {
+				t.Fatal(err)
 			}
 		}
 		if err := syscall.Bind(fd, address); err != nil {
@@ -118,6 +124,20 @@ func TestCoreIPv4Listeners(t *testing.T) {
 		}
 		if err := checkCoreIPv4Listeners(os.Getpid(), lanTCP, loopbackUDP, "udp"); err != nil {
 			t.Fatalf("REDIRECT TCP must not inherit the TPROXY bind check: %v", err)
+		}
+		loTCP := socket(t, syscall.AF_INET, syscall.SOCK_STREAM, 0, true, true, "127.0.0.1", "lo")
+		loUDP := socket(t, syscall.AF_INET6, syscall.SOCK_DGRAM, 0, false, true, "::ffff:127.0.0.1", "lo")
+		if err := checkCoreIPv4Listeners(os.Getpid(), loTCP, loopbackUDP, "both"); err == nil {
+			t.Error("TPROXY accepted TCP bound to the loopback device")
+		}
+		if err := checkCoreIPv4Listeners(os.Getpid(), loopbackTCP, loUDP, "both"); err == nil {
+			t.Error("TPROXY accepted UDP bound to the loopback device")
+		}
+		if iface, err := net.InterfaceByName("asclash-lan"); err == nil {
+			lanUDP := socket(t, syscall.AF_INET, syscall.SOCK_DGRAM, 0, false, true, "127.0.0.1", iface.Name)
+			if err := checkCoreIPv4Listeners(os.Getpid(), loopbackTCP, lanUDP, "both"); err != nil {
+				t.Fatalf("TPROXY UDP bound to the ingress device: %v", err)
+			}
 		}
 	})
 }

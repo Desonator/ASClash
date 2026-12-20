@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -97,7 +98,20 @@ func coreTPROXYSocket(fd int, address netip.Addr) bool {
 		return false
 	}
 	enabled, err := syscall.GetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_TRANSPARENT)
-	return err == nil && enabled == 1
+	if err != nil || enabled != 1 {
+		return false
+	}
+	// SO_BINDTOIFINDEX reports zero for an unrestricted socket.
+	const bindToIfIndex = 62
+	index, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, bindToIfIndex)
+	if err != nil {
+		return false
+	}
+	if index == 0 {
+		return true
+	}
+	device, err := net.InterfaceByIndex(index)
+	return err == nil && device.Flags&net.FlagLoopback == 0
 }
 
 func coreIPv4Listener(fd int) (int, netip.AddrPort) {
