@@ -263,4 +263,19 @@ if WITHOUT_TCP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
     }
     EXPECTED_PENDING_PORTS='0 7894 udp' core_listeners_ready "$$"
 )
+(
+    # BusyBox uses "tcp" for IPv6 sockets as well as native IPv4.
+    printf 'PROXY_MODE=redirect_tun\n' > "$SETTINGS_FILE"
+    netstat() { printf '%s\n' "tcp 0 0 $bind_address:17893 :::* LISTEN $$/clash"; }
+    EXPECTED_PENDING_PORTS='17893 0 none'
+    for bind_address in :: ::1 ::ffff:127.0.0.1; do
+        if PROBE_RESULT=fail core_listeners_ready "$$"; then
+            echo "REDIRECT trusted an unverified BusyBox tcp row for $bind_address" >&2
+            exit 1
+        fi
+        core_listeners_ready "$$"
+    done
+    bind_address=0.0.0.0
+    PROBE_RESULT=fail core_listeners_ready "$$"
+)
 echo 'Grouped refresh policy evidence and failure tests passed.'

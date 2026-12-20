@@ -6598,13 +6598,15 @@ core_listeners_ready() {
     pending=$(printf '%s\n' "$sockets" | awk -v pid="$core_pid" -v tcp_port="$tcp_port" \
         -v udp_port="$udp_port" -v transparent="$transparent" '
         index($NF, pid "/") != 1 { next }
-        $1 ~ /^tcp6?$/ && $6 == "LISTEN" && $4 ~ (":" tcp_port "$") { tcp[$1]=1 }
-        $1 ~ /^udp6?$/ && $4 ~ (":" udp_port "$") { udp[$1]=1 }
+        # BusyBox uses tcp/udp labels for both address families.
+        { family = $4 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$/ ? "ipv4" : "probe" }
+        $1 ~ /^tcp6?$/ && $6 == "LISTEN" && $4 ~ (":" tcp_port "$") { tcp[family]=1 }
+        $1 ~ /^udp6?$/ && $4 ~ (":" udp_port "$") { udp[family]=1 }
         END {
-            if ((tcp_port != "" && !tcp["tcp"] && !tcp["tcp6"]) ||
-                (udp_port != "" && !udp["udp"] && !udp["udp6"])) exit 1
-            check_tcp = tcp_port != "" && (!tcp["tcp"] || transparent == "tcp" || transparent == "both")
-            check_udp = udp_port != "" && (!udp["udp"] || transparent == "udp" || transparent == "both")
+            if ((tcp_port != "" && !tcp["ipv4"] && !tcp["probe"]) ||
+                (udp_port != "" && !udp["ipv4"] && !udp["probe"])) exit 1
+            check_tcp = tcp_port != "" && (!tcp["ipv4"] || transparent == "tcp" || transparent == "both")
+            check_udp = udp_port != "" && (!udp["ipv4"] || transparent == "udp" || transparent == "both")
             print check_tcp ? tcp_port : 0, check_udp ? udp_port : 0
         }
     ') || return 1
