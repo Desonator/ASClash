@@ -62,8 +62,8 @@ CLASH_RULES="$work/absent-rules"
 clash_start_prepared=true
 clash_dns_target="$target"
 report_clash_startup() { :; }
-wait_for_clash_runtime() { :; }
-wait_for_core_dns() { [ "$1" = "$target" ]; }
+wait_for_clash_runtime() { clash_runtime_pid=42; }
+wait_for_core_dns() { [ "$1" = "$target" ] && [ "${2:-}" = 42 ]; }
 stop() { log stop; [ "${STOP_FAILS:-false}" = false ]; }
 
 for action in boot start; do

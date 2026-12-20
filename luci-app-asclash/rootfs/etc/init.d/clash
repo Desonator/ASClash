@@ -500,7 +500,8 @@ dns_core_answering() {
 }
 
 wait_for_core_dns() {
-	local target="$1" attempt=0 pid limit=6 started=0 now rc=1
+	local target="$1" expected_pid="$2" attempt=0 pid limit=6 started=0 now rc=1
+	[ -n "$expected_pid" ] || return 1
 	# Keep the original DNS until an external lookup succeeds.
 	case "${action:-}" in
 		boot|start|recover_wan|recover_core)
@@ -510,6 +511,7 @@ wait_for_core_dns() {
 	while [ "$attempt" -lt "$limit" ]; do
 		rc=1
 		if pid=$(asclash_dns_core_pid) && [ -n "$pid" ]; then
+			[ "$pid" = "$expected_pid" ] || return 1
 			dns_core_answering "$target" "$pid" && return 0
 			rc=$?
 		fi
@@ -1054,7 +1056,7 @@ activate_clash_dns() {
 		restore_dnsmasq
 		return $?
 	fi
-	wait_for_core_dns "$clash_dns_target" || {
+	wait_for_core_dns "$clash_dns_target" "${clash_runtime_pid:-}" || {
 		clash_dns_status=$?
 		msg "ERROR: Mihomo does not own both DNS sockets or could not resolve an external domain at $clash_dns_target"
 		return 1

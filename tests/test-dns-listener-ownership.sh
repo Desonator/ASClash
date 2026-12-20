@@ -71,12 +71,25 @@ PROBE
 chmod +x "$work/lib/grouped-go/cidr-intersect"
 fixture_sockets='tcp 0 0 127.0.0.1:7874 0.0.0.0:* LISTEN 80/dnsmasq
 udp 0 0 127.0.0.1:7874 0.0.0.0:* 80/dnsmasq'
-if wait_for_core_dns 127.0.0.1#7874; then exit 1; fi
+if wait_for_core_dns 127.0.0.1#7874 42; then exit 1; fi
 test ! -e "$work/probes"
 fixture_sockets=$(printf '%s\n' "$fixture_sockets" | sed 's|80/dnsmasq|42/clash|g')
-wait_for_core_dns 127.0.0.1#7874
+wait_for_core_dns 127.0.0.1#7874 42
 test -f "$work/probes"
 rc=0
-TEST_UPSTREAM_DOWN=1 wait_for_core_dns 127.0.0.1#7874 || rc=$?
+TEST_UPSTREAM_DOWN=1 wait_for_core_dns 127.0.0.1#7874 42 || rc=$?
 [ "$rc" -eq 2 ]
+(
+    dns_core_answering() {
+        printf '%s\n' "$2" >> "$work/probed-pids"
+        [ "$2" = 43 ] || return 2
+    }
+    sleep() { core_pid=43; }
+    rc=0
+    wait_for_core_dns 127.0.0.1#7874 42 || rc=$?
+    if [ "$rc" -ne 1 ] || [ "$(cat "$work/probed-pids")" != 42 ]; then
+        echo 'DNS readiness probed a replacement PID during startup' >&2
+        exit 1
+    fi
+)
 echo 'DNS wildcard handling and TCP/UDP ownership checks passed.'
