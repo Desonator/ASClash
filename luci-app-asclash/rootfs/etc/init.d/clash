@@ -1428,8 +1428,9 @@ recover_bypass_dns_lan() (
     if [ -z "$state" ]; then
         [ ! -e "$marker" ] || exit 0
         "$CLASH_RULES" wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 0
-        ASCLASH_BYPASS_DNS_RECOVER_WAN=1 "$BYPASS_DNS_INIT" start 6>&- >/dev/null 2>&1
-        exit $?
+        # Upstream metadata can still be unavailable. Probe again on the next tick.
+        ASCLASH_BYPASS_DNS_RECOVER_WAN=1 "$BYPASS_DNS_INIT" start 6>&- >/dev/null 2>&1 || :
+        exit 0
     fi
     grep -Fxq "$state" "$marker" 2>/dev/null || exit 0
     "$CLASH_RULES" device-bypass-selected >/dev/null 2>&1 || exit 0
@@ -1474,10 +1475,11 @@ recover_core() {
 	running=$(jsonfilter -s "$status" -e '@.clash.instances.*.running') || running=""
 	if [ "$running" = true ]; then
 		[ "${action:-}" = recover_core ] || return 0
-		local dns_rc=0
+		local dns_rc=0 bypass_rc=0
 		recover_running_dns || dns_rc=$?
-		recover_bypass_dns_lan || :
-		return "$dns_rc"
+		recover_bypass_dns_lan || bypass_rc=$?
+		[ "$dns_rc" -eq 0 ] || return "$dns_rc"
+		return "$bypass_rc"
 	fi
 	if [ -z "$running" ]; then
 		if [ "${action:-}" = recover_core ] && [ -f "$DNS_COLD_RETRY" ] &&

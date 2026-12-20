@@ -94,6 +94,7 @@ procd_lock() { :; }
 ubus() { printf '%s\n' '{}'; }
 jsonfilter() { printf '%s\n' true; }
 recover_running_dns() { return "${DNS_RC:-0}"; }
+assert_watch_state() { grep -Eq "^[0-9]+[|]$1[|]" "$RECOVERY_STATUS_FILE"; }
 printf '%s\n' WAN_DNS_ENABLED=true > "$SETTINGS_FILE"
 printf '%s\n' wan-only > "$marker"
 : > "$work/selected"
@@ -111,8 +112,9 @@ test ! -e "$work/candidate"
 (
     flock -n 6
     : > "$work/calls"
-    recover_core
+    recover_core watch
     test ! -s "$work/calls"
+    assert_watch_state monitoring
 ) 6>>"$work/recovery.lock"
 : > "$work/local-ready"
 : > "$work/concurrent"
@@ -124,6 +126,7 @@ touch "$work/degraded" "$work/no-fresh-dns"
 recover_core watch
 test ! -e "$work/candidate"
 test "$(cat "$marker")" = wan-only
+assert_watch_state monitoring
 rm "$work/no-fresh-dns"
 
 # IPv4 upstreams can return before either the LAN device or local DNS zone.
@@ -190,6 +193,7 @@ test ! -s "$work/calls"
 printf '%s\n' WAN_DNS_ENABLED=true > "$SETTINGS_FILE"
 recover_core watch
 test ! -e "$work/candidate"
+assert_watch_state monitoring
 rm "$work/no-fresh-dns"
 touch "$work/concurrent-wan"
 recover_core watch
@@ -224,14 +228,24 @@ test "$(grep -c '^published$' "$work/calls")" -eq 1
 : > "$work/active-lan"
 : > "$work/nft-failure"
 : > "$work/calls"
-recover_core watch
+if recover_core watch; then
+    echo 'Recovery watcher reported success after a failed DIRECT nft restore' >&2
+    exit 1
+fi
 test "$(cat "$work/calls")" = restore-nft
 test "$(cat "$marker")" = suspended
+assert_watch_state error
+rc=0
+DNS_RC=2 recover_core watch || rc=$?
+test "$rc" -eq 2
+assert_watch_state error
+test "$(grep -c '^restore-nft$' "$work/calls")" -eq 2
 rm "$work/nft-failure"
 recover_core watch
-test "$(grep -c '^restore-nft$' "$work/calls")" -eq 2
-test "$(wc -l < "$work/calls")" -eq 2
+test "$(grep -c '^restore-nft$' "$work/calls")" -eq 3
+test "$(wc -l < "$work/calls")" -eq 3
 test ! -e "$marker"
+assert_watch_state monitoring
 : > "$work/calls"
 recover_core watch
 test ! -s "$work/calls"
