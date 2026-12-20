@@ -3288,6 +3288,32 @@ apply_nft_device_bypass() {
     } | nft -f -
 }
 
+cleanup_dns_guards() {
+    local tables candidates table pid snapshot handle rc=0
+    [ -d "/proc/$$" ] || return 1
+    tables=$(nft -t list tables) || return 1
+    candidates=$(printf '%s\n' "$tables" |
+        awk '$1 == "table" && $2 == "inet" && $3 ~ /^asclash_dns_guard_[1-9][0-9]*$/ { print $3 }') || return 1
+    for table in $candidates; do
+        pid=${table#asclash_dns_guard_}
+        [ ! -d "/proc/$pid" ] || continue
+        if ! snapshot=$(nft -a -t list table inet "$table" 2>/dev/null); then
+            rc=1
+            continue
+        fi
+        handle=$(printf '%s\n' "$snapshot" | awk -v name="$table" '
+            $1 == "table" && $2 == "inet" && $3 == name && $4 == "{" &&
+                $5 == "#" && $6 == "handle" && $7 ~ /^[1-9][0-9]*$/ { handle = $7 }
+            /^\tcomment "asclash-wan-dns-guard"[[:space:]]*$/ { owned = 1 }
+            END { if (owned && handle != "") print handle }
+        ') || return 1
+        [ -n "$handle" ] && [ ! -d "/proc/$pid" ] || continue
+        # A new table with the same name must survive a concurrent replacement.
+        nft delete table inet handle "$handle" || rc=1
+    done
+    return "$rc"
+}
+
 read_device_bypass_table() {
     local table tables
     if table=$(nft -t list table inet clash 2>/dev/null); then
@@ -7393,6 +7419,10 @@ case "$1" in
         else
             with_operation_lock disable_device_bypass_unlocked "${2:-}"
         fi
+        exit $?
+        ;;
+    cleanup-dns-guards)
+        cleanup_dns_guards
         exit $?
         ;;
     device-bypass-recover)

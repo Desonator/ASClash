@@ -17,6 +17,7 @@ sed -n '/^start_service() {/,/^}/p' "$bypass" |
 cat > "$work/rules" <<'RULES'
 #!/bin/sh
 case "$*" in
+    cleanup-dns-guards) touch "$FIXTURE/guard-cleanup" ;;
     device-bypass-selected) test -f "$FIXTURE/selected" ;;
     'wan-dns-ready loopback') test -f "$FIXTURE/owned" && test ! -f "$FIXTURE/degraded" ;;
     wan-dns-owned-loopback) test -f "$FIXTURE/owned" ;;
@@ -109,6 +110,7 @@ printf '%s\n' wan-only > "$marker"
 # A foreign or absent WAN listener must not trigger a replacement.
 recover_core watch
 test ! -e "$work/calls"
+test -e "$work/guard-cleanup"
 : > "$work/owned"
 
 # Main resolver not ready: preserve the working WAN-only instance.

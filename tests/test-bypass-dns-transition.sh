@@ -28,12 +28,15 @@ sed -e "s@/usr/sbin/dnsmasq@$DNSMASQ_BIN@g" \
     -e "s@/opt/clash/bin/clash-rules@$work/rules@g" \
     -e "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns-watch" > "$work/watch"
-sed -n '/^apply_nft_device_bypass() {/,/^}/p' \
+sed -n -e '/^apply_nft_device_bypass() {/,/^}/p' -e '/^cleanup_dns_guards() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/functions"
 mkdir "$work/bin"
 cat > "$work/bin/nft" <<'EOF'
 #!/bin/sh
 case "$*" in
+    "delete table inet handle "*)
+        [ "${REJECT_GUARD_SWEEP:-false}" != true ] || exit 1
+        ;;
     "-f -")
         if [ -n "${PAUSE_GUARD_CREATE:-}" ]; then
             "$REAL_NFT" "$@" || exit 1
@@ -43,6 +46,7 @@ case "$*" in
         fi
         ;;
     "delete table inet asclash_dns_guard_"*)
+        [ "${REJECT_GUARD_DELETE:-false}" != true ] || exit 1
         if [ ! -e "$FAILURE_FILE" ]; then
             : > "$FAILURE_FILE"
             exit 1
@@ -151,5 +155,30 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         exit 1
     fi
     watcher=
+
+    # A failed deletion leaves a marked table for the periodic recovery.
+    REJECT_GUARD_DELETE=true sh ./watch --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
+        --listen-address=127.0.0.1 --bind-interfaces --port="$DEVICE_BYPASS_DNS_PORT" \
+        --server=192.0.2.53 --address=/audit.test/203.0.113.53 > orphan.log 2>&1 & watcher=$!
+    probe udp
+    kill "$watcher"
+    if wait "$watcher"; then exit 1; fi
+    orphan="asclash_dns_guard_$watcher"
+    watcher=
+    nft list table inet "$orphan" | grep -Fq "192.0.2.53"
+    nft "create table inet asclash_dns_guard_$peer { comment \"asclash-wan-dns-guard\"; }"
+    nft "create table inet asclash_dns_guard_99999999"
+    if REJECT_GUARD_SWEEP=true cleanup_dns_guards; then
+        echo "Recovery accepted a rejected guard deletion" >&2
+        exit 1
+    fi
+    nft list table inet "$orphan" >/dev/null
+    cleanup_dns_guards
+    if nft list table inet "$orphan" >/dev/null 2>&1; then
+        echo "The expired WAN DNS guard survived recovery" >&2
+        exit 1
+    fi
+    nft list table inet "asclash_dns_guard_$peer" >/dev/null
+    nft list table inet asclash_dns_guard_99999999 >/dev/null
 ' sh "$work"
 echo 'WAN DNS blocks direct LAN requests before apply and after teardown, preserving loopback and bypass redirects.'

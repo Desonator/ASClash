@@ -83,7 +83,7 @@ if [ "$lan" = true ] || [ -n "$upstreams" ]; then
     # Keep the WAN egress exception and LAN guard alive with their listener,
     # including across rebuilds of the main Clash table.
     if ! {
-        printf 'create table inet %s\n' "$guard_table"
+        printf 'create table inet %s { comment "asclash-wan-dns-guard"; }\n' "$guard_table"
         if [ -n "$upstreams" ]; then
             # Reserve mark 2 before the earliest ASClash OUTPUT classifier.
             # Leave packets already marked by other policies untouched.
