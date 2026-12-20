@@ -11,7 +11,7 @@ sed -n -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' -e '
     -e '/^request_dns_guard_check() {/,/^}/p' "$service" |
     sed -e "s@/tmp/clash/device-bypass.suspended@$marker@g" \
         -e "s@/var/run/asclash-lan-dns-recover.flock@$work/recovery.lock@g" > "$work/recover"
-sed -n -e '/^start_service() {/,/^}/p' -e '/^bypass_dns_stopped_port_free() (/,/^)/p' "$bypass" |
+sed -n -e '/^start_service() {/,/^}/p' -e '/^bypass_dns_recovery_port_free() (/,/^)/p' "$bypass" |
     sed -e "s@/tmp/clash/device-bypass.suspended@$marker@g" \
         -e "s@/opt/clash/bin/clash-rules@$work/rules@g" \
         -e "s@/opt/clash/settings@$work/settings@g" > "$work/start"
@@ -60,11 +60,15 @@ CLASH_DIR=${TEST_DNS_LIB%/lib/*}
 ubus() {
     test "$*" = 'call service list {"name":"asclash-bypass-dns"}'
     test ! -e "$FIXTURE/locked-list-failed" || return 1
-    printf '%s\n' "${LOCKED_GUARD_STATE:-stopped}"
+    case "${LOCKED_GUARD_STATE:-stopped}" in
+        absent) printf '%s\n' '{ }' ;;
+        string-root) printf '%s\n' '"{}"' ;;
+        *) printf '%s\n' "${LOCKED_GUARD_STATE:-stopped}" ;;
+    esac
 }
 json_cleanup() { locked_state=absent; }
 json_load() {
-    case "$1" in invalid) : ;; *) locked_state=$1 ;; esac
+    case "$1" in invalid|'{ }') : ;; *) locked_state=$1 ;; esac
 }
 json_select() {
     case "$1:$locked_state" in
@@ -150,7 +154,10 @@ ubus() {
             ;;
         'call service list {"name":"asclash-bypass-dns"}')
             [ "${GUARD_LIST_RC:-0}" = 0 ] || return 1
-            printf '%s\n' "${GUARD_INSTANCE:-absent}"
+            case "${GUARD_INSTANCE:-absent}" in
+                absent) printf '%s\n' '{ }' ;;
+                *) printf '%s\n' "${GUARD_INSTANCE:-absent}" ;;
+            esac
             ;;
         'call service list {"name":"clash"}') printf '%s\n' '{}' ;;
         *) return 1 ;;
@@ -164,7 +171,13 @@ jsonfilter() {
             case "$2" in running|stopped) printf '%s\n' "$2" ;; *) return 1 ;; esac
             ;;
         '@.running') [ "$2" = stopped ] && printf '%s\n' false || printf '%s\n' true ;;
-        '@') [ "$2" != invalid ] && printf '%s\n' '{}' ;;
+        '@')
+            case "$2" in
+                absent) printf '%s\n' '{ }' ;;
+                invalid) return 1 ;;
+                *) printf '%s\n' '{"asclash-bypass-dns":{}}' ;;
+            esac
+            ;;
         *) return 1 ;;
     esac
 }
@@ -352,6 +365,31 @@ test ! -e "$marker"
 recover_core watch
 test "$(grep -c '^published$' "$work/calls")" -eq 1
 rm "$work/sockets"
+
+# A cold-start failure can leave no service registered at all.
+rm -f "$work/owned" "$work/candidate"
+touch "$work/no-fresh-dns"
+GUARD_SIGNAL_RC=4 GUARD_INSTANCE=absent LOCKED_GUARD_STATE=absent recover_core watch
+test ! -e "$work/candidate"
+rm "$work/no-fresh-dns"
+for state in running stopped legacy invalid string-root; do
+    GUARD_SIGNAL_RC=4 GUARD_INSTANCE=absent LOCKED_GUARD_STATE="$state" recover_core watch
+    test ! -e "$work/candidate"
+done
+printf '%s\n' 'udp 0 0 127.0.0.1:1053 0.0.0.0:* 123/other' > "$work/sockets"
+GUARD_SIGNAL_RC=4 GUARD_INSTANCE=absent LOCKED_GUARD_STATE=absent recover_core watch
+test ! -e "$work/candidate"
+rm "$work/sockets"
+: > "$work/calls"
+GUARD_SIGNAL_RC=4 GUARD_INSTANCE=absent LOCKED_GUARD_STATE=absent recover_core watch
+if [ ! -f "$work/candidate" ]; then
+    echo 'Standalone WAN DNS did not recover after its initial procd registration was missed' >&2
+    exit 1
+fi
+grep -Fxq -- '--listen-address=127.0.0.1' "$work/candidate"
+grep -Fxq -- '--server=192.0.2.53' "$work/candidate"
+test ! -e "$marker"
+test "$(cat "$work/calls")" = "$(printf 'probe\npublished')"
 
 # A stopped WAN-only instance can be replaced while DIRECT is suspended.
 # Recover loopback first if the local zone is still unavailable.

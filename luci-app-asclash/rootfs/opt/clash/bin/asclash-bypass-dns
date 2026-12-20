@@ -114,17 +114,21 @@ bypass_dns_lan_parameters() {
     bypass_dns_server=$(bypass_dns_local_server "$addresses" "$bypass_dns_main_port") || return 1
 }
 
-bypass_dns_stopped_port_free() (
+bypass_dns_recovery_port_free() (
     local status running keys probes
     status=$(ubus call service list '{"name":"asclash-bypass-dns"}') || exit 1
-    # json_load can return success with an empty parser result.
-    json_cleanup
-    json_load "$status" &&
-        json_select asclash-bypass-dns && json_select instances && json_select guard-watch &&
-        json_is_a running boolean && json_get_var running running && [ "$running" = 0 ] &&
-        json_get_keys keys || exit 1
-    # procd omits the respawn policy once its retry budget is exhausted.
-    case " $keys " in *" respawn "*|*" respawn_policy "*|*" next_restart "*) exit 1 ;; esac
+    if [ "$3" = absent ]; then
+        [ "$(printf '%s' "$status" | tr -d '[:space:]')" = '{}' ] || exit 1
+    else
+        # json_load can return success with an empty parser result.
+        json_cleanup
+        json_load "$status" &&
+            json_select asclash-bypass-dns && json_select instances && json_select guard-watch &&
+            json_is_a running boolean && json_get_var running running && [ "$running" = 0 ] &&
+            json_get_keys keys || exit 1
+        # procd omits the respawn policy once its retry budget is exhausted.
+        case " $keys " in *" respawn "*|*" respawn_policy "*|*" next_restart "*) exit 1 ;; esac
+    fi
     . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
     probes=$(asclash_dns_socket_table preflight "$2" "$1" "") || exit 1
     # An IPv6 wildcard may also occupy this IPv4 port.
@@ -162,7 +166,7 @@ start_service() {
         # replaced the instance while the periodic recovery was queued.
         grep -qx 'WAN_DNS_ENABLED=true' /opt/clash/settings || exit 1
         case "$recover_wan:$recovery_state" in
-            1:|stopped:)
+            1:|stopped:|absent:)
                 [ ! -e "$marker" ] && [ -z "$bypass_dns_interface" ] &&
                     [ "$bypass_dns_wan_only" = false ] || exit 1 ;;
             stopped:wan-only|stopped:suspended) ;;
@@ -170,11 +174,11 @@ start_service() {
         esac
         case "$recover_wan" in
             1) /opt/clash/bin/clash-rules wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 1 ;;
-            stopped)
+            stopped|absent)
                 local bind_address=127.0.0.1
                 # The LAN listener uses wildcard binds and filters by interface.
                 [ -z "$bypass_dns_interface" ] || bind_address=0.0.0.0
-                bypass_dns_stopped_port_free "$bypass_dns_port" "$bind_address" || exit 1 ;;
+                bypass_dns_recovery_port_free "$bypass_dns_port" "$bind_address" "$recover_wan" || exit 1 ;;
         esac
     fi
     if [ -n "$recovery_device$recovery_state" ]; then

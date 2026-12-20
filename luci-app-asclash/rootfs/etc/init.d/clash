@@ -1425,9 +1425,12 @@ request_dns_guard_check() {
     status=$(ubus call service list '{"name":"asclash-bypass-dns"}') || return 1
     if instance=$(jsonfilter -s "$status" -e '@["asclash-bypass-dns"].instances["guard-watch"]'); then
         [ "$(jsonfilter -s "$instance" -e '@.running')" = false ] || return "$signal_rc"
-        dns_guard_stopped=true
+        dns_guard_state=stopped
     else
         jsonfilter -s "$status" -e '@' >/dev/null || return 1
+        if [ "$(printf '%s' "$status" | tr -d '[:space:]')" = '{}' ]; then
+            dns_guard_state=absent
+        fi
     fi
 }
 
@@ -1448,12 +1451,12 @@ recover_bypass_dns_lan() (
     flock -n 6 || exit 0
     if [ -z "$state" ]; then
         [ ! -e "$marker" ] || exit 0
-        if [ "$1" = true ]; then
-            wan_recovery=stopped
-        else
-            "$CLASH_RULES" wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 0
-            wan_recovery=1
-        fi
+        case "$1" in
+            stopped|absent) wan_recovery=$1 ;;
+            *)
+                "$CLASH_RULES" wan-dns-owned-loopback degraded >/dev/null 2>&1 || exit 0
+                wan_recovery=1 ;;
+        esac
         # Upstream metadata can still be unavailable. Probe again on the next tick.
         ASCLASH_BYPASS_DNS_RECOVER_WAN="$wan_recovery" "$BYPASS_DNS_INIT" start 6>&- >/dev/null 2>&1 || :
         exit 0
@@ -1463,7 +1466,7 @@ recover_bypass_dns_lan() (
     case "$state" in
         wan-only)
             if grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE"; then
-                if [ "$1" = true ]; then
+                if [ "$1" = stopped ]; then
                     wan_recovery=stopped
                 else
                     # Recovery can replace our loopback listener even before DNS is ready.
@@ -1477,7 +1480,7 @@ recover_bypass_dns_lan() (
                 exit $?
             fi
             "$CLASH_RULES" device-bypass-failed listener-lost >/dev/null 2>&1 || exit $?
-            if [ "$1" = true ] && grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE"; then
+            if [ "$1" = stopped ] && grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE"; then
                 wan_recovery=stopped
             fi
             ;;
@@ -1511,11 +1514,11 @@ recover_core() {
 	running=$(jsonfilter -s "$status" -e '@.clash.instances.*.running') || running=""
 	if [ "$running" = true ]; then
 		[ "${action:-}" = recover_core ] || return 0
-		local dns_rc=0 bypass_rc=0 guard_rc=0 cleanup_rc=0 dns_guard_stopped=false
+		local dns_rc=0 bypass_rc=0 guard_rc=0 cleanup_rc=0 dns_guard_state=
 		recover_running_dns || dns_rc=$?
 		request_dns_guard_check || guard_rc=$?
 		"$CLASH_RULES" cleanup-dns-guards >/dev/null 2>&1 || cleanup_rc=$?
-		recover_bypass_dns_lan "$dns_guard_stopped" || bypass_rc=$?
+		recover_bypass_dns_lan "$dns_guard_state" || bypass_rc=$?
 		[ "$dns_rc" -eq 0 ] || return "$dns_rc"
 		[ "$bypass_rc" -eq 0 ] || return "$bypass_rc"
 		[ "$guard_rc" -eq 0 ] || return "$guard_rc"
