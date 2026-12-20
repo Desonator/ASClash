@@ -411,6 +411,9 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = original-plain ]
     apply_nft_rules_impl "" 198.18.0.0/15 whitelist
     [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
+    [ "$firewall_nft_result" = full ]
+    [ -n "$NFT_ROLLBACK_TABLE_HANDLE" ]
+    [ "$NFT_ROLLBACK_TABLE_HANDLE" = "$(command nft -a -s -t list table inet clash | read_nft_clash_table_handle)" ]
     command nft list chain inet clash tcp_redirect_prerouting | grep -q "redirect to :17893"
     command nft list chain inet clash CLASH_GROUPED | grep -q "@fp_0123456789ab"
     ! command nft list table inet fw4 | grep -q asclash-fwd

@@ -92,7 +92,7 @@ NFT_PREVIOUS_TABLE_SNAPSHOT=""
 NFT_PREVIOUS_TUN_FORWARD="false"
 NFT_REBUILD_PENDING=""
 NFT_PREVIOUS_DELTA_GENERATION=""
-NFT_PREVIOUS_DELTA_TABLE_HANDLE=""
+NFT_ROLLBACK_TABLE_HANDLE=""
 nft_rebuild_live_shape() {
     local stage="$1" tables
     tables=$(command nft -t list tables) || return 1
@@ -3642,7 +3642,7 @@ rollback_nft_rules() {
                 msg "Restored the previous nftables sets after the failed update"
             fi
         else
-            if [ "$restore_policy" = true ] && ! protect_nft_delta_rollback; then
+            if [ "$restore_policy" = true ] && ! protect_nft_rollback; then
                 warn "CRITICAL: Could not block traffic after the nftables set rollback was refused"
             fi
             warn "CRITICAL: Could not roll back the nftables set update; snapshot preserved at $previous_snapshot"
@@ -3650,7 +3650,7 @@ rollback_nft_rules() {
         rm -f /tmp/clash/nft-rebuild-shape
         NFT_PREVIOUS_TABLE_SNAPSHOT=""
         NFT_PREVIOUS_DELTA_GENERATION=""
-        NFT_PREVIOUS_DELTA_TABLE_HANDLE=""
+        NFT_ROLLBACK_TABLE_HANDLE=""
         return 1
     fi
     nft_rebuild_batch=$(mktemp /tmp/clash/.nft-rollback.XXXXXX) || return 1
@@ -3677,11 +3677,15 @@ rollback_nft_rules() {
             rm -f "$previous_snapshot" "$previous_snapshot.routes"
         fi
     else
+        if [ "$restore_policy" = true ] && ! protect_nft_rollback; then
+            warn "CRITICAL: Could not block traffic after the full nftables rollback was refused"
+        fi
         warn "CRITICAL: Failed to roll back inet clash; previous snapshot: ${previous_snapshot:-unavailable}"
     fi
     rm -f "$nft_rebuild_batch"
     NFT_PREVIOUS_TABLE_SNAPSHOT=""
     NFT_PREVIOUS_TUN_FORWARD="false"
+    NFT_ROLLBACK_TABLE_HANDLE=""
     return 1
 }
 
@@ -3702,13 +3706,13 @@ read_nft_clash_table_handle() {
     '
 }
 
-protect_nft_delta_rollback() {
+protect_nft_rollback() {
     local rules handle
-    [ -n "$NFT_PREVIOUS_DELTA_TABLE_HANDLE" ] || return 1
+    [ -n "$NFT_ROLLBACK_TABLE_HANDLE" ] || return 1
     rules=$(command nft -a -t list table inet clash 2>/dev/null) || return 1
     handle=$(printf '%s\n' "$rules" | read_nft_clash_table_handle) || return 1
-    [ "$handle" = "$NFT_PREVIOUS_DELTA_TABLE_HANDLE" ] || return 0
-    # The old set batch is unsafe. Protect reserved marks without mutating
+    [ "$handle" = "$NFT_ROLLBACK_TABLE_HANDLE" ] || return 0
+    # The old batch is unsafe. Protect reserved marks without mutating
     # the active table, which can change independently of our operation lock.
     {
         printf '%s\n' 'add table inet asclash_delta_rollback_guard' &&
@@ -3944,7 +3948,7 @@ apply_nft_rules_impl() {
     NFT_PREVIOUS_TABLE_SNAPSHOT=""
     NFT_PREVIOUS_TUN_FORWARD="false"
     NFT_PREVIOUS_DELTA_GENERATION=""
-    NFT_PREVIOUS_DELTA_TABLE_HANDLE=""
+    NFT_ROLLBACK_TABLE_HANDLE=""
     mkdir -p /tmp/clash || return 1
     generation=$(grouped_nft_generation nft-generation) || return 1
     tables=$(command nft -t list tables) || return 1
@@ -4034,7 +4038,15 @@ apply_nft_rules_impl() {
                     if [ "$commit_rc" -eq 0 ]; then
                         if [ "$delta" = true ]; then
                             NFT_PREVIOUS_DELTA_GENERATION="$expected_generation"
-                            NFT_PREVIOUS_DELTA_TABLE_HANDLE="$nft_delta_table_handle"
+                            NFT_ROLLBACK_TABLE_HANDLE="$nft_delta_table_handle"
+                        else
+                            if [ "$(grouped_nft_generation nft-generation)" = "$expected_generation" ] &&
+                               command nft -a -s -t list table inet clash > "$nft_rebuild_dir/identity" &&
+                               [ "$(grouped_nft_generation nft-generation)" = "$expected_generation" ]; then
+                                NFT_ROLLBACK_TABLE_HANDLE=$(read_nft_clash_table_handle < "$nft_rebuild_dir/identity") ||
+                                    NFT_ROLLBACK_TABLE_HANDLE=""
+                            fi
+                            rm -f "$nft_rebuild_dir/identity"
                         fi
                         if [ ! -s "$nft_rebuild_batch" ]; then
                             firewall_nft_result=unchanged
@@ -5798,7 +5810,7 @@ apply_firewall_policy() {
             rm -f "$NFT_PREVIOUS_TABLE_SNAPSHOT" "$NFT_PREVIOUS_TABLE_SNAPSHOT.routes"
         NFT_PREVIOUS_TABLE_SNAPSHOT=""
         NFT_PREVIOUS_DELTA_GENERATION=""
-        NFT_PREVIOUS_DELTA_TABLE_HANDLE=""
+        NFT_ROLLBACK_TABLE_HANDLE=""
     else
         apply_rc=$?
         if [ "$apply_rc" -eq 75 ]; then
