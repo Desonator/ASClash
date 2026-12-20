@@ -42,7 +42,7 @@ case "$*" in
             exit 1
         fi
         ;;
-    "-a -e -f -")
+    "-a -e -f -"|"-a -s -e -f -")
         if [ -n "${CHANGE_GUARD_ON_CREATE:-}" ]; then
             reply=$("$REAL_NFT" "$@") || exit 1
             table=$(printf '%s\n' "$reply" | awk '$1 == "create" && $2 == "table" { print $4 }')
@@ -220,20 +220,38 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         fi
     done
 
-    rm -f suspended
-    sh ./watch --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
-        --interface=router0 --port="$DEVICE_BYPASS_DNS_PORT" \
-        --address=/audit.test/203.0.113.53 > lost-live-guard.log 2>&1 & watcher=$!
-    probe udp
-    nft delete table inet "asclash_dns_guard_$watcher"
-    kill -USR1 "$watcher"
-    rc=0
-    wait "$watcher" || rc=$?
-    [ "$rc" -eq 1 ]
-    watcher=
-    if ss -lntu | grep -Eq ":$DEVICE_BYPASS_DNS_PORT[[:space:]]"; then
-        echo "DNS sockets remained open after losing the active guard" >&2
-        exit 1
-    fi
+    for change in delete prerouting output replace; do
+        rm -f suspended
+        sh ./watch --no-daemon --conf-file=/dev/null --no-resolv --no-hosts \
+            --interface=router0 --port="$DEVICE_BYPASS_DNS_PORT" --server=192.0.2.53 \
+            --address=/audit.test/203.0.113.53 > "live-$change.log" 2>&1 & watcher=$!
+        probe udp
+        table="asclash_dns_guard_$watcher"
+        case "$change" in
+            delete) nft delete table inet "$table" ;;
+            prerouting|output) nft flush chain inet "$table" "$change" ;;
+            replace)
+                handle=$(nft -a -s list chain inet "$table" prerouting | awk "/counter drop/ { print \$NF }")
+                nft replace rule inet "$table" prerouting handle "$handle" counter
+                ;;
+        esac
+        kill -USR1 "$watcher"
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            kill -0 "$watcher" 2>/dev/null || break
+            sleep .1
+        done
+        if kill -0 "$watcher" 2>/dev/null; then
+            echo "DNS watcher ignored live guard change: $change" >&2
+            exit 1
+        fi
+        rc=0
+        wait "$watcher" || rc=$?
+        [ "$rc" -eq 1 ]
+        watcher=
+        if ss -lntu | grep -Eq ":$DEVICE_BYPASS_DNS_PORT[[:space:]]"; then
+            echo "DNS sockets remained open after losing the active guard" >&2
+            exit 1
+        fi
+    done
 ' sh "$work"
 echo 'WAN DNS blocks direct LAN requests before apply and after teardown, preserving loopback and bypass redirects.'

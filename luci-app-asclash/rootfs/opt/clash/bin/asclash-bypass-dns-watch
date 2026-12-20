@@ -28,6 +28,7 @@ done
 
 guard_table=
 guard_handle=
+guard_layout=
 if [ "$lan" = true ]; then
     case "$port" in ''|0*|*[!0-9]*|??????*) exit 1 ;; esac
     [ "$port" -gt 53 ] && [ "$port" -le 65535 ] || exit 1
@@ -43,8 +44,13 @@ read_guard_handle() {
 guard_is_current() {
     [ -n "$guard_handle" ] || return 0
     local snapshot
-    snapshot=$(nft -a -t list table inet "$guard_table" 2>/dev/null) &&
-        [ "$(printf '%s\n' "$snapshot" | read_guard_handle)" = "$guard_handle" ]
+    snapshot=$(nft -a -s -t list table inet "$guard_table" 2>/dev/null) || return 1
+    # Strip only nesting/spacing; preserve rules, handles and hook properties.
+    snapshot=$(printf '%s\n' "$snapshot" | awk '
+        { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+        NF && $0 != "}" { print }
+    ') || return 1
+    [ "$snapshot" = "$guard_layout" ]
 }
 
 remove_guard() {
@@ -122,7 +128,7 @@ add chain inet $guard_table prerouting { type filter hook prerouting priority -1
 add rule inet $guard_table prerouting iifname != "lo" fib daddr type local meta l4proto { tcp, udp } th dport $port counter drop
 EOF
         fi
-    } | nft -a -e -f -); then
+    } | nft -a -s -e -f -); then
         listener_failed
         exit 1
     fi
@@ -134,6 +140,37 @@ EOF
     if [ -z "$guard_handle" ]; then
         logger -p daemon.warn -t clash "Could not confirm the handle of WAN DNS guard $guard_table" || :
         listener_failed
+        exit 1
+    fi
+    # The echo describes the actual committed rules, normalized by the same
+    # nft binary that will read them back. Do not establish trust from a later
+    # snapshot, which can already have lost rules under the same table handle.
+    if ! guard_layout=$(printf '%s\n' "$created" | awk \
+        -v name="$guard_table" -v handle="$guard_handle" -v lan="$lan" -v wan="$upstreams" '
+        BEGIN {
+            expected = (lan == "true") + (wan != "")
+            print "table inet " name " { # handle " handle
+            print "comment \"asclash-wan-dns-guard\""
+        }
+        $1 == "add" && $3 == "inet" && $4 == name && $2 == "chain" {
+            if ($6 != "{" || $(NF-3) != "}" || $(NF-2) != "#" ||
+                $(NF-1) != "handle" || $NF !~ /^[1-9][0-9]*$/) exit 1
+            print "chain " $5 " { # handle " $NF
+            sub(/^[^{]*\{ /, "")
+            sub(/ \} # handle [0-9]+$/, "")
+            print
+            chains++
+        }
+        $1 == "add" && $3 == "inet" && $4 == name && $2 == "rule" {
+            sub(/^[^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ /, "")
+            print
+            rules++
+        }
+        END { if (chains != expected || rules != expected) exit 1 }
+    '); then
+        logger -p daemon.warn -t clash "Could not confirm the layout of WAN DNS guard $guard_table" || :
+        listener_failed
+        remove_guard
         exit 1
     fi
 fi

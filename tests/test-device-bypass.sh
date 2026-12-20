@@ -15,16 +15,22 @@ printf '%s\n' 'exit "$TEST_SUSPEND_RC"' >> "$work/rules-probe"
 mkdir -p "$work/mock-bin"
 cat > "$work/mock-bin/nft" <<'EOF'
 #!/bin/sh
-if [ "$*" = '-a -e -f -' ]; then
+if [ "$*" = '-a -s -e -f -' ]; then
     table=$(awk '$1 == "create" && $2 == "table" { print $4 }')
     [ "${TEST_GUARD_RC:-0}" -eq 0 ] || exit "$TEST_GUARD_RC"
     [ "${TEST_NO_GUARD_ECHO:-false}" != true ] || exit 0
     printf 'create table inet %s # handle 1\n' "$table"
+    printf 'add chain inet %s prerouting { type filter hook prerouting priority dstnat - 3; policy accept; } # handle 2\n' "$table"
+    printf 'add rule inet %s prerouting iifname != "lo" fib daddr type local meta l4proto { tcp, udp } th dport 1053 counter drop # handle 3\n' "$table"
     exit 0
 fi
-if [ "$1 $2 $3 $4 $5" = '-a -t list table inet' ]; then
+if [ "$1 $2 $3 $4 $5 $6" = '-a -s -t list table inet' ]; then
     [ "${TEST_GUARD_READ_RC:-0}" = 0 ] || exit 1
-    printf 'table inet %s { # handle 1\n}\n' "$6"
+    printf 'table inet %s { # handle 1\n' "$7"
+    printf '%s\n' '    comment "asclash-wan-dns-guard"' '    chain prerouting { # handle 2' \
+        '        type filter hook prerouting priority dstnat - 3; policy accept;' \
+        '        iifname != "lo" fib daddr type local meta l4proto { tcp, udp } th dport 1053 counter drop # handle 3' \
+        '    }' '}'
     exit 0
 fi
 [ "$1 $2" = 'delete table' ]
