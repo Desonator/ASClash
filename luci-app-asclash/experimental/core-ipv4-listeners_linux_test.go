@@ -4,13 +4,14 @@ package main
 
 import (
 	"errors"
+	"net/netip"
 	"os"
 	"syscall"
 	"testing"
 )
 
 func TestCoreIPv4Listeners(t *testing.T) {
-	socket := func(t *testing.T, family, kind, v6only int, listen, transparent bool) int {
+	socket := func(t *testing.T, family, kind, v6only int, listen, transparent bool, bind ...string) int {
 		t.Helper()
 		fd, err := syscall.Socket(family, kind|syscall.SOCK_CLOEXEC, 0)
 		if err == syscall.EAFNOSUPPORT {
@@ -33,6 +34,15 @@ func TestCoreIPv4Listeners(t *testing.T) {
 					t.Skipf("setting the transparent socket flag requires privileges: %v", err)
 				}
 				t.Fatal(err)
+			}
+		}
+		if len(bind) != 0 {
+			ip := netip.MustParseAddr(bind[0])
+			switch sa := address.(type) {
+			case *syscall.SockaddrInet4:
+				sa.Addr = ip.As4()
+			case *syscall.SockaddrInet6:
+				sa.Addr = ip.As16()
 			}
 		}
 		if err := syscall.Bind(fd, address); err != nil {
@@ -92,6 +102,22 @@ func TestCoreIPv4Listeners(t *testing.T) {
 		}
 		if err := checkCoreIPv4Listeners(os.Getpid(), tcp, udp6, "udp"); err != nil {
 			t.Fatalf("ordinary REDIRECT TCP with transparent UDP: %v", err)
+		}
+		loopbackTCP := socket(t, syscall.AF_INET, syscall.SOCK_STREAM, 0, true, true, "127.0.0.1")
+		loopbackUDP := socket(t, syscall.AF_INET6, syscall.SOCK_DGRAM, 0, false, true, "::ffff:127.0.0.1")
+		if err := checkCoreIPv4Listeners(os.Getpid(), loopbackTCP, loopbackUDP, "both"); err != nil {
+			t.Fatalf("TPROXY loopback and mapped loopback: %v", err)
+		}
+		lanTCP := socket(t, syscall.AF_INET, syscall.SOCK_STREAM, 0, true, true, "192.0.2.1")
+		lanUDP := socket(t, syscall.AF_INET6, syscall.SOCK_DGRAM, 0, false, true, "::ffff:192.0.2.1")
+		if err := checkCoreIPv4Listeners(os.Getpid(), lanTCP, loopbackUDP, "both"); err == nil {
+			t.Error("TPROXY accepted TCP bound only to a LAN address")
+		}
+		if err := checkCoreIPv4Listeners(os.Getpid(), loopbackTCP, lanUDP, "both"); err == nil {
+			t.Error("TPROXY accepted UDP bound only to a mapped LAN address")
+		}
+		if err := checkCoreIPv4Listeners(os.Getpid(), lanTCP, loopbackUDP, "udp"); err != nil {
+			t.Fatalf("REDIRECT TCP must not inherit the TPROXY bind check: %v", err)
 		}
 	})
 }

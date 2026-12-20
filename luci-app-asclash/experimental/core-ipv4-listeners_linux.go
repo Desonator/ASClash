@@ -71,14 +71,15 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string) error {
 		if errno != 0 {
 			return fmt.Errorf("inspect core socket for IPv4 support: %w", errno)
 		}
-		kind, port := coreIPv4Listener(int(copyFD))
+		kind, listener := coreIPv4Listener(int(copyFD))
+		port := int(listener.Port())
 		if kind == syscall.SOCK_STREAM && tcp != 0 && port == tcp {
-			if transparent != "tcp" && transparent != "both" || coreSocketTransparent(int(copyFD)) {
+			if transparent != "tcp" && transparent != "both" || coreTPROXYSocket(int(copyFD), listener.Addr()) {
 				tcp = 0
 			}
 		}
 		if kind == syscall.SOCK_DGRAM && udp != 0 && port == udp {
-			if transparent != "udp" && transparent != "both" || coreSocketTransparent(int(copyFD)) {
+			if transparent != "udp" && transparent != "both" || coreTPROXYSocket(int(copyFD), listener.Addr()) {
 				udp = 0
 			}
 		}
@@ -90,40 +91,49 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string) error {
 	return fmt.Errorf("core has no confirmed IPv4 listener for TCP port %d or UDP port %d (transparent: %s, zero means not required)", tcp, udp, transparent)
 }
 
-func coreSocketTransparent(fd int) bool {
+func coreTPROXYSocket(fd int, address netip.Addr) bool {
+	// clash-rules sends IPv4 TPROXY traffic to 127.0.0.1.
+	if !address.IsUnspecified() && address != netip.AddrFrom4([4]byte{127, 0, 0, 1}) {
+		return false
+	}
 	enabled, err := syscall.GetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_TRANSPARENT)
 	return err == nil && enabled == 1
 }
 
-func coreIPv4Listener(fd int) (kind, port int) {
+func coreIPv4Listener(fd int) (int, netip.AddrPort) {
 	addr, err := syscall.Getsockname(fd)
 	if err != nil {
-		return 0, 0
+		return 0, netip.AddrPort{}
 	}
+	var listener netip.AddrPort
 	switch ip := addr.(type) {
 	case *syscall.SockaddrInet4:
-		port = ip.Port
+		listener = netip.AddrPortFrom(netip.AddrFrom4(ip.Addr), uint16(ip.Port))
 	case *syscall.SockaddrInet6:
-		if ip.Addr != [16]byte{} && !netip.AddrFrom16(ip.Addr).Is4In6() {
-			return 0, 0
+		ipv4 := netip.AddrFrom16(ip.Addr).Unmap()
+		if ipv4.IsUnspecified() {
+			ipv4 = netip.IPv4Unspecified()
+		}
+		if !ipv4.Is4() {
+			return 0, netip.AddrPort{}
 		}
 		v6only, err := syscall.GetsockoptInt(fd, syscall.IPPROTO_IPV6, syscall.IPV6_V6ONLY)
 		if err != nil || v6only != 0 {
-			return 0, 0
+			return 0, netip.AddrPort{}
 		}
-		port = ip.Port
+		listener = netip.AddrPortFrom(ipv4, uint16(ip.Port))
 	default:
-		return 0, 0
+		return 0, netip.AddrPort{}
 	}
-	kind, err = syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_TYPE)
+	kind, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_TYPE)
 	if err != nil {
-		return 0, 0
+		return 0, netip.AddrPort{}
 	}
 	if kind == syscall.SOCK_STREAM {
 		accept, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_ACCEPTCONN)
 		if err != nil || accept != 1 {
-			return 0, 0
+			return 0, netip.AddrPort{}
 		}
 	}
-	return kind, port
+	return kind, listener
 }
