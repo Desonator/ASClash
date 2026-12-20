@@ -1438,7 +1438,7 @@ request_dns_guard_check() {
 # comes back without any LAN/WAN hotplug event. A WAN-only listener remains
 # active while start_service tests that the main local zone is usable again.
 recover_bypass_dns_lan() (
-    local marker=/tmp/clash/device-bypass.suspended device state wan_recovery=0
+    local marker=/tmp/clash/device-bypass.suspended device state lan_pid wan_recovery=0
     state=$(cat "$marker" 2>/dev/null) || state=
     case "$state" in
         '') grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE" || exit 0 ;;
@@ -1465,6 +1465,11 @@ recover_bypass_dns_lan() (
     "$CLASH_RULES" device-bypass-selected >/dev/null 2>&1 || exit 0
     case "$state" in
         wan-only)
+            # The LAN watcher can finish binding after its startup callback times out.
+            if lan_pid=$("$CLASH_RULES" device-bypass-ready pid 2>/dev/null) && [ -n "$lan_pid" ]; then
+                "$CLASH_RULES" device-bypass-recover "$lan_pid" >/dev/null 2>&1
+                exit $?
+            fi
             if grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE"; then
                 case "$1" in
                     stopped|absent) wan_recovery=$1 ;;

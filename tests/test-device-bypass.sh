@@ -597,7 +597,12 @@ unshare -Urn sh -eu -c '
         wait "$dns_pid" 2>/dev/null || :
         start_dns --port=1053 --interface=router0 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
         printf "%s\n" wan-only > "$w/suspended"
-        TEST_REJECT_GUARD_READ=true recover_device_bypass_unlocked 123
+        if TEST_DNS_INTERFACE=otherlan prepare_device_bypass "" pid; then
+            echo "Readiness reported a DNS PID on the wrong LAN" >&2; exit 1
+        fi
+        ready_pid=$(prepare_device_bypass "" pid)
+        [ "$ready_pid" = 123 ]
+        TEST_REJECT_GUARD_READ=true recover_device_bypass_unlocked "$ready_pid"
         [ ! -e "$w/suspended" ]
         nft list chain inet clash device_bypass_dns_input | awk "
             /ct status dnat .* accept/ { accepts++; if (drops) exit 1 }

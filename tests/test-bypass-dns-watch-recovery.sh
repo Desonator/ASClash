@@ -29,7 +29,11 @@ case "$*" in
         test -f "$FIXTURE/owned" && test -f "$FIXTURE/degraded"
         ;;
     device-bypass-ready) test -f "$FIXTURE/active-lan" ;;
-    device-bypass-recover)
+    'device-bypass-ready pid')
+        test -f "$FIXTURE/active-lan" || exit 1
+        printf '%s\n' 123
+        ;;
+    'device-bypass-recover 123'|device-bypass-recover)
         printf '%s\n' restore-nft >> "$FIXTURE/calls"
         test ! -f "$FIXTURE/nft-failure" || exit 1
         rm -f "$FIXTURE/marker"
@@ -394,7 +398,7 @@ test "$(cat "$work/calls")" = "$(printf 'probe\npublished')"
 # A stopped WAN-only instance can be replaced while DIRECT is suspended.
 # Recover loopback first if the local zone is still unavailable.
 : > "$work/selected"
-rm -f "$work/local-ready" "$work/candidate"
+rm -f "$work/local-ready" "$work/candidate" "$work/active-lan"
 printf '%s\n' wan-only > "$marker"
 : > "$work/calls"
 GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch
@@ -498,6 +502,25 @@ for state in suspended wan-only; do
 done
 rm "$work/no-lan-device"
 touch "$work/local-ready"
+
+# The callback may time out before the new LAN dnsmasq binds both sockets.
+# Recover with that listener's PID on the next tick, without republishing it.
+printf '%s\n' wan-only > "$marker"
+: > "$work/active-lan"
+: > "$work/nft-failure"
+: > "$work/calls"
+if recover_core watch; then
+    echo 'WAN-only recovery skipped a ready LAN listener or ignored the failed nft restore' >&2
+    exit 1
+fi
+test "$(cat "$marker")" = wan-only
+test "$(cat "$work/calls")" = restore-nft
+rm "$work/nft-failure"
+: > "$work/calls"
+recover_core watch
+test "$(cat "$work/calls")" = restore-nft
+test ! -e "$marker"
+test ! -e "$work/candidate"
 
 # DIRECT-only: no LAN listener survived the failure, no WAN-only listener
 # exists, and the main local zone is healthy again without LAN hotplug.

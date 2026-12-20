@@ -3171,7 +3171,10 @@ prepare_device_bypass() {
     [ -z "$expected_pid" ] || [ "$pid" = "$expected_pid" ] || return 1
     args=$(asclash_bypass_dns_owned "$pid") || return 1
     # dnsmasq can own wildcard sockets while serving only another interface.
-    printf '%s\n' "$args" | grep -Fxq -- "--interface=$device_bypass_interface"
+    printf '%s\n' "$args" | grep -Fxq -- "--interface=$device_bypass_interface" || return 1
+    if [ "${2:-}" = pid ]; then
+        printf '%s\n' "$pid"
+    fi
 }
 
 device_bypass_dns_listening() {
@@ -7490,7 +7493,7 @@ case "$1" in
         ;;
     device-bypass-ready)
         load_all_settings_once
-        prepare_device_bypass
+        prepare_device_bypass "" "${2:-}"
         exit $?
         ;;
     device-bypass-status)
