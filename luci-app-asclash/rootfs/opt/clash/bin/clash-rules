@@ -164,6 +164,7 @@ prepare_nft_set_update() {
         "$stage/delta" "$stage/delta-reverse" /proc/meminfo "$digests" "$generation" \
         < "$stage/transaction" > "$stage/digests" || rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
+    stage_nft_delta_rollback_chain "$stage" || return 1
     [ "$(grouped_nft_generation nft-generation)" = "$generation" ] || return 1
     # This file proves the pre-submit contents only. A successful transaction
     # advances the generation, so the next planner cannot reuse those digests.
@@ -173,6 +174,17 @@ prepare_nft_set_update() {
         mv -f "$stage/delta" "$stage/transaction" || return 1
     NFT_PREVIOUS_TABLE_SNAPSHOT="$previous"
 }
+stage_nft_delta_rollback_chain() {
+    local stage="$1" suffix="${1##*.}" chain
+    [ -s "$stage/delta" ] || return 0
+    case "$suffix" in ''|*[!a-zA-Z0-9]*) return 1 ;; esac
+    chain="asclash_delta_$suffix"
+    # A replacement table cannot satisfy the inverse batch's deletion.
+    printf 'create chain inet clash %s\n' "$chain" >> "$stage/delta" &&
+        printf 'delete chain inet clash %s\n' "$chain" >> "$stage/delta-reverse" &&
+        printf '%s\n' "$chain" > "$stage/delta-rollback-chain"
+}
+
 nft_stage_command() {
     local token previous=""
     case "$1" in
@@ -4162,8 +4174,22 @@ publish_nft_rebuild_device_bypass() {
     warn "Device bypass requires an independent TCP/UDP DNS listener and a known LAN interface" || :
 }
 
+finish_nft_delta_rebuild() {
+    local dir="$1" chain expected next
+    [ -f "$dir/delta-rollback-chain" ] || return 0
+    IFS= read -r chain < "$dir/delta-rollback-chain" && [ -n "$chain" ] || return 1
+    expected=$(cat "$dir/expected-generation") || return 1
+    next=$(grouped_nft_generation nft-next-generation) || return 1
+    [ "$(grouped_nft_generation nft-generation)" = "$expected" ] || return 1
+    command nft delete chain inet clash "$chain" || return 1
+    [ "$(grouped_nft_generation nft-generation)" = "$next" ] || return 1
+    printf '%s\n' "$next" > "$dir/expected-generation" &&
+        rm -f "$dir/delta-rollback-chain"
+}
+
 publish_nft_rebuild_grouped_files() {
     local dir="$1" file staged expected_generation rc=0
+    finish_nft_delta_rebuild "$dir" || return 1
     if [ -s "$dir/grouped-message" ]; then
         expected_generation=$(cat "$dir/expected-generation") && [ -n "$expected_generation" ] || return 1
         verify_live_grouped_policy "$dir" "$dir/fakeip_port_groups.nft" \

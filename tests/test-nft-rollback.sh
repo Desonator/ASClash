@@ -12,6 +12,7 @@ awk '
   active { print }
 ' "$RULES_SCRIPT" | sed "s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/rollback.sh"
 sed -n -e '/^nft_stage_command() {/,/^}/p' -e '/^nft() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
+sed -n '/^stage_nft_delta_rollback_chain() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
 sed -n '/^restore_nft_policy_routes() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
 sed -n '/^stage_nft_rollback_route_guard() {/,/^}/p' "$RULES_SCRIPT" >> "$TEST_DIR/rollback.sh"
 sed -n -e '/^read_nft_clash_table_handle() {/,/^}/p' \
@@ -287,5 +288,32 @@ unshare -Urn sh -eu -c '
     grep -q "Could not identify the active nftables table" "$w/no-handle"
     command nft -a -t list table inet clash | cmp "$w/full-replacement" -
     command nft list chain inet fw4 rollback_control >/dev/null
+    command nft delete table inet clash
+    command nft add table inet clash
+    command nft add set inet clash direct_subnets "{ type ipv4_addr; flags interval; }"
+    stage="$w/.nft-rebuild.race"
+    mkdir "$stage"
+    printf "%s\n" "add element inet clash direct_subnets { 192.0.2.0/24 }" > "$stage/delta"
+    printf "%s\n" "flush set inet clash direct_subnets" \
+        "add element inet clash direct_subnets { 198.51.100.0/24 }" > "$stage/delta-reverse"
+    stage_nft_delta_rollback_chain "$stage"
+    command nft -f "$stage/delta"
+    NFT_ROLLBACK_TABLE_HANDLE=$(command nft -a -t list table inet clash | read_nft_clash_table_handle)
+    NFT_PREVIOUS_TABLE_SNAPSHOT="$stage/delta-reverse"
+    NFT_PREVIOUS_DELTA_GENERATION=123
+    grouped_nft_generation() {
+        # Replace the table after reading the expected generation.
+        command nft delete table inet clash
+        command nft add table inet clash
+        command nft add set inet clash direct_subnets "{ type ipv4_addr; flags interval; }"
+        command nft add element inet clash direct_subnets "{ 203.0.113.0/24 }"
+        command nft -a -t list table inet clash > "$w/delta-replacement"
+        echo 123
+    }
+    if rollback_nft_rules "" false 2>"$w/delta-race"; then exit 1; fi
+    grep -Fq -f "$stage/delta-rollback-chain" "$w/delta-race"
+    command nft -a -t list table inet clash | cmp "$w/delta-replacement" -
+    command nft list set inet clash direct_subnets | grep -Fq "203.0.113.0/24"
+    [ -s "$stage/delta-reverse" ]
 ' sh "$TEST_DIR"
 printf '%s\n' 'nftables rollback snapshot tests passed.'

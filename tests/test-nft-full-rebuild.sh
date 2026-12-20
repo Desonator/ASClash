@@ -616,19 +616,24 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     [ "$firewall_nft_result" = sets ]
     [ -n "$NFT_PREVIOUS_DELTA_GENERATION" ]
+    rollback_chain=$(cat "$NFT_REBUILD_PENDING/delta-rollback-chain")
+    command nft list chain inet clash "$rollback_chain" >/dev/null
     summarize_profile | grep -Fxq "nft|sets|changed|1"
     for name in direct_subnets proxy_servers fakeip_whitelist fp_0123456789ab; do
         command nft list set inet clash "$name" | grep -Fq "192.0.2.2"
     done
     # Apply the actual inverse before publishing the new baseline.
     command nft -f "$NFT_PREVIOUS_TABLE_SNAPSHOT"
+    if command nft list chain inet clash "$rollback_chain" 2>/dev/null; then exit 1; fi
     for name in direct_subnets proxy_servers fakeip_whitelist fp_0123456789ab; do
         command nft list set inet clash "$name" | grep -Fq "192.0.2.1"
     done
     : > "$ASCLASH_PROFILE_FILE"
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     [ -n "$NFT_PREVIOUS_DELTA_GENERATION" ]
+    rollback_chain=$(cat "$NFT_REBUILD_PENDING/delta-rollback-chain")
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+    if command nft list chain inet clash "$rollback_chain" 2>/dev/null; then exit 1; fi
     remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
     old_generation=$(grouped_nft_generation nft-generation)
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
