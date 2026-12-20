@@ -382,7 +382,8 @@ sed -n -e '/^device_bypass_lan() {/,/^}/p' -e '/^prepare_device_bypass() {/,/^}/
     -e '/^read_device_bypass_table() {/,/^}/p' \
     -e '/^apply_nft_device_bypass() {/,/^}/p' -e '/^disable_device_bypass_unlocked() {/,/^}/p' \
     -e '/^recover_device_bypass_unlocked() {/,/^}/p' "$rules" |
-    sed "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" > "$work/functions"
+    sed -e "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" \
+        -e "s@/opt/clash/lib/asclash-dns-listener.sh@$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh@g" > "$work/functions"
 if [ -n "${DNSMASQ_BIN:-}" ]; then
     "${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"
     mkdir -p "$work/lib/grouped-go"
@@ -404,9 +405,16 @@ unshare -Urn sh -eu -c '
     get_wan_interface() { printf "wan0\n"; }
     get_lan_interface() { printf "%s\n" "${TEST_LAN:-router0}"; }
     netstat() {
+        if [ -n "${zone_socket_pid:-}" ] && kill -0 "$zone_socket_pid" 2>/dev/null; then
+            printf "tcp 0 0 127.0.0.1:53 0.0.0.0:* LISTEN %s/dnsmasq\n" "$zone_socket_pid"
+            printf "udp 0 0 127.0.0.1:53 0.0.0.0:* %s/dnsmasq\n" "$zone_socket_pid"
+        fi
         printf "tcp 0 0 0.0.0.0:1053 0.0.0.0:* LISTEN 123/%s\n" "${TEST_DAEMON:-dnsmasq}"
         printf "udp 0 0 0.0.0.0:1053 0.0.0.0:* 123/%s\n" "${TEST_DAEMON:-dnsmasq}"
     }
+    uci() { printf "%s\n" dhcp.primary=dnsmasq; }
+    ubus() { printf "%s\n" "{}"; }
+    jsonfilter() { kill -0 "$main_dns_pid" 2>/dev/null && printf "%s\n" "$main_dns_pid"; }
     asclash_bypass_dns_owned() {
         [ "$1" = 123 ] && [ "${TEST_FOREIGN_DNS:-false}" != true ] || return 1
         printf "%s\n" "--interface=${TEST_DNS_INTERFACE:-router0}" "--server=/home.arpa/127.0.0.1#53"
@@ -478,6 +486,7 @@ unshare -Urn sh -eu -c '
         }
         start_dns --port=53 --local=/home.arpa/ --address=/router.home.arpa/192.0.2.1 --address=/public.test/198.18.0.4
         main_dns_pid=$dns_pid
+        zone_socket_pid=$main_dns_pid
         start_dns --port=1054 --address=/public.test/203.0.113.4
         start_dns --port=1053 --interface=router0 --all-servers --server=127.0.0.1#1055 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
         bypass_dns_pid=$dns_pid
@@ -622,7 +631,21 @@ unshare -Urn sh -eu -c '
         if nft list chain inet clash device_bypass_dns | grep -q "redirect"; then exit 1; fi
         "$w/query" udp 127.0.0.1 public.test 203.0.113.4 127.0.0.1:1053
         bypass_dns_pid=$dns_pid
+        start_dns --port=1056 --local=/home.arpa/
+        main_dns_pid=$dns_pid
+        start_dns --port=53 --listen-address=127.0.0.1 --bind-interfaces --local=/home.arpa/ --address=/router.home.arpa/192.0.2.99
+        zone_socket_pid=$dns_pid
+        "$w/query" tcp 127.0.0.1 router.home.arpa 192.0.2.99 127.0.0.1:53
+        if recover_device_bypass_unlocked "$ready_pid"; then
+            echo "DIRECT accepted a different dnsmasq on the original local DNS port" >&2; exit 1
+        fi
+        [ "$(cat "$w/suspended")" = wan-only ]
+        if nft list chain inet clash device_bypass_dns | grep -q "redirect"; then exit 1; fi
+        kill "$dns_pid"
+        wait "$dns_pid" 2>/dev/null || :
         start_dns --port=53 --local=/home.arpa/ --address=/router.home.arpa/192.0.2.1 --address=/public.test/198.18.0.4
+        main_dns_pid=$dns_pid
+        zone_socket_pid=$main_dns_pid
         dns_pid=$bypass_dns_pid
         "$w/query" tcp 127.0.0.1 router.home.arpa 192.0.2.1
         TEST_REJECT_GUARD_READ=true recover_device_bypass_unlocked "$ready_pid"

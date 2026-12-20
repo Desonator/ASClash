@@ -3159,7 +3159,7 @@ apply_nft_traffic_observation() {
 }
 
 device_bypass_local_zone_ready() {
-    local route upstream
+    local route upstream host port instance pids pid
     route=$(printf '%s\n' "$1" | awk -F/ '
         $1 == "--server=" && NF == 3 && $2 ~ /^[a-zA-Z0-9.-]+$/ && $3 ~ /^[0-9.]+#[0-9]+$/ {
             route = $2 "/" $3
@@ -3168,8 +3168,21 @@ device_bypass_local_zone_ready() {
         END { if (count != 1) exit 1; print route }
     ') || return 1
     upstream=${route#*/}
-    GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener local-zone \
-        "${upstream%#*}" "${upstream##*#}" "${route%%/*}" >/dev/null 2>&1
+    host=${upstream%#*}
+    port=${upstream##*#}
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
+    instance=$(main_dnsmasq_instance_pid) || return 1
+    pids=$(main_dnsmasq_listeners "$host" "" "$port") || return 1
+    for pid in $pids; do
+        dnsmasq_is_instance_process "$pid" "$instance" || continue
+        GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener local-zone \
+            "$host" "$port" "${route%%/*}" >/dev/null 2>&1 || return 1
+        [ "$(main_dnsmasq_instance_pid)" = "$instance" ] || return 1
+        pids=$(main_dnsmasq_listeners "$host" "" "$port") || return 1
+        printf '%s\n' "$pids" | grep -Fxq -- "$pid"
+        return $?
+    done
+    return 1
 }
 
 prepare_device_bypass() {
