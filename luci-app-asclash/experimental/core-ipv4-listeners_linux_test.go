@@ -9,11 +9,19 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
 )
+
+func coreReusePortOption() int {
+	if runtime.GOARCH == "mips" || runtime.GOARCH == "mipsle" {
+		return 0x200
+	}
+	return 15
+}
 
 func TestCoreIPv4Listeners(t *testing.T) {
 	check := func(tcp, udp int, transparent string) error {
@@ -224,15 +232,16 @@ func TestCoreIPv4Listeners(t *testing.T) {
 	})
 	t.Run("shared TPROXY ports", func(t *testing.T) {
 		for _, tc := range []struct {
-			protocol string
-			kind     int
-			family   int
+			protocol, firstAddr, secondAddr string
+			kind, family                    int
 		}{
-			{"tcp", syscall.SOCK_STREAM, syscall.AF_INET6},
-			{"udp", syscall.SOCK_DGRAM, syscall.AF_INET},
+			{"tcp", "::", "::", syscall.SOCK_STREAM, syscall.AF_INET6},
+			{"udp", "127.0.0.1", "127.0.0.1", syscall.SOCK_DGRAM, syscall.AF_INET},
+			{"tcp", "::", "::ffff:127.0.0.1", syscall.SOCK_STREAM, syscall.AF_INET6},
+			{"udp", "0.0.0.0", "127.0.0.1", syscall.SOCK_DGRAM, syscall.AF_INET},
 		} {
-			t.Run(tc.protocol, func(t *testing.T) {
-				open := func(port int, transparent bool) (int, int) {
+			t.Run(fmt.Sprintf("%s/%s/%s", tc.protocol, tc.firstAddr, tc.secondAddr), func(t *testing.T) {
+				open := func(port int, host string, transparent bool) (int, int) {
 					fd, err := syscall.Socket(tc.family, tc.kind|syscall.SOCK_CLOEXEC, 0)
 					if err != nil {
 						t.Fatal(err)
@@ -249,12 +258,15 @@ func TestCoreIPv4Listeners(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					var address syscall.Sockaddr = &syscall.SockaddrInet4{Port: port, Addr: [4]byte{127, 0, 0, 1}}
+					ip := netip.MustParseAddr(host)
+					var address syscall.Sockaddr
 					if tc.family == syscall.AF_INET6 {
 						if err := syscall.SetsockoptInt(fd, syscall.IPPROTO_IPV6, syscall.IPV6_V6ONLY, 0); err != nil {
 							t.Fatal(err)
 						}
-						address = &syscall.SockaddrInet6{Port: port}
+						address = &syscall.SockaddrInet6{Port: port, Addr: ip.As16()}
+					} else {
+						address = &syscall.SockaddrInet4{Port: port, Addr: ip.As4()}
 					}
 					if err := syscall.Bind(fd, address); err != nil {
 						t.Fatal(err)
@@ -267,20 +279,24 @@ func TestCoreIPv4Listeners(t *testing.T) {
 					_, listener := coreIPv4Listener(fd)
 					return fd, int(listener.Port())
 				}
-				_, port := open(0, true)
-				plain, _ := open(port, false)
+				_, port := open(0, tc.firstAddr, true)
+				open(port, "127.0.0.2", false)
 				tcp, udp := port, 0
 				if tc.protocol == "udp" {
 					tcp, udp = 0, port
 				}
+				if err := check(tcp, udp, tc.protocol); err != nil {
+					t.Fatalf("ordinary socket on a different address: %v", err)
+				}
+				plain, _ := open(port, tc.secondAddr, false)
 				if err := check(tcp, udp, tc.protocol); err == nil {
-					t.Error("mixed SO_REUSEPORT group confirmed as ready")
+					t.Error("overlapping transparent and ordinary listeners confirmed as ready")
 				}
 				if err := syscall.SetsockoptInt(plain, syscall.IPPROTO_IP, syscall.IP_TRANSPARENT, 1); err != nil {
 					t.Fatal(err)
 				}
 				if err := check(tcp, udp, tc.protocol); err != nil {
-					t.Fatalf("all-transparent SO_REUSEPORT group: %v", err)
+					t.Fatalf("all overlapping listeners are transparent: %v", err)
 				}
 			})
 		}

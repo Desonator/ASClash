@@ -97,7 +97,6 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func(
 	udpTransparent := udp != 0 && (transparent == "udp" || transparent == "both")
 	tcpReady, udpReady := tcp == 0, udp == 0
 	var redirectInode uint64
-	reuseGroups := make(map[coreReusePortGroup]bool)
 	err := visitProcessSockets(pid, func(fd int) (bool, error) {
 		kind, listener := coreIPv4Listener(fd)
 		port := int(listener.Port())
@@ -122,9 +121,9 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func(
 					break
 				}
 			}
-			tcpReady, checkErr = confirmCoreListener(fd, kind, listener, tcpTransparent, tcpReady, tcpDevices, reuseGroups)
+			tcpReady, checkErr = confirmCoreListener(fd, kind, listener, tcpTransparent, tcpReady, tcpDevices)
 		case kind == syscall.SOCK_DGRAM && udp != 0 && port == udp:
-			udpReady, checkErr = confirmCoreListener(fd, kind, listener, udpTransparent, udpReady, udpDevices, reuseGroups)
+			udpReady, checkErr = confirmCoreListener(fd, kind, listener, udpTransparent, udpReady, udpDevices)
 		}
 		return false, checkErr
 	})
@@ -239,23 +238,9 @@ func verifyIPv6OnlyWildcard(pid, kind, port int) error {
 	return nil
 }
 
-type coreReusePortGroup struct {
-	kind, family, device int
-	endpoint             netip.AddrPort
-	uid                  uint32
-}
-
-func coreReusePortOption() int {
-	if runtime.GOARCH == "mips" || runtime.GOARCH == "mipsle" {
-		return 0x200
-	}
-	return 15
-}
-
-// Restricted listeners cover only their own ingress device. Even after an
-// unrestricted TPROXY listener is found, another socket can share its port.
+// Restricted listeners cover only their own ingress device.
 func confirmCoreListener(fd, kind int, listener netip.AddrPort, tproxy, ready bool,
-	devices map[string]bool, reuseGroups map[coreReusePortGroup]bool) (bool, error) {
+	devices map[string]bool) (bool, error) {
 	if !tproxy && kind != syscall.SOCK_STREAM {
 		return true, nil
 	}
@@ -278,27 +263,10 @@ func confirmCoreListener(fd, kind int, listener netip.AddrPort, tproxy, ready bo
 	if err != nil {
 		return false, fmt.Errorf("read TPROXY socket transparency: %w", err)
 	}
-	reuse, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, coreReusePortOption())
-	if err != nil {
-		return false, fmt.Errorf("read TPROXY port sharing: %w", err)
-	}
-	if reuse != 0 {
-		family, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_DOMAIN)
-		if err != nil {
-			return false, fmt.Errorf("read TPROXY socket family: %w", err)
-		}
-		var stat syscall.Stat_t
-		if err := syscall.Fstat(fd, &stat); err != nil {
-			return false, fmt.Errorf("read TPROXY socket owner: %w", err)
-		}
-		key := coreReusePortGroup{kind: kind, family: family, device: index, endpoint: listener, uid: stat.Uid}
-		if previous, found := reuseGroups[key]; found && previous != (enabled == 1) {
-			return false, fmt.Errorf("mixed transparent and ordinary sockets share TPROXY endpoint %s via SO_REUSEPORT", listener)
-		}
-		reuseGroups[key] = enabled == 1
-	}
 	if enabled != 1 {
-		return ready, nil
+		// Linux selects a socket before it checks IP_TRANSPARENT. A more
+		// specific bind can win even when the sockets use different reuse groups.
+		return false, fmt.Errorf("ordinary IPv4 listener at %s conflicts with TPROXY", listener)
 	}
 	if index == 0 {
 		return true, nil
