@@ -57,7 +57,10 @@ jsonfilter() {
 }
 forced_dns_lan_addresses() { :; }
 sleep() { :; }
-netstat() { printf '%s\n' "$sockets"; }
+netstat() {
+    printf '%s\n' "$sockets"
+    [ "${NETSTAT_FAILED:-false}" = false ]
+}
 listener() {
     printf 'tcp 0 0 %s:53 0.0.0.0:* LISTEN %s/dnsmasq\n' "$1" "$2"
     printf 'udp 0 0 %s:53 0.0.0.0:* %s/dnsmasq\n' "$1" "$2"
@@ -73,6 +76,15 @@ fi
 [ ! -e "$work/queries" ]
 sockets="$sockets
 $(listener 192.0.2.1 42)"
+if pid=$(NETSTAT_FAILED=true main_dnsmasq_listeners 192.0.2.1 "" 53) || [ -n "$pid" ]; then
+    echo 'A failed socket snapshot reported a dnsmasq owner' >&2
+    exit 1
+fi
+if NETSTAT_FAILED=true wait_for_main_dnsmasq " " check-upstream; then
+    echo 'A failed socket snapshot confirmed main DNS readiness' >&2
+    exit 1
+fi
+[ ! -e "$work/queries" ]
 wait_for_main_dnsmasq " " check-upstream
 printf '%s\n' 'dns-listener ready 53 192.0.2.1' \
     'dns-listener upstream-health 192.0.2.1 53' > "$work/expected"
