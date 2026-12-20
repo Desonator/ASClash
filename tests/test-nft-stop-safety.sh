@@ -57,22 +57,37 @@ for state in read_error route_error delete_error absent present guard_only guard
     case "$state" in
         read_error|route_error|delete_error|guard_error)
             [ "$status" -ne 0 ]
-            [ -f "$GROUPED_REFRESH_POLICY_FILE" ] && [ -f "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
-            ! grep -q cleanup "$work/calls"
+            [ -f "$GROUPED_REFRESH_POLICY_FILE" ]
+            [ -f "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+            if grep -q cleanup "$work/calls"; then
+                echo "Unexpected cleanup after $state" >&2
+                exit 1
+            fi
             ;;
         *)
             [ "$status" -eq 0 ]
-            [ ! -e "$GROUPED_REFRESH_POLICY_FILE" ] && [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
+            [ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
+            [ ! -e "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
             grep -Fxq route-cleanup "$work/calls"
             ;;
     esac
     case "$state" in
-        read_error|route_error|absent|guard_only) ! grep -Fxq delete "$work/calls" ;;
+        read_error|route_error|absent|guard_only)
+            if grep -Fxq delete "$work/calls"; then
+                echo "Unexpected firewall deletion in $state" >&2
+                exit 1
+            fi
+            ;;
         *) grep -Fxq delete "$work/calls" ;;
     esac
     case "$state" in
         guard_only|guard_error) grep -Fxq delete-guard "$work/calls" ;;
-        *) ! grep -Fxq delete-guard "$work/calls" ;;
+        *)
+            if grep -Fxq delete-guard "$work/calls"; then
+                echo "Unexpected rollback guard deletion in $state" >&2
+                exit 1
+            fi
+            ;;
     esac
 done
 printf '%s\n' 'Firewall stop preserves routing and policy state on nft read/delete failures.'

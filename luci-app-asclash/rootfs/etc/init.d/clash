@@ -726,8 +726,6 @@ abort_clash_stop() {
 
 stop_service() {
 	local registration
-	rm -f "${DNS_COLD_RETRY:?}" "${DNS_HEALTH_FILE:?}" ||
-		abort_clash_stop "ERROR: Could not reset DNS recovery state"
 	msg "Stopping Clash service..."
 
 	# Check readability before changing dnsmasq or removing interception.
@@ -736,6 +734,8 @@ stop_service() {
 	   ! "$CLASH_RULES" stop-preflight; then
 		abort_clash_stop "ERROR: Could not read firewall rules or policy routes; leaving Clash and DNS running"
 	fi
+	rm -f "${DNS_COLD_RETRY:?}" "${DNS_HEALTH_FILE:?}" ||
+		abort_clash_stop "ERROR: Could not reset DNS recovery state"
 
 	# If dnsmasq still points at Clash, taking down the core would strand DNS.
 	# rc.common ignores a nonzero return from this hook and calls procd_kill:

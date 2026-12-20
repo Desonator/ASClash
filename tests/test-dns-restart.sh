@@ -225,7 +225,8 @@ ubus() {
     stop_service
     exit 42
 )
-[ ! -e "$DNS_COLD_RETRY" ] && [ ! -e "$DNS_HEALTH_FILE" ]
+[ ! -e "$DNS_COLD_RETRY" ]
+[ ! -e "$DNS_HEALTH_FILE" ]
 (
     action=stop
     mock_registration='{"clash":{"instances":{}}}'
@@ -254,6 +255,9 @@ status=0
 if grep -q '^unexpected-' "$work/calls"; then exit 1; fi
 
 # An unreadable route snapshot must not change DNS, firewall or core.
+printf '%s\n' 'fallback 42 127.0.0.1#7874 fixture' > "$work/expected-dns-health"
+cp "$work/expected-dns-health" "$DNS_HEALTH_FILE"
+: > "$DNS_COLD_RETRY"
 (
     : > "$work/calls"
     CLASH_RULES="$work/failed-stop-preflight"
@@ -271,6 +275,9 @@ SH
     record unexpected-procd-kill
 ) && exit 1
 [ "$(cat "$work/calls")" = stop-preflight ]
+cmp "$work/expected-dns-health" "$DNS_HEALTH_FILE"
+[ -f "$DNS_COLD_RETRY" ]
+rm -f "$DNS_COLD_RETRY" "$DNS_HEALTH_FILE"
 
 # rc.common calls procd_kill even after a nonzero return from stop_service.
 # On DNS restore failure the init action must exit before removing anything.
