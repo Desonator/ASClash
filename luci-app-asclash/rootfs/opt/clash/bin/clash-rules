@@ -7028,7 +7028,7 @@ verify_live_direct_subnets() {
 publish_direct_subnets() {
     local source="$1" candidate="$2" work="$3" mode="${4:-}"
     local cache="/opt/clash/direct-subnets-cache.json" helper="/opt/clash/lib/grouped-go/cidr-intersect"
-    local active=false apply=false tables generation
+    local active=false apply=false tables generation submit_rc=0 pending_saved=false
     [ "$(direct_subnet_source)" = "$source" ] || return 1
     [ ! -d "$cache" ] || { warn "DIRECT subnet cache path is a directory"; return 1; }
     if [ "$mode" != ready ]; then
@@ -7047,22 +7047,46 @@ publish_direct_subnets() {
             warn "DIRECT subnet refresh deferred due to limited available memory"
             return 75
         fi
+        generation=$("$helper" nft-generation) || return 1
         if [ -z "$mode" ] || ! verify_live_direct_subnets "$work" "$helper" >/dev/null 2>&1; then
-            generation=$("$helper" nft-generation) || return 1
-            if ! render_bypass_set_replacement direct_subnets "$work/direct-subnets" "$work"; then
+            if ! read_bypass_set_references direct_subnets "$work"; then
                 warn "Could not prepare atomic DIRECT subnet replacement; keeping the active set"
                 return 1
             fi
-            apply=true
+            local plan_rc=0
+            plan_nft_ipv4_set_update direct_subnets "$work/direct-subnets" "$work" "$helper" || plan_rc=$?
+            if [ "$plan_rc" -eq 75 ]; then
+                [ -e "$DIRECT_SUBNETS_PENDING_FILE" ] || printf 'deferred\n' > "$DIRECT_SUBNETS_PENDING_FILE" || return 1
+                warn "DIRECT subnet refresh deferred due to limited available memory"
+                return 75
+            elif [ "$plan_rc" -ne 0 ]; then
+                return "$plan_rc"
+            fi
+            [ ! -s "$work/transaction" ] || apply=true
         fi
     fi
     cmp -s "$SETTINGS_FILE" "$work/settings" && cmp -s "$CONFIG_FILE" "$work/config" || return 1
+    [ "$active" = false ] || [ "$("$helper" nft-generation)" = "$generation" ] || return 1
     if [ "$apply" = true ]; then
-        [ "$("$helper" nft-generation)" = "$generation" ] || return 1
         # An interrupted apply must bypass the next periodic freshness check.
+        if [ -e "$DIRECT_SUBNETS_PENDING_FILE" ]; then
+            cp "$DIRECT_SUBNETS_PENDING_FILE" "$work/previous-pending" || return 1
+            pending_saved=true
+        fi
         : > "$DIRECT_SUBNETS_PENDING_FILE" || return 1
-        if ! nft -f "$work/bypass-replacement.nft"; then
-            warn "DIRECT subnet transaction failed; the previous firewall set remains active"
+        profile_run direct_nft_commit env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+            < "$work/transaction" || submit_rc=$?
+        if [ "$submit_rc" -gt 128 ]; then
+            warn "DIRECT subnet submission was interrupted; active set contents are unconfirmed"
+            return 1
+        elif [ "$submit_rc" -ne 0 ]; then
+            if [ "$pending_saved" = true ]; then
+                mv -f "$work/previous-pending" "$DIRECT_SUBNETS_PENDING_FILE" ||
+                    warn "Could not restore the previous DIRECT subnet refresh marker"
+            else
+                rm -f "$DIRECT_SUBNETS_PENDING_FILE" || warn "Could not clear the DIRECT subnet refresh marker"
+            fi
+            warn "DIRECT subnet transaction rejected; the previous firewall set remains active"
             return 1
         fi
         verify_live_direct_subnets "$work" "$helper" || return 1

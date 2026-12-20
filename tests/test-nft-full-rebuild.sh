@@ -6,6 +6,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/state"
 sed '/^case "$1" in$/,$d' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
     sed -e "s@/tmp/clash@$work/state@g" -e "s@/var/run/asclash-rules.flock@$work/state/operation.flock@g" \
+        -e "s@/opt/clash/direct-subnets-cache.json@$work/state/direct-subnets-cache.json@g" \
         -e "s@/opt/clash/lib/grouped-go@$work/bin@g" \
         -e "s@/opt/clash/lib/asclash-dns-listener.sh@$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh@g" > "$work/functions"
 "${GO_BIN:-go}" build -o "$work/bin/cidr-intersect" \
@@ -647,6 +648,52 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"
     [ -s "$w/state/nft-rebuild-shape" ]
+    # A late DIRECT edit must survive a rejected attempt to publish remote subnets.
+    (
+        SETTINGS_FILE="$w/selective/source-settings"
+        CONFIG_FILE="$w/selective/source-config"
+        printf "DIRECT_SUBNETS_URL=fixture\n" > "$SETTINGS_FILE"
+        printf "dns: {enable: false}\n" > "$CONFIG_FILE"
+        mkdir "$w/selective/remote"
+        stage="$w/selective/remote"
+        cp "$SETTINGS_FILE" "$stage/settings"
+        cp "$CONFIG_FILE" "$stage/config"
+        printf "192.0.2.128/25\n" > "$stage/direct-subnets"
+        printf "candidate\n" > "$stage/candidate"
+        printf "old\n" > "$w/state/direct-subnets-cache.json"
+        printf "deferred\n" > "$DIRECT_SUBNETS_PENDING_FILE"
+        profile_run() {
+            shift
+            command nft add element inet clash direct_subnets "{ 198.51.100.250 }" || return 1
+            "$@"
+        }
+        nft() {
+            if [ "$1" = -f ]; then
+                command nft add element inet clash direct_subnets "{ 198.51.100.250 }" || return 1
+            fi
+            command nft "$@"
+        }
+        if publish_direct_subnets fixture "$stage/candidate" "$stage" ready 2>"$stage/error"; then
+            echo "Stale DIRECT subnet transaction unexpectedly succeeded" >&2
+            exit 1
+        fi
+        grep -Fq "nft set transaction rejected" "$stage/error"
+        grep -Fxq old "$w/state/direct-subnets-cache.json"
+        grep -Fxq deferred "$DIRECT_SUBNETS_PENDING_FILE"
+        command nft list set inet clash direct_subnets | grep -Fq "198.51.100.250"
+        command nft list set inet clash direct_subnets | grep -Fq "192.0.2.1"
+        command nft -a -s list chain inet clash CLASH_MARK > "$stage/rules-before"
+        profile_run() { shift; "$@"; }
+        publish_direct_subnets fixture "$stage/candidate" "$stage" ready
+        grep -Fxq candidate "$w/state/direct-subnets-cache.json"
+        [ ! -e "$DIRECT_SUBNETS_PENDING_FILE" ]
+        command nft list set inet clash direct_subnets | grep -Fq "192.0.2.128/25"
+        command nft -a -s list chain inet clash CLASH_MARK | cmp - "$stage/rules-before"
+        printf "192.0.2.1\n" > "$stage/direct-subnets"
+        printf "restored\n" > "$stage/candidate"
+        publish_direct_subnets fixture "$stage/candidate" "$stage" ready
+    )
+    rm -f "$DIRECT_SUBNETS_PENDING_FILE" "$w/state/direct-subnets-cache.json"
     # A normal DIRECT replacement reorders declarations without changing any rule.
     command nft -s -t list table inet clash > "$w/before-set-order"
     render_bypass_set_replacement direct_subnets "$firewall_config_snapshot/direct-subnets" "$w/selective"
