@@ -218,7 +218,8 @@ for mode in tproxy tun mixed redirect_tun redirect_tproxy; do
     case "$mode" in
         tproxy) EXPECTED_PENDING_PORTS='7894 7894 both' ;;
         mixed) EXPECTED_PENDING_PORTS='7894 0 tcp' ;;
-        redirect_tproxy) EXPECTED_PENDING_PORTS='0 7894 udp' ;;
+        redirect_tproxy) EXPECTED_PENDING_PORTS='17893 7894 udp' ;;
+        redirect_tun) EXPECTED_PENDING_PORTS='17893 0 none' ;;
         *) EXPECTED_PENDING_PORTS=unused ;;
     esac
     core_listeners_ready "$$" </dev/null
@@ -229,7 +230,10 @@ if PROBE_RESULT=fail core_listeners_ready "$$"; then
 fi
 (
     printf 'PROXY_MODE=redirect_tun\n' > "$SETTINGS_FILE"
-    PROBE_RESULT=fail core_listeners_ready "$$"
+    if PROBE_RESULT=fail core_listeners_ready "$$"; then
+        echo 'REDIRECT accepted an unverified IPv4 wildcard socket' >&2
+        exit 1
+    fi
 )
 printf 'PROXY_MODE=redirect_tproxy\n' > "$SETTINGS_FILE"
 if WITHOUT_UDP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
@@ -261,7 +265,7 @@ if WITHOUT_TCP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
     netstat() {
         printf '%s\n' "tcp 0 0 0.0.0.0:17893 0.0.0.0:* LISTEN $$/clash" "udp6 0 0 :::7894 :::* $$/clash"
     }
-    EXPECTED_PENDING_PORTS='0 7894 udp' core_listeners_ready "$$"
+    EXPECTED_PENDING_PORTS='17893 7894 udp' core_listeners_ready "$$"
 )
 (
     # BusyBox uses "tcp" for IPv6 sockets as well as native IPv4.
@@ -287,6 +291,6 @@ if WITHOUT_TCP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
         fi
     done
     bind_address=0.0.0.0
-    PROBE_RESULT=fail core_listeners_ready "$$"
+    core_listeners_ready "$$"
 )
 echo 'Grouped refresh policy evidence and failure tests passed.'

@@ -237,7 +237,7 @@ func coreReusePortOption() int {
 // unrestricted TPROXY listener is found, another socket can share its port.
 func confirmCoreListener(fd, kind int, listener netip.AddrPort, tproxy, ready bool,
 	devices map[string]bool, reuseGroups map[coreReusePortGroup]bool) (bool, error) {
-	if !tproxy {
+	if !tproxy && kind != syscall.SOCK_STREAM {
 		return true, nil
 	}
 	// clash-rules sends IPv4 TPROXY traffic to 127.0.0.1.
@@ -245,15 +245,19 @@ func confirmCoreListener(fd, kind int, listener netip.AddrPort, tproxy, ready bo
 	if !address.IsUnspecified() && address != netip.AddrFrom4([4]byte{127, 0, 0, 1}) {
 		return ready, nil
 	}
-	enabled, err := syscall.GetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_TRANSPARENT)
-	if err != nil {
-		return false, fmt.Errorf("read TPROXY socket transparency: %w", err)
-	}
 	// SO_BINDTOIFINDEX reports zero for an unrestricted socket.
 	const bindToIfIndex = 62
 	index, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, bindToIfIndex)
 	if err != nil {
-		return false, fmt.Errorf("read TPROXY socket ingress device: %w", err)
+		return false, fmt.Errorf("read IPv4 listener ingress device: %w", err)
+	}
+	if !tproxy {
+		// REDIRECT must accept both LAN ingress and router-local traffic.
+		return ready || index == 0, nil
+	}
+	enabled, err := syscall.GetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_TRANSPARENT)
+	if err != nil {
+		return false, fmt.Errorf("read TPROXY socket transparency: %w", err)
 	}
 	reuse, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, coreReusePortOption())
 	if err != nil {

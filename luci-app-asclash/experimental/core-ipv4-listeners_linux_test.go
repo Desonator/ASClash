@@ -166,6 +166,22 @@ func TestCoreIPv4Listeners(t *testing.T) {
 			}
 		}
 	})
+	t.Run("REDIRECT TCP must cover LAN and loopback", func(t *testing.T) {
+		for _, family := range []int{syscall.AF_INET, syscall.AF_INET6} {
+			unbound := socket(t, family, syscall.SOCK_STREAM, 0, true, false)
+			if err := check(unbound, 0, "none"); err != nil {
+				t.Fatalf("address and device wildcard (family %d): %v", family, err)
+			}
+			address := "0.0.0.0"
+			if family == syscall.AF_INET6 {
+				address = "::"
+			}
+			bound := socket(t, family, syscall.SOCK_STREAM, 0, true, false, address, "lo")
+			if err := check(bound, 0, "none"); err == nil {
+				t.Errorf("REDIRECT accepted a socket restricted to lo (family %d)", family)
+			}
+		}
+	})
 	t.Run("shared TPROXY ports", func(t *testing.T) {
 		for _, tc := range []struct {
 			protocol string
