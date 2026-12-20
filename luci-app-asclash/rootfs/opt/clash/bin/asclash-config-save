@@ -53,17 +53,14 @@ valid_stage() {
 }
 
 commit_linked_config() (
-    local candidate="$1" expected="$2" destination="$3" current metadata stage
+    local candidate="$1" expected="$2" destination="$3" current stage
     [ -n "$destination" ] && [ "$destination" != "$candidate" ] &&
         { [ ! -e "$destination" ] || [ -f "$destination" ]; } || exit 1
     stage=$(mktemp "${destination%/*}/.asclash-config.XXXXXX") || exit 1
     trap 'rm -f "$stage"' EXIT
     trap 'exit 1' HUP INT TERM
+    if [ -f "$destination" ]; then cp -p "$destination" "$stage" || exit 1; fi
     cat "$candidate" > "$stage" || exit 1
-    if [ -f "$destination" ]; then
-        metadata=$(stat -c '%a %u:%g' "$destination") || exit 1
-        chown "${metadata#* }" "$stage" && chmod "${metadata%% *}" "$stage" || exit 1
-    fi
     current=$(readlink -fn "$CONFIG_FILE" && printf '.') || exit 1
     if [ ! -L "$CONFIG_FILE" ] || [ "${current%.}" != "$destination" ] ||
        [ "$(revision "$CONFIG_FILE")" != "$expected" ]; then
@@ -351,11 +348,13 @@ sync_source_cron() (
         fi
     }
     cron_matches_file() {
-        local saved_attributes current_attributes
+        local attributes
         cmp -s "$1" "$cron" || return 1
-        saved_attributes=$(stat -c '%a:%u:%g' "$1") || return 1
-        current_attributes=$(stat -c '%a:%u:%g' "$cron") || return 1
-        [ "$saved_attributes" = "$current_attributes" ] && cron_destination_matches
+        attributes=$(LC_ALL=C ls -ldnq -- "$1" "$cron") || return 1
+        printf '%s\n' "$attributes" | awk '
+            NF >= 4 { metadata[NR] = $1 ":" $3 ":" $4 }
+            END { exit !(NR == 2 && metadata[1] != "" && metadata[1] == metadata[2]) }
+        ' && cron_destination_matches
     }
     cron_matches_snapshot() {
         if [ "$had_cron" = true ]; then

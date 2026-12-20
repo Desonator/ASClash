@@ -8,7 +8,16 @@ export work
 mkdir -p "$work/crontabs" "$work/clash" "$work/bin"
 REAL_AWK=$(command -v awk)
 export REAL_AWK
+REAL_STAT=$(command -v stat)
+stat() { "$REAL_STAT" "$@"; }
 export PATH="$work/bin:$PATH"
+
+cat > "$work/bin/stat" <<'EOF'
+#!/bin/sh
+echo 'stat: not found' >&2
+exit 127
+EOF
+chmod +x "$work/bin/stat"
 
 sed -e "s|^CLASH_DIR=/opt/clash$|CLASH_DIR=$work/clash|" \
     -e "s|/etc/crontabs|$work/crontabs|g" \
@@ -139,6 +148,30 @@ cmp "$work/expected" "$cron"
 sh "$work/worker" source sync-cron
 [ ! -e "$work/source-cron.retry" ]
 
+# Exercise the post-upgrade cron block with no stat, including a relative
+# crontab symlink. Keep the target, permissions and unrelated lines intact.
+hook_entry="$work/hook/root"
+mkdir -p "$work/hook"
+hook_target="$work/hook/local-root"
+printf '%s\n' "$user_job" "$recover_line" > "$hook_target"
+chmod 0640 "$hook_target"
+ln -s local-root "$hook_entry"
+"$REAL_AWK" '
+    /# Retain the firewall list refresh/ { hook=1 }
+    hook && /asclash-config-save source sync-cron/ { exit }
+    hook { gsub(/\$\$/, "$"); print }
+' "$root/luci-app-asclash/Makefile" |
+    sed -e "s|/etc/crontabs/root|$hook_entry|" \
+        -e "s|/etc/init.d/cron|$work/bin/cron|" \
+        -e "s|/var/run/asclash-source-cron|$work/hook-cron|g" > "$work/post-upgrade-cron"
+sh "$work/post-upgrade-cron"
+[ -L "$hook_entry" ] && [ "$(readlink "$hook_entry")" = local-root ]
+[ "$(stat -c '%a' "$hook_target")" = 640 ]
+printf '%s\n' "$user_job" "$rules_line" > "$work/expected-hook"
+cmp "$work/expected-hook" "$hook_target"
+sh "$work/post-upgrade-cron"
+cmp "$work/expected-hook" "$hook_target"
+
 # Run the removal hook with router commands and paths isolated.
 "$REAL_AWK" '/^define .*\/postrm$/ { postrm=1; next }
     postrm && /^endef$/ { exit }
@@ -153,6 +186,7 @@ printf '%s\n' "$user_job" "$user_rules" "# $rules_line" > "$work/expected"
 printf '%s\n' 'DNS_SERVER=127.0.0.1#7874' 'DNS_SERVER_OWNED=1' > "$work/expected-backup"
 cp "$work/expected-backup" "$work/clash/.dns_backup"
 run_postrm() (
+    unset -f stat
     watch_state="$1"
     set -- remove
     PKG_UPGRADE= IPKG_INSTROOT=
@@ -205,6 +239,16 @@ for watch_state in delete-failed list-failed absent present; do
     cmp "$work/expected-backup" "$work/clash/.dns_backup"
 done
 [ -e "$work/timer-deleted" ]
+
+# A package removal through a crontab symlink updates the target, not the link.
+mv "$cron" "$cron.target"
+ln -s "${cron##*/}.target" "$cron"
+printf '%s\n' "$source_line" "$rules_line" >> "$cron.target"
+run_postrm absent
+[ -L "$cron" ] && cmp "$work/expected" "$cron.target"
+[ "$(stat -c %a "$cron.target")" = 640 ]
+rm -f "$cron"
+mv "$cron.target" "$cron"
 
 cat "$work/expected" > "$cron"
 printf '%s\n' "$source_line" "$rules_line" >> "$cron"

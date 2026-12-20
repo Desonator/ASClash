@@ -283,7 +283,7 @@ fi
 	# Arm the procd timer on upgrades even if the running core is kept.
 	/etc/init.d/clash recover_watch_sync || exit 1
 	# Retain the firewall list refresh; migrate only our exact old job.
-	CRON_FILE="/etc/crontabs/root"
+	CRON_ENTRY="/etc/crontabs/root"
 	CRON_RETRY="/var/run/asclash-source-cron.retry"
 	CRON_RULES="*/30 * * * * /opt/clash/bin/clash-rules update >/dev/null 2>&1"
 	CRON_RECOVER="* * * * * [ -x /etc/init.d/clash ] && /etc/init.d/clash recover_core >/dev/null 2>&1"
@@ -291,15 +291,30 @@ fi
 	(
 		exec 9>>/var/run/asclash-source-cron.flock || exit 1
 		flock 9 || exit 1
+		CRON_LINKED=false
+		[ ! -L "$$CRON_ENTRY" ] || CRON_LINKED=true
+		CRON_FILE=$$(readlink -fn "$$CRON_ENTRY" && printf '.') || exit 1
+		CRON_FILE=$${CRON_FILE%.}
+		[ "$$CRON_LINKED" != true ] || [ -f "$$CRON_FILE" ] || exit 1
+		cron_destination_matches() {
+			CRON_CURRENT=$$(readlink -fn "$$CRON_ENTRY" && printf '.') || return 1
+			[ "$${CRON_CURRENT%.}" = "$$CRON_FILE" ] && [ ! -L "$$CRON_FILE" ] || return 1
+			case "$$CRON_LINKED" in
+				true) [ -L "$$CRON_ENTRY" ] && [ -f "$$CRON_FILE" ] ;;
+				*) [ ! -L "$$CRON_ENTRY" ] && { [ ! -e "$$CRON_ENTRY" ] || [ -f "$$CRON_ENTRY" ]; } ;;
+			esac
+		}
 		[ -f "$$CRON_FILE" ] || touch "$$CRON_FILE" || exit 1
 		CRON_SNAPSHOT=""
 		CRON_STAGE=""
 		CRON_PUBLISHED=""
 		cron_matches_file() {
 			cmp -s "$$1" "$$CRON_FILE" || return 1
-			CRON_SAVED_ATTRS="$$(stat -c '%a:%u:%g' "$$1")" || return 1
-			CRON_CURRENT_ATTRS="$$(stat -c '%a:%u:%g' "$$CRON_FILE")" || return 1
-			[ "$$CRON_SAVED_ATTRS" = "$$CRON_CURRENT_ATTRS" ]
+			CRON_ATTRS="$$(LC_ALL=C ls -ldnq -- "$$1" "$$CRON_FILE")" || return 1
+			printf '%s\n' "$$CRON_ATTRS" | awk '
+				NF >= 4 { metadata[NR] = $$1 ":" $$3 ":" $$4 }
+				END { exit !(NR == 2 && metadata[1] != "" && metadata[1] == metadata[2]) }
+			' && cron_destination_matches
 		}
 		trap 'rm -f "$$CRON_SNAPSHOT" "$$CRON_STAGE" "$$CRON_PUBLISHED"' EXIT
 		CRON_SNAPSHOT="$$(mktemp "$$CRON_FILE.asclash-prev.XXXXXX")" || exit 1
@@ -353,11 +368,24 @@ define Package/$(PKG_NAME)/postrm
 		POSTRM_RC=1
 	fi
 	# Remove the exact cron entries emitted by ASClash releases.
-	CRON_FILE="/etc/crontabs/root"
+	CRON_ENTRY="/etc/crontabs/root"
 	CRON_RETRY="/var/run/asclash-source-cron.retry"
 	(
 		exec 9>>/var/run/asclash-source-cron.flock || exit 1
 		flock 9 || exit 1
+		CRON_LINKED=false
+		[ ! -L "$$CRON_ENTRY" ] || CRON_LINKED=true
+		CRON_FILE=$$(readlink -fn "$$CRON_ENTRY" && printf '.') || exit 1
+		CRON_FILE=$${CRON_FILE%.}
+		[ "$$CRON_LINKED" != true ] || [ -f "$$CRON_FILE" ] || exit 1
+		cron_destination_matches() {
+			CRON_CURRENT=$$(readlink -fn "$$CRON_ENTRY" && printf '.') || return 1
+			[ "$${CRON_CURRENT%.}" = "$$CRON_FILE" ] && [ ! -L "$$CRON_FILE" ] || return 1
+			case "$$CRON_LINKED" in
+				true) [ -L "$$CRON_ENTRY" ] && [ -f "$$CRON_FILE" ] ;;
+				*) [ ! -L "$$CRON_ENTRY" ] && { [ ! -e "$$CRON_ENTRY" ] || [ -f "$$CRON_ENTRY" ]; } ;;
+			esac
+		}
 		if [ -f "$$CRON_FILE" ]; then
 			CRON_SNAPSHOT=""
 			CRON_STAGE=""
@@ -381,9 +409,11 @@ define Package/$(PKG_NAME)/postrm
 			if ! cmp -s "$$CRON_STAGE" "$$CRON_SNAPSHOT"; then
 				: > "$$CRON_RETRY" || exit 1
 				cmp -s "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
-				CRON_SAVED_ATTRS="$$(stat -c '%a:%u:%g' "$$CRON_SNAPSHOT")" || exit 1
-				CRON_CURRENT_ATTRS="$$(stat -c '%a:%u:%g' "$$CRON_FILE")" || exit 1
-				[ "$$CRON_SAVED_ATTRS" = "$$CRON_CURRENT_ATTRS" ] || exit 1
+				CRON_ATTRS="$$(LC_ALL=C ls -ldnq -- "$$CRON_SNAPSHOT" "$$CRON_FILE")" || exit 1
+				printf '%s\n' "$$CRON_ATTRS" | awk '
+					NF >= 4 { metadata[NR] = $$1 ":" $$3 ":" $$4 }
+					END { exit !(NR == 2 && metadata[1] != "" && metadata[1] == metadata[2]) }
+				' && cron_destination_matches || exit 1
 				mv -f "$$CRON_STAGE" "$$CRON_FILE" || exit 1
 			fi
 		fi
