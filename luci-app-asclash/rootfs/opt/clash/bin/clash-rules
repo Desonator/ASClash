@@ -3298,32 +3298,47 @@ read_dns_guard_handle() {
     printf '%s\n' "$snapshot" | awk -v name="$table" -v require_owner="$require_owner" '
         $1 == "table" && $2 == "inet" && $3 == name && $4 == "{" &&
             $5 == "#" && $6 == "handle" && $7 ~ /^[1-9][0-9]*$/ { handle = $7 }
-        /^\tcomment "asclash-wan-dns-guard"[[:space:]]*$/ { owned = 1 }
+        /^\tcomment "asclash-wan-dns-guard"[[:space:]]*$/ { owner = "legacy" }
+        /^\tcomment "asclash-wan-dns-guard:[0-9]+"[[:space:]]*$/ {
+            split($0, fields, /[:"]/)
+            owner = fields[3]
+        }
         END {
-            if (require_owner == "true" && !owned) exit
+            if (require_owner == "true" && owner == "") exit
             if (handle == "") exit 1
-            print handle
+            if (require_owner == "true") print handle, owner
+            else print handle
         }
     '
 }
 
 cleanup_dns_guards() {
-    local tables candidates table pid handle current read_rc rc=0
+    local tables candidates table pid tagged handle owner start_time current read_rc rc=0
     [ -d "/proc/$$" ] || return 1
+    . /opt/clash/lib/asclash-dns-listener.sh || return 1
     tables=$(nft -t list tables) || return 1
     candidates=$(printf '%s\n' "$tables" |
         awk '$1 == "table" && $2 == "inet" && $3 ~ /^asclash_dns_guard_[1-9][0-9]*$/ { print $3 }') || return 1
     for table in $candidates; do
         pid=${table#asclash_dns_guard_}
-        [ ! -d "/proc/$pid" ] || continue
         read_rc=0
-        handle=$(read_dns_guard_handle "$table" true) || read_rc=$?
+        tagged=$(read_dns_guard_handle "$table" true) || read_rc=$?
         case "$read_rc" in
             0) ;;
             2) continue ;;
             *) rc=1; continue ;;
         esac
-        [ -n "$handle" ] && [ ! -d "/proc/$pid" ] || continue
+        [ -n "$tagged" ] || continue
+        handle=${tagged%% *}
+        owner=${tagged#* }
+        if [ -d "/proc/$pid" ]; then
+            [ "$owner" != legacy ] || continue
+            if start_time=$(asclash_process_start_time "$pid"); then
+                [ "$start_time" != "$owner" ] || continue
+            else
+                [ ! -d "/proc/$pid" ] || continue
+            fi
+        fi
         # A new table with the same name must survive a concurrent replacement.
         nft delete table inet handle "$handle" 2>/dev/null && continue
         read_rc=0

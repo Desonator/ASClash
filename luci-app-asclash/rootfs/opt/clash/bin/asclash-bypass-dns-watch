@@ -109,10 +109,16 @@ trap stop_child HUP INT TERM
 
 if [ "$lan" = true ] || [ -n "$upstreams" ]; then
     guard_table=asclash_dns_guard_$$
+    if ! . /opt/clash/lib/asclash-dns-listener.sh || ! start_time=$(asclash_process_start_time "$$"); then
+        logger -p daemon.warn -t clash "Could not identify the owner of WAN DNS guard $guard_table" || :
+        listener_failed
+        exit 1
+    fi
+    guard_owner=asclash-wan-dns-guard:$start_time
     # Keep the WAN egress exception and LAN guard alive with their listener,
     # including across rebuilds of the main Clash table.
     if ! created=$({
-        printf 'create table inet %s { comment "asclash-wan-dns-guard"; }\n' "$guard_table"
+        printf 'create table inet %s { comment "%s"; }\n' "$guard_table" "$guard_owner"
         if [ -n "$upstreams" ]; then
             # Reserve mark 2 before the earliest ASClash OUTPUT classifier.
             # Leave packets already marked by other policies untouched.
@@ -146,11 +152,11 @@ EOF
     # nft binary that will read them back. Do not establish trust from a later
     # snapshot, which can already have lost rules under the same table handle.
     if ! guard_layout=$(printf '%s\n' "$created" | awk \
-        -v name="$guard_table" -v handle="$guard_handle" -v lan="$lan" -v wan="$upstreams" '
+        -v name="$guard_table" -v handle="$guard_handle" -v owner="$guard_owner" -v lan="$lan" -v wan="$upstreams" '
         BEGIN {
             expected = (lan == "true") + (wan != "")
             print "table inet " name " { # handle " handle
-            print "comment \"asclash-wan-dns-guard\""
+            print "comment \"" owner "\""
         }
         $1 == "add" && $3 == "inet" && $4 == name && $2 == "chain" {
             if ($6 != "{" || $(NF-3) != "}" || $(NF-2) != "#" ||

@@ -146,7 +146,9 @@ grep -Fxq -- '--server=203.0.113.53' "$work/args"
 printf '%s\n' 'WAN DNS keeps a working listener on transient gaps, discards stale upstreams on failover, and recovers on IPv4 or an explicit override.'
 
 if [ -n "${DNSMASQ_BIN:-}" ]; then
-    sed "s@/usr/sbin/dnsmasq@$DNSMASQ_BIN@g" "$runtime/asclash-bypass-dns-watch" > "$work/watch"
+    sed -e "s@/usr/sbin/dnsmasq@$DNSMASQ_BIN@g" \
+        -e "s@/opt/clash/lib/asclash-dns-listener.sh@$runtime/../lib/asclash-dns-listener.sh@g" \
+        "$runtime/asclash-bypass-dns-watch" > "$work/watch"
     unshare -Urn sh -eu -c '
         cd "$1"
         ip link set lo up

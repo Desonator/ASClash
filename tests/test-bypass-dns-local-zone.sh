@@ -22,6 +22,7 @@ sed -e "s@^CLASH_DIR=/opt/clash@CLASH_DIR=$work@" \
     -e "s@/var/run/asclash-bypass-dns.pid@$work/bypass.pid@g" \
     "$runtime/bin/asclash-bypass-dns" > "$work/service"
 sed -e "s@/usr/sbin/dnsmasq@$DNSMASQ_BIN@g" \
+    -e "s@/opt/clash/lib/asclash-dns-listener.sh@$work/lib/asclash-dns-listener.sh@g" \
     -e "s@/opt/clash/bin/clash-rules@/bin/true@g" \
     -e "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" \
     "$runtime/bin/asclash-bypass-dns-watch" > "$work/watch"

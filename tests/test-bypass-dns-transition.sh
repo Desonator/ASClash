@@ -24,13 +24,16 @@ case "$*" in
 esac
 EOF
 chmod +x "$work/rules"
+listener_lib="$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
 sed -e "s@/usr/sbin/dnsmasq@$DNSMASQ_BIN@g" \
+    -e "s@/opt/clash/lib/asclash-dns-listener.sh@$listener_lib@g" \
     -e "s@/opt/clash/bin/clash-rules@$work/rules@g" \
     -e "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns-watch" > "$work/watch"
 sed -n -e '/^apply_nft_device_bypass() {/,/^}/p' -e '/^cleanup_dns_guards() {/,/^}/p' \
     -e '/^read_dns_guard_handle() {/,/^}/p' \
-    "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/functions"
+    "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
+    sed "s@/opt/clash/lib/asclash-dns-listener.sh@$listener_lib@g" > "$work/functions"
 mkdir "$work/bin"
 cat > "$work/bin/nft" <<'EOF'
 #!/bin/sh
@@ -174,11 +177,13 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         --listen-address=127.0.0.1 --bind-interfaces --port="$DEVICE_BYPASS_DNS_PORT" \
         --server=192.0.2.53 --address=/audit.test/203.0.113.53 > orphan.log 2>&1 & watcher=$!
     probe udp
+    started=$(awk "{ sub(/^.*\\) /, \"\"); print \$20 }" "/proc/$watcher/stat")
     kill "$watcher"
     if wait "$watcher"; then exit 1; fi
     orphan="asclash_dns_guard_$watcher"
     watcher=
     nft list table inet "$orphan" | grep -Fq "192.0.2.53"
+    nft list table inet "$orphan" | grep -Fq "\"asclash-wan-dns-guard:$started\""
     nft "create table inet asclash_dns_guard_$peer { comment \"asclash-wan-dns-guard\"; }"
     nft "create table inet asclash_dns_guard_99999999"
     if REJECT_GUARD_SWEEP=true cleanup_dns_guards; then
@@ -193,6 +198,19 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     fi
     nft list table inet "asclash_dns_guard_$peer" >/dev/null
     nft list table inet asclash_dns_guard_99999999 >/dev/null
+    candidate=asclash_dns_guard_$peer
+    started=$(awk "{ sub(/^.*\\) /, \"\"); print \$20 }" "/proc/$peer/stat")
+    nft delete table inet "$candidate"
+    nft "create table inet $candidate { comment \"asclash-wan-dns-guard:$((started + 1))\"; }"
+    cleanup_dns_guards
+    if nft list table inet "$candidate" >/dev/null 2>&1; then
+        echo "A reused PID kept the previous listener’s WAN DNS guard installed" >&2
+        exit 1
+    fi
+    nft "create table inet $candidate { comment \"asclash-wan-dns-guard:$started\"; }"
+    cleanup_dns_guards
+    nft list table inet "$candidate" >/dev/null
+    nft delete table inet "$candidate"
     for race in read delete replace; do
         candidate=asclash_dns_guard_99999998
         command nft "create table inet $candidate { comment \"asclash-wan-dns-guard\"; }"

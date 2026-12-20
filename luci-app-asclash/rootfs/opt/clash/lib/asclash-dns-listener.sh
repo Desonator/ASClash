@@ -1,4 +1,12 @@
 # Shared, read-only DNS listener and uplink checks.
+asclash_process_start_time() {
+    awk '
+        # Strip PID and comm, which can itself contain spaces and parentheses.
+        sub(/^.*\) /, "") && $20 ~ /^[0-9]+$/ { print $20; found = 1 }
+        END { exit !found }
+    ' "/proc/$1/stat" 2>/dev/null
+}
+
 dnsmasq_option_is_absent() {
 	local option="$1" section
 	section=$(uci -q show 'dhcp.@dnsmasq[0]') || return 1

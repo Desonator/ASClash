@@ -7,6 +7,7 @@ rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 init="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 watch="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns-watch"
 sed -e "s@/usr/sbin/dnsmasq@$work/failing-dnsmasq@g" -e "s@/opt/clash/bin/clash-rules@$work/rules-probe@g" \
+    -e "s@/opt/clash/lib/asclash-dns-listener.sh@$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh@g" \
     -e "s@/tmp/clash/device-bypass.suspended@$work/lost-marker@g" "$watch" > "$work/watch"
 printf '%s\n' '#!/bin/sh' "touch '$work/dnsmasq-started'" 'exit 7' > "$work/failing-dnsmasq"
 printf '%s\n' '#!/bin/sh' 'test "$1" = device-bypass-failed' "printf 'called\\n' > '$work/watcher-call'" > "$work/rules-probe"
@@ -16,9 +17,11 @@ mkdir -p "$work/mock-bin"
 cat > "$work/mock-bin/nft" <<'EOF'
 #!/bin/sh
 if [ "$*" = '-a -s -e -f -' ]; then
-    table=$(awk '$1 == "create" && $2 == "table" { print $4 }')
+    create=$(awk '$1 == "create" && $2 == "table" { print }')
+    table=$(printf '%s\n' "$create" | awk '{ print $4 }')
     [ "${TEST_GUARD_RC:-0}" -eq 0 ] || exit "$TEST_GUARD_RC"
     [ "${TEST_NO_GUARD_ECHO:-false}" != true ] || exit 0
+    printf '%s\n' "$create" | awk -F '"' '{ print $2 }' > "$(dirname "$0")/guard-comment"
     printf 'create table inet %s # handle 1\n' "$table"
     printf 'add chain inet %s prerouting { type filter hook prerouting priority dstnat - 3; policy accept; } # handle 2\n' "$table"
     printf 'add rule inet %s prerouting iifname != "lo" fib daddr type local meta l4proto { tcp, udp } th dport 1053 counter drop # handle 3\n' "$table"
@@ -27,7 +30,8 @@ fi
 if [ "$1 $2 $3 $4 $5 $6" = '-a -s -t list table inet' ]; then
     [ "${TEST_GUARD_READ_RC:-0}" = 0 ] || exit 1
     printf 'table inet %s { # handle 1\n' "$7"
-    printf '%s\n' '    comment "asclash-wan-dns-guard"' '    chain prerouting { # handle 2' \
+    printf '    comment "%s"\n' "$(cat "$(dirname "$0")/guard-comment")"
+    printf '%s\n' '    chain prerouting { # handle 2' \
         '        type filter hook prerouting priority dstnat - 3; policy accept;' \
         '        iifname != "lo" fib daddr type local meta l4proto { tcp, udp } th dport 1053 counter drop # handle 3' \
         '    }' '}'
