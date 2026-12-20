@@ -28,12 +28,19 @@ for mode in tun mixed redirect_tun; do
         ip link set uplink-test up
         ip addr add 192.0.2.1/24 dev uplink-test
         ip route add default dev uplink-test
+        # A routing package outside ASClash can own a separate mark and table.
+        ip route add 203.0.113.0/24 dev uplink-test table 220
+        ip rule add pref 1200 fwmark 0x40 table 220
+        external_route() {
+            ip -4 route get 203.0.113.5 mark 0x40 | grep -Fq "dev uplink-test table 220"
+        }
         case "$PROXY_MODE" in tun) table=100; mark=0x1 ;; *) table=101; mark=0x3 ;; esac
 
         setup_tun
         setup_routing_rules
         ip -4 route get 203.0.113.5 mark "$mark" | grep -Fq "dev clash-tun table $table"
         ip -4 route get 203.0.113.5 | grep -Fq "dev uplink-test"
+        external_route
         if [ "$PROXY_MODE" = mixed ]; then
             ip -4 route get 203.0.113.5 mark 0x1 | grep -Fq "dev lo table 100"
         fi
@@ -44,6 +51,7 @@ for mode in tun mixed redirect_tun; do
             exit 1
         fi
         ip -4 route get 203.0.113.5 | grep -Fq "dev uplink-test"
+        external_route
         setup_tun
         tun_route_setup_unlocked "$PROXY_MODE"
         validate_policy_routing_state report "$PROXY_MODE"
@@ -65,12 +73,15 @@ for mode in tun mixed redirect_tun; do
         grep -Fxq "$table|fail-closed" "$1/snapshot"
         teardown_routing_rules
         [ -z "$(snapshot_nft_policy_routes)" ]
+        external_route
         restore_nft_policy_routes "$1/snapshot"
         snapshot_nft_policy_routes | cmp - "$1/snapshot"
+        external_route
         ip link del clash-tun
         if ip -4 route get 203.0.113.5 mark "$mark" >/dev/null 2>&1; then exit 1; fi
         teardown_routing_rules
         ip -4 route get 203.0.113.5 mark "$mark" | grep -Fq "dev uplink-test"
+        external_route
         printf "%s: protects against disappearance before hotplug, restores and cleans up\n" "$PROXY_MODE"
     ' sh "$work" "$mode"
 done

@@ -12,7 +12,10 @@ ip() {
     # Also accept the previous invocation so the negative PPPoE fixture
     # detects the route-selection bug, not just a difference in arguments.
     case "$*" in
-        '-4 route show default'|'route show default') printf '%s\n' "$routes" ;;
+        '-4 route show default'|'route show default')
+            printf '%s\n' "$fixture_routes"
+            [ "${fixture_route_error:-false}" = false ]
+            ;;
         *) return 1 ;;
     esac
 }
@@ -30,20 +33,23 @@ expect() {
 
 AUTO_DETECT_WAN=true
 DETECTED_WAN=
-routes='default via 192.0.2.1 dev wan-backup metric 200
+fixture_routes='default via 192.0.2.1 dev wan-backup metric 200
 default dev pppoe-wan scope link metric 10'
 expect pppoe-wan
+DETECTED_WAN=lo
+fixture_route_error=true expect lo
+DETECTED_WAN=
 
 # An existing cached interface is only a fallback, even during failover.
 DETECTED_WAN=lo
 expect pppoe-wan
-routes='default dev pppoe-wan scope link metric 10 linkdown
+fixture_routes='default dev pppoe-wan scope link metric 10 linkdown
 default dev wan-dead metric 5 dead
 default via 192.0.2.1 dev wan-backup metric 200'
 expect wan-backup
 
 # Missing metric has the usual priority 0; device need not be field 5.
-routes='default via 192.0.2.1 dev wan-backup metric 200
+fixture_routes='default via 192.0.2.1 dev wan-backup metric 200
 default dev pppoe-wan proto static scope link'
 expect pppoe-wan
 
@@ -53,7 +59,7 @@ expect pppoe-wan true
 AUTO_DETECT_WAN=true
 
 # Cold start retains hints, without selecting an inactive route as primary.
-routes='default dev pppoe-wan linkdown'
+fixture_routes='default dev pppoe-wan linkdown'
 expect lo
 DETECTED_WAN=
 expect wan-configured
