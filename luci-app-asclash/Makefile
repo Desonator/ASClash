@@ -308,13 +308,22 @@ fi
 		CRON_SNAPSHOT=""
 		CRON_STAGE=""
 		CRON_PUBLISHED=""
+		cron_metadata() {
+			local listing
+			listing=$$(LC_ALL=C ls -ldn -- "$$1") || return 1
+			printf '%s\\n' "$$listing" | awk '
+				NR == 1 && NF >= 4 && $$3 ~ /^[0-9]+$$/ && $$4 ~ /^[0-9]+$$/ {
+					print $$1 ":" $$3 ":" $$4
+					ok = 1
+				}
+				END { if (!ok) exit 1 }
+			'
+		}
 		cron_matches_file() {
+			local saved current
 			cmp -s "$$1" "$$CRON_FILE" || return 1
-			CRON_ATTRS="$$(LC_ALL=C ls -ldnq -- "$$1" "$$CRON_FILE")" || return 1
-			printf '%s\n' "$$CRON_ATTRS" | awk '
-				NF >= 4 { metadata[NR] = $$1 ":" $$3 ":" $$4 }
-				END { exit !(NR == 2 && metadata[1] != "" && metadata[1] == metadata[2]) }
-			' && cron_destination_matches
+			saved=$$(cron_metadata "$$1") && current=$$(cron_metadata "$$CRON_FILE") || return 1
+			[ "$$saved" = "$$current" ] && cron_destination_matches
 		}
 		trap 'rm -f "$$CRON_SNAPSHOT" "$$CRON_STAGE" "$$CRON_PUBLISHED"' EXIT
 		CRON_SNAPSHOT="$$(mktemp "$$CRON_FILE.asclash-prev.XXXXXX")" || exit 1
@@ -386,6 +395,17 @@ define Package/$(PKG_NAME)/postrm
 				*) [ ! -L "$$CRON_ENTRY" ] && { [ ! -e "$$CRON_ENTRY" ] || [ -f "$$CRON_ENTRY" ]; } ;;
 			esac
 		}
+		cron_metadata() {
+			local listing
+			listing=$$(LC_ALL=C ls -ldn -- "$$1") || return 1
+			printf '%s\\n' "$$listing" | awk '
+				NR == 1 && NF >= 4 && $$3 ~ /^[0-9]+$$/ && $$4 ~ /^[0-9]+$$/ {
+					print $$1 ":" $$3 ":" $$4
+					ok = 1
+				}
+				END { if (!ok) exit 1 }
+			'
+		}
 		if [ -f "$$CRON_FILE" ]; then
 			CRON_SNAPSHOT=""
 			CRON_STAGE=""
@@ -409,11 +429,9 @@ define Package/$(PKG_NAME)/postrm
 			if ! cmp -s "$$CRON_STAGE" "$$CRON_SNAPSHOT"; then
 				: > "$$CRON_RETRY" || exit 1
 				cmp -s "$$CRON_SNAPSHOT" "$$CRON_FILE" || exit 1
-				CRON_ATTRS="$$(LC_ALL=C ls -ldnq -- "$$CRON_SNAPSHOT" "$$CRON_FILE")" || exit 1
-				printf '%s\n' "$$CRON_ATTRS" | awk '
-					NF >= 4 { metadata[NR] = $$1 ":" $$3 ":" $$4 }
-					END { exit !(NR == 2 && metadata[1] != "" && metadata[1] == metadata[2]) }
-				' && cron_destination_matches || exit 1
+				CRON_SAVED_ATTRS=$$(cron_metadata "$$CRON_SNAPSHOT") || exit 1
+				CRON_CURRENT_ATTRS=$$(cron_metadata "$$CRON_FILE") || exit 1
+				[ "$$CRON_SAVED_ATTRS" = "$$CRON_CURRENT_ATTRS" ] && cron_destination_matches || exit 1
 				mv -f "$$CRON_STAGE" "$$CRON_FILE" || exit 1
 			fi
 		fi

@@ -18,6 +18,20 @@ echo 'stat: not found' >&2
 exit 127
 EOF
 chmod +x "$work/bin/stat"
+# Default CI hosts use GNU ls. Reject options absent from the OpenWrt
+# applet, and let the same fixture run against the actual stock applet.
+ASCLASH_TEST_LS=${ASCLASH_TEST_LS:-$(command -v ls)}
+export ASCLASH_TEST_LS
+cat > "$work/bin/ls" <<'EOF'
+#!/bin/sh
+[ "$#" -eq 3 ] && [ "$1" = -ldn ] && [ "$2" = -- ] || {
+    printf '%s\n' 'Unexpected arguments for OpenWrt ls' >&2
+    exit 2
+}
+exec "$ASCLASH_TEST_LS" "$@"
+EOF
+chmod +x "$work/bin/ls"
+
 
 sed -e "s|^CLASH_DIR=/opt/clash$|CLASH_DIR=$work/clash|" \
     -e "s|/etc/crontabs|$work/crontabs|g" \
