@@ -33,6 +33,10 @@ case "$*" in
         printf '%s\n' keep-wan-only >> "$FIXTURE/calls"
         test ! -f "$FIXTURE/nft-failure"
         ;;
+    'device-bypass-failed listener-lost')
+        printf '%s\n' suspend-nft >> "$FIXTURE/calls"
+        test ! -f "$FIXTURE/nft-failure"
+        ;;
     device-bypass-interface)
         test ! -f "$FIXTURE/no-lan-device" || exit 1
         printf '%s\n' br-lan
@@ -236,7 +240,18 @@ printf '%s\n' WAN_DNS_ENABLED=false > "$SETTINGS_FILE"
 printf '%s\n' suspended > "$marker"
 : > "$work/calls"
 rm -f "$work/owned" "$work/candidate" "$work/active-lan"
+: > "$work/nft-failure"
+if recover_core watch; then
+    echo 'Recovery watcher ignored a failed retry of DIRECT suspension' >&2
+    exit 1
+fi
+test "$(cat "$work/calls")" = suspend-nft
+assert_watch_state error
+test ! -e "$work/candidate"
+rm "$work/nft-failure"
+: > "$work/calls"
 recover_core watch
+test "$(head -n 1 "$work/calls")" = suspend-nft
 grep -Fxq -- '--interface=br-lan' "$work/candidate"
 grep -Fxq -- '--except-interface=lo' "$work/candidate"
 test "$(grep -c '^published$' "$work/calls")" -eq 1

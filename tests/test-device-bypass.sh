@@ -6,10 +6,12 @@ trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 init="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 watch="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-bypass-dns-watch"
-sed -e "s@/usr/sbin/dnsmasq@$work/failing-dnsmasq@g" -e "s@/opt/clash/bin/clash-rules@$work/rules-probe@g" "$watch" > "$work/watch"
+sed -e "s@/usr/sbin/dnsmasq@$work/failing-dnsmasq@g" -e "s@/opt/clash/bin/clash-rules@$work/rules-probe@g" \
+    -e "s@/tmp/clash/device-bypass.suspended@$work/lost-marker@g" "$watch" > "$work/watch"
 printf '%s\n' '#!/bin/sh' "touch '$work/dnsmasq-started'" 'exit 7' > "$work/failing-dnsmasq"
 printf '%s\n' '#!/bin/sh' 'test "$1" = device-bypass-failed' "printf 'called\\n' > '$work/watcher-call'" > "$work/rules-probe"
 chmod +x "$work/failing-dnsmasq" "$work/rules-probe"
+printf '%s\n' 'exit "$TEST_SUSPEND_RC"' >> "$work/rules-probe"
 mkdir -p "$work/mock-bin"
 cat > "$work/mock-bin/nft" <<'EOF'
 #!/bin/sh
@@ -21,11 +23,13 @@ fi
 EOF
 chmod +x "$work/mock-bin/nft"
 rc=0
-PATH="$work/mock-bin:$PATH" sh "$work/watch" --interface=br-lan --port=1053 || rc=$?
+TEST_SUSPEND_RC=1 PATH="$work/mock-bin:$PATH" sh "$work/watch" --interface=br-lan --port=1053 || rc=$?
 [ "$rc" -eq 7 ] && [ "$(cat "$work/watcher-call")" = called ]
+grep -Fxq suspended "$work/lost-marker"
+rm "$work/lost-marker"
 rm "$work/watcher-call" "$work/dnsmasq-started"
 rc=0
-TEST_GUARD_RC=1 PATH="$work/mock-bin:$PATH" sh "$work/watch" --interface=br-lan --port=1053 || rc=$?
+TEST_SUSPEND_RC=0 TEST_GUARD_RC=1 PATH="$work/mock-bin:$PATH" sh "$work/watch" --interface=br-lan --port=1053 || rc=$?
 [ "$rc" -eq 1 ]
 [ "$(cat "$work/watcher-call")" = called ]
 [ ! -e "$work/dnsmasq-started" ]
@@ -475,6 +479,15 @@ unshare -Urn sh -eu -c '
             echo "Unreadable nft table was treated as absent" >&2; exit 1
         fi
         [ ! -e "$w/suspended" ]
+        if TEST_FOREIGN_DNS=true TEST_REJECT_TABLE_READ=true disable_device_bypass_unlocked listener-lost; then
+            echo "Lost listener reported suspended despite a failed nft read" >&2; exit 1
+        fi
+        grep -Fxq suspended "$w/suspended"
+        if TEST_FOREIGN_DNS=true TEST_REJECT_SUSPEND=true disable_device_bypass_unlocked listener-lost 2>/dev/null; then
+            echo "Lost listener reported suspended despite a rejected nft batch" >&2; exit 1
+        fi
+        grep -Fxq suspended "$w/suspended"
+        rm "$w/suspended"
         mv() {
             if [ "${TEST_REJECT_MARKER:-false}" = true ]; then return 1; fi
             command mv "$@"

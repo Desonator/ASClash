@@ -1446,6 +1446,7 @@ recover_bypass_dns_lan() (
                 "$CLASH_RULES" device-bypass-recover >/dev/null 2>&1
                 exit $?
             fi
+            "$CLASH_RULES" device-bypass-failed listener-lost >/dev/null 2>&1 || exit $?
             ;;
     esac
     device=$("$CLASH_RULES" device-bypass-interface) || device=

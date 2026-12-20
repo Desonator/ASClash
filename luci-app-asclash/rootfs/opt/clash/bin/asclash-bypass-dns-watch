@@ -48,6 +48,21 @@ remove_guard() {
 
 child=
 stop_requested=false
+listener_failed() {
+    [ "$lan" = true ] || return 0
+    /opt/clash/bin/clash-rules device-bypass-failed listener-lost && return 0
+    # The operation lock may have prevented the helper from recording the loss.
+    # Publish only if another operation has not already set a marker.
+    local marker=/tmp/clash/device-bypass.suspended staged
+    [ ! -d "$marker" ] && mkdir -p "${marker%/*}" || return 1
+    staged=$(mktemp "$marker.XXXXXX") || return 1
+    if printf 'suspended\n' > "$staged"; then
+        ln "$staged" "$marker" 2>/dev/null || [ -f "$marker" ] ||
+            logger -p daemon.warn -t clash "Could not record the lost DIRECT DNS listener"
+    fi
+    rm -f "$staged"
+}
+
 stop_child() {
     # During setup, let the transaction and PID assignment finish.
     if [ -z "$child" ]; then
@@ -84,7 +99,7 @@ add rule inet $guard_table prerouting iifname != "lo" fib daddr type local meta 
 EOF
         fi
     } | nft -f -; then
-        [ "$lan" != true ] || /opt/clash/bin/clash-rules device-bypass-failed
+        listener_failed
         exit 1
     fi
 fi
@@ -103,9 +118,7 @@ wait "$child"
 rc=$?
 trap '' HUP INT TERM
 child=
+listener_failed
 remove_guard
-if [ "$lan" = true ]; then
-    /opt/clash/bin/clash-rules device-bypass-failed
-fi
 [ "$rc" -ne 0 ] || rc=1
 exit "$rc"

@@ -3301,14 +3301,22 @@ read_device_bypass_table() {
 
 disable_device_bypass_unlocked() {
     local marker=/tmp/clash/device-bypass.suspended reason=suspended table read_rc=0 staged previous="" submit_rc=0
+    if [ "${1:-}" = listener-lost ]; then
+        local device_bypass_sources="" device_bypass_interface=""
+        if prepare_device_bypass && [ -n "$device_bypass_sources" ]; then
+            return 0
+        fi
+    fi
     if [ "${1:-}" = wan-only ] || grep -Fxq wan-only "$marker" 2>/dev/null; then
         reason=wan-only
     fi
-    table=$(read_device_bypass_table) || read_rc=$?
-    [ "$read_rc" -eq 0 ] || [ "$read_rc" -eq 2 ] || return 1
+    if [ "${1:-}" != listener-lost ]; then
+        table=$(read_device_bypass_table) || read_rc=$?
+        [ "$read_rc" -eq 0 ] || [ "$read_rc" -eq 2 ] || return 1
+    fi
     mkdir -p "${marker%/*}" && [ ! -d "$marker" ] || return 1
     staged=$(mktemp "$marker.XXXXXX") || return 1
-    if [ -f "$marker" ]; then
+    if [ "${1:-}" != listener-lost ] && [ -f "$marker" ]; then
         previous=$(mktemp "$marker.XXXXXX") || { rm -f "$staged"; return 1; }
         if ! cp "$marker" "$previous"; then
             rm -f "$staged" "$previous"
@@ -3324,6 +3332,10 @@ disable_device_bypass_unlocked() {
         rm -f "$staged" "$previous"
         warn "Could not record device bypass suspension"
         return 1
+    fi
+    if [ "${1:-}" = listener-lost ]; then
+        table=$(read_device_bypass_table) || read_rc=$?
+        [ "$read_rc" -eq 0 ] || [ "$read_rc" -eq 2 ] || return 1
     fi
     if printf '%s\n' "$table" | grep -Eq '^[[:space:]]*chain device_bypass \{'; then
         {
@@ -3341,7 +3353,7 @@ disable_device_bypass_unlocked() {
         elif [ "$submit_rc" -ne 0 ]; then
             if [ -n "$previous" ]; then
                 mv -f "$previous" "$marker" || warn "Could not restore the previous device bypass suspension marker"
-            else
+            elif [ "${1:-}" != listener-lost ]; then
                 rm -f "$marker" || warn "Could not clear the device bypass suspension marker"
             fi
             warn "Device bypass could not be suspended"
