@@ -211,6 +211,13 @@ if NETSTAT_FAILED=true core_listeners_ready "$$"; then
     echo 'A failed socket snapshot confirmed readiness of the TPROXY core' >&2
     exit 1
 fi
+(
+    sed() { printf '%s\n' tun; return 1; }
+    if core_listeners_ready "$$"; then
+        echo 'A failed settings read bypassed core listener readiness' >&2
+        exit 1
+    fi
+)
 printf 'PROXY_MODE=mixed\n' > "$SETTINGS_FILE"
 if WITHOUT_TCP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
 echo 'Grouped refresh policy evidence and failure tests passed.'

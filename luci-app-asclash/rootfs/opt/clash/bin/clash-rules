@@ -6582,7 +6582,7 @@ core_listeners_ready() {
     local core_pid="$1" mode tcp_port="" udp_port="" sockets
     case "$core_pid" in ''|*[!0-9]*) return 1 ;; esac
     kill -0 "$core_pid" 2>/dev/null || return 1
-    mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE" 2>/dev/null)
+    mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE" 2>/dev/null) || return 1
     case "${mode:-tproxy}" in
         redirect_tun|redirect_tproxy) tcp_port=$(get_config_redirect_port) || return 1 ;;
         tproxy|mixed) tcp_port=$(get_config_tproxy_port) || return 1 ;;
