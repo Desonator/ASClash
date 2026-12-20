@@ -3,16 +3,21 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func runCoreIPv4Listeners(args []string) error {
@@ -27,13 +32,13 @@ func runCoreIPv4Listeners(args []string) error {
 	}
 	switch args[3] {
 	case "none", "tcp", "udp", "both":
-		return checkCoreIPv4Listeners(int(pid), int(tcp), int(udp), args[3])
+		return checkCoreIPv4Listeners(int(pid), int(tcp), int(udp), args[3], liveCoreTPROXYIngress)
 	default:
 		return errors.New("invalid transparent listener protocol")
 	}
 }
 
-func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string) error {
+func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func() ([]string, error)) error {
 	// The supported OpenWrt architectures use the common syscall numbers,
 	// with the Linux o32 syscall base on MIPS.
 	var base uintptr
@@ -56,6 +61,7 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string) error {
 	if err != nil {
 		return fmt.Errorf("read core socket descriptors: %w", err)
 	}
+	tcpDevices, udpDevices := make(map[string]bool), make(map[string]bool)
 	for _, entry := range entries {
 		target, err := os.Readlink(filepath.Join(dir, entry.Name()))
 		if err != nil || !strings.HasPrefix(target, "socket:[") {
@@ -75,12 +81,12 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string) error {
 		kind, listener := coreIPv4Listener(int(copyFD))
 		port := int(listener.Port())
 		if kind == syscall.SOCK_STREAM && tcp != 0 && port == tcp {
-			if transparent != "tcp" && transparent != "both" || coreTPROXYSocket(int(copyFD), listener.Addr()) {
+			if transparent != "tcp" && transparent != "both" || confirmCoreTPROXYSocket(int(copyFD), listener.Addr(), tcpDevices) {
 				tcp = 0
 			}
 		}
 		if kind == syscall.SOCK_DGRAM && udp != 0 && port == udp {
-			if transparent != "udp" && transparent != "both" || coreTPROXYSocket(int(copyFD), listener.Addr()) {
+			if transparent != "udp" && transparent != "both" || confirmCoreTPROXYSocket(int(copyFD), listener.Addr(), udpDevices) {
 				udp = 0
 			}
 		}
@@ -89,10 +95,24 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string) error {
 			return nil
 		}
 	}
+	if (tcp == 0 || len(tcpDevices) != 0) && (udp == 0 || len(udpDevices) != 0) {
+		devices, err := ingress()
+		if err != nil {
+			return err
+		}
+		for _, name := range devices {
+			if tcp != 0 && !tcpDevices[name] || udp != 0 && !udpDevices[name] {
+				return fmt.Errorf("core has no TPROXY listener for ingress %s", name)
+			}
+		}
+		return nil
+	}
 	return fmt.Errorf("core has no confirmed IPv4 listener for TCP port %d or UDP port %d (transparent: %s, zero means not required)", tcp, udp, transparent)
 }
 
-func coreTPROXYSocket(fd int, address netip.Addr) bool {
+// confirmCoreTPROXYSocket reports an unrestricted listener immediately and
+// records the ingress device for a restricted listener.
+func confirmCoreTPROXYSocket(fd int, address netip.Addr, devices map[string]bool) bool {
 	// clash-rules sends IPv4 TPROXY traffic to 127.0.0.1.
 	if !address.IsUnspecified() && address != netip.AddrFrom4([4]byte{127, 0, 0, 1}) {
 		return false
@@ -111,7 +131,70 @@ func coreTPROXYSocket(fd int, address netip.Addr) bool {
 		return true
 	}
 	device, err := net.InterfaceByIndex(index)
-	return err == nil && device.Flags&net.FlagLoopback == 0
+	if err == nil {
+		devices[device.Name] = true
+	}
+	return false
+}
+
+func liveCoreTPROXYIngress() ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	data, err := exec.CommandContext(ctx, "nft", "-j", "-s", "-t", "list", "table", "inet", "clash").Output()
+	if err != nil {
+		return nil, fmt.Errorf("read active TPROXY ingress policy: %w", err)
+	}
+	return coreTPROXYIngress(data)
+}
+
+func coreTPROXYIngress(data []byte) ([]string, error) {
+	snapshot, err := readNftClashSnapshot(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("parse active TPROXY ingress policy: %w", err)
+	}
+	var devices []string
+	for _, rule := range snapshot.bypassRules["mangle"] {
+		for _, raw := range rule {
+			var action struct {
+				Jump struct{ Target string }
+				Goto struct{ Target string }
+			}
+			if err := json.Unmarshal(raw, &action); err != nil {
+				return nil, err
+			}
+			if action.Goto.Target == "" && (action.Jump.Target == "" || action.Jump.Target == "device_bypass") {
+				continue
+			}
+			var selector struct {
+				Match struct {
+					Op    string
+					Left  struct{ Meta struct{ Key string } }
+					Right string
+				}
+			}
+			if len(rule) != 2 || action.Jump.Target != "CLASH_MARK" ||
+				json.Unmarshal(rule[0], &selector) != nil || selector.Match.Op != "==" ||
+				selector.Match.Left.Meta.Key != "iifname" || selector.Match.Right == "" {
+				return nil, errors.New("TPROXY requires an unrestricted listener for non-explicit ingress")
+			}
+			devices = append(devices, selector.Match.Right)
+		}
+	}
+	if len(devices) == 0 {
+		return nil, errors.New("TPROXY requires an unrestricted listener when explicit ingress is unconfirmed")
+	}
+	for _, rule := range snapshot.bypassRules["output"] {
+		for _, raw := range rule {
+			var action struct{ Mangle, Jump, Goto json.RawMessage }
+			if err := json.Unmarshal(raw, &action); err != nil {
+				return nil, err
+			}
+			if action.Mangle != nil || action.Jump != nil || action.Goto != nil {
+				return append(devices, "lo"), nil
+			}
+		}
+	}
+	return devices, nil
 }
 
 func coreIPv4Listener(fd int) (int, netip.AddrPort) {

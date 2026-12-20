@@ -7,11 +7,17 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"syscall"
 	"testing"
 )
 
 func TestCoreIPv4Listeners(t *testing.T) {
+	check := func(tcp, udp int, transparent string) error {
+		return checkCoreIPv4Listeners(os.Getpid(), tcp, udp, transparent, func() ([]string, error) {
+			return []string{"asclash-lan"}, nil
+		})
+	}
 	socket := func(t *testing.T, family, kind, v6only int, listen, transparent bool, bind ...string) int {
 		t.Helper()
 		fd, err := syscall.Socket(family, kind|syscall.SOCK_CLOEXEC, 0)
@@ -70,7 +76,7 @@ func TestCoreIPv4Listeners(t *testing.T) {
 	}
 	tcp := socket(t, syscall.AF_INET6, syscall.SOCK_STREAM, 0, true, false)
 	udp := socket(t, syscall.AF_INET6, syscall.SOCK_DGRAM, 0, false, false)
-	if err := checkCoreIPv4Listeners(os.Getpid(), tcp, udp, "none"); err != nil {
+	if err := check(tcp, udp, "none"); err != nil {
 		if errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
 			t.Skipf("pidfd inspection unavailable: %v", err)
 		}
@@ -95,7 +101,7 @@ func TestCoreIPv4Listeners(t *testing.T) {
 		{"ordinary dual-stack UDP", tcp, udp, "udp"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := checkCoreIPv4Listeners(os.Getpid(), tc.tcp, tc.udp, tc.transparent); err == nil {
+			if err := check(tc.tcp, tc.udp, tc.transparent); err == nil {
 				t.Fatal("socket incorrectly accepted for IPv4 interception")
 			}
 		})
@@ -103,41 +109,77 @@ func TestCoreIPv4Listeners(t *testing.T) {
 	t.Run("transparent IPv4 and dual-stack sockets", func(t *testing.T) {
 		tcp4 := socket(t, syscall.AF_INET, syscall.SOCK_STREAM, 0, true, true)
 		udp6 := socket(t, syscall.AF_INET6, syscall.SOCK_DGRAM, 0, false, true)
-		if err := checkCoreIPv4Listeners(os.Getpid(), tcp4, udp6, "both"); err != nil {
+		if err := check(tcp4, udp6, "both"); err != nil {
 			t.Fatal(err)
 		}
-		if err := checkCoreIPv4Listeners(os.Getpid(), tcp, udp6, "udp"); err != nil {
+		if err := checkCoreIPv4Listeners(os.Getpid(), tcp4, udp6, "both", func() ([]string, error) {
+			return nil, errors.New("unrestricted listeners do not need an nft snapshot")
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := check(tcp, udp6, "udp"); err != nil {
 			t.Fatalf("ordinary REDIRECT TCP with transparent UDP: %v", err)
 		}
 		loopbackTCP := socket(t, syscall.AF_INET, syscall.SOCK_STREAM, 0, true, true, "127.0.0.1")
 		loopbackUDP := socket(t, syscall.AF_INET6, syscall.SOCK_DGRAM, 0, false, true, "::ffff:127.0.0.1")
-		if err := checkCoreIPv4Listeners(os.Getpid(), loopbackTCP, loopbackUDP, "both"); err != nil {
+		if err := check(loopbackTCP, loopbackUDP, "both"); err != nil {
 			t.Fatalf("TPROXY loopback and mapped loopback: %v", err)
 		}
 		lanTCP := socket(t, syscall.AF_INET, syscall.SOCK_STREAM, 0, true, true, "192.0.2.1")
 		lanUDP := socket(t, syscall.AF_INET6, syscall.SOCK_DGRAM, 0, false, true, "::ffff:192.0.2.1")
-		if err := checkCoreIPv4Listeners(os.Getpid(), lanTCP, loopbackUDP, "both"); err == nil {
+		if err := check(lanTCP, loopbackUDP, "both"); err == nil {
 			t.Error("TPROXY accepted TCP bound only to a LAN address")
 		}
-		if err := checkCoreIPv4Listeners(os.Getpid(), loopbackTCP, lanUDP, "both"); err == nil {
+		if err := check(loopbackTCP, lanUDP, "both"); err == nil {
 			t.Error("TPROXY accepted UDP bound only to a mapped LAN address")
 		}
-		if err := checkCoreIPv4Listeners(os.Getpid(), lanTCP, loopbackUDP, "udp"); err != nil {
+		if err := check(lanTCP, loopbackUDP, "udp"); err != nil {
 			t.Fatalf("REDIRECT TCP must not inherit the TPROXY bind check: %v", err)
 		}
 		loTCP := socket(t, syscall.AF_INET, syscall.SOCK_STREAM, 0, true, true, "127.0.0.1", "lo")
 		loUDP := socket(t, syscall.AF_INET6, syscall.SOCK_DGRAM, 0, false, true, "::ffff:127.0.0.1", "lo")
-		if err := checkCoreIPv4Listeners(os.Getpid(), loTCP, loopbackUDP, "both"); err == nil {
+		if err := check(loTCP, loopbackUDP, "both"); err == nil {
 			t.Error("TPROXY accepted TCP bound to the loopback device")
 		}
-		if err := checkCoreIPv4Listeners(os.Getpid(), loopbackTCP, loUDP, "both"); err == nil {
+		if err := check(loopbackTCP, loUDP, "both"); err == nil {
 			t.Error("TPROXY accepted UDP bound to the loopback device")
 		}
 		if iface, err := net.InterfaceByName("asclash-lan"); err == nil {
 			lanUDP := socket(t, syscall.AF_INET, syscall.SOCK_DGRAM, 0, false, true, "127.0.0.1", iface.Name)
-			if err := checkCoreIPv4Listeners(os.Getpid(), loopbackTCP, lanUDP, "both"); err != nil {
+			if err := check(loopbackTCP, lanUDP, "both"); err != nil {
 				t.Fatalf("TPROXY UDP bound to the ingress device: %v", err)
+			}
+			for _, other := range []string{"asclash-guest", "lo"} {
+				devices := func() ([]string, error) { return []string{iface.Name, other}, nil }
+				if err := checkCoreIPv4Listeners(os.Getpid(), loopbackTCP, lanUDP, "both", devices); err == nil {
+					t.Errorf("accepted UDP without a listener for %s", other)
+				}
+				if err := checkCoreIPv4Listeners(os.Getpid(), loopbackTCP, loopbackUDP, "both", devices); err != nil {
+					t.Errorf("unrestricted listener did not cover %s: %v", other, err)
+				}
 			}
 		}
 	})
+}
+
+func TestCoreTPROXYIngress(t *testing.T) {
+	const explicit = `{"rule":{"family":"inet","table":"clash","chain":"mangle","expr":[{"match":{"op":"==","left":{"meta":{"key":"iifname"}},"right":"lan0"}},{"jump":{"target":"CLASH_MARK"}}]}}`
+	const output = `{"rule":{"family":"inet","table":"clash","chain":"output","expr":[{"mangle":{"key":{"meta":{"key":"mark"}},"value":3}}]}}`
+	const exclude = `{"rule":{"family":"inet","table":"clash","chain":"mangle","expr":[{"jump":{"target":"CLASH_MARK"}}]}}`
+	for _, tc := range []struct {
+		name, rules string
+		want        []string
+	}{
+		{"one ingress", explicit, []string{"lan0"}},
+		{"ingress with local output", explicit + "," + output, []string{"lan0", "lo"}},
+		{"exclude ignores bound socket", exclude, nil},
+		{"no verified ingress", output, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := coreTPROXYIngress([]byte(`{"nftables":[` + tc.rules + `]}`))
+			if (err != nil) != (tc.want == nil) || !slices.Equal(got, tc.want) {
+				t.Fatalf("ingress = %v, error = %v, want %v", got, err, tc.want)
+			}
+		})
+	}
 }
