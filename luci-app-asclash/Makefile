@@ -13,7 +13,8 @@ PKG_MAINTAINER:=Desonator <https://github.com/Desonator>
 PKG_FILE_MODES:=/etc/init.d/clash:root:root:0755
 
 LUCI_TITLE:=ASClash LuCI Support
-LUCI_DEPENDS:=+luci-base +coreutils-base64 +firewall4 +kmod-nft-tproxy +kmod-tun +curl
+# Policy snapshots need the numeric route protocol from iproute2.
+LUCI_DEPENDS:=+luci-base +coreutils-base64 +firewall4 +kmod-nft-tproxy +kmod-tun +curl +ip
 LUCI_PKGARCH:=$(ARCH_PACKAGES)
 
 PKG_BUILD_DEPENDS:=luci-base/host
