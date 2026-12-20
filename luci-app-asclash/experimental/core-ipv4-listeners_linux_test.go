@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -182,6 +183,45 @@ func TestCoreIPv4Listeners(t *testing.T) {
 			}
 		}
 	})
+	t.Run("REDIRECT requires one IPv4-capable socket", func(t *testing.T) {
+		config := net.ListenConfig{Control: func(_, _ string, conn syscall.RawConn) error {
+			var sockErr error
+			if err := conn.Control(func(fd uintptr) {
+				sockErr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, coreReusePortOption(), 1)
+			}); err != nil {
+				return err
+			}
+			return sockErr
+		}}
+		listen := func(t *testing.T, network, host string, port int) *net.TCPListener {
+			t.Helper()
+			ln, err := config.Listen(context.Background(), network, net.JoinHostPort(host, fmt.Sprint(port)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { ln.Close() })
+			return ln.(*net.TCPListener)
+		}
+		core := listen(t, "tcp4", "0.0.0.0", 0)
+		port := core.Addr().(*net.TCPAddr).Port
+		dup, err := core.File()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { dup.Close() })
+		listen(t, "tcp6", "::", port)
+		if err := check(port, 0, "none"); err != nil {
+			t.Fatalf("a duplicate descriptor and an IPv6-only socket must coexist: %v", err)
+		}
+		for _, host := range []string{"127.0.0.1", "0.0.0.0"} {
+			t.Run(host, func(t *testing.T) {
+				listen(t, "tcp4", host, port)
+				if err := check(port, 0, "none"); err == nil {
+					t.Error("REDIRECT confirmed readiness with a second IPv4 TCP listener")
+				}
+			})
+		}
+	})
 	t.Run("shared TPROXY ports", func(t *testing.T) {
 		for _, tc := range []struct {
 			protocol string
@@ -235,9 +275,6 @@ func TestCoreIPv4Listeners(t *testing.T) {
 				}
 				if err := check(tcp, udp, tc.protocol); err == nil {
 					t.Error("mixed SO_REUSEPORT group confirmed as ready")
-				}
-				if err := check(tcp, udp, "none"); err != nil {
-					t.Fatalf("ordinary listener with a shared port: %v", err)
 				}
 				if err := syscall.SetsockoptInt(plain, syscall.IPPROTO_IP, syscall.IP_TRANSPARENT, 1); err != nil {
 					t.Fatal(err)

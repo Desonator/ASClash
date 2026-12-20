@@ -96,6 +96,7 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func(
 	tcpTransparent := tcp != 0 && (transparent == "tcp" || transparent == "both")
 	udpTransparent := udp != 0 && (transparent == "udp" || transparent == "both")
 	tcpReady, udpReady := tcp == 0, udp == 0
+	var redirectInode uint64
 	reuseGroups := make(map[coreReusePortGroup]bool)
 	err := visitProcessSockets(pid, func(fd int) (bool, error) {
 		kind, listener := coreIPv4Listener(fd)
@@ -103,15 +104,29 @@ func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string, ingress func(
 		var checkErr error
 		switch {
 		case kind == syscall.SOCK_STREAM && tcp != 0 && port == tcp:
-			// REDIRECT targets the ingress address in prerouting and loopback in output.
-			if !tcpTransparent && !listener.Addr().IsUnspecified() {
-				break
+			if !tcpTransparent {
+				var stat syscall.Stat_t
+				if err := syscall.Fstat(fd, &stat); err != nil {
+					return false, fmt.Errorf("identify REDIRECT socket: %w", err)
+				}
+				inode := uint64(stat.Ino)
+				if redirectInode != 0 {
+					if inode != redirectInode {
+						return false, fmt.Errorf("multiple IPv4-capable TCP listeners share REDIRECT port %d in core PID %d", tcp, pid)
+					}
+					break // Another descriptor for the same socket.
+				}
+				redirectInode = inode
+				// REDIRECT targets the ingress address in prerouting and loopback in output.
+				if !listener.Addr().IsUnspecified() {
+					break
+				}
 			}
 			tcpReady, checkErr = confirmCoreListener(fd, kind, listener, tcpTransparent, tcpReady, tcpDevices, reuseGroups)
 		case kind == syscall.SOCK_DGRAM && udp != 0 && port == udp:
 			udpReady, checkErr = confirmCoreListener(fd, kind, listener, udpTransparent, udpReady, udpDevices, reuseGroups)
 		}
-		return tcpReady && udpReady && !tcpTransparent && !udpTransparent, checkErr
+		return false, checkErr
 	})
 	if err != nil {
 		return err
