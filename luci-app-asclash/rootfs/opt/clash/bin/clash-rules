@@ -6536,6 +6536,10 @@ try_grouped_refresh_transaction() (
             fi
         fi
     fi
+    if ! policy_routes_match_mode "$PROXY_MODE"; then
+        warn "Policy routes do not match the active proxy mode; skipping grouped Fake-IP refresh"
+        exit 1
+    fi
     if [ "$(grouped_nft_generation nft-generation)" != "$generation" ]; then
         warn "Live Fake-IP policy changed before refresh; keeping active nftables rules"
         exit 1
@@ -6579,8 +6583,9 @@ try_grouped_refresh_transaction() (
         text_snapshot="$stage/live-policy.text"
     fi
     if ! verify_grouped_refresh_snapshot "$stage" "$text_snapshot" ||
+       ! policy_routes_match_mode "$PROXY_MODE" ||
        [ "$(grouped_nft_generation nft-generation)" != "$expected_generation" ]; then
-        warn "Fake-IP policy submitted but live sets and rules could not be confirmed"
+        warn "Fake-IP policy submitted but live sets, rules or policy routes could not be confirmed"
         exit 1
     fi
     if ! mv -f "$stage/next" "$batch" ||

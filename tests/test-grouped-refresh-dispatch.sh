@@ -86,6 +86,11 @@ grouped_nft_generation() {
 capture_live_grouped_evidence() {
     nft -j -s list table inet clash > "$1"
 }
+policy_routes_match_mode() {
+    [ "$1" = "$PROXY_MODE" ] &&
+        [ "${TEST_PRECOMMIT_ROUTE_DRIFT:-false}" != true ] &&
+        [ ! -e "$work/route-drift" ]
+}
 verify_grouped_refresh_snapshot() {
     "$work/helper" verify-grouped-policy "$1/next" "$FAKEIP_WHITELIST_IPS_FILE" "$1/clash-before" "$2" < "$1/live-policy"
 }
@@ -161,6 +166,7 @@ nft() {
     [ "${TEST_REJECT:-0}" -eq 0 ] || return 1
     [ -z "${TEST_BYPASS_DRIFT:-}" ] || : > "$work/drift-$TEST_BYPASS_DRIFT"
     [ "${TEST_PRIORITY_DRIFT:-false}" != true ] || : > "$work/priority-drift"
+    [ "${TEST_POSTCOMMIT_ROUTE_DRIFT:-false}" != true ] || : > "$work/route-drift"
     return "${TEST_NFT_RC:-0}"
 }
 
@@ -175,6 +181,25 @@ TEST_PRECOMMIT_DRIFT=true try_grouped_refresh_transaction new-plain new || rc=$?
 [ ! -e "$work/submitted" ]
 [ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = old-plain ]
 rm "$work/generation-drift"
+nft -j -s list table inet clash > "$work/verified-policy"
+if TEST_PRECOMMIT_ROUTE_DRIFT=true try_grouped_refresh_transaction new-plain new; then
+    echo 'Submitted grouped refresh without matching policy routes' >&2
+    exit 1
+fi
+[ ! -e "$work/submitted" ]
+[ "$(cat "$FAKEIP_WHITELIST_DIGEST_FILE")" = old-plain ]
+if TEST_POSTCOMMIT_ROUTE_DRIFT=true try_grouped_refresh_transaction new-plain new; then
+    echo 'Confirmed grouped refresh after policy routes changed during submission' >&2
+    exit 1
+fi
+[ -s "$work/submitted" ]
+[ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ]
+[ ! -e "$GROUPED_REFRESH_POLICY_FILE" ]
+[ "$(cat "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE")" = old ]
+cmp "$work/previous" "$work/fakeip_port_groups.nft"
+rm "$work/route-drift" "$work/submitted"
+remember_grouped_refresh_policy
+printf '%s\n' old-plain > "$FAKEIP_WHITELIST_DIGEST_FILE"
 rc=0
 TEST_REJECT=1 try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 1 ]
