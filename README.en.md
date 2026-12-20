@@ -20,13 +20,6 @@ Your `config.yaml` determines what happens to connections that reach Mihomo. Dev
 
 **By task** · [Interception](#capture) · [Bypass](#bypass) · [DNS](#dns) · [Refresh lists](#refresh) · [Inside OpenWrt](#os)
 
-## What's new in 4.9.1.2
-
-- ASClash checks Mihomo listeners, policy routing and DNS before confirming startup. DNS readiness and the dnsmasq handoff are tied to the same core process.
-- Restarts handle empty routing tables, and package upgrades work on OpenWrt without `stat`. The package manager installs iproute2 if a suitable provider is missing.
-- Selective Fake-IP CIDR lists are generated from the configuration and rule providers. Migration saves legacy manual entries to `/opt/clash/lst/fakeip-whitelist-ipcidr.txt.manual-backup`. Set interception rules in YAML. Traffic bypass settings remain independent.
-- Diagnostics shows recovery status and provides a copyable report for DNS, firewall and rule lists.
-
 ## Quick start
 
 > [!NOTE]
@@ -86,7 +79,7 @@ apk --print-arch         # OpenWrt 25.12
 
 Check `DISTRIB_ARCH`, download the matching release asset, and copy it to `/tmp`. Refresh the feeds with `opkg update` or `apk update`. Install the file with `opkg install /tmp/FILE.ipk` or `apk add --allow-untrusted /tmp/FILE.apk`, using the full filename. The APK flag allows installation of the local release asset. After a manual install, download the core from LuCI.
 
-Package dependencies include LuCI, firewall4, `kmod-nft-tproxy`, `kmod-tun`, `coreutils-base64`, `curl` and iproute2. OpenWrt can install `ip-tiny` automatically or use an existing `ip-full` installation. Availability of a core for your architecture depends on the selected repository. Check firmware builds outside the build matrix separately.
+Package dependencies include LuCI, firewall4, `kmod-nft-tproxy`, `kmod-tun`, `coreutils-base64`, `curl` and iproute2. OpenWrt can install `ip-tiny` automatically or use an existing `ip-full` installation. Availability of a core for your architecture depends on the selected repository. Check firmware builds outside the build matrix separately. A matching package extension alone does not establish compatibility.
 
 </details>
 
@@ -650,7 +643,7 @@ The parsed-provider cache uses file contents and parsing parameters as its key. 
 
 **App updates:** check for an update on the Status tab and install it there, or download the matching IPK/APK from Releases. **Core updates:** on the same tab, select a source and download the matching core. The auto-installer can update both components in one run.
 
-Before updating from 4.9.1.1 to 4.9.1.2, refresh the package index with `opkg update` on 24.10 or `apk update` on 25.12. The built-in updater delegates installation of the package and its dependencies to the package manager. On 24.10, the service may briefly restart during installation.
+Before upgrading, refresh the package index with `opkg update` on 24.10 or `apk update` on 25.12. The built-in updater delegates installation of the package and its dependencies to the package manager. On 24.10, the service may briefly restart during installation.
 
 Before upgrading, back up `/opt/clash/config.yaml`, `/opt/clash/settings` and custom lists in `/opt/clash/lst/`. If your configuration or dashboard uses symbolic links, back up their targets too. For a custom core, check that a build is available for your architecture and that it supports the APIs you use.
 
