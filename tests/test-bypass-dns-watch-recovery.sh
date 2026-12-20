@@ -36,7 +36,8 @@ case "$*" in
         ;;
     'device-bypass-failed wan-only')
         printf '%s\n' keep-wan-only >> "$FIXTURE/calls"
-        test ! -f "$FIXTURE/nft-failure"
+        test ! -f "$FIXTURE/nft-failure" && test ! -f "$FIXTURE/wan-only-nft-failure" || exit 1
+        printf '%s\n' wan-only > "$FIXTURE/marker"
         ;;
     'device-bypass-failed listener-lost')
         printf '%s\n' suspend-nft >> "$FIXTURE/calls"
@@ -386,6 +387,46 @@ test ! -e "$work/candidate"
 rm "$work/sockets"
 : > "$work/calls"
 GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch
+grep -Fxq -- '--interface=br-lan' "$work/candidate"
+grep -Fxq -- '--server=/lan/127.0.0.1#53' "$work/candidate"
+test "$(cat "$marker")" = wan-only
+test "$(cat "$work/calls")" = "$(printf 'probe\npublished')"
+
+# After losing the LAN listener from an active DIRECT setup, recover WAN DNS
+# independently even before the interface and the local zone return.
+printf '%s\n' suspended > "$marker"
+rm -f "$work/local-ready" "$work/candidate" "$work/active-lan"
+touch "$work/no-lan-device"
+: > "$work/calls"
+for fault in no-fresh-dns socket-read-failed nft-failure wan-only-nft-failure; do
+    touch "$work/$fault"
+    rc=0
+    GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch || rc=$?
+    if [ "$fault" = nft-failure ]; then test "$rc" -ne 0; else test "$rc" -eq 0; fi
+    test ! -e "$work/candidate"
+    test "$(cat "$marker")" = suspended
+    rm "$work/$fault"
+done
+printf '%s\n' 'udp 0 0 127.0.0.1:1053 0.0.0.0:* 123/other' > "$work/sockets"
+GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch
+test ! -e "$work/candidate"
+test "$(cat "$marker")" = suspended
+rm "$work/sockets"
+: > "$work/calls"
+GUARD_SIGNAL_RC=4 GUARD_INSTANCE=stopped recover_core watch
+if [ ! -f "$work/candidate" ]; then
+    echo 'WAN DNS did not recover from suspended before the DIRECT LAN returned' >&2
+    exit 1
+fi
+grep -Fxq -- '--listen-address=127.0.0.1' "$work/candidate"
+grep -Fxq -- '--server=192.0.2.53' "$work/candidate"
+test "$(cat "$marker")" = wan-only
+test "$(cat "$work/calls")" = "$(printf 'suspend-nft\nprobe\nkeep-wan-only\npublished')"
+: > "$work/owned"
+rm "$work/no-lan-device" "$work/candidate"
+touch "$work/local-ready"
+: > "$work/calls"
+recover_core watch
 grep -Fxq -- '--interface=br-lan' "$work/candidate"
 grep -Fxq -- '--server=/lan/127.0.0.1#53' "$work/candidate"
 test "$(cat "$marker")" = wan-only

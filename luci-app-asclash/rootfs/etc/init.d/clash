@@ -1477,12 +1477,16 @@ recover_bypass_dns_lan() (
                 exit $?
             fi
             "$CLASH_RULES" device-bypass-failed listener-lost >/dev/null 2>&1 || exit $?
+            if [ "$1" = true ] && grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE"; then
+                wan_recovery=stopped
+            fi
             ;;
     esac
     device=$("$CLASH_RULES" device-bypass-interface) || device=
     case "$device" in
         ''|lo|clash-tun|*[!a-zA-Z0-9_.-]*)
-            [ "$state" = wan-only ] && grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE" || exit 0
+            { [ "$state" = wan-only ] || [ "$wan_recovery" = stopped ]; } &&
+                grep -qx 'WAN_DNS_ENABLED=true' "$SETTINGS_FILE" || exit 0
             device=
             ;;
     esac
