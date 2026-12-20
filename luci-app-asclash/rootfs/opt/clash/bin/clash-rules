@@ -3713,15 +3713,22 @@ ensure_tun_fail_closed_guard() {
 }
 
 snapshot_nft_policy_routes() (
-    local table routes
+    local table routes rules
     local guards fail_closed
     guards=$(restart_tun_guard_tables) || exit 1
     fail_closed=$(tun_guard_tables "$TUN_FAIL_CLOSED_METRIC") || exit 1
+    rules=$(ip -4 rule show 2>/dev/null) || exit 1
     for table in "$TABLE_TPROXY" "$TABLE_TUN_UDP"; do
-        routes=$(ip -4 route show table "$table" 2>/dev/null) || {
-            # An unused routing table does not exist until the first route is added.
-            continue
-        }
+        if ! routes=$(LC_ALL=C ip -4 route show table "$table" 2>&1); then
+            # iproute2 reports an unused table as an error. Reject other
+            # failures so rollback never relies on an incomplete snapshot.
+            routes=${routes#Error: ipv4: }
+            case "${routes#Error: }" in
+                'FIB table does not exist.'|'FIB table does not exist.
+Dump terminated') continue ;;
+                *) exit 1 ;;
+            esac
+        fi
         printf '%s\n' "$routes" | awk -v table="$table" '
             /^local default dev lo( scope host)?( linkdown)?[[:space:]]*$/ { print table "|local" }
             /^default dev clash-tun( scope link)?( linkdown)?[[:space:]]*$/ { print table "|tun" }
@@ -3734,10 +3741,10 @@ snapshot_nft_policy_routes() (
     if [ -n "$fail_closed" ]; then
         printf '%s\n' "$fail_closed" | sed 's/$/|fail-closed/'
     fi
-    if policy_rule_exists "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY"; then
+    if policy_rule_exists "$MARK_TPROXY" "$TABLE_TPROXY" "$PREF_TPROXY" "$rules"; then
         printf '%s|rule\n' "$TABLE_TPROXY"
     fi
-    if policy_rule_exists "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP"; then
+    if policy_rule_exists "$MARK_TUN_UDP" "$TABLE_TUN_UDP" "$PREF_TUN_UDP" "$rules"; then
         printf '%s|rule\n' "$TABLE_TUN_UDP"
     fi
 )
@@ -5330,6 +5337,12 @@ policy_rule_exists() {
     local mark="$1"
     local table="$2"
     local priority="$3"
+    local rules
+    if [ "$#" -ge 4 ]; then
+        rules="$4"
+    else
+        rules=$(ip -4 rule show 2>/dev/null) || return 1
+    fi
     local mark_raw="${mark#0x}"
     mark_raw=$(echo "$mark_raw" | tr 'A-F' 'a-f' | sed 's/^0*//')
     [ -z "$mark_raw" ] && mark_raw="0"
@@ -5337,7 +5350,7 @@ policy_rule_exists() {
     #  - fwmark 0x3 lookup 101
     #  - fwmark 0x0003/0xffffffff lookup 101
     #  - fwmark 3 lookup 101
-    ip -4 rule show 2>/dev/null | grep -Eiq "^$priority:[[:space:]]+from all fwmark (0x0*${mark_raw}|${mark_raw})(/(0x[fF]{8}|4294967295))?[[:space:]]+lookup ${table}[[:space:]]*$"
+    printf '%s\n' "$rules" | grep -Eiq "^$priority:[[:space:]]+from all fwmark (0x0*${mark_raw}|${mark_raw})(/(0x[fF]{8}|4294967295))?[[:space:]]+lookup ${table}[[:space:]]*$"
 }
 
 policy_route_exists() {

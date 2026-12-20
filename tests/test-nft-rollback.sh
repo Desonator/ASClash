@@ -87,6 +87,29 @@ unshare -Urn sh -eu -c '
     TABLE_TPROXY=100 TABLE_TUN_UDP=101 PREF_TPROXY=1000 PREF_TUN_UDP=1001
     MARK_TPROXY=0x1 MARK_TUN_UDP=0x3
     msg() { :; }
+    ip() {
+        if [ "$*" = "-4 route show table 100" ] && [ "${TEST_FAIL_ROUTE_READ:-false}" = true ]; then
+            printf "%s\n" "RTNETLINK answers: Input/output error" >&2
+            return 2
+        fi
+        if [ "$*" = "-4 rule show" ] && [ "${TEST_FAIL_RULE_READ:-false}" = true ]; then
+            return 2
+        fi
+        command ip "$@"
+    }
+    [ -z "$(snapshot_nft_policy_routes)" ]
+    PROXY_MODE=tproxy
+    setup_routing_rules
+    if TEST_FAIL_ROUTE_READ=true snapshot_nft_policy_routes > "$w/failed-routes"; then
+        echo "A failed route read produced a usable rollback snapshot" >&2; exit 1
+    fi
+    if TEST_FAIL_RULE_READ=true snapshot_nft_policy_routes > "$w/failed-rules"; then
+        echo "A failed policy rule read produced a usable rollback snapshot" >&2; exit 1
+    fi
+    snapshot_nft_policy_routes > "$w/healthy"
+    grep -Fxq "100|local" "$w/healthy"
+    grep -Fxq "100|rule" "$w/healthy"
+    teardown_routing_rules
     ip link add clash-tun type dummy
     ip link set clash-tun up
     ip -4 route add blackhole 192.0.2.0/24 table 101
