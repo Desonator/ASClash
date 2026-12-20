@@ -43,6 +43,17 @@ case "$*" in
         fi
         ;;
     "-a -e -f -")
+        if [ -n "${CHANGE_GUARD_ON_CREATE:-}" ]; then
+            reply=$("$REAL_NFT" "$@") || exit 1
+            table=$(printf '%s\n' "$reply" | awk '$1 == "create" && $2 == "table" { print $4 }')
+            "$REAL_NFT" delete table inet "$table" || exit 1
+            if [ "$CHANGE_GUARD_ON_CREATE" = replace ]; then
+                "$REAL_NFT" "create table inet $table { comment \"replacement-at-launch\"; }" || exit 1
+            fi
+            printf '%s\n' "$table" > changed-guard
+            printf '%s\n' "$reply"
+            exit 0
+        fi
         if [ -n "${PAUSE_GUARD_CREATE:-}" ]; then
             "$REAL_NFT" "$@" || exit 1
             : > "$PAUSE_GUARD_CREATE"
@@ -193,5 +204,17 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         echo "Stopping the watcher deleted an unrelated replacement table" >&2
         exit 1
     fi
+    for change in delete replace; do
+        rc=0
+        CHANGE_GUARD_ON_CREATE="$change" timeout 2 sh ./watch --no-daemon --conf-file=/dev/null \
+            --no-resolv --no-hosts --interface=router0 --port="$DEVICE_BYPASS_DNS_PORT" > "$change-at-launch.log" 2>&1 || rc=$?
+        if [ "$rc" -ne 1 ]; then
+            echo "DNS listener survived $change of its guard before launch" >&2
+            exit 1
+        fi
+        if [ "$change" = replace ]; then
+            nft list table inet "$(cat changed-guard)" | grep -Fq "\"replacement-at-launch\""
+        fi
+    done
 ' sh "$work"
 echo 'WAN DNS blocks direct LAN requests before apply and after teardown, preserving loopback and bypass redirects.'

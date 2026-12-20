@@ -32,16 +32,20 @@ if [ "$lan" = true ]; then
     [ "$port" -gt 53 ] && [ "$port" -le 65535 ] || exit 1
 fi
 
+read_guard_handle() {
+    awk -v name="$guard_table" '
+        $1 == "table" && $2 == "inet" && $3 == name && $4 == "{" &&
+            $5 == "#" && $6 == "handle" && $7 ~ /^[1-9][0-9]*$/ { print $7; exit }
+    '
+}
+
 remove_guard() {
     [ -n "$guard_handle" ] || return 0
     local attempt tables snapshot current
     for attempt in 1 2 3; do
         nft delete table inet handle "$guard_handle" 2>/dev/null && return 0
         if snapshot=$(nft -a -t list table inet "$guard_table" 2>/dev/null); then
-            current=$(printf '%s\n' "$snapshot" | awk -v name="$guard_table" '
-                $1 == "table" && $2 == "inet" && $3 == name && $4 == "{" &&
-                    $5 == "#" && $6 == "handle" && $7 ~ /^[1-9][0-9]*$/ { print $7; exit }
-            ')
+            current=$(printf '%s\n' "$snapshot" | read_guard_handle)
             if [ -n "$current" ] && [ "$current" != "$guard_handle" ]; then
                 return 0
             fi
@@ -120,6 +124,15 @@ EOF
     if [ -z "$guard_handle" ]; then
         logger -p daemon.warn -t clash "Could not confirm the handle of WAN DNS guard $guard_table" || :
         listener_failed
+        exit 1
+    fi
+fi
+if [ "$stop_requested" = false ] && [ -n "$guard_handle" ]; then
+    if ! snapshot=$(nft -a -t list table inet "$guard_table" 2>/dev/null) ||
+       [ "$(printf '%s\n' "$snapshot" | read_guard_handle)" != "$guard_handle" ]; then
+        logger -p daemon.warn -t clash "Could not verify WAN DNS guard $guard_table before starting dnsmasq" || :
+        listener_failed
+        remove_guard
         exit 1
     fi
 fi
