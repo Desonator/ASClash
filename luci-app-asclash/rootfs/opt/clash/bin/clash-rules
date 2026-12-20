@@ -3252,11 +3252,7 @@ diagnostic_bypass_dns_target() {
 apply_nft_device_bypass() {
     [ -n "$device_bypass_sources" ] || return 0
     local fake_ip_range="$1" existing="${2:-false}" source proto
-    local jump_handle="${3:-}"
-    local guard_exists=false
-    if [ "$existing" = true ] && nft list chain inet clash device_bypass_dns_input >/dev/null 2>&1; then
-        guard_exists=true
-    fi
+    local jump_handle="${3:-}" guard_exists="${4:-false}"
     {
         if [ "$existing" = true ]; then
             if [ -n "$jump_handle" ]; then
@@ -3292,16 +3288,24 @@ apply_nft_device_bypass() {
     } | nft -f -
 }
 
+read_device_bypass_table() {
+    local table tables
+    if table=$(nft -t list table inet clash 2>/dev/null); then
+        printf '%s\n' "$table"
+        return 0
+    fi
+    tables=$(nft -t list tables) || return 1
+    if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then return 1; fi
+    return 2
+}
+
 disable_device_bypass_unlocked() {
-    local marker=/tmp/clash/device-bypass.suspended reason=suspended table tables staged previous="" submit_rc=0
+    local marker=/tmp/clash/device-bypass.suspended reason=suspended table read_rc=0 staged previous="" submit_rc=0
     if [ "${1:-}" = wan-only ] || grep -Fxq wan-only "$marker" 2>/dev/null; then
         reason=wan-only
     fi
-    if ! table=$(nft -t list table inet clash 2>/dev/null); then
-        tables=$(nft -t list tables) || return 1
-        if printf '%s\n' "$tables" | grep -Fxq 'table inet clash'; then return 1; fi
-        table=
-    fi
+    table=$(read_device_bypass_table) || read_rc=$?
+    [ "$read_rc" -eq 0 ] || [ "$read_rc" -eq 2 ] || return 1
     mkdir -p "${marker%/*}" && [ ! -d "$marker" ] || return 1
     staged=$(mktemp "$marker.XXXXXX") || return 1
     if [ -f "$marker" ]; then
@@ -3350,19 +3354,24 @@ disable_device_bypass_unlocked() {
 }
 
 recover_device_bypass_unlocked() {
-    local fake_ip_config fake_ip_range="" existing=false
+    local fake_ip_config fake_ip_range="" existing=false guard_exists=false
     local device_bypass_sources="" device_bypass_interface=""
-    local mangle jump old_interface jump_handle=""
+    local table read_rc=0 mangle jump old_interface jump_handle=""
     local marker=/tmp/clash/device-bypass.suspended
     [ -f "$marker" ] || return 0
     if grep -Fxq wan-only "$marker"; then return 1; fi
-    nft -t list table inet clash >/dev/null 2>&1 || return 0
+    table=$(read_device_bypass_table) || read_rc=$?
+    [ "$read_rc" -ne 2 ] || return 0
+    if [ "$read_rc" -ne 0 ]; then
+        warn "Could not read the active firewall for device bypass recovery"
+        return 1
+    fi
     load_all_settings_once
     prepare_device_bypass "${1:-}" || return 1
     [ -n "$device_bypass_sources" ] || return 0
     fake_ip_config=$(extract_fake_ip_config) || return 1
     [ -z "$fake_ip_config" ] || fake_ip_range="${fake_ip_config%|*}"
-    if nft list chain inet clash device_bypass >/dev/null 2>&1; then
+    if printf '%s\n' "$table" | grep -Eq '^[[:space:]]*chain device_bypass \{'; then
         mangle=$(nft -a list chain inet clash mangle) || return 1
         jump=$(printf '%s\n' "$mangle" | awk '
             NF == 7 && $1 == "iifname" && $2 ~ /^"[a-zA-Z0-9_.-]+"$/ &&
@@ -3379,7 +3388,10 @@ recover_device_bypass_unlocked() {
         fi
         existing=true
     fi
-    if apply_nft_device_bypass "$fake_ip_range" "$existing" "$jump_handle" && rm -f "$marker"; then
+    if printf '%s\n' "$table" | grep -Eq '^[[:space:]]*chain device_bypass_dns_input \{'; then
+        guard_exists=true
+    fi
+    if apply_nft_device_bypass "$fake_ip_range" "$existing" "$jump_handle" "$guard_exists" && rm -f "$marker"; then
         rm -f "$GROUPED_REFRESH_POLICY_FILE"
         msg "Separate DNS recovered; device bypass resumed"
         return 0

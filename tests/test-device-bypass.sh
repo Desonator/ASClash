@@ -347,6 +347,7 @@ EOF
 )
 sed -n -e '/^device_bypass_lan() {/,/^}/p' -e '/^prepare_device_bypass() {/,/^}/p' \
     -e '/^device_bypass_dns_listening() {/,/^}/p' \
+    -e '/^read_device_bypass_table() {/,/^}/p' \
     -e '/^apply_nft_device_bypass() {/,/^}/p' -e '/^disable_device_bypass_unlocked() {/,/^}/p' \
     -e '/^recover_device_bypass_unlocked() {/,/^}/p' "$rules" |
     sed "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" > "$work/functions"
@@ -373,6 +374,12 @@ unshare -Urn sh -eu -c '
     }
     nft() {
         if [ "${TEST_REJECT_TABLE_READ:-false}" = true ] && [ "$*" = "-t list table inet clash" ]; then
+            return 1
+        fi
+        if [ "${TEST_REJECT_TABLES_READ:-false}" = true ] && [ "$*" = "-t list tables" ]; then
+            return 1
+        fi
+        if [ "${TEST_REJECT_GUARD_READ:-false}" = true ] && [ "$*" = "list chain inet clash device_bypass_dns_input" ]; then
             return 1
         fi
         if [ "$*" = "-f -" ] &&
@@ -412,6 +419,9 @@ unshare -Urn sh -eu -c '
 
     disable_device_bypass_unlocked wan-only
     [ "$(cat "$w/suspended")" = wan-only ]
+    printf "%s\n" suspended > "$w/suspended"
+    recover_device_bypass_unlocked
+    [ "$(cat "$w/suspended")" = suspended ]
     rm -f "$w/suspended"
     nft add table inet clash
     nft add chain inet clash mangle "{ type filter hook prerouting priority -150; policy accept; }"
@@ -508,6 +518,14 @@ unshare -Urn sh -eu -c '
             echo "DIRECT recovered while WAN DNS was configured as loopback-only" >&2; exit 1
         fi
         printf "%s\n" suspended > "$w/suspended"
+        if TEST_REJECT_TABLE_READ=true recover_device_bypass_unlocked 123; then
+            echo "DIRECT recovery accepted an unreadable active nft table" >&2; exit 1
+        fi
+        if TEST_REJECT_TABLE_READ=true TEST_REJECT_TABLES_READ=true recover_device_bypass_unlocked 123; then
+            echo "DIRECT recovery accepted an unreadable nft inventory" >&2; exit 1
+        fi
+        [ "$(cat "$w/suspended")" = suspended ]
+        if nft list chain inet clash device_bypass_dns | grep -q "redirect"; then exit 1; fi
         if recover_device_bypass_unlocked 321; then
             echo "DIRECT recovered using an unrelated DNS process" >&2; exit 1
         fi
@@ -530,8 +548,13 @@ unshare -Urn sh -eu -c '
         kill "$dns_pid"
         wait "$dns_pid" 2>/dev/null || :
         start_dns --port=1053 --interface=router0 --server=127.0.0.1#1054 --server=/home.arpa/127.0.0.1#53
-        recover_device_bypass_unlocked 123
+        TEST_REJECT_GUARD_READ=true recover_device_bypass_unlocked 123
         [ ! -e "$w/suspended" ]
+        nft list chain inet clash device_bypass_dns_input | awk "
+            /ct status dnat .* accept/ { accepts++; if (drops) exit 1 }
+            /dport 1053 .* drop/ { drops++ }
+            END { if (accepts != 2 || drops != 1) exit 1 }
+        "
         for protocol in udp tcp; do
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.2 public.test 203.0.113.4
             nsenter -t "$peer" -n "$w/query" "$protocol" 192.0.2.3 public.test 198.18.0.4
