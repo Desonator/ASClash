@@ -156,10 +156,10 @@ prepare_nft_set_update() {
     nft_full_reason=live-shape-changed
     [ "${current%% *}" = "$live" ] || return 6
     nft_full_reason=live-read-failed
-    command nft -a -t list table inet clash > "$stage/live-rules" || return 6
+    command nft -a -s -t list table inet clash > "$stage/live-rules" || return 6
     nft_delta_table_handle=$(read_nft_clash_table_handle < "$stage/live-rules") || return 6
     nft_full_reason=set-plan-unsupported
-    GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-set-update "$stage/live-rules" "$shape" \
+    GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-set-update "$shape" \
         "$stage/delta" /proc/meminfo "$digests" "$generation" \
         < "$stage/transaction" > "$stage/digests" || rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
@@ -4018,8 +4018,14 @@ apply_nft_rules_impl() {
                    { [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] ||
                      mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$nft_rebuild_dir/previous-whitelist"; }; then
                     if [ -s "$nft_rebuild_batch" ]; then
-                        if [ "$delta" = true ]; then profile_nft_path sets changed; fi
-                        profile_run firewall_nft_commit submit_requested_list_batch command nft -f "$nft_rebuild_batch" || commit_rc=$?
+                        if [ "$delta" = true ]; then
+                            profile_nft_path sets changed
+                            profile_run firewall_nft_commit submit_requested_list_batch \
+                                env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+                                < "$nft_rebuild_batch" || commit_rc=$?
+                        else
+                            profile_run firewall_nft_commit submit_requested_list_batch command nft -f "$nft_rebuild_batch" || commit_rc=$?
+                        fi
                     else
                         profile_nft_path unchanged identical
                     fi

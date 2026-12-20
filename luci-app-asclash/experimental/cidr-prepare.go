@@ -1024,83 +1024,17 @@ func nftRebuildShape(input io.Reader, keepEntries bool) (string, map[string][]ip
 }
 
 type nftSetChange struct {
-	name, temporary string
-	after           []ipv4Range
+	name  string
+	after []ipv4Range
 }
 
-type nftSetRuleChange struct {
-	chain, handle, original, temporary string
-}
-
-var nftDeltaChain = regexp.MustCompile(`^chain ([A-Za-z0-9_-]+) \{`)
-var nftDeltaRule = regexp.MustCompile(`^(.*) # handle ([0-9]+)$`)
-var nftDeltaReference = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|@[A-Za-z0-9_-]+`)
-
-func nftSetUpdateRules(input io.Reader, changes []nftSetChange) ([]nftSetRuleChange, error) {
-	names := make(map[string]string, len(changes))
-	for _, change := range changes {
-		names["@"+change.name] = "@" + change.temporary
-	}
-	var chain string
-	var rules []nftSetRuleChange
-	scanner := bufio.NewScanner(input)
-	scanner.Buffer(make([]byte, 4096), 1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if match := nftDeltaChain.FindStringSubmatch(line); match != nil {
-			chain = match[1]
-		} else if line == "}" {
-			chain = ""
-		}
-		updated := nftDeltaReference.ReplaceAllStringFunc(line, func(token string) string {
-			if temporary, found := names[token]; found {
-				return temporary
-			}
-			return token
-		})
-		if updated == line {
-			continue
-		}
-		original := nftDeltaRule.FindStringSubmatch(line)
-		replacement := nftDeltaRule.FindStringSubmatch(updated)
-		if chain == "" || original == nil || replacement == nil {
-			return nil, nftSetUpdateUnsupported("cannot identify rule referencing an updated set")
-		}
-		rules = append(rules, nftSetRuleChange{chain, original[2], original[1], replacement[1]})
-	}
-	return rules, scanner.Err()
-}
-
-func writeNftSetUpdate(output io.Writer, changes []nftSetChange, rules []nftSetRuleChange) error {
+func writeNftSetUpdate(output io.Writer, changes []nftSetChange) error {
 	w := bufio.NewWriter(output)
 	for _, change := range changes {
-		fmt.Fprintf(w, "create set inet clash %s { type ipv4_addr; flags interval; }\n", change.temporary)
-	}
-	for _, rule := range rules {
-		fmt.Fprintf(w, "replace rule inet clash %s handle %s %s\n", rule.chain, rule.handle, rule.temporary)
-	}
-	var storage [31]byte
-	for _, change := range changes {
-		intervals := change.after
-		fmt.Fprintf(w, "delete set inet clash %s\ncreate set inet clash %s { %s }\n", change.name, change.name, nftIntervalSetOptions)
-		// nftables 1.0.2 silently drops elements embedded in create set.
-		if len(intervals) == 0 {
-			continue
+		fmt.Fprintf(w, "set %s\n", change.name)
+		for _, interval := range change.after {
+			fmt.Fprintf(w, "%d %d\n", interval.first, interval.last)
 		}
-		fmt.Fprintf(w, "add element inet clash %s { ", change.name)
-		for index, interval := range intervals {
-			if index != 0 {
-				w.WriteString(", ")
-			}
-			w.Write(appendNFTIPv4Interval(storage[:0], interval))
-		}
-		w.WriteString(" }\n")
-	}
-	for _, rule := range rules {
-		fmt.Fprintf(w, "replace rule inet clash %s handle %s %s\n", rule.chain, rule.handle, rule.original)
-	}
-	for _, change := range changes {
-		fmt.Fprintf(w, "delete set inet clash %s\n", change.temporary)
 	}
 	return w.Flush()
 }
@@ -1128,7 +1062,7 @@ func nftRangeDigest(ranges []ipv4Range) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-func planNftSetUpdate(candidate, live io.Reader, expectedShape string, forward io.Writer,
+func planNftSetUpdate(candidate io.Reader, expectedShape string, forward io.Writer,
 	readSet nftIPv4RangeReader, available func() (int64, error), confirmed map[string]string) error {
 	shape, sets, err := nftRebuildShape(candidate, true)
 	if err != nil {
@@ -1167,24 +1101,14 @@ func planNftSetUpdate(candidate, live io.Reader, expectedShape string, forward i
 		if slices.Equal(next, previous) {
 			continue
 		}
-		changes = append(changes, nftSetChange{name, "asclash_delta_" + name, next})
+		changes = append(changes, nftSetChange{name, next})
 		nextEntries += len(next)
 		oldEntries += len(previous)
 	}
 	if err := check(); err != nil {
 		return err
 	}
-	if len(changes) == 0 {
-		return nil
-	}
-	rules, err := nftSetUpdateRules(live, changes)
-	if err != nil {
-		return err
-	}
-	if err := writeNftSetUpdate(forward, changes, rules); err != nil {
-		return err
-	}
-	return check()
+	return writeNftSetUpdate(forward, changes)
 }
 
 // compactNftRebuild folds only adjacent additions to a newly declared, owned
@@ -3357,6 +3281,8 @@ func writeGroupedParentSnapshot(output io.Writer, live nftClashSnapshot) error {
 }
 
 var readNftGeneration func() (uint32, error)
+var applyNftSetUpdate func(io.Reader, uint32) error
+var errNftSetUpdateUnconfirmed = errors.New("nft set transaction unconfirmed")
 
 type groupedPolicyMismatchError struct{ error }
 
@@ -4567,25 +4493,27 @@ func run(args []string) error {
 		}
 		return err
 	}
-	if len(args) == 7 && args[0] == "plan-nft-set-update" {
-		live, err := os.Open(args[1])
-		if err != nil {
-			return err
-		}
-		defer live.Close()
-		forward, err := os.Create(args[3])
+	if len(args) == 6 && args[0] == "plan-nft-set-update" {
+		forward, err := os.Create(args[2])
 		if err != nil {
 			return err
 		}
 		defer forward.Close()
-		cache := loadNftSetDigestCache(args[5], args[6])
-		err = planNftSetUpdate(os.Stdin, live, args[2], forward, readLiveNftIPv4Ranges, func() (int64, error) {
-			return nftRebuildAvailable(args[4])
+		cache := loadNftSetDigestCache(args[4], args[5])
+		err = planNftSetUpdate(os.Stdin, args[1], forward, readLiveNftIPv4Ranges, func() (int64, error) {
+			return nftRebuildAvailable(args[3])
 		}, cache.Sets)
 		if err != nil {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(cache)
+	}
+	if len(args) == 2 && args[0] == "apply-nft-set-update" {
+		generation, err := strconv.ParseUint(args[1], 10, 32)
+		if err != nil || generation == 0 || applyNftSetUpdate == nil {
+			return fmt.Errorf("nft set updates require Linux and a nonzero expected generation")
+		}
+		return applyNftSetUpdate(os.Stdin, uint32(generation))
 	}
 	if len(args) == 2 && args[0] == "write-nft-rollback-table" {
 		if readLiveNftIPv4Ranges == nil {
@@ -4800,6 +4728,10 @@ var runCommand = run
 
 func main() {
 	if err := runCommand(os.Args[1:]); err != nil {
+		if errors.Is(err, errNftSetUpdateUnconfirmed) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(129)
+		}
 		if errors.Is(err, errNftRebuildMemory) {
 			os.Exit(75)
 		}

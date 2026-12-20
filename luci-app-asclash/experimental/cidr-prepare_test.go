@@ -303,7 +303,7 @@ func TestStageNftRebuildDefersBeforeWritingWholeBatch(t *testing.T) {
 	}
 }
 
-func TestPlanNftSetUpdatePreservesRules(t *testing.T) {
+func TestPlanNftSetUpdateEmitsOnlyChangedSets(t *testing.T) {
 	batch := func(cidr string) string {
 		var text strings.Builder
 		text.WriteString("add table inet clash\n")
@@ -318,30 +318,20 @@ func TestPlanNftSetUpdatePreservesRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := batch("192.0.2.2")
-	live := "table inet clash { # handle 1\n chain mark { # handle 2\n" +
-		"ip saddr @direct_subnets ip daddr @proxy_servers counter packets 15 bytes 600 return comment \"@fakeip_whitelist\" # handle 3\n" +
-		"ip saddr @fakeip_whitelist ip daddr @fp_aaaaaaaaaaaa return # handle 4\n }\n}\n"
 	old, _ := parseCanonicalIPv4Range("192.0.2.1")
 	read := func(string) ([]ipv4Range, error) { return []ipv4Range{old}, nil }
 	var forward bytes.Buffer
 	plan := func(candidate string, available int64) error {
-		return planNftSetUpdate(strings.NewReader(candidate), strings.NewReader(live), shape,
+		return planNftSetUpdate(strings.NewReader(candidate), shape,
 			&forward, read, func() (int64, error) { return available, nil }, make(map[string]string))
 	}
 	if err := plan(input, 32768); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"direct_subnets", "proxy_servers", "fakeip_whitelist", "fp_aaaaaaaaaaaa"} {
-		if !strings.Contains(forward.String(), "create set inet clash "+name+" {") ||
-			!strings.Contains(forward.String(), "delete set inet clash asclash_delta_"+name) {
+		if !strings.Contains(forward.String(), "set "+name+"\n3221225986 3221225986\n") {
 			t.Fatalf("missing replacement for %s in %q", name, &forward)
 		}
-	}
-	if !strings.Contains(forward.String(), "@asclash_delta_direct_subnets ip daddr @asclash_delta_proxy_servers") ||
-		!strings.Contains(forward.String(), `comment "@fakeip_whitelist"`) ||
-		!strings.Contains(forward.String(), "counter packets 15 bytes 600") ||
-		!strings.Contains(forward.String(), "add element inet clash direct_subnets { 192.0.2.2 }") {
-		t.Fatalf("unexpected set transaction: %s", &forward)
 	}
 	forward.Reset()
 	if err := plan(batch("192.0.2.1"), 32768); err != nil || forward.Len() != 0 {
@@ -373,7 +363,7 @@ func TestNftSetDigestCacheIsBoundToGeneration(t *testing.T) {
 	}
 	var forward bytes.Buffer
 	plan := func(confirmed map[string]string) error {
-		return planNftSetUpdate(strings.NewReader(batch), strings.NewReader(""), shape,
+		return planNftSetUpdate(strings.NewReader(batch), shape,
 			&forward, read, func() (int64, error) { return 32768, nil }, confirmed)
 	}
 	path := filepath.Join(t.TempDir(), "digests")
@@ -395,7 +385,7 @@ func TestNftSetDigestCacheIsBoundToGeneration(t *testing.T) {
 	newCache := loadNftSetDigestCache(path, "22")
 	if err := plan(newCache.Sets); err != nil || reads != 2 ||
 		newCache.Sets[name] != nftRangeDigest([]ipv4Range{foreign}) ||
-		!strings.Contains(forward.String(), "192.0.2.1") {
+		!strings.Contains(forward.String(), "set direct_subnets\n3221225985 3221225985\n") {
 		t.Fatalf("generation change did not refresh the live set: reads=%d err=%v", reads, err)
 	}
 }

@@ -81,6 +81,29 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     command nft add chain inet fw4 input
     command nft add chain inet fw4 forward
     PROXY_MODE=mixed
+    # Exercise empty sets, overlapping intervals and multiple netlink messages.
+    command nft add table inet clash
+    command nft add set inet clash direct_subnets "{ type ipv4_addr; flags interval; auto-merge; }"
+    command nft add set inet clash proxy_servers "{ type ipv4_addr; flags interval; auto-merge; }"
+    command nft add element inet clash direct_subnets "{ 198.18.0.0/15 }"
+    command nft add element inet clash proxy_servers "{ 192.0.2.1 }"
+    batch_generation=$("$w/bin/cidr-intersect" nft-generation)
+    {
+        printf "%s\n" "set direct_subnets"
+        awk "BEGIN { for (i=0; i<1024; i++) printf \"%.0f %.0f\\n\", 3323068416+i*4, 3323068417+i*4 }"
+        printf "%s\n" "4294967295 4294967295" "set proxy_servers"
+    } | "$w/bin/cidr-intersect" apply-nft-set-update "$batch_generation"
+    command nft list set inet clash direct_subnets | grep -Fq "198.18.15.252"
+    command nft list set inet clash direct_subnets | grep -Fq "255.255.255.255"
+    if command nft list set inet clash proxy_servers | grep -q "elements"; then exit 1; fi
+    batch_generation=$("$w/bin/cidr-intersect" nft-generation)
+    if printf "%s\n" "set direct_subnets" "set fakeip_whitelist" |
+        "$w/bin/cidr-intersect" apply-nft-set-update "$batch_generation" 2>"$w/batch-rejected"; then
+        echo "Invalid set update committed despite a missing set" >&2; exit 1
+    fi
+    grep -Fq "nft set transaction rejected" "$w/batch-rejected"
+    command nft list set inet clash direct_subnets | grep -Fq "255.255.255.255"
+    command nft delete table inet clash
     # The real staged rebuild must accept ifname set references as expressions.
     # Test both ingress paths and the exclude-mode output path.
     (
@@ -616,9 +639,29 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         printf "192.0.2.2\n" > "$file"
     done
     printf "selective-after\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
+    (
+        profile_run() {
+            local step="$1"
+            shift
+            if [ "$step" = firewall_nft_commit ]; then
+                command nft add element inet clash direct_subnets "{ 198.51.100.17 }"
+            fi
+            "$@"
+        }
+        if apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist 2>"$w/delta-race"; then
+            echo "Set update ignored a concurrent generation change" >&2; exit 1
+        fi
+        grep -Fq "nft set transaction rejected" "$w/delta-race"
+        command nft list set inet clash direct_subnets | grep -Fq "198.51.100.17"
+        command nft list set inet clash fakeip_whitelist | grep -Fq "192.0.2.1"
+    )
+    command nft delete element inet clash direct_subnets "{ 198.51.100.17 }"
+    command nft -a -s list chain inet clash CLASH_MARK > "$w/delta-chain-before"
+    : > "$ASCLASH_PROFILE_FILE"
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     [ "$firewall_nft_result" = sets ]
     [ -z "$NFT_PREVIOUS_TABLE_SNAPSHOT" ]
+    command nft -a -s list chain inet clash CLASH_MARK | cmp "$w/delta-chain-before" -
     summarize_profile | grep -Fxq "nft|sets|changed|1"
     for name in direct_subnets proxy_servers fakeip_whitelist fp_0123456789ab; do
         command nft list set inet clash "$name" | grep -Fq "192.0.2.2"
