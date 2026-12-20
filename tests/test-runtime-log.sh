@@ -18,6 +18,7 @@ abort_restart_tun_guard() { :; }
 DNS_COLD_RETRY="$work/cold"
 DNS_HEALTH_FILE="$work/health"
 action=restart
+CLASH_RULES="$work/no-rules"
 
 keep_firewall=true stop_service > "$work/log"
 grep -Fxq 'DNS cleanup complete; keeping firewall policy for restart' "$work/log"

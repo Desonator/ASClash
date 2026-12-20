@@ -16,7 +16,15 @@ warn() { :; }
 load_all_settings_once() { :; }
 hash() { :; }
 teardown_nft_tun_forward_rules() { record fw4-cleanup; }
-teardown_routing_rules() { record route-cleanup; }
+snapshot_nft_policy_routes() {
+    record route-snapshot
+    [ "$state" != route_error ] || return 1
+    printf '%s\n' '101|rule'
+}
+teardown_routing_rules() {
+    [ "$#" -eq 1 ] && [ "$1" = '101|rule' ] || return 1
+    record route-cleanup
+}
 remove_firewall_reload_hook() { record hook-cleanup; }
 restore_bridge_nf_call() { record bridge-cleanup; }
 nft() {
@@ -40,14 +48,14 @@ nft() {
     esac
 }
 
-for state in read_error delete_error absent present guard_only guard_error; do
+for state in read_error route_error delete_error absent present guard_only guard_error; do
     : > "$work/calls"
     : > "$GROUPED_REFRESH_POLICY_FILE"
     : > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
     status=0
     stop_unlocked || status=$?
     case "$state" in
-        read_error|delete_error|guard_error)
+        read_error|route_error|delete_error|guard_error)
             [ "$status" -ne 0 ]
             [ -f "$GROUPED_REFRESH_POLICY_FILE" ] && [ -f "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE" ]
             ! grep -q cleanup "$work/calls"
@@ -59,7 +67,7 @@ for state in read_error delete_error absent present guard_only guard_error; do
             ;;
     esac
     case "$state" in
-        read_error|absent|guard_only) ! grep -Fxq delete "$work/calls" ;;
+        read_error|route_error|absent|guard_only) ! grep -Fxq delete "$work/calls" ;;
         *) grep -Fxq delete "$work/calls" ;;
     esac
     case "$state" in
