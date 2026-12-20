@@ -6579,7 +6579,7 @@ check_restart_reuse_shadow() (
 )
 
 core_listeners_ready() {
-    local core_pid="$1" mode tcp_port="" udp_port="" sockets pending
+    local core_pid="$1" mode tcp_port="" udp_port="" transparent=none sockets pending
     case "$core_pid" in ''|*[!0-9]*) return 1 ;; esac
     kill -0 "$core_pid" 2>/dev/null || return 1
     mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE" 2>/dev/null) || return 1
@@ -6590,23 +6590,27 @@ core_listeners_ready() {
         *) return 1 ;;
     esac
     case "${mode:-tproxy}" in
-        tproxy|redirect_tproxy) udp_port=$(get_config_tproxy_port) || return 1 ;;
+        tproxy) udp_port=$tcp_port; transparent=both ;;
+        redirect_tproxy) udp_port=$(get_config_tproxy_port) || return 1; transparent=udp ;;
+        mixed) transparent=tcp ;;
     esac
     sockets=$(netstat -lnp 2>/dev/null) || return 1
-    pending=$(printf '%s\n' "$sockets" | awk -v pid="$core_pid" -v tcp_port="$tcp_port" -v udp_port="$udp_port" '
+    pending=$(printf '%s\n' "$sockets" | awk -v pid="$core_pid" -v tcp_port="$tcp_port" \
+        -v udp_port="$udp_port" -v transparent="$transparent" '
         index($NF, pid "/") != 1 { next }
         $1 ~ /^tcp6?$/ && $6 == "LISTEN" && $4 ~ (":" tcp_port "$") { tcp[$1]=1 }
         $1 ~ /^udp6?$/ && $4 ~ (":" udp_port "$") { udp[$1]=1 }
         END {
             if ((tcp_port != "" && !tcp["tcp"] && !tcp["tcp6"]) ||
                 (udp_port != "" && !udp["udp"] && !udp["udp6"])) exit 1
-            print tcp_port == "" || tcp["tcp"] ? 0 : tcp_port,
-                  udp_port == "" || udp["udp"] ? 0 : udp_port
+            check_tcp = tcp_port != "" && (!tcp["tcp"] || transparent == "tcp" || transparent == "both")
+            check_udp = udp_port != "" && (!udp["udp"] || transparent == "udp" || transparent == "both")
+            print check_tcp ? tcp_port : 0, check_udp ? udp_port : 0
         }
     ') || return 1
     [ "$pending" = "0 0" ] && return 0
     GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect core-ipv4-listeners \
-        "$core_pid" "${pending% *}" "${pending#* }"
+        "$core_pid" "${pending% *}" "${pending#* }" "$transparent"
 }
 
 restart_reuse_tun_guard() {

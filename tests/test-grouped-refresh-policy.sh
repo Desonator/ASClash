@@ -197,6 +197,15 @@ unshare -Urn sh -eu -c '
 
 get_config_redirect_port() { printf '%s\n' 17893; }
 get_config_tproxy_port() { printf '%s\n' 7894; }
+cat > "$work/core-listener-probe" <<'SH'
+#!/bin/sh
+[ "$1" = core-ipv4-listeners ] && [ "$2" = "$EXPECTED_CORE_PID" ] &&
+    [ "$3 $4 $5" = "$EXPECTED_PENDING_PORTS" ] && [ "$PROBE_RESULT" = ok ]
+SH
+chmod +x "$work/core-listener-probe"
+EXPECTED_CORE_PID=$$
+PROBE_RESULT=ok
+export EXPECTED_CORE_PID EXPECTED_PENDING_PORTS PROBE_RESULT
 netstat() {
     printf '%s\n' "tcp 0 0 0.0.0.0:17893 0.0.0.0:* LISTEN $$/clash"
     [ "${WITHOUT_TCP_TPROXY:-0}" -eq 1 ] || printf '%s\n' "tcp 0 0 0.0.0.0:7894 0.0.0.0:* LISTEN $$/clash"
@@ -205,8 +214,23 @@ netstat() {
 }
 for mode in tproxy tun mixed redirect_tun redirect_tproxy; do
     printf 'PROXY_MODE=%s\n' "$mode" > "$SETTINGS_FILE"
+    case "$mode" in
+        tproxy) EXPECTED_PENDING_PORTS='7894 7894 both' ;;
+        mixed) EXPECTED_PENDING_PORTS='7894 0 tcp' ;;
+        redirect_tproxy) EXPECTED_PENDING_PORTS='0 7894 udp' ;;
+        *) EXPECTED_PENDING_PORTS=unused ;;
+    esac
     core_listeners_ready "$$"
 done
+if PROBE_RESULT=fail core_listeners_ready "$$"; then
+    echo 'An unverified transparent UDP listener passed readiness in redirect_tproxy mode' >&2
+    exit 1
+fi
+(
+    printf 'PROXY_MODE=redirect_tun\n' > "$SETTINGS_FILE"
+    PROBE_RESULT=fail core_listeners_ready "$$"
+)
+printf 'PROXY_MODE=redirect_tproxy\n' > "$SETTINGS_FILE"
 if WITHOUT_UDP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
 if NETSTAT_FAILED=true core_listeners_ready "$$"; then
     echo 'A failed socket snapshot confirmed readiness of the TPROXY core' >&2
@@ -223,28 +247,19 @@ printf 'PROXY_MODE=mixed\n' > "$SETTINGS_FILE"
 if WITHOUT_TCP_TPROXY=1 core_listeners_ready "$$"; then exit 1; fi
 (
     printf 'PROXY_MODE=tproxy\n' > "$SETTINGS_FILE"
-    cat > "$work/core-listener-probe" <<'SH'
-#!/bin/sh
-[ "$1" = core-ipv4-listeners ] && [ "$2" = "$EXPECTED_CORE_PID" ] &&
-    [ "$3 $4" = "$EXPECTED_PENDING_PORTS" ] && [ "$DUAL_STACK" = true ]
-SH
-    chmod +x "$work/core-listener-probe"
-    EXPECTED_CORE_PID=$$
-    EXPECTED_PENDING_PORTS='7894 7894'
-    DUAL_STACK=false
-    export EXPECTED_CORE_PID EXPECTED_PENDING_PORTS DUAL_STACK
+    EXPECTED_PENDING_PORTS='7894 7894 both'
     netstat() {
         printf '%s\n' "tcp6 0 0 :::7894 :::* LISTEN $$/clash" "udp6 0 0 :::7894 :::* $$/clash"
     }
-    if core_listeners_ready "$$"; then
+    if PROBE_RESULT=fail core_listeners_ready "$$"; then
         echo 'Unverified IPv6 sockets passed IPv4 readiness' >&2
         exit 1
     fi
-    DUAL_STACK=true core_listeners_ready "$$"
+    core_listeners_ready "$$"
     printf 'PROXY_MODE=redirect_tproxy\n' > "$SETTINGS_FILE"
     netstat() {
         printf '%s\n' "tcp 0 0 0.0.0.0:17893 0.0.0.0:* LISTEN $$/clash" "udp6 0 0 :::7894 :::* $$/clash"
     }
-    EXPECTED_PENDING_PORTS='0 7894' DUAL_STACK=true core_listeners_ready "$$"
+    EXPECTED_PENDING_PORTS='0 7894 udp' core_listeners_ready "$$"
 )
 echo 'Grouped refresh policy evidence and failure tests passed.'

@@ -15,8 +15,8 @@ import (
 )
 
 func runCoreIPv4Listeners(args []string) error {
-	if len(args) != 3 {
-		return errors.New("usage: core-ipv4-listeners PID TCP_PORT_OR_0 UDP_PORT_OR_0")
+	if len(args) != 4 {
+		return errors.New("usage: core-ipv4-listeners PID TCP_PORT_OR_0 UDP_PORT_OR_0 none|tcp|udp|both")
 	}
 	pid, pidErr := strconv.ParseInt(args[0], 10, 32)
 	tcp, tcpErr := strconv.ParseUint(args[1], 10, 16)
@@ -24,10 +24,15 @@ func runCoreIPv4Listeners(args []string) error {
 	if pidErr != nil || pid < 2 || tcpErr != nil || udpErr != nil || tcp == 0 && udp == 0 {
 		return errors.New("invalid core PID or listener ports")
 	}
-	return checkCoreIPv4Listeners(int(pid), int(tcp), int(udp))
+	switch args[3] {
+	case "none", "tcp", "udp", "both":
+		return checkCoreIPv4Listeners(int(pid), int(tcp), int(udp), args[3])
+	default:
+		return errors.New("invalid transparent listener protocol")
+	}
 }
 
-func checkCoreIPv4Listeners(pid, tcp, udp int) error {
+func checkCoreIPv4Listeners(pid, tcp, udp int, transparent string) error {
 	// The supported OpenWrt architectures use the common syscall numbers,
 	// with the Linux o32 syscall base on MIPS.
 	var base uintptr
@@ -67,18 +72,27 @@ func checkCoreIPv4Listeners(pid, tcp, udp int) error {
 			return fmt.Errorf("inspect core socket for IPv4 support: %w", errno)
 		}
 		kind, port := coreIPv4Listener(int(copyFD))
+		if kind == syscall.SOCK_STREAM && tcp != 0 && port == tcp {
+			if transparent != "tcp" && transparent != "both" || coreSocketTransparent(int(copyFD)) {
+				tcp = 0
+			}
+		}
+		if kind == syscall.SOCK_DGRAM && udp != 0 && port == udp {
+			if transparent != "udp" && transparent != "both" || coreSocketTransparent(int(copyFD)) {
+				udp = 0
+			}
+		}
 		syscall.Close(int(copyFD))
-		if kind == syscall.SOCK_STREAM && port == tcp {
-			tcp = 0
-		}
-		if kind == syscall.SOCK_DGRAM && port == udp {
-			udp = 0
-		}
 		if tcp == 0 && udp == 0 {
 			return nil
 		}
 	}
-	return fmt.Errorf("core has no confirmed IPv4 listener for TCP port %d or UDP port %d (zero means not required)", tcp, udp)
+	return fmt.Errorf("core has no confirmed IPv4 listener for TCP port %d or UDP port %d (transparent: %s, zero means not required)", tcp, udp, transparent)
+}
+
+func coreSocketTransparent(fd int) bool {
+	enabled, err := syscall.GetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_TRANSPARENT)
+	return err == nil && enabled == 1
 }
 
 func coreIPv4Listener(fd int) (kind, port int) {
