@@ -54,17 +54,73 @@ extract_classical_and_ipcidr_entries "$work/nested" uncached > "$work/out" || rc
 [ ! -s "$work/out" ]
 [ "$(wc -l < "$work/warnings")" -eq 3 ]
 echo 'Grouped Go intersection success and hard failure tests passed.'
+
+# The configuration worker ignores TERM before it starts clash-rules.
+(
+    trap '' TERM
+    exec sh -eu -c '
+        . "$1/functions"
+        TMPDIR="$1/watchdog"
+        mkdir "$TMPDIR"
+        started=$(profile_now_ms)
+        run_grouped_renderer_stage printf "%s\n" complete > "$1/out"
+        rc=0
+        run_grouped_renderer_stage sh -c "exit 42" || rc=$?
+        elapsed=$(($(profile_now_ms) - started))
+        grep -qx complete "$1/out"
+        [ "$rc" -eq 42 ]
+        if [ "$elapsed" -ge 4500 ]; then
+            printf "Grouped watchdog cancellation took %s ms with TERM ignored.\n" "$elapsed" >&2
+            exit 1
+        fi
+        [ -z "$(ls -A "$TMPDIR")" ]
+    ' sh "$work"
+)
+
+# Full nft rebuilds use descriptor 3 for the staged command stream.
+busybox ash -eu -c '
+    . "$1/functions"
+    started=$(profile_now_ms)
+    {
+        {
+            (
+                ulimit -f 8192 &&
+                run_grouped_renderer_stage printf "%s\n" rendered
+            ) > "$1/rendered"
+            printf "%s\n" staged >&3
+        } 3>&1 1>&4 | cat > "$1/staged"
+    } 4>&1
+    elapsed=$(($(profile_now_ms) - started))
+    grep -qx rendered "$1/rendered"
+    grep -qx staged "$1/staged"
+    if [ "$elapsed" -ge 4500 ]; then
+        printf "Grouped watchdog cancellation took %s ms during nft staging.\n" "$elapsed" >&2
+        exit 1
+    fi
+' ash "$work" 2> "$work/staging-errors" || { cat "$work/staging-errors" >&2; exit 1; }
+[ ! -s "$work/staging-errors" ]
+
 cat > "$work/cidr-intersect" <<'EOF'
 #!/bin/sh
+trap '' TERM
 printf '%s\n' partial
 exec sleep 30
 EOF
 chmod +x "$work/cidr-intersect"
 started=$(profile_now_ms)
 rc=0
-intersect_grouped_cidrs "$work/left" "$work/right" "$work/out" || rc=$?
+(
+    trap '' TERM
+    exec sh -eu -c '
+        . "$1/functions"
+        warn() { :; }
+        ASCLASH_PROFILE_FILE="$1/profile"
+        TMPDIR="$1/watchdog" intersect_grouped_cidrs "$1/left" "$1/right" "$1/out"
+    ' sh "$work"
+) || rc=$?
 elapsed=$(($(profile_now_ms) - started))
 [ "$rc" -eq 3 ]
-[ "$elapsed" -lt 20000 ]
+[ "$elapsed" -ge 4000 ] && [ "$elapsed" -lt 12000 ]
 grep -Eq '^timing\|grouped_cidr_intersect_go\|[0-9]+\|137$' "$ASCLASH_PROFILE_FILE"
+[ -z "$(ls -A "$work/watchdog")" ]
 printf 'Grouped Go watchdog stopped hung helper after %s ms.\n' "$elapsed"

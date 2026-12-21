@@ -1820,21 +1820,34 @@ capture_grouped_renderer_snapshot() (
 )
 
 run_grouped_renderer_stage() (
-    local child watchdog rc=0
-    ( exec "$@" ) &
+    # Older ash restores function locals before running the subshell's EXIT trap.
+    child="" watchdog="" rc=0
+    command -v busybox >/dev/null 2>&1 || exit 1
+    work=$(mktemp -d "${TMPDIR:-/tmp}/asclash-grouped-stage.XXXXXX") || exit 1
+    trap '
+        if [ -n "$child" ]; then
+            kill -KILL "$child" 2>/dev/null || :
+            wait "$child" 2>/dev/null || :
+        fi
+        if [ -n "$watchdog" ]; then
+            printf "%s\n" cancel >&8 || :
+            wait "$watchdog" 2>/dev/null || :
+        fi
+        rm -rf "$work"
+    ' EXIT
+    trap 'exit 1' HUP INT TERM
+    mkfifo "$work/cancel" || exit 1
+    # FD 3 carries the staged nft command stream during a full rebuild.
+    # Keep both ends of the cancellation FIFO open so a notification cannot block.
+    exec 8<>"$work/cancel" || exit 1
+    ( exec "$@" ) 8>&- &
     child=$!
-    (
-        local timer=""
-        trap '[ -z "$timer" ] || kill "$timer" 2>/dev/null; exit 0' TERM
-        sleep 5 &
-        timer=$!
-        wait "$timer" && kill -KILL "$child" 2>/dev/null
-    ) </dev/null >/dev/null 2>&1 &
+    # The configuration worker can pass an ignored SIGTERM to this shell.
+    busybox ash -c 'IFS= read -r -t 5 cancel <&8 || kill -KILL "$1" 2>/dev/null' \
+        sh "$child" </dev/null >/dev/null 2>&1 &
     watchdog=$!
-    trap 'kill -KILL "$child" 2>/dev/null || :; kill "$watchdog" 2>/dev/null || :; exit 1' HUP INT TERM
     wait "$child" || rc=$?
-    kill "$watchdog" 2>/dev/null || :
-    wait "$watchdog" 2>/dev/null || :
+    child=""
     exit "$rc"
 )
 
@@ -4086,7 +4099,7 @@ apply_nft_rules_impl() {
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local device_bypass_sources="" device_bypass_interface=""
     local nft_rebuild_replace_table=false generation required tables classify="" delta=false expected_generation
-    local nft_full_reason=no-live-table suspend_device_bypass=false nft_rebuild_table_handle=""
+    local nft_full_reason=no-live-table suspend_device_bypass=false nft_rebuild_table_handle="" set_flushes=""
     if [ -s /tmp/clash/nft-rebuild-shape ]; then
         classify=classify
     fi
@@ -4111,6 +4124,13 @@ apply_nft_rules_impl() {
         local table_identity
         table_identity=$(command nft -a -s -t list table inet clash) &&
             nft_rebuild_table_handle=$(printf '%s\n' "$table_identity" | read_nft_clash_table_handle) || return 1
+        # With deletion by handle, libnftables can still compare the new set
+        # against the old intervals and omit elements it considers unchanged.
+        set_flushes=$(printf '%s\n' "$table_identity" | awk '
+            $1 == "set" && ($2 ~ /^(direct_subnets|proxy_servers|fakeip_whitelist)$/ ||
+                            ($2 ~ /^fp_[0-9a-f]+$/ && length($2) == 15)) {
+                print "flush set inet clash " $2
+            }') || return 1
         unset table_identity
     fi
 
@@ -4170,8 +4190,9 @@ apply_nft_rules_impl() {
                 fi
                 if [ "$delta" = false ] && [ "$prepare_rc" -eq 0 ]; then
                     profile_nft_path full "$nft_full_reason"
-                    if GOMAXPROCS=1 GOGC=25 "$helper" compact-nft-rebuild \
-                           < "$nft_rebuild_batch" > "$nft_rebuild_dir/compact" &&
+                    if { [ -z "$set_flushes" ] || printf '%s\n' "$set_flushes"; } > "$nft_rebuild_dir/compact" &&
+                       GOMAXPROCS=1 GOGC=25 "$helper" compact-nft-rebuild \
+                           < "$nft_rebuild_batch" >> "$nft_rebuild_dir/compact" &&
                        mv -f "$nft_rebuild_dir/compact" "$nft_rebuild_batch" &&
                        required=$(nft_rebuild_memory_required "$nft_rebuild_batch"); then
                         prepare_nft_rebuild_rollback "$previous_snapshot" "$required" || prepare_rc=$?

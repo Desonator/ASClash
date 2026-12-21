@@ -112,9 +112,6 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_DIR) $(1)/usr/share/nftables.d/ruleset-post
 	$(INSTALL_DATA) ./rootfs/usr/share/nftables.d/ruleset-post/90-asclash-tun.nft $(1)/usr/share/nftables.d/ruleset-post/
 
-	$(INSTALL_DIR) $(1)/usr/share/asclash/default-ui
-	$(CP) ./rootfs/opt/clash/ui/* $(1)/usr/share/asclash/default-ui/
-
 	$(INSTALL_DIR) $(1)/usr/share/luci/menu.d
 	$(INSTALL_DATA) ./rootfs/usr/share/luci/menu.d/luci-app-asclash.json $(1)/usr/share/luci/menu.d/
 
@@ -247,7 +244,6 @@ UI_PREVIOUS="$$UI_BACKUP.previous"
 if [ ! -d "$$UI_BACKUP" ] && [ -d "$$UI_PREVIOUS" ]; then
 	mv "$$UI_PREVIOUS" "$$UI_BACKUP" || exit 1
 fi
-UI_SEED="$${IPKG_INSTROOT:-}/usr/share/asclash/default-ui"
 restore_ui() (
 	if [ -d "$$1" ] && [ ! -L "$$1" ] && [ -d "$$2" ] && [ ! -L "$$2" ]; then
 		for entry in "$$1"/* "$$1"/.[!.]* "$$1"/..?*; do
@@ -266,8 +262,6 @@ if [ -d "$$UI_BACKUP" ]; then
 		restore_ui "$$UI_BACKUP/ui" "$$CLASH_DIR/ui" || exit 1
 	fi
 	rm -rf "$$UI_PREVIOUS" "$$UI_BACKUP" || exit 1
-elif [ "$$FIRST_INSTALL" = "1" ] && [ ! -e "$$CLASH_DIR/ui" ] && [ ! -L "$$CLASH_DIR/ui" ]; then
-	cp -a "$$UI_SEED" "$$CLASH_DIR/ui" || exit 1
 fi
 [ -n "$$IPKG_INSTROOT" ] || {
 	/etc/init.d/rpcd reload

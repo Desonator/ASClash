@@ -766,9 +766,25 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     [ "$(grouped_nft_generation nft-generation)" != "$foreign_generation" ]
     if command nft list set inet clash direct_subnets | grep -Fq "198.51.100.17"; then exit 1; fi
     teardown_routing_rules
+    # A provider change keeps many CIDRs unchanged even when a full batch is required.
+    printf "198.51.100.9\n" >> "$FAKEIP_WHITELIST_IPS_FILE"
+    printf "203.0.113.37\n" >> "$w/state/fakeip_port_group_set_0123456789ab.cidr"
+    printf "provider-changed\n" > "$GROUPED_FAKEIP_DIGEST_FILE"
+    command nft -s list table inet clash > "$w/before-provider-rebuild"
+    if FAIL_NFT_COMMIT=true apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist 2>"$w/provider-rebuild-error"; then
+        echo "A rejected provider rebuild was reported as successful" >&2; exit 1
+    fi
+    command nft -s list table inet clash | cmp "$w/before-provider-rebuild" -
     apply_nft_rules_impl 192.0.2.2 198.18.0.0/15 whitelist
     [ "$firewall_nft_result" = full ]
     [ -s "$NFT_PREVIOUS_TABLE_SNAPSHOT" ]
+    sed "/^delete table inet handle /q" "$NFT_REBUILD_PENDING/transaction" > "$w/provider-rebuild-prefix"
+    for name in direct_subnets proxy_servers fakeip_whitelist fp_0123456789ab; do
+        grep -Fxq "flush set inet clash $name" "$w/provider-rebuild-prefix"
+        command nft get element inet clash "$name" "{ 192.0.2.2 }" >/dev/null
+    done
+    command nft get element inet clash fakeip_whitelist "{ 198.51.100.9 }" >/dev/null
+    command nft get element inet clash fp_0123456789ab "{ 203.0.113.37 }" >/dev/null
     finish_firewall_rebuild_routing "$firewall_nft_result" mixed
     publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
     remember_nft_rebuild_shape "$NFT_REBUILD_PENDING"

@@ -42,6 +42,17 @@ sed -n -e '/^plan_nft_ipv4_set_update() {/,/^}/p' \
     sed "s@/tmp/clash/@$work/@g" > "$work/replacement"
 sed -n '/^run_grouped_nft_batch() (/,/^)/p' "$rules" |
     sed "s@/tmp/clash/.grouped-chain@$work/.grouped-chain@g" > "$work/submit"
+sed -n -e '/^run_grouped_renderer_stage() (/,/^)/p' \
+    -e '/^render_grouped_port_nft_batch() {/,/^}/p' \
+    -e '/^apply_grouped_port_nft_rules_impl() {/,/^}/p' "$rules" |
+    sed -e "s@/tmp/clash@$work@g" -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/hung-renderer@g" > "$work/render"
+cat > "$work/hung-renderer" <<'EOF'
+#!/bin/sh
+trap '' TERM
+printf '%s\n' 'flush table inet clash'
+exec sleep 30
+EOF
+chmod +x "$work/hung-renderer"
 
 # Run nft exclusively in a fresh user and network namespace.
 unshare -Urn sh -eu -c '
@@ -68,6 +79,31 @@ unshare -Urn sh -eu -c '
     capture_table before-seed
     "$w/helper" grouped-refresh-batch "$w/empty" "$w/old" "$w/before-seed.json" "$w/old-whitelist" > "$w/seed"
     "$nft" -f "$w/seed"
+    capture_table before-timeout
+    (
+        . "$w/render"
+        . "$w/submit"
+        GROUPED_FAKEIP_PORT_RULES_ENABLED=true GROUPED_FAKEIP_PORT_RULES_DRY_RUN=false
+        GROUPED_FAKEIP_BATCH_DIGEST_FILE="$w/batch-digest"
+        GROUPED_FAKEIP_BATCH_CHECKSUM_FILE="$w/batch-checksum"
+        GROUPED_FAKEIP_APPLIED_DIGEST_FILE="$w/applied-digest"
+        GROUPED_FAKEIP_DIGEST_FILE="$w/source-digest"
+        GROUPED_FAKEIP_STATS_FILE="$w/stats"
+        PROXY_MODE=redirect_tproxy MARK_TPROXY=0x0001 MARK_TUN_UDP=0x0003
+        cp "$w/old" "$w/fakeip_port_groups.nft"
+        printf "%s\n" group > "$w/fakeip_port_groups"
+        printf "%s\n" previous > "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
+        printf "%s\n" changed > "$GROUPED_FAKEIP_DIGEST_FILE"
+        rc=0
+        apply_grouped_port_nft_rules_impl 2>"$w/render-error" || rc=$?
+        [ "$rc" -eq 1 ]
+        grep -Fq "cached batch was preserved" "$w/render-error"
+        cmp "$w/old" "$w/fakeip_port_groups.nft"
+        grep -qx previous "$GROUPED_FAKEIP_APPLIED_DIGEST_FILE"
+    )
+    capture_table after-timeout
+    cmp "$w/before-timeout.json" "$w/after-timeout.json"
+    cmp "$w/before-timeout.text" "$w/after-timeout.text"
     "$nft" -a list chain inet clash CLASH_GROUPED > "$w/grouped-before-whitelist"
     "$nft" -a list chain inet clash CLASH_MARK > "$w/plain-before-whitelist"
     printf "%s\n" previous > "$FAKEIP_WHITELIST_DIGEST_FILE"

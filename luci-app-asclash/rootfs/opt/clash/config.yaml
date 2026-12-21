@@ -9,8 +9,6 @@ allow-lan: false
 unified-delay: true
 tcp-concurrent: true
 external-controller: 0.0.0.0:9090
-external-ui: ./ui
-external-ui-url: 'https://github.com/Zephyruso/zashboard/releases/latest/download/dist-no-fonts.zip'
 
 # DNS server settings
 # This section is optional. When not present, the DNS server will be disabled.

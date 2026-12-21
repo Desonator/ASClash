@@ -347,7 +347,7 @@ The [installer](luci-app-asclash/rootfs/opt/clash/bin/asclash-kernel-install) ch
 
 #### Core dashboard
 
-Select **Open Dashboard** in Configuration to open the dashboard served by the core. Set its directory and download URL in YAML with `external-ui` and `external-ui-url`. On first installation, the package seeds `/opt/clash/ui` if the directory is absent.
+Select **Open Dashboard** in Configuration to open the optional dashboard served by the core. Set its directory with `external-ui` and add `external-ui-url` if you want the core to download an archive. ASClash upgrades preserve the active YAML and the user's dashboard.
 
 <details>
 <summary><strong>How LuCI chooses the dashboard address</strong></summary>
@@ -359,7 +359,7 @@ The helper reads the active `config.yaml`. `external-ui` enables the dashboard, 
 <details>
 <summary>⚙️ OpenWrt · external-ui</summary>
 
-The core handles downloads from `external-ui-url`. The sample configuration uses `./ui` and the Zashboard archive. Set your own directory and URL in YAML to use a different dashboard. Use a `secret` for controller access and restrict access to trusted networks.
+The core handles downloads from `external-ui-url`. For an existing dashboard, set `external-ui` to its directory. Use a `secret` for controller access and restrict access to trusted networks.
 
 </details>
 

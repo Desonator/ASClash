@@ -16,11 +16,22 @@ done
 export IPKG_INSTROOT="$tmp/root"
 clash="$IPKG_INSTROOT/opt/clash"
 seed="$IPKG_INSTROOT/usr/share/asclash/default-ui"
+sample="$repo/luci-app-asclash/rootfs/opt/clash/config.yaml"
+test -z "$(grep -E '^external-ui(-url)?[[:space:]]*:' "$sample")"
+grep -q '^external-controller:' "$sample"
+test ! -e "$repo/luci-app-asclash/rootfs/opt/clash/ui"
+sh "$tmp/preinst"
+cp "$sample" "$clash/config.yaml"
+sh "$tmp/postinst"
+cmp "$sample" "$clash/config.yaml"
+test ! -e "$clash/ui"
+test ! -L "$clash/ui"
+test ! -e "$seed"
+
 mkdir -p "$seed"
 printf 'bundled\n' > "$seed/index.html"
-sh "$tmp/preinst"
-sh "$tmp/postinst"
-cmp "$seed/index.html" "$clash/ui/index.html"
+mkdir "$clash/ui"
+cp "$seed/index.html" "$clash/ui/index.html"
 
 printf 'external-ui: ./user-dashboard\nexternal-ui-url: https://example.com/archive.zip\n' > "$clash/config.yaml"
 cp "$clash/config.yaml" "$tmp/expected.yaml"
@@ -33,6 +44,8 @@ printf 'https://example.com/dashboard/\n' > "$clash/.luci-dashboard-url"
 printf "%s" "$clash/user-dashboard" > "$clash/.luci-dashboard-fork"
 printf '%s\n' '{"url":"https://example.com/new/","fork":""}' > "$clash/.luci-dashboard-selection.json"
 sh "$tmp/preinst"
+rm "$seed/index.html"
+rmdir "$seed"
 printf 'replacement index\n' > "$clash/ui/index.html"
 rm "$clash/ui/.asset"
 ln -s "$tmp/link-target" "$clash/ui/.asset"
@@ -122,4 +135,14 @@ sh "$tmp/postinst"
 cmp "$tmp/expected.yaml" "$clash/config.yaml"
 test ! -e "$clash/ui"
 
-printf 'Dashboard package seed, upgrade preservation and disabled state passed.\n'
+for target in user-dashboard unavailable-dashboard; do
+    ln -s "$target" "$clash/ui"
+    sh "$tmp/preinst"
+    rm "$clash/ui"
+    sh "$tmp/postinst"
+    test "$(readlink "$clash/ui")" = "$target"
+    rm "$clash/ui"
+done
+test "$(cat "$clash/user-dashboard/index.html")" = 'custom'
+
+printf 'Optional dashboard, legacy seed removal, upgrade preservation and symlinks passed.\n'
