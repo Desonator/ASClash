@@ -1820,21 +1820,32 @@ capture_grouped_renderer_snapshot() (
 )
 
 run_grouped_renderer_stage() (
-    local child watchdog rc=0
-    ( exec "$@" ) &
+    local work child="" watchdog="" rc=0
+    command -v busybox >/dev/null 2>&1 || exit 1
+    work=$(mktemp -d "${TMPDIR:-/tmp}/asclash-grouped-stage.XXXXXX") || exit 1
+    trap '
+        if [ -n "$child" ]; then
+            kill -KILL "$child" 2>/dev/null || :
+            wait "$child" 2>/dev/null || :
+        fi
+        if [ -n "$watchdog" ]; then
+            printf "%s\n" cancel >&3 || :
+            wait "$watchdog" 2>/dev/null || :
+        fi
+        rm -rf "$work"
+    ' EXIT
+    trap 'exit 1' HUP INT TERM
+    mkfifo "$work/cancel" || exit 1
+    # Keep both ends open so cancellation cannot block if the watchdog has exited.
+    exec 3<>"$work/cancel" || exit 1
+    ( exec "$@" ) 3>&- &
     child=$!
-    (
-        local timer=""
-        trap '[ -z "$timer" ] || kill "$timer" 2>/dev/null; exit 0' TERM
-        sleep 5 &
-        timer=$!
-        wait "$timer" && kill -KILL "$child" 2>/dev/null
-    ) </dev/null >/dev/null 2>&1 &
+    # The configuration worker can pass an ignored SIGTERM to this shell.
+    busybox ash -c 'IFS= read -r -t 5 cancel <&3 || kill -KILL "$1" 2>/dev/null' \
+        sh "$child" </dev/null >/dev/null 2>&1 &
     watchdog=$!
-    trap 'kill -KILL "$child" 2>/dev/null || :; kill "$watchdog" 2>/dev/null || :; exit 1' HUP INT TERM
     wait "$child" || rc=$?
-    kill "$watchdog" 2>/dev/null || :
-    wait "$watchdog" 2>/dev/null || :
+    child=""
     exit "$rc"
 )
 
