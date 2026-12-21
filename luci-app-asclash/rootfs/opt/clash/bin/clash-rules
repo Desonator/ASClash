@@ -1820,7 +1820,8 @@ capture_grouped_renderer_snapshot() (
 )
 
 run_grouped_renderer_stage() (
-    local work child="" watchdog="" rc=0
+    # Older ash restores function locals before running the subshell's EXIT trap.
+    child="" watchdog="" rc=0
     command -v busybox >/dev/null 2>&1 || exit 1
     work=$(mktemp -d "${TMPDIR:-/tmp}/asclash-grouped-stage.XXXXXX") || exit 1
     trap '
