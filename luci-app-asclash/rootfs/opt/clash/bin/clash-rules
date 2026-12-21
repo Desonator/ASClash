@@ -4098,7 +4098,7 @@ apply_nft_rules_impl() {
     local helper=/opt/clash/lib/grouped-go/cidr-intersect
     local device_bypass_sources="" device_bypass_interface=""
     local nft_rebuild_replace_table=false generation required tables classify="" delta=false expected_generation
-    local nft_full_reason=no-live-table suspend_device_bypass=false nft_rebuild_table_handle=""
+    local nft_full_reason=no-live-table suspend_device_bypass=false nft_rebuild_table_handle="" set_flushes=""
     if [ -s /tmp/clash/nft-rebuild-shape ]; then
         classify=classify
     fi
@@ -4123,6 +4123,13 @@ apply_nft_rules_impl() {
         local table_identity
         table_identity=$(command nft -a -s -t list table inet clash) &&
             nft_rebuild_table_handle=$(printf '%s\n' "$table_identity" | read_nft_clash_table_handle) || return 1
+        # With deletion by handle, libnftables can still compare the new set
+        # against the old intervals and omit elements it considers unchanged.
+        set_flushes=$(printf '%s\n' "$table_identity" | awk '
+            $1 == "set" && ($2 ~ /^(direct_subnets|proxy_servers|fakeip_whitelist)$/ ||
+                            ($2 ~ /^fp_[0-9a-f]+$/ && length($2) == 15)) {
+                print "flush set inet clash " $2
+            }') || return 1
         unset table_identity
     fi
 
@@ -4182,8 +4189,9 @@ apply_nft_rules_impl() {
                 fi
                 if [ "$delta" = false ] && [ "$prepare_rc" -eq 0 ]; then
                     profile_nft_path full "$nft_full_reason"
-                    if GOMAXPROCS=1 GOGC=25 "$helper" compact-nft-rebuild \
-                           < "$nft_rebuild_batch" > "$nft_rebuild_dir/compact" &&
+                    if { [ -z "$set_flushes" ] || printf '%s\n' "$set_flushes"; } > "$nft_rebuild_dir/compact" &&
+                       GOMAXPROCS=1 GOGC=25 "$helper" compact-nft-rebuild \
+                           < "$nft_rebuild_batch" >> "$nft_rebuild_dir/compact" &&
                        mv -f "$nft_rebuild_dir/compact" "$nft_rebuild_batch" &&
                        required=$(nft_rebuild_memory_required "$nft_rebuild_batch"); then
                         prepare_nft_rebuild_rollback "$previous_snapshot" "$required" || prepare_rc=$?
