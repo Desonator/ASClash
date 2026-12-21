@@ -1829,19 +1829,20 @@ run_grouped_renderer_stage() (
             wait "$child" 2>/dev/null || :
         fi
         if [ -n "$watchdog" ]; then
-            printf "%s\n" cancel >&3 || :
+            printf "%s\n" cancel >&8 || :
             wait "$watchdog" 2>/dev/null || :
         fi
         rm -rf "$work"
     ' EXIT
     trap 'exit 1' HUP INT TERM
     mkfifo "$work/cancel" || exit 1
-    # Keep both ends open so cancellation cannot block if the watchdog has exited.
-    exec 3<>"$work/cancel" || exit 1
-    ( exec "$@" ) 3>&- &
+    # FD 3 carries the staged nft command stream during a full rebuild.
+    # Keep both ends of the cancellation FIFO open so a notification cannot block.
+    exec 8<>"$work/cancel" || exit 1
+    ( exec "$@" ) 8>&- &
     child=$!
     # The configuration worker can pass an ignored SIGTERM to this shell.
-    busybox ash -c 'IFS= read -r -t 5 cancel <&3 || kill -KILL "$1" 2>/dev/null' \
+    busybox ash -c 'IFS= read -r -t 5 cancel <&8 || kill -KILL "$1" 2>/dev/null' \
         sh "$child" </dev/null >/dev/null 2>&1 &
     watchdog=$!
     wait "$child" || rc=$?

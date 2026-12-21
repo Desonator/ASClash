@@ -77,6 +77,29 @@ echo 'Grouped Go intersection success and hard failure tests passed.'
     ' sh "$work"
 )
 
+# Full nft rebuilds use descriptor 3 for the staged command stream.
+busybox ash -eu -c '
+    . "$1/functions"
+    started=$(profile_now_ms)
+    {
+        {
+            (
+                ulimit -f 8192 &&
+                run_grouped_renderer_stage printf "%s\n" rendered
+            ) > "$1/rendered"
+            printf "%s\n" staged >&3
+        } 3>&1 1>&4 | cat > "$1/staged"
+    } 4>&1
+    elapsed=$(($(profile_now_ms) - started))
+    grep -qx rendered "$1/rendered"
+    grep -qx staged "$1/staged"
+    if [ "$elapsed" -ge 4500 ]; then
+        printf "Grouped watchdog cancellation took %s ms during nft staging.\n" "$elapsed" >&2
+        exit 1
+    fi
+' ash "$work" 2> "$work/staging-errors" || { cat "$work/staging-errors" >&2; exit 1; }
+[ ! -s "$work/staging-errors" ]
+
 cat > "$work/cidr-intersect" <<'EOF'
 #!/bin/sh
 trap '' TERM
