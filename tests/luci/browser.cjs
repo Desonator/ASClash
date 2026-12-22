@@ -1,0 +1,381 @@
+// Run with Node and playwright-core. See tests/luci/README.md.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright-core');
+const mount = require('./fixtures.cjs');
+const root = path.resolve(__dirname, '../../luci-app-asclash');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+const view = (file) => read('rootfs/www/luci-static/resources/view/asclash/' + file);
+const version = read('Makefile').match(/^PKG_VERSION:=(\S+)/m)[1];
+const utils = view('utils.js').replace(
+    /^const ASCLASH_VERSION = .*;/m,
+    "const ASCLASH_VERSION = '" + version + "';"
+);
+const ru = Object.fromEntries(
+    [...read('po/ru/asclash.po').matchAll(/^msgid (".*")\r?\nmsgstr (".*")/gm)].map((m) => [
+        JSON.parse(m[1]),
+        JSON.parse(m[2])
+    ])
+);
+const widths = [320, 360, 768, 1024, 1280];
+
+async function layout(page, width) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.evaluate((side) => {
+        const main = document.querySelector('main');
+        main.style.marginLeft = side ? '220px' : '';
+        main.style.width = side ? 'calc(100% - 245px)' : '';
+        window.scrollTo(0, 0);
+    }, width === 1024);
+    await page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    );
+    const overflow = await page.evaluate(() =>
+        [
+            document.documentElement,
+            ...document.querySelectorAll('main section,main .btn,main summary,main .asclash-metric')
+        ]
+            .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
+            .map((el) => el.id || el.className || el.nodeName)
+    );
+    assert.deepEqual(overflow, [], 'Horizontal overflow at ' + width + ': ' + overflow.join(', '));
+}
+
+async function status(page) {
+    const metrics = page.locator('button.asclash-metric');
+    assert.equal(await metrics.count(), 3);
+    for (const width of widths) {
+        await layout(page, width);
+        for (const m of await metrics.all()) {
+            assert.equal(await m.getAttribute('aria-expanded'), 'false');
+            await m.locator('strong').click();
+            assert.equal(await m.getAttribute('aria-expanded'), 'true');
+            await m.locator('span').click();
+            assert.equal(await m.getAttribute('aria-expanded'), 'false');
+            await m.click({ position: { x: (await m.boundingBox()).width * 0.7, y: 12 } });
+            assert.equal(await m.getAttribute('aria-expanded'), 'true');
+            assert(
+                await m.evaluate((el) =>
+                    el
+                        .getAttribute('aria-controls')
+                        .split(' ')
+                        .every((id) => document.getElementById(id))
+                )
+            );
+        }
+        assert.equal(await page.locator('.asclash-grouped-mobile').isVisible(), width <= 640);
+        assert.equal(await page.locator('.asclash-grouped-table').isVisible(), width > 640);
+        assert.equal(await page.locator('.asclash-grouped-condition').count(), 3);
+        await layout(page, width);
+        for (const key of ['Enter', 'Space', 'Enter'])
+            await page.locator('.asclash-metric[aria-expanded=true]').first().press(key);
+        assert.equal(
+            await page.locator('.asclash-table-wrap:visible,.asclash-grouped-mobile:visible').count(),
+            0
+        );
+    }
+    await page.locator('.asclash-smart-node[data-leading=true]').first().waitFor();
+    const service = page.locator('.asclash-service-actions button:last-child');
+    for (const action of ['start', 'stop']) {
+        await service.click();
+        await page.locator('.asclash-service-actions [data-action=' + action + ']').waitFor();
+    }
+}
+
+async function fullscreen(page, area, edit) {
+    await area.evaluate((el) => {
+        window.original = el;
+        el.scrollTop = el.scrollHeight;
+    });
+    await page.locator('.asc-expand').click();
+    const dialog = page.locator('dialog.asc-screen[open]');
+    await dialog.waitFor();
+    assert(
+        await dialog.evaluate(
+            (d) =>
+                d.contains(window.original) && d.offsetWidth === innerWidth && d.scrollWidth <= innerWidth + 1
+        )
+    );
+    assert((await area.boundingBox()).height > page.viewportSize().height * 0.4);
+    await edit();
+    if (page.viewportSize().width <= 360) await dialog.locator('.asc-collapse').click();
+    else await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert(await area.evaluate((el) => el === window.original));
+}
+
+async function config(page) {
+    const area = page.locator('#editor.ace_editor');
+    await area.waitFor();
+    const tools = page.locator('.asc-yaml-panel');
+    await tools.evaluate((el) => (el.open = true));
+    await tools.locator('input').fill('rules');
+    await tools.locator('input').press('Enter');
+    assert.equal(await page.evaluate(() => ace.edit('editor').getSelectedText()), 'rules');
+    await tools.locator('[aria-pressed]').click();
+    assert(!(await page.evaluate(() => ace.edit('editor').session.getUseWrapMode())));
+    await tools.locator('[aria-pressed]').click();
+    await page.evaluate(() => ace.edit('editor').insert('# draft'));
+    const guarded = () =>
+        page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    assert(await guarded());
+    await tools.locator('button').last().click();
+    assert.match(await page.locator('.asc-yaml-panes pre').last().innerText(), /# draft/);
+    await page.locator('.asc-yaml-diff button').click();
+    await tools.locator('summary').click();
+    for (const width of widths) {
+        await layout(page, width);
+        await fullscreen(page, area, async () => assert(await guarded()));
+    }
+    await page.evaluate(() => ace.edit('editor').undo());
+    assert(!(await guarded()));
+    await page.locator('.asclash-editor-actions button').first().click();
+    const cancel = page.locator('.asclash-preview-buttons button:last-child');
+    await cancel.waitFor();
+    assert(await page.evaluate(() => ace.edit('editor').getReadOnly()));
+    await cancel.click();
+    assert(
+        await page.evaluate(
+            () => ace.edit('editor').getValue() === window.yaml && !ace.edit('editor').getReadOnly()
+        )
+    );
+}
+async function settings(page) {
+    const get = (s) => page.locator(s),
+        click = (s) => get(s).first().click();
+    const nav = page.locator('.asclash-settings-nav button');
+    const apply = page.locator('#asclash-settings-apply');
+    for (const width of widths) {
+        for (const index of [0, 1, 2, 3, 4]) {
+            await nav.nth(index).click();
+            await layout(page, width);
+            const panel = page.locator('[data-category]:visible');
+            assert.equal(await panel.count(), 1);
+            assert.equal(await panel.getAttribute('id'), await nav.nth(index).getAttribute('aria-controls'));
+            assert(await apply.isVisible());
+        }
+    }
+    await nav.first().click();
+    await get('.asc-find').first().fill('QUIC');
+    await click('.asc-results button');
+    assert(await get('#block_quic').isVisible());
+    await click('#block_quic');
+    await click('.asclash-settings-draft');
+    assert(await get('.asc-review').isVisible());
+    assert((await get('.asc-review').innerText()).includes('QUIC'));
+    await click('.asc-review button');
+    assert(!(await get('#block_quic').isChecked()));
+    await click('.asclash-settings-nav button');
+    await page.locator('.asclash-settings-disclosure').evaluate((el) => (el.open = true));
+    await click('.asclash-iface-filter button');
+    assert.equal(
+        await get('.asclash-iface-tile:visible').count(),
+        await get('.asclash-iface-tile input:checked').count()
+    );
+    await click('.asclash-iface-filter button');
+    for (const [i, id] of ['tproxy', 'tun', 'mixed', 'redirect_tproxy', 'redirect_tun'].entries()) {
+        await click('.asclash-settings-modes button:nth-child(' + (i + 1) + ')');
+        assert.equal(await get('#proxy-mode-select').inputValue(), id);
+        if (i === 2)
+            assert.equal(
+                await get('.asclash-settings-modes button:nth-child(3)').textContent(),
+                'TPROXY + TUN'
+            );
+        assert.equal(await get('#tun-stack-select').isVisible(), [1, 2, 4].includes(i));
+    }
+
+    await page.locator('.asclash-settings-disclosure').evaluate((el) => (el.open = true));
+    await click('#mode_explicit');
+    assert(await get('#iface_br-lan').isDisabled());
+    assert(await get('#iface_br-lan').isChecked());
+    assert.equal(await get('.asclash-iface-tile').count(), 138);
+    await click('#iface_lan1');
+    await get('.asclash-iface-search').fill('no-such-name');
+    assert.equal(await get('.asclash-iface-tile:visible').count(), 0);
+    await get('.asclash-iface-search').fill('');
+    await click('#auto_detect_lan');
+    assert(await get('#iface_br-lan').isEnabled());
+    await click('#iface_lan2');
+    await click('#auto_detect_lan');
+    assert(await get('#iface_lan2').isChecked());
+    await click('[id="iface_eth0.127"]');
+    assert(await get('[id="iface_eth0.127"]').isChecked());
+    const search = get('.asclash-iface-search');
+    await search.fill('ETH0.127');
+    assert.equal(await get('.asclash-iface-tile:visible').count(), 1);
+    await click('#interface-selector [data-action=clear]');
+    assert(await get('#iface_lan2').isChecked());
+    assert(!(await get('[id="iface_eth0.127"]').isChecked()));
+    await search.fill('');
+    await click('#interface-selector [data-action=clear]');
+    assert.equal(await get('#interface-selector input:checked').count(), 1);
+    await click('#mode_exclude');
+    assert(await get('#iface_wan').isDisabled());
+    await click('#mode_explicit');
+
+    await click('.asclash-settings-modes button:nth-child(2)');
+    assert.equal(await get('#proxy-mode-select').inputValue(), 'tun');
+    assert.equal(await get('.asclash-settings-route>div span').last().textContent(), 'UDP → TUN');
+    await click('.asclash-settings-nav button:nth-child(2)');
+    await click('#block_quic');
+    await click('#block_quic');
+    assert(!(await get('#block_quic').isChecked()));
+    await click('#block_quic');
+    await click('.asclash-settings-nav button:nth-child(3)');
+    assert((await get('.asclash-bypass-chip').count()) > 0);
+    await get('#asclash-direct-subnets').fill('invalid');
+    await click('.asclash-settings-nav button');
+    await click('#asclash-settings-apply .asclash-settings-action-button');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'asclash-direct-subnets');
+    await click('#asclash-settings-apply .btn:last-child');
+    assert.equal(await get('#proxy-mode-select').inputValue(), 'redirect_tproxy');
+    assert(!(await get('#block_quic').isChecked()));
+    assert(await get('#mode_exclude').isChecked());
+    assert(await get('#asclash-settings-apply .btn:last-child').isHidden());
+    await get('#asclash-direct-subnets').fill('203.0.113.0/24');
+    await page.evaluate(() => (window.fail = true));
+    await click('#asclash-settings-apply .asclash-settings-action-button');
+    assert(await get('#asclash-settings-apply .btn:last-child').isVisible());
+    await page.evaluate(() => (window.fail = false));
+    await click('#asclash-settings-apply .asclash-settings-action-button');
+    assert(await get('#asclash-settings-apply .btn:last-child').isHidden());
+}
+
+async function log(page) {
+    await page.waitForFunction(() => typeof window.refresh === 'function');
+    await page.evaluate(() => refresh());
+    const output = page.locator('pre');
+    const quick = page.locator('.asc-log-shortcuts button');
+    assert.equal(await output.locator('[data-tone=error]').count(), 10);
+    await quick.nth(1).click();
+    assert.equal(await output.locator('[data-tone=warning]').count(), 10);
+    assert.equal(await output.locator('[data-tone=error]').count(), 0);
+    const search = page.locator('input[type=search]');
+    await search.fill('timeout');
+    assert.equal(await output.locator('mark').count(), 10);
+    await output.locator('button').first().click();
+    assert.match(await page.evaluate(() => copied), /timeout/);
+    await search.fill('');
+    await quick.first().click();
+    for (const width of widths) {
+        await layout(page, width);
+        await fullscreen(page, output, async () => {
+            const pause = page.locator('.asc-screen button[aria-pressed]');
+            await pause.click();
+            const reads = await page.evaluate(() => window.reads);
+            await page.evaluate(() => refresh());
+            assert.equal(await page.evaluate(() => window.reads), reads);
+            await pause.click();
+        });
+        assert(await output.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 3));
+    }
+    await page.locator('.asclash-log-actions button').last().click();
+    assert.equal(await page.evaluate(() => copied), await output.textContent());
+}
+
+async function diagnostics(page) {
+    const filter = page.locator('.asc-check-bar button');
+    const refresh = page.locator('.asclash-diagnostics-toolbar button').first();
+    const dns = page.locator('#asclash-diag-dns');
+    await page.locator('.asclash-diagnostics-toolbar input').click();
+    await filter.click();
+    assert(await dns.isVisible());
+    assert(await page.locator('#asclash-diag-network').isHidden());
+    await filter.click();
+    await dns.locator('button').first().click();
+    await page.waitForFunction(() =>
+        document.querySelector('.asclash-diagnostics-probe-results')?.innerText.includes('TCP')
+    );
+    await dns.locator('.asclash-diagnostics-help summary').click();
+    await refresh.click();
+    assert(await dns.locator('.asclash-diagnostics-help').evaluate((el) => el.open));
+    await page.evaluate(() => (window.fail = true));
+    await refresh.click();
+    await page.locator('.asclash-diagnostics-meta [data-state=warning]').waitFor();
+    await page.evaluate(() => (window.fail = false));
+    await refresh.click();
+    await page.locator('.asclash-diagnostics-meta [data-state=warning]').waitFor({ state: 'hidden' });
+    await page.locator('.asclash-diagnostics-toolbar button').nth(1).click();
+    assert(await page.evaluate(() => copied.length > 50));
+    for (const width of widths) await layout(page, width);
+}
+
+const checks = { status, config, settings, diagnostics, log };
+async function run(browser, name, dark, language) {
+    const page = await browser.newPage({
+        viewport: { width: 360, height: 820 },
+        colorScheme: dark ? 'dark' : 'light'
+    });
+    const errors = [];
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', (error) => errors.push(error.message));
+    try {
+        await page.route('**/*', (route) => {
+            const url = new URL(route.request().url());
+            if (url.origin !== 'http://luci.test') return route.abort();
+            if (url.pathname === '/')
+                return route.fulfill({
+                    contentType: 'text/html',
+                    body: '<!doctype html><header>OpenWrt / ASClash</header><main></main>'
+                });
+            const asset = url.pathname.split('/').pop();
+            if (!/^[a-z0-9_-]+\.js$/i.test(asset)) return route.abort();
+            return route.fulfill({ contentType: 'application/javascript', body: view('ace/' + asset) });
+        });
+        await page.goto('http://luci.test/');
+        await page.addStyleTag({
+            content: `
+* {box-sizing:border-box}
+body {margin:0;background:${dark ? '#101925' : '#f4f6fa'};color:${dark ? '#e9f1fe' : '#172639'};font:15px sans-serif}
+header {position:sticky;top:0;padding:12px 4%;z-index:10;background:#192c40;color:white}
+main {width:94%;max-width:1040px;margin:16px auto}
+button,input,select {font:inherit;color:inherit}
+button {border:1px solid #8794a3;background:transparent;padding:6px 12px}
+input[type=checkbox]:checked::after {content:"✓"!important}
+`
+        });
+        await page.evaluate(mount, {
+            name,
+            source: view(name + '.js'),
+            utils,
+            kernel: view('kernel.js'),
+            dict: language === 'ru' ? ru : {}
+        });
+        const root = page.locator(name === 'settings' ? '.asclash-settings-page' : '.asclash-' + name);
+        const surface = await root.evaluate((el) =>
+            getComputedStyle(el).getPropertyValue('--asc-surface').trim()
+        );
+        assert.equal(surface, dark ? '#1b2533' : '#fff');
+        if (name === 'config' || name === 'log') {
+            const label = await root.locator('.asc-expand').getAttribute('aria-label');
+            assert.equal(label, language === 'ru' ? 'На весь экран' : 'Full screen');
+        }
+        await checks[name](page);
+        assert.deepEqual(errors, []);
+        console.log('PASS', name, language, dark ? 'dark' : 'light');
+    } catch (error) {
+        console.error('FAIL', name, language, dark ? 'dark' : 'light', page.viewportSize(), errors);
+        throw error;
+    } finally {
+        await page.close();
+    }
+}
+
+async function main() {
+    const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(checks);
+    const browser = await chromium.launch({ channel: process.env.LUCI_BROWSER || 'chrome' });
+    try {
+        for (const name of names) {
+            assert(Object.hasOwn(checks, name), 'Unknown view ' + name);
+            for (const language of ['en', 'ru'])
+                for (const dark of [false, true]) await run(browser, name, dark, language);
+        }
+    } finally {
+        await browser.close();
+    }
+}
+main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+});

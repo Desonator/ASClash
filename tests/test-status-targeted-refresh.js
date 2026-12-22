@@ -30,6 +30,68 @@ const utilsSource = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www
     assert.strictEqual(timer, undefined);
 }
 
+// Simulate rebuilding the two provider cards while the DIRECT card updates in place.
+function checkListDisclosureState() {
+    const start = status.indexOf('const expandedLists =');
+    const end = status.indexOf('let whitelistStats =', start);
+    assert(start >= 0 && end > start);
+    const bind = vm.runInNewContext(status.slice(start, end) + '\ncombineFaqWithHeading', {
+        _: text => text
+    });
+
+    function renderCard(id, grouped = false) {
+        const targets = grouped ? [{}, {}] : [{}];
+        const attrs = {};
+        let click, collapsed;
+        const metric = {
+            setAttribute(key, value) { attrs[key] = value; },
+            addEventListener(type, handler) {
+                assert.equal(type, 'click');
+                click = handler;
+            }
+        };
+        bind({
+            id,
+            classList: { toggle(key, state) {
+                assert.equal(key, 'asc-folded');
+                collapsed = state;
+            } },
+            querySelector: selector => selector === '.asclash-metric' ? metric : null,
+            querySelectorAll: selector => selector.includes('.asclash-table-wrap') ? targets : []
+        });
+        return {
+            toggle() { click(); },
+            check(open) {
+                assert.equal(collapsed, !open);
+                assert.equal(attrs['aria-expanded'], String(open));
+                assert.equal(metric.title, open ? 'Hide entries' : 'Show entries');
+                assert.equal(attrs['aria-controls'], targets.map(node => node.id).join(' '));
+                assert(targets.every(node => node.id.startsWith(id + '-')));
+                assert.equal(new Set(targets.map(node => node.id)).size, targets.length);
+            }
+        };
+    }
+
+    const direct = renderCard('direct');
+    let plain = renderCard('plain');
+    let grouped = renderCard('grouped', true);
+    for (const card of [direct, plain, grouped]) card.check(false);
+    direct.toggle();
+    grouped.toggle();
+    plain.check(false);
+    plain = renderCard('plain');
+    grouped = renderCard('grouped', true);
+    direct.check(true);
+    grouped.check(true);
+    plain.check(false);
+    plain.toggle();
+    grouped.toggle();
+    renderCard('plain').check(true);
+    renderCard('grouped', true).check(false);
+    direct.check(true);
+}
+checkListDisclosureState();
+
 const compareVersions = vm.runInNewContext(
     status.slice(status.indexOf('function compareASClashVersions('), status.indexOf('function createASClashUpdateSection(')) +
     '\ncompareASClashVersions'
