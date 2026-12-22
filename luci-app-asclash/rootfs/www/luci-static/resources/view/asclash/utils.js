@@ -534,6 +534,7 @@ function createInlineAlert(light) {
         warning: ['rgba(255,193,7,.13)', light ? '#856404' : '#fcd34d', '#ffc107'],
         error: ['rgba(220,53,69,.13)', light ? '#842029' : '#ffb5be', '#dc3545']
     };
+    let dismiss;
     return { element, show(message, tone = 'pending', { detail = '', completed, total } = {}) {
         const [background, color, borderInlineStartColor] = colors[tone];
         Object.assign(element.style, { background, color, borderInlineStartColor });
@@ -543,6 +544,9 @@ function createInlineAlert(light) {
         explanation.textContent = detail;
         explanation.hidden = !detail;
         element.hidden = !message;
+        clearTimeout(dismiss);
+        if (tone === 'success' && message && !detail && !total && element.isConnected)
+            dismiss = setTimeout(() => { element.hidden = true; }, 6000);
         progressLine.style.display = message && total ? 'flex' : 'none';
         if (total) {
             const percent = Math.round(completed * 100 / total);
@@ -713,11 +717,213 @@ async function checkASClashPackageUpdate() {
     return version;
 }
 
+// Only static view selectors belong here. Keep LuCI controls outside ASClash untouched.
+function viewStyles(root, card, light) {
+    const toggle = root + ' input[type=checkbox]:is(.asclash-settings-fields input,.asclash-switch):not(:where([id^="iface_"]))';
+    return `
+        ${root} {
+            --asc-title:650 16px/1.35 system-ui,sans-serif;
+            --asc-section:650 15px/1.35 system-ui,sans-serif;
+            --asc-label:600 13px/1.4 system-ui,sans-serif;
+            --asc-body:400 13px/1.45 system-ui,sans-serif;
+            --asc-surface:${light ? '#fff' : '#1b2533'};
+            --asc-border:${light ? '#dce4ee' : '#38495e'};
+            --asc-text:${light ? '#172639' : '#eff5ff'};
+            --asc-accent:${light ? '#245bcc' : '#93bdff'};
+            font:13px/1.4 system-ui,sans-serif;min-width:0;overflow-wrap:anywhere;
+        }
+        ${root} ${card} {
+            box-sizing:border-box;min-width:0;margin:0 0 7px;padding:9px 12px;
+            border:1px solid var(--asc-border);border-radius:10px;box-shadow:0 2px 4px #132c4a08;
+            background:var(--asc-surface);color:var(--asc-text);text-align:start;
+        }
+        ${root} :is(.asclash-service-actions,.asclash-kernel-actions,.asclash-log-actions,
+            .asclash-diagnostics-actions,.asclash-config-service,.asclash-config-buttons,.asclash-settings-actions) > button.btn {
+            align-self:stretch;
+        }
+        ${root} button.btn.asc-expand {
+            display:inline-grid;place-items:center;padding:0;flex:none;width:34px;min-height:34px;
+            color:var(--asc-accent);background:transparent;border-color:transparent;
+        }
+        ${root} button.asc-expand:hover { border-color:var(--asc-accent); }
+        ${root} .asc-expand::before {
+            content:'';width:19px;height:19px;background:currentColor;
+            mask:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' stroke-linecap='round' fill='none'%3E%3Cpath d='M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5'/%3E%3C/svg%3E");
+        }
+        ${root} .asc-collapse::before {
+            mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' stroke-linecap='round' fill='none'%3E%3Cpath d='M4 4l16 16M4 20L20 4'/%3E%3C/svg%3E");
+        }
+        ${root} dialog.asc-screen[open] {
+            position:fixed;inset:0;box-sizing:border-box;display:flex;flex-direction:column;
+            width:100%;max-width:none;height:100vh;height:100dvh;max-height:none;margin:0;
+            background:var(--asc-surface);color:var(--asc-text);border:0;overflow:auto;
+            padding:max(4px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right))
+                max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
+        }
+        body:has(dialog.asc-screen[open]) { overflow:hidden; }
+        ${root} .asc-screen-toolbar { display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-bottom:4px; }
+        ${root} .asc-screen-toolbar strong { margin-inline-end:auto;font:var(--asc-section); }
+        ${root} .asc-screen-actions { display:flex;gap:6px; }
+        ${root} .asc-screen-toolbar .asc-collapse { order:1; }
+        ${root} .asc-screen :is(pre,#editor) { flex:1 1 0;min-height:70px;height:auto;max-height:none;resize:none; }
+        @container (max-width:800px) {
+            ${root} button.btn.asc-expand { width:44px;min-height:44px; }
+            ${root} .asc-screen-actions { flex-basis:100%;order:2; }
+            ${root} .asc-screen-actions .btn { flex:1; }
+        }
+        ${root} .asc-help {
+            display:inline-grid;place-items:center;flex:none;box-sizing:border-box;
+            height:32px;width:32px;padding:0;margin:0;border:0;border-radius:50%;
+            background:transparent;color:var(--asc-accent);cursor:pointer;box-shadow:none;
+        }
+        ${root} .asc-help::before {
+            content:'';width:19px;height:19px;background:currentColor;
+            mask:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M9 9a3 3 0 1 1 4.5 2.6Q12 12.4 12 14M12 17h.01'/%3E%3C/svg%3E");
+        }
+        ${root} :is(.asc-help:hover,.asc-help[aria-expanded=true],details[open] > summary > .asc-help) {
+            background:color-mix(in srgb,var(--asc-accent) 13%,transparent);
+        }
+        ${root} .asc-help:focus-visible { outline:2px solid var(--asc-accent); }
+        ${root} [role=status][data-tone] { font:var(--asc-body);border-radius:7px; }
+        ${root} .btn {
+            box-sizing:border-box;min-width:0;max-width:100%;min-height:32px;height:auto;padding:5px 10px;
+            border:1px solid var(--asc-border);border-radius:8px;background:var(--asc-surface);color:var(--asc-text);
+            font:600 12px/1.4 system-ui,sans-serif;white-space:normal;overflow-wrap:anywhere;
+            text-align:center;text-shadow:none;box-shadow:none;cursor:pointer;
+        }
+        ${root} .btn:enabled:hover { border-color:var(--asc-accent); }
+        ${root} .btn:is([data-action=stop],[data-action=clear],[data-action=remove]) {
+            --asc-action:${light ? '#ad263d' : '#ff9dab'};
+        }
+        ${root} .btn:is([data-action=start],[data-action=add],[data-action=resume]) {
+            --asc-action:${light ? '#096946' : '#65deb1'};
+        }
+        ${root} .btn:is([data-action=restart],[data-action=pause]) {
+            --asc-action:${light ? '#884900' : '#ffca72'};
+        }
+        ${root} .btn:is([data-action=refresh],[data-action=save]) { --asc-action:var(--asc-accent); }
+        ${root} button.btn[data-action] {
+            color:var(--asc-action);background-color:var(--asc-surface);
+            background-color:color-mix(in srgb,var(--asc-action) 7%,var(--asc-surface));
+            border-color:color-mix(in srgb,var(--asc-action) 25%,var(--asc-surface));
+        }
+        ${root} button.btn[data-action]:enabled:hover {
+            background-color:color-mix(in srgb,var(--asc-action) 14%,var(--asc-surface));
+            border-color:var(--asc-action);
+        }
+        ${root} .btn:disabled, ${toggle}:disabled { opacity:.55;cursor:default; }
+        ${root} .btn:focus-visible, ${toggle}:focus-visible { outline:2px solid var(--asc-accent);outline-offset:2px; }
+        ${toggle} {
+            appearance:none;cursor:pointer;flex:none;box-sizing:border-box;vertical-align:middle;
+            width:34px;height:20px;margin:0;padding:0;border:none;border-radius:20px;box-shadow:none;
+            background:#76879e;--asc-knob:10px;
+            background-image:radial-gradient(circle at var(--asc-knob) 50%,white 6.5px,transparent 7.5px)!important;
+        }
+        ${toggle}:checked { background-color:#2865e5;--asc-knob:24px; }
+        ${toggle}::before, ${toggle}::after { content:none!important; }
+        @media (prefers-reduced-motion:no-preference) {
+            ${root} :is(.btn,.asc-help) { transition:background-color .15s,border-color .15s; }
+            ${root} :is(details[open] > summary + *,[role=status][data-tone]:not([hidden])) { animation:asc-reveal .15s ease-out; }
+            @keyframes asc-reveal { from { opacity:.45; } to { opacity:1; } }
+            ${toggle} { transition:background-color .15s; }
+        }
+        @container (max-width:800px) {
+            ${root} .asc-help { width:44px;height:44px; }
+            ${root} .btn { min-height:44px;padding:8px;font-size:13px; }
+        }
+    `;
+}
+
+function createExpandButton(title, getArea, resize, actions = [], tools = null) {
+    const button = E('button', {
+        type: 'button', class: 'btn asc-expand', title: _('Full screen'),
+        'aria-label': _('Full screen'), 'aria-haspopup': 'dialog', click: expand
+    });
+
+    function expand() {
+        const area = getArea();
+        const root = area.closest('.asclash-config, .asclash-log');
+        const exit = E('button', {
+            type: 'button', class: 'btn asc-expand asc-collapse',
+            title: _('Exit full screen'), 'aria-label': _('Exit full screen'),
+            click: closeScreen
+        });
+        const toolbar = E('div', { class: 'asc-screen-toolbar' }, [
+            E('strong', {}, title), exit
+        ]);
+        const controls = E('div', { class: 'asc-screen-actions' });
+        if (actions.length) toolbar.appendChild(controls);
+        const dialog = E('dialog', { class: 'asc-screen', 'aria-label': title }, [toolbar]);
+        root.appendChild(dialog);
+        const viewport = window.visualViewport;
+        const fit = () => {
+            if (viewport) {
+                dialog.style.height = viewport.height + 'px';
+                dialog.style.top = viewport.offsetTop + 'px';
+            }
+            resize?.();
+        };
+        const atEnd = () => area.tagName === 'PRE' && area.scrollHeight - area.clientHeight - area.scrollTop <= 2;
+        const follow = atEnd();
+        const move = (node, parent) => {
+            const marker = document.createComment('asclash');
+            node.before(marker);
+            const top = node.scrollTop;
+            parent.appendChild(node);
+            node.scrollTop = top;
+            return () => {
+                const current = node.scrollTop;
+                marker.replaceWith(node);
+                node.scrollTop = current;
+            };
+        };
+        dialog.showModal();
+        const restore = actions.map(action => move(action, controls));
+        if (tools) restore.push(move(tools, dialog));
+        restore.push(move(area, dialog));
+        viewport?.addEventListener('resize', fit);
+        viewport?.addEventListener('scroll', fit);
+        window.addEventListener('resize', fit);
+        fit();
+        if (follow) area.scrollTop = area.scrollHeight;
+        const observer = new MutationObserver(() => {
+            if (!dialog.isConnected) cleanup();
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        function closeScreen() {
+            const bottom = atEnd();
+            cleanup();
+            if (bottom) area.scrollTop = area.scrollHeight;
+        }
+        function cleanup() {
+            observer.disconnect();
+            viewport?.removeEventListener('resize', fit);
+            viewport?.removeEventListener('scroll', fit);
+            window.removeEventListener('resize', fit);
+            restore.forEach(fn => fn());
+            if (dialog.open) dialog.close();
+            dialog.remove();
+            if (button.isConnected) {
+                resize?.();
+                button.focus({ preventScroll: true });
+            }
+        }
+        dialog.addEventListener('cancel', event => { event.preventDefault(); closeScreen(); });
+        dialog.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !event.isComposing && !dialog.querySelector('dialog[open]')) {
+                event.preventDefault();
+                closeScreen();
+            }
+        }, true);
+    }
+    return button;
+}
+
 function createVersionFooter() {
     const separator = () => E('span', { 'aria-hidden': 'true' }, '·');
     const author = (url, label) => E('a', { href: url, target: '_blank', rel: 'noopener' }, label);
     return E('footer', {
-        style: 'margin-top:20px;padding:10px 0;border-top:1px solid rgba(127,127,127,.22);font-size:12px;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px;'
+        style: 'margin-top:12px;padding:8px 0;border-top:1px solid rgba(127,127,127,.22);font-size:12px;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px;'
     }, [
         E('span', {}, 'ASClash v' + ASCLASH_VERSION),
         separator(),
@@ -732,7 +938,6 @@ function createFaq(id, content) {
     const accent = light ? '#5b368f' : '#d8baff';
     const border = light ? '#8b63bb' : '#a57cd4';
     const tint = light ? 'rgba(91,54,143,.07)' : 'rgba(203,166,255,.08)';
-    const marker = E('span', { 'aria-hidden': 'true' }, '▸');
     const panel = E('div', {
         id,
         style: 'font-size:13px;line-height:1.4;margin:8px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);' +
@@ -742,14 +947,12 @@ function createFaq(id, content) {
     panel.hidden = true;
     const button = E('button', {
         type: 'button', 'aria-expanded': 'false', 'aria-controls': id,
-        style: 'font-size:13px;line-height:1.4;display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid ' +
-            border + ';border-radius:4px;background:' + tint + ';color:' + accent + ';font-weight:600;white-space:nowrap;cursor:pointer;',
+        class: 'asc-help', title: _('FAQ'), 'aria-label': _('FAQ'),
         click: () => {
             panel.hidden = !panel.hidden;
             button.setAttribute('aria-expanded', String(!panel.hidden));
-            marker.textContent = panel.hidden ? '▸' : '▾';
         }
-    }, [marker, E('span', {}, _('FAQ'))]);
+    });
     return { button, panel };
 }
 
@@ -861,6 +1064,8 @@ return L.Class.extend({
     yamlScalar,
     extractSmartGroupNames,
     githubSubnetListKey,
+    viewStyles,
+    createExpandButton,
     createVersionFooter: createVersionFooter,
     createFaq,
     proxyModeLabel,

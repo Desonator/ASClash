@@ -30,8 +30,10 @@ const getServiceStatus = function(fallback) {
 async function runServiceAction(action) {
     const result = await view_asclash_utils.runClashServiceAction(action, serviceAlert.show);
     const running = result ?? await getServiceStatus(null);
-    if (startStopButton && running !== null)
+    if (startStopButton && running !== null) {
         startStopButton.textContent = running ? _('Stop Service') : _('Start Service');
+        startStopButton.setAttribute('data-action', running ? 'stop' : 'start');
+    }
 }
 
 async function toggleService() {
@@ -85,7 +87,7 @@ async function initializeAceEditor(content, readOnly) {
     });
 }
 
-function createSubscriptionProfileCard(cardStyle, urlEnabled) {
+function createSubscriptionProfileCard(urlEnabled) {
     const descriptionStyle = 'font-size:.9em;line-height:1.45;overflow-wrap:anywhere;';
     const helper = '/opt/clash/bin/asclash-config-save';
     const fields = {};
@@ -128,8 +130,8 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
             ])
         ])
     ]);
-    const send = fields.sendHWID = E('input', { type: 'checkbox', disabled: '' });
-    const providers = fields.providerHWID = E('input', { type: 'checkbox', disabled: '' });
+    const send = fields.sendHWID = E('input', { type: 'checkbox', class: 'asclash-switch', disabled: '' });
+    const providers = fields.providerHWID = E('input', { type: 'checkbox', class: 'asclash-switch', disabled: '' });
     const buttons = [];
     function fill(profile) {
         summary.textContent = [
@@ -180,7 +182,7 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
             syncDisabled();
         }
     }
-    buttons.push(E('button', { type: 'button', class: 'btn', disabled: '', click: () => save(false) }, _('Save device profile')));
+    buttons.push(E('button', { type: 'button', class: 'btn', 'data-action': 'save', disabled: '', click: () => save(false) }, _('Save device profile')));
     buttons.push(E('button', { type: 'button', class: 'btn', disabled: '', click: () => save(true) }, _('Restore profile defaults')));
     fs.exec(helper, ['source', 'profile']).then(reply => {
         if (reply.code !== 0) throw new Error(_('Could not load subscription profile'));
@@ -228,12 +230,12 @@ function createSubscriptionProfileCard(cardStyle, urlEnabled) {
     }, [
         marker,
         E('span', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px;min-width:0;' }, [
-            E('strong', {}, '🔑 ' + _('Subscription device profile')),
+            E('strong', {}, _('Subscription device profile')),
             E('span', { 'aria-hidden': 'true', style: 'flex:0 0 2px;height:1.05em;border-radius:2px;background:currentColor;opacity:.38;' }),
             summary
         ])
     ]);
-    return E('section', { id: 'asclash-subscription-profile', style: cardStyle }, [
+    return E('section', { id: 'asclash-subscription-profile' }, [
         E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [
             toggle, faq.button
         ]),
@@ -399,6 +401,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }
             if (activatesSource) {
+                if (action === 'manual') manualSaved(manualContent);
                 progress.showSuccess(_('Configuration applied. Refreshing status…'));
                 window.location.reload();
                 return;
@@ -471,10 +474,10 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         return Object.hasOwn(messages, detail) ? messages[detail] : detail;
     }
     const download = E('button', { type: 'button', class: 'btn', click: run('remote-download') }, _('Download from URL'));
-    const save = E('button', { type: 'button', class: 'btn', click: run('manual-save') }, _('Save local draft'));
+    const save = E('button', { 'data-action': 'save', type: 'button', class: 'btn', click: run('manual-save') }, _('Save local draft'));
     const activateLocal = E('button', { type: 'button', class: 'btn', click: run('manual') }, _('Make configuration active'));
     const activateRemote = E('button', { type: 'button', class: 'btn', click: run('remote') }, _('Make configuration active'));
-    const saveSchedule = E('button', { type: 'button', class: 'btn', click: run('schedule') }, _('Save update schedule'));
+    const saveSchedule = E('button', { 'data-action': 'save', type: 'button', class: 'btn', click: run('schedule') }, _('Save update schedule'));
     const copy = E('button', { type: 'button', class: 'btn', click: () => {
         if (busy || !copyRemote(fields.url.value.trim())) return;
         mode = 'manual';
@@ -510,8 +513,6 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         modeButtons.forEach((button, index) => {
             const selected = index === (remote ? 1 : 0);
             button.setAttribute('aria-pressed', String(selected));
-            button.style.fontWeight = selected ? '700' : '';
-            button.style.borderBottom = selected ? '2px solid currentColor' : '';
         });
         remoteActions.style.display = urlEnabled && remote ? '' : 'none';
         localActions.style.display = remote ? 'none' : '';
@@ -538,11 +539,11 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         ])
     ]);
     const remoteActions = E('div', { style: 'text-align:center;' }, [
-        E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [copy, activateRemote]),
+        E('div', { class: 'asclash-config-buttons' }, [copy, activateRemote]),
         activationAlert.element
     ]);
     const localActions = E('div', { style: 'text-align:center;' }, [
-        E('div', { style: 'display:flex;justify-content:center;gap:8px;flex-wrap:wrap;' }, [...(urlEnabled && additionalLocalButtons.length === 0 ? [save, activateLocal] : additionalLocalButtons)]),
+        E('div', { class: 'asclash-config-buttons' }, [...(urlEnabled && additionalLocalButtons.length === 0 ? [save, activateLocal] : additionalLocalButtons)]),
         previewStatus, editorStatus
     ]);
     fields.url.addEventListener('input', updateControls);
@@ -558,13 +559,6 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     ]));
     const remoteActive = state.mode === 'remote';
     const activeMode = remoteActive ? _('Source configuration is active') : _('Manual configuration is active');
-    const badgeColors = remoteActive
-        ? (light ? 'background:#f4dfea;color:#61344b;' : 'background:#59354a;color:#ffe0ef;')
-        : (light ? 'background:#e9edf8;color:#354469;border:1px solid #a5b1d1;'
-            : 'background:#2c354e;color:#e3eaff;border:1px solid #627298;');
-    const cardStyle = 'box-sizing:border-box;min-width:0;margin:10px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);border-radius:6px;background:' +
-        (light ? '#f9f9f9' : 'rgba(255,255,255,.05)') + ';';
-
     const attempt = state.lastAttempt;
     const attemptMessages = {
         checking: _('Checking the URL source…'),
@@ -587,15 +581,17 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             E('strong', {}, _('Last scheduled check: %s').format(new Date(attempt.started * 1000).toLocaleString())),
             E('div', {}, attemptResult)
         ])] : []),
-        ...(urlEnabled ? [E('div', { role: 'group', 'aria-label': _('Configuration to edit'),
-            style: 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;' }, modeButtons)] : []),
+        ...(urlEnabled ? [
+            E('strong', { id: 'asclash-editor-choice' }, _('Configuration to edit')),
+            E('div', { class: 'asclash-source-switch', role: 'group', 'aria-labelledby': 'asclash-editor-choice' }, modeButtons)
+        ] : []),
         remoteFields,
-        ...(state.profileVisible !== false ? [createSubscriptionProfileCard(cardStyle + 'margin:12px 0 0;', urlEnabled)] : [])
+        ...(state.profileVisible !== false ? [createSubscriptionProfileCard(urlEnabled)] : [])
     ]);
-    const sourceMarker = E('span', { 'aria-hidden': 'true' }, '▸');
+    const sourceMarker = E('span', { class: 'asclash-source-marker', 'aria-hidden': 'true' }, '▸');
     const toggle = E('button', {
         type: 'button', 'aria-controls': body.id, 'aria-expanded': 'false',
-        style: 'display:flex;flex-wrap:wrap;align-items:center;min-width:0;gap:6px 10px;padding:2px 0;border:0;background:transparent;color:inherit;text-align:start;white-space:normal;cursor:pointer;',
+        class: 'asclash-source-title',
         click: () => {
             body.hidden = !body.hidden;
             toggle.setAttribute('aria-expanded', String(!body.hidden));
@@ -603,18 +599,19 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         }
     }, [
         sourceMarker,
-        E('strong', { style: 'font-size:1.1rem;line-height:1.35;font-weight:600;' }, _('Configuration source')),
-        E('span', { 'aria-hidden': 'true', style: 'width:2px;height:1.15em;border-radius:2px;background:currentColor;opacity:.38;' }),
-        E('strong', { style: 'padding:3px 8px;border-radius:4px;' + badgeColors }, activeMode)
+        E('span', {}, [
+            E('b', {}, _('Configuration source')),
+            E('span', { class: 'asclash-source-active' }, activeMode)
+        ])
     ]);
     const heading = urlEnabled || state.profileVisible !== false ? toggle
-        : E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;' }, Array.from(toggle.children).slice(1));
-    const source = E('section', { class: 'cbi-section', style: cardStyle }, [
+        : E('div', { class: 'asclash-source-title' }, Array.from(toggle.children).slice(1));
+    const source = E('section', { class: 'asclash-config-card' }, [
         E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [heading, faq.button]),
         faq.panel,
         body
     ]);
-    const actions = E('div', { style: 'margin:10px 0;' }, [remoteActions, localActions]);
+    const actions = E('div', { class: 'asclash-config-card asclash-config-apply' }, [remoteActions, localActions]);
     return { source, actions, updateControls, showEditorStatus, showActivationStatus: activationAlert.show };
 }
 
@@ -727,7 +724,8 @@ return view.extend({
     render: async function([config, sourceState, manual, remoteDraft, configRevision]) {
         editor = null;
         configApplyButtons = [];
-        serviceAlert = view_asclash_utils.createInlineAlert(view_asclash_utils.isLightTheme());
+        const light = view_asclash_utils.isLightTheme();
+        serviceAlert = view_asclash_utils.createInlineAlert(light);
         let fakeIPBase = null, fakeIPRevision = 0;
         const remoteActive = sourceState.mode === 'remote';
         const urlEnabled = sourceState.urlEnabled === true || remoteActive;
@@ -740,7 +738,7 @@ return view.extend({
         let editorMode = sourceState.mode;
         let manualBuffer = manual ?? (remoteActive ? null : config);
         if (remoteDraft) sourceState.draft = remoteDraft;
-        const editStatus = E('div', { class: 'cbi-section-descr', role: 'status', hidden: '', style: 'margin:0 0 6px;' });
+        const editStatus = E('div', { class: 'asclash-edit-state', role: 'status', hidden: '' });
         let initialManual = manualBuffer ?? '';
         const updateEditStatus = saved => {
             if (saved !== undefined) initialManual = saved;
@@ -836,7 +834,10 @@ return view.extend({
                     progress.showIncomplete(_('The Clash restart could not be confirmed. Check the system log.'));
                     return;
                 }
-                if (startStopButton) startStopButton.textContent = _('Stop Service');
+                if (startStopButton) {
+                    startStopButton.textContent = _('Stop Service');
+                    startStopButton.setAttribute('data-action', 'stop');
+                }
                 if (!waitForLists) {
                     progress.showSuccess(_('Configuration applied. Clash is running.'), 3);
                     return;
@@ -1008,27 +1009,34 @@ return view.extend({
         configApplyButtons.push(E('button', {
             type: 'button',
             class: 'btn',
-            click: saveAndRestartCore,
+            'data-action': 'restart', click: saveAndRestartCore,
             title: _('Restarts Mihomo and reconciles the firewall policy. Active connections must reconnect.')
         }, _('Save & Restart core')));
 
         const additionalLocalButtons = !remoteActive && (manual === null || manual === config) ? configApplyButtons : [];
-        const noticeStyle = 'margin:0 0 8px;padding:6px 8px;border-inline-start:3px solid #1684d6;' +
-            'border-radius:4px;background:rgba(127,127,127,.08);line-height:1.4;overflow-wrap:anywhere;';
-        const remoteNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle });
-        const localNotice = E('div', { class: 'cbi-section-descr', style: noticeStyle }, additionalLocalButtons.length ? [
+        const hintsToggle = E('button', {
+            type: 'button', class: 'asclash-hints-toggle', 'aria-controls': 'asclash-apply-hints',
+            'aria-expanded': 'false',
+            click: () => {
+                const open = hintsToggle.getAttribute('aria-expanded') === 'true';
+                hintsToggle.setAttribute('aria-expanded', String(!open));
+            }
+        }, _('How should I apply changes?'));
+        const remoteNotice = E('div', { class: 'asclash-remote-note' });
+        const hints = E('div', { class: 'asclash-config-hints', id: 'asclash-apply-hints' }, additionalLocalButtons.length ? [
             ...(installed.kind === 'meow' ? [] : [E('div', {}, [
-                E('strong', {}, _('Without restarting')), ' — ',
+                E('strong', {}, _('Without restarting')),
                 _('Rules and groups. Connections stay open.')
             ])]),
             E('div', {}, [
-                E('strong', {}, _('With restart')), ' — ',
+                E('strong', {}, _('With restart')),
                 _('Listeners, TUN, Fake-IP mode or interception. Connections must reconnect.')
             ])
         ] : _('Save a draft for later, or make it active to apply the changes.'));
+        const localNotice = E('div', {}, additionalLocalButtons.length ? [hintsToggle, hints] : [hints]);
         remoteNotice.hidden = !remoteActive;
         localNotice.hidden = remoteActive;
-        const editorTitle = E('h3', { class: 'asclash-editor-title', style: 'margin:0;font-size:1.05em;text-align:left;' });
+        const editorTitle = E('h3', { class: 'asclash-editor-title' });
         function updateEditorTitle() {
             if (editorMode === 'remote') {
                 editorTitle.textContent = remoteDraft ? _('URL configuration preview') : _('Active URL configuration');
@@ -1041,8 +1049,9 @@ return view.extend({
                     editorTitle.textContent += ' · ' + date;
                 }
             } else {
-                const value = (editor?.getValue() ?? manualBuffer ?? '').trim();
-                const modified = value !== initialManual.trim();
+                const yaml = editor?.getValue() ?? manualBuffer ?? '';
+                const value = yaml.trim();
+                const modified = yaml !== initialManual && yaml.replace(/\r\n/g, '\n') !== initialManual.replace(/\r\n/g, '\n');
                 const draft = remoteActive || value !== (editorBaseConfig ?? '').trim();
                 editorTitle.textContent = modified || draft ? _('Local draft') : _('Local configuration');
                 editStatus.textContent = modified ? _('Unsaved changes') : draft ? _('Saved draft · not applied') : '';
@@ -1203,13 +1212,156 @@ return view.extend({
         fakeIPMode.addEventListener('change', () => { if (fakeIPBase !== null) showFakeIPPreview(); });
         const fakeIPActions = E('div', { class: 'asclash-editor-actions' }, [fakeIPPreview, fakeIPMode]);
         fakeIPActions.hidden = !sourceState.fakeIPAssistant || editorMode !== 'manual';
-        const editorSection = E('section', { class: 'cbi-section', style: 'min-width:0;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:6px;' }, [
-            E('style', {}, `
-                .asclash-editor-header {
-                    display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;
-                    gap:6px 12px;margin-bottom:8px;
+        function symbol(pathData) {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            const path = document.createElementNS(svg.namespaceURI, 'path');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            path.setAttribute('d', pathData);
+            svg.appendChild(path);
+            return E('span', { class: 'asclash-config-symbol', 'aria-hidden': 'true' }, svg);
+        }
+        const style = E('style', {}, view_asclash_utils.viewStyles('.asclash-config', '.asclash-config-card', light) + `
+                .asclash-config {
+                    --cfg-card:${light ? '#fff' : '#1b2533'};
+                    --cfg-ink:${light ? '#172639' : '#eff5ff'};
+                    --cfg-sub:${light ? '#52657c' : '#acbdd3'};
+                    --cfg-edge:${light ? '#dce4ee' : '#38495e'};
+                    --cfg-bg:${light ? '#f2f5fa' : '#101925'};
+                    --cfg-blue:${light ? '#225ac9' : '#8abaff'};
+                    --cfg-green:${light ? '#087654' : '#60dcb3'};
+                    --cfg-purple:${light ? '#7650c8' : '#c3aaff'};
+                    --cfg-warn:${light ? '#945200' : '#ffca72'};
+                    container:as-config / inline-size;min-width:0;overflow-wrap:anywhere;
+                    color:var(--cfg-ink);
                 }
+                .asclash-config [hidden] { display:none!important; }
+                .asclash-config :is(h2,h3) {
+                    color:inherit;font:var(--asc-section);letter-spacing:normal;
+                    margin:0;border:0;padding:0;background:none;
+                }
+                .asclash-config h2 { font:var(--asc-title); }
+                .asclash-config .cbi-section-descr { color:var(--cfg-sub); }
+                .asclash-config :is(select,.cbi-input-text) {
+                    box-sizing:border-box;max-width:100%;min-width:0;min-height:32px;
+                    padding:5px 10px;background:var(--cfg-card);color:var(--cfg-ink);
+                    border:1px solid var(--cfg-edge);border-radius:9px;box-shadow:none;text-shadow:none;
+                    font:500 13px/1.35 system-ui,sans-serif;
+                }
+                .asclash-config :is(button,input,select,summary):focus-visible { outline:2px solid var(--cfg-blue);outline-offset:2px; }
+                .asclash-config :is(button,input,select):disabled { opacity:.55;cursor:default; }
+                .asclash-config .btn.cbi-button-action { background:#235cce;color:#fff;border-color:transparent; }
+                .asclash-config .asclash-config-top,.asclash-config-heading,.asclash-config-service,
+                .asclash-editor-header,.asclash-config-buttons {
+                    display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;
+                }
+                .asclash-config-heading { flex:1 1 250px;gap:8px;flex-wrap:nowrap; }
+                .asclash-config-heading small { display:block;font-size:12px;color:var(--cfg-sub);margin-top:3px; }
+                .asclash-config-symbol {
+                    display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:10px;
+                    color:var(--cfg-blue);background:color-mix(in srgb,currentColor 11%,transparent);
+                }
+                .asclash-config-symbol svg { width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linejoin:round;stroke-linecap:round; }
+                .asclash-config-service .btn:first-child { color:var(--cfg-blue); }
+                .asclash-config .asclash-source-title {
+                    display:flex;align-items:center;gap:10px;width:100%;min-width:0;padding:0;border:none;background:none;
+                    text-align:start;white-space:normal;color:inherit;box-shadow:none;text-shadow:none;font:inherit;
+                }
+                .asclash-config button.asclash-source-title { cursor:pointer; }
+                .asclash-source-title .asclash-config-symbol { color:var(--cfg-green); }
+                .asclash-source-marker { order:1;margin-left:auto;color:var(--cfg-sub); }
+                .asclash-source-title b { font:var(--asc-section); }
+                .asclash-source-active { display:flex;align-items:center;gap:7px;color:var(--cfg-green);font-weight:500;font-size:12px;margin-top:3px; }
+                .asclash-source-active::before { content:'';background:currentColor;width:7px;height:7px;flex:none;border-radius:50%; }
+                .asclash-config #asclash-source-fields { margin-top:10px;border-top:1px solid var(--cfg-edge);padding-top:10px; }
+                .asclash-source-switch { display:flex;gap:4px;padding:4px;background:var(--cfg-bg);border-radius:10px;margin-top:6px; }
+                .asclash-config .asclash-source-switch button { flex:1;background:transparent;border-color:transparent;color:var(--cfg-sub); }
+                .asclash-config .asclash-source-switch [aria-pressed=true] {
+                    background:var(--cfg-card);border-color:var(--cfg-edge);color:var(--cfg-blue);box-shadow:0 2px 4px #132c4a08;
+                }
+                .asclash-config #asclash-subscription-profile {
+                    margin-top:10px;padding:8px 10px;border-radius:11px;min-width:0;background:var(--cfg-bg);
+                }
+                .asclash-config #asclash-subscription-fields { border-top:1px solid var(--cfg-edge);padding-top:12px; }
+                .asclash-config #asclash-subscription-fields label { font-weight:500;color:var(--cfg-ink); }
+                .asclash-config #asclash-subscription-fields input[type=checkbox] {
+                    margin:4px 7px 4px 0;
+                }
+                .asclash-config #asclash-subscription-fields details { background:var(--cfg-card); }
+                .asclash-editor-header { gap:10px;margin-bottom:8px; }
+                .asclash-editor-header .asclash-config-symbol { color:var(--cfg-purple); }
                 .asclash-editor-title { min-width:0;overflow-wrap:anywhere; }
+                .asclash-config .asclash-edit-state { color:var(--cfg-warn);font-size:12px;font-weight:600; }
+                .asclash-config .asclash-hints-toggle {
+                    display:none;color:var(--cfg-blue);font:500 13px/1.4 system-ui,sans-serif;
+                    border:0;background:transparent;cursor:pointer;min-height:42px;padding:0;text-align:start;
+                }
+                .asclash-hints-toggle::after { content:' ▾'; }
+                .asclash-hints-toggle[aria-expanded=true]::after { content:' ▴'; }
+                .asclash-config .asclash-config-hints {
+                    display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));
+                    gap:8px;margin-bottom:8px;color:var(--cfg-sub);font-size:12px;
+                }
+                .asclash-config-hints > div,.asclash-config .asclash-remote-note {
+                    padding:7px 10px;background:var(--cfg-bg);border-radius:9px;
+                }
+                .asclash-config-hints strong { display:block;color:var(--cfg-ink);margin-bottom:3px; }
+                .asclash-config .asclash-remote-note { margin:0 0 12px;color:var(--cfg-sub); }
+                .asc-yaml-panel { margin:4px 0; }
+                .asc-yaml-panel summary { cursor:pointer;color:var(--asc-accent);font:var(--asc-label);padding:5px 0; }
+                .asc-yaml-panel summary small { float:right;color:var(--cfg-sub);font:12px/1.5 system-ui; }
+                .asc-yaml-tools { display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;margin:5px 0; }
+                .asc-yaml-tools input { flex:1 1 140px;min-width:0;border-radius:7px;padding:5px 8px;border:1px solid var(--asc-border);background:var(--asc-surface);color:var(--asc-text); }
+                .asc-yaml-tools .btn[aria-pressed=true] { color:white;background:#245bcc; }
+                .asclash-config dialog.asc-yaml-diff { width:min(94vw,1100px);max-height:85dvh;overflow:auto;border-radius:10px;background:var(--asc-surface);color:var(--asc-text);border:1px solid var(--asc-border); }
+                .asc-yaml-diff::backdrop { background:#10192599; }
+                .asc-yaml-panes { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px;margin-top:10px; }
+                .asc-yaml-panes pre { white-space:pre-wrap;overflow-wrap:anywhere;padding:8px;background:#cb405417;color:inherit;font:12px/1.5 monospace; }
+                .asc-yaml-panes > div + div pre { background:#23af741a; }
+                @container (max-width:600px) {
+                    .asc-yaml-tools input { font-size:16px;min-height:44px;flex-basis:55%; }
+                    .asc-yaml-tools .btn { flex-grow:1; }
+                    .asc-yaml-panel summary { padding:10px 0; }
+                }
+                .asclash-config #editor {
+                    /* Keep ACE's internal scrollbar layers below the sticky action bar. */
+                    isolation:isolate;
+                    position:relative;width:100%;height:clamp(280px,56vh,900px);height:clamp(260px,56dvh,900px);
+                    box-sizing:border-box;overflow:hidden;border:1px solid var(--cfg-edge);border-radius:10px;
+                    background:var(--cfg-bg);
+                }
+                .asclash-config #editor:focus-within { border-color:var(--cfg-blue); }
+                .asclash-config .asclash-config-apply {
+                    position:sticky;bottom:0;z-index:5;padding:6px 12px calc(6px + env(safe-area-inset-bottom,0px));
+                    max-height:42vh;max-height:42dvh;overflow:auto;box-shadow:0 -4px 18px #162c4810;
+                }
+                .asclash-config-buttons { justify-content:center; }
+                .asclash-config .asclash-apply-status[data-tone=error] { border-color:#cf3447;background:rgba(207,52,71,.10); }
+                @container as-config (max-width:800px) {
+                    .asclash-config .asclash-config-apply { padding:5px 7px calc(5px + env(safe-area-inset-bottom,0px)); }
+                    .asclash-config-service { flex:1 1 100%;gap:6px; }
+                    .asclash-config-service .btn,.asclash-config-buttons .btn { flex:1 1 110px; }
+                    .asclash-config .asclash-editor-actions { flex-basis:100%;margin:0; }
+                    .asclash-config .asclash-editor-actions > * { flex:1 1 120px; }
+                    .asclash-config :is(.cbi-input-text,select) { min-height:44px; }
+                    .asclash-config .asclash-config-apply .asclash-apply-status {
+                        padding:5px 8px;margin-top:5px;font-size:12px;
+                    }
+                    .asclash-config .asclash-config-buttons { gap:6px; }
+                    .asclash-config .asclash-config-buttons .btn { padding:5px 6px; }
+                }
+                @container as-config (max-width:480px) {
+                    .asclash-config .asclash-config-service .btn:first-child { flex-basis:100%; }
+                    .asclash-config .asclash-hints-toggle { display:block; }
+                    .asclash-config .asclash-hints-toggle[aria-expanded=false] + .asclash-config-hints { display:none; }
+                    .asclash-config .asclash-config-hints { gap:5px; }
+                    .asclash-config .asclash-editor-header { margin-bottom:3px; }
+                    .asclash-config #editor { height:clamp(230px,48dvh,600px); }
+                    .asclash-config-hints > div { padding:7px 10px; }
+                    .asclash-config .asclash-editor-actions > * { flex-basis:100%; }
+                    .asclash-config :is(.cbi-input-text,select) { font-size:16px; }
+                    .asclash-config .asclash-source-switch button { padding:6px; }
+                    .asclash-config #asclash-source-fields .btn { flex-grow:1; }
+                }
                 .asclash-editor-actions { margin-inline-start:auto;min-width:0; }
                 .asclash-editor-actions:not([hidden]) { display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px 6px; }
                 .asclash-editor-actions .btn { max-width:100%;white-space:normal; }
@@ -1254,11 +1406,67 @@ return view.extend({
                 .asclash-fakeip-scroll code { white-space:normal;overflow-wrap:anywhere; }
                 .asclash-fakeip-reason { margin-top:2px; }
 
-            `),
-            E('div', { class: 'asclash-editor-header' }, [editorTitle, fakeIPActions]),
-            editStatus, localNotice, remoteNotice, fakeIPNotice,
-            E('div', { id: 'editor', style: 'width:100%;height:clamp(280px,62vh,900px);' })
+        `);
+        const locationText = E('small', {});
+        const matchText = E('span', { role: 'status' });
+        const findText = E('input', { type: 'search', placeholder: _('Find in YAML'), 'aria-label': _('Find in YAML') });
+        function findYaml(backwards) {
+            if (!editor || !findText.value) return;
+            const range = editor.find(findText.value, { backwards, wrap: true, regExp: false, caseSensitive: false });
+            matchText.textContent = range ? '' : _('No matches');
+        }
+        findText.addEventListener('keydown', event => {
+            if (event.key === 'Enter') { event.preventDefault(); findYaml(event.shiftKey); }
+        });
+        findText.addEventListener('input', () => { matchText.textContent = ''; });
+        const wrapLines = E('button', { type: 'button', class: 'btn', 'aria-pressed': 'false', click: () => {
+            if (!editor) return;
+            const wrap = !editor.session.getUseWrapMode();
+            editor.session.setUseWrapMode(wrap);
+            wrapLines.setAttribute('aria-pressed', String(wrap));
+        } }, _('Wrap lines'));
+        const compare = E('button', { type: 'button', class: 'btn', click: () => {
+            if (!editor) return;
+            const saved = (editorMode === 'manual' ? initialManual : config).replace(/\r\n/g, '\n').split('\n');
+            const shown = editor.getValue().replace(/\r\n/g, '\n').split('\n');
+            let start = 0, end = 0;
+            const limit = Math.min(saved.length, shown.length);
+            while (start < limit && saved[start] === shown[start]) start++;
+            while (end < limit - start && saved[saved.length - end - 1] === shown[shown.length - end - 1]) end++;
+            const pane = (title, lines) => E('div', {}, [
+                E('strong', {}, title),
+                E('pre', {}, lines.slice(start, lines.length - end).map((line, i) => (start + i + 1) + '  ' + line).join('\n') || '—')
+            ]);
+            const dialog = E('dialog', { class: 'asc-yaml-diff', 'aria-label': _('Compare with saved') }, [
+                E('button', { class: 'btn', type: 'button', click: () => dialog.close() }, _('Close comparison')),
+                start === Math.max(saved.length, shown.length) ? E('p', {}, _('No differences')) :
+                    E('div', { class: 'asc-yaml-panes' }, [pane(_('Saved YAML'), saved), pane(_('Current YAML'), shown)])
+            ]);
+            compare.parentElement.appendChild(dialog);
+            dialog.addEventListener('close', () => dialog.remove(), { once: true });
+            dialog.showModal();
+        } }, _('Compare with saved'));
+        const tools = E('details', { class: 'asc-yaml-panel' }, [
+            E('summary', {}, [_('YAML tools'), locationText]),
+            E('div', { class: 'asc-yaml-tools' }, [
+            findText,
+            E('button', { class: 'btn', type: 'button', title: _('Previous match'), 'aria-label': _('Previous match'), click: () => findYaml(true) }, '↑'),
+            E('button', { class: 'btn', type: 'button', title: _('Next match'), 'aria-label': _('Next match'), click: () => findYaml(false) }, '↓'),
+                wrapLines, compare, matchText
+            ])
         ]);
+        tools.open = window.innerWidth > 800;
+        const editorSection = E('section', { class: 'asclash-config-card' }, [
+            E('div', { class: 'asclash-editor-header' }, [
+                symbol('M8 6l-6 6 6 6m8-12 6 6-6 6M14 3l-4 18'),
+                E('div', {}, [editorTitle, editStatus]),
+                view_asclash_utils.createExpandButton('YAML', () => editorSection.querySelector('#editor'), () => editor?.resize(true), [], tools),
+                fakeIPActions
+            ]),
+            localNotice, remoteNotice, fakeIPNotice, tools,
+            E('div', { id: 'editor' })
+        ]);
+        const emptyEditor = E('p', { class: 'asclash-config-card', hidden: '', role: 'status' });
         function pickMode(mode) {
             if (mode !== editorMode) finishFakeIPPreview(false);
             if (editorMode === 'manual' && editor && manualBuffer !== null) manualBuffer = editor.getValue();
@@ -1266,6 +1474,10 @@ return view.extend({
             fakeIPActions.hidden = !sourceState.fakeIPAssistant || mode !== 'manual';
             const remote = mode === 'remote';
             editorSection.hidden = remote ? !remoteActive && !remoteDraft : manualBuffer === null;
+            emptyEditor.hidden = !editorSection.hidden;
+            if (editorSection.hidden) emptyEditor.textContent = remote
+                ? _('Download a configuration from the URL to preview it here.')
+                : _('Copy the URL configuration to the local editor to start a draft.');
             remoteNotice.hidden = !remote;
             localNotice.hidden = remote;
             if (editor) {
@@ -1291,6 +1503,7 @@ return view.extend({
                 remoteDraft = draft;
                 sourceState.draft = draft;
                 editorSection.hidden = false;
+                emptyEditor.hidden = true;
                 remoteNotice.hidden = false;
                 localNotice.hidden = true;
                 if (editor) {
@@ -1309,40 +1522,31 @@ return view.extend({
                 return true;
             }, additionalLocalButtons, () => fakeIPBase !== null, fakeIPControls);
         updateConfigControls = sourcePanel.updateControls;
-        const view = E([
-            E('div', {
-                'style': 'margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;'
-            }, [
-                E('div', { style: 'display:flex;align-items:center;gap:10px;' }, [
-                    E('h2', { style: 'margin:0;' }, _('Clash Configuration')),
-                    E('span', { 'aria-hidden': 'true', style: 'width:2px;height:1.1em;background:currentColor;opacity:.38;border-radius:2px;' }),
-                    E('span', { role: 'img', 'aria-label': kernelLabel, title: kernelLabel }, [coreIdentity.coreIcon(installed.kind)])
+        sourcePanel.source.querySelector('.asclash-source-title').prepend(
+            symbol('M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2'));
+        restartButton = E('button', { 'data-action': 'restart', type: 'button', class: 'btn', click: restartService }, _('Restart Service'));
+        startStopButton = E('button', { type: 'button', class: 'btn', 'data-action': running ? 'stop' : 'start', click: toggleService },
+            running ? _('Stop Service') : _('Start Service'));
+        const view = E('div', { class: 'asclash-config' }, [
+            style,
+            E('div', { class: 'asclash-config-card asclash-config-top' }, [
+                E('div', { class: 'asclash-config-heading' }, [
+                    symbol('M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h4'),
+                    E('div', {}, [
+                        E('h2', {}, _('Clash Configuration')),
+                        E('small', {}, [coreIdentity.coreIcon(installed.kind), ' ', kernelLabel])
+                    ])
                 ]),
-                E('div', {
-                    'style': 'margin-left:auto;display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;column-gap:8px;row-gap:6px;'
-                }, [
-                    E('button', {
-                        type: 'button',
-                        class: 'btn',
-                        click: dashboard.openDashboard,
-                        style: 'margin:0 8px 0 0;'
-                    }, _('Open Dashboard')),
-                    (restartButton = E('button', {
-                        'class': 'btn',
-                        'click': restartService,
-                        'style': 'margin:0 8px 0 0;'
-                    }, _('Restart Service'))),
-                    (startStopButton = E('button', {
-                        'class': 'btn',
-                        'click': toggleService,
-                        'style': 'margin:0;'
-                    }, running ? _('Stop Service') : _('Start Service')))
+                E('div', { class: 'asclash-config-service' }, [
+                    E('button', { type: 'button', class: 'btn', click: dashboard.openDashboard }, _('Open Dashboard')),
+                    restartButton, startStopButton
                 ])
             ]),
             serviceAlert.element,
             sourcePanel.source,
-            sourcePanel.actions,
             editorSection,
+            emptyEditor,
+            sourcePanel.actions,
             view_asclash_utils.createVersionFooter()
         ]);
 
@@ -1352,6 +1556,38 @@ return view.extend({
                 editor.setReadOnly(editorMode === 'remote');
                 editor.setValue(editorMode === 'remote' ? (remoteDraft?.yaml ?? config) : (manualBuffer ?? ''), -1);
             }
+            // Keep both ends of ACE visible above the sticky action bar on narrow screens.
+            editor.on('focus', () => {
+                const area = editorSection.querySelector('#editor');
+                if (!area) return; // The same Ace node is in the full-screen dialog.
+                const bounds = area.getBoundingClientRect();
+                if (bounds.bottom > sourcePanel.actions.getBoundingClientRect().top || bounds.top < 0)
+                    area.scrollIntoView({ block: 'center' });
+            });
+            function updateCursor() {
+                const pos = editor.getCursorPosition();
+                locationText.textContent = _('Line %d · Column %d').format(pos.row + 1, pos.column + 1);
+            }
+            updateCursor();
+            editor.selection.on('changeCursor', updateCursor);
+            wrapLines.setAttribute('aria-pressed', String(editor.session.getUseWrapMode()));
+            const guard = event => {
+                if (!view.isConnected) return;
+                const value = editorMode === 'manual' ? fakeIPBase ?? editor.getValue() : manualBuffer;
+                if (value != null && value.replace(/\r\n/g, '\n') !== initialManual.replace(/\r\n/g, '\n')) {
+                    event.preventDefault();
+                    event.returnValue = '';
+                }
+            };
+            window.addEventListener('beforeunload', guard);
+            const cleanup = new MutationObserver(() => {
+                if (!view.isConnected) {
+                    window.removeEventListener('beforeunload', guard);
+                    cleanup.disconnect();
+                }
+            });
+            for (let node = view.parentElement; node; node = node.parentElement)
+                cleanup.observe(node, { childList: true });
             editor.session.on('change', () => { if (editorMode === 'manual') updateEditStatus(); });
         });
 

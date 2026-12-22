@@ -75,7 +75,7 @@ function checkUnavailableInterfaceSelection() {
     const labels = new Map();
     const createElement = (tag, attrs, children) => {
         const node = { ...attrs, style: {}, appendChild() {}, addEventListener() {} };
-        if (tag === 'input') checkboxes.push(node);
+        if (tag === 'input' && attrs.type === 'checkbox') checkboxes.push(node);
         if (tag === 'label') labels.set(attrs.for, children[1]);
         if (tag === 'span') node.textContent = children;
         return node;
@@ -102,6 +102,14 @@ function checkUnavailableInterfaceSelection() {
         checkbox.checked = false;
         assert.deepEqual(checkboxes.filter(box => box.checked).map(box => box.value), [selected[0]]);
     }
+    checkboxes.length = 0;
+    const many = Array.from({ length: 256 }, (_, i) => createInterfaceEntry('eth0.' + i));
+    createInterfaceSelector([...available, ...many, many[0]], ['br-lan', 'eth0.255'], {
+        ...settings, mode: 'explicit', autoDetectLan: true, detectedLan: 'br-lan'
+    });
+    assert.equal(checkboxes.length, 260);
+    assert.deepEqual(checkboxes.filter(box => box.checked).map(box => box.value), ['br-lan', 'eth0.255']);
+    assert.deepEqual(checkboxes.filter(box => box.disabled).map(box => box.value), ['br-lan']);
 }
 
 checkUnavailableInterfaceSelection();
@@ -131,6 +139,7 @@ function checkRapidInterfaceModeSwitch() {
     const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
     new Function(...Object.keys(dependencies),
         section('function interfacesForMode(', 'async function saveSettings(') +
+        section('function setAutomaticInterface(', 'function settingsFaq(') +
         section('function updateInterfaceCheckboxes(', 'return view.extend(') +
         section('        const modeRadios =', '        let restartPending ='))(...Object.values(dependencies));
 
@@ -166,6 +175,7 @@ async function checkSettingsRestart() {
         setTimeout: resolve => resolve(),
         _: value => value.includes('%s') ? { format: detail => value.replace('%s', detail) } : value,
         E: (_tag, attrs) => attrs,
+        updateDraft() { assert.equal(mocks.saveButton.disabled, false); },
         saveButton: { disabled: false },
         serviceAlert: { show: (text, tone) => alerts.push({ text, tone }) },
         view_asclash_utils: { runClashServiceAction: async (action, show) => {
@@ -225,11 +235,14 @@ async function checkSettingsRestart() {
 function checkInterfaceClearPlacement() {
 	const start = source.indexOf('        const clearButton =');
 	const end = source.indexOf('        function updateCurrentStatus(', start);
-	const entries = [false, true].map(automatic => ({
-		checked: true,
-		nextElementSibling: { querySelector: () => automatic, style: { borderColor: automatic ? 'auto' : 'selected' } }
-	}));
+	const entries = [
+		{ checked: true, parentElement: { hidden: false } },
+		{ checked: true, disabled: true },
+		{ checked: true, parentElement: { hidden: true } }
+	];
+	let refreshed = false;
 	const selector = {
+		dispatchEvent(event) { refreshed = event.type === 'asclash-settings-summary-change'; },
 		querySelectorAll(query) {
 			assert.equal(query, 'input[type="checkbox"]:checked');
 			return entries.filter(entry => entry.checked);
@@ -247,8 +260,8 @@ function checkInterfaceClearPlacement() {
 	assert.deepEqual(actions.children.find(child => child.attrs.class === 'asclash-settings-actions')
 		.children.map(button => button.children), ['Save Settings', 'Restart Service']);
 	selector.clear.children.attrs.click();
-	assert.deepEqual(entries.map(entry => [entry.checked, entry.nextElementSibling.style.borderColor]),
-		[[false, 'default'], [false, 'auto']]);
+	assert.deepEqual(entries.map(entry => entry.checked), [false, true, true]);
+	assert.ok(refreshed);
 }
 
 async function checkFlowOffloadControls() {

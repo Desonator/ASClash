@@ -11,8 +11,9 @@ const utils = fs.readFileSync(path.join(__dirname,
     '../luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/utils.js'), 'utf8');
 const logUtils = vm.runInNewContext(utils.slice(utils.indexOf('function unescapeLogString'), utils.indexOf('function stripClashLogPrefix')) +
     utils.slice(utils.indexOf('const proxyModeLabels'), utils.indexOf('const callServiceList')) +
-    '\n({ clashLogSources, parseClashLogEntry, isClashLogError, isClashLogWarning, formatClashLogMessage })',
-    { _: message => message });
+    utils.slice(utils.indexOf('function viewStyles('), utils.indexOf('function createVersionFooter(')) +
+    '\n({ viewStyles, createExpandButton, clashLogSources, parseClashLogEntry, isClashLogError, isClashLogWarning, formatClashLogMessage })',
+    { _: message => message, E: (tag, attrs) => ({ tag, attrs }) });
 const prefix = 'Tue Dec  8 21:13:06 2026 daemon.info ';
 const rule = prefix + 'clash-rules[$]: Firewall policy applied';
 const currentRule = prefix + 'clash-rules[123]: Firewall policy applied';
@@ -25,7 +26,7 @@ let callback;
 let register;
 let removed;
 let feedback;
-let output;
+let output, search, count, state, pause, copy, copied;
 const filters = [];
 const view = vm.runInNewContext(`
     (function () {
@@ -47,15 +48,27 @@ const view = vm.runInNewContext(`
     setTimeout(fn) { register = fn; },
     queueMicrotask,
     document: { hidden: false },
-    view_asclash_utils: { ...logUtils, createVersionFooter: () => ({}) },
-    _: message => ({ toString: () => message, format: value => message.replace('%s', value) }),
+    navigator: { clipboard: { writeText: async text => { copied = text; } } },
+    view_asclash_utils: { ...logUtils, isLightTheme: () => true, createVersionFooter: () => ({}) },
+    _: message => ({ toString: () => message, format: (...values) => message.replace(/%[sd]/g, () => values.shift()) }),
     E(tag, attrs, children) {
         const node = { isConnected: true, attrs, children, textContent: '', scrollHeight: 500, clientHeight: 100, scrollTop: 0,
+            value: '', setAttribute(key, value) { this.attrs[key] = value; },
+            replaceChildren(...nodes) {
+                const text = item => Array.isArray(item) ? item.map(text).join('') :
+                    typeof item === 'string' ? item : text(item?.children || '');
+                this.textContent = text(nodes);
+            },
             addEventListener(name, fn) { this[name] = fn; } };
         if (tag === 'select') {
             node.value = children[0].attrs.value;
             filters.push(node);
         }
+        if (tag === 'input') search = node;
+        if (tag === 'button' && attrs['aria-pressed']) pause = node;
+        if (tag === 'button' && attrs.disabled) copy = node;
+        if (attrs.class === 'asclash-log-state') state = node;
+        if (attrs.class === 'asclash-log-count') count = node;
         if (tag === 'pre') output = node;
         if (attrs.role === 'status') feedback = node;
         return node;
@@ -73,8 +86,11 @@ const view = vm.runInNewContext(`
     error = true;
     await callback();
     assert.match(feedback.textContent, /RPC unavailable/);
+    assert.equal(state.attrs['data-state'], 'error');
+    assert.match(output.textContent, /Firewall policy applied/);
     error = false;
     await callback();
+    assert.equal(state.attrs['data-state'], 'live');
     assert.equal(feedback.textContent, '');
     assert.equal(output.textContent.match(/Firewall policy applied/g)?.length, 2);
     root.isConnected = false;
@@ -113,6 +129,10 @@ const view = vm.runInNewContext(`
     await callback();
     assert.match(output.textContent, /\[WARNING\] Core warning/);
     assert.doesNotMatch(output.textContent, /Core trace|Lookalike source/);
+    levelFilter.value = 'warnings';
+    levelFilter.change();
+    assert.match(output.textContent, /Core warning/);
+    assert.doesNotMatch(output.textContent, /Failed operation|Firewall policy applied/);
     levelFilter.value = 'error';
     levelFilter.change();
     assert.match(output.textContent, /\[asclash-fw4\] \[ERR\]/);
@@ -121,6 +141,29 @@ const view = vm.runInNewContext(`
     sourceFilter.change();
     assert.match(output.textContent, /\[asclash-config-source\] \[ERR\]/);
     assert.doesNotMatch(output.textContent, /asclash-fw4/);
+    pause.attrs.click();
+    assert.equal(pause.attrs['data-action'], 'resume');
+    assert.equal(state.attrs['data-state'], 'paused');
+    const beforeSearch = reads;
+    search.value = '  ASCLASH-CONFIG-SOURCE ';
+    search.input();
+    assert.match(output.textContent, /asclash-config-source/);
+    assert.match(count.textContent, /^Showing 1 of /);
+    await copy.attrs.click();
+    assert.equal(copied, output.textContent);
+    search.value = '.*';
+    search.input();
+    assert.equal(copy.disabled, true);
+    assert.match(count.textContent, /^Showing 0 of /);
+    search.value = '';
+    search.input();
+    assert.equal(copy.disabled, false);
+    await callback();
+    assert.equal(reads, beforeSearch);
+    pause.attrs.click();
+    assert.equal(pause.attrs['data-action'], 'pause');
+    assert.equal(state.attrs['data-state'], 'live');
+    assert.equal(reads, beforeSearch + 1);
     const parse = vm.runInNewContext(source.slice(0, source.indexOf('return view.extend(')) + '\nlatestClashLogLines',
         { view_asclash_utils: logUtils });
     const history = parse(Array.from({ length: 405 }, (_, i) => prefix + 'clash[123]: message ' + i).join('\n'));

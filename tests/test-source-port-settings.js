@@ -30,35 +30,31 @@ function E(tag, attrs, content) {
 const translate = s => s.includes('%s') ? { format: arg => s.replace('%s', arg) } : s;
 const create = new Function('E', '_', 'settingsFaq', 'readSettingsSnapshot', 'view_asclash_utils',
     'IntersectionObserver', 'document', 'getComputedStyle', 'ResizeObserver', 'window',
-    `const PANEL_BORDER_ITEM = '#444', PANEL_ITEM_BG = '#222', PANEL_TEXT = '#ddd', SETTINGS_SUBHEADING_STYLE = '';
+    `const requestAnimationFrame = callback => window.mount = callback;
+    const MutationObserver = class { observe() {} disconnect() {} };
+    const PANEL_BORDER_ITEM = '#444', PANEL_ITEM_BG = '#222', PANEL_TEXT = '#ddd', SETTINGS_SUBHEADING_STYLE = '';
     const PANEL_BORDER = '#666', PANEL_MUTED_TEXT = '#999', SETTINGS_DESCRIPTION_STYLE = '';
     const settingsCardStyle = () => 'margin:10px;';
+    ${slice('function normalizeDhcpIPv4', 'async function getPermanentDhcpDevices')}
     ${slice('function normalizeDirectSourcePorts', 'async function loadSettings')}
-    ${slice('function renderSettingsLayout', 'function uniqueGithubSubnetLists')}
+    ${slice('function settingsIcon', 'function uniqueGithubSubnetLists')}
     ${slice('function uniqueGithubSubnetLists', 'function updateDiagnosticsMenu')}
     ${slice('function bindInstantPreference', 'function updateInterfaceCheckboxes')}
     return { createDirectSourcePortsSection, createDirectSubnetsSection, renderSettingsLayout, renderQuicPolicyStatus,
         revealSettingsField, createAdditionalSettings };`);
 const faq = (id, heading, details) => E('section', { id }, [heading, details]);
-let observed, changeVisibility, resizeTarget, resizeHeader, scroll;
-const win = {
-    addEventListener(name, callback) { assert.equal(name, 'scroll'); scroll = callback; },
-    removeEventListener() { scroll = null; }
-};
+let resizeHeader;
+const win = { addEventListener(name, fn) { this[name] = fn; }, removeEventListener(name) { delete this[name]; } };
 const header = { offsetHeight: 42 };
 const headerStyle = { position: 'sticky', top: '0px' };
-class IntersectionObserver {
-    constructor(callback) { changeVisibility = callback; }
-    observe(marker) { observed = marker; }
-}
 class ResizeObserver {
     constructor(callback) { resizeHeader = callback; }
-    observe(target) { resizeTarget = target; }
-    disconnect() { resizeTarget = null; }
+    observe() {}
+    disconnect() {}
 }
-const controls = create(E, translate, faq, undefined, { ...utils, isLightTheme: () => false }, IntersectionObserver,
-    { querySelector(selector) { assert.equal(selector, 'body > header'); return header; } },
-    element => element === header ? headerStyle : { scrollMarginTop: '106px' }, ResizeObserver, win);
+const controls = create(E, translate, faq, undefined, { ...utils, isLightTheme: () => false }, undefined,
+    { createElementNS: (_, name) => E(name), querySelector() { return header; } },
+    () => headerStyle, ResizeObserver, win);
 function find(node, predicate) {
     if (typeof node !== 'object' || node === null) return undefined;
     if (predicate(node)) return node;
@@ -71,62 +67,60 @@ const devices = E('section', { id: 'devices-card' }, 'Devices');
 const apply = E('div', { id: 'save-and-restart' });
 const footer = E('footer');
 const page = controls.renderSettingsLayout([
-    { key: 'bypass', title: 'Traffic that bypasses the core', description: 'Device, subnet and port rules',
-        selected: () => ['Source ports: ' + view.countPorts()], content: [devices, network, github, view.element] },
+    { key: 'bypass', title: 'Traffic that bypasses the core', content: [devices, network, github, view.element] },
     { key: 'apply', title: 'Saving and restarting', content: [apply] }
 ], footer);
-const [marker, navigation, bypassGroup, applyGroup, pageFooter] = page.children;
-const shortcut = navigation.children[0].children[0];
-assert.deepEqual(shortcut.children.map(option => option.attrs.value), ['', 'bypass', 'apply']);
-assert.equal(observed, marker);
-assert.ok(Object.hasOwn(navigation.attrs, 'hidden'));
-marker.isConnected = true;
+const [navigation, bypassGroup, applyGroup, pageFooter] = page.children;
+const shortcut = navigation.children[0];
+assert.equal(navigation.children.length, 1, 'Sticky actions need no shortcut');
+assert.equal(shortcut.attrs['aria-controls'], 'asclash-settings-bypass');
+assert.equal(shortcut.attrs['aria-current'], 'location');
 page.isConnected = true;
-applyGroup.top = 400;
-changeVisibility([{ isIntersecting: false, boundingClientRect: { top: -15 }, rootBounds: { top: 0 } }]);
-assert.equal(navigation.hidden, false, 'Quick access appears when the marker scrolls above the viewport');
-assert.equal(page.style['--asclash-settings-sticky-top'], '42px', 'Quick access sits below the sticky LuCI header');
-assert.equal(resizeTarget, header);
-assert.equal(shortcut.value, 'bypass', 'The quick menu shows the visible category');
-applyGroup.top = 100;
-scroll();
-assert.equal(shortcut.value, 'apply', 'Scrolling updates the current category');
+navigation.offsetHeight = 60;
+applyGroup.offsetHeight = 85;
+win.mount();
+assert.equal(page.style['--as-nav'], '60px');
+assert.equal(page.style['--as-bottom'], '85px');
+assert.equal(page.style['--as-top'], '42px');
 header.offsetHeight = 74;
 headerStyle.position = 'fixed';
 resizeHeader();
-assert.equal(page.style['--asclash-settings-sticky-top'], '74px', 'The offset follows the header height');
+assert.equal(page.style['--as-top'], '74px');
 headerStyle.position = 'static';
 resizeHeader();
-assert.equal(page.style['--asclash-settings-sticky-top'], '0px', 'A scrolling header needs no reserved space');
-changeVisibility([{ isIntersecting: true }]);
-assert.equal(navigation.hidden, true, 'Quick access hides at the start of the page');
-assert.equal(resizeTarget, null);
-assert.equal(scroll, null);
-assert.equal(bypassGroup.tag, 'details');
-assert.ok(!bypassGroup.open && !Object.hasOwn(bypassGroup.attrs, 'open'));
+assert.equal(page.style['--as-top'], '0px');
+assert.equal(bypassGroup.tag, 'section');
+assert.equal(bypassGroup.hidden, false);
 assert.deepEqual(bypassGroup.children[1].children, [devices, network, github, view.element]);
 assert.equal(applyGroup.tag, 'section', 'Save and restart must always be visible');
 assert.equal(applyGroup.children[1], apply);
 assert.equal(pageFooter, footer);
-const summaryPortInput = view.input;
-const closedSummary = bypassGroup.children[0];
-summaryPortInput.value = '65535';
-bypassGroup.attrs.toggle();
-assert.equal(summaryPortInput.value, '65535', 'Summary reads must leave the draft intact');
-assert.ok(find(closedSummary, node => node.children[0] === 'Device, subnet and port rules'));
-assert.ok(find(closedSummary, node => node.children[0] === 'Source ports: 1'));
-summaryPortInput.value = '';
-shortcut.value = 'bypass';
-shortcut.attrs.change();
-assert.equal(bypassGroup.open, true);
+const draftPortInput = view.input;
+shortcut.attrs.click();
 assert.equal(bypassGroup.scrolled, true);
-assert.equal(bypassGroup.focused, true);
-assert.equal(shortcut.value, 'bypass');
-bypassGroup.open = false;
-summaryPortInput.closest = () => bypassGroup;
-controls.revealSettingsField(summaryPortInput);
-assert.equal(bypassGroup.open, true);
-assert.equal(summaryPortInput.focused, true);
+assert.equal(shortcut.attrs['aria-current'], 'location');
+const multiple = controls.renderSettingsLayout([
+    { key: 'interception', title: 'Traffic', content: [view.element] },
+    { key: 'dns', title: 'DNS', content: [] },
+    { key: 'apply', title: 'Actions', content: [apply] }
+], footer);
+const [nav, first, second] = multiple.children;
+assert.equal(first.hidden, false);
+assert.equal(second.hidden, true);
+draftPortInput.value = '65535';
+nav.children[1].attrs.click();
+assert.equal(first.hidden, true);
+assert.equal(second.hidden, false);
+assert.equal(nav.children[1].attrs['aria-current'], 'location');
+assert.equal(nav.children[0].attrs['aria-current'], undefined);
+draftPortInput.closest = () => first;
+first.dispatchEvent = event => first.attrs[event.type]();
+controls.revealSettingsField(draftPortInput);
+assert.equal(first.hidden, false);
+assert.equal(second.hidden, true);
+assert.equal(draftPortInput.focused, true);
+assert.equal(draftPortInput.value, '65535');
+draftPortInput.value = '';
 const quic = E('div');
 quic.replaceChildren = (...children) => { quic.children = children; };
 controls.renderQuicPolicyStatus(quic, true, false);
@@ -166,6 +160,7 @@ for (const groups of [null, [], ['Inline']]) {
     assert.ok(quicCard.children.includes(quicStatus), 'QUIC policy feedback belongs inside the QUIC card');
     assert.match(quicCard.attrs.style, /border:1px solid.*background:/, 'DNS options retain their card surfaces');
 }
+const initialPorts = view.entries();
 const input = find(view.element, node => node.tag === 'input');
 const protocol = find(view.element, node => node.attrs['aria-label'] === 'Source port protocol');
 const add = find(view.element, node => node.tag === 'button' && node.children[0] === 'Add source ports');
@@ -199,6 +194,12 @@ input.value = '1';
 input.attrs.keydown({ key: 'Enter', preventDefault() {} });
 assert.deepEqual(view.getPorts(), ['udp:1', 'tcp:6881', 'udp:65535']);
 assert.equal(input.attrs['aria-invalid'], undefined);
+input.value = '65536';
+assert.equal(view.getPorts(), null);
+view.restore(initialPorts);
+assert.equal(input.value, '');
+assert.equal(input.attrs['aria-invalid'], undefined);
+assert.deepEqual(view.entries(), ['tcp:6881']);
 console.log('Source-port controls support adding, editing, merging and removing rules without silently accepting invalid ports.');
 
 async function testDirectSources() {
@@ -230,11 +231,22 @@ async function testDirectSources() {
     assert.equal(written, 'DIRECT_SUBNETS_URL=' + raw + ' ' + other + '\n');
     assert.equal(rows.children.length, 2);
 
+    const savedManual = direct.entries();
+    direct.input.value = '203.0.113.0/24';
+    assert.equal(direct.hasDraft(), true);
+    assert.ok(direct.getSubnets().includes('203.0.113.0/24'));
+    direct.restore(savedManual);
+    assert.deepEqual(direct.entries(), savedManual);
+    assert.equal(direct.requestedUrl(), raw + ' ' + other, 'Discard retains instantly saved GitHub additions');
+    assert.equal(direct.hasDraft(), false);
     direct.saved(alias + ' ' + raw);
     assert.equal(direct.requestedUrl(), alias);
     find(rows, node => node.attrs['aria-label'] === 'Remove').attrs.click();
     assert.equal(direct.requestedUrl(), '');
     assert.equal(rows.children.length, 0);
+    assert.ok(direct.hasDraft());
+    direct.restore(savedManual);
+    assert.equal(direct.requestedUrl(), alias);
     console.log('DIRECT source controls deduplicate aliases, preserve the first configured link and save distinct files.');
 }
 

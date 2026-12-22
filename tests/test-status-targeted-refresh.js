@@ -8,6 +8,28 @@ const kernel = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www/luci
 const status = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/status.js'), 'utf8');
 const utilsSource = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/utils.js'), 'utf8');
 
+// A previous confirmation must never dismiss a later failure.
+{
+    let timer;
+    const alert = vm.runInNewContext(
+        utilsSource.slice(utilsSource.indexOf('function createInlineAlert('), utilsSource.indexOf('function createOperationProgress(')) +
+        '\ncreateInlineAlert(true)', {
+            E: () => ({ style: {}, dataset: {}, isConnected: true }),
+            _: text => text,
+            setTimeout(fn) { timer = fn; return fn; },
+            clearTimeout(id) { if (timer === id) timer = undefined; }
+        });
+    alert.show('Copied', 'success');
+    timer();
+    assert.strictEqual(alert.element.hidden, true);
+    alert.show('Saved', 'success');
+    alert.show('Failed', 'error');
+    assert.strictEqual(timer, undefined);
+    assert.strictEqual(alert.element.hidden, false);
+    alert.show('Completed', 'success', { detail: 'Review the result' });
+    assert.strictEqual(timer, undefined);
+}
+
 const compareVersions = vm.runInNewContext(
     status.slice(status.indexOf('function compareASClashVersions('), status.indexOf('function createASClashUpdateSection(')) +
     '\ncompareASClashVersions'
@@ -27,6 +49,8 @@ assert(!kernelSection.includes('getRecoveryStatus('), 'Recovery monitoring is sh
 assert(status.includes('firewallContainer.replaceChildren(...buildFirewallSections())'), 'Firewall summaries must refresh their cards in place');
 assert(status.includes('}, 30000);'), 'Firewall status polling should use a modest 30-second interval');
 assert(status.includes('.asclash-table-wrap { overflow:visible; border-radius:4px; }'), 'Firewall tables must expand to fit all entries');
+assert.match(status, /@container as-status \(max-width:640px\)[\s\S]*?\.asclash-status \.asclash-grouped-mobile \{ display:grid/,
+    'Narrow cards must override the desktop rule hiding grouped providers');
 assert(!status.includes('max-height:280px'), 'Firewall tables must not be clipped to a fixed height');
 assert(!status.includes('position:sticky; top:0; z-index:1'), 'Table headers must not stick while the full page scrolls');
 
@@ -124,7 +148,9 @@ async function simulatePackageUpdate(initialPhase, initialCheckFailure = false) 
     assert.equal(header.children[0].children, 'ASClash v4.8.6.1');
     assert.equal(header.children[1].tag, 'span');
     const [, , updateButton] = header.children;
-    assert.deepEqual(Array.from(header.children.slice(3)), [badges, actions]);
+    assert.deepEqual(Array.from(header.children.slice(3, 5)), [badges, actions]);
+    assert.equal(header.children[5].attrs.class, 'asclash-version-help');
+    assert.equal(header.children[1].attrs.tabindex, '0');
     const [checkButton] = actions.children;
     assert.deepEqual(actions.children, [checkButton, restartButton, toggleButton]);
     assert.match(checkButton.attrs.class, /\bcbi-button-action\b/);

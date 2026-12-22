@@ -777,7 +777,7 @@ function bypassCounters(addresses, acceptRules, dnsRules) {
 function detailsPane(title, content, heading, className) {
 	const body = E('div');
 	const details = E('details', { class: heading ? 'asclash-diagnostics-help' : className || 'asclash-diagnostics-detail-card' }, [
-		E('summary', { 'data-diagnostics-label': title }, heading ? [heading, E('span', { class: 'asclash-diagnostics-help-label' }, title)] : title),
+		E('summary', { 'data-diagnostics-label': title }, heading ? [heading, E('span', { class: 'asclash-diagnostics-help-label asc-help', role: 'img', title, 'aria-label': title })] : title),
 		body
 	]);
 	details.diagnosticsContent = content;
@@ -795,6 +795,13 @@ function detailsPane(title, content, heading, className) {
 	};
 	details.addEventListener('toggle', details.refreshDiagnosticsContent);
 	return details;
+}
+
+function updateLastCheck(element, data, stale) {
+	const unavailable = data.files[FILES.settings] == null;
+	element.dataset.state = stale || unavailable ? 'warning' : '';
+	element.textContent = unavailable ? _('Not checked') :
+		(stale ? _('Diagnostics refresh failed. Last successful check: %s') : _('Last successful check: %s')).format(data.checkedAt);
 }
 
 function patchDiagnosticsSection(container, next, manualRefresh) {
@@ -1302,7 +1309,7 @@ return view.extend({
 					E('a', { href: '#asclash-diag-' + target }, label), ' · ', detail
 				]))) : null,
 			E('div', { class: 'asclash-diagnostics-overview' }, overviewItems.map(({ target, title, tone, label, detail }) =>
-				E('a', { href: '#asclash-diag-' + target }, [
+				E('a', { href: '#asclash-diag-' + target, 'data-target': target }, [
 					E('strong', {}, title), statePill(tone, label), detail ? E('small', {}, detail) : null
 				].filter(Boolean)))),
 			recoveryEvent && recovery.eventAt ? E('a', { class: 'asclash-diagnostics-last-event', href: '#asclash-diag-events' }, [
@@ -1315,7 +1322,8 @@ return view.extend({
 			[_('Last list cycle'), listsEvent, listDiagnostics.cycle.time || progressTime],
 			[_('Last recovery action'), recoveryEvent || _('Not checked'), recovery.eventAt]
 		].sort((left, right) => (right[2] || 0) - (left[2] || 0)).map(event => diagnosticEvent(...event)));
-		const summary = { items: overviewItems, service: serviceLabel, api: apiLabel,
+		const summary = { items: overviewItems, serviceTone, apiTone,
+            issues: attention.filter(([tone]) => ['warning', 'error'].includes(tone)).map(entry => entry[3]), service: serviceLabel, api: apiLabel,
 			checkedAt: files[FILES.settings] == null ? '' : data.checkedAt,
 			mode: modeLabel, forceDns: forceDnsState, plain: fakeStatus, grouped: groupedStatus,
 			listsEvent, listsTime: listDiagnostics.cycle.time || progressTime,
@@ -1372,10 +1380,10 @@ return view.extend({
 				copy.disabled = false;
 			}
 		} }, _('Copy diagnostics report'));
-		const autoRefresh = E('input', { type: 'checkbox' });
+		const autoRefresh = E('input', { type: 'checkbox', class: 'asclash-switch' });
 		autoRefresh.checked = true;
 		const listAlert = view_asclash_utils.createInlineAlert(light);
-		const checkLists = E('button', { type: 'button', class: 'btn cbi-button-action', click: async () => {
+		const checkLists = E('button', { type: 'button', class: 'btn cbi-button-action', 'data-action': 'refresh', click: async () => {
 			if (polling || probing) {
 				listAlert.show(_('Check in progress'));
 				return;
@@ -1396,7 +1404,7 @@ return view.extend({
 		} }, _('Check rule lists'));
 		const lanAlert = view_asclash_utils.createInlineAlert(light);
 		const tproxyAlert = view_asclash_utils.createInlineAlert(light);
-		const lanProbe = E('button', { type: 'button', class: 'btn cbi-button-action', click: async () => {
+		const lanProbe = E('button', { type: 'button', class: 'btn cbi-button-action', 'data-action': 'refresh', click: async () => {
 			probing = true;
 			lanProbe.disabled = probe.disabled = true;
 			lanResult = null;
@@ -1412,7 +1420,7 @@ return view.extend({
 				lanProbe.disabled = probe.disabled = false;
 			}
 		} }, _('Test LAN traffic'));
-		const probe = E('button', { type: 'button', class: 'btn cbi-button-action', click: async () => {
+		const probe = E('button', { type: 'button', class: 'btn cbi-button-action', 'data-action': 'refresh', click: async () => {
 			probing = true;
 			lanProbe.disabled = probe.disabled = true;
 			try {
@@ -1450,24 +1458,72 @@ return view.extend({
 					result.code == null ? _('Diagnostics refresh failed') : _('No parser or firewall warnings found in the current system log buffer.'))];
 			});
 		const slots = Object.fromEntries(['overview', 'modeCard', 'listsCard', 'dnsCard', 'events'].map(key => [key, E('div')]));
+		const icon = (path, teal = false) => {
+			const stroke = teal ? (light ? '087453' : '63e1bc') : (light ? '245bcc' : '93bdff');
+			return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23${stroke}' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='${path}'/%3E%3C/svg%3E")`;
+		};
+		slots.overview.className = 'asclash-diagnostics-overall';
+		let onlyIssues = false;
+		const totals = E('div', { class: 'asc-check-counts' });
+		const tips = E('div', {});
+		const advice = E('details', { class: 'asc-advice' }, [E('summary', {}, _('What to check')), tips]);
+		let firstReport = true;
+		const filter = E('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', click: () => {
+			onlyIssues = !onlyIssues;
+			filter.setAttribute('aria-pressed', String(onlyIssues));
+			showIssues();
+		} }, _('Only problems'));
 		const root = E('div', { class: 'asclash-diagnostics' }, [
-			E('style', {}, `
-				.asclash-diagnostics { min-width:0; overflow-wrap:anywhere; }
+			E('style', {}, view_asclash_utils.viewStyles('.asclash-diagnostics', '.asclash-diagnostics-card', light) + `
+				.asclash-diagnostics {
+					--diag-card:${light ? '#fff' : '#1b2533'};
+					--diag-ink:${light ? '#172639' : '#eff5ff'};
+					--diag-muted:${light ? '#52657c' : '#acbdd3'};
+					--diag-edge:${light ? '#dce4ee' : '#38495e'};
+					--diag-bg:${light ? '#f2f5fa' : '#101925'};
+					--diag-accent:${light ? '#245bcc' : '#93bdff'};
+					--diag-ok:${light ? '#087453' : '#63e1bc'};
+					--diag-warn:${light ? '#874700' : '#ffca72'};
+					--diag-error:${light ? '#a61e32' : '#ff9ba9'};
+					container:as-diag / inline-size; min-width:0; overflow-wrap:anywhere;
+					font:13px/1.4 system-ui,sans-serif; color:var(--diag-ink);
+				}
+				.asclash-diagnostics [hidden] { display:none!important; }
+				.asclash-diagnostics :is(button,a,summary,input,textarea):focus-visible {
+					outline:2px solid var(--diag-accent); outline-offset:3px;
+				}
+				.asclash-diagnostics .asclash-diagnostics-heading, .asclash-diagnostics-toolbar h2 {
+					display:flex; align-items:center; gap:8px; margin:0 0 6px; padding:0;
+					color:var(--diag-ink); font:var(--asc-section); text-align:left;
+				}
+				.asclash-diagnostics-toolbar h2 { font:var(--asc-title); }
+				.asclash-diagnostics-heading::before, .asclash-diagnostics-toolbar h2::before {
+					content:""; flex:0 0 28px; height:28px; border-radius:10px;
+					background:var(--diag-bg) var(--diag-icon) center/17px no-repeat;
+				}
+				.asclash-diagnostics-toolbar { --diag-icon:${icon('M2 12h5l3-8 4 16 3-8h5')}; }
+				.asclash-diagnostics-overall { --diag-icon:${icon('M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z')}; }
+				#asclash-diag-dns { --diag-icon:${icon('M3 4h18v6H3z M3 14h18v6H3z M7 7h1 M7 17h1', true)}; }
+				#asclash-diag-network { --diag-icon:${icon('M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4', true)}; }
+				#asclash-diag-lists { --diag-icon:${icon('M4 5h1 M9 5h11 M4 12h1 M9 12h11 M4 19h1 M9 19h11')}; }
+				#asclash-diag-events { --diag-icon:${icon('M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2')}; }
 				.asclash-diagnostics-toolbar, .asclash-diagnostics-actions, .asclash-diagnostics-meta {
 					display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px;
 				}
-				.asclash-diagnostics-toolbar { justify-content:space-between; margin-bottom:6px; }
+				.asclash-diagnostics-toolbar { justify-content:space-between; }
 				.asclash-diagnostics-toolbar h2, .asclash-diagnostics-meta > div,
 				.asclash-diagnostics-content > p, .asclash-diagnostics-content h4 { margin:0; }
-				.asclash-diagnostics-toolbar label { display:inline-flex; align-items:center; gap:6px; }
-				.asclash-diagnostics-actions button { max-width:100%; white-space:normal; text-align:center; }
+				.asclash-diagnostics-meta { margin-top:8px; font-size:12px; color:var(--diag-muted); justify-content:space-between; }
+				.asclash-diagnostics-meta [data-state=warning] { font-weight:600; }
+				.asclash-diagnostics-toolbar label { display:inline-flex; align-items:center; gap:7px; cursor:pointer; margin:0; min-height:32px; }
+				.asclash-diagnostics-toolbar button.btn:first-child { background:#245bcc; border-color:#245bcc; color:white; }
 				.asclash-diagnostics-content { display:grid; gap:8px; min-width:0; }
 				.asclash-diagnostics .asclash-diagnostics-probe-results {
 					display:grid; gap:6px; margin:0; padding:0; list-style:none;
 				}
 				.asclash-diagnostics-probe-row {
 					display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:8px 12px;
-					padding:9px 10px; border:1px solid rgba(127,127,127,.25); border-radius:5px;
+					padding:7px 9px; border:1px solid var(--diag-edge); border-radius:10px;
 				}
 				.asclash-diagnostics-probe-target { display:flex; flex-direction:column; align-items:flex-start; gap:4px; }
 				.asclash-diagnostics-probe-target code { max-width:100%; white-space:normal; }
@@ -1475,69 +1531,87 @@ return view.extend({
 					display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 10px;
 				}
 				.asclash-diagnostics-probe-transport {
-					min-width:0; border-inline-start:1px solid rgba(127,127,127,.35); padding-inline-start:10px;
+					min-width:0; border-inline-start:1px solid var(--diag-edge); padding-inline-start:10px;
 				}
 				@media (max-width:640px) {
 					.asclash-diagnostics-probe-row { grid-template-columns:minmax(0,1fr); }
 					.asclash-diagnostics-toolbar > .asclash-diagnostics-actions { flex-basis:100%; }
 				}
-				.asclash-diagnostics-card {
-					box-sizing:border-box; min-width:0; margin:10px 0; padding:10px 12px;
-					border:1px solid rgba(127,127,127,.35); border-radius:6px; text-align:left;
-					background:${light ? 'rgba(127,127,127,.04)' : 'rgba(127,127,127,.065)'};
-				}
 				.asclash-diagnostics-list-grid, .asclash-diagnostics-bypass, .asclash-diagnostics-grid {
 					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr)); gap:8px;
 				}
+				.asc-advice { margin:0 0 7px;padding:5px 10px;border-radius:8px;background:var(--asc-surface); }
+				.asc-advice summary { color:var(--asc-accent);font:var(--asc-label); }
+				.asc-advice a { display:block;padding:4px; }
+				.asc-check-bar,.asc-check-counts { display:flex;align-items:center;gap:6px;flex-wrap:wrap; }
+				.asc-check-bar { margin-bottom:7px;justify-content:space-between; }
+				.asc-check-counts > span { font:var(--asc-label);background:var(--asc-surface);border-radius:6px;padding:5px 8px; }
+				@container (max-width:520px) {
+					.asc-check-counts { width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr)); }
+					.asc-check-bar .btn { width:100%; }
+				}
+				.asc-check-bar .btn[aria-pressed=true] { background:#245bcc;color:white; }
+				.asclash-diagnostics [hidden] { display:none!important; }
 				.asclash-diagnostics-overview {
-					display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-top:10px;
+					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,188px),1fr)); gap:8px; margin-top:8px;
 				}
 				.asclash-diagnostics-overview > a, .asclash-diagnostics-bypass > div, .asclash-diagnostics-tile {
-					padding:8px; border:1px solid rgba(127,127,127,.25); border-radius:5px;
+					padding:6px 8px; border:1px solid var(--diag-edge); border-radius:10px;
 					min-width:0; overflow-wrap:anywhere;
 				}
 				.asclash-diagnostics-overview > a {
-					display:flex; flex-direction:column; align-items:flex-start; gap:5px;
-					color:inherit; text-decoration:none; background:rgba(127,127,127,.055);
+					display:flex; flex-direction:column; align-items:flex-start; gap:3px;
+					color:inherit; text-decoration:none; background:var(--diag-bg); padding:8px 10px;
 				}
 				.asclash-diagnostics-overview > a:hover, .asclash-diagnostics-overview > a:focus-visible {
-					border-color:currentColor; text-decoration:underline;
+					border-color:var(--diag-accent); color:var(--diag-accent);
 				}
-				.asclash-diagnostics-overview small { opacity:.86; }
+				.asclash-diagnostics-overview small { color:var(--diag-muted); font-size:12px; }
 				.asclash-diagnostics-runtime { display:flex; flex-wrap:wrap; gap:4px 14px; }
 				.asclash-diagnostics-runtime > span { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 7px; min-width:0; }
 				.asclash-diagnostics-attention {
-					margin:8px 0 0; padding:8px 10px; list-style:none; border:1px solid rgba(127,127,127,.3);
-					border-radius:5px;
+					margin:8px 0 0; padding:8px 10px; list-style:none; border:1px solid rgba(224,146,21,.36); background:rgba(224,146,21,.07);
+					border-radius:10px;
 				}
 				.asclash-diagnostics-attention li + li { margin-top:4px; }
 				.asclash-diagnostics-attention a { color:inherit; font-weight:600; text-decoration:underline; }
-				.asclash-diagnostics-last-event { display:block; margin-top:10px; }
-				.asclash-diagnostics [id^="asclash-diag-"] { scroll-margin-top:12px; }
+				.asclash-diagnostics-last-event { display:block; margin-top:8px; }
+				.asclash-diagnostics [id^="asclash-diag-"] { scroll-margin-top:90px; }
 				.asclash-diagnostics-event { padding:6px 0 6px 10px; border-inline-start:2px solid rgba(127,127,127,.4); }
 				.asclash-diagnostics-events { display:grid; gap:8px; }
-				.asclash-diagnostics-report { box-sizing:border-box; width:100%; max-width:100%; resize:vertical; }
+				.asclash-diagnostics-report { box-sizing:border-box; width:100%; max-width:100%; resize:vertical; margin-bottom:12px; padding:10px; color:var(--diag-ink); background:var(--diag-bg); border:1px solid var(--diag-edge); border-radius:10px; }
 				.asclash-diagnostics-report[hidden] { display:none; }
-				@media (max-width:760px) { .asclash-diagnostics-overview { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-				@media (max-width:420px) { .asclash-diagnostics-overview { grid-template-columns:minmax(0,1fr); } }
+				@container as-diag (max-width:800px) {
+					.asclash-diagnostics-overview { grid-template-columns:repeat(2,minmax(0,1fr)); }
+					.asclash-diagnostics-toolbar > .asclash-diagnostics-actions { flex-basis:100%; }
+				}
+				@container as-diag (max-width:640px) {
+					.asclash-diagnostics-toolbar label { min-height:44px; }
+					.asclash-diagnostics-probe-row { grid-template-columns:minmax(0,1fr); }
+					.asclash-diagnostics-actions button.btn { flex:1 1 40%; min-height:44px; font-size:13px; }
+					.asclash-diagnostics-toolbar label { flex-basis:100%; }
+					.asclash-diagnostics-meta { gap:4px; }
+				}
+				@container as-diag (max-width:480px) {
+					.asclash-diagnostics-overview, .asclash-diagnostics-probe-transports { grid-template-columns:minmax(0,1fr); }
+					.asclash-diagnostics-overview > a { flex-flow:row wrap; justify-content:space-between; align-items:center; }
+					.asclash-diagnostics-overview small { flex-basis:100%; }
+				}
 				.asclash-diagnostics-label { flex:1 1 8rem; min-width:0; overflow-wrap:break-word; }
 				.asclash-diagnostics-pill {
 					box-sizing:border-box; display:inline-block; max-width:100%; padding:3px 8px;
-					border-radius:4px; background:#475467; color:#fff; font-size:12px;
-					font-weight:600; white-space:normal; overflow-wrap:anywhere;
+					border-radius:12px; background:rgba(127,140,160,.13); color:var(--diag-muted);
+					font-size:12px; font-weight:600; white-space:normal; overflow-wrap:anywhere;
 				}
-				.asclash-diagnostics-pill[data-tone=ok] {
-					background:${light ? '#e5ede8' : '#2b3933'}; color:${light ? '#20392b' : '#d5e5db'};
-				}
-				.asclash-diagnostics-runtime .asclash-diagnostics-pill[data-tone=ok] { background:#146c43; color:#fff; }
-				.asclash-diagnostics-pill[data-tone=warning] { background:#87520f; }
-				.asclash-diagnostics-pill[data-tone=pending] { background:#28558c; }
-				.asclash-diagnostics-pill[data-tone=error] { background:#a61e32; }
+				.asclash-diagnostics-pill[data-tone=ok] { color:var(--diag-ok); background:rgba(12,176,130,.11); }
+				.asclash-diagnostics-pill[data-tone=warning] { color:var(--diag-warn); background:rgba(224,146,21,.13); }
+				.asclash-diagnostics-pill[data-tone=pending] { color:var(--diag-accent); background:rgba(60,124,245,.12); }
+				.asclash-diagnostics-pill[data-tone=error] { color:var(--diag-error); background:rgba(229,64,92,.11); }
 				.asclash-diagnostics-list-heading, .asclash-diagnostics-list-status {
 					display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-width:0;
 				}
 				.asclash-diagnostics-list-status { border-inline-start:1px solid rgba(127,127,127,.55); padding-inline-start:10px; }
-				.asclash-diagnostics-grid, .asclash-diagnostics-list-grid { margin:6px 0; }
+				.asclash-diagnostics-grid, .asclash-diagnostics-list-grid { margin:4px 0; }
 				.asclash-diagnostics-row { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
 				.asclash-diagnostics-recovery-time { opacity:.8; min-width:0; overflow-wrap:anywhere; }
 				.asclash-diagnostics-content > .asclash-diagnostics-actions:has(> h4) { justify-content:space-between; }
@@ -1545,7 +1619,6 @@ return view.extend({
 				.asclash-diagnostics-dns-counters { display:grid; gap:6px; margin-top:6px; }
 				.asclash-diagnostics-dns-counters ul { margin:2px 0 0; padding-inline-start:1.25em; }
 				.asclash-diagnostics summary { cursor:pointer; padding:4px 0; }
-				.asclash-diagnostics-heading { margin:0 0 6px; text-align:left; font-size:16px; line-height:20px; font-weight:600; }
 				.asclash-diagnostics .asclash-diagnostics-help > summary {
 					display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px;
 					list-style:none; padding:0; margin:0 0 6px;
@@ -1558,41 +1631,38 @@ return view.extend({
 					--asclash-help-border:${light ? '#8b63bb' : '#a57cd4'};
 					--asclash-help-tint:${light ? 'rgba(91,54,143,.07)' : 'rgba(203,166,255,.08)'};
 				}
-				.asclash-diagnostics-help-label {
-					box-sizing:border-box; margin-inline-start:auto; max-width:100%; padding:4px 8px;
-					border:1px solid var(--asclash-help-border); border-radius:4px;
-					background:var(--asclash-help-tint); color:var(--asclash-help-accent);
-				}
-				.asclash-diagnostics-help-label::before { content:'▸'; margin-inline-end:5px; }
-				.asclash-diagnostics-help[open] .asclash-diagnostics-help-label::before { content:'▾'; }
+				.asclash-diagnostics-help-label { margin-inline-start:auto; }
 				.asclash-diagnostics-help > div {
-					margin:8px 0; padding:10px 12px; border:1px solid rgba(127,127,127,.35);
+					margin:8px 0; padding:10px 12px; border:1px solid var(--diag-edge);
 					border-inline-start:3px solid var(--asclash-help-border); border-radius:4px;
 					background:var(--asclash-help-tint); line-height:1.4;
 				}
-				.asclash-diagnostics-list-actions { margin-top:10px; }
+				.asclash-diagnostics-list-actions { margin-top:8px; }
 				.asclash-diagnostics-help p { margin:0; }
 				.asclash-diagnostics-help p + p { margin-top:6px; }
 				.asclash-diagnostics-detail-card {
-					margin-top:10px; min-width:0; border:1px solid rgba(127,127,127,.35); border-radius:4px;
+					margin-top:8px; min-width:0; border:1px solid var(--diag-edge); border-radius:10px;
 					background:rgba(127,127,127,.06);
 				}
 				.asclash-diagnostics .asclash-diagnostics-detail-card > summary { padding:8px 10px; font-weight:600; }
-				.asclash-diagnostics-detail-card[open] > summary { border-bottom:1px solid rgba(127,127,127,.35); }
+				.asclash-diagnostics-detail-card[open] > summary { border-bottom:1px solid var(--diag-edge); }
 				.asclash-diagnostics-detail-card > div { padding:8px 10px; min-width:0; }
 				.asclash-diagnostics pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow:auto; }
 				.asclash-diagnostics [data-state=error] { color:${light ? '#a61e32' : '#ff9ba9'}; }
 				.asclash-diagnostics [data-state=ok] { color:${light ? '#146c43' : '#89dbad'}; }
 				.asclash-diagnostics [data-state=warning] { color:${light ? '#794808' : '#f4c57c'}; }
 			`),
-			E('div', { class: 'asclash-diagnostics-toolbar' }, [
-				E('h2', {}, _('Diagnostics')),
-				E('div', { class: 'asclash-diagnostics-actions' }, [
-					refresh, copy, E('label', {}, [autoRefresh, _('Automatic refresh')])
-				])
+			E('section', { class: 'asclash-diagnostics-card' }, [
+				E('div', { class: 'asclash-diagnostics-toolbar' }, [
+					E('h2', {}, _('Diagnostics')),
+					E('div', { class: 'asclash-diagnostics-actions' }, [
+						refresh, copy, E('label', {}, [autoRefresh, _('Automatic refresh')])
+					])
+				]),
+				E('div', { class: 'asclash-diagnostics-meta' }, [lastCheck, installedCore])
 			]),
-			E('div', { class: 'asclash-diagnostics-meta' }, [lastCheck, installedCore]),
-			copyAlert.element, reportField, slots.overview,
+			copyAlert.element, reportField,
+			E('div', { class: 'asc-check-bar' }, [totals, filter]), advice, slots.overview,
 			E('div', { id: 'asclash-diag-dns' }, [slots.dnsCard, dnsProbeCard(light, value => {
 				dnsTargets = value;
 				update(current, false);
@@ -1605,6 +1675,37 @@ return view.extend({
 				E('div', { class: 'asclash-diagnostics-content' }, [slots.events, applyReport, journal]))]),
 			view_asclash_utils.createVersionFooter()
 		]);
+		function showIssues() {
+			const issues = new Set(summary.issues);
+			const tones = [summary.serviceTone, summary.apiTone];
+			for (const item of summary.items) {
+				const bad = ['warning', 'error'].includes(item.tone);
+				const tone = !bad && issues.has(item.target) && item.target === 'dns' ? 'warning' : item.tone;
+				tones.push(tone);
+				if (bad) issues.add(item.target);
+				const hidden = onlyIssues && !issues.has(item.target);
+				const section = root.querySelector('#asclash-diag-' + item.target);
+				if (section) section.hidden = hidden;
+				const link = slots.overview.querySelector('[data-target="' + item.target + '"]');
+				if (link) link.hidden = hidden;
+			}
+			const hints = {
+				dns: _('Check the DNS test and upstream servers below.'),
+				network: _('Check the service and interception rules below.'),
+				lists: _('Review the last list update below.'),
+				events: _('Review recent recovery events below.')
+			};
+			advice.hidden = !issues.size;
+			if (firstReport) advice.open = tones.includes('error');
+			firstReport = false;
+			tips.replaceChildren(...Array.from(issues, key =>
+				E('a', { href: '#asclash-diag-' + key }, hints[key])));
+			const labels = { pending: _('In progress'), ok: _('Healthy'), warning: _('Warnings'), error: _('Errors'), unknown: _('Not checked') };
+			totals.replaceChildren(...Object.entries(labels).filter(([tone]) => tone !== 'pending' || tones.includes(tone)).map(([tone, label]) =>
+				E('span', { 'data-state': tone }, label + ' · ' + tones.filter(t => (labels[t] ? t : 'unknown') === tone).length)));
+			if (stale) totals.prepend(E('span', { 'data-state': 'warning' }, _('Previous reading')));
+			else if (onlyIssues && !issues.size) totals.appendChild(E('span', {}, _('No warnings or errors')));
+		}
 		const update = (data, manualRefresh) => {
 			const sections = this.renderSections(data, dnsTargets, application);
 			for (const key of Object.keys(slots)) patchDiagnosticsSection(slots[key], sections[key], manualRefresh);
@@ -1614,10 +1715,10 @@ return view.extend({
 				tproxyAlert.show('');
 			}
 			summary = { ...sections.summary, stale };
+			showIssues();
 			probeCard.hidden = data.serviceRunning !== true;
 			tproxyDetails.hidden = !['mixed', 'tproxy'].includes(sections.proxyMode);
-			lastCheck.textContent = data.files[FILES.settings] == null ? _('Not checked') :
-				(stale ? _('Diagnostics refresh failed. Last successful check: %s') : _('Last successful check: %s')).format(data.checkedAt);
+			updateLastCheck(lastCheck, data, stale);
 		};
 		const refreshDiagnostics = async (manualRefresh = false) => {
 			if (!root.isConnected) { clearInterval(timer); return; }
@@ -1634,8 +1735,9 @@ return view.extend({
 				return true;
 			} catch (_e) {
 				stale = true;
-				lastCheck.textContent = current.files[FILES.settings] == null ? _('Not checked') : _('Diagnostics refresh failed. Last successful check: %s').format(current.checkedAt);
+				updateLastCheck(lastCheck, current, true);
 				summary = { ...summary, stale: true };
+				showIssues();
 			} finally {
 				refresh.disabled = false;
 				polling = false;

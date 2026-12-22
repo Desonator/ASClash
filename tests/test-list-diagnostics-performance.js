@@ -203,7 +203,26 @@ function assertNoNullChildren(node) {
 		assertNoNullChildren(child);
 	}
 }
+function checkLastSuccessfulRefresh() {
+	const update = new Function('_', 'FILES', source.slice(source.indexOf('function updateLastCheck('),
+		source.indexOf('function patchDiagnosticsSection(')) + '\nreturn updateLastCheck;')(
+		message => Object.assign(new String(message), { format: time => message.replace('%s', time) }), { settings: 'settings' });
+	const element = { dataset: {} };
+	const data = { files: { settings: null }, checkedAt: '12:34' };
+	update(element, data, true);
+	assert.equal(String(element.textContent), 'Not checked');
+	assert.equal(element.dataset.state, 'warning');
+	data.files.settings = '';
+	update(element, data, true);
+	assert.equal(element.textContent, 'Diagnostics refresh failed. Last successful check: 12:34');
+	assert.equal(element.dataset.state, 'warning');
+	update(element, { ...data, checkedAt: '12:35' }, false);
+	assert.equal(element.textContent, 'Last successful check: 12:35');
+	assert.equal(element.dataset.state, '');
+}
+
 async function checkPolling() {
+	checkLastSuccessfulRefresh();
 	failSettings = true;
 	const incomplete = await diagnostics.load();
 	assert.strictEqual(incomplete.files['/opt/clash/settings'], null);
@@ -275,6 +294,7 @@ async function checkPolling() {
 	const stoppedSummary = summary(stopped);
 	assert.strictEqual(String(stoppedSummary.service), 'Service stopped');
 	assert.strictEqual(String(stoppedSummary.api), 'Not checked');
+	assert(stoppedSummary.issues.includes('network'), 'A stopped service must be visible in the problem filter');
 	assert(stoppedSummary.items.every(entry => entry.tone !== 'ok' || entry.target === 'events'));
 	assert.strictEqual(String(summary({ ...stopped, serviceRunning: null }).service), 'Not checked');
 	const running = { ...stopped, serviceRunning: true };

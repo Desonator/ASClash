@@ -3858,3 +3858,210 @@ msgstr "Исходные порты: %d"
 
 msgid "Subnets: %d"
 msgstr "Подсети: %d"
+
+msgid "Traffic"
+msgstr "Перехват"
+
+msgid "Bypass"
+msgstr "Обход"
+
+msgid "Resources"
+msgstr "Ресурсы"
+
+msgid "Appearance"
+msgstr "Вид"
+
+msgid "Clients"
+msgstr "Клиенты"
+
+msgid "Discard draft"
+msgstr "Отменить правки"
+
+msgid "No pending changes"
+msgstr "Нет изменений"
+
+msgid "Saved mode: %s"
+msgstr "Сохранено · %s"
+
+msgid "Exclude"
+msgstr "Исключить"
+
+msgid "Explicit"
+msgstr "Только выбранные"
+
+msgid "Process traffic from all interfaces except the selected ones."
+msgstr "Перехватывать трафик всех интерфейсов, кроме выбранных."
+
+msgid "Process traffic only from the selected interfaces."
+msgstr "Перехватывать трафик только выбранных интерфейсов."
+
+msgid "Wait for the GitHub list operation to finish."
+msgstr "Дождитесь завершения операции со списком GitHub."
+
+msgid "Add the GitHub link or clear the field before saving."
+msgstr "Добавьте ссылку GitHub или очистите поле перед сохранением."
+
+msgid "Download a configuration from the URL to preview it here."
+msgstr "Загрузите конфигурацию по URL, чтобы увидеть её здесь."
+
+msgid "Copy the URL configuration to the local editor to start a draft."
+msgstr "Чтобы начать черновик, скопируйте конфигурацию из URL в локальный редактор."
+
+msgid "How should I apply changes?"
+msgstr "Как применить изменения?"
+
+msgid "Search loaded entries"
+msgstr "Поиск по загруженным записям"
+
+msgid "Log paused"
+msgstr "На паузе"
+
+msgid "Live updates"
+msgstr "Обновляется"
+
+msgid "Log unavailable"
+msgstr "Журнал недоступен"
+
+msgid "Showing %d of %d entries"
+msgstr "Показано записей: %d из %d"
+
+msgid "Find an interface"
+msgstr "Поиск интерфейса"
+
+msgid "How the rule preview works"
+msgstr "Как работает предпросмотр в режиме rule"
+
+msgid "Full screen"
+msgstr "На весь экран"
+
+msgid "Exit full screen"
+msgstr "Выйти из полноэкранного режима"
+
+msgid "Find in YAML"
+msgstr "Поиск в YAML"
+
+msgid "Wrap lines"
+msgstr "Перенос строк"
+
+msgid "Compare with saved"
+msgstr "Сравнить с сохранённым"
+
+msgid "Saved YAML"
+msgstr "Сохранённый YAML"
+
+msgid "Current YAML"
+msgstr "Текущий YAML"
+
+msgid "No differences"
+msgstr "Различий нет"
+
+msgid "Close comparison"
+msgstr "Закрыть сравнение"
+
+msgid "No matches"
+msgstr "Совпадений нет"
+
+msgid "Next match"
+msgstr "Следующее совпадение"
+
+msgid "Previous match"
+msgstr "Предыдущее совпадение"
+
+msgid "Line %d · Column %d"
+msgstr "Строка %d · Столбец %d"
+
+msgid "Search settings"
+msgstr "Поиск настроек"
+
+msgid "Selected only"
+msgstr "Только выбранные"
+
+msgid "Find a device"
+msgstr "Найти устройство"
+
+msgid "Undo change"
+msgstr "Отменить изменение"
+
+msgid "Pending input"
+msgstr "Введено, но не добавлено"
+
+msgid "Only problems"
+msgstr "Только проблемы"
+
+msgid "Healthy"
+msgstr "В норме"
+
+msgid "Warnings"
+msgstr "Предупреждения"
+
+msgid "Errors"
+msgstr "Ошибки"
+
+msgid "No problems found"
+msgstr "Проблем не обнаружено"
+
+msgid "All entries"
+msgstr "Все записи"
+
+msgid "Follow log"
+msgstr "Автопрокрутка"
+
+msgid "Jump to latest"
+msgstr "К последней записи"
+
+msgid "Copy entry"
+msgstr "Копировать запись"
+
+msgid "New entries"
+msgstr "Новые записи"
+
+msgid "Highest weight"
+msgstr "Наибольший вес"
+
+msgid "Updated at %s"
+msgstr "Обновлено в %s"
+
+msgid "Show entries"
+msgstr "Показать записи"
+
+msgid "Hide entries"
+msgstr "Скрыть записи"
+
+msgid "Previous reading"
+msgstr "Предыдущие данные"
+
+msgid "In progress"
+msgstr "В процессе"
+
+msgid "No warnings or errors"
+msgstr "Нет предупреждений и ошибок"
+
+msgid "Check the DNS test and upstream servers below."
+msgstr "Проверьте результат теста DNS и вышестоящие серверы ниже."
+
+msgid "Check the service and interception rules below."
+msgstr "Проверьте состояние службы и правила перехвата ниже."
+
+msgid "Review the last list update below."
+msgstr "Проверьте результат последнего обновления списков ниже."
+
+msgid "Review recent recovery events below."
+msgstr "Проверьте последние события восстановления ниже."
+
+msgid "Devices"
+msgstr "Устройства"
+
+msgid "YAML tools"
+msgstr "Инструменты YAML"
+
+msgid "All"
+msgstr "Все"
+
+msgid "What to check"
+msgstr "Что проверить"
+
+msgid "List data read at %s"
+msgstr "Данные списков получены в %s"
+
+msgid "Last successful results"
+msgstr "Последние успешные результаты"

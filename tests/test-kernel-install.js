@@ -101,6 +101,7 @@ async function checkRestartButton() {
 	const toggle = elements.get('Start Service');
 	const restart = elements.get('Restart Service');
 	assert.equal(toggle.textContent, 'Stop Service');
+	assert.equal(toggle.attributes['data-action'], 'stop');
 	const stopping = toggle.click();
 	assert.equal(toggle.disabled, true);
 	assert.equal(restart.disabled, true);
@@ -110,6 +111,7 @@ async function checkRestartButton() {
 	finish();
 	await stopping;
 	assert.equal(toggle.textContent, 'Start Service');
+	assert.equal(toggle.attributes['data-action'], 'start');
 	await toggle.click();
 	assert.equal(toggle.textContent, 'Stop Service');
 	await restart.click();
@@ -182,6 +184,7 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 	const elements = new Map();
 	const createElement = (tag, attributes = {}, children) => {
 		const element = {
+			setAttribute(name, value) { attributes[name] = value; },
 			tag, attributes, style: {}, isConnected: !!getServiceState, value: '', textContent: children,
 			children: Array.isArray(children) ? children : children === undefined ? [] : [children],
 			append(...items) { this.children.push(...items); },
@@ -232,6 +235,7 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 		ui: { addNotification() {} }
 	};
 	const makeSection = new Function(...Object.keys(dependencies),
+		"'use strict';\n" +
 		source.slice(source.indexOf('function normalizeVersion('), source.indexOf('const { interceptionCounters,')) +
 		source.slice(end, source.lastIndexOf('return L.Class.extend(')) + '\nreturn createKernelManagementSection;');
 	elements.set('kernel layout', makeSection(...Object.values(dependencies))());
@@ -363,7 +367,8 @@ async function checkInstalledKernelIndependentOfUpdates() {
 	assert.equal(remote.textContent, 'Checking latest version…');
 	finishRelease({ repo: alternativeRepo, version: 'v1.19.35-r1', compatible: true, url: 'https://example.test/core.gz' });
 	await new Promise(setImmediate);
-	assert.match(JSON.stringify(remote.children), /Latest Available.*v1\.19\.35-r1.*Kernel is up to date/);
+	assert.match(JSON.stringify(remote.children), /Kernel is up to date/);
+	assert.doesNotMatch(JSON.stringify(remote.children), /Latest Available/);
 	assert.equal(local.children, localRows);
 
 	await elements.get('Refresh Status').click();

@@ -46,6 +46,13 @@ function checkSourceStartsCollapsed() {
             () => '', () => false, () => false, () => {}, () => {}, () => false, [], () => false, []);
         const [header, , body] = panel.source.children;
         const [opener] = header.children;
+        const switcher = body.children.find(child => child.attrs.class === 'asclash-source-switch');
+        assert.equal(Boolean(switcher), state.urlEnabled || state.mode === 'remote');
+        if (switcher) {
+            assert.deepEqual(switcher.children.map(button => button.attrs['aria-pressed']),
+                state.mode === 'remote' ? ['false', 'true'] : ['true', 'false']);
+        }
+        assert.match(panel.actions.attrs.class, /asclash-config-apply/);
         assert.equal(body.hidden, true, 'Source settings start collapsed for every source');
         assert.ok(JSON.stringify(header).includes(state.mode === 'remote' ? 'Source configuration is active' : 'Manual configuration is active'));
         assert.ok(panel.actions.children.some(action => action.style.display !== 'none'), 'Actions remain available while folded');
@@ -195,7 +202,7 @@ async function checkFastManualRestart() {
     assert.ok(start >= 0 && end > start);
     const createRestart = new Function('view_asclash_utils', 'getServiceStatus', 'serviceAlert', '_',
         'startStopButton', 'restartButton', serviceActionGuard + config.slice(start, end) + '\nreturn restartService;');
-    const startStopButton = { disabled: false, textContent: 'Stop Service' };
+    const startStopButton = { setAttribute(k, v) { this[k] = v; }, disabled: false, textContent: 'Stop Service' };
     const restartButton = { disabled: false };
     const restart = createRestart({
         runClashServiceAction: async action => {
@@ -259,7 +266,7 @@ async function checkManualActionsAreExclusive() {
             await pending;
             throw new Error('Injected service action failure');
         };
-        const startStopButton = { disabled: false };
+        const startStopButton = { disabled: false, setAttribute(k, v) { this[k] = v; } };
         const restartButton = { disabled: false };
         const editorButtons = { disabled: false };
         let sourceWrites = 0;
@@ -346,7 +353,8 @@ async function checkServiceStateTransaction() {
     ]) {
         const calls = [];
         const tones = [];
-        const button = { disabled: false, textContent: running ? 'Stop Service' : 'Start Service' };
+        const button = { setAttribute(k, v) { this[k] = v; }, 'data-action': running ? 'stop' : 'start',
+            disabled: false, textContent: running ? 'Stop Service' : 'Start Service' };
         let reads = 0;
         const toggle = createToggle({
             runClashServiceAction: async action => {
@@ -363,6 +371,7 @@ async function checkServiceStateTransaction() {
         assert.equal(tones.at(-1), tone);
         assert.equal(button.disabled, false);
         assert.equal(button.textContent, label);
+        assert.equal(button['data-action'], label === 'Stop Service' ? 'stop' : 'start');
     }
 }
 
