@@ -1,0 +1,203 @@
+mod cidr;
+mod grouped;
+mod mrs;
+mod provider;
+mod sets;
+
+use md5::Md5;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, BufRead, BufReader, BufWriter, Read, Write},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n' | '\x0b' | '\x0c')
+}
+
+fn next(r: &mut dyn BufRead, b: &mut Vec<u8>, limit: usize) -> Result<bool> {
+    b.clear();
+    let n = r.take(limit as u64).read_until(b'\n', b)?;
+    if n == 0 {
+        return Ok(false);
+    }
+    if b.last() == Some(&b'\n') {
+        b.pop();
+    } else if n == limit {
+        return Err("bufio.Scanner: token too long".into());
+    }
+    if b.last() == Some(&b'\r') {
+        b.pop();
+    }
+    Ok(true)
+}
+fn rows(mut r: impl BufRead, limit: usize, mut f: impl FnMut(&str) -> Result<()>) -> Result<()> {
+    let mut buf = Vec::new();
+    while next(&mut r, &mut buf, limit)? {
+        f(std::str::from_utf8(&buf)?)?
+    }
+    Ok(())
+}
+
+fn subtract(mut input: impl BufRead, path: &str, w: &mut dyn Write) -> Result<()> {
+    let mut skip = BufReader::new(File::open(path)?);
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    let mut more = next(&mut skip, &mut b, 65536)?;
+    while next(&mut input, &mut a, 65536)? {
+        while more && b < a {
+            more = next(&mut skip, &mut b, 65536)?
+        }
+        if !more || a != b {
+            w.write_all(&a)?;
+            w.write_all(b"\n")?
+        }
+    }
+    while more {
+        more = next(&mut skip, &mut b, 65536)?
+    }
+    Ok(())
+}
+
+struct Checked<'a, D> {
+    source: &'a mut dyn Read,
+    digest: D,
+}
+impl<D: Digest> Read for Checked<'_, D> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.source.read(buf)?;
+        self.digest.update(&buf[..n]);
+        Ok(n)
+    }
+}
+fn verified(
+    input: &mut dyn Read,
+    args: &[&str],
+    parse: impl FnOnce(&mut dyn Read) -> Result<()>,
+) -> Result<()> {
+    let digest = match args {
+        [] => return parse(input),
+        ["sha256sum", _] => {
+            let mut r = Checked {
+                source: input,
+                digest: Sha256::new(),
+            };
+            parse(&mut r)?;
+            format!("{:x}", r.digest.finalize())
+        }
+        ["md5sum", _] => {
+            let mut r = Checked {
+                source: input,
+                digest: Md5::new(),
+            };
+            parse(&mut r)?;
+            format!("{:x}", r.digest.finalize())
+        }
+        [algo, _] => return Err(format!("unsupported provider checksum algorithm {algo:?}").into()),
+        _ => return Err("expected HASH DIGEST".into()),
+    };
+    if digest != args[1] {
+        return Err("provider content changed before or during parsing".into());
+    }
+    Ok(())
+}
+
+fn atomic(path: &str, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
+    let tmp = Path::new(path).with_file_name(format!(".parse-list-{}", std::process::id()));
+    let mut f = OpenOptions::new()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let result = write(&mut f).and_then(|_| {
+        f.sync_data()?;
+        drop(f);
+        fs::rename(&tmp, path)?;
+        Ok(())
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
+fn run(args: &[&str], w: &mut dyn Write) -> Result<()> {
+    let mut input = io::stdin().lock();
+    match args {
+        [] => provider::parse(&mut input, "auto", "ipcidr", w),
+        ["prepare-classical"] => provider::parse(&mut input, "auto", "classical", w),
+        ["prepare-classical-and"] => provider::parse(&mut input, "auto", "grouped", w),
+        ["prepare-verified-classical-and", algo, digest] => {
+            verified(&mut input, &[algo, digest], |r| {
+                provider::parse(r, "auto", "grouped", w)?;
+                Ok(w.flush()?)
+            })
+        }
+        ["prepare-verified-provider", mode @ ("ipcidr" | "classical"), algo, digest] => {
+            let mut data = Vec::new();
+            verified(&mut input, &[algo, digest], |r| {
+                provider::parse(r, "auto", mode, &mut data)
+            })?;
+            Ok(w.write_all(&data)?)
+        }
+        [mode @ ("extract-ipcidr" | "extract-classical"), check @ ..] => {
+            verified(&mut input, check, |r| {
+                provider::parse(r, "auto", mode, w)?;
+                Ok(w.flush()?)
+            })
+        }
+        [mode @ ("filter-cidr" | "filter-cidr-unique")] => {
+            provider::filter(input, *mode == "filter-cidr-unique", w)
+        }
+        ["subtract-sorted-rows", path] => subtract(input, path, w),
+        ["select-provider-rows", path, order @ ("manifest" | "selected")] => provider::select(
+            input,
+            BufReader::new(File::open(path)?),
+            *order == "selected",
+            w,
+        ),
+        ["intersect-cidr", a, b] => cidr::intersect(a, b, w),
+        ["render-grouped", dir, tcp, udp] => grouped::render(dir, tcp, udp, w),
+        ["normalize-grouped-sets", src, dst] => sets::prepare(src, dst, false, None),
+        ["finalize-grouped", src, dst, rest @ ..] if rest.len() <= 1 => {
+            sets::prepare(src, dst, true, rest.first().copied())
+        }
+        ["prepare-grouped-mrs", src, path, check @ ..] => atomic(path, |cache| {
+            verified(&mut File::open(src)?, check, |r| {
+                mrs::grouped(r, cache, w)?;
+                Ok(w.flush()?)
+            })
+        }),
+        ["parse-list", format, mode, src, path, check @ ..]
+            if (*format == "mrs" || check.is_empty())
+                && matches!(*mode, "ipcidr" | "classical" | "direct" | "grouped") =>
+        {
+            atomic(path, |file| {
+                let mut out = BufWriter::new(file);
+                verified(&mut File::open(src)?, check, |r| {
+                    if *format == "mrs" {
+                        mrs::parse(r, mode, &mut out)
+                    } else {
+                        provider::parse(r, format, mode, &mut out)
+                    }
+                })?;
+                out.flush()?;
+                Ok(())
+            })
+        }
+        _ => Err("unsupported experimental helper command".into()),
+    }
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut w = BufWriter::with_capacity(4096, io::stdout().lock());
+    let result = run(&args.iter().map(String::as_str).collect::<Vec<_>>(), &mut w);
+    if let Err(e) = result.and_then(|_| Ok(w.flush()?)) {
+        eprintln!("{e}");
+        std::process::exit(1)
+    }
+}

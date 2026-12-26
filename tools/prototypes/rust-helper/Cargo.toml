@@ -1,0 +1,18 @@
+[package]
+name = "asclash-helper"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_yaml_ng = "0.10"
+sha2 = "0.10"
+md-5 = "0.10"
+zstd = { version = "0.13", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

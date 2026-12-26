@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Run only on native Linux, optionally under taskset. Compare stdout first.
+set -euo pipefail
+go_helper=$(realpath -e "$1")
+rust_helper=$(realpath -e "$2")
+[[ $(stat -f -c %T /tmp) == tmpfs ]]
+work=$(mktemp -d /tmp/asclash-bench.XXXXXXXX)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+export TMPDIR=$work GOMAXPROCS=1
+# Fork from a small executable to avoid including the Python parent's RSS.
+cc -O2 -x c -o measure - <<'C'
+#include <stdio.h>
+#include <sys/wait.h>
+#include <sys/resource.h>
+#include <time.h>
+#include <unistd.h>
+static double now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000.0 + t.tv_nsec * 1e-6;
+}
+int main(int argc, char **argv) {
+    struct rusage usage;
+    int status;
+    double start = now();
+    pid_t pid = fork();
+    if (pid < 0) return 2;
+    if (!pid) {
+        execv(argv[1], argv + 1);
+        _exit(127);
+    }
+    if (wait4(pid, &status, 0, &usage) < 0 || status) return 1;
+    fprintf(stderr, "%.4f %ld\n", now() - start, usage.ru_maxrss);
+}
+C
+python3 - "$go_helper" "$rust_helper" <<'PY'
+import ctypes as ct
+import random
+import statistics
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+programs = dict(zip(("go", "rust"), sys.argv[1:]))
+rng = random.Random(101)
+n = 100000
+groups = Path("groups")
+groups.mkdir()
+(groups / "fakeip_port_groups").write_text("set_123456789abc|tcp|443|mark\n")
+rows = groups / "fakeip_port_group_set_123456789abc.cidr"
+raw = bytearray(struct.pack(">4sBQQBQ", b"MRS\x01", 1, n, 0, 1, n))
+with rows.open("w") as f, open("input", "w") as a:
+    for i in range(n):
+        ip = 0x0a000000 + 4*i
+        addr = ".".join(map(str, ip.to_bytes(4, "big")))
+        f.write(f"{addr}/31\n")
+        a.write(f"AND,((IP-CIDR,{addr}/31),(NETWORK,tcp),(DST-PORT,443))\n")
+        for j in (ip, ip+1):
+            raw.extend(struct.pack(">10xHI", 65535, j))
+zstd = ct.CDLL("libzstd.so.1")
+buf = ct.create_string_buffer(2 * len(raw))
+size = zstd.ZSTD_compress(buf, len(buf), bytes(raw), len(raw), 3)
+if not 0 < size <= len(buf):
+    raise RuntimeError("zstd compression failed")
+Path("input.mrs").write_bytes(buf.raw[:size])
+
+def measure(label, *args):
+    commands = {k: [p, *args] for k, p in programs.items()}
+    if label == "mrs":
+        for k, cmd in commands.items():
+            cmd.append("cache-" + k)
+    outputs = []
+    for cmd in commands.values():
+        with open("input", "rb") as src:
+            outputs.append(subprocess.check_output(cmd, stdin=src))
+    if outputs[0] != outputs[1]:
+        raise RuntimeError(label + " stdout mismatch")
+    observations = {k: [] for k in commands}
+    for _ in range(11):
+        order = list(commands)
+        rng.shuffle(order)
+        for k in order:
+            with open("input", "rb") as src:
+                res = subprocess.run(["./measure", *commands[k]], stdin=src,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
+            observations[k].append(tuple(map(float, res.stderr.split())))
+    for k, points in observations.items():
+        ms, rss = zip(*points)
+        print(label, k, "median ms", statistics.median(ms), "median peak KiB",
+              statistics.median(rss), "max KiB", max(rss), flush=True)
+
+measure("intersect", "intersect-cidr", rows, rows)
+measure("and", "prepare-classical-and")
+measure("render", "render-grouped", groups, "0x1", "0x3")
+measure("mrs", "prepare-grouped-mrs", "input.mrs")
+if Path("cache-go").read_bytes() != Path("cache-rust").read_bytes():
+    raise RuntimeError("MRS cache mismatch")
+with open("input", "w") as a:
+    for i in range(n):
+        port = "80,443" if i % 100 == 0 else "443"
+        a.write(f"AND,((IP-CIDR,10.0.0.0/8),(NETWORK,tcp),(DST-PORT,{port}))\n")
+measure("mixed", "prepare-classical-and")
+PY
