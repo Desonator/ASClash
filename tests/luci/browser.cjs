@@ -299,6 +299,16 @@ async function diagnostics(page) {
     await page.locator('.asclash-diagnostics-toolbar button').nth(1).click();
     assert(await page.evaluate(() => copied.length > 50));
     for (const width of widths) await layout(page, width);
+    await page.evaluate(() => (window.routeConflict = true));
+    await refresh.click();
+    const warning = page.locator('.asclash-route-sample .alert-message');
+    await warning.waitFor();
+    await filter.click();
+    assert(await page.locator('#asclash-diag-network').isVisible());
+    for (const width of widths) await layout(page, width);
+    await page.evaluate(() => (window.routeConflict = false));
+    await refresh.click();
+    await warning.waitFor({ state: 'detached' });
 }
 
 const checks = { status, config, settings, diagnostics, log };

@@ -638,6 +638,7 @@ function formatDiagnosticsReport(summary, version, installedCore, application, d
 		line(_('ASClash status'), summary.service), line(_('Mihomo API'), summary.api),
 		line(_('Configured mode'), summary.mode),
 		...summary.items.map(({ title, label }) => line(title, label)),
+		...(summary.routeDetails || []),
 		line(_('Forced DNS'), summary.forceDns),
 		line(_('IP-CIDR list without conditions'), summary.plain), line(_('IP-CIDR list with AND conditions'), summary.grouped),
 		line(_('Last configuration application'), timed([applicationOperation(application), applicationResult(application)[1]].filter(Boolean).join(' · '), application?.time)),
@@ -935,7 +936,7 @@ async function readRoutingChecks(names, available = {}) {
 }
 
 return view.extend({
-	load: async function(previous) {
+	load: async function(previous, manualRefresh = false) {
 		const summaries = [FILES.whitelist, FILES.grouped, FILES.parserDiagnostics];
 		const paths = Object.values(FILES).filter(path => !summaries.includes(path));
 		const settings = L.resolveDefault(fs.read(FILES.settings), null);
@@ -960,7 +961,12 @@ return view.extend({
 				.some(path => previous.files[path] !== files[path]);
 		const addresses = bypassAddresses(files[FILES.settings]);
 		const wanDnsEnabled = /^WAN_DNS_ENABLED=true\r?$/m.test(files[FILES.settings] || '');
-		const [bypass, dnsUpstream, groupedChain, fw4DnsInput, summaryValues] = await Promise.all([
+		// A FIB lookup samples one neighbour. Do not repeat it on every poll.
+		const probeRoute = manualRefresh || previous?.serviceRunning !== true ||
+			previous?.rules?.output !== rules.output || previous?.files?.[FILES.settings] !== files[FILES.settings];
+		const [clientRoute, bypass, dnsUpstream, groupedChain, fw4DnsInput, summaryValues] = await Promise.all([
+			serviceRunning !== true ? null : probeRoute
+				? command('/opt/clash/bin/clash-rules', ['client-route-status']) : previous.clientRoute,
 			addresses.length || wanDnsEnabled ? command('/opt/clash/bin/clash-rules', ['device-bypass-status']) : null,
 			serviceRunning === true ? command('/opt/clash/bin/clash-rules', ['dns-upstream-status']) : null,
 			markChain.ok && /\bjump\s+CLASH_GROUPED\b/.test(markChain.output)
@@ -975,7 +981,7 @@ return view.extend({
 		const [directRules, redirectRules] = (bypass?.output || '').split(/^dns$/m);
 		const wanDns = /^wan-dns\|(127\.0\.0\.1:[0-9]+)\|((?:[0-9.]+(?:,[0-9.]+)*)?)$/m.exec(directRules);
 		const previousBypass = new Map((previous?.bypass || []).map(row => [row.address, row]));
-		return { files, nft, rules, ...routing, serviceRunning,
+		return { files, nft, rules, ...routing, serviceRunning, clientRoute,
 			whitelistSet, markChain, groupedChain, dnsRedirect, api, recovery, checkedAt: new Date().toLocaleString(),
 			forcedDnsIngressRisk: fw4DnsInput?.ok && dnsRedirect.guard?.ok !== false &&
 				forcedDnsIngressRisk(dnsRedirect.output, fw4DnsInput.output, dnsRedirect.guard?.output),
@@ -1148,13 +1154,41 @@ return view.extend({
 				: proxyMode === 'tproxy'
 					? [[_('Firewall chains'), nftOk], [_('TPROXY rule'), tproxyRule], [_('Local route in table 100'), localRoute100]]
 					: [[_('Configured network mode'), false]];
+		const sample = serviceRunning === true && data.clientRoute?.ok ? data.clientRoute.output : '';
+		const marks = proxyMode === 'mixed' ? ['mark1', 'mark3'] : [proxyMode.startsWith('redirect_') ? 'mark3' : 'mark1'];
+		const results = sample.split('\n');
+		const conflict = marks.some(mark => results.includes(mark + '|conflict'));
+		const routeLabel = conflict ? _('Routing conflict') :
+			marks.every(mark => results.includes(mark + '|ok')) ? _('Consistent') : _('Not checked');
+		const blocked = Number(/^blocked\|(\d+)$/m.exec(sample)?.[1] || 0);
+		const markCount = name => (markChain?.ok ? markChain.output : '').split('\n').reduce((sum, rule) =>
+			sum + (rule.includes(name) ? Number(/counter packets (\d+)/.exec(rule)?.[1] || 0) : 0), 0);
+		const restored = markCount('asclash-fakeip-restored');
+		const external = markCount('asclash-external-policy');
+		const externalOnly = serviceRunning === true && external > 0 &&
+			['asclash-full-tcp', 'asclash-full-udp'].every(name => markChain.output.includes(name) && !markCount(name));
+		const externalWarning = externalOnly ? _('External marks detected, but full interception has recorded no TCP or UDP packets. Check VPN and Multi-WAN policies.') : '';
+		const blockedLabel = blocked ? _('Fake-IP packets blocked on an unexpected route: %d').format(blocked) : '';
+		const routeDetails = serviceRunning !== true ? [] : [
+			_('Last LAN route check: %s').format(routeLabel),
+			restored ? _('Fake-IP packets with corrected marks: %d').format(restored) : '',
+			external ? _('Packets left to external routing policies: %d').format(external) : '',
+			blockedLabel, externalWarning
+		].filter(Boolean);
 		const missingModeChecks = modeChecks.filter(([, ok]) => ok === false).map(([label]) => label);
 		const routingOk = missingModeChecks.length ? false : modeChecks.some(([, ok]) => ok === null) ? null : true;
 		const modeCard = card(_('Network mode consistency'), E('div', {}, [
 			E('div', { class: 'asclash-diagnostics-row' }, [_('Configured mode'), E('strong', {}, modeLabel),
-				serviceRunning !== true ? statePill('unknown', serviceRunning === false ? _('Service stopped') : _('Not checked')) : statusPill(routingOk, _('Consistent'), _('Mismatch'))]),
+				serviceRunning !== true ? statePill('unknown', serviceRunning === false ? _('Service stopped') : _('Not checked')) :
+					conflict ? statePill('error', routeLabel) : statusPill(routingOk, _('Consistent'), _('Mismatch'))]),
 			serviceRunning === true ? E('div', { class: 'asclash-diagnostics-grid' }, modeChecks.map(([label, ok]) =>
 				E('div', { class: 'asclash-diagnostics-tile asclash-diagnostics-row' }, [E('span', { class: 'asclash-diagnostics-label' }, label), statusPill(ok, _('Present'), _('Missing'))]))) : null,
+			serviceRunning === true ? E('div', { class: 'asclash-route-sample' }, [
+				...routeDetails.map(text => E('div', {}, text)),
+				E('small', {}, _('Refresh diagnostics to check the marked route for one LAN neighbour. Counters cover the lifetime of the rules.')),
+				conflict || blocked ? E('p', { class: 'alert-message warning' },
+					_('Check the priority of VPN and Multi-WAN rules. A client route can bypass ASClash even when its routing tables are present.')) : null
+			].filter(Boolean)) : null,
 			serviceRunning === true && routingOk === false ? E('p', { 'class': 'alert-message warning', 'style': 'margin:10px 0 0;' }, [_('Missing or inconsistent components: %s. Compare the configured mode with the active nftables chains, ip rules, routes and TUN interface; after changing network-mode settings, restart the Clash service.').format(missingModeChecks.join(', '))]) : null,
 			detailsPane(_('Raw network details'), async () => {
 				const [rawRouting, flowtables, dnsRules] = await Promise.all([
@@ -1270,13 +1304,15 @@ return view.extend({
 		const apiTone = serviceRunning === true ? api.state : 'unknown';
 		const apiLabel = apiTone === 'ok' ? _('API reachable') : apiTone === 'error' ? _('Problem') :
 			apiTone === 'warning' ? _('Needs attention') : _('Not checked');
-		const routingLabel = serviceRunning !== true || routingOk === null ? _('Not checked') :
+		const routingLabel = conflict ? routeLabel : serviceRunning !== true || routingOk === null ? _('Not checked') :
 			routingOk ? _('Consistent') : _('Mismatch');
 		const attention = [];
 		if (serviceRunning === false) attention.push([serviceTone, _('ASClash status'), serviceLabel, 'network']);
 		if (serviceRunning === true) {
 			if (api.state !== 'ok') attention.push([api.state, _('Mihomo API'), api.detail || _('Not checked'), 'network']);
-			if (routingOk === false) attention.push(['error', _('Network mode'), routingLabel, 'network']);
+			if (conflict || routingOk === false) attention.push(['error', _('Network mode'), routingLabel, 'network']);
+			if (blocked) attention.push(['warning', _('Traffic interception'), blockedLabel, 'network']);
+			if (externalOnly) attention.push(['warning', _('Traffic interception'), externalWarning, 'network']);
 			if (['error', 'warning'].includes(listsState)) attention.push([listsState, _('Rule-list generation and application'), listsStatus, 'lists']);
 			if (forceDnsTone === 'warning') attention.push(['warning', _('Forced DNS'), forceDnsState, 'dns']);
 			if (dnsUpstreamMissing) attention.push(['warning', _('DNS and device bypass'), _('The Mihomo DNS server is missing from dnsmasq.'), 'dns']);
@@ -1293,8 +1329,9 @@ return view.extend({
 		const overviewItems = [
 			{ target: 'dns', title: _('DNS'), tone: dnsProblem ? 'warning' : dnsTone,
 				label: dnsProblem ? _('Needs attention') : dnsLabel, detail: _('Last router DNS test') },
-			{ target: 'network', title: _('Traffic interception'), tone: serviceRunning !== true || routingOk === null
-				? 'unknown' : routingOk ? 'ok' : 'error', label: routingLabel, detail: modeLabel },
+			{ target: 'network', title: _('Traffic interception'), tone: conflict ? 'error' : serviceRunning !== true || routingOk === null
+				? 'unknown' : !routingOk ? 'error' : blocked || externalOnly ? 'warning' : 'ok',
+				label: routingOk && !conflict && (blocked || externalOnly) ? _('Needs attention') : routingLabel, detail: modeLabel },
 			{ target: 'lists', title: _('Rule lists'), tone: listsState, label: listsStatus, detail: cycleResult },
 			{ target: 'events', title: _('Automatic recovery'), tone: recoveryTone, label: recoveryLabel,
 				detail: recovery.checkedAt ? _('Last recovery check: %s').format(compactDate(recovery.checkedAt)) : '' }
@@ -1322,7 +1359,7 @@ return view.extend({
 			[_('Last list cycle'), listsEvent, listDiagnostics.cycle.time || progressTime],
 			[_('Last recovery action'), recoveryEvent || _('Not checked'), recovery.eventAt]
 		].sort((left, right) => (right[2] || 0) - (left[2] || 0)).map(event => diagnosticEvent(...event)));
-		const summary = { items: overviewItems, serviceTone, apiTone,
+		const summary = { items: overviewItems, serviceTone, apiTone, routeDetails,
             issues: attention.filter(([tone]) => ['warning', 'error'].includes(tone)).map(entry => entry[3]), service: serviceLabel, api: apiLabel,
 			checkedAt: files[FILES.settings] == null ? '' : data.checkedAt,
 			mode: modeLabel, forceDns: forceDnsState, plain: fakeStatus, grouped: groupedStatus,
@@ -1726,7 +1763,7 @@ return view.extend({
 			polling = true;
 			refresh.disabled = true;
 			try {
-				const next = await this.load(current);
+				const next = await this.load(current, manualRefresh);
 				if (!root.isConnected) return;
 				if (next.files[FILES.settings] == null || (next.serviceRunning == null && next.nft.code == null)) throw new Error(_('LuCI could not reach the router service.'));
 				stale = false;

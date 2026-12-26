@@ -135,6 +135,7 @@ let forcedDnsRules = 'iifname "br-guest" udp dport 53 redirect to :53 comment "a
 let wanGuardRules = null;
 let fw4DnsRules = '';
 let dnsUpstreamStatus = '';
+let clientRouteStatus = '';
 let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
 const mockFs = {
 	async read(file) {
@@ -163,6 +164,7 @@ const mockFs = {
 		}
 		if (args.join(' ') === '-s -t list table inet fw4') return { code: 0, stdout: fw4DnsRules };
 		if (args[0] === 'dns-upstream-status') return { code: 0, stdout: dnsUpstreamStatus };
+		if (args[0] === 'client-route-status') return { code: 0, stdout: clientRouteStatus };
 		if (routingMode && file === '/sbin/ip') {
 			if (args[0] === 'rule') return { code: 0, stdout: '1000: from all fwmark 0x1 lookup 100\n1001: from all fwmark 0x3 lookup 101' };
 			if (args[0] === 'route') {
@@ -409,10 +411,34 @@ async function checkPolling() {
 
 	routingMode = 'redirect_tproxy';
 	settings = 'PROXY_MODE=redirect_tproxy\nWAN_DNS_ENABLED=true';
+	clientRouteStatus = 'mark3|conflict\nblocked|7\n192.168.8.123';
+	const conflicted = await diagnostics.load(previous);
+	assert.strictEqual(item(conflicted, 'network').tone, 'error');
+	assert.strictEqual(String(item(conflicted, 'network').label), 'Routing conflict');
+	assert(summary(conflicted).issues.includes('network'));
+	clientRouteStatus = 'mark3|ok\nblocked|7';
+	const guarded = await diagnostics.load(conflicted, true);
+	assert.strictEqual(item(guarded, 'network').tone, 'warning');
+	clientRouteStatus = 'mark3|ok\nblocked|0';
+	previous = await diagnostics.load(guarded, true);
+	assert.strictEqual(item(previous, 'network').tone, 'ok');
+	const markData = { ...previous, markChain: { ok: true, output: [
+		'counter packets 4 bytes 280 return comment "asclash-external-policy"',
+		'counter packets 8 bytes 560 return comment "asclash-external-policy"',
+		'counter packets 0 bytes 0 meta mark set 1 comment "asclash-full-tcp"',
+		'counter packets 0 bytes 0 meta mark set 3 comment "asclash-full-udp"'
+	].join('\n') } };
+	assert.strictEqual(item(markData, 'network').tone, 'warning');
+	assert(summary(markData).routeDetails.join().includes('external routing policies: 12'));
+	markData.markChain.output = markData.markChain.output.replace('packets 0', 'packets 1');
+	assert.strictEqual(item(markData, 'network').tone, 'ok');
+	assert(summary({ ...previous, clientRoute: null }).routeDetails.join().includes('Not checked'));
+	assert.strictEqual(summary({ ...conflicted, serviceRunning: false }).routeDetails.length, 0);
 	calls.length = 0;
 	previous = await diagnostics.load(previous);
 	previous = await diagnostics.load(previous);
 	const execCalls = calls.filter(call => call.includes(' '));
+	assert(!execCalls.some(call => call.endsWith('client-route-status')));
 	assert.strictEqual(execCalls.length, 18); // Previously 20 for this fixture with forced DNS disabled.
 	assert(!execCalls.some(call => /list flowtables|table 100|link show clash-tun|dns_redirect/.test(call)));
 	assert.strictEqual(String(summary(previous).forceDns), 'Disabled');
@@ -493,6 +519,9 @@ async function checkPolling() {
 		message => Object.assign(new String(message), { format: (...args) => message.replace(/%[ds]/g, () => args.shift()) }),
 		time => time ? String(time) : '');
 	const privateValue = 'https://private.example/subscription?token=private-token';
+	const routeReport = format(summary(conflicted), '4.9.1.2');
+	assert(routeReport.includes('Routing conflict') && routeReport.includes('unexpected route: 7'));
+	assert(!routeReport.includes('192.168.8.123'));
 	const safeReport = format(summary({ ...recoveryData, api: { state: 'error', detail: privateValue } }), '4.9.1.1',
 		{ kind: 'Mihomo', version: privateValue }, { result: 'done', operation: 'reload', time: 1700000000, token: privateValue },
 		new Map([['main', { address: '192.168.1.100', probes: [{ transport: 'UDP', outcome: 'answer', ms: 7 }] }],

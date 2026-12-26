@@ -4065,3 +4065,27 @@ msgstr "Данные списков получены в %s"
 
 msgid "Last successful results"
 msgstr "Последние успешные результаты"
+
+msgid "Routing conflict"
+msgstr "Конфликт маршрутизации"
+
+msgid "External marks detected, but full interception has recorded no TCP or UDP packets. Check VPN and Multi-WAN policies."
+msgstr "Обнаружены сторонние метки, но полный перехват не зарегистрировал ни одного пакета TCP или UDP. Проверьте правила VPN и Multi-WAN."
+
+msgid "Last LAN route check: %s"
+msgstr "Последняя проверка маршрута клиента LAN: %s"
+
+msgid "Fake-IP packets with corrected marks: %d"
+msgstr "Пакеты Fake-IP с исправленной меткой: %d"
+
+msgid "Packets left to external routing policies: %d"
+msgstr "Пакеты, переданные сторонним правилам маршрутизации: %d"
+
+msgid "Fake-IP packets blocked on an unexpected route: %d"
+msgstr "Пакеты Fake-IP, заблокированные из-за неверного маршрута: %d"
+
+msgid "Refresh diagnostics to check the marked route for one LAN neighbour. Counters cover the lifetime of the rules."
+msgstr "Обновите диагностику, чтобы проверить маршрут с меткой для одного клиента LAN. Счётчики ведутся с момента установки правил."
+
+msgid "Check the priority of VPN and Multi-WAN rules. A client route can bypass ASClash even when its routing tables are present."
+msgstr "Проверьте приоритет правил VPN и Multi-WAN. Трафик клиента может идти в обход ASClash даже при наличии его таблиц маршрутизации."

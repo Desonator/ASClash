@@ -300,6 +300,8 @@ return view.extend({`
                 if (args.join(' ') === 'list chains inet')
                     stdout = 'table inet clash {\nchain mangle {}\nchain proxy {}\nchain CLASH_MARK {}\n}';
                 if (args[0] === 'version') stdout = '{}\n200';
+                if (args[0] === 'client-route-status')
+                    stdout = window.routeConflict ? 'mark1|ok\nmark3|conflict\nblocked|4' : 'mark1|ok\nmark3|ok\nblocked|0';
                 if (args[0] === 'dns-diagnostics')
                     stdout =
                         'target|main|127.0.0.1:53\nprobe|main|udp|truncated|1\nprobe|main|tcp|answer|4\ntarget|core|unavailable\ntarget|wan|disabled';

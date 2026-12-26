@@ -3038,3 +3038,27 @@ msgstr "只读。复制到本地编辑器后即可修改。"
 
 msgid "Read-only. Select Local configuration to edit your YAML."
 msgstr "只读。选择“本地配置”即可编辑 YAML。"
+
+msgid "Routing conflict"
+msgstr "路由冲突"
+
+msgid "External marks detected, but full interception has recorded no TCP or UDP packets. Check VPN and Multi-WAN policies."
+msgstr "检测到外部标记，但全量拦截未记录任何 TCP 或 UDP 数据包。请检查 VPN 和多 WAN 策略。"
+
+msgid "Last LAN route check: %s"
+msgstr "上次 LAN 客户端路由检查：%s"
+
+msgid "Fake-IP packets with corrected marks: %d"
+msgstr "已修正标记的 Fake-IP 数据包：%d"
+
+msgid "Packets left to external routing policies: %d"
+msgstr "交由外部路由策略处理的数据包：%d"
+
+msgid "Fake-IP packets blocked on an unexpected route: %d"
+msgstr "因路由异常而被拦截的 Fake-IP 数据包：%d"
+
+msgid "Refresh diagnostics to check the marked route for one LAN neighbour. Counters cover the lifetime of the rules."
+msgstr "刷新诊断以检查一台 LAN 客户端的标记路由。计数从规则安装时开始。"
+
+msgid "Check the priority of VPN and Multi-WAN rules. A client route can bypass ASClash even when its routing tables are present."
+msgstr "请检查 VPN 和多 WAN 规则的优先级。即使存在 ASClash 路由表，客户端流量也可能绕过 ASClash。"
