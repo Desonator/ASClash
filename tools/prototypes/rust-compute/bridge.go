@@ -7,6 +7,9 @@ package main
 #include <stddef.h>
 size_t provider(const void *, size_t, void *, int);
 size_t normalize(void *, size_t);
+void sort_mrs(void *, size_t);
+size_t nft_ranges(const void *, size_t, void *);
+size_t simple_and(const void *, size_t, void *);
 size_t intersections(const void *, size_t, const void *, size_t, void *, void *, size_t);
 */
 import "C"
@@ -14,8 +17,10 @@ import "C"
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"io"
 	"math/bits"
+	"slices"
 	"strconv"
 	"unsafe"
 )
@@ -30,7 +35,7 @@ func scanClassicalProvider(input io.Reader, emit func(string) error) error {
 	return scanBatch(input, emit, 1)
 }
 
-func scanBatch(input io.Reader, emit func(string) error, classical C.int) error {
+func batchScanner(input io.Reader) *bufio.Scanner {
 	s := bufio.NewScanner(input)
 	s.Buffer(make([]byte, 65536), 1<<20)
 	s.Split(func(data []byte, eof bool) (int, []byte, error) {
@@ -42,6 +47,11 @@ func scanBatch(input io.Reader, emit func(string) error, classical C.int) error 
 		}
 		return 0, nil, nil
 	})
+	return s
+}
+
+func scanBatch(input io.Reader, emit func(string) error, classical C.int) error {
+	s := batchScanner(input)
 	var out []byte
 	for s.Scan() {
 		data := s.Bytes()
@@ -69,6 +79,63 @@ func scanBatch(input io.Reader, emit func(string) error, classical C.int) error 
 		}
 	}
 	return s.Err()
+}
+
+func rustSortMRS[T ~[19]byte](rows []T) {
+	if len(rows) > 1 {
+		C.sort_mrs(unsafe.Pointer(&rows[0]), C.size_t(len(rows)))
+	}
+}
+
+func prepareClassicalAND(input io.Reader, output io.Writer) error {
+	s := batchScanner(input)
+	var out []byte
+	for s.Scan() {
+		data := s.Bytes()
+		if cap(out) < len(data)+1 {
+			out = make([]byte, len(data)+1)
+		}
+		n := C.simple_and(unsafe.Pointer(&data[0]), C.size_t(len(data)), unsafe.Pointer(&out[0]))
+		if n == ^C.size_t(0) {
+			if err := goPrepareClassicalAND(bytes.NewReader(data), output); err != nil {
+				return err
+			}
+		} else if n != 0 {
+			if _, err := output.Write(out[:n]); err != nil {
+				return err
+			}
+		}
+	}
+	return s.Err()
+}
+
+func renderSet(w *bufio.Writer, path, name string) error {
+	ranges, err := readRanges(path)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "add set inet clash %s { type ipv4_addr; flags interval; auto-merge; }\n", name); err != nil {
+		return err
+	}
+	var out [512 * 33]byte
+	for batch := range slices.Chunk(ranges, 28000) {
+		fmt.Fprintf(w, "add element inet clash %s { ", name)
+		first := true
+		for rows := range slices.Chunk(batch, 512) {
+			if !first {
+				w.WriteString(", ")
+			}
+			first = false
+			n := C.nft_ranges(unsafe.Pointer(&rows[0]), C.size_t(len(rows)), unsafe.Pointer(&out[0]))
+			if _, err := w.Write(out[:n]); err != nil {
+				return err
+			}
+		}
+		if _, err := w.WriteString(" }\n"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func rustNormalize(rows []ipv4Range) []ipv4Range {

@@ -2,6 +2,7 @@
 // The bridge lends non-overlapping slices for one call. No allocator or
 // pointers retained across the language boundary.
 use core::slice;
+mod grouped;
 
 extern "C" {
     fn abort() -> !;

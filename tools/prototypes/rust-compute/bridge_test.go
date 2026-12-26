@@ -14,6 +14,26 @@ import (
 	"testing"
 )
 
+func TestRustGroupedAND(t *testing.T) {
+	const valid = " - AND,((NETWORK,udp),(IP-CIDR,192.0.2.0/24)) # ok\r\n"
+	for _, tail := range []string{
+		"AND,((DST-PORT,53),(IP-CIDR,10.0.0.0/8))",
+		"AND,((IP-CIDR,10.0.0.0/8),(NETWORK,TCP),(DST-PORT,53,80-90))",
+		"AND,((IP-CIDR,10.0.0.0/08),(NETWORK,tcp))",
+		"AND,((IP-CIDR,10.0.0.0/8),(NETWORK,tcp),(NETWORK,udp))",
+		"AND,((IP-CIDR,256.0.0.0/8),(NETWORK,tcp))",
+		strings.Repeat("x", 1<<20),
+	} {
+		input := strings.Repeat(valid, 3000) + tail
+		var want, got bytes.Buffer
+		a := goPrepareClassicalAND(strings.NewReader(input), &want)
+		b := prepareClassicalAND(strings.NewReader(input), &got)
+		if fmt.Sprint(a) != fmt.Sprint(b) || (a == nil && !bytes.Equal(want.Bytes(), got.Bytes())) {
+			t.Fatalf("AND mismatch at input length %d: %v vs %v", len(input), a, b)
+		}
+	}
+}
+
 func TestRustExtraction(t *testing.T) {
 	input := strings.Repeat(" - IP-CIDR, 1. 2.3.4/32 , no-resolve\r\n-\n11.22.33.44 # comment\nIP-CIDR,1.2.3.4,src\n", 5000)
 	for _, text := range []string{input + "IP-CIDR,10.0.0.0/8", input + "IP-CIDR,\xff", strings.Repeat("x", 1<<20)} {
