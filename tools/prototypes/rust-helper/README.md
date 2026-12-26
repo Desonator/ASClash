@@ -164,6 +164,32 @@ Go с тегом listparser и Rust с curl, WSL Linux x86-64. В bench.sh ка�
 | Go | 7 471 266 | 3 057 864 |
 | Rust с curl | 1 839 288 | 959 150 |
 
+### Экспериментальный APK для AX6S
+
+По умолчанию Makefile собирает Go. Для сравнения на OpenWrt 25.12.6 используйте подготовленный SDK mediatek/mt7622, один коммит и разные каталоги для результатов. Обе сборки носят одно имя пакета и одну версию. Установка второго варианта заменяет первый и может потребовать принудительной переустановки. Сохраните конфигурацию и обеспечьте локальный доступ для отката.
+
+В обычном SDK передайте в make переменные `ASCLASH_RUST_HELPER` (абсолютный путь к готовому бинарнику) и `ASCLASH_RUST_SHA256` (SHA-256 этого файла). Перед сменой варианта выполните `make package/luci-app-asclash/clean`. Makefile проверяет архитектуру, контрольную сумму и отсутствие динамических зависимостей. Путь установки остаётся `/opt/clash/lib/grouped-go/cidr-intersect`.
+
+Пример из корня репозитория для локального WSL с подготовленным SDK и локальным скриптом tools/build-wsl.sh. Скрипт монтирует собственный /tmp, поэтому бинарник передаётся через открытый дескриптор. Для другого SDK подставьте его путь только после проверки целевой архитектуры.
+
+```bash
+set -euo pipefail
+sdk=$(echo ~/sdk/openwrt-sdk-25.12.6-mediatek-mt7622_*.Linux-x86_64)
+rev=$(git rev-parse HEAD)
+out=../ASClash-artifacts/ax6s-${rev:0:7}
+[[ $(stat -f -c %T /tmp) == tmpfs ]]
+d=$(mktemp -d /tmp/asclash-ax6s.XXXXXXXX)
+trap 'rm -rf "$d"' EXIT
+git archive "$rev" tools/prototypes/rust-helper | tar -x -C "$d"
+export STAGING_DIR="$sdk/staging_dir" CARGO_HOME="$d/cargo"
+CC=$(echo "$STAGING_DIR"/toolchain-*/bin/aarch64-openwrt-linux-musl-gcc) \
+    bash "$d/tools/prototypes/rust-helper/build.sh" "$d/helper" arm64 curl
+unset ASCLASH_RUST_HELPER ASCLASH_RUST_SHA256
+ASCLASH_RUST_HELPER=/proc/self/fd/8 ASCLASH_RUST_SHA256=$(sha256sum "$d/helper" | cut -d' ' -f1) \
+    bash tools/build-wsl.sh "$sdk" "$rev" "$out/rust" 8<"$d/helper"
+bash tools/build-wsl.sh "$sdk" "$rev" "$out/go"
+```
+
 ### Ограничения перед внедрением
 
 Совпадение списка команд не гарантирует совпадение всех веток. Для изменяемого YAML возможны различия в представлении ключей, якорях, комментариях и форматировании. Корневое слияние YAML в режиме config-source отклоняется. Управляемые заголовки подписки рассчитаны на формат, который пишет прототип. Для загрузки провайдеров с собственными заголовками curl не следует за перенаправлениями. Поведение временного Mihomo для загрузки геобаз, остановку при сигналах и восстановление после прерывания ещё предстоит проверить на OpenWrt. Вариант rustls оставлен для предыдущего эксперимента. Проверки этого этапа выполняются с curl.
