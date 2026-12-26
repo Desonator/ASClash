@@ -33,6 +33,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Preserve accepted zero padding and bare IPv4 addresses for byte parity.
@@ -66,8 +67,10 @@ func scanProvider(input io.Reader, emit func(string) error) error {
 func extractProvider(input io.Reader, output io.Writer, scan func(io.Reader, func(string) error) error) error {
 	writer := bufio.NewWriter(output)
 	if err := scan(input, func(line string) error {
-		_, err := writer.WriteString(line + "\n")
-		return err
+		if _, err := writer.WriteString(line); err != nil {
+			return err
+		}
+		return writer.WriteByte('\n')
 	}); err != nil {
 		return err
 	}
@@ -84,19 +87,29 @@ func scanClassicalProvider(input io.Reader, emit func(string) error) error {
 		if len(line) < 8 || !strings.EqualFold(line[:8], "IP-CIDR,") {
 			continue
 		}
-		fields := strings.Split(line[8:], ",")
-		if !destinationIPOptions(fields[1:]) {
-			continue
-		}
-		address := fields[0]
-		address = strings.Map(func(r rune) rune {
-			if strings.ContainsRune(space, r) {
-				return -1
+		address, options, more := strings.Cut(line[8:], ",")
+		for more {
+			var option string
+			option, options, more = strings.Cut(options, ",")
+			if !strings.EqualFold(strings.TrimSpace(option), "no-resolve") {
+				address = ""
+				break
 			}
-			return r
-		}, address)
+		}
 		if address == "" || strings.ContainsRune(address, ':') {
 			continue
+		}
+		// Keep the original rune mapping for spaced or malformed addresses.
+		if strings.ContainsAny(address, space) || !utf8.ValidString(address) {
+			address = strings.Map(func(r rune) rune {
+				if strings.ContainsRune(space, r) {
+					return -1
+				}
+				return r
+			}, address)
+			if address == "" {
+				continue
+			}
 		}
 		if err := emit(address); err != nil {
 			return err

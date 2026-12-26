@@ -256,6 +256,19 @@ func TestClassicalProviderUsesDestinationCIDRs(t *testing.T) {
 	}
 }
 
+func TestExtractClassicalOptionsAndWhitespace(t *testing.T) {
+	input := " IP-CIDR, 11.0. 0.1/32 ,NO-RESOLVE, no-resolve # comment\r\n" +
+		"IP-CIDR,11.0.0.2,\nIP-CIDR,11.0.0.3,no-resolve,src\n" +
+		"IP-CIDR,\t  \nIP-CIDR,11.0.0.4,\u00a0no-resolve\nIP-CIDR,bad\xff"
+	var got bytes.Buffer
+	if err := extractProvider(strings.NewReader(input), &got, scanClassicalProvider); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "11.0.0.1/32\n11.0.0.4\nbad\ufffd\n" {
+		t.Fatalf("unexpected extraction %q", got.String())
+	}
+}
+
 func TestGroupedRefreshBatch(t *testing.T) {
 	first := "add set inet clash fp_0123456789ab { type ipv4_addr; flags interval; auto-merge; }\n"
 	second := "add set inet clash fp_abcdef012345 { type ipv4_addr; flags interval; auto-merge; }\n"
