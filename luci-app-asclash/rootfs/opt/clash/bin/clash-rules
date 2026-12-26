@@ -2586,24 +2586,27 @@ get_lan_interface() {
         return
     fi
 
-    # First, try to use saved result
-    if [ -n "$DETECTED_LAN" ] && [ -d "/sys/class/net/$DETECTED_LAN" ]; then
-        msg "DEBUG: Using saved LAN interface: $DETECTED_LAN"
-        echo "$DETECTED_LAN"
-        return 0
+    # A former LAN bridge can still exist after netifd moved the network.
+    local bridge="" status lan_device
+    if status=$(ubus call network.interface.lan status 2>/dev/null); then
+        lan_device=$(printf '%s\n' "$status" | jsonfilter -e '@.l3_device' 2>/dev/null) || lan_device=""
+        case "$lan_device" in
+            ''|lo|clash-tun|*[!a-zA-Z0-9_.-]*) ;;
+            *) [ ! -d "/sys/class/net/$lan_device" ] || { echo "$lan_device"; return 0; } ;;
+        esac
     fi
-
-    # Fallback to detection if saved result is invalid
-    msg "DEBUG: Saved LAN interface not found or invalid, detecting..."
-    local bridge=""
 
     # Check UCI configuration
     if command -v uci >/dev/null 2>&1; then
-        local lan_device=$(uci get network.lan.device 2>/dev/null || uci get network.lan.ifname 2>/dev/null)
+        lan_device=$(uci get network.lan.device 2>/dev/null || uci get network.lan.ifname 2>/dev/null) || lan_device=""
         if [ -n "$lan_device" ] && [ -d "/sys/class/net/$lan_device" ]; then
             bridge="$lan_device"
             msg "DEBUG: LAN interface detected via UCI: $bridge"
         fi
+    fi
+
+    if [ -z "$bridge" ] && [ -n "$DETECTED_LAN" ] && [ -d "/sys/class/net/$DETECTED_LAN" ]; then
+        bridge="$DETECTED_LAN"
     fi
 
     # Check all interfaces for bridge with LAN IP

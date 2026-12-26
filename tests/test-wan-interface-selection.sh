@@ -63,4 +63,20 @@ fixture_routes='default dev pppoe-wan linkdown'
 expect lo
 DETECTED_WAN=
 expect wan-configured
+mkdir -p "$work/net/br-old" "$work/net/br-live" "$work/net/br-configured"
+sed -n '/^get_lan_interface() {/,/^}/p' "$rules" |
+    sed "s@/sys/class/net/@$work/net/@g" > "$work/lan"
+. "$work/lan"
+AUTO_DETECT_LAN=true DETECTED_LAN=br-old
+ubus() { [ "$*" = 'call network.interface.lan status' ] || return 1; printf '%s\n' "$live"; }
+jsonfilter() { [ "$*" = '-e @.l3_device' ] || return 1; cat; }
+uci() { [ "$*" = 'get network.lan.device' ] || return 1; printf '%s\n' "$configured"; }
+live=br-live configured=br-configured
+[ "$(get_lan_interface)" = br-live ]
+live=missing
+[ "$(get_lan_interface)" = br-configured ]
+configured=
+[ "$(get_lan_interface)" = br-old ]
+AUTO_DETECT_LAN=false
+[ -z "$(get_lan_interface)" ]
 printf '%s\n' 'WAN selection: PPPoE, metrics, failover and cold-boot fallback passed.'
