@@ -1123,10 +1123,15 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         fi
         grep -Eq "counter packets 2 .*synthetic-tun" "$w/external-egress"
         # A higher-priority source rule ignores the restored mark entirely.
-        ip rule add pref 729 from 192.0.2.2 to 198.18.0.11 lookup 122
+        ip rule add pref 729 from 192.0.2.0/24 to 198.18.0.0/15 lookup 122
+        validate_policy_routing_state report redirect_tun
+        client_route_status | grep -Fxq "mark3|conflict"
         nsenter -t "$peer" -n python3 -c "$udp_probe" 198.18.0.11 8554
         command nft list chain inet clash fakeip_guard | grep -Eq "counter packets 1 .*asclash-fakeip-blocked"
         ip rule del pref 729
+        sample=$(client_route_status)
+        printf "%s\n" "$sample" | grep -Fxq "mark3|ok"
+        printf "%s\n" "$sample" | grep -Fxq "blocked|1"
         nsenter -t "$peer" -n python3 -c "$udp_probe" 198.18.0.11 8554
         command nft list chain inet clash fakeip_guard | grep -Eq "counter packets 1 .*asclash-fakeip-blocked"
 

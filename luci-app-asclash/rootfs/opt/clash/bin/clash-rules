@@ -7164,6 +7164,89 @@ run_requested_update() {
     [ "$phase" != failed ]
 }
 
+# Query the kernel FIB without sending packets or changing routes. Never
+# return a neighbour address or raw ip output to the diagnostics report.
+client_route_lookup() {
+    local result
+    result=$(ip -4 route get "$1" from "$2" iif "$3" mark "$4" 2>/dev/null) || {
+        echo unknown
+        return
+    }
+    case "$result " in
+        *" table local "*) echo unknown; return ;;
+        "local "*" dev lo "*) [ "$5" = lo ] && { echo ok; return; } ;;
+        *" dev clash-tun "*) [ "$5" = clash-tun ] && { echo ok; return; } ;;
+        *" dev "*) ;;
+        *) echo unknown; return ;;
+    esac
+    echo conflict
+}
+
+client_route_status() {
+    local mode chain range dest lan source neighbours bypass="" tcp udp guard addresses
+    mode=$(active_nft_proxy_mode) || return 1
+    chain=$(nft -t list chain inet clash CLASH_MARK) || return 1
+    range=$(printf '%s\n' "$chain" | sed -n 's/.*comment "asclash-fake-ip:\([^|]*\)|.*/\1/p')
+    printf '%s\n' "$chain" | grep -Fq 'comment "asclash-fake-ip:' || return 1
+    dest=1.1.1.1
+    if [ -n "$range" ]; then
+        # Use a host inside the applied prefix, including non-canonical
+        # ranges such as 198.18.0.1/16. This is only a route lookup.
+        addresses=$(ip -o -4 addr show) || return 1
+        dest=$(printf '%s\n' "$addresses" | awk -v cidr="$range" '
+            $3=="inet" { split($4,ip,"/"); local_ip[ip[1]]=1 }
+            END {
+                if (split(cidr,p,/[.\/]/)!=5 || p[5]<0 || p[5]>32) exit 1
+                n=2^(32-p[5]); base=int((((p[1]*256+p[2])*256+p[3])*256+p[4])/n)*n
+                # The first usable address is often assigned to the TUN itself.
+                for (i=(n>2); i<n && i<64; i++) {
+                    a=base+i
+                    host=sprintf("%d.%d.%d.%d",int(a/16777216),int(a/65536)%256,int(a/256)%256,a%256)
+                    if (!(host in local_ip)) { print host; exit }
+                }
+            }') || return 1
+        [ -n "$dest" ] || return 1
+        if guard=$(nft list chain inet clash fakeip_guard 2>/dev/null); then
+            printf '%s\n' "$guard" | awk '/asclash-fakeip-blocked/ {
+                for(i=1;i<NF;i++) if ($i=="packets" && $(i+1) ~ /^[0-9]+$/) print "blocked|" $(i+1)
+            }'
+        fi
+    fi
+    lan=$(get_lan_interface) || return 1
+    chain=$(nft -t list chain inet clash mangle) || return 1
+    # Prefer the active LAN when included. Explicit mode also supports a
+    # manually chosen interface with automatic LAN detection disabled.
+    lan=$(printf '%s\n' "$chain" | awk -F'"' -v lan="$lan" '
+        /iifname "/ && / jump CLASH_MARK/ { if (!first) first=$2; if ($2==lan) selected=1 }
+        /iifname "/ && / return/ && $2==lan { excluded=1 }
+        END { if (first) print (selected ? lan : first); else if (!excluded) print lan }')
+    case "$lan" in ''|lo|clash-tun|*[!a-zA-Z0-9_.-]*) return 0 ;; esac
+    if printf '%s\n' "$chain" | grep -q 'jump device_bypass'; then
+        bypass=$(nft list chain inet clash device_bypass) || return 0
+    fi
+    neighbours=$(ip -4 neigh show dev "$lan" 2>/dev/null) || return 0
+    source=$(printf '%s\n%s\n' "$bypass" "$neighbours" | awk '
+        $1=="ip" && $2=="saddr" { skip[$3]=1 }
+        $1 ~ /^[0-9.]+$/ && /lladdr/ && !/FAILED|INCOMPLETE|NOARP/ && !skip[$1] {
+            if (/REACHABLE/) { best=$1; exit }
+            if (!best) best=$1
+        }
+        END { print best }')
+    [ -n "$source" ] || return 0
+    tcp=lo udp=clash-tun
+    case "$mode" in
+        tun) tcp=clash-tun ;;
+        redirect_tproxy) udp=lo ;;
+    esac
+    case "$mode" in
+        redirect_*) ;; # TCP is redirected by NAT, not policy routing.
+        *) printf 'mark1|%s\n' "$(client_route_lookup "$dest" "$source" "$lan" "$MARK_TPROXY" "$tcp")" ;;
+    esac
+    case "$mode" in
+        mixed|redirect_*) printf 'mark3|%s\n' "$(client_route_lookup "$dest" "$source" "$lan" "$MARK_TUN_UDP" "$udp")" ;;
+    esac
+}
+
 dns_upstream_status() {
     local target servers general noresolv
     target=$(sed -n 's/^DNS_SERVER=//p' /opt/clash/.dns_backup 2>/dev/null | head -n 1)
@@ -7572,6 +7655,12 @@ case "$1" in
             warn "DIRECT subnet refresh failed: status=$direct_refresh_rc"
         fi
         exit "$direct_refresh_rc"
+        ;;
+    client-route-status)
+        CLASH_RULES_QUIET=1
+        load_all_settings_once
+        client_route_status
+        exit $?
         ;;
     dns-upstream-status)
         dns_upstream_status
