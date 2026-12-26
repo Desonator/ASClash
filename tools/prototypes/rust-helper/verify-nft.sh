@@ -43,10 +43,10 @@ same write-nft-rollback-table text
 for action in capture-live-nft-policy confirm-grouped-rebuild; do
     args=("$action")
     if [[ $action == confirm* ]]; then args+=(empty expected text empty empty); fi
-    for prog in "$go" "$rs"; do
-        "$prog" "${args[@]}" <meta | python3 -c 'import sys,json;print(json.dumps(json.load(sys.stdin),sort_keys=True))' >"$(basename "$prog").json"
+    for variant in go rs; do
+        "${!variant}" "${args[@]}" <meta | python3 -c 'import sys,json;print(json.dumps(json.load(sys.stdin),sort_keys=True))' >"$variant.json"
     done
-    cmp "$(basename "$go").json" "$(basename "$rs").json"
+    cmp go.json rs.json
 done
 echo 198.51.100.0/24 >next
 same plan-nft-ipv4-set-update fakeip_whitelist next text

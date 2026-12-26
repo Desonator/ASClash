@@ -7,8 +7,9 @@ trap 'rm -rf "$work"' EXIT
 go=$(realpath -e "$1")
 rs=$(realpath -e "$2")
 busy=$(command -v busybox)
-for helper in "$go" "$rs"; do
-    root="$work/$(basename "$helper")"
+for variant in go rs; do
+    helper=${!variant}
+    root="$work/$variant"
     base=$root/opt/clash
     mkdir -p "$base/bin" "$root"/{bin,tmp,dev,etc/init.d}
     touch "$root/dev/null"
@@ -80,7 +81,7 @@ SH
     cp "$base/config.yaml" "$root/remote"
     cp "$base/.config-source.json" "$root/state"
 done
-python3 - "$work/$(basename "$go")" "$work/$(basename "$rs")" <<'PY'
+python3 - "$work/go" "$work/rs" <<'PY'
 import json, sys, yaml
 from pathlib import Path
 a,b=map(Path,sys.argv[1:])

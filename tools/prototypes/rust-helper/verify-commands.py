@@ -137,8 +137,8 @@ rules:
 
 
 def assets():
-    for binary in (go, rs):
-        root = Path("root-" + Path(binary).name)
+    for variant, binary in (("go", go), ("rust", rs)):
+        root = Path("root-" + variant)
         root.mkdir(mode=0o700)
         stage = root / ".core-apply.test"
         stage.mkdir(mode=0o700)
@@ -215,8 +215,8 @@ def downloads():
         try:
             for route in ("list", "html", "empty"):
                 output = []
-                for helper in (go, rs):
-                    base = Path(route + Path(helper).name)
+                for variant, helper in (("go", go), ("rust", rs)):
+                    base = Path(route + variant)
                     stage = base / "stage"
                     stage.mkdir(parents=True)
                     source = base / "config.yaml"
