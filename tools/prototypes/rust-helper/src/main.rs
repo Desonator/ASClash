@@ -1,11 +1,15 @@
 mod cidr;
 mod direct;
+mod dns;
 mod firewall;
 mod grouped;
 mod mrs;
+mod native;
 mod provider;
 mod rules;
 mod sets;
+mod source;
+mod subscription;
 
 use md5::Md5;
 use sha2::{Digest, Sha256};
@@ -130,6 +134,18 @@ fn atomic(path: &str, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()>
 fn run(args: &[&str], w: &mut dyn Write) -> Result<()> {
     let mut input = io::stdin().lock();
     match args {
+        ["prepare-native-config", config, settings, path] => {
+            native::prepare(config, settings, path)
+        }
+        ["dns-listener" | "wan-dns-probe" | "proxy-dns-ipv4", ..] => dns::run(args, w),
+        ["http-provider-paths"] => subscription::paths(input, w),
+        ["read-proxy-subscription-servers", check @ ..] => {
+            verified(&mut input, check, |r| subscription::read(r, w))
+        }
+        ["config-memory-check", path] => native::memory(path),
+        ["fetch-source-yaml", path, ca @ ..] if ca.len() <= 1 => {
+            source::download(input, path, ca.first().copied())
+        }
         ["validate-direct-source-ports", path] => direct::ports(path).map(|_| ()),
         ["combine-direct-subnet-caches"
         | "select-direct-subnet-cache"

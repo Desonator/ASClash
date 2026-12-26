@@ -122,4 +122,12 @@ for count in (100, 10000):
             else:
                 f.write(f"  - IP-CIDR,{addr},VPN\n")
     measure("snapshot-" + str(count), "read-firewall-config")
+Path("config.yml").write_text("dns: {enable: true, listen: '0.0.0.0:1053'}\n" + "rules:\n" + Path("input").read_text().split("rules:\n", 1)[1])
+Path("settings").write_text("PROXY_MODE=redirect_tun\nTUN_STACK=system\n")
+measure("dns-10000", "dns-listener", "config", "config.yml")
+measure("native-10000", "prepare-native-config", "config.yml", "settings", "candidate")
+with open("input", "w") as f:
+    for i in range(10000):
+        f.write(f"vless://test@server{i}.example:443#local\n")
+measure("subscriptions-10000", "read-proxy-subscription-servers")
 PY

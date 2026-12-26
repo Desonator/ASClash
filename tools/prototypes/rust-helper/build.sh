@@ -8,11 +8,16 @@ work=$(mktemp -d /tmp/asclash-helper.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 export TMPDIR=$work CARGO_TARGET_DIR=$work/target
 cd "$here"
+case "${3:-curl}" in
+    curl) flags=() ;;
+    rustls) flags=(--features https) ;;
+    *) echo "Expected curl or rustls" >&2; exit 1 ;;
+esac
 # Native unit tests must use the host compiler even for an SDK build.
-env -u CC -u AR cargo test --locked
+env -u CC -u AR cargo test --locked "${flags[@]}"
 case "${2:-native}" in
     native)
-        cargo build --release --locked
+        cargo build --release --locked "${flags[@]}"
         file=$CARGO_TARGET_DIR/release/asclash-helper
         ;;
     arm64)
@@ -22,7 +27,7 @@ case "${2:-native}" in
         export AR_aarch64_unknown_linux_musl=${AR:-${CC%gcc}ar}
         export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$CC
         unset CC AR
-        cargo build --release --locked --target "$target"
+        cargo build --release --locked --target "$target" "${flags[@]}"
         file=$CARGO_TARGET_DIR/$target/release/asclash-helper
         readelf -l -d "$file" >"$work/elf"
         if grep -Eq 'NEEDED|INTERP' "$work/elf"; then
