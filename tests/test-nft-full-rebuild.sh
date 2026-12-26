@@ -506,6 +506,36 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         for target in 198.18.0.9 203.0.113.1 203.0.113.2; do
             nsenter -t "$peer" -n ip route add "$target/32" via 203.0.113.254
         done
+        # A vendor classifier can run after mangle. Check both transports
+        # before NAT in each mode, without needing a running proxy socket.
+        for mode in tproxy tun mixed redirect_tun redirect_tproxy; do
+            PROXY_MODE=$mode
+            apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+            publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
+            rm -rf "$NFT_REBUILD_PENDING"
+            command nft add chain inet clash audit_vendor "{ type filter hook prerouting priority -149; policy accept; }"
+            command nft add rule inet clash audit_vendor ip daddr 198.18.0.9 meta mark set 0x1000
+            command nft add chain inet clash audit_marks "{ type filter hook prerouting priority -140; policy accept; }"
+            case "$mode" in tun|tproxy) udp=1 ;; *) udp=3 ;; esac
+            command nft add rule inet clash audit_marks tcp dport 8443 meta mark 1 counter drop
+            command nft add rule inet clash audit_marks udp dport 8443 meta mark "$udp" counter drop
+            nsenter -t "$peer" -n python3 -c "
+import socket
+for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+    with socket.socket(type=kind) as sock:
+        sock.setblocking(False)
+        if kind == socket.SOCK_STREAM:
+            sock.connect_ex((\"198.18.0.9\", 8443))
+        else:
+            sock.sendto(b\"probe\", (\"198.18.0.9\", 8443))
+"
+            for attempt in 1 2 3 4 5; do
+                observed=$(command nft list chain inet clash audit_marks)
+                [ "$(printf "%s\n" "$observed" | grep -c "counter packets 1 ")" = 2 ] && break
+                sleep 0.1
+            done
+            [ "$(printf "%s\n" "$observed" | grep -c "counter packets 1 ")" = 2 ] || exit 1
+        done
         for block_quic in true false true; do
             BLOCK_QUIC="$block_quic" apply_nft_rules_impl "" 198.18.0.0/15 whitelist
             publish_nft_rebuild_grouped_files "$NFT_REBUILD_PENDING"
@@ -1063,15 +1093,17 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             fi
         done
 
-        # An earlier routing policy selects a different table independently
-        # of whether the destination matches an ASClash interception rule.
+        # External policy wins for real addresses, including grouped and plain
+        # CIDRs. Synthetic destinations are meaningful only to this core.
         ip route replace default dev dnat-server table 122
         ip rule add pref 730 fwmark 0x10000 table 122
         command nft add chain inet fw4 fixture_classifier "{ type filter hook prerouting priority -152; policy accept; }"
         command nft add rule inet fw4 fixture_classifier iifname dnat-client udp sport 8555 udp dport 8554 meta mark set 0x10000
         command nft add rule inet fw4 fixture_egress iifname dnat-client oifname dnat-server udp sport 8555 udp dport 8554 meta mark 0x10000 counter comment external-route
-        command nft add rule inet fw4 fixture_egress iifname dnat-client oifname clash-tun udp sport 8555 udp dport 8554 counter comment external-escaped
-        for address in 11.0.0.19 11.0.0.16 11.0.0.17 198.18.0.9; do
+        command nft add chain inet fw4 fixture_late "{ type filter hook prerouting priority -149; policy accept; }"
+        command nft add rule inet fw4 fixture_late ip daddr 198.18.0.10 meta mark set 0x1000
+        command nft add rule inet fw4 fixture_egress iifname dnat-client oifname clash-tun ip daddr 198.18.0.0/15 udp sport 8555 udp dport 8554 counter comment synthetic-tun
+        for address in 11.0.0.19 11.0.0.16 11.0.0.17 198.18.0.9 198.18.0.10; do
             nsenter -t "$peer" -n python3 -c "
 import socket, sys
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -1081,15 +1113,22 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         done
         for attempt in 1 2 3 4 5; do
             command nft list chain inet fw4 fixture_egress > "$w/external-egress"
-            if grep -Eq "counter packets 4 .*external-route" "$w/external-egress"; then break; fi
+            if grep -Eq "counter packets 2 .*synthetic-tun" "$w/external-egress"; then break; fi
             sleep 0.1
         done
-        if ! grep -Eq "counter packets 4 .*external-route" "$w/external-egress"; then
+        if ! grep -Eq "counter packets 3 .*external-route" "$w/external-egress"; then
             echo "Selective interception overrode external policy routing" >&2
             cat "$w/external-egress" >&2
             exit 1
         fi
-        grep -Eq "counter packets 0 .*external-escaped" "$w/external-egress"
+        grep -Eq "counter packets 2 .*synthetic-tun" "$w/external-egress"
+        # A higher-priority source rule ignores the restored mark entirely.
+        ip rule add pref 729 from 192.0.2.2 to 198.18.0.11 lookup 122
+        nsenter -t "$peer" -n python3 -c "$udp_probe" 198.18.0.11 8554
+        command nft list chain inet clash fakeip_guard | grep -Eq "counter packets 1 .*asclash-fakeip-blocked"
+        ip rule del pref 729
+        nsenter -t "$peer" -n python3 -c "$udp_probe" 198.18.0.11 8554
+        command nft list chain inet clash fakeip_guard | grep -Eq "counter packets 1 .*asclash-fakeip-blocked"
 
         # The same CIDR contains an address on the router and a remote
         # destination. Verify which socket receives each real connection.

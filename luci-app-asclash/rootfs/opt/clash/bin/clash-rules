@@ -2776,7 +2776,11 @@ apply_nft_explicit_interface_mangle() {
         fi
         msg "DEBUG: Processing traffic from interfaces: $(echo "$included_interfaces" | tr '\n' ' ')"
         echo "$included_interfaces" | while IFS= read -r iface; do
-            [ -n "$iface" ] && nft add rule inet clash mangle iifname "$iface" jump CLASH_MARK
+            [ -n "$iface" ] || continue
+            nft add rule inet clash mangle iifname "$iface" jump CLASH_MARK || exit 1
+            if [ -n "$1" ]; then
+                nft add rule inet clash fakeip_scope iifname "$iface" jump fakeip_guard || exit 1
+            fi
         done
     else
         return 1
@@ -3059,8 +3063,12 @@ apply_nft_dhcp_mangle() {
 apply_nft_loop_prevention_mangle() {
     # Exclude packets already marked by Clash (routing-mark: 2 → 0x0002)
     nft add rule inet clash CLASH_MARK meta mark "$MARK_CLASH_ROUTING" return
-    # Exclude packets with any high-byte mark (e.g. connmark restored by other tools)
-    nft add rule inet clash CLASH_MARK meta mark and 0xff00 != 0 return
+    # Preserve external policy on real destinations. A synthetic address
+    # belongs to the local core even when a WAN classifier ran first.
+    if [ -n "${1:-}" ]; then
+        nft add rule inet clash CLASH_MARK ip daddr "$1" meta l4proto '{ tcp, udp }' meta mark '!=' 0 counter meta mark set 0 comment asclash-fakeip-restored || return 1
+    fi
+    nft add rule inet clash CLASH_MARK meta mark and 0xff00 != 0 counter return comment asclash-external-policy || return 1
     msg "DEBUG: Loop prevention rules applied in mangle"
 }
 
@@ -3748,8 +3756,11 @@ apply_nft_output_rules() {
     nft add rule inet clash output fib daddr type local return || return 1
     # Exclude already marked packets
     nft add rule inet clash output meta mark "$MARK_CLASH_ROUTING" return
-    nft add rule inet clash output meta mark and 0xff00 != 0 return
     nft add rule inet clash output ip daddr @direct_subnets return || return 1
+    if [ -n "$fake_ip_range" ]; then
+        nft add rule inet clash output ip daddr "$fake_ip_range" meta l4proto '{ tcp, udp }' meta mark '!=' 0 meta mark set 0 || return 1
+    fi
+    nft add rule inet clash output meta mark and 0xff00 != 0 return || return 1
 
     # Skip exclusion rules in whitelist mode
     if [ "$fake_ip_filter_mode" != "whitelist" ]; then
@@ -4408,6 +4419,28 @@ build_nft_rules() {
         nft add rule inet clash mangle_prerouting meta nfproto ipv4 udp dport 443 return || return 1
         nft add rule inet clash dnat_prerouting meta nfproto ipv4 udp dport 443 jump mangle || return 1
     fi
+    if [ -n "$fake_ip_range" ]; then
+        # Run the same eligibility checks once, after normal mangle/mark
+        # restoration but before REDIRECT. Deferred QUIC stays post-DNAT.
+        nft add chain inet clash fakeip_prerouting '{ type filter hook prerouting priority -145; policy accept; }' || return 1
+        nft add rule inet clash mangle_prerouting ip daddr "$fake_ip_range" return || return 1
+        if [ "$BLOCK_QUIC" = true ]; then
+            nft add rule inet clash fakeip_prerouting udp dport 443 return || return 1
+        fi
+        nft add rule inet clash fakeip_prerouting ip daddr "$fake_ip_range" jump mangle || return 1
+        # A source-based policy can still select another table regardless
+        # of fwmark. Never forward synthetic destinations to that uplink.
+        nft add chain inet clash fakeip_forward '{ type filter hook forward priority -151; policy accept; }' || return 1
+        nft add chain inet clash fakeip_output '{ type filter hook output priority -95; policy accept; }' || return 1
+        nft add chain inet clash fakeip_scope || return 1
+        nft add chain inet clash fakeip_guard || return 1
+        nft add rule inet clash fakeip_forward ip daddr "$fake_ip_range" ct direction original jump fakeip_scope || return 1
+        nft add rule inet clash fakeip_output ip daddr "$fake_ip_range" ct direction original jump fakeip_guard || return 1
+        nft add rule inet clash fakeip_guard ct status dnat return || return 1
+        nft add rule inet clash fakeip_guard oifname lo return || return 1
+        nft add rule inet clash fakeip_guard oifname clash-tun return || return 1
+        nft add rule inet clash fakeip_guard counter drop comment asclash-fakeip-blocked || return 1
+    fi
     nft add rule inet clash mangle_prerouting jump mangle || return 1
     # Defer local classification until after DNAT so an unreachable TUN
     # route cannot interrupt a connection that fw4 would redirect.
@@ -4492,6 +4525,16 @@ build_nft_rules() {
                 apply_nft_wan_intercept_exclusions || return 1
             fi
             apply_nft_interface_exclusion_mangle "$excluded_interfaces" || return 1
+            if [ -n "$fake_ip_range" ]; then
+                if [ "${AUTO_DETECT_WAN:-false}" = true ]; then
+                    nft add rule inet clash fakeip_scope iifname @wan_intercept_exclusions return || return 1
+                fi
+                local excluded
+                for excluded in $excluded_interfaces; do
+                    nft add rule inet clash fakeip_scope iifname "$excluded" return || return 1
+                done
+                nft add rule inet clash fakeip_scope jump fakeip_guard || return 1
+            fi
             nft add rule inet clash mangle jump CLASH_MARK
 
             # In exclude mode, we also need to process locally generated traffic
@@ -4506,7 +4549,7 @@ build_nft_rules() {
     # CIDR matches must leave services on the router reachable on every port.
     nft add rule inet clash CLASH_MARK fib daddr type local return || return 1
     # Apply common exclusion and marking rules
-    apply_nft_loop_prevention_mangle
+    apply_nft_loop_prevention_mangle "$fake_ip_range" || return 1
     apply_nft_quic_blocking_mangle || return 1
 
     # Skip exclusion rules in whitelist mode
@@ -4520,7 +4563,7 @@ build_nft_rules() {
     fi
 
     # A previous routing decision takes precedence over every classifier.
-    nft add rule inet clash CLASH_MARK meta mark '!=' 0 return || return 1
+    nft add rule inet clash CLASH_MARK meta mark '!=' 0 counter return comment asclash-external-policy || return 1
 
     # Apply grouped provider/port rules after service, reserved-network and
     # proxy-server exclusions so those returns always take precedence.
