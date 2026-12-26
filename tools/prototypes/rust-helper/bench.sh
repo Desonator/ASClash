@@ -68,6 +68,11 @@ Path("input.mrs").write_bytes(buf.raw[:size])
 
 def measure(label, *args):
     commands = {k: [p, *args] for k, p in programs.items()}
+    if label.startswith("snapshot"):
+        for k, cmd in commands.items():
+            folder = Path(label + "-" + k)
+            folder.mkdir()
+            cmd.append(folder)
     if label == "mrs":
         for k, cmd in commands.items():
             cmd.append("cache-" + k)
@@ -77,6 +82,11 @@ def measure(label, *args):
             outputs.append(subprocess.check_output(cmd, stdin=src))
     if outputs[0] != outputs[1]:
         raise RuntimeError(label + " stdout mismatch")
+    if label.startswith("snapshot"):
+        def files(k):
+            return {p.name: p.read_bytes() for p in commands[k][-1].iterdir()}
+        if files("go") != files("rust"):
+            raise RuntimeError(label + " snapshot mismatch")
     observations = {k: [] for k in commands}
     for _ in range(11):
         order = list(commands)
@@ -102,4 +112,14 @@ with open("input", "w") as a:
         port = "80,443" if i % 100 == 0 else "443"
         a.write(f"AND,((IP-CIDR,10.0.0.0/8),(NETWORK,tcp),(DST-PORT,{port}))\n")
 measure("mixed", "prepare-classical-and")
+for count in (100, 10000):
+    with open("input", "w") as f:
+        f.write("dns:\n  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-filter-mode: rule\nrules:\n")
+        for i in range(count):
+            addr = f"10.{i // 256}.{i % 256}.0/24"
+            if i % 4 == 0:
+                f.write(f"  - AND,((IP-CIDR,{addr}),(NETWORK,udp),(DST-PORT,53)),VPN\n")
+            else:
+                f.write(f"  - IP-CIDR,{addr},VPN\n")
+    measure("snapshot-" + str(count), "read-firewall-config")
 PY

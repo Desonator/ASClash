@@ -1,7 +1,10 @@
 mod cidr;
+mod direct;
+mod firewall;
 mod grouped;
 mod mrs;
 mod provider;
+mod rules;
 mod sets;
 
 use md5::Md5;
@@ -127,6 +130,17 @@ fn atomic(path: &str, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()>
 fn run(args: &[&str], w: &mut dyn Write) -> Result<()> {
     let mut input = io::stdin().lock();
     match args {
+        ["validate-direct-source-ports", path] => direct::ports(path).map(|_| ()),
+        ["combine-direct-subnet-caches"
+        | "select-direct-subnet-cache"
+        | "direct-subnets-cache-status"
+        | "direct-subnet-sources-status"
+        | "direct-subnet-refresh-timestamp", ..] => direct::status(args, w),
+        ["read-firewall-config"
+        | "fake-ip-policy"
+        | "read-proxy-providers"
+        | "read-proxy-servers"
+        | "direct-source-port-policy", ..] => firewall::run(args, input, w),
         [] => provider::parse(&mut input, "auto", "ipcidr", w),
         ["prepare-classical"] => provider::parse(&mut input, "auto", "classical", w),
         ["prepare-classical-and"] => provider::parse(&mut input, "auto", "grouped", w),
@@ -198,6 +212,15 @@ fn main() {
     let result = run(&args.iter().map(String::as_str).collect::<Vec<_>>(), &mut w);
     if let Err(e) = result.and_then(|_| Ok(w.flush()?)) {
         eprintln!("{e}");
-        std::process::exit(1)
+        let message = e.to_string();
+        std::process::exit(
+            if message.starts_with("invalid or unsupported flow YAML in ") {
+                2
+            } else if message.starts_with("invalid or unsupported YAML alias in ") {
+                3
+            } else {
+                1
+            },
+        )
     }
 }

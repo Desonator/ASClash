@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 
-fn valid_ports(s: &str) -> bool {
+pub fn valid_ports(s: &str) -> bool {
     s.split(',').all(|port| match port.split_once('-') {
         Some((a, b)) => digits(a) && digits(b),
         None => digits(port),
