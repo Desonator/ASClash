@@ -478,6 +478,19 @@ func readRanges(path string) ([]ipv4Range, error) {
 	var ranges []ipv4Range
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
+		// Only reserve after a valid sample. Avoid retaining a large backing
+		// array for small files, pipes or a malformed first row. Limit the
+		// hint to 4 MiB per file even for sparse or unusually padded input.
+		if len(ranges) == 1024 {
+			if info, err := file.Stat(); err == nil && info.Mode().IsRegular() {
+				hint := int(min(info.Size()/14+1, 1<<19))
+				if hint > cap(ranges) {
+					reserved := make([]ipv4Range, len(ranges), hint)
+					copy(reserved, ranges)
+					ranges = reserved
+				}
+			}
+		}
 		line := scanner.Text()
 		if interval, ok := parseCanonicalIPv4Range(line); ok {
 			ranges = append(ranges, interval)
@@ -1410,12 +1423,15 @@ func intersectCIDRs(leftPath, rightPath string, output io.Writer) error {
 		return err
 	}
 	w := bufio.NewWriter(output)
+	var row [19]byte // 255.255.255.255/32 and LF
 	for i, j := 0, 0; i < len(left) && j < len(right); {
 		first := uint64(max(left[i].first, right[j].first))
 		last := uint64(min(left[i].last, right[j].last))
 		for first <= last {
 			power := min(bits.TrailingZeros64(first), bits.Len64(last-first+1)-1)
-			if _, err := fmt.Fprintf(w, "%d.%d.%d.%d/%d\n", first>>24, first>>16&255, first>>8&255, first&255, 32-power); err != nil {
+			line := ipv4RangeAddress(uint32(first)).AppendTo(row[:0])
+			line = strconv.AppendUint(append(line, '/'), uint64(32-power), 10)
+			if _, err := w.Write(append(line, '\n')); err != nil {
 				return err
 			}
 			first += uint64(1) << power

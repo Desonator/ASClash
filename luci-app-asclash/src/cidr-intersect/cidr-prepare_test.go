@@ -990,6 +990,29 @@ func TestPrepareClassical(t *testing.T) {
 	}
 }
 
+func TestIntersectLargePaddedInputAndLateFailure(t *testing.T) {
+	dir := t.TempDir()
+	left, right := filepath.Join(dir, "left"), filepath.Join(dir, "right")
+	input := strings.Repeat("010.000.000.001/032\r\n", 4096) + "255.255.255.255"
+	if err := os.WriteFile(left, []byte(input), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(right, []byte("0.0.0.0/0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := intersectCIDRs(left, right, &output); err != nil || output.String() != "10.0.0.1/32\n255.255.255.255/32\n" {
+		t.Fatalf("intersection = %q, err = %v", output.String(), err)
+	}
+	if err := os.WriteFile(right, []byte(input+"\n1.2.3.4/33"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	if err := intersectCIDRs(left, right, &output); err == nil || output.Len() != 0 {
+		t.Fatalf("bad row: output = %q, err = %v", output.String(), err)
+	}
+}
+
 func TestIntersectFullIPv4Range(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "full.cidr")
