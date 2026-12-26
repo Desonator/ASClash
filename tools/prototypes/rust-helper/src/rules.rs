@@ -205,3 +205,153 @@ fn mixed_operands() {
     assert!(group("AND,((RULE-SET,a),(NETWORK,tcp),(NETWORK,udp)),VPN").is_err());
     assert!(leaves("((NOT,((RULE-SET,a))),(RULE-SET,b))").is_none());
 }
+
+pub fn preview(
+    mode: &str,
+    capture: bool,
+    input: impl std::io::Read,
+    w: &mut dyn std::io::Write,
+) -> crate::Result<()> {
+    use serde_json::json;
+    use serde_yaml_ng::Value;
+    if !matches!(mode, "rule" | "whitelist") || capture && mode != "rule" {
+        return Err("invalid fake-ip preview mode".into());
+    }
+    let doc = crate::core::document(input)?;
+    let array = |v: &Value| -> crate::Result<Vec<String>> {
+        if v.is_null() {
+            return Ok(vec![]);
+        }
+        v.as_sequence()
+            .ok_or("expected rule sequence")?
+            .iter()
+            .map(|s| {
+                s.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "expected rule string".into())
+            })
+            .collect()
+    };
+    let rules = array(&doc["rules"])?;
+    let current = &doc["dns"]["fake-ip-filter"];
+    if !current.is_null() {
+        array(current)?;
+    }
+    let behavior = |name: &str| {
+        doc["rule-providers"][name]["behavior"]
+            .as_str()
+            .unwrap_or("")
+    };
+    let (mut entries, mut issues, mut seen) = (Vec::<String>::new(), Vec::new(), BTreeSet::new());
+    let (mut firewall, mut priority, mut complete, mut matched) = (0, false, true, false);
+    for (i, line) in rules.iter().enumerate() {
+        let f: Vec<_> = line.split(',').map(str::trim).collect();
+        let covered = match f[0] {
+            "IP-CIDR" | "RULE-SET"
+                if f.len() >= 3 && !f[2].is_empty() && !excluded(f[2]) && options(&f[3..]) =>
+            {
+                if f[0] == "IP-CIDR" {
+                    cidr::parse(f[1], true).is_some()
+                } else {
+                    provider(f[1]) && behavior(f[1]) == "ipcidr"
+                }
+            }
+            "AND" => group(line).is_ok_and(|row| {
+                row.split('|')
+                    .next()
+                    .unwrap()
+                    .split(';')
+                    .filter_map(|o| o.strip_prefix("RULE-SET:"))
+                    .all(|p| behavior(p) == "ipcidr")
+            }),
+            _ => false,
+        };
+        if covered {
+            firewall += 1;
+            continue;
+        }
+        let mut issue = |reason: &str| {
+            let mut text = line.trim().to_owned();
+            if text.len() > 240 {
+                text.truncate(text.floor_char_boundary(240));
+                text.push('…')
+            }
+            issues.push(json!({"rule":i+1,"text":text,"reason":reason}));
+        };
+        let direct = f.last() == Some(&"DIRECT");
+        if f.len() == 2 && f[0] == "MATCH" && !f[1].is_empty() {
+            matched = true;
+            if !direct && !capture {
+                complete = false;
+                issue("selective-proxy-fallback")
+            }
+            break;
+        }
+        let supported = f.len() == 3
+            && !f[1].is_empty()
+            && !f[2].is_empty()
+            && match f[0] {
+                "DOMAIN" | "DOMAIN-SUFFIX" => !f[1].contains(['*', '+', ' ', '\t']),
+                "RULE-SET" => matches!(behavior(f[1]), "classical" | "domain"),
+                _ => false,
+            };
+        if !supported {
+            issue("connection-rule");
+            if !direct {
+                priority = true;
+                complete &= capture
+            }
+            continue;
+        }
+        let entry = if mode == "rule" {
+            if direct && priority {
+                issue("direct-deferred")
+            }
+            format!(
+                "{},{},{}",
+                f[0],
+                f[1],
+                if direct && !priority {
+                    "real-ip"
+                } else {
+                    "fake-ip"
+                }
+            )
+        } else {
+            if direct {
+                issue("whitelist-direct-priority");
+                continue;
+            }
+            match f[0] {
+                "DOMAIN" => f[1].to_string(),
+                "DOMAIN-SUFFIX" => format!("+.{}", f[1]),
+                _ => format!("RULE-SET:{}", f[1]),
+            }
+        };
+        if seen.insert(entry.clone()) {
+            entries.push(entry)
+        }
+        if f[0] == "RULE-SET" && behavior(f[1]) == "classical" {
+            issue("classical-domain-only");
+            priority |= mode == "rule" && !direct
+        }
+    }
+    if mode == "rule" {
+        entries.push(
+            if capture {
+                "MATCH,fake-ip"
+            } else {
+                "MATCH,real-ip"
+            }
+            .into(),
+        )
+    } else {
+        complete &= matched
+    }
+    writeln!(
+        w,
+        "{}",
+        json!({"captureRest":capture,"mode":mode,"entries":entries,"issues":issues,"currentMode":doc["dns"]["fake-ip-filter-mode"].as_str().unwrap_or(""),"currentEntries":current,"firewallRules":firewall,"complete":complete})
+    )?;
+    Ok(())
+}

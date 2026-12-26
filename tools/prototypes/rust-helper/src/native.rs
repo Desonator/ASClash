@@ -104,7 +104,7 @@ pub fn plain_rules(data: &str) -> Option<(String, &str)> {
     Some((reduced, &data[start..end]))
 }
 
-fn normalize(data: &str, settings: &str) -> Result<String> {
+pub(crate) fn normalize(data: &str, settings: &str) -> Result<String> {
     if let Some((short, block)) = plain_rules(data) {
         if let Ok(out) = normalize_document(&short, settings) {
             if out == short {
@@ -254,7 +254,9 @@ pub fn memory(path: &str) -> Result<()> {
     if !meta.is_file() {
         return Err("configuration must be a regular file".into());
     }
-    let size = meta.len();
+    budget(meta.len())
+}
+pub(crate) fn budget(size: u64) -> Result<()> {
     if size < 256 << 10 {
         return Ok(());
     }

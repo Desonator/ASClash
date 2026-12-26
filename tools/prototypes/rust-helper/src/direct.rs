@@ -62,9 +62,10 @@ fn source(url: &str) -> Result<String> {
         .strip_prefix("https://")
         .and_then(|s| s.split_once('/'))
         .ok_or(invalid)?;
-    if path.contains(['?', '#', '%', '\\']) {
+    if path.contains(['?', '#', '\\']) || path.chars().any(char::is_control) {
         return Err(invalid.into());
     }
+    let path = decode(path).ok_or(invalid)?;
     let mut parts: Vec<_> = path.split('/').collect();
     match host {
         "raw.githubusercontent.com" => (),
@@ -86,10 +87,15 @@ fn source(url: &str) -> Result<String> {
     if parts.iter().any(|s| matches!(*s, "" | "." | "..")) {
         return Err("invalid GitHub file path".into());
     }
-    Ok(format!(
-        "https://raw.githubusercontent.com/{}",
-        parts.join("/")
-    ))
+    let mut result = String::from("https://raw.githubusercontent.com/");
+    for byte in parts.join("/").bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~$&+,/:;=@".contains(&byte) {
+            result.push(byte as char);
+        } else {
+            result.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Ok(result)
 }
 
 #[derive(Default, Deserialize, serde::Serialize)]
@@ -239,6 +245,11 @@ fn subnet(entry: &str) -> Option<(cidr::Range, &str)> {
 }
 fn subnets(path: &str, range: &str, remote: &Path) -> Result<Vec<u8>> {
     let data = settings(path)?;
+    let (local, links) = selection(&data);
+    let all = caches(remote);
+    merged(local, links, range, &all)
+}
+fn selection(data: &str) -> (&str, &str) {
     let mut local = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10";
     let mut links = "";
     for line in data.lines() {
@@ -249,6 +260,9 @@ fn subnets(path: &str, range: &str, remote: &Path) -> Result<Vec<u8>> {
             links = s.trim()
         }
     }
+    (local, links)
+}
+fn merged(local: &str, links: &str, range: &str, all: &[Cache]) -> Result<Vec<u8>> {
     let guard = if range.is_empty() {
         None
     } else {
@@ -275,10 +289,10 @@ fn subnets(path: &str, range: &str, remote: &Path) -> Result<Vec<u8>> {
         if links.split_whitespace().count() > 4 {
             return Err("too many GitHub subnet sources".into());
         }
-        let all = caches(remote);
+
         for link in links.split_whitespace() {
             let name = source(link)?;
-            if let Some(found) = find(&all, &name) {
+            if let Some(found) = find(all, &name) {
                 for item in found.rows.iter().flatten() {
                     add(item)?
                 }
@@ -356,6 +370,242 @@ pub fn snapshot(dir: &Path, range: &str, args: &[&str]) -> Result<()> {
                 Ok(())
             });
         }
+    }
+    Ok(())
+}
+
+fn now() -> Result<i64> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs() as i64)
+}
+
+pub fn prepare(args: &[&str], mut input: impl Read, w: &mut dyn Write) -> Result<()> {
+    let cache = match args {
+        ["direct-subnets-url", link] => return Ok(writeln!(w, "{}", source(link)?)?),
+        ["prepare-direct-mrs-cache", link, _] | ["prepare-direct-subnet-cache", link, ..]
+            if args.len() <= 3 =>
+        {
+            let raw = source(link)?;
+            let mrs = raw.to_ascii_lowercase().ends_with(".mrs");
+            let mut buf = Vec::new();
+            if args[0] == "prepare-direct-mrs-cache" {
+                if !mrs {
+                    return Err("DIRECT MRS cache requires a GitHub MRS source".into());
+                }
+                crate::mrs::decode(&mut input, &mut buf, 65536)?;
+            } else {
+                input.take(1048577).read_to_end(&mut buf)?;
+                if buf.len() > 1048576 {
+                    return Err("expanded GitHub subnet list exceeds 1 MiB".into());
+                }
+            }
+            let mut rows = BTreeSet::new();
+            let mut count = 0;
+            let mut add = |v: &str| -> Result<()> {
+                if mrs {
+                    if let Some((ip, bits)) = v.trim_matches(['\'', '"']).split_once('/') {
+                        if ip.parse::<std::net::Ipv6Addr>().is_ok()
+                            && bits.parse::<u8>().is_ok_and(|b| b <= 128)
+                        {
+                            return Ok(());
+                        }
+                    }
+                }
+                rows.insert(crate::provider::direct(v)?);
+                count += 1;
+                if args[0] != "prepare-direct-mrs-cache" && count > 32768 {
+                    return Err("GitHub subnet list exceeds 32768 IPv4 entries".into());
+                }
+                Ok(())
+            };
+            let (mut started, mut payload) = (false, false);
+            for line in std::str::from_utf8(&buf)?
+                .trim_start_matches('\u{feff}')
+                .lines()
+            {
+                let entry = line.split('#').next().unwrap().trim();
+                if entry.is_empty() || !started && entry == "---" {
+                    continue;
+                }
+                if !std::mem::replace(&mut started, true) && !mrs {
+                    if let Some(body) = entry.strip_prefix("payload:") {
+                        payload = body.trim().is_empty();
+                        if !payload {
+                            if !body.trim().starts_with('[') {
+                                return Err("invalid YAML IPv4 payload".into());
+                            }
+                            let values: Vec<String> = serde_yaml_ng::from_str(body)?;
+                            for v in values {
+                                add(&v)?
+                            }
+                        }
+                        continue;
+                    }
+                }
+                add(if payload {
+                    entry
+                        .strip_prefix("- ")
+                        .ok_or("expected a YAML IPv4 payload entry")?
+                } else {
+                    entry
+                })?;
+            }
+            if rows.is_empty() {
+                return Err("GitHub subnet list is empty".into());
+            }
+            Cache {
+                source: raw,
+                updated: now()?,
+                rows: Some(rows.into_iter().collect()),
+                digest: args.get(2).unwrap_or(&"").to_string(),
+                ..Default::default()
+            }
+        }
+        ["reuse-direct-subnet-cache", path, link, digest]
+        | ["prepare-direct-cache-hit", path, link, digest, _, _, _] => {
+            let mut all = caches(Path::new(path));
+            let raw = source(link).unwrap_or_default();
+            let index = all
+                .iter()
+                .position(|c| {
+                    !raw.is_empty()
+                        && c.source == raw
+                        && (1..=65536).contains(&c.entries().len())
+                        && !digest.is_empty()
+                        && c.digest == *digest
+                })
+                .ok_or("GitHub subnet content changed")?;
+            if let [_, _, _, _, settings_path, batch, expected] = args {
+                let data = settings(settings_path)?;
+                let (local, selected) = selection(&data);
+                if selected != *link {
+                    return Err("GitHub subnet source changed".into());
+                }
+                let config = crate::firewall::parse(input, false)?;
+                let data = merged(local, selected, &config.fake_ip_range, &all)?;
+                let rows = std::str::from_utf8(&data)?.lines().collect::<Vec<_>>();
+                if !batch.is_empty() {
+                    atomic(batch, |f| {
+                        writeln!(f, "flush set inet clash direct_subnets")?;
+                        for chunk in rows.chunks(256) {
+                            writeln!(
+                                f,
+                                "add element inet clash direct_subnets {{ {} }}",
+                                chunk.join(", ")
+                            )?
+                        }
+                        Ok(())
+                    })?
+                }
+                atomic(expected, |f| {
+                    Ok(writeln!(f, "{}", std::str::from_utf8(&data)?)?)
+                })?;
+            }
+            let mut cache = all.swap_remove(index);
+            cache.updated = now()?;
+            cache
+        }
+        _ => return Err("invalid DIRECT arguments".into()),
+    };
+    serde_json::to_writer(&mut *w, &cache)?;
+    Ok(writeln!(w)?)
+}
+
+fn decode(value: &str) -> Option<String> {
+    let mut bytes = value.bytes();
+    let mut out = Vec::new();
+    while let Some(b) = bytes.next() {
+        out.push(if b == b'%' {
+            ((bytes.next()? as char).to_digit(16)? * 16 + (bytes.next()? as char).to_digit(16)?)
+                as u8
+        } else {
+            b
+        });
+    }
+    String::from_utf8(out).ok()
+}
+pub fn export(input: impl Read, w: &mut dyn Write) -> Result<()> {
+    let status = |w: &mut dyn Write, s: &str| -> Result<()> {
+        Ok(write!(w,"Status: {s}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\r\n{s}\n")?)
+    };
+    if std::env::var("REQUEST_METHOD").as_deref() != Ok("POST") {
+        return status(w, "405 Method Not Allowed");
+    }
+    let mut body = String::new();
+    if input.take(4097).read_to_string(&mut body).is_err()
+        || body.len() > 4096
+        || body.contains(';')
+    {
+        return status(w, "400 Bad Request");
+    }
+    let mut form = std::collections::BTreeMap::new();
+    for field in body.replace('+', " ").split('&') {
+        let (k, v) = field.split_once('=').unwrap_or((field, ""));
+        let (Some(k), Some(v)) = (decode(k), decode(v)) else {
+            return status(w, "400 Bad Request");
+        };
+        form.entry(k).or_insert(v);
+    }
+    let session = form.get("sessionid").map(String::as_str).unwrap_or("");
+    if session.len() != 32
+        || !session
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return status(w, "403 Forbidden");
+    }
+    let request = serde_json::json!({"ubus_rpc_session":session,"scope":"asclash","object":"direct-subnets","function":"download"});
+    let allowed = std::process::Command::new("/bin/ubus")
+        .args([
+            "-t",
+            "3",
+            "-S",
+            "call",
+            "session",
+            "access",
+            &request.to_string(),
+        ])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+        .is_some_and(|v| v["access"] == true);
+    if !allowed {
+        return status(w, "403 Forbidden");
+    }
+    let Some(raw) = form.get("source").and_then(|s| source(s).ok()) else {
+        return status(w, "400 Bad Request");
+    };
+    let Ok(data) = settings("/opt/clash/settings") else {
+        return status(w, "500 Internal Server Error");
+    };
+    if !selection(&data)
+        .1
+        .split_whitespace()
+        .any(|link| source(link).ok().as_ref() == Some(&raw))
+    {
+        return status(w, "404 Not Found");
+    }
+    let all = caches(Path::new("/opt/clash/direct-subnets-cache.json"));
+    let Some(cache) = find(&all, &raw).filter(|c| !c.entries().is_empty()) else {
+        return status(w, "404 Not Found");
+    };
+    let file = raw.rsplit('/').next().unwrap();
+    let base = file.rsplit_once('.').map_or(file, |x| x.0);
+    let name: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    write!(w,"Content-Type: text/plain; charset=utf-8\r\nContent-Disposition: attachment; filename=\"{name}-cidr.txt\"\r\nCache-Control: no-store\r\n\r\n")?;
+    for row in cache.entries() {
+        writeln!(w, "{row}")?
     }
     Ok(())
 }

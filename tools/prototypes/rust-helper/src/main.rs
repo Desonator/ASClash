@@ -1,11 +1,17 @@
+mod assets;
 mod cidr;
+mod core;
 mod direct;
 mod dns;
 mod firewall;
 mod grouped;
+mod listeners;
 mod mrs;
 mod native;
+mod netlink;
+mod nft;
 mod provider;
+mod proxy;
 mod rules;
 mod sets;
 mod source;
@@ -134,6 +140,17 @@ fn atomic(path: &str, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()>
 fn run(args: &[&str], w: &mut dyn Write) -> Result<()> {
     let mut input = io::stdin().lock();
     match args {
+        ["preview-fakeip-filter", mode] => rules::preview(mode, false, input, w),
+        ["preview-fakeip-filter", mode, "capture-rest"] => rules::preview(mode, true, input, w),
+        ["core-config-prepare" | "core-identity" | "dashboard" | "preview-meow-config", ..] => {
+            core::run(args, input, w)
+        }
+        ["direct-subnet-export-cgi"] => direct::export(input, w),
+        ["direct-subnets-url"
+        | "prepare-direct-subnet-cache"
+        | "prepare-direct-mrs-cache"
+        | "reuse-direct-subnet-cache"
+        | "prepare-direct-cache-hit", ..] => direct::prepare(args, input, w),
         ["prepare-native-config", config, settings, path] => {
             native::prepare(config, settings, path)
         }
@@ -143,6 +160,30 @@ fn run(args: &[&str], w: &mut dyn Write) -> Result<()> {
             verified(&mut input, check, |r| subscription::read(r, w))
         }
         ["config-memory-check", path] => native::memory(path),
+        ["nft-generation"
+        | "nft-next-generation"
+        | "stage-nft-rebuild"
+        | "compact-nft-rebuild"
+        | "nft-rebuild-shape"
+        | "apply-nft-set-update"
+        | "apply-nft-wan-exclusions"
+        | "plan-nft-set-update"
+        | "plan-nft-ipv4-set-update"
+        | "capture-live-nft-policy"
+        | "write-nft-rollback-table"
+        | "live-nft-set-digest"
+        | "verify-fakeip-whitelist"
+        | "verify-live-fakeip-whitelist"
+        | "verify-direct-subnet-set"
+        | "verify-proxy-server-set"
+        | "verify-grouped-policy"
+        | "verify-live-grouped-policy"
+        | "confirm-grouped-rebuild"
+        | "verify-empty-grouped-policy"
+        | "grouped-refresh-batch", ..] => nft::run(args, input, w),
+        ["core-ipv4-listeners", ..] => listeners::run(args, input),
+        ["core-assets", ..] => assets::run(args, w),
+        ["config-source", action] => source::run(action, input, w),
         ["fetch-source-yaml", path, ca @ ..] if ca.len() <= 1 => {
             source::download(input, path, ca.first().copied())
         }
@@ -227,6 +268,17 @@ fn main() {
     let mut w = BufWriter::with_capacity(4096, io::stdout().lock());
     let result = run(&args.iter().map(String::as_str).collect::<Vec<_>>(), &mut w);
     if let Err(e) = result.and_then(|_| Ok(w.flush()?)) {
+        if args.first().map(String::as_str) == Some("prepare-direct-cache-hit")
+            && e.to_string() == "GitHub subnet content changed"
+        {
+            std::process::exit(4)
+        }
+        if let Some(code) = args.first().and_then(|op| nft::code(op, &e.to_string())) {
+            if !matches!(code, 6 | 75) {
+                eprintln!("{e}")
+            }
+            std::process::exit(code)
+        }
         eprintln!("{e}");
         let message = e.to_string();
         std::process::exit(

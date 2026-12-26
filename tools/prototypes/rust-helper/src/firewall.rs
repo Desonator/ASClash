@@ -63,7 +63,7 @@ fn list(v: &Value, key: &str) -> Result<Vec<String>> {
         .collect()
 }
 
-fn parse(input: impl Read, subscriptions_only: bool) -> Result<Config> {
+pub(crate) fn parse(input: impl Read, subscriptions_only: bool) -> Result<Config> {
     let mut data = String::new();
     input.take((16 << 20) + 1).read_to_string(&mut data)?;
     if data.len() > 16 << 20 {

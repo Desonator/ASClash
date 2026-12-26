@@ -1,6 +1,7 @@
-// Isolated download stage. Never writes a profile or activates a candidate.
+mod state;
 use crate::{atomic, Result};
 use serde::Deserialize;
+pub use state::run;
 use std::io::{Read, Write};
 #[cfg(feature = "https")]
 use std::time::Duration;
@@ -10,11 +11,12 @@ use ureq::{
     Agent,
 };
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Profile {
     url: String,
     hours: i32,
+    #[serde(skip_serializing_if = "String::is_empty")]
     daily_at: String,
     hwid: String,
     user_agent: String,
@@ -26,6 +28,8 @@ struct Profile {
     version: String,
     #[serde(rename = "sendHWID")]
     send_hwid: bool,
+    #[serde(rename = "providerHWID")]
+    provider_hwid: bool,
 }
 
 fn escape(value: &str) -> String {
@@ -87,9 +91,7 @@ impl Profile {
         {
             return Err("invalid HWID format".into());
         }
-        if self.send_hwid && self.hwid.is_empty() {
-            return Err("HWID is unavailable or invalid".into());
-        }
+
         for v in [
             &self.user_agent,
             &self.device_os,
@@ -107,6 +109,9 @@ impl Profile {
 }
 
 pub fn download(input: impl Read, path: &str, ca: Option<&str>) -> Result<()> {
+    request(input, path, ca, None)
+}
+fn request(input: impl Read, path: &str, ca: Option<&str>, proxy: Option<&str>) -> Result<()> {
     let mut bytes = Vec::new();
     input.take(16385).read_to_end(&mut bytes)?;
     if bytes.len() > 16384 {
@@ -114,6 +119,9 @@ pub fn download(input: impl Read, path: &str, ca: Option<&str>) -> Result<()> {
     }
     let mut p: Profile = serde_json::from_slice(&bytes).map_err(|_| "invalid source profile")?;
     p.validate()?;
+    if p.send_hwid && p.hwid.is_empty() {
+        return Err("HWID is unavailable or invalid".into());
+    }
     if p.core.is_empty() {
         p.core = "unknown".into()
     }
@@ -162,7 +170,15 @@ pub fn download(input: impl Read, path: &str, ca: Option<&str>) -> Result<()> {
             }
         }
     }
-    fetch(&url, &headers, path, ca)
+    #[cfg(not(feature = "https"))]
+    return fetch(&url, &headers, path, ca, proxy);
+    #[cfg(feature = "https")]
+    {
+        if proxy.is_some() {
+            return Err("proxy fallback requires curl".into());
+        }
+        fetch(&url, &headers, path, ca)
+    }
 }
 
 const DENIED: [&str; 3] = [
@@ -172,7 +188,13 @@ const DENIED: [&str; 3] = [
 ];
 
 #[cfg(not(feature = "https"))]
-fn fetch(url: &str, headers: &[(&str, String)], path: &str, ca: Option<&str>) -> Result<()> {
+fn fetch(
+    url: &str,
+    headers: &[(&str, String)],
+    path: &str,
+    ca: Option<&str>,
+    proxy: Option<&str>,
+) -> Result<()> {
     use std::{
         io::{BufRead, BufReader},
         process::{Command, Stdio},
@@ -183,7 +205,13 @@ fn fetch(url: &str, headers: &[(&str, String)], path: &str, ca: Option<&str>) ->
     for (key, value) in headers {
         options.push_str(&format!("header = \"{key}: {}\"\n", quote(value)))
     }
+    if let Some(opts) = proxy {
+        options.push_str(opts)
+    }
     let mut curl = Command::new("curl");
+    if proxy.is_some() {
+        curl.arg("-q").arg("--suppress-connect-headers");
+    }
     curl.args([
         "-q",
         "--silent",
@@ -258,6 +286,9 @@ fn fetch(url: &str, headers: &[(&str, String)], path: &str, ca: Option<&str>) ->
             let _ = child.kill();
         }
         let exit = child.wait()?;
+        if matches!(exit.code(), Some(5 | 6 | 7 | 35 | 52 | 55 | 56)) {
+            return Err("source request failed".into());
+        }
         if exit.code() == Some(28) {
             return Err("source request timed out".into());
         }

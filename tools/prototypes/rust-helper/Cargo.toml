@@ -9,6 +9,7 @@ default = []
 https = ["dep:ureq"]
 
 [dependencies]
+libc = "0.2"
 base64 = "0.22"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"], optional = true }
 serde = { version = "1", features = ["derive"] }

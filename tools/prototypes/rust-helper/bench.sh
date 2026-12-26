@@ -130,4 +130,13 @@ with open("input", "w") as f:
     for i in range(10000):
         f.write(f"vless://test@server{i}.example:443#local\n")
 measure("subscriptions-10000", "read-proxy-subscription-servers")
+with open("input", "w") as f:
+    f.write("create table inet clash\n")
+    f.write("add set inet clash fakeip_whitelist { type ipv4_addr; flags interval; auto-merge; }\n")
+    for i in range(10000):
+        f.write(f"add element inet clash fakeip_whitelist {{ 10.{i // 256}.{i % 256}.0/24 }}\n")
+measure("shape-10000", "nft-rebuild-shape")
+measure("compact-10000", "compact-nft-rebuild")
+Path("memory").write_text("MemAvailable: 131072 kB\n")
+measure("stage-10000", "stage-nft-rebuild", "memory")
 PY

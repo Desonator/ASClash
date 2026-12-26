@@ -3,7 +3,7 @@ use std::io::{BufReader, Read, Write};
 
 const LIMIT: u64 = 1 << 20;
 
-fn decode(input: &mut dyn Read, w: &mut dyn Write, limit: u64) -> Result<usize> {
+pub(crate) fn decode(input: &mut dyn Read, w: &mut dyn Write, limit: u64) -> Result<usize> {
     let mut decoder = zstd::stream::read::Decoder::new(input)?;
     decoder.window_log_max(23)?;
     let mut reader = BufReader::new(decoder);

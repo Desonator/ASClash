@@ -219,7 +219,7 @@ pub fn parse(input: &mut dyn Read, format: &str, mode: &str, w: &mut dyn Write) 
     scan(BufReader::new(&mut reader), mode, w)
 }
 
-fn direct(s: &str) -> Result<String> {
+pub(crate) fn direct(s: &str) -> Result<String> {
     let s = ['"', '\'']
         .iter()
         .find_map(|&q| s.strip_prefix(q)?.strip_suffix(q))
