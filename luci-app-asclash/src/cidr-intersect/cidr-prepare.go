@@ -2639,8 +2639,10 @@ func readProjectedConfig(input io.Reader, subscriptionsOnly bool) (firewallConfi
 			legacyItem := strings.TrimSpace(legacyLine[1:])
 			if section == "dns" && filterIndent > 0 && indent >= filterIndent {
 				result.fakeIPFilter = append(result.fakeIPFilter, strings.Trim(legacyItem, "'\""))
-				continue
 			}
+			// A sequence can start at the same indentation as its parent
+			// key. Neither "- name:" nor "- https://" is a mapping key.
+			continue
 		}
 		key, value, mapping := strings.Cut(line, ":")
 		key, value = configScalar(key), strings.TrimSpace(value)

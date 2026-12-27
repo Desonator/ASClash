@@ -127,6 +127,16 @@ expected restore stop
 [ ! -e "$DNS_COLD_RETRY" ]
 
 action=boot
+if VERIFY_RC=3 complete_clash_start; then exit 1; fi
+expected restore stop
+[ ! -e "$DNS_COLD_RETRY" ]
+(
+    dns_upstream_health() { return 1; }
+    if complete_clash_start; then exit 1; fi
+    [ "$(cat "$work/calls")" = stop ]
+    [ ! -e "$DNS_COLD_RETRY" ]
+)
+: > "$work/calls"
 if VERIFY_RC=1 complete_clash_start; then exit 1; fi
 printf '%s\n' "setup $target" 'dnsmasq restart' 'ready check-upstream' stop > "$work/expected"
 cmp "$work/expected" "$work/calls"

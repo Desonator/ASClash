@@ -7,6 +7,10 @@
 # 2. Explicit Mode: Proxies traffic ONLY from specified interfaces (e.g., LAN bridge).
 
 CONFIG_FILE="/opt/clash/config.yaml"
+if [ -f /opt/clash/lib/native-runtime ]; then
+    . /opt/clash/lib/asclash-core-paths.sh || exit 1
+    CONFIG_FILE=$(asclash_active_config /opt/clash) || exit 1
+fi
 firewall_config_snapshot=""
 DEVICE_BYPASS_DNS_PORT=1053
 SETTINGS_FILE="/opt/clash/settings"
@@ -38,6 +42,7 @@ AUTO_DETECT_WAN="true"
 BLOCK_QUIC="true"
 FORCE_DNS_REDIRECT="false"
 BLOCK_ENCRYPTED_DNS="false"
+ENCRYPTED_DNS_EXEMPT_IPS=""
 FORCE_DNS_REDIRECT_ACTIVE="false"
 TUN_STACK="system"
 DETECTED_LAN=""
@@ -454,6 +459,7 @@ load_all_settings_once() {
             "BLOCK_QUIC") BLOCK_QUIC="$value" ;;
             "FORCE_DNS_REDIRECT") FORCE_DNS_REDIRECT="$value" ;;
             "BLOCK_ENCRYPTED_DNS") BLOCK_ENCRYPTED_DNS="$value" ;;
+            "ENCRYPTED_DNS_EXEMPT_IPS") ENCRYPTED_DNS_EXEMPT_IPS="$value" ;;
             "DEVICE_BYPASS_DNS_PORT") DEVICE_BYPASS_DNS_PORT="${value:-1053}" ;;
             "TUN_STACK") TUN_STACK="$value" ;;
             "DETECTED_LAN") DETECTED_LAN="$value" ;;
@@ -871,6 +877,10 @@ extract_proxy_providers() {
 
 # Function to get base directory for proxy-providers paths
 get_providers_base_dir() {
+    if [ "$CONFIG_FILE" = /tmp/clash/.native-runtime.yaml ]; then
+        echo /opt/clash
+        return 0
+    fi
     local config_dir=$(dirname "$CONFIG_FILE")
     echo "$config_dir"
 }
@@ -3137,8 +3147,18 @@ apply_nft_marking_mangle() {
 }
 
 apply_nft_encrypted_dns_block() {
-    [ "$BLOCK_ENCRYPTED_DNS" = "true" ] || return 0
-    local lan sources source proto
+    local lan sources source proto protocols exemptions
+    case "$BLOCK_ENCRYPTED_DNS" in
+        true) protocols="tcp udp" ;;
+        tcp|udp) protocols="$BLOCK_ENCRYPTED_DNS" ;;
+        *) return 0 ;;
+    esac
+    exemptions=${ENCRYPTED_DNS_EXEMPT_IPS:-}
+    case "$exemptions" in *[!0-9.,]*|,*|*,|*,,*) return 1 ;; esac
+    exemptions=$(printf '%s' "$exemptions" | tr ',' ' ') || return 1
+    for source in $exemptions; do
+        is_valid_ip "$source" || return 1
+    done
     lan=$(AUTO_DETECT_LAN=true device_bypass_lan) || {
         warn "DoT/DoQ block skipped: could not identify the LAN interface"
         return 0
@@ -3148,13 +3168,14 @@ apply_nft_encrypted_dns_block() {
     # Respect explicit DNAT, but do not let ASClash's own TCP REDIRECT
     # hide an external DoT connection behind the local listener port.
     nft add rule inet clash encrypted_dns_block ct status dnat ct mark and "$REDIRECT_CT_BIT" == 0 return || return 1
-    for source in $sources; do
+    for source in $sources $exemptions; do
         nft add rule inet clash encrypted_dns_block iifname "$lan" ip saddr "$source" return || return 1
     done
-    for proto in tcp udp; do
+    for proto in $protocols; do
         nft add rule inet clash encrypted_dns_block iifname "$lan" meta nfproto ipv4 \
             fib daddr type unicast "$proto" dport 853 counter drop || return 1
     done
+    [ "$protocols" != udp ] || return 0
     nft add rule inet clash encrypted_dns_block iifname "$lan" meta nfproto ipv4 meta l4proto tcp \
         ct mark and "$REDIRECT_CT_BIT" != 0 ct original proto-dst 853 counter drop
 }
@@ -4439,7 +4460,9 @@ build_nft_rules() {
         nft add rule inet clash fakeip_guard ct status dnat return || return 1
         nft add rule inet clash fakeip_guard oifname lo return || return 1
         nft add rule inet clash fakeip_guard oifname clash-tun return || return 1
-        nft add rule inet clash fakeip_guard counter drop comment asclash-fakeip-blocked || return 1
+        # Forwarded packets have an ingress interface. Local OUTPUT has none.
+        nft add rule inet clash fakeip_guard meta iif != 0 counter drop comment asclash-fakeip-blocked-lan || return 1
+        nft add rule inet clash fakeip_guard counter drop comment asclash-fakeip-blocked-router || return 1
     fi
     nft add rule inet clash mangle_prerouting jump mangle || return 1
     # Defer local classification until after DNAT so an unreachable TUN
@@ -4627,7 +4650,7 @@ replace_proxy_servers() (
         msg "DEBUG: Applied proxy server IPs unchanged"
         exit 0
     fi
-    generation=$("$helper" nft-generation) || exit 1
+    generation=$(GOMAXPROCS=1 "$helper" nft-generation) || exit 1
     if ! read_bypass_set_references proxy_servers "$work"; then
         warn "Could not prepare atomic proxy_servers replacement; keeping the active set"
         exit 1
@@ -7182,8 +7205,27 @@ client_route_lookup() {
     echo conflict
 }
 
+fakeip_block_status() {
+    local guard
+    guard=$(nft list chain inet clash fakeip_guard 2>/dev/null) || return 1
+    printf '%s\n' "$guard" | awk '
+        /asclash-fakeip-blocked/ {
+            for (i=1; i<NF; i++) if ($i=="packets" && $(i+1) ~ /^[0-9]+$/) {
+                if (/asclash-fakeip-blocked-lan"/) { lan=$(i+1); l++ }
+                else if (/asclash-fakeip-blocked-router"/) { router=$(i+1); r++ }
+                else if (/asclash-fakeip-blocked"/) { old=$(i+1); o++ }
+            }
+        }
+        END {
+            if (l==1 && r==1 && !o)
+                printf "blocked|%.0f\nblocked-lan|%s\nblocked-router|%s\n", lan+router, lan, router
+            else if (o==1 && !l && !r) print "blocked|" old
+            else exit 1
+        }'
+}
+
 client_route_status() {
-    local mode chain range dest lan source neighbours bypass="" tcp udp guard addresses
+    local mode chain range dest lan source neighbours bypass="" tcp udp addresses
     mode=$(active_nft_proxy_mode) || return 1
     chain=$(nft -t list chain inet clash CLASH_MARK) || return 1
     range=$(printf '%s\n' "$chain" | sed -n 's/.*comment "asclash-fake-ip:\([^|]*\)|.*/\1/p')
@@ -7206,11 +7248,7 @@ client_route_status() {
                 }
             }') || return 1
         [ -n "$dest" ] || return 1
-        if guard=$(nft list chain inet clash fakeip_guard 2>/dev/null); then
-            printf '%s\n' "$guard" | awk '/asclash-fakeip-blocked/ {
-                for(i=1;i<NF;i++) if ($i=="packets" && $(i+1) ~ /^[0-9]+$/) print "blocked|" $(i+1)
-            }'
-        fi
+        fakeip_block_status || :
     fi
     lan=$(get_lan_interface) || return 1
     chain=$(nft -t list chain inet clash mangle) || return 1
@@ -7655,6 +7693,10 @@ case "$1" in
             warn "DIRECT subnet refresh failed: status=$direct_refresh_rc"
         fi
         exit "$direct_refresh_rc"
+        ;;
+    fakeip-block-status)
+        fakeip_block_status
+        exit $?
         ;;
     client-route-status)
         CLASH_RULES_QUIET=1

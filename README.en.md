@@ -294,7 +294,7 @@ Public GitHub file links include `blob`, `raw` and supported GitHub links throug
 
 #### Client DNS and WAN DNS
 
-Forced DNS sends ordinary DNS requests from managed clients through the router, including requests from devices configured with another IPv4 resolver. A separate switch blocks DoT and DoQ on the standard port. Direct-access devices are exempt from this block.
+Forced DNS sends ordinary DNS requests from managed clients through the router, including requests from devices configured with another IPv4 resolver. A separate setting can block DoT, DoQ or both on port 853. Direct-access devices are exempt from this block.
 
 WAN DNS provides a local address for reaching WAN resolvers. The same DNS service handles direct-access devices. To use it from Mihomo, add the listener address to the relevant part of your YAML. Diagnostics shows listener status, upstream servers and the result of a test query.
 
@@ -303,7 +303,9 @@ WAN DNS provides a local address for reaching WAN resolvers. The same DNS servic
 
 <br>
 
-When Mihomo DNS is active, the service points dnsmasq at its listener and restores the previous DNS settings on a full stop. **Forced DNS** redirects eligible client IPv4 TCP/UDP requests to router port 53. **Block DoT and DoQ** blocks TCP/UDP 853 for managed LAN clients except direct-access devices. This option leaves HTTPS-based DoH untouched. Android can report a connectivity failure if its Private DNS hostname is configured in strict mode.
+When Mihomo DNS is active, the service points dnsmasq at its listener and restores the previous DNS settings on a full stop. **Forced DNS** redirects eligible client IPv4 TCP/UDP requests to router port 53. **Encrypted DNS blocking (port 853)** is disabled by default. You can block DoT (TCP), DoQ (UDP) or both for IPv4 LAN clients. Upgrades preserve an existing block on both protocols. Direct-access devices are exempt. This setting leaves DoH untouched.
+
+If Private DNS or a VPN stops working while blocking is enabled, check the TCP/853 and UDP/853 counters in Diagnostics. They cover all clients since the rules were installed. Reserve the affected device's IPv4 address in DHCP and add it to the port 853 exceptions. The device can then use external DNS outside the router's DNS filtering. Other proxy rules still apply.
 
 **WAN DNS** exposes a shared local listener using WAN resolvers. The same DNS service is used for direct-access devices. To use it from Mihomo, explicitly add `udp://127.0.0.1:1053` to the appropriate DNS list in your YAML. Port `1053` is the default.
 
@@ -478,6 +480,10 @@ Overall status lists the issues currently detected. Waiting for provider files a
 Rule-list status refers to the latest preparation and application cycle. Service status, LAN traffic observations and list results update independently. When the traffic check has yet to observe new connections, the service status alone cannot establish whether interception is working.
 
 In **DNS listener checks**, select **Test DNS from the router**. ASClash queries `example.com` through the main dnsmasq, Mihomo DNS and WAN / DIRECT DNS when their listeners are available. UDP and TCP have separate results and timings. A reply may be cached or contain a Fake-IP address. To verify DNS interception, repeat the query from a LAN client and compare the firewall counters.
+
+**External DNS** shows the result of fresh TXT and SOA queries with randomized names. A resolver policy that rejects these lookups can give an inconclusive result. Diagnostics does not query the servers in the dnsmasq backup directly.
+
+After automatic failover to dnsmasq, ASClash checks external resolution. Diagnostics warns if verification fails. The watchdog retries and can restore forwarding to the core once it recovers.
 
 Open **Last configuration application** to see the recorded operation result, the latest firewall startup timings and the list status when it can be confirmed for that operation.
 

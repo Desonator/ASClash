@@ -1127,13 +1127,31 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         validate_policy_routing_state report redirect_tun
         client_route_status | grep -Fxq "mark3|conflict"
         nsenter -t "$peer" -n python3 -c "$udp_probe" 198.18.0.11 8554
-        command nft list chain inet clash fakeip_guard | grep -Eq "counter packets 1 .*asclash-fakeip-blocked"
+        command nft list chain inet clash fakeip_guard | grep -Eq "counter packets 1 .*asclash-fakeip-blocked-lan"
         ip rule del pref 729
         sample=$(client_route_status)
         printf "%s\n" "$sample" | grep -Fxq "mark3|ok"
         printf "%s\n" "$sample" | grep -Fxq "blocked|1"
         nsenter -t "$peer" -n python3 -c "$udp_probe" 198.18.0.11 8554
-        command nft list chain inet clash fakeip_guard | grep -Eq "counter packets 1 .*asclash-fakeip-blocked"
+        command nft list chain inet clash fakeip_guard | grep -Eq "counter packets 1 .*asclash-fakeip-blocked-lan"
+
+        printf "%s\n" "$sample" | grep -Fxq "blocked-lan|1"
+        printf "%s\n" "$sample" | grep -Fxq "blocked-router|0"
+        ip rule add pref 729 to 198.18.0.12 lookup 122
+        python3 -c "
+import socket
+try:
+    socket.socket(2, 2).sendto(b\"test\", (\"198.18.0.12\", 8556))
+except PermissionError:
+    pass
+else:
+    raise AssertionError(\"router Fake-IP packet escaped\")
+"
+        ip rule del pref 729
+        sample=$(fakeip_block_status)
+        printf "%s\n" "$sample" | grep -Fxq "blocked|2"
+        printf "%s\n" "$sample" | grep -Fxq "blocked-lan|1"
+        printf "%s\n" "$sample" | grep -Fxq "blocked-router|1"
 
         # The same CIDR contains an address on the router and a remote
         # destination. Verify which socket receives each real connection.

@@ -14,7 +14,15 @@ flock -n 7 || exit 11
 apply_phase=validation
 apply_result=failed
 auth_config=
+runtime_stage=
 finish() {
+    if [ -n "$runtime_stage" ]; then
+        if [ "$apply_result" != done ] && ! native_runtime_rollback "$runtime_stage"; then
+            logger -t asclash-reload "Could not restore previous runtime; retained $runtime_stage"
+        else
+            rm -rf "$runtime_stage"
+        fi
+    fi
     [ -z "$auth_config" ] || rm -f "$auth_config"
     /opt/clash/bin/asclash-config-save report-reload "$apply_phase" "$apply_result" >/dev/null 2>&1 || :
 }
@@ -34,7 +42,15 @@ if ! /opt/clash/bin/asclash-config-save verify-live-reload-policy; then
     exit 13
 fi
 helper=/opt/clash/lib/grouped-go/cidr-intersect
-if ! "$helper" core-assets check-live /opt/clash; then
+if [ -f /opt/clash/lib/native-runtime ]; then
+    . /opt/clash/lib/asclash-core-assets.sh || exit 1
+    runtime_stage=$(mktemp -d /tmp/clash/.reload.XXXXXX) || exit 1
+    if ! "$helper" core-assets prepare-live /opt/clash "$native_runtime" "$runtime_stage/config.yaml"; then
+        printf '%s\n' 'Changes to managed transport or core assets require a service restart.' >&2
+        exit 13
+    fi
+    CONFIG_FILE="$runtime_stage/config.yaml"
+elif ! "$helper" core-assets check-live /opt/clash; then
     printf '%s\n' 'Changes to managed transport or core assets require a service restart.' >&2
     exit 13
 fi
@@ -93,6 +109,9 @@ fi
 
 tls_option=""
 [ "$protocol" = "https" ] && tls_option="-k"
+if [ -n "$runtime_stage" ]; then
+    native_runtime_publish "$runtime_stage" || exit 1
+fi
 apply_phase=api
 apply_result=unknown
 reply=$(curl --silent --show-error --noproxy '*' --connect-timeout 2 --max-time 15 \

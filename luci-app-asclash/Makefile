@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-asclash
-PKG_VERSION:=4.9.1.2
+PKG_VERSION:=4.9.1.5
 PKG_RELEASE:=1
 PKG_MAINTAINER:=Desonator <https://github.com/Desonator>
 
@@ -28,7 +28,7 @@ ASCLASH_GOARCH:=$(ASCLASH_GOARCH_$(ARCH_PACKAGES))
 
 include $(INCLUDE_DIR)/package.mk
 
-# Both helper builds are already stripped. Preserve the ELF section table.
+# The Go helper is already stripped. Preserve the ELF section table.
 RSTRIP:=:
 
 define Package/$(PKG_NAME)
@@ -56,21 +56,11 @@ define Build/Compile/GoIntersect
 		"$(ASCLASH_GO)" build -mod=readonly -tags listparser -trimpath -ldflags="-s -w" -o "$(PKG_BUILD_DIR)/cidr-intersect" .
 endef
 
-# Opt-in for local AX6S comparisons. Keep Cargo and its cache outside the SDK.
-define Build/Compile/RustIntersect
-	@test "$(ARCH_PACKAGES)" = aarch64_cortex-a53 || { echo "Experimental Rust helper requires aarch64_cortex-a53" >&2; exit 1; }
-	mkdir -p $(PKG_BUILD_DIR)
-	$(INSTALL_BIN) "$(ASCLASH_RUST_HELPER)" "$(PKG_BUILD_DIR)/cidr-intersect"
-	@cd "$(PKG_BUILD_DIR)" && printf '%s  cidr-intersect\n' "$(ASCLASH_RUST_SHA256)" | sha256sum -c -
-	@cd "$(PKG_BUILD_DIR)" && LC_ALL=C $(TARGET_CROSS)readelf -h -l -d cidr-intersect > helper.elf && \
-		grep -Eq 'Machine: +AArch64' helper.elf && ! grep -Eq 'INTERP|NEEDED' helper.elf
-endef
-
 define Build/Compile
 	@if LC_ALL=C grep -IlP '\r' ./rootfs/etc/init.d/* ./rootfs/etc/hotplug.d/*/* ./rootfs/opt/clash/bin/*; then \
 		echo "Packaged shell scripts must use LF line endings" >&2; exit 1; \
 	fi
-	$(if $(strip $(ASCLASH_RUST_HELPER)),$(Build/Compile/RustIntersect),$(Build/Compile/GoIntersect))
+	$(Build/Compile/GoIntersect)
 	@mkdir -p $(PKG_BUILD_DIR)/po/ru
 	@if [ -f "./po/ru/asclash.po" ]; then \
 		$(STAGING_DIR_HOSTPKG)/bin/po2lmo \

@@ -889,6 +889,30 @@ rules:
 	}
 }
 
+func TestFirewallIndentlessSequences(t *testing.T) {
+	for _, section := range []string{
+		"proxy-groups:\n- name: first\n  type: select\n- name: second\n  type: select\n",
+		"dns:\n  nameserver:\n  - https://one.example/dns-query\n  - https://two.example/dns-query\n  enable: true\n  enhanced-mode: fake-ip\n",
+	} {
+		input := section + "rules:\n- MATCH,DIRECT\n"
+		got, err := readFirewallConfig(strings.NewReader(input))
+		if err != nil || !reflect.DeepEqual(got.Rules, []string{"MATCH,DIRECT"}) {
+			t.Errorf("%q: rules=%v err=%v", section, got.Rules, err)
+		}
+		if strings.HasPrefix(section, "dns:") && got.FakeIPRange != "198.18.0.0/15" {
+			t.Errorf("DNS fields after the sequence were lost: %q", got.FakeIPRange)
+		}
+	}
+	for _, input := range []string{
+		"dns:\n  enable: true\n  nameserver:\n  - https://one.example\n  enable: false\n",
+		"proxy-groups:\n- name: first\nproxy-groups:\n- name: second\n",
+	} {
+		if _, err := readFirewallConfig(strings.NewReader(input)); err == nil {
+			t.Errorf("accepted duplicate mapping key in %q", input)
+		}
+	}
+}
+
 func TestReadFirewallConfigRejectsUnsupportedInput(t *testing.T) {
 	for _, input := range []string{
 		"dns: {enable: true",

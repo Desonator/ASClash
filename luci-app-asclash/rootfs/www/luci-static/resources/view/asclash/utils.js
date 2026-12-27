@@ -345,7 +345,9 @@ async function stageValidatedConfig(content, scope = 'core') {
         phase = _('Validating the configuration with the core');
         const result = await fs.exec(CONFIG_SAVE_HELPER, ['validate-config', tempPath, scope]);
         if (result.code !== 0) {
-            const detail = formatClashTestError(result.stdout, result.stderr);
+            const detail = result.code === 21
+                ? _('Choose another port for dns.listen. Port 1053 is reserved for WAN/DIRECT DNS. The previous configuration was retained.')
+                : formatClashTestError(result.stdout, result.stderr);
             await removeFile(tempPath);
             return { ok: false, detail: detail || _('unknown error') };
         }

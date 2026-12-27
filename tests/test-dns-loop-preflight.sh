@@ -46,6 +46,14 @@ expect() {
         0) grep -Fxq '127.0.0.1|127.0.0.1|7874' "$work/spec" ;;
     esac
 }
+# The WAN/DIRECT listener is reserved even before either feature is enabled.
+for listener in ':1053' '0.0.0.0:1053' '192.0.2.22:1053' '[::1]:1053'; do
+    printf "base: &dns {enable: true, listen: '%s'}\ndns: {<<: *dns}\n" "$listener" > "$work/config.yaml"
+    actual=0
+    asclash_dns_spec "$work/config.yaml" >"$work/spec" 2>"$work/err" || actual=$?
+    [ "$actual" = 21 ] && [ ! -s "$work/spec" ] || exit 1
+    grep -Fq 'Choose a different dns.listen port' "$work/err"
+done
 expect 24 53
 expect 0 1053
 SERVERS='192.0.2.53' expect 0 1053

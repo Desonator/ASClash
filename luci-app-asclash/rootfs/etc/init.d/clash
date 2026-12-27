@@ -441,6 +441,10 @@ restart_dnsmasq() {
 		wait_for_main_dnsmasq " $old_pids " "${1:-}" "${2:-}" "$port" || rc=$?
 		case "$rc" in
 			0) ;;
+			3)
+				msg "ERROR: External DNS verification was inconclusive after switching to Mihomo"
+				return 3
+				;;
 			2)
 				msg "ERROR: Main dnsmasq could not resolve external DNS after switching to Mihomo"
 				return 2
@@ -645,6 +649,10 @@ start_service() {
 				rm -f "$staged_runtime"
 				return 1
 			fi
+			if [ -f "$CLASH_DIR/lib/native-runtime" ]; then
+				native_runtime_publish "$core_asset_stage" || { rm -f "$staged_runtime"; return 1; }
+				clash_runtime_config="$native_runtime"
+			fi
 			;;
 		*) rm -f "$staged_runtime"; return 1 ;;
 	esac
@@ -695,14 +703,16 @@ start_service() {
 	procd_open_instance
 	if [ -n "$clash_runtime_config" ]; then
 		procd_set_param command "$CLASH_BIN" -d "$CLASH_DIR" -f "$clash_runtime_config"
-		procd_set_param env "SAFE_PATHS=$clash_safe_paths"
+		if [ "$config_kind" = meow ]; then
+			procd_set_param env "SAFE_PATHS=$clash_safe_paths"
+		fi
 	else
 		procd_set_param command "$CLASH_BIN" -d "$CLASH_DIR"
 	fi
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_set_param respawn ${respawn_threshold:-3600} ${respawn_timeout:-5} ${respawn_retry:-5}
-	procd_set_param file "$CLASH_DIR/config.yaml"
+	procd_set_param file "${clash_runtime_config:-$CLASH_DIR/config.yaml}"
 	procd_close_instance
 
 	clash_start_prepared=true
@@ -830,6 +840,8 @@ restart() {
 
 restart_prepared() {
 	local keep_firewall=false reuse_requested=false restart_guard_held=false target stop_rc=0
+	local previous_config="$CLASH_DIR/config.yaml"
+	if [ -f "$CLASH_DIR/lib/native-runtime" ]; then previous_config=/tmp/clash/.native-runtime.yaml; fi
 	local restart_dns_target=""
 	local dns_spec dns_source="${core_asset_stage:+$core_asset_stage/config.yaml}" dns_error
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
@@ -862,7 +874,7 @@ restart_prepared() {
 		# Reattach only once the new process owns the sockets and answers DNS.
 		restart_dns_target="$target"
 		if [ "${ASCLASH_RESTART_REUSE:-true}" = true ] && [ "$#" -eq 0 ] &&
-		   { [ -z "${core_asset_stage:-}" ] || cmp -s "$core_asset_stage/config.yaml" "$CLASH_DIR/config.yaml"; } &&
+		   { [ -z "${core_asset_stage:-}" ] || cmp -s "$core_asset_stage/config.yaml" "$previous_config"; } &&
 		   [ -x "$CLASH_RULES" ] && service_running &&
 		   "$CLASH_RULES" restart-reuse-eligible &&
 		   "$CLASH_RULES" restart-reuse-tun-guard hold; then
@@ -1123,7 +1135,7 @@ $wan_excluded"
 
 check_dnsmasq_upstream() {
 	local port="$1" addresses="$2" verified_core="$3" address health
-	local inconclusive=false
+	local inconclusive=false probe_error=false
 	for address in $addresses; do
 		health=$(dns_upstream_health "$address#$port") || health=""
 		case "$health" in
@@ -1131,14 +1143,24 @@ check_dnsmasq_upstream() {
 				msg "ERROR: External DNS check failed on dnsmasq at $address:$port"
 				return 2
 				;;
+			healthy) ;;
 			inconclusive) inconclusive=true ;;
+			*) probe_error=true ;;
 		esac
 	done
+	# Check all addresses first. A confirmed outage takes precedence over
+	# missing or malformed helper output on another interface.
+	if [ "$probe_error" = true ]; then
+		msg "ERROR: Could not verify external DNS through dnsmasq"
+		return 3
+	fi
 	# A refusal from dnsmasq alone can be policy. Check whether Mihomo
 	# lost its previously verified upstream after probing the LAN addresses.
 	if [ "$inconclusive" = true ] && [ -n "$verified_core" ]; then
-		health=$(dns_upstream_health "$verified_core") || return 0
-		case "$health" in failed|inconclusive) return 2 ;; esac
+		health=$(dns_upstream_health "$verified_core") || return 3
+		case "$health" in healthy) ;; failed) return 2 ;; *) return 3 ;; esac
+	elif [ "$inconclusive" = true ] && [ "${4:-}" = check-fallback ]; then
+		return 3
 	fi
 	return 0
 }
@@ -1171,8 +1193,8 @@ wait_for_main_dnsmasq() {
 				done
 				[ -n "$addresses" ] || break
 			fi
-			if [ "$verify" = check-upstream ]; then
-				check_dnsmasq_upstream "$port" "$addresses" "$verified_core" || return $?
+			if [ "$verify" = check-upstream ] || [ "$verify" = check-fallback ]; then
+				check_dnsmasq_upstream "$port" "$addresses" "$verified_core" "$verify" || return $?
 			fi
 			return 0
 		done
@@ -1201,9 +1223,14 @@ apply_dns_and_confirm_policy() (
 	case "$operation" in
 		setup)
 			[ -n "$expected_pid" ] || return 1
-			if [ "$(dns_upstream_health "$target")" = healthy ]; then
-				verified_core="$target"
-			fi
+			local health
+			health=$(dns_upstream_health "$target") || return 3
+			case "$health" in
+				healthy) verified_core="$target" ;;
+				inconclusive) ;; # Lookup policy may reject random names.
+				failed) return 2 ;;
+				*) return 3 ;;
+			esac
 			if ! current_pid=$(asclash_dns_core_pid) || [ "$current_pid" != "$expected_pid" ]; then
 				msg "ERROR: Could not confirm the Clash PID after the DNS upstream check"
 				return 1
@@ -1216,9 +1243,9 @@ apply_dns_and_confirm_policy() (
 				fi
 				return 1
 			fi
-			if [ "$restart_rc" = 2 ] && dns_settings_match "$target"; then
+			if { [ "$restart_rc" = 2 ] || [ "$restart_rc" = 3 ]; } && dns_settings_match "$target"; then
 				if restore_dnsmasq; then
-					return 2
+					return "$restart_rc"
 				fi
 				msg "ERROR: Could not restore dnsmasq after the upstream check failed"
 			fi
@@ -1311,6 +1338,18 @@ committed_dhcp_fingerprint() {
 	printf '%s\n' "${checksum%% *}"
 }
 
+verify_fallback_dns() {
+	local rc=0
+	wait_for_main_dnsmasq " " check-fallback || rc=$?
+	case "$rc" in
+		0) return 0 ;;
+		3) recovery_event=dns-fallback-unknown ;;
+		*) recovery_event=dns-fallback-failed ;;
+	esac
+	msg "WARNING: Could not confirm external DNS through restored dnsmasq (status $rc)"
+	return 1
+}
+
 recover_running_dns() {
 	local target mode="" previous_pid="" previous_target="" pid spec outcome=0
 	local fallback_settings="" current_settings committed_settings staged_changes read_rc=0
@@ -1322,13 +1361,21 @@ recover_running_dns() {
 	fi
 	if [ "$mode" = fallback ]; then
 		# Do not reattach a stale listener after a core replacement or reload.
-		spec=$(asclash_dns_spec "$CLASH_DIR/config.yaml") || return 0
+		local running_config="$CLASH_DIR/config.yaml"
+		if [ -f "$CLASH_DIR/lib/native-runtime" ]; then
+			. "$CLASH_DIR/lib/asclash-core-paths.sh" || return 0
+			running_config=$(asclash_active_config "$CLASH_DIR") || return 0
+		fi
+		spec=$(asclash_dns_spec "$running_config") || return 0
 		target=$(asclash_dns_target "$spec")
 		if [ "$pid" != "$previous_pid" ] || [ "$target" != "$previous_target" ]; then
 			rm -f "$DNS_HEALTH_FILE"
 			return $?
 		fi
-		dns_core_answering "$target" "$pid" upstream-fresh || return 0
+		if ! dns_core_answering "$target" "$pid" upstream-fresh; then
+			verify_fallback_dns
+			return $?
+		fi
 		current_settings=$(dnsmasq_settings_fingerprint) || return 1
 		case "$fallback_settings" in
 			dhcp:*)
@@ -1383,7 +1430,10 @@ recover_running_dns() {
 	fi
 	dns_health_record fallback "$pid" "$target" "$current_settings" || return 1
 	rm -f "$DNS_BACKUP_FILE" || return 1
+	# Keep the fallback baseline even on failure: the next watchdog tick
+	# must still be able to reattach the verified core without restarting it.
 	recovery_event=dns-fallback
+	verify_fallback_dns || return 1
 	msg "WARNING: Mihomo DNS failed twice; using normal dnsmasq until upstream recovers"
 	return "$read_rc"
 }
@@ -1431,6 +1481,12 @@ recover_watch_check() {
 		event_time="$now"
 	elif [ -f "$RECOVERY_STATUS_FILE" ]; then
 		IFS='|' read -r ignored ignored event_time recovery_event < "$RECOVERY_STATUS_FILE" || :
+		case "$watch_state:$recovery_event" in
+			dns-fallback:dns-fallback-*)
+				recovery_event=dns-fallback
+				event_time="$now"
+				;;
+		esac
 	fi
 	tmp=$(mktemp "${RECOVERY_STATUS_FILE}.XXXXXX") || return 1
 	if ! printf '%s|%s|%s|%s\n' "$now" "$watch_state" "$event_time" "$recovery_event" > "$tmp" ||

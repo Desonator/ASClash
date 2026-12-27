@@ -42,6 +42,13 @@ func dnsListenerSpec(input io.Reader, managedDNS ...string) (string, error) {
 	if dec.Decode(new(yaml.Node)) != io.EOF {
 		return "", errors.New("expected one YAML document")
 	}
+	// The preflight caller supplies all three dnsmasq fields, even when empty.
+	if len(managedDNS) == 3 {
+		listen := strings.TrimSpace(config.DNS.Listen)
+		if i := strings.LastIndexByte(listen, ':'); i >= 0 && strings.TrimLeft(listen[i+1:], "0") == "1053" {
+			return "reserved|1053", nil
+		}
+	}
 	if !config.DNS.Enable {
 		return "", nil
 	}

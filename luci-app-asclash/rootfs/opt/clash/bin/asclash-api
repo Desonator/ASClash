@@ -5,6 +5,10 @@
 # private tmpfs file, so the secret never appears in argv, output, or logs.
 
 CONFIG_FILE="/opt/clash/config.yaml"
+if [ -f /opt/clash/lib/native-runtime ]; then
+    . /opt/clash/lib/asclash-core-paths.sh || exit 1
+    CONFIG_FILE=$(asclash_active_config /opt/clash) || exit 1
+fi
 
 if [ "${1:-}" = core-identity ]; then
 	[ "$#" -eq 1 ] || exit 2
@@ -49,7 +53,29 @@ if [ "${1:-}" = dns-diagnostics ]; then
 			wan=disabled
 		fi
 	fi
-	GOMAXPROCS=1 GOGC=25 exec "$helper" dns-listener diagnostics "$main" "$core" "$wan"
+	# Only probe local endpoints accepted by the helper. Never use an RPC
+	# argument or a remote address from the saved upstream list as a target.
+	report=$("$helper" dns-listener diagnostics "$main" "$core" "$wan") || exit 1
+	printf '%s\n' "$report"
+	check_external_dns() {
+		local name="$1" endpoint="$2" health
+		health=$("$helper" dns-listener upstream-health \
+			"${endpoint%:*}" "${endpoint##*:}" 2>/dev/null) || health=unknown
+		case "$health" in healthy|failed|inconclusive) ;; *) health=unknown ;; esac
+		printf 'upstream|%s|%s\n' "$name" "$health"
+	}
+	# Run in pairs to bound peak RAM. Only manual diagnostics reach here.
+	printf '%s\n' "$report" | awk -F'|' '
+		$1 == "target" && $2 ~ /^(main|core|wan)$/ && $3 ~ /^[0-9.]+:[0-9]+$/ { print $2, $3 }' | (
+		pending=0
+		while read -r name endpoint; do
+			check_external_dns "$name" "$endpoint" &
+			pending=$((pending + 1))
+			if [ "$pending" -eq 2 ]; then wait; pending=0; fi
+		done
+		wait
+	)
+	exit $?
 fi
 
 validate_encoded_segment() {

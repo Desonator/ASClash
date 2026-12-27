@@ -155,6 +155,8 @@ function createInterfaceEntry(name) {
 }
 
 // =============================================================================
+const SEPARATE_RUNTIME = false;
+
 // SECTION: config.yaml transformations
 // These functions perform text-based mutations of the YAML config.  They rely
 // on heuristic line scanning (not a full YAML parser) and are sensitive to
@@ -379,7 +381,8 @@ async function loadSettings(content) {
             autoDetectWan: true,
             blockQuic: true,
             forceDnsRedirect: false,
-            blockEncryptedDns: false,
+            blockEncryptedDns: 'false',
+            encryptedDnsExemptIps: '',
             directSubnets: DEFAULT_DIRECT_SUBNETS,
             directSubnetsUrl: '',
             directSourcePorts: '',
@@ -409,7 +412,8 @@ async function loadSettings(content) {
                 case 'AUTO_DETECT_WAN': settings.autoDetectWan = value === 'true'; break;
                 case 'BLOCK_QUIC': settings.blockQuic = value === 'true'; break;
                 case 'FORCE_DNS_REDIRECT': settings.forceDnsRedirect = value === 'true'; break;
-                case 'BLOCK_ENCRYPTED_DNS': settings.blockEncryptedDns = value === 'true'; break;
+                case 'BLOCK_ENCRYPTED_DNS': settings.blockEncryptedDns = ['true', 'tcp', 'udp'].includes(value) ? value : 'false'; break;
+                case 'ENCRYPTED_DNS_EXEMPT_IPS': settings.encryptedDnsExemptIps = value; break;
                 case 'DIRECT_SUBNETS': settings.directSubnets = value; break;
                 case 'DIRECT_SUBNETS_URL': settings.directSubnetsUrl = value; break;
                 case 'DIRECT_SOURCE_PORTS': settings.directSourcePorts = value; break;
@@ -453,7 +457,8 @@ async function loadSettings(content) {
             autoDetectWan: true,
             blockQuic: true,
             forceDnsRedirect: false,
-            blockEncryptedDns: false,
+            blockEncryptedDns: 'false',
+            encryptedDnsExemptIps: '',
             directSubnets: DEFAULT_DIRECT_SUBNETS,
             directSubnetsUrl: '',
             directSourcePorts: '',
@@ -655,12 +660,17 @@ function interfacesForMode(mode, settings, autoDetectEnabled) {
         ? [...manualList, detectedInterface] : manualList;
 }
 
-async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, settingsRevision, directSourcePorts = null, reportError) {
+async function saveSettings(mode, proxyMode, tunStack, autoDetectLan, autoDetectWan, blockQuic, forceDnsRedirect, useTmpfsRules, interfaces, enableHwid, hwidUserAgent, hwidDeviceOS, managedDirectIPs, wanDnsEnabled, blockEncryptedDns, directSubnets, directSubnetsUrl, settingsRevision, directSourcePorts = null, reportError, encryptedDnsExemptIps = '') {
     try {
         const current = await view_asclash_utils.configRevisions();
         if (current.settings !== settingsRevision)
             throw new Error(_('Settings or configuration changed. Reload the page and retry.'));
         const { content: previousSettings, revisions } = await readSettingsSnapshot(current);
+        if (!['false', 'true', 'tcp', 'udp'].includes(String(blockEncryptedDns)))
+            throw new Error(_('Invalid encrypted DNS policy.'));
+        const exemptIps = [...new Set(encryptedDnsExemptIps.split(/[,\s]+/).filter(Boolean))];
+        if (exemptIps.some(ip => normalizeDhcpIPv4(ip) !== ip))
+            throw new Error(_('Enter individual IPv4 addresses separated by commas.'));
         const portRows = directSourcePorts === null ? null : normalizeDirectSourcePorts(directSourcePorts);
         if (directSourcePorts !== null && portRows === null)
             throw new Error(_('Enter source ports from 1 to 65535.'));
@@ -710,6 +720,7 @@ HWID_DEVICE_OS=${hwidDeviceOS}
             const addresses = [...new Set(managedDirectIPs.map(normalizeDhcpIPv4).filter(Boolean))];
             preservedSettings.push(`DEVICE_BYPASS_IPS=${addresses.join(',')}`);
         }
+        if (exemptIps.length) preservedSettings.push(`ENCRYPTED_DNS_EXEMPT_IPS=${exemptIps.join(',')}`);
         if (portRows === null) {
             preservedSettings.push(...previousSettings.split(/\r?\n/).filter(line => /^DIRECT_SOURCE_PORTS=/.test(line)));
         } else if (portRows.length) {
@@ -718,9 +729,9 @@ HWID_DEVICE_OS=${hwidDeviceOS}
         if (preservedSettings.length) settingsContent += preservedSettings.join('\n') + '\n';
         const configContent = await fs.read('/opt/clash/config.yaml');
         if (!configContent.trim()) throw new Error(_('The current configuration is empty.'));
-        let updatedConfig = transformProxyMode(configContent, proxyMode, tunStack);
+        let updatedConfig = SEPARATE_RUNTIME ? configContent : transformProxyMode(configContent, proxyMode, tunStack);
 
-        if (Array.isArray(managedDirectIPs)) {
+        if (!SEPARATE_RUNTIME && Array.isArray(managedDirectIPs)) {
             updatedConfig = removeLegacyDeviceDirectRules(updatedConfig);
         }
 
@@ -741,7 +752,7 @@ HWID_DEVICE_OS=${hwidDeviceOS}
         await view_asclash_utils.saveSettingsPair(settingsContent, configPath, revisions);
         // Only adopt a revision that still represents the payload we saved.
         const saved = await readSettingsSnapshot().catch(() => null);
-        const runtimeKeys = /^(?:INTERFACE_MODE|PROXY_MODE|TUN_STACK|AUTO_DETECT_LAN|AUTO_DETECT_WAN|BLOCK_QUIC|FORCE_DNS_REDIRECT|BLOCK_ENCRYPTED_DNS|DIRECT_SUBNETS(?:_URL)?|DIRECT_SOURCE_PORTS|WAN_DNS_ENABLED|USE_TMPFS_RULES|DETECTED_LAN|DETECTED_WAN|INCLUDED_INTERFACES|EXCLUDED_INTERFACES|ENABLE_HWID|HWID_USER_AGENT|HWID_DEVICE_OS|DEVICE_BYPASS_IPS)=/;
+        const runtimeKeys = /^(?:INTERFACE_MODE|PROXY_MODE|TUN_STACK|AUTO_DETECT_LAN|AUTO_DETECT_WAN|BLOCK_QUIC|FORCE_DNS_REDIRECT|BLOCK_ENCRYPTED_DNS|ENCRYPTED_DNS_EXEMPT_IPS|DIRECT_SUBNETS(?:_URL)?|DIRECT_SOURCE_PORTS|WAN_DNS_ENABLED|USE_TMPFS_RULES|DETECTED_LAN|DETECTED_WAN|INCLUDED_INTERFACES|EXCLUDED_INTERFACES|ENABLE_HWID|HWID_USER_AGENT|HWID_DEVICE_OS|DEVICE_BYPASS_IPS)=/;
         const runtimeValues = content => content.split(/\r?\n/).map(line => line.trim())
             .filter(line => runtimeKeys.test(line)).sort().join('\n');
         return {
@@ -1911,7 +1922,7 @@ function bindInstantPreference(control, action, errorText, afterSave) {
     return feedback;
 }
 
-function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState, diagnosticsVisible, profileVisible, fakeIPAssistant, fakeIPCaptureRest, smartGroupNames) {
+function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, showSmartWeights, wanDnsEnabled, wanDnsPort, blockEncryptedDns, sourceState, diagnosticsVisible, profileVisible, fakeIPAssistant, fakeIPCaptureRest, smartGroupNames, encryptedDnsExemptIps = '') {
     const dns = E('div', { class: 'asclash-settings-fields' });
     const settingsContainer = E('div', { class: 'asclash-settings-fields' });
 
@@ -1961,18 +1972,35 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
             _('Redirects client DNS from ASClash-processed interfaces to the router resolver (dnsmasq must listen on port 53). Router-originated requests, WAN ingress and excluded interfaces are not intercepted. Selected DHCP devices in bypass mode use the separate DNS listener. New port-53 flows take precedence over later firewall redirects. This redirect applies only to port 53.'))
     ]);
     dns.appendChild(forceDnsRow);
-    const blockEncryptedDnsCheckbox = E('input', { type: 'checkbox', id: 'block_encrypted_dns' });
+    const encryptedPolicy = E('select', { id: 'block_encrypted_dns', style: 'max-width:100%' }, [
+        E('option', { value: 'false' }, _('Disabled')),
+        E('option', { value: 'tcp' }, 'DoT (TCP/853)'),
+        E('option', { value: 'udp' }, 'DoQ (UDP/853)'),
+        E('option', { value: 'true' }, 'DoT + DoQ (TCP/UDP 853)')
+    ]);
+    encryptedPolicy.value = String(blockEncryptedDns || false);
+    const exceptions = E('input', { type: 'text', id: 'encrypted_dns_exempt_ips',
+        style: 'width:100%;box-sizing:border-box', placeholder: '192.168.1.10, 192.168.1.20' });
+    exceptions.value = encryptedDnsExemptIps;
+    const encryptedDetails = E('div', {}, [
+        E('p', { role: 'status', class: 'asclash-settings-note' }, _('Blocking port 853 can interrupt Private DNS and VPN connections.')),
+        E('label', { for: exceptions.id }, _('Exempt IPv4 addresses (port 853 only)')),
+        exceptions,
+        E('div', { style: cardDescStyle }, _('Separate addresses with commas. Reserve each IP in DHCP. Proxy rules still apply.'))
+    ]);
+    const syncEncrypted = () => { encryptedDetails.hidden = encryptedPolicy.value === 'false'; };
+    encryptedPolicy.addEventListener('change', syncEncrypted);
+    syncEncrypted();
     dns.appendChild(E('div', { style: cardStyle }, [
         settingsFaq('encrypted-dns-faq',
             E('label', { for: 'block_encrypted_dns', style: cardHeaderStyle }, [
-                blockEncryptedDnsCheckbox,
-                E('span', {}, _('Block DoT and DoQ (TCP/UDP 853)'))
+                E('span', {}, _('Encrypted DNS blocking (port 853)'))
             ]),
             E('div', {}, [
                 E('p', {}, _('Blocks external IPv4 DoT and DoQ on port 853 for clients on the detected LAN bridge, including its Wi-Fi clients. Devices selected for direct access and the router itself are exempt.')),
                 E('p', {}, _('Use with forced DNS to route ordinary DNS to the router. Clients with a strict Private DNS provider may lose DNS access until they change their settings. This option does not block DoH or IPv6.'))
             ])),
-        E('div', { style: cardDescStyle }, _('Blocks external encrypted DNS on port 853 for IPv4 LAN clients. Devices in Direct access are exempt.'))
+        encryptedPolicy, encryptedDetails
     ]));
     dns.appendChild(wanDnsRow);
     const quicStatus = E('div', { class: 'asclash-settings-note asclash-settings-policy', role: 'status' });
@@ -2029,7 +2057,6 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     setTimeout(() => {
         blockQuicCheckbox.checked = blockQuic;
         forceDnsCheckbox.checked = forceDnsRedirect;
-        blockEncryptedDnsCheckbox.checked = blockEncryptedDns;
         tmpfsCheckbox.checked = useTmpfsRules;
     }, 0);
 
@@ -2263,7 +2290,8 @@ return view.extend({
             profilePreference.trim() !== 'false',
             fakeIPAssistant.trim() === 'true',
             fakeIPCaptureRest.trim() === 'true',
-            smartGroupNames
+            smartGroupNames,
+            settings.encryptedDnsExemptIps
         );
         const directSubnetsSection = createDirectSubnetsSection(settings.directSubnets, settings.directSubnetsUrl, settingsBaseline);
         const directSourcePortsSection = createDirectSourcePortsSection(settings.directSourcePorts);
@@ -2336,7 +2364,7 @@ return view.extend({
                     const forceDnsRedirect = dns.querySelector('#force_dns_redirect').checked;
                     const useTmpfsRules = storage.querySelector('#use_tmpfs_rules')?.checked ?? true;
                     const wanDnsEnabled = dns.querySelector('#wan_dns_enabled').checked;
-                    const blockEncryptedDns = dns.querySelector('#block_encrypted_dns').checked;
+                    const blockEncryptedDns = dns.querySelector('#block_encrypted_dns').value;
                     const settingsRevision = settingsBaseline.revision;
                     const selected = Array.from(interfaceSelector.querySelectorAll('input[type="checkbox"]:checked'), checkbox => checkbox.value);
                     const selectedDirectDevices = deviceDirectSection.getSelectedDevices();
@@ -2413,7 +2441,8 @@ return view.extend({
                         directSubnetsUrl,
                         settingsRevision,
                         directSourcePorts,
-                        showSaveError
+                        showSaveError,
+                        dns.querySelector('#encrypted_dns_exempt_ips').value
                     );
 
                     if (success) {
@@ -2932,8 +2961,8 @@ return view.extend({
         // Only fields committed by Save belong to the draft. Preferences, GitHub
         // additions and the offload trial have their own commit boundaries.
         const fields = [proxyModeSection, interfaceSection, additionalSettings.dns, additionalSettings.storage]
-            .flatMap(root => Array.from(root.querySelectorAll('input[type=checkbox], input[type=radio], select')));
-        const values = () => fields.map(field => field.tagName === 'SELECT' ? field.value : field.checked);
+            .flatMap(root => Array.from(root.querySelectorAll('input[type=checkbox], input[type=radio], select, #encrypted_dns_exempt_ips')));
+        const values = () => fields.map(field => field.tagName === 'SELECT' || field.type === 'text' ? field.value : field.checked);
         const snapshot = () => ({
             controls: values(),
             devices: deviceDirectSection.getSelectedDevices(),
@@ -2957,7 +2986,7 @@ return view.extend({
                 const label = field.labels?.[0]?.querySelector('span:last-child')?.textContent.trim() ||
                     field.labels?.[0]?.textContent.trim() || field.id || field.name;
                 const reset = () => {
-                    if (field.tagName === 'SELECT') field.value = before;
+                    if (field.tagName === 'SELECT' || field.type === 'text') field.value = before;
                     else field.checked = before;
                     field.dispatchEvent(new Event('change', { bubbles: true }));
                 };
@@ -2967,6 +2996,8 @@ return view.extend({
                 } else if (field.tagName === 'SELECT') {
                     const name = v => Array.from(field.options).find(opt => opt.value === v)?.textContent || v;
                     add(field === proxyModeSelectForTun ? _('Traffic interception') : label, name(before), name(after), reset);
+                } else if (field.type === 'text') {
+                    add(label, before || '—', after || '—', reset);
                 } else add(field.id.startsWith('iface_') ? field.value : label.slice(0, 95), onOff(before), onOff(after),
                     field.disabled || field.id.startsWith('auto_detect_') ? null : reset);
             });
@@ -3030,7 +3061,7 @@ return view.extend({
                 search.dispatchEvent(new Event('input'));
             }
             fields.forEach((field, i) => {
-                if (field.tagName === 'SELECT') field.value = baseline.controls[i];
+                if (field.tagName === 'SELECT' || field.type === 'text') field.value = baseline.controls[i];
                 else field.checked = baseline.controls[i];
             });
             modeSelector.querySelector('input:checked').dispatchEvent(new Event('change', { bubbles: true }));

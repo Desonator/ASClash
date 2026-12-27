@@ -8,6 +8,7 @@ export fixture
 mkdir -p "$work/clash/bin" "$work/clash/lib/grouped-go" "$work/bin"
 printf 'current YAML\n' > "$work/clash/custom.yaml"
 ln -s custom.yaml "$work/clash/config.yaml"
+printf '%s\n' 'asclash_dns_spec() { :; }' > "$work/clash/lib/asclash-dns-listener.sh"
 cat > "$work/clash/lib/grouped-go/cidr-intersect" <<'EOF'
 #!/bin/sh
 [ "$1" = read-firewall-config ] && [ ! -e "$fixture/fail-firewall-validation" ]
