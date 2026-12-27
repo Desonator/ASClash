@@ -1388,18 +1388,20 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			reportSourceProgress("activated")
 		}
 		_ = os.Remove(sourceAttemptFile)
-		if runSourceCommand(worker, "source", "sync-cron") != nil {
-			return errors.New("configuration is active; could not update its schedule")
+		scheduled := runSourceCommand(worker, "source", "sync-cron") == nil
+		draft := sourceDraftFile
+		if action == "manual" {
+			draft = ".config-source-manual-draft.yaml"
 		}
-	}
-	if err == nil && action == "remote" {
-		if removeErr := os.Remove(filepath.Join(configSourceDir, sourceDraftFile)); removeErr != nil && !os.IsNotExist(removeErr) {
-			return errors.New("URL configuration is active; could not clear its saved draft")
-		}
-	}
-	if err == nil && action == "manual" {
-		if removeErr := os.Remove(filepath.Join(configSourceDir, ".config-source-manual-draft.yaml")); removeErr != nil && !os.IsNotExist(removeErr) {
-			return errors.New("local configuration is active; could not clear its saved draft")
+		removeErr := os.Remove(filepath.Join(configSourceDir, draft))
+		cleaned := removeErr == nil || os.IsNotExist(removeErr)
+		switch {
+		case !scheduled && !cleaned:
+			return errors.New("active-both")
+		case !scheduled:
+			return errors.New("active-schedule")
+		case !cleaned:
+			return errors.New("active-draft")
 		}
 	}
 	return err
