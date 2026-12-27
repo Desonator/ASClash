@@ -721,6 +721,12 @@ function viewStyles(root, card, light) {
     return `
         ${root} {
             --asc-title:600 clamp(21px,2vw,25px)/1.35 system-ui,sans-serif;
+            --asc-heading:600 16px/1.4 system-ui,sans-serif;
+            --asc-heading-ink:${light ? '#185984' : '#b0d9fa'};
+            --asc-heading-rgb:${light ? '33,119,187' : '127,193,246'};
+            --asc-band:linear-gradient(90deg,rgba(var(--asc-heading-rgb),.12),rgba(var(--asc-heading-rgb),.045) 55%,transparent);
+            --asc-edge:3px solid rgba(var(--asc-heading-rgb),.83);
+            --asc-rule:linear-gradient(90deg,rgba(var(--asc-heading-rgb),.62),rgba(var(--asc-heading-rgb),.07));
             --asc-section:600 15px/1.35 system-ui,sans-serif;
             --asc-label:600 13px/1.4 system-ui,sans-serif;
             --asc-body:400 14px/1.5 system-ui,sans-serif;

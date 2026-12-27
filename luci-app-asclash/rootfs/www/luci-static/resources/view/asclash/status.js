@@ -632,7 +632,7 @@ return view.extend({
             .asc-runtime-row > span:last-child { font-weight:500;margin-inline-start:auto; }
             .asc-summary { margin-bottom:20px;min-width:0; }
             .asclash-status .asc-summary h3 {
-                display:flex;gap:8px;align-items:center;min-height:43px;box-sizing:border-box;padding-bottom:10px;border-bottom:1px solid var(--asc-border);
+                display:flex;gap:8px;align-items:center;min-height:46px;
             }
             .asclash-status .asclash-kernel > div:first-child { margin-bottom:0!important; }
             .asclash-status .asclash-kernel > div:has(> .asclash-release) { margin-top:0!important; }
@@ -695,12 +695,20 @@ return view.extend({
             .asclash-status .asclash-source select { color:var(--asc-text);background:var(--asc-bg); }
             .asclash-status .asclash-smart-node[data-leading=true] strong::before {content:'★ ';color:var(--asc-ok);}
             .asclash-status .asc-applied { margin-bottom:20px; }
-            .asclash-status .asc-applied > h3,.asclash-status .asclash-smart-head,
-            .asclash-status .asclash-service-head,.asclash-status .asclash-kernel > div:first-child {
-                padding-bottom:10px;border-bottom:1px solid var(--asc-border);margin-bottom:10px;
+            .asclash-status .asclash-service-head {
+                padding-bottom:10px;border-bottom:1px solid;border-image:var(--asc-rule) 1;margin-bottom:10px;
             }
+            .asclash-status :is(.asc-summary h3,.asc-applied > h3,.asclash-smart-head,.asclash-kernel > div:first-child) {
+                box-sizing:border-box;background:var(--asc-band);border-inline-start:var(--asc-edge);
+                padding:7px 5px 7px 11px;border-radius:2px;margin:0;
+            }
+            .asclash-status :is(.asc-applied > h3,.asclash-smart-head) { margin-bottom:10px; }
             .asclash-status :is(.asc-summary h3,.asc-applied > h3,.asclash-smart-head h3,.asclash-kernel h3) {
-                font:var(--asc-label);color:var(--asc-muted);text-transform:uppercase;letter-spacing:.06em;
+                font:var(--asc-heading);color:var(--asc-heading-ink);text-transform:none;letter-spacing:normal;
+            }
+            .asclash-status .asclash-card-heading h3 { font:var(--asc-section); }
+            .asclash-status .asclash-smart-group h4 {
+                font:var(--asc-section);padding-bottom:5px;border-bottom:1px solid;border-image:var(--asc-rule) 1;
             }
             @container as-status (min-width:920px) {
                 .asc-runtime:not(:has(.asc-candidate:not([hidden]))) {
