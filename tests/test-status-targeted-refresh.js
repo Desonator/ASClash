@@ -23,7 +23,9 @@ const utilsSource = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www
     timer();
     assert.strictEqual(alert.element.hidden, true);
     alert.show('Saved', 'success');
+    assert.strictEqual(alert.element.ariaLive, 'polite');
     alert.show('Failed', 'error');
+    assert.strictEqual(alert.element.ariaLive, 'assertive');
     assert.strictEqual(timer, undefined);
     assert.strictEqual(alert.element.hidden, false);
     alert.show('Completed', 'success', { detail: 'Review the result' });

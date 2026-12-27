@@ -1333,7 +1333,7 @@ function setAutomaticInterface(checkbox, label, automatic) {
 }
 
 function settingsFaq(id, heading, content) {
-    const { button, panel } = view_asclash_utils.createFaq(id, content);
+    const { button, panel } = view_asclash_utils.createFaq(id, content, typeof heading === 'string' ? heading : heading.textContent);
     return E('div', { style: 'min-width:0;margin-bottom:4px;' }, [
         E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [heading, button]),
         panel

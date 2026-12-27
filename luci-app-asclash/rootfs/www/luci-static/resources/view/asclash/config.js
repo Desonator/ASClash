@@ -184,7 +184,7 @@ function createSubscriptionProfileCard(urlEnabled) {
             E('a', { href: 'https://docs.rw/features/hwid-device-limit/', target: '_blank', rel: 'noopener noreferrer' }, _('Remnawave HWID documentation')),
             E('a', { href: 'https://docs.rw/learn-en/routing-rules/', target: '_blank', rel: 'noopener noreferrer' }, _('Remnawave response rules'))
         ])
-    ]));
+    ]), _('Subscription device profile'));
     const marker = E('span', { 'aria-hidden': 'true' }, '▸');
     const body = E('div', { id: 'asclash-subscription-fields', style: 'margin-top:8px;' }, [
         grid,
@@ -565,7 +565,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         E('p', { style: 'margin:0 0 7px;' }, _("Scheduled updates run only while the URL source is active. Manual mode removes its cron job. Daily mode uses the router time and catches up after the scheduled time if the router was offline.")),
     ] : [
         E('p', { style: 'margin:0;' }, _('Save and reload to apply rule changes without restarting Clash. For changes to listeners, TUN or interception, save and restart the core.'))
-    ]));
+    ]), _('Configuration source'));
     const remoteActive = state.mode === 'remote';
     const activeMode = remoteActive ? _('Source configuration is active') : _('Manual configuration is active');
     const attempt = state.lastAttempt;

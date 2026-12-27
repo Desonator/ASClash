@@ -541,6 +541,7 @@ function createInlineAlert(light) {
         const [background, color, borderInlineStartColor] = colors[tone];
         Object.assign(element.style, { background, color, borderInlineStartColor });
         element.dataset.tone = tone;
+        element.ariaLive = tone === 'error' ? 'assertive' : 'polite';
         label.textContent = message;
         label.style.fontWeight = detail || total ? '700' : 'inherit';
         explanation.textContent = detail;
@@ -841,6 +842,10 @@ function viewStyles(root, card, light) {
             background:color-mix(in srgb,var(--asc-accent) 13%,transparent);
         }
         ${root} .asc-help:focus-visible { outline:2px solid var(--asc-accent); }
+        ${root} [role=status][data-tone]::before { font-weight:700;margin-inline-end:7px; }
+        ${root} [role=status][data-tone=error]::before { content:'⊗'; }
+        ${root} [role=status][data-tone=warning]::before { content:'⚠︎'; }
+        ${root} [role=status][data-tone=success]::before { content:'✓'; }
         ${root} [role=status][data-tone] { font:var(--asc-body);border-radius:7px; }
         ${root} .btn {
             box-sizing:border-box;min-width:0;max-width:100%;min-height:34px;height:auto;padding:5px 10px;
@@ -994,7 +999,8 @@ function createVersionFooter() {
     ]);
 }
 
-function createFaq(id, content) {
+function createFaq(id, content, topic) {
+    const hint = topic ? _('FAQ') + ' · ' + topic : _('FAQ');
     const light = this.isLightTheme();
     const accent = light ? '#5b368f' : '#d8baff';
     const border = light ? '#8b63bb' : '#a57cd4';
@@ -1008,7 +1014,7 @@ function createFaq(id, content) {
     panel.hidden = true;
     const button = E('button', {
         type: 'button', 'aria-expanded': 'false', 'aria-controls': id,
-        class: 'asc-help', title: _('FAQ'), 'aria-label': _('FAQ'),
+        class: 'asc-help', title: hint, 'aria-label': hint,
         click: () => {
             panel.hidden = !panel.hidden;
             button.setAttribute('aria-expanded', String(!panel.hidden));
