@@ -384,6 +384,18 @@ async function settings(page) {
     await layout(page, 1280);
     const routeWidth = () => get('.asclash-settings-route').evaluate(el => el.offsetWidth);
     const closedWidth = await routeWidth();
+    const iface = page.locator('.asclash-settings-disclosure');
+    const summary = iface.locator(':scope > summary');
+    assert(await summary.locator('#current-status').isVisible());
+    const original = await summary.innerText();
+    await summary.focus();
+    await page.keyboard.press('Enter');
+    await iface.locator('.asc-interface-help').click();
+    assert(await page.locator('#interfaces-faq').isVisible());
+    assert(await iface.evaluate(el => el.open));
+    await iface.locator('.asc-interface-help').click();
+    await summary.click();
+    assert.equal(await summary.innerText(), original);
     await click('.asclash-settings-disclosure > summary');
     assert.equal(await routeWidth(), closedWidth);
     assert(await get('#current-status').isVisible());
@@ -793,6 +805,13 @@ input[type=checkbox]:checked::after {content:"✓"!important}
                     path: path.join(directory, file), fullPage: true,
                     style: '.asclash-config-apply, #asclash-settings-apply { position:static !important }'
                 });
+                if (name === 'settings') {
+                    const panel = page.locator('.asclash-settings-disclosure');
+                    await panel.evaluate(el => el.open = true);
+                    await panel.screenshot({ path: path.join(directory, 'interfaces-' + file),
+                        style: '#asclash-settings-apply, .asc-settings-nav { position:static !important }' });
+                    await panel.evaluate(el => el.open = false);
+                }
             }
         }
         await checks[name](page);
