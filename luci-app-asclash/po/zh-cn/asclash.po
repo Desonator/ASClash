@@ -3272,3 +3272,60 @@ msgstr "扫描文件"
 
 msgid "Temporary cache files"
 msgstr "临时缓存文件"
+
+msgid "Automatic cleanup"
+msgstr "自动清理"
+
+msgid "Configuration and settings"
+msgstr "配置与设置"
+
+msgid "Core and scripts"
+msgstr "内核和脚本"
+
+msgid "Dashboard files"
+msgstr "面板文件"
+
+msgid "Eligible: %s · Retained: %s"
+msgstr "可删除：%s · 保留：%s"
+
+msgid "Estimated disk usage. Linked directories are excluded."
+msgstr "按已使用的磁盘块估算，不包括符号链接指向的目录。"
+
+msgid "File scan"
+msgstr "文件扫描"
+
+msgid "Files removed: %s · %s"
+msgstr "删除文件：%s · %s"
+
+msgid "Helper and libraries"
+msgstr "助手和库"
+
+msgid "Lists and MRS cache"
+msgstr "列表和 MRS 缓存"
+
+msgid "Manual cleanup"
+msgstr "手动清理"
+
+msgid "Mihomo cache"
+msgstr "Mihomo 缓存"
+
+msgid "No record since startup"
+msgstr "启动后暂无记录"
+
+msgid "Operation log"
+msgstr "操作日志"
+
+msgid "Other files"
+msgstr "其他文件"
+
+msgid "Preloaded resources"
+msgstr "预加载资源"
+
+msgid "Provider files"
+msgstr "提供商文件"
+
+msgid "Space used in /opt/clash: %s"
+msgstr "/opt/clash 已用空间：%s"
+
+msgid "Storage usage unavailable. Scan files to retry."
+msgstr "无法获取空间使用情况，请重新扫描文件。"

@@ -4299,3 +4299,60 @@ msgstr "Проверить файлы"
 
 msgid "Temporary cache files"
 msgstr "Временные файлы кэша"
+
+msgid "Automatic cleanup"
+msgstr "Автоматическая очистка"
+
+msgid "Configuration and settings"
+msgstr "Конфигурация и настройки"
+
+msgid "Core and scripts"
+msgstr "Ядро и скрипты"
+
+msgid "Dashboard files"
+msgstr "Файлы панели управления"
+
+msgid "Eligible: %s · Retained: %s"
+msgstr "Можно удалить: %s · Сохранено: %s"
+
+msgid "Estimated disk usage. Linked directories are excluded."
+msgstr "Оценка по занятым блокам. Каталоги по символическим ссылкам не учитываются."
+
+msgid "File scan"
+msgstr "Проверка файлов"
+
+msgid "Files removed: %s · %s"
+msgstr "Удалено файлов: %s · %s"
+
+msgid "Helper and libraries"
+msgstr "Помощник и библиотеки"
+
+msgid "Lists and MRS cache"
+msgstr "Списки и кэш MRS"
+
+msgid "Manual cleanup"
+msgstr "Ручная очистка"
+
+msgid "Mihomo cache"
+msgstr "Кэш Mihomo"
+
+msgid "No record since startup"
+msgstr "После загрузки записей нет"
+
+msgid "Operation log"
+msgstr "Журнал операций"
+
+msgid "Other files"
+msgstr "Прочие файлы"
+
+msgid "Preloaded resources"
+msgstr "Предзагруженные ресурсы"
+
+msgid "Provider files"
+msgstr "Файлы провайдеров"
+
+msgid "Space used in /opt/clash: %s"
+msgstr "Занято в /opt/clash: %s"
+
+msgid "Storage usage unavailable. Scan files to retry."
+msgstr "Нет данных о занятом месте. Повторите проверку файлов."

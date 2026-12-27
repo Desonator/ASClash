@@ -634,3 +634,16 @@ const maintenanceData = maintenanceParser('review|kernel|0|bin/.kernel-install.A
 assert.deepEqual(maintenanceData.files.map(file => file.safe), [false, true]);
 assert.equal(maintenanceData.failed, true);
 assert.equal(maintenanceData.removed, 18);
+
+assert.deepEqual(maintenanceData.history, []); // Report from before the upgrade.
+const event = 'migrate|1730000000|2048|0|1|0|0|0|1';
+const snapshot = maintenanceParser(['usage|core|128', 'last|' + event,
+    'event|scan|1730000001|0|0|0|0|0|0|1', 'event|' + event, 'result|1730000001|0|0'].join('\n'));
+assert.equal(snapshot.latest.migrate.removed, 2048);
+assert.equal(snapshot.removed, 0);
+assert.equal(snapshot.usage.core, 131072);
+assert.equal(snapshot.history[0].action, 'scan');
+assert.equal(snapshot.history[1].templates, 1);
+for (const bad of ['usage|core|-1', 'usage|__proto__|1', 'event|unknown|1|0|0|0|0|0|0|0',
+    'usage|ui|0\nusage|ui|1', Array(13).fill('event|' + event).join('\n')])
+    assert.equal(maintenanceParser(bad + '\nresult|123|0|0'), null);
