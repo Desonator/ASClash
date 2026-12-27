@@ -546,6 +546,12 @@ async function diagnostics(page) {
     await page.locator('.asclash-diagnostics-toolbar input').click();
     await filter.click();
     assert(await dns.isVisible());
+    assert(await operations.isVisible());
+    assert.equal(await page.locator('.asc-operation-alert a').count(), 2);
+    await operations.locator('summary').click();
+    await refresh.click();
+    await operations.locator('[data-tone=warning]').first().waitFor();
+    assert(await operations.isVisible());
     assert(await page.locator('.asc-advice').isHidden());
     assert.equal(await page.locator('.asclash-diagnostics-attention li:not([data-state=warning]):not([data-state=error])').count(), 0);
     assert((await dns.textContent()).includes('TCP/853 · 8 / UDP/853 · 0'));
