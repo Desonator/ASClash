@@ -3206,3 +3206,12 @@ msgstr "选择直连的设备、网络或源端口。"
 
 msgid "Configure flow offloading and storage for core files."
 msgstr "配置流量分载和内核文件存储位置。"
+
+msgid "Compare the selected mode with active firewall rules and routes."
+msgstr "将所选模式与当前防火墙规则和路由进行比较。"
+
+msgid "Mihomo handles regular requests. Devices set to bypass it use WAN DNS on port 1053."
+msgstr "普通请求由 Mihomo 处理。绕过内核的设备使用端口 1053 上的 WAN DNS。"
+
+msgid "These checks compare the last generated lists with the active firewall sets."
+msgstr "此处将最近生成的列表与活动防火墙集合进行比较。"
