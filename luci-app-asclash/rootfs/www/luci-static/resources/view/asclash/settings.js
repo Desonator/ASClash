@@ -2872,8 +2872,8 @@ return view.extend({
                 }
                 .asclash-settings-page .asc-find { box-sizing:border-box;width:100%;padding:6px 10px;margin:0 0 7px;min-height:34px;color:var(--as-text);background:var(--as-card);border:1px solid var(--as-line);border-radius:8px; }
                 .asc-settings-heading { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px; }
-                .asc-settings-heading h2 { font:var(--asc-title);color:inherit;border:0;margin:0;padding:0;background:none; }
-                .asc-settings-heading .asc-find { flex:1 1 220px;max-width:24rem;min-width:0;margin:0; }
+                .asclash-settings-page .asc-settings-heading > h2 { display:flex;align-items:center;min-height:34px;font:var(--asc-title);color:inherit;border:0;margin:0;padding:0;background:none; }
+                .asclash-settings-page .asc-settings-heading > input.asc-find { flex:1 1 220px;max-width:24rem;min-width:0;margin:0;align-self:center; }
                 .asc-results,.asc-review { max-height:28dvh;overflow:auto;margin-bottom:6px; }
                 .asc-results .btn { display:block;width:100%;text-align:start; }
                 .asc-found { outline:2px solid var(--as-accent);outline-offset:2px; }

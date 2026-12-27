@@ -1382,9 +1382,9 @@ return view.extend({
 				E('p', {}, _('CIDR totals describe the generated data. Traffic counters and connection tests are separate checks.'))
 			], listHeading),
 			E('p', { class: 'asc-diag-intro' }, _('These checks compare the last generated lists with the active firewall sets.')),
-			...(cycleResult ? [E('div', { class: 'asclash-diagnostics-row' }, [
+			...(cycleResult ? [E('div', { class: 'asc-list-cycle' }, [
 				E('strong', {}, _('Last list cycle')), E('span', {}, cycleResult),
-				cycleSource ? E('span', {}, cycleSource) : null
+				cycleSource ? E('small', {}, cycleSource) : null
 			].filter(Boolean))] : []),
 			configParserStatus(files[FILES.configParser]),
 			E('div', { 'class': 'asclash-diagnostics-list-grid' }, [
@@ -1869,7 +1869,12 @@ return view.extend({
 				}
 				.asc-diag-group > summary .asc-result { margin-inline-start:auto;max-width:52%; }
 				.asc-diag-group.asc-fold > summary::after { margin-inline-start:4px; }
-				.asc-diag-group > :not(summary) { padding:0 12px 10px; }
+				.asclash-diagnostics .asc-diag-group > :not(summary) { padding:12px 14px;margin:0; }
+				.asc-list-cycle { display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px;margin:10px 0; }
+				.asc-list-cycle small { color:var(--asc-muted);font-size:var(--asc-caption-size); }
+				@container as-diag (max-width:640px) {
+					.asc-list-cycle { display:grid;gap:4px; }
+				}
 				.asclash-diagnostics-meta { color:var(--diag-muted);font-size:var(--asc-caption-size); }
 				#asclash-operations { --diag-icon:${icon('M5 5h14v14H5z M9 9h6v6H9z')}; }
 				#asclash-diag-maintenance > section > .asclash-diagnostics-heading { display:none; }

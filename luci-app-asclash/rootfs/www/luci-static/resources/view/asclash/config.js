@@ -1526,9 +1526,22 @@ return view.extend({
                 .asc-yaml-tools { display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;margin:5px 0; }
                 .asc-yaml-tools input { flex:1 1 140px;min-width:0;border-radius:7px;padding:5px 8px;border:1px solid var(--asc-border);background:var(--asc-surface);color:var(--asc-text); }
                 .asc-yaml-tools .btn[aria-pressed=true] { color:white;background:var(--asc-primary); }
-                .asclash-config dialog.asc-yaml-diff { width:min(94vw,1100px);max-height:85dvh;overflow:auto;border-radius:10px;background:var(--asc-surface);color:var(--asc-text);border:1px solid var(--asc-border); }
+                .asclash-config dialog.asc-yaml-diff {
+                    position:fixed;inset:0;margin:auto;padding:0;box-sizing:border-box;
+                    width:min(94vw,1100px);height:fit-content;max-height:85vh;max-height:85dvh;
+                    overflow:hidden;border-radius:10px;background:var(--asc-surface);color:var(--asc-text);border:1px solid var(--asc-border);
+                }
+                .asclash-config dialog.asc-yaml-diff[open] { display:flex;flex-direction:column; }
+                .asclash-config dialog.asc-yaml-diff:has(> p) { width:min(94vw,480px); }
+                .asc-yaml-diff > p { padding:24px 16px;margin:0;text-align:center; }
+                .asc-diff-heading {
+                    display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+                    padding:12px 16px;background:var(--asc-band);border-bottom:1px solid var(--asc-border);
+                }
+                .asc-diff-heading strong { font:var(--asc-section); }
+                .asc-diff-heading .btn { margin-inline-start:auto; }
                 .asc-yaml-diff::backdrop { background:#10192599; }
-                .asc-yaml-panes { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px;margin-top:10px; }
+                .asc-yaml-panes { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;min-height:0;overflow:auto;padding:16px; }
                 .asc-yaml-panes pre { white-space:pre-wrap;overflow-wrap:anywhere;padding:8px;background:#cb405417;color:inherit;font:12px/1.5 monospace; }
                 .asc-yaml-panes > div + div pre { background:#23af741a; }
                 @container (max-width:600px) {
@@ -1655,7 +1668,10 @@ return view.extend({
                 E('pre', {}, lines.slice(start, lines.length - end).map((line, i) => (start + i + 1) + '  ' + line).join('\n') || '—')
             ]);
             const dialog = E('dialog', { class: 'asc-yaml-diff', 'aria-label': _('Compare with saved') }, [
-                E('button', { class: 'btn', type: 'button', click: () => dialog.close() }, _('Close comparison')),
+                E('div', { class: 'asc-diff-heading' }, [
+                    E('strong', {}, _('Compare with saved')),
+                    E('button', { class: 'btn', type: 'button', click: () => dialog.close() }, _('Close comparison'))
+                ]),
                 start === Math.max(saved.length, shown.length) ? E('p', {}, _('No differences')) :
                     E('div', { class: 'asc-yaml-panes' }, [pane(_('Saved YAML'), saved), pane(_('Current YAML'), shown)])
             ]);
