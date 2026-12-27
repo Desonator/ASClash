@@ -1612,8 +1612,8 @@ return view.extend({
 					color:var(--diag-ink); font:var(--asc-section); text-align:left;
 				}
 				.asclash-diagnostics .asclash-diagnostics-heading {
-					font:var(--asc-label);color:var(--diag-muted);letter-spacing:.06em;text-transform:uppercase;
-					padding:8px 0;border-bottom:1px solid var(--diag-edge);
+					font:var(--asc-heading);color:var(--asc-heading-ink);letter-spacing:normal;text-transform:none;
+					margin:0;min-width:0;overflow-wrap:anywhere;
 				}
 				.asclash-diagnostics-toolbar h2 { font:var(--asc-title); }
 				.asclash-diagnostics-heading::before, .asclash-diagnostics-toolbar h2::before {
@@ -1755,8 +1755,15 @@ return view.extend({
 				}
 				.asclash-diagnostics-help > summary::-webkit-details-marker { display:none; }
 				.asclash-diagnostics-help > summary::before { display:none; }
-				.asclash-diagnostics-help .asclash-diagnostics-heading { margin:0;border-bottom:0; }
-				.asclash-diagnostics-help > summary { border-bottom:1px solid var(--diag-edge); }
+				.asclash-diagnostics .asclash-diagnostics-help > summary,
+				.asclash-diagnostics .asclash-diagnostics-card > .asclash-diagnostics-heading {
+					box-sizing:border-box;margin:12px 0 10px;padding:7px 8px 7px 11px;
+					background:var(--asc-band);border-inline-start:var(--asc-edge);border-radius:2px;
+				}
+				.asclash-diagnostics h4 {
+					font:var(--asc-section);color:var(--asc-text);padding-bottom:5px;
+					border-bottom:1px solid;border-image:var(--asc-rule) 1;
+				}
 				.asclash-diagnostics .asc-check-counts span[data-count="0"] { color:var(--diag-muted);background:transparent; }
 				.asclash-diagnostics .asc-diag-intro { color:var(--diag-muted);margin:4px 0 12px;font-size:13px; }
 				#asclash-diag-dns > section { --diag-icon:${icon('M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15 15l6 6M7 10l2 2 4-4')}; }

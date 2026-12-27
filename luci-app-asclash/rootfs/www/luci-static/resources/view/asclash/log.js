@@ -233,6 +233,9 @@ return view.extend({
                     display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center;
                 }
                 .asclash-log-head, .asclash-log-meta { justify-content:space-between; }
+                .asclash-log .asclash-log-head {
+                    padding-bottom:12px;border-bottom:1px solid;border-image:var(--asc-rule) 1;
+                }
                 .asclash-log-title h2 {
                     display:flex; align-items:center; gap:10px; margin:0; padding:0; color:var(--log-ink);
                     font:var(--asc-title);
@@ -285,7 +288,7 @@ return view.extend({
                 }
                 .asclash-log [data-tone=error] { color:var(--log-error); }
                 .asclash-log [data-tone=warning] { color:var(--log-warn); }
-                .asc-log-shortcuts { display:flex;gap:4px;flex-wrap:wrap;margin:8px 0;padding:6px 0;border-top:1px solid var(--log-edge); }
+                .asc-log-shortcuts { display:flex;gap:4px;flex-wrap:wrap;margin:8px 0;padding:6px 0;border-top:1px solid;border-image:var(--asc-rule) 1; }
                 .asclash-log .asc-log-shortcuts .btn { font-size:13px;padding:5px 8px;flex:auto;background:transparent;border-color:transparent; }
                 .asclash-log .asc-log-shortcuts .btn:is([aria-pressed=true],[aria-checked=true]) {
                     background:var(--asc-selected);color:var(--log-accent);box-shadow:inset 0 -2px currentColor;
