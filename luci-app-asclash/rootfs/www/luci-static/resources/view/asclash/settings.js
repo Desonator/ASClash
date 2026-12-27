@@ -2698,8 +2698,9 @@ return view.extend({
                 }
                 .asclash-settings-page .asclash-settings-group[hidden] { display:none!important; }
                 .asclash-settings-page .asclash-settings-group-title {
-                    margin:0;padding:11px 0;border:0;color:var(--asc-muted);background:none;
-                    font:var(--asc-label);text-align:start;letter-spacing:.06em;text-transform:uppercase;
+                    margin:12px 0 10px;padding:7px 11px;border:0;color:var(--asc-heading-ink);
+                    background:var(--asc-band);border-inline-start:var(--asc-edge);border-radius:2px;
+                    font:var(--asc-heading);text-align:start;letter-spacing:normal;text-transform:none;
                 }
                 .asclash-bypass-chip { padding-inline-start:10px; }
                 .asclash-bypass-chip code { padding:0;background:none;border:0;color:inherit;font:12px/1.4 ui-monospace,monospace; }
@@ -2715,6 +2716,12 @@ return view.extend({
                     min-width:0;margin:0!important;padding:8px 0!important;border:0!important;
                     border-top:1px solid var(--as-line)!important;border-radius:0!important;
                     background:transparent!important;box-shadow:none!important;
+                }
+                .asclash-settings-group-content > :is(section,.cbi-section,.asclash-settings-subsection):first-child {
+                    border-top:0!important;
+                }
+                .asclash-settings-group-content > :is(section,.cbi-section,.asclash-settings-subsection) + :is(section,.cbi-section,.asclash-settings-subsection) {
+                    border-image:var(--asc-rule) 1!important;
                 }
                 .asclash-settings-page .asclash-settings-fields { display:grid;gap:0;min-width:0; }
                 .asclash-settings-page .asclash-settings-fields label:has(input[type=checkbox]) > span:has(input),
