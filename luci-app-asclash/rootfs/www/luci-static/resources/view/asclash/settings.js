@@ -1351,13 +1351,10 @@ function settingsCardStyle() {
         PANEL_BORDER + ';border-radius:6px;background:' + PANEL_CARD_BG + ';';
 }
 
-function settingsDisclosure(title, children, titleStyle = SETTINGS_HEADING_STYLE) {
-    return E('details', { class: 'asclash-settings-disclosure', style: settingsCardStyle() }, [
-        E('summary', { style: titleStyle }, [
-            E('span', {}, title),
-            E('span', { class: 'asclash-settings-chevron', 'aria-hidden': 'true' })
-        ]),
-        ...children
+function settingsDisclosure(title, children, info) {
+    return E('details', { class: 'asclash-settings-disclosure asc-fold' }, [
+        E('summary', {}, [settingsIcon('interfaces'), E('strong', {}, title), info]),
+        E('div', { class:'asc-fold-body' }, children)
     ]);
 }
 
@@ -2571,40 +2568,18 @@ return view.extend({
             const wanDetectionInfo = document.getElementById('wan-detection-info');
 
             if (statusElement) {
-                let statusLines = [];
-
-                if (mode === 'explicit') {
-                    statusLines.push(_('Mode: Explicit (process only selected)'));
-
-                    if (autoDetectLan && detectedLan) {
-                        statusLines.push(_('Auto-detected LAN: %s ✓').format(detectedLan));
-                    }
-
-                    const manualOnly = manualInterfaces.filter(iface => !autoDetectLan || iface !== detectedLan);
-                    if (manualOnly.length > 0) {
-                        statusLines.push(_('Manual selection: %s').format(manualOnly.join(', ')));
-                    }
-
-                    if (!autoDetectLan && manualInterfaces.length === 0) {
-                        statusLines.push(_('No interfaces configured'));
-                    }
-                } else {
-                    statusLines.push(_('Mode: Exclude (process all except selected)'));
-
-                    if (autoDetectWan && detectedWan) {
-                        statusLines.push(_('Auto-detected WAN: %s ✓').format(detectedWan));
-                    }
-
-                    const manualOnly = manualInterfaces.filter(iface => !autoDetectWan || iface !== detectedWan);
-                    if (manualOnly.length > 0) {
-                        statusLines.push(_('Manual exclusions: %s').format(manualOnly.join(', ')));
-                    }
-                    if (!autoDetectWan && manualInterfaces.length === 0) {
-                        statusLines.push(_('No exclusions configured'));
-                    }
+                const explicit = mode === 'explicit';
+                const automatic = explicit ? autoDetectLan : autoDetectWan;
+                const detected = explicit ? detectedLan : detectedWan;
+                const parts = [explicit ? _('Explicit') : _('Exclude')];
+                if (automatic) {
+                    if (detected) parts.push(detected, _('AUTO'));
+                    else parts.push(explicit ? _('No LAN bridge detected') : _('No WAN interface detected'));
                 }
-
-                statusElement.replaceChildren(...statusLines.map(line => E('span', {}, line)));
+                const manual = manualInterfaces.filter(name => !automatic || name !== detected);
+                if (manual.length) parts.push(manual.join(', '));
+                else if (!automatic) parts.push(explicit ? _('No interfaces configured') : _('No exclusions configured'));
+                statusElement.textContent = parts.join(' · ');
             }
 
             if (lanDetectionInfo)
@@ -2615,8 +2590,7 @@ return view.extend({
                     ? _('Available WAN interface: %s').format(detectedWan) : _('No WAN interface detected'));
         }
 
-        const statusSection = E('div', { class: 'asclash-iface-summary' },
-            E('span', { id: 'current-status' }));
+        const statusSection = E('span', { id:'current-status', class:'asc-fold-info' });
 
         function refreshInterfaceSummary() {
             interfaceSelector.querySelector('.asclash-iface-search')?.dispatchEvent(new Event('input'));
@@ -2629,15 +2603,18 @@ return view.extend({
         setTimeout(refreshInterfaceSummary, 0);
 
         proxyModeSection.appendChild(tunStackSection);
+        const interfaceHelp = view_asclash_utils.createFaq('interfaces-faq', E('div', {}, [
+            E('p', {}, _('In Exclude mode, ASClash processes eligible interfaces except the selected ones. Enable automatic WAN detection if the uplink name can change.')),
+            E('p', {}, _('In Explicit mode, ASClash processes only the selected interfaces. Automatic LAN detection adds the detected bridge. Select guest networks separately if they also need proxy processing.'))
+        ]), _('How to choose interfaces'));
+        interfaceHelp.button.classList.add('asc-interface-help');
+        interfaceHelp.button.append(_('How to choose interfaces'));
         const interfaceSection = E('section', { class: 'cbi-section asclash-ifaces', style: settingsCardStyle() }, [
-            settingsFaq('interfaces-faq',
-                E('h3', { style: SETTINGS_HEADING_STYLE + 'margin:0;' }, [settingsIcon('interfaces'), _('Interfaces')]),
-                E('div', {}, [
-                    E('p', {}, _('In Exclude mode, ASClash processes eligible interfaces except the selected ones. Enable automatic WAN detection if the uplink name can change.')),
-                    E('p', {}, _('In Explicit mode, ASClash processes only the selected interfaces. Automatic LAN detection adds the detected bridge. Select guest networks separately if they also need proxy processing.'))
-                ])),
-            statusSection,
-            settingsDisclosure(_('Interface Processing Mode'), [modeSelector, autoDetectOptions, interfaceSelector], SETTINGS_LABEL_STYLE)
+            settingsDisclosure(_('Interfaces'), [
+                E('h4', { style: SETTINGS_LABEL_STYLE }, _('Interface Processing Mode')),
+                modeSelector, autoDetectOptions, interfaceSelector,
+                interfaceHelp.button, interfaceHelp.panel
+            ], statusSection)
         ]);
         interfaceSection.addEventListener('change', refreshInterfaceSummary);
         interfaceSection.addEventListener('asclash-settings-summary-change', refreshInterfaceSummary);
@@ -2710,9 +2687,7 @@ return view.extend({
                 }
                 .asclash-settings-page .asc-settings-description { margin:0 0 12px;color:var(--as-muted); }
                 .asclash-settings-page h3 svg { margin-inline-end:8px;vertical-align:middle;color:var(--as-accent); }
-                .asclash-settings-page #current-status {
-                    display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:6px 18px;
-                }
+                .asclash-settings-page #current-status { overflow-wrap:anywhere; }
                 .asclash-settings-page .asclash-settings-group {
                     padding:0;
                     scroll-margin-top:calc(var(--as-top,0px) + var(--as-nav,64px) + 10px);
@@ -2732,8 +2707,7 @@ return view.extend({
                 .asclash-settings-group-content { display:grid;min-width:0;padding:0 0 4px; }
 
                 .asclash-settings-group-content > :is(section,.cbi-section,.asclash-settings-subsection),
-                .asclash-settings-group-content .asclash-settings-fields > :is(div,label),
-                .asclash-settings-group-content .asclash-settings-disclosure {
+                .asclash-settings-group-content .asclash-settings-fields > :is(div,label) {
                     min-width:0;margin:0!important;padding:8px 0!important;border:0!important;
                     border-top:1px solid var(--as-line)!important;border-radius:0!important;
                     background:transparent!important;box-shadow:none!important;
@@ -2787,7 +2761,6 @@ return view.extend({
                 .asclash-settings-interface-options label:has(:checked) {
                     background:var(--as-card);color:var(--as-accent);box-shadow:0 1px 4px #132c4a14;
                 }
-                .asclash-iface-summary { margin:4px 0 8px;overflow-wrap:anywhere; }
                 .asclash-settings-interface-options label { position:relative;text-align:center;min-width:0;padding:3px;box-sizing:border-box; }
                 .asclash-settings-interface-options input,
                 .asclash-iface-tile input[type=checkbox] {
@@ -2960,19 +2933,13 @@ return view.extend({
                     border-top:1px solid ${PANEL_BORDER}; margin:12px 0 0; padding-top:10px;
                 }
                 .asclash-settings-group-content > .asclash-settings-subsection { border-top:0;padding-top:0; }
-                .asclash-settings-disclosure > summary {
-                    display:flex; align-items:center; justify-content:space-between; gap:12px;
-                    list-style:none; cursor:pointer;
+                .asclash-settings-page .asc-interface-help.asc-help {
+                    display:inline-flex;gap:7px;width:auto;height:auto;min-height:44px;
+                    font:var(--asc-control);color:var(--asc-accent);padding-inline:4px;
                 }
-                .asclash-settings-disclosure > summary::-webkit-details-marker { display:none; }
-                .asclash-settings-chevron {
-                    width:7px; height:7px; flex:none; margin-inline:4px;
-                    border:solid currentColor; border-width:0 1.5px 1.5px 0;
-                    transform:rotate(-45deg);
-                }
-                .asclash-settings-disclosure[open] > summary > .asclash-settings-chevron {
-                    transform:rotate(45deg);
-                }
+                .asclash-settings-page .asclash-ifaces .asc-fold-body { padding:12px 14px; }
+                .asclash-settings-page .asclash-ifaces .asc-fold-body h4 { margin:0 0 8px; }
+                .asclash-settings-page .asc-fold > summary strong { font:inherit; }
             `);
         const bypassPanels = [
             [_('Devices'), 'client', deviceDirectSection.element],
@@ -2980,9 +2947,9 @@ return view.extend({
             [_('GitHub sources'), 'core', directSubnetsSection.cards[1]],
             [_('Client ports'), 'interception', directSourcePortsSection.element]
         ].map(([title, icon, node], i) => {
-            const count = E('span', { class:'asc-count' });
+            const count = E('span', { class:'asc-count asc-fold-info' });
             const panel = E('details', { class:'asc-fold' }, [
-                E('summary', {}, [settingsIcon(icon), title, count]), node
+                E('summary', {}, [settingsIcon(icon), E('strong', {}, title), count]), node
             ]);
             if (i === 3) node.prepend(E('p', { class:'asc-settings-description' },
                 _('The source port belongs to the client, not the destination server.')));
@@ -3122,7 +3089,7 @@ return view.extend({
                 current.controls[modeIndex] === baseline.controls[modeIndex];
             const counts = [current.devices.length, current.nets.length,
                 uniqueGithubSubnetLists(directSubnetsSection.requestedUrl()).length, current.ports.length];
-            bypassPanels.forEach((panel,i) => { panel.querySelector('.asc-count').textContent = String(counts[i]); });
+            bypassPanels.forEach((panel,i) => { panel.querySelector('.asc-count').textContent = _('Entries: %s').format(counts[i]); });
             const dirty = JSON.stringify(current) !== savedKey ||
                 directSubnetsSection.hasDraft() || !!directSourcePortsSection.input.value.trim();
             discard.hidden = !dirty;

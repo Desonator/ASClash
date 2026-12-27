@@ -4560,3 +4560,9 @@ msgstr "Режим фильтра Fake-IP не подтверждён. Уско�
 
 msgid "Configuration unavailable. Offload compatibility was not checked."
 msgstr "Конфигурация недоступна. Совместимость ускорения не проверена."
+
+msgid "How to choose interfaces"
+msgstr "Как выбрать интерфейсы?"
+
+msgid "Entries: %s"
+msgstr "Записей · %s"

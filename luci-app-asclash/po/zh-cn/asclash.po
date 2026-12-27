@@ -3548,3 +3548,9 @@ msgstr "无法确认 Fake-IP 过滤模式。加速可能绕过拦截。"
 
 msgid "Configuration unavailable. Offload compatibility was not checked."
 msgstr "配置不可用。未检查加速兼容性。"
+
+msgid "How to choose interfaces"
+msgstr "如何选择接口？"
+
+msgid "Entries: %s"
+msgstr "条目 · %s"
