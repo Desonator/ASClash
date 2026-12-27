@@ -304,6 +304,17 @@ async function settings(page) {
     assert.equal(await routeWidth(), closedWidth);
     assert(await get('#current-status').isVisible());
     assert(await get('.asclash-iface-filter').isVisible());
+    for (const width of [320, 360, 480, 768]) {
+        await layout(page, width);
+        const fits = await get('.asclash-iface-search').evaluate(input => {
+            const css = getComputedStyle(input);
+            const context = document.createElement('canvas').getContext('2d');
+            context.font = getComputedStyle(input, '::placeholder').font;
+            return context.measureText(input.placeholder).width <=
+                input.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+        });
+        assert(fits, 'Interface search placeholder clipped at ' + width);
+    }
     await layout(page, 1280);
     await click('.asclash-iface-filter button');
     assert.equal(

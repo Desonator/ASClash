@@ -2784,7 +2784,7 @@ return view.extend({
                 .asclash-detection:has(:checked) .asclash-detection-info { color:var(--as-green); }
                 .asclash-settings-page .asclash-iface-filter { justify-content:flex-start;margin-bottom:8px; }
                 .asclash-settings-page input.asclash-iface-search {
-                    flex:1;min-width:0;max-width:360px;padding:6px 10px;min-height:36px;border-radius:8px;
+                    flex:1 1 220px;min-width:0;max-width:360px;padding:6px 10px;min-height:36px;border-radius:8px;
                     border:1px solid var(--as-line);background:var(--as-bg);color:var(--as-text);font:inherit;
                 }
                 .asclash-iface-groups { display:grid;gap:8px;min-width:0; }
