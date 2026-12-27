@@ -287,6 +287,8 @@ return view.extend({`
         window.fail = false;
         const mockFs = {
             async read(file) {
+                if (file === '/tmp/asclash-maintenance.last')
+                    return 'review|config|901|.config-upgrade-conflict.ABC123\nresult|1730000000|0|0';
                 if (file.endsWith('/settings')) {
                     if (window.fail) throw Error('RPC unavailable');
                     return 'PROXY_MODE=mixed\nBLOCK_ENCRYPTED_DNS=true\nDEVICE_BYPASS_IPS=192.168.1.111\nWAN_DNS_ENABLED=true';
@@ -295,6 +297,10 @@ return view.extend({`
             },
             async exec(file, args) {
                 let stdout = '';
+                if (file.endsWith('/asclash-maintenance'))
+                    return { code: 0, stdout: args[0] === 'scan'
+                        ? 'safe|obsolete|900|lst/mrs_cache/v1_ipcidr_0123456789abcdef0123456789abcdef.txt\nresult|1730000001|0|0'
+                        : 'result|1730000002|900|0' };
                 if (file === '/sbin/ip')
                     stdout =
                         args[0] === 'rule'

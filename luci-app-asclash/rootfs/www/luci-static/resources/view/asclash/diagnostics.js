@@ -741,6 +741,96 @@ function card(title, content, extraStyle, help) {
 	]);
 }
 
+function parseMaintenance(text) {
+	const rows = String(text || '').trim().split('\n');
+	const result = /^result\|(\d+)\|(\d+)\|([01])$/.exec(rows.pop());
+	if (!result) return null;
+	const files = [];
+	for (const line of rows) {
+		const match = /^(safe|review)\|(template|config|kernel|dashboard|temporary|obsolete)\|(\d+)\|([a-zA-Z0-9_./?-]+)$/.exec(line);
+		if (!match) return null;
+		files.push({ safe: match[1] === 'safe', group: match[2], size: Number(match[3]), path: match[4] });
+	}
+	return { files, time: Number(result[1]), removed: Number(result[2]), failed: result[3] === '1' };
+}
+
+function maintenanceCard(light, changed) {
+	const labels = {
+		template: _('Package configuration copies'), config: _('Configuration recovery'),
+		dashboard: _('Dashboard conflicts and backups'), kernel: _('Interrupted core installations'),
+		temporary: _('Temporary cache files'), obsolete: _('Obsolete MRS cache')
+	};
+	const size = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : (n / 1048576).toFixed(1) + ' MiB';
+	const alert = view_asclash_utils.createInlineAlert(light);
+	const body = E('div', { class: 'asclash-diagnostics-content' }, _('Not checked'));
+	const scan = E('button', { type: 'button', class: 'btn', click: () => run('scan') }, _('Scan files'));
+	const clean = E('button', { type: 'button', class: 'btn cbi-button-action', click: () => run('cleanup') }, _('Remove safe files'));
+	clean.disabled = true;
+	let busy = false, sequence = 0, available = false;
+	const draw = data => {
+		available = data?.files.some(f => f.safe) || false;
+		clean.disabled = busy || !available;
+		if (!data) {
+			body.replaceChildren(E('span', {}, _('Not checked')));
+			changed('unknown');
+			return;
+		}
+		const review = data.files.some(f => !f.safe);
+		const tone = data.failed ? 'error' : review ? 'warning' : 'ok';
+		const total = data.files.reduce((n, f) => n + (f.safe ? f.size : 0), 0);
+		const nodes = [E('div', { class: 'asclash-diagnostics-meta' }, [
+			statePill(tone, data.failed ? _('Maintenance incomplete') : review ? _('Review retained files') : _('Scan complete')),
+			E('small', {}, compactDate(data.time))
+		])];
+		for (const [key, label] of Object.entries(labels)) {
+			const files = data.files.filter(f => f.group === key);
+			if (!files.length) continue;
+			nodes.push(E('details', {}, [
+				E('summary', {}, label + ' · ' + files.length),
+				...files.map(f => E('div', { class: 'asclash-diagnostics-row' }, [
+					E('code', {}, f.path),
+					statePill(f.safe ? 'ok' : 'warning', f.safe ? _('Safe to remove') + ' · ' + size(f.size) : _('Retained'))
+				]))
+			]));
+		}
+		nodes.push(E('div', {}, _('Available for cleanup: %s').format(size(total))));
+		if (data.removed) nodes.push(E('div', {}, _('Removed files totalling %s').format(size(data.removed))));
+		body.replaceChildren(...nodes);
+		changed(tone);
+	};
+	async function cached() {
+		if (busy) return;
+		const id = ++sequence;
+		const text = await read('/tmp/asclash-maintenance.last');
+		if (id === sequence) draw(parseMaintenance(text));
+	}
+	async function run(action) {
+		if (busy || (action === 'cleanup' && !available)) return;
+		sequence++;
+		busy = scan.disabled = clean.disabled = true;
+		alert.show(_('Checking…'));
+		try {
+			const result = await command('/opt/clash/bin/asclash-maintenance', [action]);
+			const data = parseMaintenance(result.output);
+			if (data) draw(data);
+			if (!result.ok || !data || data.failed) {
+				alert.show(result.code === 75 ? _('Another operation is running. Retry later.') : _('Maintenance incomplete'), 'error');
+			} else {
+				alert.show(action === 'cleanup' ? _('Removed files totalling %s').format(size(data.removed)) : _('Scan complete'), 'success');
+			}
+		} finally {
+			busy = scan.disabled = false;
+			clean.disabled = !available;
+		}
+	}
+	const element = E('div', { id: 'asclash-diag-maintenance' }, [card(_('File maintenance'),
+		E('div', { class: 'asclash-diagnostics-content' }, [
+			E('div', { class: 'cbi-section-descr' }, _('Expand a group to inspect files. Backups and conflicts are kept for manual review.')),
+			body, E('div', { class: 'asclash-diagnostics-actions' }, [scan, clean]), alert.element
+		]))]);
+	return { element, cached };
+}
+
 function compactDate(timestamp) {
 	const date = new Date(timestamp * 1000);
 	return timestamp && Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat(undefined, {
@@ -1478,7 +1568,7 @@ return view.extend({
 		const applyReport = applyDiagnosticsCard(readApplication);
 		readApplication();
 		const refresh = E('button', { type: 'button', class: 'btn', click: () => Promise.all([
-			refreshDiagnostics(true), refreshCore(), applyReport.open ? applyReport.refreshDiagnosticsContent() : readApplication()
+			refreshDiagnostics(true), refreshCore(), maintenance.cached(), applyReport.open ? applyReport.refreshDiagnosticsContent() : readApplication()
 		]) }, _('Refresh diagnostics'));
 		const copyAlert = view_asclash_utils.createInlineAlert(light);
 		const reportField = E('textarea', { class: 'asclash-diagnostics-report', readonly: '', hidden: '',
@@ -1583,6 +1673,12 @@ return view.extend({
 		};
 		slots.overview.className = 'asclash-diagnostics-overall';
 		let onlyIssues = false;
+		let maintenanceTone = 'unknown';
+		const maintenance = maintenanceCard(light, tone => {
+			maintenanceTone = tone;
+			if (summary) showIssues();
+		});
+		maintenance.cached();
 		const totals = E('div', { class: 'asc-check-counts' });
 		const tips = E('div', {});
 		const advice = E('details', { class: 'asc-advice' }, [E('summary', {}, _('What to check')), tips]);
@@ -1629,6 +1725,7 @@ return view.extend({
 				#asclash-diag-dns { --diag-icon:${icon('M3 4h18v6H3z M3 14h18v6H3z M7 7h1 M7 17h1', true)}; }
 				#asclash-diag-network { --diag-icon:${icon('M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4', true)}; }
 				#asclash-diag-lists { --diag-icon:${icon('M4 5h1 M9 5h11 M4 12h1 M9 12h11 M4 19h1 M9 19h11')}; }
+				#asclash-diag-maintenance { --diag-icon:${icon('M4 7h16v13H4z M8 7V4h8v3 M8 13l3 3 5-6', true)}; }
 				#asclash-diag-events { --diag-icon:${icon('M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2')}; }
 				.asclash-diagnostics-toolbar, .asclash-diagnostics-actions, .asclash-diagnostics-meta {
 					display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px;
@@ -1817,13 +1914,17 @@ return view.extend({
 			E('section', { id: 'asclash-diag-lists', class: 'cbi-section asclash-diagnostics-card' }, [
 				slots.listsCard, E('div', { class: 'asclash-diagnostics-actions asclash-diagnostics-list-actions' }, [checkLists]), listAlert.element
 			]),
+			maintenance.element,
 			E('div', { id: 'asclash-diag-events' }, [card(_('Recent events'),
 				E('div', { class: 'asclash-diagnostics-content' }, [slots.events, applyReport, journal]))]),
 			view_asclash_utils.createVersionFooter()
 		]);
 		function showIssues() {
 			const issues = new Set(summary.issues);
-			const tones = [summary.serviceTone, summary.apiTone];
+			const tones = [summary.serviceTone, summary.apiTone, maintenanceTone];
+			const maintenanceIssue = ['warning', 'error'].includes(maintenanceTone);
+			if (maintenanceIssue) issues.add('maintenance');
+			maintenance.element.hidden = onlyIssues && !maintenanceIssue;
 			for (const item of summary.items) {
 				const bad = ['warning', 'error'].includes(item.tone);
 				const tone = !bad && issues.has(item.target) && item.target === 'dns' ? 'warning' : item.tone;
@@ -1836,6 +1937,7 @@ return view.extend({
 				if (link) link.hidden = hidden;
 			}
 			const hints = {
+				maintenance: _('Review retained files'),
 				dns: _('Check the DNS test and upstream servers below.'),
 				network: _('Check the service and interception rules below.'),
 				lists: _('Review the last list update below.'),

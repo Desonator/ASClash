@@ -56,3 +56,9 @@ if (/reload-config|update-(?:proxy|rule)-provider|providers-(?:proxies|rules)/.t
 	throw new Error('Read-scope API helper contains a mutating endpoint');
 
 console.log('API helper ACL separation tests passed.');
+
+const maintenance = '/opt/clash/bin/asclash-maintenance';
+if (readFiles[maintenance] || writeFiles[maintenance] || readFiles[maintenance + ' cleanup'] ||
+    !readFiles[maintenance + ' scan']?.includes('exec') || !writeFiles[maintenance + ' cleanup']?.includes('exec') ||
+    !readFiles['/tmp/asclash-maintenance.last']?.includes('read') || !makefile.includes('./rootfs' + maintenance))
+    throw Error('Maintenance must separate read-only reporting from cleanup');

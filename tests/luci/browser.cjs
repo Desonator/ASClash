@@ -473,6 +473,17 @@ async function diagnostics(page) {
     assert(await priorities.evaluate(el => Boolean(el.compareDocumentPosition(
         document.querySelector('.asclash-diagnostics-overall')) & Node.DOCUMENT_POSITION_FOLLOWING)));
     assert(await page.locator('.asc-check-counts [data-count="0"]').count() > 0);
+    const maintenance = page.locator('#asclash-diag-maintenance');
+    const maintenanceButtons = maintenance.locator('button.btn');
+    assert((await maintenance.textContent()).includes('.config-upgrade-conflict.ABC123'));
+    assert(await maintenanceButtons.last().isDisabled());
+    await maintenanceButtons.first().click();
+    await maintenance.locator('summary').click();
+    await layout(page, 320);
+    await maintenanceButtons.last().click();
+    await page.waitForFunction(() => document.querySelector('#asclash-diag-maintenance')?.innerText.includes('900 B'));
+    assert(await maintenanceButtons.last().isDisabled());
+    await layout(page, 1280);
     const filter = page.locator('.asc-check-bar button');
     const refresh = page.locator('.asclash-diagnostics-toolbar button').first();
     const dns = page.locator('#asclash-diag-dns');
