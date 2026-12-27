@@ -162,6 +162,13 @@ async function fullscreen(page, area, edit) {
 }
 
 async function config(page) {
+    for (const width of [1280, 768, 320, 360]) {
+        await layout(page, width);
+        const title = await page.locator('.asclash-source-title').boundingBox();
+        const tabs = await page.locator('.asclash-source-switch').boundingBox();
+        assert(width >= 1024 ? title.x + title.width <= tabs.x : title.y + title.height <= tabs.y,
+            'Source heading precedes the switch at ' + width);
+    }
     for (const width of [1280, 360]) {
         await layout(page, width);
         const group = page.locator('.asclash-config-apply .asclash-config-buttons:visible');
