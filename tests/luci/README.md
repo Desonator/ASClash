@@ -44,6 +44,13 @@ colors, responsive layouts and controls with valid target IDs.
 | diagnostics | Responsive summary, problem filter, DNS retry over TCP, expanded help, failed refresh and recovery, copying a report |
 | log | Responsive columns, unread entries, warning filter, cross-column matches, row and bulk copy with clipboard fallback, full screen, pause and scroll position |
 
+Set `LUCI_SCREENSHOTS` to an output directory to capture the five Russian
+views at 360 and 1280 pixels in both themes. Full-page captures keep action
+bars in document flow and show desktop YAML tools expanded. Interaction
+checks run with the original sticky behavior. They verify the gradient stays
+behind controls, opening interfaces preserves the route diagram width,
+and actionable diagnostics precede the overview.
+
 The runner checks English and Russian, light and dark themes, and widths of
 320, 360, 768, 1024 and 1280 CSS pixels. The 1024 case reserves space for a
 sidebar. These checks exercise DOM behavior and layout. They do not cover
