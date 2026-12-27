@@ -1079,7 +1079,32 @@ function extractSmartGroupNames(configContent) {
     return Array.from(names);
 }
 
+let aceLoading;
+async function yamlEditor(node, content, readOnly) {
+    const base = '/luci-static/resources/view/asclash/ace/';
+    if (!window.ace) {
+        if (!aceLoading) aceLoading = new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = base + 'ace.js';
+            script.onload = resolve;
+            script.onerror = () => { aceLoading = null; reject(new Error(_('Could not load YAML editor. Reload the page.'))); };
+            document.head.appendChild(script);
+        });
+        await aceLoading;
+    }
+    ace.config.set('basePath', base);
+    const instance = ace.edit(node);
+    instance.setTheme(this.isLightTheme() ? 'ace/theme/textmate' : 'ace/theme/tomorrow_night_bright');
+    instance.session.setMode('ace/mode/yaml');
+    instance.setValue(content, -1);
+    instance.session.getUndoManager().reset();
+    instance.setReadOnly(readOnly);
+    instance.setOptions({ fontSize: '14px', showPrintMargin: false, wrap: true });
+    return instance;
+}
+
 return L.Class.extend({
+    yamlEditor,
     yamlScalar,
     extractSmartGroupNames,
     githubSubnetListKey,

@@ -3164,3 +3164,12 @@ msgstr "来源和重新安装"
 
 msgid "Applied lists"
 msgstr "已应用列表"
+
+msgid "Could not load YAML editor. Reload the page."
+msgstr "无法加载 YAML 编辑器。请刷新页面。"
+
+msgid "Decrease font size"
+msgstr "缩小字号"
+
+msgid "Increase font size"
+msgstr "增大字号"
