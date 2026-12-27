@@ -173,7 +173,7 @@ replace_config() (
 install_kernel() {
     local work target="$CLASH_DIR/bin/clash" was_running=false
     local stop_requested=false replace_attempted=false committed=false detail=download
-    local config_replaced=false deferred=false checked=false
+    local backup_pending=false config_replaced=false deferred=false checked=false
     local origin="$CLASH_DIR/bin/kernel-origin.json" fingerprint destination result
 
     work=$(mktemp -d "$CLASH_DIR/bin/.kernel-install.XXXXXX") || {
@@ -188,6 +188,13 @@ install_kernel() {
         # If cleanup itself is interrupted, keep the backup on the router.
         trap '' HUP INT TERM
         if [ "$committed" = false ]; then
+            if [ "$backup_pending" = true ]; then
+                if [ -f "$work/old-backup" ]; then
+                    mv -f "$work/old-backup" "$LAST_CONFIG" || detail=rollback
+                elif [ ! -f "$work/last-config" ]; then
+                    rm -f "$LAST_CONFIG" || detail=rollback
+                fi
+            fi
             recover_pending || detail=rollback
             if [ "$replace_attempted" = true ]; then
                 if ! ensure_stopped; then
@@ -345,8 +352,11 @@ install_kernel() {
     if [ -f "$work/previous-config" ]; then
         [ "$(config_destination)" = "$destination." ] &&
             cmp -s "$work/previous-config" "$CONFIG" || { detail=config-changed; exit 1; }
-        cp "$work/previous-config" "$work/last-config" &&
-            mv -f "$work/last-config" "$LAST_CONFIG" || exit 1
+        [ ! -L "$LAST_CONFIG" ] && [ ! -d "$LAST_CONFIG" ] || exit 1
+        if [ -f "$LAST_CONFIG" ]; then
+            cp -p "$LAST_CONFIG" "$work/old-backup" || exit 1
+        fi
+        cp "$work/previous-config" "$work/last-config" || exit 1
     fi
 
     detail=metadata
@@ -400,6 +410,10 @@ install_kernel() {
     fi
 
     detail=metadata
+    if [ -f "$work/last-config" ]; then
+        backup_pending=true
+        mv -f "$work/last-config" "$LAST_CONFIG" || exit 1
+    fi
     [ ! -d "$origin" ] && mv -f "$work/origin" "$origin" || exit 1
     committed=true
     rm -rf "$PENDING"

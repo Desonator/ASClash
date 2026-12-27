@@ -221,6 +221,7 @@ wait_job retargeted failed config-changed
 [ "$(cat "$work/clash/other.yaml")" = 'current YAML' ]
 ln -sfn custom.yaml "$work/clash/config.yaml"
 
+echo saved > "$work/clash/.kernel-last-config.yaml"
 touch "$work/fail-start"
 mv "$draft" "$work/clash/config.yaml.tmp-kernel-bad-launch"
 sh "$work/worker" activate bad-launch bad-config "$work/clash/config.yaml.tmp-kernel-bad-launch" "$revision"
@@ -235,6 +236,7 @@ cmp "$work/old" "$target"
 [ -e "$work/backup-linked" ]
 printf '%s\n' stop start stop start | cmp - "$work/calls"
 [ ! -e "$work/clash/bin/kernel-origin.json" ]
+grep -qx saved "$work/clash/.kernel-last-config.yaml"
 rm "$work/fail-start"
 
 : > "$work/calls"
