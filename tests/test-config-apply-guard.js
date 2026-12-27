@@ -257,6 +257,10 @@ async function checkManualActionsAreExclusive() {
         { first: 'activateLocal', firstCommand: 'manual', running: true },
         { first: 'activateRemote', firstCommand: 'remote', running: true },
         { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'done' },
+        { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'lost' },
+        { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'active-schedule' },
+        { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'active-draft' },
+        { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'active-both' },
         { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'unknown' }
     ]) {
         const calls = [];
@@ -297,6 +301,7 @@ async function checkManualActionsAreExclusive() {
                     if (jobStatusReads === 2) return { code: 0, stdout: sourceToken + '|queued' };
                     markDispatched();
                     await pending;
+                    if (slowResult === 'lost') return { code: 1 };
                     return { code: 0, stdout: sourceToken + '|' + slowResult };
                 }
                 await dispatch(args[3]).catch(error => assert.equal(error.message, 'Injected service action failure'));
@@ -334,7 +339,7 @@ async function checkManualActionsAreExclusive() {
             assert.deepEqual(editorFeedback.map(event => event.tone), ['pending', 'pending', 'pending', 'success']);
         assert.equal(sourceWrites, first === 'activateLocal' || first === 'activateRemote' ? 1 : 0);
         assert.equal(statusReads, slowResult ? 90 : 0);
-        assert.equal(jobStatusReads, slowResult ? 3 : 0);
+        assert.equal(jobStatusReads, slowResult === 'lost' ? 12 : slowResult ? 3 : 0);
         assert.equal(reloads, slowResult === 'done' ? 1 : 0);
         assert.equal(startStopButton.disabled, false);
         assert.equal(restartButton.disabled, false);

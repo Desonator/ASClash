@@ -4356,3 +4356,15 @@ msgstr "Занято в /opt/clash: %s"
 
 msgid "Storage usage unavailable. Scan files to retry."
 msgstr "Нет данных о занятом месте. Повторите проверку файлов."
+
+msgid "Could not confirm service state. No changes were applied."
+msgstr "Не удалось подтвердить состояние службы. Изменения не применены."
+
+msgid "Configuration active. Check the update schedule."
+msgstr "Конфигурация активна. Проверьте расписание обновлений."
+
+msgid "Configuration active. The saved draft could not be removed."
+msgstr "Конфигурация активна. Не удалось удалить сохранённый черновик."
+
+msgid "Configuration active. Check the schedule and saved draft."
+msgstr "Конфигурация активна. Проверьте расписание и сохранённый черновик."

@@ -3329,3 +3329,15 @@ msgstr "/opt/clash 已用空间：%s"
 
 msgid "Storage usage unavailable. Scan files to retry."
 msgstr "无法获取空间使用情况，请重新扫描文件。"
+
+msgid "Could not confirm service state. No changes were applied."
+msgstr "无法确认服务状态。未应用更改。"
+
+msgid "Configuration active. Check the update schedule."
+msgstr "配置已生效，请检查更新计划。"
+
+msgid "Configuration active. The saved draft could not be removed."
+msgstr "配置已生效，无法删除已保存的草稿。"
+
+msgid "Configuration active. Check the schedule and saved draft."
+msgstr "配置已生效，请检查计划和草稿。"

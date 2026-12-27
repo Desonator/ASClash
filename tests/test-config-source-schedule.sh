@@ -46,6 +46,7 @@ cat > "$work/clash/lib/asclash-helper" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$work/ticks"
 case "${ASCLASH_SOURCE_JOB_STATUS:-}" in
+    */source.status-partial) echo active-schedule >&2; exit 1 ;;
     */source.status-first) printf '%s\n' 'first|queued|validated' > "$ASCLASH_SOURCE_JOB_STATUS" ;;
 esac
 EOF
@@ -125,6 +126,12 @@ before=$(wc -l < "$work/restarts")
 sh "$work/worker" source sync-cron
 [ "$(wc -l < "$work/restarts")" -eq "$((before + 1))" ]
 [ ! -e "$work/asclash-source-cron.retry" ]
+
+stage="$work/clash/settings.tmp-partial"
+echo '{}' > "$stage"
+sh "$work/worker" source start partial remote "$stage"
+flock "$work/asclash-config-source.flock" true
+grep -Fq '|source|activated|active-schedule|' "$work/apply-last"
 
 printf 'expired|done\n' > "$work/source.status-expired"
 touch -t 200001010000 "$work/source.status-expired"

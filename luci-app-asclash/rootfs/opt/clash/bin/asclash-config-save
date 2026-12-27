@@ -154,7 +154,7 @@ write_apply_report() {
     local tmp timestamp priority
     case "$3" in
         done) priority=info ;;
-        unknown|rolled-back) priority=warning ;;
+        active-schedule|active-draft|active-both|unknown|rolled-back) priority=warning ;;
         *) priority=err ;;
     esac
     logger -p "daemon.$priority" -t asclash-config-save "Configuration $1: $3 (stage=$2)" || :
@@ -782,6 +782,12 @@ if [ "${1:-}" = source ]; then
                             outcome=done
                             report_phase=activated
                         fi
+                        case "$result" in
+                            active-schedule|active-draft|active-both) outcome="$result"; report_phase=activated ;;
+                            *'previous configuration restored') outcome=rolled-back ;;
+                            *'previous YAML restored'*'restart'*) outcome=rollback-service-failed ;;
+                            service-unknown) outcome=service-unknown ;;
+                        esac
                         write_apply_report source "$report_phase" "$outcome" || :
                         ;;
                 esac
