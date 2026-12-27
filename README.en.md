@@ -20,6 +20,17 @@ Your `config.yaml` determines what happens to connections that reach Mihomo. Dev
 
 **By task** · [Interception](#capture) · [Bypass](#bypass) · [DNS](#dns) · [Refresh lists](#refresh) · [Inside OpenWrt](#os)
 
+## Choosing a release
+
+| OpenWrt architecture | ASClash version |
+| --- | --- |
+| `aarch64_cortex-a53`, `arm_cortex-a7_neon-vfpv4`, `x86_64` | Latest stable release. The helper uses Rust starting with 4.10.0.0. |
+| `mipsel_24kc` | [4.9.1.5, the final Go release](https://github.com/Desonator/ASClash/releases/tag/v4.9.1.5) |
+
+Check `grep '^DISTRIB_ARCH=' /etc/openwrt_release`. No packages are built for other MIPS variants. Until the pinned tag is published, installation on `mipsel_24kc` stops. Never substitute another architecture.
+
+If an older updater missed the final Go package, download it from the link above and install it manually. Back up your configuration before upgrading from Go to Rust. The built-in app updater keeps the installed Mihomo core. The script below installs both the application and the core.
+
 ## Quick start
 
 > [!NOTE]
@@ -36,7 +47,7 @@ wget -O /tmp/install-asclash.sh https://raw.githubusercontent.com/Desonator/ASCl
 sh /tmp/install-asclash.sh
 ```
 
-The script checks the firmware architecture against the package manager and selects an exact asset from the latest stable ASClash release. Choose official Mihomo or Prizrak-Core. The script checks that the downloaded core runs before installing the package. For unattended source selection, run `ASCLASH_KERNEL_SOURCE=official sh /tmp/install-asclash.sh` or replace `official` with `prizrak`. The installer can also reuse a saved source.
+The script from `main` checks the architecture against the package manager, selects the release using the table above and validates package metadata. It uses `jsonfilter` to read the GitHub response. Choose official Mihomo or Prizrak-Core. The script checks that the downloaded core runs before installing the package. For unattended source selection, run `ASCLASH_KERNEL_SOURCE=official sh /tmp/install-asclash.sh` or replace `official` with `prizrak`. The installer can also reuse a saved source.
 
 > [!WARNING]
 > Plan for a brief interruption if the installer has to stop Clash to replace a running core.
@@ -333,7 +344,7 @@ The YAML editor validates the configuration with the installed core. You can sav
 
 <br>
 
-- The app update check looks for a single compatible package in the latest stable release. It matches the release version, package extension and exact OpenWrt architecture. LuCI reports when there is no matching asset.
+- On `mipsel_24kc`, version 4.9.1.5 reports the end of support without contacting GitHub. On other supported devices the app update check looks for a single compatible package in the latest stable release. It matches the release version, package extension and exact OpenWrt architecture. LuCI reports when there is no matching asset.
 - ASClash checks the installed build’s origin separately from the selected update source. The installer checks that the downloaded binary runs and validates the YAML and firewall configuration. If the current YAML fails validation, the installed core stays in place and LuCI shows the new candidate. If activation fails, the installer attempts to restore the previous binary, YAML and service state. YAML and API compatibility depends on the core.
 - A candidate draft is saved with the original revision of the working YAML. LuCI keeps unsaved text if you switch sources and return to the same candidate. If the working YAML changes, download the draft, load the current configuration and reapply your edits.
 - The editor validates YAML with the installed binary. Saving checks the original revision, including the resolved destination when `config.yaml` is a symbolic link. A save updates the link target. API reload requires a running core and a local controller. Use save and restart for listener, interception mode or Tun changes.
