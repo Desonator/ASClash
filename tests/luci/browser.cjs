@@ -204,8 +204,12 @@ async function settings(page) {
             assert.equal(await panel.count(), 1);
             assert.equal(await panel.getAttribute('id'), await nav.nth(index).getAttribute('aria-controls'));
             assert(await apply.isVisible());
-            const vertical = await nav.first().evaluate(el => getComputedStyle(el.parentNode).flexDirection === 'column');
-            assert.equal(vertical, await page.locator('.asclash-settings-page').evaluate(el => el.clientWidth >= 940));
+            assert.equal(await nav.first().evaluate(el => getComputedStyle(el.parentNode).flexDirection), 'row');
+            if (!index) {
+                const columns = await panel.locator('.asclash-settings-group-content').evaluate(el =>
+                    getComputedStyle(el).gridTemplateColumns.split(' ').length);
+                assert.equal(columns, width === 1280 ? 2 : 1);
+            }
             assert.equal(await nav.nth(index).getAttribute('aria-current'), 'location');
         }
     }
@@ -221,7 +225,9 @@ async function settings(page) {
     await click('.asc-review button');
     assert(!(await get('#block_quic').isChecked()));
     await click('.asclash-settings-nav button');
-    await page.locator('.asclash-settings-disclosure').evaluate((el) => (el.open = true));
+    await click('.asclash-settings-disclosure > summary');
+    assert(await get('.asclash-iface-filter').isVisible());
+    await layout(page, 1280);
     await click('.asclash-iface-filter button');
     assert.equal(
         await get('.asclash-iface-tile:visible').count(),
