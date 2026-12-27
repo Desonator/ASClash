@@ -52,6 +52,11 @@ grep -qx runtime=different "$work/result"
 grep -qx schedule=matched "$work/result"
 grep -qx next=39600 "$work/result"
 if grep -Eq 'secret|private' "$work/result"; then exit 1; fi
+echo rules > "$work/config.yaml"
+sha256sum < "$work/config.yaml" | cut -d ' ' -f 1 > "$work/history-revision"
+( set +e; set -- status; . "$work/report" ) | grep -qx yaml=matched
+echo other > "$work/config.yaml"
+( set +e; set -- status; . "$work/report" ) | grep -qx yaml=changed
 touch "$work/retry"
 ( set +e; set -- status; . "$work/report" ) | grep -qx schedule=mismatch
 echo "Operation diagnostics and service-state checks passed."

@@ -441,6 +441,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             'previous schedule restored': _('Could not update the schedule. The previous schedule was restored.'),
             'could not restore schedule': _('Could not update or restore the schedule. Check the system log.'),
             'previous configuration restored': recoveryResults['previous configuration restored'],
+            'could not restore previous configuration': recoveryResults['configuration rollback could not be completed'],
+            'first configuration could not be removed': recoveryResults['first configuration could not be removed'],
             'previous YAML restored but restart failed': recoveryResults['previous YAML restored, but Clash could not restart'],
             'source request timed out': _('The subscription server did not respond in time.'),
             'source request failed': _('Could not connect to the subscription server.'),

@@ -915,7 +915,7 @@ async function operationDetails() {
 	const states = {
 		matched: _('Matches'), stopped: _('Stopped'), missing: _('Absent'), present: _('Present'),
 		remote: _('URL configuration'), manual: _('Local configuration'), disabled: _('Disabled'),
-		different: _('A different executable is running'),
+		different: _('A different executable is running'), changed: _('YAML changed after activation'),
 		mismatch: _('Check cron and the saved schedule')
 	};
 	const state = key => Object.hasOwn(states, data[key]) ? states[data[key]] : unknown;
@@ -934,6 +934,7 @@ async function operationDetails() {
 		row(_('Incomplete core rollback'), time('rollback_failed'), Number(data.rollback_failed) > Math.max(+data.installed || 0, +data.rollback || 0)),
 		row(_('YAML backup before core replacement'), state('kernel-last-config')),
 		row(_('Configuration source'), state('mode')),
+		...(data.mode === 'remote' ? [row(_('Saved YAML vs last URL activation'), state('yaml'), data.yaml === 'changed')] : []),
 		row(_('Local YAML backup'), state('config-source-manual')),
 		row(_('Last validated URL download'), time('downloaded')),
 		row(_('Last URL activation or refresh'), compactDate(Math.max(+data.activated || 0, +data.updated || 0)) || '—'),
