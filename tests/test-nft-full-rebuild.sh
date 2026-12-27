@@ -7,7 +7,7 @@ mkdir -p "$work/bin" "$work/state"
 sed '/^case "$1" in$/,$d' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
     sed -e "s@/tmp/clash@$work/state@g" -e "s@/var/run/asclash-rules.flock@$work/state/operation.flock@g" \
         -e "s@/opt/clash/direct-subnets-cache.json@$work/state/direct-subnets-cache.json@g" \
-        -e "s@/opt/clash/lib@$work/bin@g" \
+        -e "s@/opt/clash/lib/asclash-helper@$work/bin/asclash-helper@g" \
         -e "s@/opt/clash/lib/asclash-dns-listener.sh@$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh@g" > "$work/functions"
 sh "$root/tests/helpers/build-rust-helper.sh" "$work/bin/asclash-helper"
 cat > "$work/bin/nft" <<'EOF'
