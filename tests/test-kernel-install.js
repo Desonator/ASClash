@@ -271,7 +271,7 @@ async function checkServiceAndKernelLayout() {
 	assert.equal(heading.textContent, 'Installed kernel');
 	assert.equal(kernelBadge.tag, 'span');
 	assert.equal(trafficBadge.textContent, 'Checking traffic interception…');
-	assert.match(trafficBadge.attributes.style, /background-color:#777;/);
+	assert.match(trafficBadge.attributes.style, /color:var\(--asc-muted\);/);
 	assert.equal(trafficBadge.attributes.style, serviceBadge.attributes.style);
 	assert.equal(trafficBadge.attributes.style, kernelBadge.attributes.style);
 	assert.deepEqual(actions.children, [elements.get('Restart Service'), elements.get('Start Service')]);
@@ -338,7 +338,7 @@ async function checkUnavailableKernelStatus() {
 		assert.equal((await update(service, kernel, traffic, { checkedAt: Date.now() })).kernelRunning, expected);
 		assert.equal(service.textContent, 'Service status unavailable');
 		assert.equal(kernel.textContent, message);
-		assert.equal(traffic.style.backgroundColor, code === 1 ? '#a33140' : '#626a74');
+		assert.equal(traffic.style.color, code === 1 ? 'var(--asc-error)' : 'var(--asc-muted)');
 	}
 }
 

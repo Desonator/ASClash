@@ -594,9 +594,7 @@ return view.extend({
             .asclash-status .asclash-kernel h3,.asclash-status .asclash-smart-head h3,
             .asclash-status .asclash-card-heading h3 { display:flex;align-items:center;gap:8px; }
             .asclash-status .asclash-symbol {
-                width:28px;height:28px;flex:none;display:grid;place-items:center;
-                border-radius:10px;background:color-mix(in srgb,currentColor 11%,transparent);
-                color:var(--st-blue);
+                width:18px;height:18px;flex:none;display:grid;place-items:center;color:var(--asc-muted);
             }
             .asclash-status .asclash-symbol svg {
                 width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;
@@ -617,7 +615,8 @@ return view.extend({
             .asclash-status .asclash-badges { margin-inline-start:6px; }
             .asclash-status .asclash-badge {
                 display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;
-                border-radius:8px;padding:4px 8px;line-height:1.4;color:white;
+                border-radius:20px;padding:4px 9px;line-height:1.4;
+                background:var(--asc-bg);background:color-mix(in srgb,currentColor 11%,var(--asc-surface));
             }
             .asclash-status .asclash-badge::before { content:'';width:6px;height:6px;border-radius:50%;background:currentColor;flex:none; }
             .asclash-status .asclash-installed,.asclash-status .asclash-smart-group {
@@ -650,7 +649,7 @@ return view.extend({
             .asclash-status .asclash-faq-content { margin-top:10px;padding:6px 10px;border-radius:10px;background:var(--st-bg); }
             .asclash-status .asclash-metric {
                 display:flex;align-items:center;justify-content:space-between;gap:12px;
-                box-sizing:border-box;width:100%;min-height:34px;height:auto;cursor:pointer;
+                box-sizing:border-box;width:100%;min-height:52px;height:auto;cursor:pointer;
                 border:0;box-shadow:none;font:inherit;color:inherit;text-align:start;white-space:normal;text-shadow:none;
                 padding:6px 12px 6px 10px;border-radius:10px;background:var(--st-bg);margin:0 0 6px;
             }
@@ -665,7 +664,7 @@ return view.extend({
             @container (max-width:800px) {
                 .asclash-status .asclash-metric { min-height:44px;gap:9px; }
             }
-            .asclash-status .asclash-metric > span:last-child { font-size:16px;color:var(--st-blue);font-weight:700;font-variant-numeric:tabular-nums; }
+            .asclash-status .asclash-metric > span:last-child { flex:none;white-space:nowrap;font-size:21px;color:var(--asc-text);font-weight:600;font-variant-numeric:tabular-nums; }
             .asclash-status .asclash-table-wrap { overflow:visible; border-radius:4px; }
             .asclash-status .asclash-data-table { width:100%;table-layout:fixed;margin:0;border-collapse:collapse; }
             .asclash-status .asclash-data-table :is(th,td) {
@@ -680,9 +679,30 @@ return view.extend({
             .asclash-status .asclash-source code { color:var(--asc-muted); }
             .asclash-status .asclash-source select { color:var(--asc-text);background:var(--asc-bg); }
             .asclash-status .asclash-smart-node[data-leading=true] strong::before {content:'★ ';color:var(--asc-ok);}
-            .asclash-status .asc-applied { background:var(--asc-surface);border:1px solid var(--asc-border);border-radius:12px;padding:12px; }
+            .asclash-status .asc-applied { margin-bottom:20px; }
+            .asclash-status .asc-applied > h3,.asclash-status .asclash-smart-head,
+            .asclash-status .asclash-service-head,.asclash-status .asclash-kernel > div:first-child {
+                padding-bottom:10px;border-bottom:1px solid var(--asc-border);margin-bottom:10px;
+            }
+            .asclash-status :is(.asc-applied > h3,.asclash-smart-head h3,.asclash-kernel h3) {
+                font:var(--asc-label);color:var(--asc-muted);text-transform:uppercase;letter-spacing:.06em;
+            }
+            @container as-status (min-width:920px) {
+                .asc-runtime:not(:has(.asc-candidate:not([hidden]))) {
+                    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px;
+                }
+                .asc-runtime .asclash-service-actions { margin-inline-start:0; }
+            }
+            @container as-status (min-width:760px) {
+                .asc-applied { display:flex;flex-wrap:wrap;gap:12px; }
+                .asc-applied > div { display:contents; }
+                .asc-applied .asclash-firewall-card { flex:1 1 230px;display:flex;flex-direction:column; }
+                .asc-applied .asc-folded .asclash-metric { margin-top:auto; }
+                .asc-applied > h3,.asc-applied .asclash-firewall-card:not(.asc-folded),
+                .asc-applied .asclash-firewall-card:has(details[open]) { flex-basis:100%; }
+            }
             .asclash-status .asc-applied:not(:has(.asclash-firewall-card)) { display:none; }
-            .asclash-status .asc-applied .asclash-firewall-card { margin:8px 0 0;padding:10px 0 0;border:0;border-top:1px solid var(--asc-border);border-radius:0; }
+            .asclash-status .asc-applied .asclash-firewall-card { margin:0 0 10px;padding:0;border:0; }
             @container as-status (max-width:800px) {
                 .asclash-status button.asc-service-menu { display:inline-flex;min-height:44px; }
                 .asclash-status .asc-service-menu[aria-expanded=false] + .asclash-service-actions:has([data-action=stop]) { display:none !important; }
@@ -943,12 +963,14 @@ return view.extend({
         const { kernelSection, serviceControls, serviceAlert } = view_asclash_kernel.createKernelManagementSection();
         const root = E('div', { class: 'asclash-status' }, [
             style,
-            createASClashUpdateSection(serviceControls, serviceAlert),
-            kernelSection,
-            createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights),
+            E('div', { class: 'asc-runtime' }, [
+                createASClashUpdateSection(serviceControls, serviceAlert),
+                kernelSection
+            ]),
             E('div', { class: 'asc-applied' }, [
                 E('h3', {}, _('Applied lists')), directContainer, firewallContainer
             ]),
+            createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights),
             view_asclash_utils.createVersionFooter()
         ]);
 
