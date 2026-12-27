@@ -1348,6 +1348,10 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		return writeSourceBytes(filepath.Join(configSourceDir, ".config-source-manual-draft.yaml"), candidate)
 	}
 	if state.Mode == "manual" && action != "manual" && rev != "missing" {
+		// Check before overwriting the manual backup, then again at commit.
+		if _, err := sourceServiceRunning(runSourceCommand); err != nil {
+			return err
+		}
 		if err := writeSourceBytes(manualPath, current); err != nil {
 			return errors.New("could not preserve manual configuration")
 		}
@@ -1457,14 +1461,24 @@ func sourceRevisionConflict(err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == 3
 }
 
+func sourceServiceRunning(run func(string, ...string) error) (bool, error) {
+	err := run("/etc/init.d/clash", "transaction_state")
+	if err == nil {
+		return true, nil
+	}
+	var status *exec.ExitError
+	if errors.As(err, &status) && status.ExitCode() == 3 {
+		return false, nil
+	}
+	return false, errors.New("service-unknown")
+}
+
 func commitSourceTransaction(dir, worker, statePath, stage, revision, nextRev string, current []byte, next configSourceState,
 	runCommand func(string, ...string) error) error {
 	const service = "/etc/init.d/clash"
-	stateErr := runCommand(service, "transaction_state")
-	running := stateErr == nil
-	var status *exec.ExitError
-	if !running && (!errors.As(stateErr, &status) || status.ExitCode() != 3) {
-		return errors.New("service-unknown")
+	running, stateErr := sourceServiceRunning(runCommand)
+	if stateErr != nil {
+		return stateErr
 	}
 	if revision == "missing" && running {
 		return errors.New("could not replace a missing config while Clash is running")
