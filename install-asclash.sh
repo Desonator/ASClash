@@ -465,7 +465,33 @@ prepare_mihomo() {
 }
 
 install_mihomo() {
-    local staged
+    local staged token worker result
+    if [ "$CLASH_UPGRADE" = 1 ]; then
+        worker=/opt/clash/bin/asclash-kernel-install
+        [ -x "$worker" ] && grep -q ASCLASH_INSTALL_BINARY "$worker" ||
+            die "Пакет не поддерживает безопасную замену ядра. Обновите пакет ASClash."
+        /etc/init.d/clash transaction_state
+        case "$CLASH_WAS_RUNNING:$?" in
+            1:3) /etc/init.d/clash start && /etc/init.d/clash transaction_state ready ||
+                die "Не удалось восстановить службу после обновления пакета" ;;
+            0:0) stop_clash_for_kernel_install ;;
+            0:3|1:0) ;;
+            *) die "Не удалось подтвердить состояние службы" ;;
+        esac
+        token="install-$-$(date +%s)"
+        ASCLASH_INSTALL_BINARY="$INSTALL_WORK/clash" "$worker" start "$token" "$MIHOMO_REPO" "$MIHOMO_URL" ||
+            die "Замена ядра не завершена. Проверьте диагностику и журнал ASClash."
+        result=$(cat "/tmp/asclash-kernel-install.status-$token")
+        case "$result" in
+            "done|$token|") ;;
+            "pending|$token|configuration") warn "Ядро подготовлено. Проверьте конфигурацию и завершите активацию в LuCI."; return 0 ;;
+            *) die "Результат замены ядра не подтверждён" ;;
+        esac
+        persist_mihomo_source || die "Ядро заменено, но источник не сохранён"
+        log "Ядро установлено: $MIHOMO_BINARY_VERSION"
+        return 0
+    fi
+    stop_clash_for_kernel_install
     mkdir -p "$(dirname "$CLASH_BIN")" || die "Не удалось создать каталог ядра"
     staged=$(mktemp "$CLASH_BIN.XXXXXX") || die "Не удалось подготовить файл ядра"
     if ! cp "$INSTALL_WORK/clash" "$staged" || ! chmod 0755 "$staged" || ! mv -f "$staged" "$CLASH_BIN"; then
@@ -508,6 +534,21 @@ pkg_update
 sep
 
 # Запоминаем, был ли сервис включён до установки/обновления пакета
+CLASH_UPGRADE=0
+CLASH_WAS_RUNNING=0
+if [ -x "$CLASH_BIN" ] || [ -f /opt/clash/config.yaml ]; then
+    CLASH_UPGRADE=1
+    if [ -x /etc/init.d/clash ] && grep -q transaction_state /etc/init.d/clash; then
+        /etc/init.d/clash transaction_state
+        case $? in
+            0) CLASH_WAS_RUNNING=1 ;;
+            3) ;;
+            *) die "Не удалось определить состояние службы до обновления" ;;
+        esac
+    elif pidof clash >/dev/null 2>&1; then
+        CLASH_WAS_RUNNING=1
+    fi
+fi
 CLASH_WAS_ENABLED=0
 if [ -x /etc/init.d/clash ] && /etc/init.d/clash enabled 2>/dev/null; then
     CLASH_WAS_ENABLED=1
@@ -526,7 +567,6 @@ if [ "$CLASH_WAS_ENABLED" = "1" ] && [ -x /etc/init.d/clash ]; then
 fi
 sep
 
-stop_clash_for_kernel_install
 install_mihomo
 sep
 

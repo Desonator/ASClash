@@ -116,6 +116,9 @@ cmp "$work/old" "$target"
 rm "$work/unknown"
 
 touch "$work/fail-download"
+ASCLASH_INSTALL_BINARY="$work/absent" sh "$work/worker" start prepared MetaCubeX/mihomo \
+    'https://github.com/MetaCubeX/mihomo/releases/download/v1/mihomo.gz' && exit 1
+grep -q '^failed|prepared|' "$work/install.status-prepared"
 run_job bad-download failed download
 cmp "$work/old" "$target"
 [ -e "$work/running" ] && [ ! -e "$work/calls" ]

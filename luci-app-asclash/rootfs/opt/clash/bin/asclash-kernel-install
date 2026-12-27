@@ -286,16 +286,21 @@ install_kernel() {
         tar -xzOf "$work/archive" "${asset%.tar.gz}/meow" > "$work/kernel" || exit 1
         chmod 0755 "$work/kernel" || exit 1
     elif [ "$action" = start ]; then
-        # A successful decompressor alone cannot confirm a successful download.
-        # Both processes must finish before the service or its binary is touched.
-        if ! {
-            curl -fLsS --proto-redir '=https' --connect-timeout 15 --max-time 300 "$url" &&
-                : > "$work/downloaded"
-        } | gzip -dc > "$work/kernel"; then
-            exit 1
+        # The local installer already downloaded and tested this executable.
+        if [ -n "${ASCLASH_INSTALL_BINARY:-}" ]; then
+            cp "$ASCLASH_INSTALL_BINARY" "$work/kernel" || exit 1
+        else
+            # A successful decompressor alone cannot confirm a successful download.
+            # Both processes must finish before the service or its binary is touched.
+            if ! {
+                curl -fLsS --proto-redir '=https' --connect-timeout 15 --max-time 300 "$url" &&
+                    : > "$work/downloaded"
+            } | gzip -dc > "$work/kernel"; then
+                exit 1
+            fi
+            detail=download
+            [ -f "$work/downloaded" ] || exit 1
         fi
-        detail=download
-        [ -f "$work/downloaded" ] || exit 1
         detail=validation
         chmod 0755 "$work/kernel" || exit 1
     fi
@@ -507,5 +512,9 @@ find "${STATUS_FILE%/*}" -maxdepth 1 -type f -name "${STATUS_FILE##*/}-*" -mtime
 STATUS_FILE="$STATUS_FILE-$token"
 write_status queued || exit 1
 : > "$LOG_FILE" || { write_status failed staging; exit 1; }
+if [ -n "${ASCLASH_INSTALL_BINARY:-}" ]; then
+    ( install_kernel ) </dev/null >"$LOG_FILE" 2>&1
+    exit $?
+fi
 ( install_kernel ) </dev/null >"$LOG_FILE" 2>&1 &
 printf '%s\n' started
