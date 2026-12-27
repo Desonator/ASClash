@@ -75,10 +75,12 @@ SH
     cp "$base/config.yaml" "$root/applied"
     echo true >"$base/.config-source-url-enabled"
     echo '{"url":"https://example.invalid/sub","yaml":"rules:\n  - MATCH,DIRECT\n"}' >"$base/.config-source-url-draft.json"
+    echo keep > "$base/.config-source-manual.yaml"
     touch "$base/unknown"
     if echo '{"url":"https://example.invalid/sub"}' | run config-source remote 2>"$root/error"; then exit 1; fi
     grep -q service-unknown "$root/error"
     cmp "$root/applied" "$base/config.yaml"
+    grep -qx keep "$base/.config-source-manual.yaml"
     rm "$base/unknown"
     echo '{"url":"https://example.invalid/sub"}' | run config-source remote
     echo '{"url":"https://example.invalid/sub","hours":12}' | run config-source schedule

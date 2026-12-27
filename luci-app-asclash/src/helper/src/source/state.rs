@@ -115,6 +115,13 @@ impl Jobs {
     fn cron(&self) -> bool {
         matches!(self.call(&["source", "sync-cron"], ""), Ok(0))
     }
+    fn running(&self) -> Result<bool> {
+        match self.call(&["transaction_state"], "") {
+            Ok(0) => Ok(true),
+            Ok(3) => Ok(false),
+            _ => Err("service-unknown".into()),
+        }
+    }
     fn commit(
         &self,
         stage: &str,
@@ -125,12 +132,7 @@ impl Jobs {
         assets: &str,
     ) -> Result<()> {
         let changed = rev != next;
-        let running = changed
-            && match self.call(&["transaction_state"], "") {
-                Ok(0) => true,
-                Ok(3) => false,
-                _ => return Err("service-unknown".into()),
-            };
+        let running = changed && self.running()?;
         if running && old.is_none() {
             return Err("could not replace a missing config while Clash is running".into());
         }
@@ -770,6 +772,8 @@ pub fn run(action: &str, input: impl Read, w: &mut dyn Write) -> Result<()> {
         }
         if !remote && !manual {
             if let Some(old) = &old {
+                // Check before overwriting the manual backup, then again at commit.
+                jobs.running()?;
                 save(BACKUP, old.as_bytes())?
             }
         }
