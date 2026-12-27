@@ -54,6 +54,8 @@ module.exports = async function mount({ name, source, utils, kernel, dict }) {
             exec: async (path, args) => ({
                 code: path === '/bin/sh' && !running ? 1 : 0,
                 stdout:
+                    window.candidate && args[0] === 'pending' ? 'test|MetaCubeX/mihomo|true' :
+                    window.candidate && args[0] === 'editor' ? 'a'.repeat(64) + '\nmode: rule\n' :
                     path === '/usr/sbin/nft'
                         ? 'chain traffic_observation { # handle 1\ncounter packets ' +
                           ++count +
