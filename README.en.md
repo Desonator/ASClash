@@ -670,6 +670,16 @@ Before upgrading, refresh the package index with `opkg update` on 24.10 or `apk 
 
 Before upgrading, back up `/opt/clash/config.yaml`, `/opt/clash/settings` and custom lists in `/opt/clash/lst/`. If your configuration or dashboard uses symbolic links, back up their targets too. For a custom core, check that a build is available for your architecture and that it supports the APIs you use.
 
+### File maintenance
+
+Open **Diagnostics → File maintenance** to view the last report from `/tmp/asclash-maintenance.last`. Select **Scan files** and expand the groups. The size estimate covers removable files only. Backup directories are never scanned recursively. **Remove safe files** is disabled while checking or when no eligible files were found.
+
+Manual package installation and the built-in updater run the same maintenance step. It only removes verified package template copies, obsolete v1 MRS cache entries and conversion scratch files in `lst/mrs_cache`. If another operation is active, retry later. The first service start after reboot and successful core installations refresh the report without a background daemon.
+
+After an interrupted upgrade, compare the active `config.yaml` with `.config-upgrade-conflict.*` in `/opt/clash`. On retry, if the live configuration differs from the backup and cannot be verified as the package template, ASClash keeps it active and saves the earlier version separately. Back up important files before removing anything manually. A `bin/.kernel-install.*` directory may contain the only copy of your previous core.
+
+Over SSH run `/opt/clash/bin/asclash-maintenance scan` to inspect files or `/opt/clash/bin/asclash-maintenance cleanup` to recheck and remove eligible files. The package installer uses `migrate`. Exit code 75 indicates a busy operation.
+
 <details>
 <summary><strong>What the package preserves during upgrades and retries</strong></summary>
 
