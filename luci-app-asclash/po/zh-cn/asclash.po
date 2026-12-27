@@ -3491,3 +3491,45 @@ msgstr "有警告的检查"
 
 msgid "Checks with errors"
 msgstr "有错误的检查"
+
+msgid "More"
+msgstr "更多"
+
+msgid "Advanced settings"
+msgstr "高级设置"
+
+msgid "Display"
+msgstr "显示"
+
+msgid "Subscriptions"
+msgstr "订阅"
+
+msgid "Editor assistants"
+msgstr "编辑器助手"
+
+msgid "DNS handling"
+msgstr "DNS 处理"
+
+msgid "Connection control"
+msgstr "连接控制"
+
+msgid "Port 853 is open to Private DNS and VPN clients."
+msgstr "ASClash 不阻止私人 DNS 和 VPN 客户端使用端口 853。"
+
+msgid "Saved and active: %s"
+msgstr "已保存且生效 · %s"
+
+msgid "Devices"
+msgstr "设备"
+
+msgid "GitHub sources"
+msgstr "GitHub 来源"
+
+msgid "Client ports"
+msgstr "客户端端口"
+
+msgid "The source port belongs to the client, not the destination server."
+msgstr "请指定设备发送流量的源端口，目标服务器端口不适用。"
+
+msgid "Offload affects all devices. Check Fake-IP compatibility before enabling it."
+msgstr "加速影响所有设备。启用前请查看帮助中的 Fake-IP 兼容性。"

@@ -34,6 +34,7 @@ const create = new Function('E', '_', 'settingsFaq', 'readSettingsSnapshot', 'vi
     const MutationObserver = class { observe() {} disconnect() {} };
     const PANEL_BORDER_ITEM = '#444', PANEL_ITEM_BG = '#222', PANEL_TEXT = '#ddd', SETTINGS_SUBHEADING_STYLE = '';
     const PANEL_BORDER = '#666', PANEL_MUTED_TEXT = '#999', SETTINGS_DESCRIPTION_STYLE = '';
+    ${source.match(/const DEFAULT_DIRECT_SUBNETS = .*;/)[0]}
     const settingsCardStyle = () => 'margin:10px;';
     ${slice('function normalizeDhcpIPv4', 'async function getPermanentDhcpDevices')}
     ${slice('function normalizeDirectSourcePorts', 'async function loadSettings')}
@@ -133,7 +134,7 @@ assert.equal(quic.dataset.tone, 'info');
 assert.deepEqual(quic.children.map(child => child.children[0]),
     ['Saved QUIC policy: QUIC blocked', 'Last firewall check: Not checked']);
 controls.renderQuicPolicyStatus(quic, true, true);
-assert.equal(quic.children.length, 2);
+assert.deepEqual(quic.children.map(node => node.textContent || node.children.join('')), ['Saved and active: QUIC blocked']);
 assert.deepEqual(utils.extractSmartGroupNames(`
 templates:
   smart: &smart { type: smart }
