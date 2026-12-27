@@ -91,7 +91,7 @@ module.exports = async function mount({ name, source, utils, kernel, dict }) {
             installedStatus: async () => ({
                 installed: true,
                 kind: 'mihomo',
-                version: 'v1.19.35',
+                version: window.installedVersion || 'v1.19.35',
                 repo: 'MetaCubeX/mihomo'
             }),
             readRepository: async () => 'MetaCubeX/mihomo'

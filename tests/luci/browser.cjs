@@ -49,6 +49,24 @@ async function status(page) {
     assert(await page.evaluate(() => window.panelOpened));
     assert.equal(await page.locator('.asc-summary .asc-runtime-row').count(), 4);
     assert.equal(await page.locator('.asclash-installed .asc-runtime-row').count(), 2);
+    const disclosure = page.locator('.asclash-source summary');
+    const headerHeight = () => page.locator('.asclash-kernel > div:first-child').evaluate(el => el.offsetHeight);
+    const closedHeight = await headerHeight();
+    await disclosure.click();
+    assert.equal(await headerHeight(), closedHeight, 'Opening the source must not shift the kernel rows');
+    assert(await page.locator('.asclash-source .asc-reinstall').isVisible());
+    await page.locator('.asclash-source .asc-reinstall:enabled').waitFor();
+    if (process.env.LUCI_KERNEL_PREVIEW)
+        await page.screenshot({ path: process.env.LUCI_KERNEL_PREVIEW, fullPage: true });
+    await disclosure.click();
+    assert(await page.locator('.asc-reinstall').isHidden());
+    for (const version of ['v1.19.34', 'v1.19.35']) {
+        await page.evaluate(value => { window.installedVersion = value; }, version);
+        await page.locator('.asclash-kernel-actions button').click();
+        if (version === 'v1.19.34') await page.locator('.asc-kernel-download button').waitFor();
+        else await page.locator('.asclash-source .asc-reinstall').waitFor({ state: 'attached' });
+        assert.equal(await headerHeight(), closedHeight);
+    }
     await layout(page, 360);
     assert.equal(await page.locator('.asc-runtime').evaluate(el => getComputedStyle(el).display), 'block');
     const metrics = page.locator('button.asclash-metric');
@@ -98,7 +116,7 @@ async function status(page) {
     await page.locator('.asclash-source summary').click();
     const source = page.locator('.asclash-source select');
     await source.selectOption('prizrak');
-    assert(await page.locator('.asclash-kernel-actions button').first().isDisabled());
+    assert(await page.locator('.asclash-source .asc-reinstall').isDisabled());
     await source.selectOption('official');
     await layout(page, 360);
     page.once('dialog', dialog => dialog.accept());

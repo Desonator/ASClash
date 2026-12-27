@@ -586,7 +586,7 @@ return view.extend({
                 font:500 14px/1.3 system-ui,sans-serif;white-space:normal;overflow-wrap:anywhere;
             }
             .asclash-status :focus-visible { outline:2px solid var(--st-blue);outline-offset:2px; }
-            .asclash-status .asclash-kernel-actions button:first-child:not(.asc-reinstall),
+            .asclash-status .asc-kernel-download .btn,
             .asclash-status .asclash-service-head > .btn {
                 background:var(--asc-primary);color:white;border-color:transparent;
             }
@@ -632,7 +632,7 @@ return view.extend({
             .asc-runtime-row > span:last-child { font-weight:500;margin-inline-start:auto; }
             .asc-summary { margin-bottom:20px;min-width:0; }
             .asclash-status .asc-summary h3 {
-                display:flex;gap:8px;align-items:center;min-height:42px;box-sizing:border-box;padding-bottom:10px;border-bottom:1px solid var(--asc-border);
+                display:flex;gap:8px;align-items:center;min-height:43px;box-sizing:border-box;padding-bottom:10px;border-bottom:1px solid var(--asc-border);
             }
             .asclash-status .asclash-kernel > div:first-child { margin-bottom:0!important; }
             .asclash-status .asclash-kernel > div:has(> .asclash-release) { margin-top:0!important; }
@@ -689,7 +689,8 @@ return view.extend({
             .asclash-status .asclash-data-table tbody tr:last-child td { border-bottom:0; }
             .asclash-status .asclash-grouped-mobile { display:none; }
             .asclash-status .asc-service-menu { display:none; }
-            .asclash-status .asclash-kernel:has(.asclash-source:not([open])) .asc-reinstall { display:none; }
+            .asclash-status .asc-kernel-download:not(:empty) { margin-top:8px;text-align:center; }
+            .asclash-status .asc-reinstall { margin-inline-start:auto; }
             .asclash-status .asclash-source code { color:var(--asc-muted); }
             .asclash-status .asclash-source select { color:var(--asc-text);background:var(--asc-bg); }
             .asclash-status .asclash-smart-node[data-leading=true] strong::before {content:'★ ';color:var(--asc-ok);}
@@ -729,6 +730,7 @@ return view.extend({
                 .asclash-status .asclash-smart-head .btn { margin:0;flex:1 1 150px; }
 
                 .asclash-status .asclash-source > summary { padding-block:11px; }
+                .asclash-status :is(.asc-reinstall,.asc-kernel-download .btn) { width:100%; }
             }
             @container as-status (max-width:640px) {
                 .asclash-status .asclash-data-table { display:block !important; width:100% !important; min-width:0 !important; table-layout:auto !important; }
