@@ -173,7 +173,7 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
     let updateObserved = false;
 
     const help = E('span', { class: 'asclash-version-help', 'aria-hidden': 'true' });
-    const symbols = { ok: '✓', attention: '!', available: '↑', pending: '…' };
+    const symbols = { legacy: 'ⓘ', ok: '✓', attention: '!', available: '↑', pending: '…' };
     const setStatus = (tone, message) => {
         status.setAttribute('data-tone', tone);
         status.textContent = symbols[tone];
@@ -194,6 +194,10 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
         setStatus('pending', _('Checking for ASClash updates…'));
         try {
             const latest = await view_asclash_utils.checkASClashPackageUpdate();
+            if (latest === 'legacy') {
+                setStatus('legacy', _('ASClash 4.9.1.5 is the final Go release for mipsel_24kc. Rust releases do not support this architecture.'));
+                return;
+            }
             if (!latest) {
                 setStatus('attention', _('No compatible ASClash package in the latest release.'));
                 showAction(checkButton, true);
@@ -332,7 +336,7 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
             updateButton.disabled = true;
             if (pollTimer === null) pollTimer = setInterval(pollUpdateStatus, 1500);
         } else if (!['failed', 'interrupted', 'integrity-failed'].includes(phase)) {
-            checkForUpdate();
+            await checkForUpdate();
         }
     }, 0);
 

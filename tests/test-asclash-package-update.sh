@@ -198,6 +198,16 @@ wait_for_status() {
 if sh "$TEST_DIR/worker" start || sh "$TEST_DIR/worker" start '4.8.2.46_rc1' ||
    sh "$TEST_DIR/worker" start '4.8.2.46/other'; then exit 1; fi
 [ "$(sh "$TEST_DIR/worker" check)" = 4.8.2.47 ]
+for spec in mipsel_24kc:4 mips_24kc:3; do
+    printf "DISTRIB_ARCH='%s'\\n" "${spec%:*}" > "$TEST_DIR/release"
+    for cmd in check 'start 4.10.0.0'; do
+        rc=0
+        sh "$TEST_DIR/worker" $cmd || rc=$?
+        [ "$rc" = "${spec#*:}" ]
+    done
+done
+[ ! -e "$TEST_DIR/installs" ]
+printf "%s\\n" "DISTRIB_ARCH='aarch64_cortex-a53'" > "$TEST_DIR/release"
 : > "$TEST_DIR/downloads"
 : > "$TEST_DIR/hold"
 [ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
