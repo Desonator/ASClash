@@ -4224,3 +4224,12 @@ msgstr "Фильтр Fake-IP"
 
 msgid "How to apply?"
 msgstr "Как применить?"
+
+msgid "Choose how LAN devices resolve names and whether to restrict QUIC."
+msgstr "Выберите, как устройства в локальной сети получают DNS-ответы и нужно ли ограничить QUIC."
+
+msgid "Select devices, networks or source ports for direct connections."
+msgstr "Укажите устройства, сети или исходные порты для прямых подключений."
+
+msgid "Configure flow offloading and storage for core files."
+msgstr "Настройте ускорение трафика и место хранения файлов ядра."

@@ -1076,7 +1076,7 @@ function createProxyModeSection(currentProxyMode) {
         { id: 'tun', description: _("Use the same Tun interface and stack for both protocols when you want to handle TCP and UDP without Tproxy."), color: light ? '#24663a' : '#a4dfae' }
     ].map(mode => ({ ...mode, label: view_asclash_utils.proxyModeLabel(mode.id) }));
     container.prepend(settingsFaq('proxy-mode-faq',
-        E('h3', { style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Proxy Mode')),
+        E('h3', { style: SETTINGS_HEADING_STYLE + 'margin:0;' }, [settingsIcon('interception'), _('Proxy Mode')]),
         E('div', {}, [
             E('p', { style: 'margin:0 0 10px;' }, _('Tproxy keeps the original destination for Mihomo. Redir redirects TCP to a listener on the router. Tun sends the selected traffic through clash-tun and uses the configured Tun stack.')),
             E('p', { style: 'margin:0 0 10px;' }, _('When testing calls or games, compare UDP paths while keeping TCP and the proxy node fixed. For downloads, compare TCP paths while keeping UDP fixed. Check that the application traffic is intercepted. Latency and throughput also depend on the router, the Tun stack, and the proxy node.')),
@@ -1357,6 +1357,7 @@ function settingsDisclosure(title, children, titleStyle = SETTINGS_HEADING_STYLE
 
 function settingsIcon(name) {
     const paths = {
+        interfaces: 'M8 3h8v6H8zM12 9v4M5 17v-4h14v4M2 17h6v5H2zM16 17h6v5h-6z',
         interception: 'M3 6h17l-4-4m4 4-4 4M21 18H4l4-4m-4 4 4 4',
         dns: 'M12 2 3 6v6q0 6 9 10 9-4 9-10V6z M8 12l3 3 5-6',
         bypass: 'M4 21V4L1 7m3-3 3 3M4 16Q17 16 17 4m-3 3 3-3 3 3M4 20h17',
@@ -2582,13 +2583,7 @@ return view.extend({
                     }
                 }
 
-                statusElement.innerHTML = '';
-                statusLines.forEach((line, index) => {
-                    if (index > 0) {
-                        statusElement.appendChild(E('br'));
-                    }
-                    statusElement.appendChild(document.createTextNode(line));
-                });
+                statusElement.replaceChildren(...statusLines.map(line => E('span', {}, line)));
             }
 
             if (lanDetectionInfo)
@@ -2615,7 +2610,7 @@ return view.extend({
         proxyModeSection.appendChild(tunStackSection);
         const interfaceSection = E('section', { class: 'cbi-section asclash-ifaces', style: settingsCardStyle() }, [
             settingsFaq('interfaces-faq',
-                E('h3', { style: SETTINGS_HEADING_STYLE + 'margin:0;' }, _('Interfaces')),
+                E('h3', { style: SETTINGS_HEADING_STYLE + 'margin:0;' }, [settingsIcon('interfaces'), _('Interfaces')]),
                 E('div', {}, [
                     E('p', {}, _('In Exclude mode, ASClash processes eligible interfaces except the selected ones. Enable automatic WAN detection if the uplink name can change.')),
                     E('p', {}, _('In Explicit mode, ASClash processes only the selected interfaces. Automatic LAN detection adds the detected bridge. Select guest networks separately if they also need proxy processing.'))
@@ -2650,7 +2645,7 @@ return view.extend({
                     scroll-margin-block:calc(var(--as-top,0px) + var(--as-nav,64px) + 12px) calc(var(--as-bottom,80px) + 12px);
                 }
                 .asclash-settings-page :focus-visible { outline:2px solid var(--as-accent);outline-offset:2px; }
-                .asclash-settings-page :is(.asclash-settings-route-node,.asclash-settings-nav) svg {
+                .asclash-settings-page :is(.asclash-settings-route-node,.asclash-settings-nav,h3) svg {
                     width:17px;height:17px;flex:none;fill:none;stroke:currentColor;
                     stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8;
                 }
@@ -2681,11 +2676,21 @@ return view.extend({
                 }
                 @container as-settings (min-width:940px) {
                     .asclash-settings-page .asclash-settings-nav button { flex:none;padding-inline:16px; }
-                    [data-category=interception] .asclash-settings-group-content:not(:has(.asclash-ifaces details[open])) {
-                        grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px;
-                    }
-                    [data-category=interception] .asclash-settings-modes { flex-wrap:wrap; }
-                    [data-category=interception] .asclash-settings-modes button { flex:1 1 26%; }
+                }
+                .asclash-settings-page .asclash-settings-nav {
+                    background:var(--as-card);border-bottom:1px solid var(--as-line);border-radius:0;
+                }
+                .asclash-settings-page .asclash-settings-nav button[aria-current] {
+                    color:var(--as-accent);background:var(--asc-selected);border-color:transparent;
+                    border-radius:5px;box-shadow:inset 0 -2px var(--as-accent);
+                }
+                .asclash-settings-page .asclash-settings-modes button[aria-pressed=true] {
+                    background:var(--asc-selected);border-color:var(--as-accent);
+                }
+                .asclash-settings-page .asc-settings-description { margin:0 0 12px;color:var(--as-muted); }
+                .asclash-settings-page h3 svg { margin-inline-end:8px;vertical-align:middle;color:var(--as-accent); }
+                .asclash-settings-page #current-status {
+                    display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:6px 18px;
                 }
                 .asclash-settings-page .asclash-settings-group {
                     padding:0;
@@ -2754,7 +2759,6 @@ return view.extend({
                 .asclash-settings-interface-options label:has(:checked) {
                     background:var(--as-card);color:var(--as-accent);box-shadow:0 1px 4px #132c4a14;
                 }
-                .asclash-ifaces:has(.asclash-settings-disclosure[open]) .asclash-iface-summary { display:none; }
                 .asclash-iface-summary { margin:4px 0 8px;overflow-wrap:anywhere; }
                 .asclash-settings-interface-options label { position:relative;text-align:center;min-width:0;padding:3px;box-sizing:border-box; }
                 .asclash-settings-interface-options input,
@@ -2832,7 +2836,7 @@ return view.extend({
                 .asclash-settings-saved-mode { color:var(--as-muted);font-size:12px; }
                 .asclash-settings-route {
                     display:flex;justify-content:center;align-items:center;gap:10px;padding:11px;
-                    background:var(--as-bg);border-radius:7px;
+                    border-block:1px solid var(--as-line);
                 }
                 .asclash-settings-route-node { display:grid;justify-items:center;gap:4px;font-size:12px;font-weight:600; }
                 .asclash-settings-route-node svg { color:var(--as-accent); }
@@ -2929,11 +2933,11 @@ return view.extend({
             { key: 'interception', short: _('Traffic'), title: _('Traffic interception'),
                 content: [proxyModeSection, interfaceSection] },
             { key: 'dns', short: 'DNS', title: _('DNS and QUIC'),
-                content: [additionalSettings.dns] },
+                content: [E('p', { class: 'asc-settings-description' }, _('Choose how LAN devices resolve names and whether to restrict QUIC.')), additionalSettings.dns] },
             { key: 'bypass', short: _('Bypass'), title: _('Traffic that bypasses the core'),
-                content: [deviceDirectSection.element, ...directSubnetsSection.cards, directSourcePortsSection.element] },
+                content: [E('p', { class: 'asc-settings-description' }, _('Select devices, networks or source ports for direct connections.')), deviceDirectSection.element, ...directSubnetsSection.cards, directSourcePortsSection.element] },
             { key: 'performance', short: _('Resources'), title: _('Performance'),
-                content: [offloadPanel, additionalSettings.storage] },
+                content: [E('p', { class: 'asc-settings-description' }, _('Configure flow offloading and storage for core files.')), offloadPanel, additionalSettings.storage] },
             { key: 'preferences', short: _('Appearance'), title: _('Interface and assistants'),
                 content: [
                     E('p', { class: 'asclash-settings-note' }, _('Applies immediately. No service restart is needed.')),

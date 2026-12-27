@@ -3197,3 +3197,12 @@ msgstr "Fake-IP 过滤器"
 
 msgid "How to apply?"
 msgstr "怎样应用？"
+
+msgid "Choose how LAN devices resolve names and whether to restrict QUIC."
+msgstr "选择局域网设备如何解析域名以及是否限制 QUIC。"
+
+msgid "Select devices, networks or source ports for direct connections."
+msgstr "选择直连的设备、网络或源端口。"
+
+msgid "Configure flow offloading and storage for core files."
+msgstr "配置流量分载和内核文件存储位置。"
