@@ -470,8 +470,9 @@ install_mihomo() {
         worker=/opt/clash/bin/asclash-kernel-install
         [ -x "$worker" ] && grep -q ASCLASH_INSTALL_BINARY "$worker" ||
             die "Пакет не поддерживает безопасную замену ядра. Обновите пакет ASClash."
-        /etc/init.d/clash transaction_state
-        case "$CLASH_WAS_RUNNING:$?" in
+        local observed=0
+        /etc/init.d/clash transaction_state || observed=$?
+        case "$CLASH_WAS_RUNNING:$observed" in
             1:3) /etc/init.d/clash start && /etc/init.d/clash transaction_state ready ||
                 die "Не удалось восстановить службу после обновления пакета" ;;
             0:0) stop_clash_for_kernel_install ;;
@@ -484,10 +485,10 @@ install_mihomo() {
         result=$(cat "/tmp/asclash-kernel-install.status-$token")
         case "$result" in
             "done|$token|") ;;
-            "pending|$token|configuration") warn "Ядро подготовлено. Проверьте конфигурацию и завершите активацию в LuCI."; return 0 ;;
+            "pending|$token|configuration") CLASH_PENDING=1; warn "Ядро подготовлено. Проверьте конфигурацию и завершите активацию в LuCI."; return 0 ;;
             *) die "Результат замены ядра не подтверждён" ;;
         esac
-        persist_mihomo_source || die "Ядро заменено, но источник не сохранён"
+        "$worker" set-repository "$MIHOMO_REPO" || die "Ядро заменено, но источник не сохранён"
         log "Ядро установлено: $MIHOMO_BINARY_VERSION"
         return 0
     fi
@@ -567,8 +568,14 @@ if [ "$CLASH_WAS_ENABLED" = "1" ] && [ -x /etc/init.d/clash ]; then
 fi
 sep
 
+CLASH_PENDING=0
 install_mihomo
 sep
+[ "$CLASH_PENDING" = 0 ] || exit 0
+if [ "$CLASH_UPGRADE" = 1 ]; then
+    log "Обновление завершено. Состояние службы сохранено."
+    exit 0
+fi
 
 log "${G}Установка завершена!${N}"
 echo ""
