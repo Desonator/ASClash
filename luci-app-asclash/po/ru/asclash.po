@@ -4431,3 +4431,9 @@ msgstr "История операций хранится в памяти до п
 
 msgid "A different executable is running"
 msgstr "Запущен другой исполняемый файл"
+
+msgid "YAML changed after activation"
+msgstr "YAML изменился после активации"
+
+msgid "Saved YAML vs last URL activation"
+msgstr "Сохранённый YAML и последняя активация по URL"

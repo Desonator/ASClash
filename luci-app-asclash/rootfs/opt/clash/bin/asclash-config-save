@@ -767,7 +767,7 @@ if [ "${1:-}" = source ]; then
             (
                 trap '' HUP
                 case "$action" in
-                    remote|remote-download) export ASCLASH_SOURCE_JOB_STATUS="$STATUS_FILE" ;;
+                    manual|remote|remote-download) export ASCLASH_SOURCE_JOB_STATUS="$STATUS_FILE" ;;
                 esac
                 result=$("$helper" config-source "$action" < "$5" 8>&- 2>&1) && result=done
                 rm -f "$5"
@@ -795,6 +795,7 @@ if [ "${1:-}" = source ]; then
                             active-schedule|active-draft|active-both) outcome="$result"; report_phase=activated ;;
                             *'previous configuration restored') outcome=rolled-back ;;
                             *'previous YAML restored'*'restart'*) outcome=rollback-service-failed ;;
+                            *'configuration rollback could not be completed'|*'could not restore previous configuration'|*'first configuration could not be removed') outcome=rollback-failed ;;
                             service-unknown) outcome=service-unknown ;;
                         esac
                         write_apply_report source "$report_phase" "$outcome" || :
@@ -938,7 +939,16 @@ case "${1:-}" in
             printf '%s\n' 'Configuration changed during source update' >&2
             exit 3
         fi
-        mv -f "$2" "$target"
+        mv -f "$2" "$target" || exit 1
+        # Optional, RAM-only evidence. Never fail an already committed operation.
+        marker=/tmp/asclash-operation-revision
+        rm -f "$marker"
+        if snapshot=$(mktemp "$marker.XXXXXX"); then
+            content_revision "$CONFIG_FILE" > "$snapshot" &&
+                [ "$(revision "$CONFIG_FILE")" = "$current" ] &&
+                mv -f "$snapshot" "$marker" || rm -f "$snapshot"
+        fi
+        exit 0
         ;;
     rollback-initial-source)
         [ "$#" -eq 2 ] || exit 2

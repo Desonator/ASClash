@@ -3413,3 +3413,9 @@ msgstr "操作历史保存在内存中，重启后清除。横线表示无记录
 
 msgid "A different executable is running"
 msgstr "正在运行其他可执行文件"
+
+msgid "YAML changed after activation"
+msgstr "激活后 YAML 已变更"
+
+msgid "Saved YAML vs last URL activation"
+msgstr "已保存的 YAML 与上次 URL 激活比较"

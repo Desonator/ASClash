@@ -67,6 +67,10 @@ expected=
 case "$mode" in
     remote)
         echo mode=remote
+        if [ -f "$history-revision" ] && read -r saved < "$history-revision" &&
+           [ "${#saved}" = 64 ] && live=$(sha256sum < "$root/config.yaml"); then
+            if [ "${live%% *}" = "$saved" ]; then echo yaml=matched; else echo yaml=changed; fi
+        fi
         updated=$(jsonfilter -i "$state" -e '@.updated') || updated=
         number updated "$updated"
         daily=$(jsonfilter -i "$state" -e '@.profile.dailyAt') || daily=
