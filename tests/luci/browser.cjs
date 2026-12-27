@@ -286,6 +286,12 @@ async function log(page) {
     await page.waitForFunction(() => typeof window.refresh === 'function');
     await page.evaluate(() => refresh());
     const output = page.locator('pre');
+    const options = page.locator('.asc-log-options');
+    assert(await options.isVisible());
+    assert(await page.locator('#asc-log-source').isHidden());
+    await options.click();
+    assert(await page.locator('#asc-log-level').isVisible());
+    await options.click();
     const quick = page.locator('.asc-log-shortcuts button');
     assert.equal(await output.locator('[data-tone=error]').count(), 10);
     await quick.nth(1).click();
@@ -310,6 +316,14 @@ async function log(page) {
         });
         assert(await output.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 3));
     }
+    await output.evaluate(el => { el.scrollTop = 0; });
+    await page.evaluate(async () => {
+        rows.push(rows[0] + ' 1', rows[0] + ' 2');
+        await refresh();
+    });
+    assert.match(await quick.last().innerText(), /2 ↓/);
+    await quick.last().click();
+    assert.doesNotMatch(await quick.last().innerText(), /↓/);
     await page.locator('.asclash-log-actions button').last().click();
     assert.equal(await page.evaluate(() => copied), await output.textContent());
 }
@@ -321,6 +335,8 @@ async function diagnostics(page) {
     await page.locator('.asclash-diagnostics-toolbar input').click();
     await filter.click();
     assert(await dns.isVisible());
+    assert(await page.locator('.asc-advice').isHidden());
+    assert.equal(await page.locator('.asclash-diagnostics-attention li:not([data-state=warning]):not([data-state=error])').count(), 0);
     assert((await dns.textContent()).includes('TCP/853 · 8 / UDP/853 · 0'));
     assert(await page.locator('#asclash-diag-network').isHidden());
     await filter.click();

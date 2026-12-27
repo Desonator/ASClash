@@ -1396,6 +1396,9 @@ return view.extend({
 				recovery.state === 'error' && recovery.event?.startsWith('dns-fallback-') ? recoveryEvent || recoveryLabel : recoveryLabel, 'events']);
 		const [dnsTone, dnsLabel] = dnsProbeStatus(dnsTargets);
 		if (dnsTargets && dnsTone !== 'ok') attention.push([dnsTone, _('DNS listener checks'), dnsLabel, 'dns']);
+		// Pending probes and unavailable readings have their own neutral status.
+		const actionable = attention.filter(([tone]) => tone === 'error' || tone === 'warning')
+			.sort(([a], [b]) => Number(b === 'error') - Number(a === 'error'));
 		const overviewItems = [
 			{ target: 'dns', title: _('DNS'), tone: dnsProblem && dnsTone !== 'error' ? 'warning' : dnsTone,
 				label: dnsProblem && dnsTone !== 'error' ? _('Needs attention') : dnsLabel, detail: _('Last router DNS test') },
@@ -1411,8 +1414,8 @@ return view.extend({
 				E('span', {}, [_('ASClash status'), statePill(serviceTone, serviceLabel)]),
 				E('span', {}, [_('Mihomo API'), statePill(apiTone, apiLabel)])
 			]),
-			attention.length ? E('ul', { class: 'asclash-diagnostics-attention' },
-				attention.map(([tone, label, detail, target]) => E('li', { 'data-state': tone }, [
+			actionable.length ? E('ul', { class: 'asclash-diagnostics-attention' },
+				actionable.map(([tone, label, detail, target]) => E('li', { 'data-state': tone }, [
 					E('a', { href: '#asclash-diag-' + target }, label), ' · ', detail
 				]))) : null,
 			E('div', { class: 'asclash-diagnostics-overview' }, overviewItems.map(({ target, title, tone, label, detail }) =>
@@ -1430,7 +1433,7 @@ return view.extend({
 			[_('Last recovery action'), recoveryEvent || _('Not checked'), recovery.eventAt]
 		].sort((left, right) => (right[2] || 0) - (left[2] || 0)).map(event => diagnosticEvent(...event)));
 		const summary = { items: overviewItems, serviceTone, apiTone, routeDetails,
-            issues: attention.filter(([tone]) => ['warning', 'error'].includes(tone)).map(entry => entry[3]), service: serviceLabel, api: apiLabel,
+            issues: actionable.map(entry => entry[3]), service: serviceLabel, api: apiLabel,
 			checkedAt: files[FILES.settings] == null ? '' : data.checkedAt,
 			mode: modeLabel, forceDns: forceDnsState, plain: fakeStatus, grouped: groupedStatus,
 			listsEvent, listsTime: listDiagnostics.cycle.time || progressTime,
@@ -1677,7 +1680,10 @@ return view.extend({
 				.asclash-diagnostics-runtime { display:flex; flex-wrap:wrap; gap:4px 14px; }
 				.asclash-diagnostics-runtime > span { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 7px; min-width:0; }
 				.asclash-diagnostics-attention {
-					margin:8px 0 0; padding:8px 10px; list-style:none; border:1px solid rgba(224,146,21,.36); background:rgba(224,146,21,.07);
+					margin:8px 0 0;padding:0;list-style:none;
+				}
+				.asclash-diagnostics-attention li {
+					border-inline-start:3px solid currentColor;padding:7px 10px;background:var(--asc-bg);
 					border-radius:10px;
 				}
 				.asclash-diagnostics-attention li + li { margin-top:4px; }
@@ -1802,7 +1808,7 @@ return view.extend({
 				lists: _('Review the last list update below.'),
 				events: _('Review recent recovery events below.')
 			};
-			advice.hidden = !issues.size;
+			advice.hidden = !issues.size || onlyIssues;
 			if (firstReport) advice.open = tones.includes('error');
 			firstReport = false;
 			tips.replaceChildren(...Array.from(issues, key =>
