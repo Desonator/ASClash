@@ -1458,7 +1458,12 @@ func sourceRevisionConflict(err error) bool {
 func commitSourceTransaction(dir, worker, statePath, stage, revision, nextRev string, current []byte, next configSourceState,
 	runCommand func(string, ...string) error) error {
 	const service = "/etc/init.d/clash"
-	running := runCommand(service, "running") == nil
+	stateErr := runCommand(service, "transaction_state")
+	running := stateErr == nil
+	var status *exec.ExitError
+	if !running && (!errors.As(stateErr, &status) || status.ExitCode() != 3) {
+		return errors.New("service-unknown")
+	}
 	if revision == "missing" && running {
 		return errors.New("could not replace a missing config while Clash is running")
 	}
@@ -1471,7 +1476,7 @@ func commitSourceTransaction(dir, worker, statePath, stage, revision, nextRev st
 		switch {
 		case runCommand(service, "restart") != nil:
 			failure = "Clash restart failed"
-		case runCommand(service, "running") != nil:
+		case runCommand(service, "transaction_state", "ready") != nil:
 			failure = "Clash was not running after restart"
 		}
 	}
@@ -1507,7 +1512,7 @@ func commitSourceTransaction(dir, worker, statePath, stage, revision, nextRev st
 		}
 		return fmt.Errorf("source apply failed (%s); configuration rollback could not be completed", failure)
 	}
-	if running && (runCommand(service, "restart") != nil || runCommand(service, "running") != nil) {
+	if running && (runCommand(service, "restart") != nil || runCommand(service, "transaction_state", "ready") != nil) {
 		return fmt.Errorf("source apply failed (%s); previous YAML restored, but Clash could not restart", failure)
 	}
 	return fmt.Errorf("source apply failed (%s); previous configuration restored", failure)

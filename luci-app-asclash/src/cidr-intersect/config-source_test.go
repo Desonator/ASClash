@@ -743,9 +743,9 @@ func TestInitialConfigSourceTransaction(t *testing.T) {
 			var didSave, didRemove bool
 			run := func(name string, args ...string) error {
 				switch args[0] {
-				case "running":
+				case "transaction_state":
 					if !tc.running {
-						return fmt.Errorf("service stopped")
+						return exec.Command("sh", "-c", "exit 3").Run()
 					}
 				case "commit-config":
 					if args[2] != "missing" {
@@ -772,5 +772,19 @@ func TestInitialConfigSourceTransaction(t *testing.T) {
 				t.Fatalf("save=%v remove=%v err=%v", didSave, didRemove, err)
 			}
 		})
+	}
+}
+
+func TestUnknownServiceDoesNotCommit(t *testing.T) {
+	dir := t.TempDir()
+	run := func(name string, args ...string) error {
+		if args[0] != "transaction_state" {
+			t.Fatalf("unexpected command %s %v", name, args)
+		}
+		return exec.Command("sh", "-c", "exit 2").Run()
+	}
+	err := commitSourceTransaction(dir, "worker", "state", "stage", "previous", "new", []byte("old"), configSourceState{Mode: "remote"}, run)
+	if err == nil || err.Error() != "service-unknown" {
+		t.Fatalf("unexpected result %v", err)
 	}
 }
