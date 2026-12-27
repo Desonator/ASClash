@@ -205,6 +205,20 @@ async function config(page) {
         });
         assert(Math.abs(offset) <= 2, 'Center YAML actions at ' + width);
     }
+    for (const width of [1280, 360]) {
+        await layout(page, width);
+        for (const selector of ['button.asclash-source-title', '.asc-filter-tools > summary', '.asclash-hints-toggle']) {
+            const toggle = page.locator(selector);
+            const arrow = () => toggle.evaluate(el => {
+                const style = getComputedStyle(el, '::after');
+                return [style.width, style.height, Math.sign(new DOMMatrix(style.transform).b)];
+            });
+            assert.deepEqual(await arrow(), ['7px', '7px', -1], selector);
+            await toggle.click();
+            assert.deepEqual(await arrow(), ['7px', '7px', 1], selector);
+            await toggle.click();
+        }
+    }
     const help = page.locator('.asclash-hints-toggle');
     const hints = page.locator('#asclash-apply-hints');
     assert(await hints.isHidden());
