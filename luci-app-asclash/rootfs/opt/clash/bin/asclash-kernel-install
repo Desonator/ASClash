@@ -210,6 +210,9 @@ install_kernel() {
                 else
                     logger -p daemon.info -t asclash-kernel-install "Kernel installed while Clash was stopped"
                 fi
+                if [ -x "$CLASH_DIR/bin/asclash-maintenance" ]; then
+                    "$CLASH_DIR/bin/asclash-maintenance" scan >/dev/null || :
+                fi
                 write_status done || :
             fi
         fi

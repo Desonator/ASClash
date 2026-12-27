@@ -1,0 +1,95 @@
+#!/bin/sh
+# Only exact, reproducible artifacts are disposable. Never recurse into a
+# dashboard, a backup or a staging tree: these can hold the only good copy.
+set -eu
+umask 077
+export LC_ALL=C
+root=/opt/clash
+report=/tmp/asclash-maintenance.last
+run=/var/run
+[ "$#" = 1 ] || exit 2
+action=$1
+case "$action" in scan|cleanup|migrate) ;; *) exit 2 ;; esac
+[ ! -L /opt ] && [ ! -L "$root" ] && cd "$root" || exit 1
+
+exec 3>>"$run/asclash-maintenance.flock"
+flock -n 3 || exit 75
+if [ "$action" != scan ]; then
+    # Postinst runs inside the package updater's lock. Never wait on a
+    # service holding a second lock during a restart.
+    if [ "$action" = cleanup ]; then
+        exec 4>>"$run/asclash-package-update.flock"
+        flock -n 4 || exit 75
+    fi
+    exec 7>>"$run/asclash-kernel-install.flock"
+    exec 8>>"$run/asclash-config-source.flock"
+    exec 9>>"$run/asclash-rules.flock"
+    flock -n 7 && flock -n 8 && flock -n 9 || exit 75
+fi
+out=$(mktemp "$report.XXXXXX")
+trap 'rm -f "$out"' EXIT
+trap 'exit 1' INT TERM HUP
+exec 5>"$out"
+removed=0
+failed=0
+record() {
+    printf '%s|%s|%s|%s\n' "$1" "$2" "$3" "$4" >&5
+}
+inspect() {
+    local path="$1" group="$2" state=review size=0 digest
+    [ -e "$path" ] || [ -L "$path" ] || return 0
+    case "$path" in *[!a-zA-Z0-9_./-]*) record review "$group" 0 '?' ; return ;; esac
+    if [ -f "$path" ] && [ ! -L "$path" ]; then
+        size=$(stat -c %s "$path") || { failed=1; return; }
+        case "$group" in
+            template)
+                if [ ! -L lib ] && [ ! -L lib/config-default.sha256 ] &&
+                   [ -f lib/config-default.sha256 ] && [ -f config.yaml ] &&
+                   [ ! -L config.yaml ] && digest=$(sha256sum "$path") &&
+                   [ "${digest%% *}" = "$(cat lib/config-default.sha256)" ]; then
+                    state=safe
+                fi ;;
+            obsolete)
+                if printf '%s\n' "$path" | grep -Eq '^lst/mrs_cache/v1_(ipcidr|classical)_([a-f0-9]{32}|[a-f0-9]{64})\.txt$'; then
+                    state=safe
+                fi ;;
+            temporary)
+                case "$path" in
+                    lst/mrs_cache/.conversion.??????)
+                        case "${path##*.}" in *[!a-zA-Z0-9]*) ;; *) state=safe ;; esac ;;
+                esac ;;
+        esac
+    fi
+    if [ "$state" = safe ] && [ "$action" != scan ]; then
+        if rm -f "$path"; then
+            removed=$((removed + size))
+            return
+        fi
+        failed=1
+    fi
+    record "$state" "$group" "$size" "$path"
+}
+for path in config.yaml.apk-new config.yaml-opkg config.yaml.opkg-dist config.yaml.opkg-new; do
+    inspect "$path" template
+done
+for path in .config.yaml.upgrade.* .config-upgrade-conflict.* .config-save.* \
+    .asclash-config.* config.yaml.tmp-* .core-apply.*; do
+    inspect "$path" config
+done
+for path in .ui-upgrade .ui-upgrade.* .ui-upgrade-conflicts.*; do
+    inspect "$path" dashboard
+done
+if [ ! -L bin ]; then
+    for path in bin/.kernel-install.* bin/.kernel-pending.previous bin/clash.??????; do
+        inspect "$path" kernel
+    done
+fi
+if [ ! -L lst ] && [ ! -L lst/mrs_cache ]; then
+    for path in lst/mrs_cache/v1_*.txt; do inspect "$path" obsolete; done
+    for path in lst/mrs_cache/.conversion.*; do inspect "$path" temporary; done
+fi
+printf 'result|%s|%s|%s\n' "$(date +%s)" "$removed" "$failed" >&5
+exec 5>&-
+[ ! -d "$report" ] && mv -f "$out" "$report" || exit 1
+cat "$report"
+exit "$failed"
