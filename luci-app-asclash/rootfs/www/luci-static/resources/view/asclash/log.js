@@ -123,7 +123,7 @@ return view.extend({
             const labels = [_('All'), _('Warnings'), _('Errors')];
             quick.forEach((btn, i) => {
                 btn.textContent = labels[i] + ' · ' + [matches.length, warnings, errors][i];
-                btn.setAttribute('data-active', String(level.value === ['all', 'warnings', 'error'][i]));
+                btn.setAttribute('aria-pressed', String(level.value === ['all', 'warnings', 'error'][i]));
             });
             const filtered = matches.filter(row => {
                 if (level.value === 'normal') return row.level !== 'debug' && row.level !== 'trace';
@@ -238,8 +238,8 @@ return view.extend({
                     font:var(--asc-title);
                 }
                 .asclash-log-title h2::before {
-                    content:">_"; display:grid; place-items:center; width:28px; height:28px;
-                    font:700 13px monospace; border-radius:10px; color:var(--log-accent); background:var(--log-bg);
+                    content:""; width:21px; height:21px; background:var(--log-accent);
+                    mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='4' width='20' height='16' rx='3'/%3E%3Cpath d='M6 9l3 3-3 3m6 0h5'/%3E%3C/svg%3E") center/contain no-repeat;
                 }
                 .asclash-log-state {
                     display:inline-flex; align-items:center; gap:6px; padding:4px 9px; border-radius:14px;
@@ -285,9 +285,15 @@ return view.extend({
                 }
                 .asclash-log [data-tone=error] { color:var(--log-error); }
                 .asclash-log [data-tone=warning] { color:var(--log-warn); }
-                .asc-log-shortcuts { display:flex;gap:4px;flex-wrap:wrap;margin:0 0 6px;padding:4px;background:var(--log-bg);border-radius:7px; }
+                .asc-log-shortcuts { display:flex;gap:4px;flex-wrap:wrap;margin:8px 0;padding:6px 0;border-top:1px solid var(--log-edge); }
                 .asclash-log .asc-log-shortcuts .btn { font-size:13px;padding:5px 8px;flex:auto;background:transparent;border-color:transparent; }
-                .asclash-log .asc-log-shortcuts .btn:is([data-active=true],[aria-checked=true]) { background:var(--log-card);color:var(--log-accent);border-color:var(--log-edge); }
+                .asclash-log .asc-log-shortcuts .btn:is([aria-pressed=true],[aria-checked=true]) {
+                    background:var(--asc-selected);color:var(--log-accent);box-shadow:inset 0 -2px currentColor;
+                }
+                @container as-log (min-width:801px) {
+                    .asclash-log .asc-log-shortcuts .btn { flex:none;padding-inline:12px; }
+                    .asclash-log .asc-log-shortcuts [role=switch] { margin-inline-start:auto; }
+                }
                 @container (max-width:480px) { .asclash-log .asc-log-shortcuts .btn { padding:4px; } }
                 .asclash-log pre button { grid-area:1/2;width:30px;height:28px;vertical-align:middle;cursor:pointer;background:none;border:0;color:inherit;padding:0; }
                 .asclash-log pre button::before { content:'⧉'; }
@@ -295,8 +301,8 @@ return view.extend({
                 .asclash-log pre {
                     box-sizing:border-box; width:100%; height:clamp(280px,60vh,900px); overflow:auto;
                     white-space:pre-wrap; overflow-wrap:anywhere; word-break:normal; margin:0; padding:0;
-                    border:0;border-top:1px solid var(--log-edge);border-radius:0;background:var(--log-card);
-                    color:var(--log-ink); font:13px/1.5 ui-monospace,Consolas,monospace; text-align:left;
+                    border:0;border-top:1px solid var(--log-edge);border-radius:0;background:transparent;
+                    color:var(--log-ink); font:14px/1.55 ui-monospace,Consolas,monospace; text-align:left;
                 }
                 @container as-log (max-width:800px) {
                     .asclash-log-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
