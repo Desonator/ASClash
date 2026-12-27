@@ -672,7 +672,12 @@ Before upgrading, back up `/opt/clash/config.yaml`, `/opt/clash/settings` and cu
 
 ### File maintenance
 
-Open **Diagnostics → File maintenance** to view the last report from `/tmp/asclash-maintenance.last`. Select **Scan files** and expand the groups. The size estimate covers removable files only. Backup directories are never scanned recursively. **Remove safe files** is disabled while checking or when no eligible files were found.
+Open **Diagnostics → File maintenance**. LuCI reads the cached report from `/tmp/asclash-maintenance.last`. Select **Scan files** to update it and expand a group to inspect files. **Remove safe files** is available only when eligible files exist. Each file is checked again before deletion.
+
+- **Current status** shows the latest check time, files retained for review and the estimated removable size.
+- **Automatic cleanup** during package installation and **Manual cleanup** each keep their own latest result, date, file count, total size and removal categories. Scanning preserves both results.
+- **Operation log** lists the last 12 scans and cleanups, newest first. If cleanup failed, only successful deletions count towards its totals. A busy lock leaves the previous report intact. The log and the latest results stay in RAM until the router reboots.
+- **Space used in /opt/clash** groups allocated disk blocks by category. When generating the report, `du` counts backup directories without reading file contents, following symlinks or crossing filesystem boundaries. The core and scripts contribute to total usage but are excluded from removable space. Compression and filesystem allocation can make changes in free space differ from the reported size of removed files.
 
 Manual package installation and the built-in updater run the same maintenance step. It only removes verified package template copies, obsolete v1 MRS cache entries and conversion scratch files in `lst/mrs_cache`. If another operation is active, retry later. The first service start after reboot and successful core installations refresh the report without a background daemon.
 
