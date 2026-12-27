@@ -931,18 +931,20 @@ function createFlowOffloadControls() {
         settingsFaq('flow-offload-faq',
             E('h4', { id: 'asclash-flow-offload-title', style: SETTINGS_SUBHEADING_STYLE + 'margin:0;' }, _('Flow offload')),
             E('div', {}, [
+                E('p', {}, _('Flow offload accelerates forwarded traffic and changes the router-wide OpenWrt firewall setting. In ASClash, enable it only when using Fake-IP with an explicit fake-ip-filter-mode: blacklist, whitelist, or rule. In other modes, including Fake-IP without an explicit filter mode, choose Disabled so acceleration does not bypass ASClash interception rules.')),
                 E('p', {}, _('Flow offload reduces CPU work for established forwarded connections. Software offload uses the Linux fast path. Hardware offload can use the router’s network hardware, where supported.')),
                 E('p', {}, _('An already offloaded connection can keep using the previous path after firewall rules change. Reconnect the client application to test the new rules.')),
                 E('p', {}, _('Check support validates the firewall and tests a flowtable without applying it. To confirm hardware acceleration, observe a forwarded connection after enabling it.')),
                 E('p', {}, _('The selector starts at the mode configured in OpenWrt. After testing a new mode, confirm it within 45 seconds to save it.'))
             ])),
-        E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE }, _('Flow offload accelerates forwarded traffic and changes the router-wide OpenWrt firewall setting. In ASClash, enable it only when using Fake-IP with an explicit fake-ip-filter-mode: blacklist, whitelist, or rule. In other modes, including Fake-IP without an explicit filter mode, choose Disabled so acceleration does not bypass ASClash interception rules.')),
+        E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE }, _('Offload affects all devices. Check Fake-IP compatibility before enabling it.')),
         E('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center' }, [mode, check, apply, confirm, preview]),
         result.element
     ]);
 
     function setPreview(text) {
         preview.textContent = text;
+        preview.dataset.match = status && status.configured === status.active && mode.value === status.configured && !busy ? 'yes' : 'unknown';
     }
 
     function updateStatus() {
@@ -1394,13 +1396,14 @@ function renderSettingsLayout(sections, footer) {
                 activate(index);
                 categories[index].scrollIntoView({ block: 'start' });
             }
-        }, [settingsIcon(key), ...(key === 'preferences' ? [E('span', { class:'asc-wide-label' }, _('Interface')), E('span', { class:'asc-short-label' }, short)] : [E('span', {}, short || title)])]));
+        }, [settingsIcon(key), ...(key === 'preferences' ? [E('span', { class:'asc-wide-label' }, _('Advanced settings')), E('span', { class:'asc-short-label' }, short)] : [E('span', {}, short || title)])]));
     const navigation = E('nav', { class: 'asclash-settings-nav', 'aria-label': _('Settings sections') }, links);
     const page = E('div', { class: 'asclash-settings-page' }, [
         E('div', { class: 'asc-settings-layout' }, [navigation, ...categories]),
         panels[panels.length - 1], footer
     ]);
     function activate(index) {
+        page.dataset.section = sections[index].key;
         categories.forEach((panel, i) => {
             panel.hidden = i !== index;
             if (i === index) links[i].setAttribute('aria-current', 'location');
@@ -1444,13 +1447,15 @@ function renderSettingsLayout(sections, footer) {
 function revealSettingsField(field) {
     const group = field.closest('[data-category]');
     if (group?.hidden) group.dispatchEvent(new Event('asclash-reveal'));
+    const fold = field.closest('details.asc-fold');
+    if (fold) fold.open = true;
     field.focus();
     field.scrollIntoView?.({ block: 'center' });
 }
 
 function renderQuicPolicyStatus(container, saved, active) {
     const policyLabel = blocked => blocked ? _('QUIC blocked') : _('QUIC allowed');
-    const rows = [
+    const rows = active === saved ? [E('span', {}, _('Saved and active: %s').format(policyLabel(active)))] : [
         E('span', {}, _('Saved QUIC policy: %s').format(policyLabel(saved))),
         E('span', {}, _('Last firewall check: %s').format(active === null ? _('Not checked') : policyLabel(active)))
     ];
@@ -1635,7 +1640,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
     });
     function renderSubnets() {
         list.replaceChildren(...subnets.map(entry => bypassChip(
-            E('code', { style: 'overflow-wrap:anywhere;min-width:0;' }, entry),
+            E('code', { 'data-default':String(DEFAULT_DIRECT_SUBNETS.split(',').includes(entry)), style: 'overflow-wrap:anywhere;min-width:0;' }, entry),
             _('Remove subnet %s').format(entry),
             () => {
                 subnets = subnets.filter(subnet => subnet !== entry);
@@ -1690,7 +1695,7 @@ function createDirectSubnetsSection(value, savedUrl, settingsBaseline) {
     renderSubnets();
     const url = E('input', {
         id: 'asclash-direct-subnets-url', type: 'url', class: 'cbi-input-text',
-        placeholder: 'https://github.com/owner/repo/blob/main/direct-subnets.txt',
+        placeholder: 'https://github.com/…/list.txt',
         style: 'flex:1 1 20rem;min-width:0;max-width:100%;'
     });
     const cacheAlert = view_asclash_utils.createInlineAlert(view_asclash_utils.isLightTheme());
@@ -1992,7 +1997,11 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         exceptions,
         E('div', { style: cardDescStyle }, _('Separate addresses with commas. Reserve each IP in DHCP. Proxy rules still apply.'))
     ]);
-    const syncEncrypted = () => { encryptedDetails.hidden = encryptedPolicy.value === 'false'; };
+    const openDns = E('div', { style: cardDescStyle }, _('Port 853 is open to Private DNS and VPN clients.'));
+    const syncEncrypted = () => {
+        encryptedDetails.hidden = encryptedPolicy.value === 'false';
+        openDns.hidden = !encryptedDetails.hidden;
+    };
     encryptedPolicy.addEventListener('change', syncEncrypted);
     syncEncrypted();
     dns.appendChild(E('div', { style: cardStyle }, [
@@ -2004,9 +2013,10 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
                 E('p', {}, _('Blocks external IPv4 DoT and DoQ on port 853 for clients on the detected LAN bridge, including its Wi-Fi clients. Devices selected for direct access and the router itself are exempt.')),
                 E('p', {}, _('Use with forced DNS to route ordinary DNS to the router. Clients with a strict Private DNS provider may lose DNS access until they change their settings. This option does not block DoH or IPv6.'))
             ])),
-        encryptedPolicy, encryptedDetails
+        encryptedPolicy, openDns, encryptedDetails
     ]));
     dns.appendChild(wanDnsRow);
+    dns.appendChild(E('h3', { class: 'asc-subhead' }, _('Connection control')));
     const quicStatus = E('div', { class: 'asclash-settings-note asclash-settings-policy', role: 'status' });
     dns.appendChild(E('div', { style: cardStyle }, [
         blockQuicLabel,
@@ -2056,7 +2066,25 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
     smartWeightsCheckbox.disabled = !smartGroupNames?.length;
     if (!smartWeightsCheckbox.disabled)
         smartWeightsLabel.appendChild(bindInstantPreference(smartWeightsCheckbox, 'smart-weights', _('Could not save Smart group weights visibility.')));
+    settingsContainer.appendChild(E('h3', { class:'asc-subhead' }, _('Display')));
     settingsContainer.appendChild(smartWeightsLabel);
+    const diagnosticsToggle = E('input', { type: 'checkbox', id: 'show_diagnostics_tab' });
+    diagnosticsToggle.checked = diagnosticsVisible !== false;
+    diagnosticsToggle.disabled = diagnosticsVisible === null;
+    const diagnosticsFeedback = bindInstantPreference(diagnosticsToggle, 'diagnostics-tab',
+        _('Could not change the Diagnostics tab visibility.'), (visible, feedback) => {
+            updateDiagnosticsMenu(visible);
+            if (visible) feedback.append(' ', E('a', { href: L.url('admin', 'services', 'asclash', 'diagnostics') }, _('Open Diagnostics')));
+        });
+    settingsContainer.appendChild(E('div', { style: cardStyle }, [
+        E('label', { for: diagnosticsToggle.id, style: cardHeaderStyle }, [
+            diagnosticsToggle, E('span', {}, _('Show the Diagnostics tab'))
+        ]),
+        E('div', { style: cardDescStyle },
+            _('Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash.')),
+        diagnosticsFeedback
+    ]));
+    settingsContainer.appendChild(E('h3', { class:'asc-subhead' }, _('Subscriptions')));
 
     setTimeout(() => {
         blockQuicCheckbox.checked = blockQuic;
@@ -2085,7 +2113,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         ]),
         E('div', { style: cardDescStyle }, sourceState?.mode === 'remote'
             ? _('Activate the local configuration before disabling URL downloads.')
-            : _('Applies immediately. No service restart is needed.')),
+            : ''),
         sourceFeedback
     ]));
     const profileToggle = E('input', { type: 'checkbox', id: 'show_subscription_profile' });
@@ -2123,6 +2151,7 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         ])
     ]);
     strategy.hidden = !assistant.checked;
+    settingsContainer.appendChild(E('h3', { class:'asc-subhead' }, _('Editor assistants')));
     const assistantFeedback = bindInstantPreference(assistant, 'fakeip-assistant', saveError, enabled => { strategy.hidden = !enabled; });
     const strategyFeedback = bindInstantPreference(captureRest, 'fakeip-capture-rest', saveError);
     settingsContainer.appendChild(E('div', { style: cardStyle }, [
@@ -2134,22 +2163,6 @@ function createAdditionalSettings(blockQuic, forceDnsRedirect, useTmpfsRules, sh
         strategy,
         assistantFeedback,
         strategyFeedback
-    ]));
-    const diagnosticsToggle = E('input', { type: 'checkbox', id: 'show_diagnostics_tab' });
-    diagnosticsToggle.checked = diagnosticsVisible !== false;
-    diagnosticsToggle.disabled = diagnosticsVisible === null;
-    const diagnosticsFeedback = bindInstantPreference(diagnosticsToggle, 'diagnostics-tab',
-        _('Could not change the Diagnostics tab visibility.'), (visible, feedback) => {
-            updateDiagnosticsMenu(visible);
-            if (visible) feedback.append(' ', E('a', { href: L.url('admin', 'services', 'asclash', 'diagnostics') }, _('Open Diagnostics')));
-        });
-    settingsContainer.appendChild(E('div', { style: cardStyle }, [
-        E('label', { for: diagnosticsToggle.id, style: cardHeaderStyle }, [
-            diagnosticsToggle, E('span', {}, _('Show the Diagnostics tab'))
-        ]),
-        E('div', { style: cardDescStyle },
-            _('Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash.')),
-        diagnosticsFeedback
     ]));
     return { dns, storage, preferences: settingsContainer, quicStatus };
 }
@@ -2843,6 +2856,14 @@ return view.extend({
                 #asclash-settings-interception :is(#auto-detect-container,#interface-selector) {
                     padding:0;margin:10px 0 0;background:none;border:0;box-shadow:none;
                 }
+                .asclash-settings-page .asc-fold > div { padding:10px 12px; }
+                .asclash-settings-page .asc-fold svg { width:18px;height:18px;color:var(--asc-accent); }
+                .asclash-settings-page .asc-count { font:var(--asc-control);color:var(--asc-accent); }
+                .asclash-settings-page .asclash-bypass-chip:has([data-default=false]) { color:var(--asc-ok);background:var(--asc-surface); }
+                .asclash-settings-page [data-match=yes] { color:var(--asc-ok); }
+                .asclash-settings-page[data-section=preferences] #asclash-settings-apply:has([data-idle=true]) { position:static; }
+                .asclash-settings-page[data-section=preferences] #asclash-settings-apply:has([data-idle=true]) .btn { flex:none;background:transparent;color:var(--asc-muted); }
+                .asclash-settings-page .asclash-settings-route { max-width:740px;margin-inline:auto; }
                 .asclash-settings-saved-mode { color:var(--as-muted);font-size:var(--asc-caption-size); }
                 .asclash-settings-route {
                     display:flex;justify-content:center;align-items:center;gap:10px;padding:11px;
@@ -2945,16 +2966,31 @@ return view.extend({
                     transform:rotate(45deg);
                 }
             `);
+        const bypassPanels = [
+            [_('Devices'), 'client', deviceDirectSection.element],
+            [_('Subnets'), 'interfaces', directSubnetsSection.cards[0]],
+            [_('GitHub sources'), 'core', directSubnetsSection.cards[1]],
+            [_('Client ports'), 'interception', directSourcePortsSection.element]
+        ].map(([title, icon, node], i) => {
+            const count = E('span', { class:'asc-count' });
+            const panel = E('details', { class:'asc-fold' }, [
+                E('summary', {}, [settingsIcon(icon), title, count]), node
+            ]);
+            if (i === 3) node.prepend(E('p', { class:'asc-settings-description' },
+                _('The source port belongs to the client, not the destination server.')));
+            panel.open = i < 2;
+            return panel;
+        });
         const page = renderSettingsLayout([
             { key: 'interception', short: _('Traffic'), title: _('Traffic interception'),
                 content: [proxyModeSection, interfaceSection] },
             { key: 'dns', short: 'DNS', title: _('DNS and QUIC'),
-                content: [E('p', { class: 'asc-settings-description' }, _('Choose how LAN devices resolve names and whether to restrict QUIC.')), additionalSettings.dns] },
+                content: [E('p', { class: 'asc-settings-description' }, _('Choose how LAN devices resolve names and whether to restrict QUIC.')), E('h3', { class: 'asc-subhead' }, _('DNS handling')), additionalSettings.dns] },
             { key: 'bypass', short: _('Bypass'), title: _('Traffic that bypasses the core'),
-                content: [E('p', { class: 'asc-settings-description' }, _('Select devices, networks or source ports for direct connections.')), deviceDirectSection.element, ...directSubnetsSection.cards, directSourcePortsSection.element] },
+                content: [E('p', { class: 'asc-settings-description' }, _('Select devices, networks or source ports for direct connections.')), ...bypassPanels] },
             { key: 'performance', short: _('Resources'), title: _('Performance'),
                 content: [E('p', { class: 'asc-settings-description' }, _('Configure flow offloading and storage for core files.')), offloadPanel, additionalSettings.storage] },
-            { key: 'preferences', short: _('Appearance'), title: _('Interface and assistants'),
+            { key: 'preferences', short: _('More'), title: _('Advanced settings'),
                 content: [
                     E('p', { class: 'asclash-settings-note' }, _('Applies immediately. No service restart is needed.')),
                     additionalSettings.preferences
@@ -3073,6 +3109,11 @@ return view.extend({
         function updateDraft() {
             if (!baseline) return;
             const current = snapshot();
+            proxyModeSection.querySelector('.asclash-settings-saved-mode').hidden =
+                current.controls[fields.indexOf(proxyModeSelectForTun)] === baseline.controls[fields.indexOf(proxyModeSelectForTun)];
+            const counts = [current.devices.length, current.nets.length,
+                uniqueGithubSubnetLists(directSubnetsSection.requestedUrl()).length, current.ports.length];
+            bypassPanels.forEach((panel,i) => { panel.querySelector('.asc-count').textContent = String(counts[i]); });
             const dirty = JSON.stringify(current) !== savedKey ||
                 directSubnetsSection.hasDraft() || !!directSourcePortsSection.input.value.trim();
             discard.hidden = !dirty;

@@ -312,6 +312,14 @@ async function settings(page) {
     const get = (s) => page.locator(s),
         click = (s) => get(s).first().click();
     const nav = page.locator('.asclash-settings-nav button');
+    await nav.last().click();
+    assert.equal(await page.locator('[data-category=preferences] .asc-subhead').count(), 3);
+    await nav.nth(2).click();
+    const groups = page.locator('[data-category=bypass] .asc-fold');
+    assert.equal(await groups.count(), 4);
+    await groups.last().locator('summary').click();
+    assert(await groups.last().evaluate(el => el.open));
+    await nav.first().click();
     const apply = page.locator('#asclash-settings-apply');
     for (const width of widths) {
         for (const index of [0, 1, 2, 3, 4]) {
@@ -429,6 +437,7 @@ async function settings(page) {
     await click('.asclash-settings-nav button:nth-child(3)');
     assert((await get('.asclash-bypass-chip').count()) > 0);
     await get('#asclash-direct-subnets').fill('invalid');
+    await groups.nth(1).locator('summary').click();
     await click('.asclash-settings-nav button');
     await click('#asclash-settings-apply .asclash-settings-action-button');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'asclash-direct-subnets');

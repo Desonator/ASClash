@@ -4506,3 +4506,42 @@ msgstr "С предупреждениями"
 
 msgid "Checks with errors"
 msgstr "С ошибками"
+
+msgid "More"
+msgstr "Ещё"
+
+msgid "Advanced settings"
+msgstr "Дополнительно"
+
+msgid "Display"
+msgstr "Отображение"
+
+msgid "Subscriptions"
+msgstr "Подписки"
+
+msgid "Editor assistants"
+msgstr "Помощники редактора"
+
+msgid "DNS handling"
+msgstr "Обработка DNS"
+
+msgid "Connection control"
+msgstr "Управление соединениями"
+
+msgid "Port 853 is open to Private DNS and VPN clients."
+msgstr "ASClash не блокирует порт 853 для Private DNS и VPN-клиентов."
+
+msgid "Saved and active: %s"
+msgstr "Сохранено и действует · %s"
+
+msgid "GitHub sources"
+msgstr "Источники GitHub"
+
+msgid "Client ports"
+msgstr "Порты клиента"
+
+msgid "The source port belongs to the client, not the destination server."
+msgstr "Укажите порт, с которого устройство отправляет трафик. Порт сервера назначения здесь не учитывается."
+
+msgid "Offload affects all devices. Check Fake-IP compatibility before enabling it."
+msgstr "Ускорение влияет на все устройства. Перед включением проверьте совместимость с Fake-IP в справке."
