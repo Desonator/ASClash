@@ -228,7 +228,7 @@ return view.extend({`
         };
         const api = load(mocks);
         window.yaml =
-            '# ASClash · AX6S\nmode: rule\nlog-level: info\nipv6: false\n\ndns:\n  enable: true\n  listen: 127.0.0.1:1053\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n  nameserver:\n    - https://dns.example/dns-query\n\ntun:\n  enable: true\n  device: clash-tun\n  auto-route: false\n  auto-redirect: false\n  auto-detect-interface: false\n\nrules:\n  - DOMAIN-SUFFIX,example.org,DIRECT\n  - MATCH,PROXY\n';
+            '# ASClash · AX6S\nmode: rule\nlog-level: info\nipv6: false\n\ndns:\n  enable: true\n  listen: 127.0.0.1:7874\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n  nameserver:\n    - https://dns.example/dns-query\n\ntun:\n  enable: true\n  device: clash-tun\n  auto-route: false\n  auto-redirect: false\n  auto-detect-interface: false\n\nrules:\n  - DOMAIN-SUFFIX,example.org,DIRECT\n  - MATCH,PROXY\n';
         const state = {
             mode: 'manual',
             urlEnabled: true,

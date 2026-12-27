@@ -4209,3 +4209,18 @@ msgstr "Журнал пуст."
 
 msgid "LAN traffic"
 msgstr "Трафик LAN"
+
+msgid "Local file"
+msgstr "Локальная"
+
+msgid "From URL"
+msgstr "По URL"
+
+msgid "Check the proposed domain list before adding it to your draft."
+msgstr "Проверьте список доменов перед добавлением в черновик."
+
+msgid "Fake-IP filter"
+msgstr "Фильтр Fake-IP"
+
+msgid "How to apply?"
+msgstr "Как применить?"

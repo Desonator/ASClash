@@ -270,8 +270,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const urlEnabled = state.urlEnabled === true || state.mode === 'remote';
     let mode = urlEnabled ? state.mode : 'manual';
     const modeButtons = [
-        ['manual', _('Local configuration')],
-        ['remote', _('Configuration from URL')]
+        ['manual', _('Local file')],
+        ['remote', _('From URL')]
     ].map(([value, label]) => E('button', { type: 'button', class: 'btn', click: () => {
         if (busy || mode === value) return;
         mode = value;
@@ -581,7 +581,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     ]);
     const heading = urlEnabled || state.profileVisible !== false ? toggle
         : E('div', { class: 'asclash-source-title' }, Array.from(toggle.children).slice(1));
-    const source = E('section', { class: 'asclash-config-card' }, [
+    const source = E('section', { class: 'asclash-config-card asc-source-layout' }, [
         E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [heading, faq.button]),
         faq.panel,
         ...(urlEnabled ? [E('div', { class: 'asclash-source-switch', role: 'group',
@@ -998,8 +998,9 @@ return view.extend({
             click: () => {
                 const open = hintsToggle.getAttribute('aria-expanded') === 'true';
                 hintsToggle.setAttribute('aria-expanded', String(!open));
+                hints.hidden = open;
             }
-        }, _('How should I apply changes?'));
+        }, [symbol('M12 22a10 10 0 1 0 0-20 10 10 0 1 0 0 20M12 11v5m0-9v1'), _('How to apply?')]);
         const remoteNotice = E('div', { class: 'asclash-remote-note' });
         const hints = E('div', { class: 'asclash-config-hints', id: 'asclash-apply-hints' }, additionalLocalButtons.length ? [
             ...(installed.kind === 'meow' ? [] : [E('div', {}, [
@@ -1011,7 +1012,8 @@ return view.extend({
                 _('Listeners, TUN, Fake-IP mode or interception. Connections must reconnect.')
             ])
         ] : _('Save a draft for later, or make it active to apply the changes.'));
-        const localNotice = E('div', {}, additionalLocalButtons.length ? [hintsToggle, hints] : [hints]);
+        const localNotice = E('div', {}, [hints]);
+        if (additionalLocalButtons.length) hints.hidden = true;
         remoteNotice.hidden = !remoteActive;
         localNotice.hidden = remoteActive;
         const editorTitle = E('h3', { class: 'asclash-editor-title' });
@@ -1197,10 +1199,11 @@ return view.extend({
         }
         fakeIPMode.addEventListener('change', () => { if (fakeIPBase !== null) showFakeIPPreview(); });
         const fakeIPActions = E('details', { class: 'asc-filter-tools' }, [
-            E('summary', {}, _('Fake-IP filter preview')),
+            E('summary', {}, _('Fake-IP filter')),
+            E('small', {}, _('Check the proposed domain list before adding it to your draft.')),
             E('div', { class: 'asclash-editor-actions' }, [fakeIPPreview, fakeIPMode])
         ]);
-        fakeIPActions.open = window.innerWidth > 800;
+        fakeIPActions.querySelector('summary').prepend(symbol('M3 5h18l-7 8v6l-4 2v-8z'));
         fakeIPActions.hidden = !sourceState.fakeIPAssistant || editorMode !== 'manual';
         function symbol(pathData) {
             const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1255,6 +1258,33 @@ return view.extend({
                     display:flex;align-items:center;gap:10px;width:100%;min-width:0;padding:0;border:none;background:none;
                     text-align:start;white-space:normal;color:inherit;box-shadow:none;text-shadow:none;font:inherit;
                 }
+                .asclash-config .asc-source-layout {
+                    border-block:1px solid var(--cfg-edge);padding-block:10px;
+                    display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px;align-items:center;
+                }
+                .asc-source-layout > :not(:first-child,.asclash-source-switch) { grid-column:1/-1; }
+                .asc-source-layout > div:first-child { grid-column:2;grid-row:1;justify-self:end;max-width:100%; }
+                .asc-source-layout:not(:has(.asclash-source-switch)) > div:first-child { grid-column:1/-1;justify-self:stretch; }
+                .asc-source-layout .asclash-source-switch { grid-column:1;grid-row:1;margin:0; }
+                .asclash-config .asclash-config-hints[hidden],.asclash-config .asclash-hints-toggle[hidden] { display:none; }
+                .asc-filter-tools summary .asclash-config-symbol { display:inline-grid;vertical-align:middle;margin-inline:5px; }
+                .asclash-config .asc-filter-tools summary { font-weight:500; }
+                .asclash-config .asclash-config-buttons { justify-content:flex-end; }
+                .asclash-config .asclash-editor-header { gap:10px 15px; }
+                .asclash-config .asclash-editor-header:has(.asc-filter-tools[open]) .asc-filter-tools {
+                    order:5;flex-basis:100%;margin:0;padding-block:6px;border-top:1px solid var(--cfg-edge);
+                }
+                .asc-filter-tools small { display:block;margin-bottom:8px;color:var(--asc-muted); }
+                .asclash-config .asc-yaml-panel summary { font-weight:500;color:var(--cfg-sub); }
+                .asclash-config .asc-yaml-tools { margin:5px 0 12px; }
+                .asclash-config #editor .ace_gutter { background:var(--cfg-bg);color:var(--cfg-sub); }
+                .asclash-config .ace_editor.ace_dark :is(.ace_meta,.ace_keyword,.ace_variable) { color:var(--cfg-blue); }
+                @container as-config (max-width:660px) {
+                    .asclash-config .asc-source-layout { display:flex;flex-direction:column;align-items:stretch; }
+                    .asc-source-layout .asclash-source-switch { order:-1; }
+                    .asclash-config .asc-filter-tools:not([open]) { flex:0 1 auto;margin-inline-start:0; }
+                    .asclash-config .asclash-editor-header { gap:4px 10px; }
+                }
                 .asclash-config button.asclash-source-title { cursor:pointer; }
                 .asclash-source-title .asclash-config-symbol { color:var(--cfg-sub); }
                 .asclash-source-marker { order:1;margin-left:auto;color:var(--cfg-sub); }
@@ -1285,7 +1315,7 @@ return view.extend({
                 .asclash-editor-title { min-width:0;overflow-wrap:anywhere; }
                 .asclash-config .asclash-edit-state { color:var(--cfg-warn);font-size:12px;font-weight:600; }
                 .asclash-config .asclash-hints-toggle {
-                    display:none;color:var(--cfg-blue);font:500 13px/1.4 system-ui,sans-serif;
+                    display:inline-flex;align-items:center;gap:6px;color:var(--cfg-blue);font:500 13px/1.4 system-ui,sans-serif;
                     border:0;background:transparent;cursor:pointer;min-height:42px;padding:0;text-align:start;
                 }
                 .asclash-hints-toggle::after { content:' ▾'; }
@@ -1344,8 +1374,6 @@ return view.extend({
                 }
                 @container as-config (max-width:480px) {
                     .asclash-config .asclash-config-service .btn:first-child { flex-basis:100%; }
-                    .asclash-config .asclash-hints-toggle { display:block; }
-                    .asclash-config .asclash-hints-toggle[aria-expanded=false] + .asclash-config-hints { display:none; }
                     .asclash-config .asclash-config-hints { gap:5px; }
                     .asclash-config .asclash-editor-header { margin-bottom:3px; }
                     .asclash-config #editor { height:clamp(230px,48dvh,600px); }
@@ -1465,7 +1493,8 @@ return view.extend({
                 symbol('M8 6l-6 6 6 6m8-12 6 6-6 6M14 3l-4 18'),
                 E('div', {}, [editorTitle, editStatus]),
                 view_asclash_utils.createExpandButton('YAML', () => editorSection.querySelector('#editor'), () => editor?.resize(true), [], tools),
-                fakeIPActions
+                fakeIPActions,
+                ...(additionalLocalButtons.length ? [hintsToggle] : [])
             ]),
             localNotice, remoteNotice, fakeIPNotice, tools,
             E('div', { id: 'editor' })
@@ -1497,6 +1526,7 @@ return view.extend({
                 : _('Copy the URL configuration to the local editor to start a draft.');
             remoteNotice.hidden = !remote;
             localNotice.hidden = remote;
+            hintsToggle.hidden = remote;
             if (editor) {
                 if (remote) {
                     if (remoteYaml && remoteSession?.getValue() !== remoteYaml) remoteSession = null;
@@ -1544,7 +1574,7 @@ return view.extend({
                 E('div', { class: 'asclash-config-heading' }, [
                     symbol('M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h4'),
                     E('div', {}, [
-                        E('h2', {}, _('Clash Configuration')),
+                        E('h2', {}, _('Configuration')),
                         E('small', {}, [coreIdentity.coreIcon(installed.kind), ' ', kernelLabel])
                     ])
                 ]),

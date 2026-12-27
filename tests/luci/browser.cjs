@@ -141,6 +141,13 @@ async function fullscreen(page, area, edit) {
 }
 
 async function config(page) {
+    const help = page.locator('.asclash-hints-toggle');
+    const hints = page.locator('#asclash-apply-hints');
+    assert(await hints.isHidden());
+    await help.click();
+    assert(await hints.isVisible());
+    await help.click();
+    assert(await hints.isHidden());
     const area = page.locator('#editor.ace_editor');
     await area.waitFor();
     const tools = page.locator('.asc-yaml-panel');
