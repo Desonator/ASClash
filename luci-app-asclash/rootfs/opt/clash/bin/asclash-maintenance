@@ -31,8 +31,10 @@ trap 'rm -f "$out"' EXIT
 trap 'exit 1' INT TERM HUP
 exec 5>"$out"
 removed=0
+templates=0 obsolete=0 temporary=0 safe=0 review=0
 failed=0
 record() {
+    if [ "$1" = safe ]; then safe=$((safe + 1)); else review=$((review + 1)); fi
     printf '%s|%s|%s|%s\n' "$1" "$2" "$3" "$4" >&5
 }
 inspect() {
@@ -67,6 +69,11 @@ inspect() {
     if [ "$state" = safe ] && [ "$action" != scan ]; then
         if rm -f "$path"; then
             removed=$((removed + size))
+            case "$group" in
+                template) templates=$((templates + 1)) ;;
+                obsolete) obsolete=$((obsolete + 1)) ;;
+                temporary) temporary=$((temporary + 1)) ;;
+            esac
             return
         fi
         failed=1
@@ -92,7 +99,50 @@ if [ ! -L lst ] && [ ! -L lst/mrs_cache ]; then
     for path in lst/mrs_cache/v1_*.txt; do inspect "$path" obsolete; done
     for path in lst/mrs_cache/.conversion.*; do inspect "$path" temporary; done
 fi
-printf 'result|%s|%s|%s\n' "$(date +%s)" "$removed" "$failed" >&5
+# Account allocated KiB once, without following links or crossing mounts.
+# Only fixed category names leave awk. A partial du result is not a total.
+{
+    if du -akx -d 1 . 2>/dev/null; then echo complete; else echo incomplete; fi
+} | awk '
+    BEGIN {
+        group["./bin"]="core"; group["./lib"]="library"; group["./ui"]="ui"
+        group["./lst"]="lists"; group["./.asclash-preload"]="preload"
+        group["./cache.db"]="database"
+        group["./proxy-providers"]=group["./proxy_providers"]="providers"
+        group["./ruleset"]="lists"
+        group["./config.yaml"]=group["./settings"]="configuration"
+        group["./.kernel-last-config.yaml"]="configuration"
+    }
+    NF == 2 && $1 ~ /^[0-9]+$/ {
+        if ($2 == ".") total=$1
+        else if ($2 in group) { used[group[$2]]+=$1; known+=$1 }
+    }
+    END {
+        if ($0 != "complete" || total == "" || known > total) {
+            print "usage|unavailable|0"
+            exit
+        }
+        used["other"]=total-known
+        for (key in used) printf "usage|%s|%.0f\n", key, used[key]
+    }
+' >&5
+
+# Keep one snapshot per operation independently of the 12-entry rolling log.
+# Rebuild everything under the same lock and publish with one rename.
+now=$(date +%s)
+event="$action|$now|$removed|$failed|$templates|$obsolete|$temporary|$safe|$review"
+previous=/dev/null
+if [ -f "$report" ] && [ ! -L "$report" ]; then previous=$report; fi
+printf 'last|%s\n' "$event" >&5
+printf 'event|%s\n' "$event" >&5
+awk -F'|' -v current="$action" '
+    NF == 10 && $2 ~ /^(cleanup|migrate|scan)$/ && $5 ~ /^[01]$/ {
+        for (i=3; i<=10; i++) if ($i !~ /^[0-9]+$/) next
+        if ($1=="last" && $2!=current && !seen[$2]++) print
+        if ($1=="event" && n++ < 11) print
+    }
+' "$previous" >&5
+printf 'result|%s|%s|%s\n' "$now" "$removed" "$failed" >&5
 exec 5>&-
 [ ! -d "$report" ] && mv -f "$out" "$report" || exit 1
 cat "$report"
