@@ -576,6 +576,9 @@ async function diagnostics(page) {
     await page.locator('.asclash-diagnostics-toolbar button').nth(1).click();
     assert(await page.evaluate(() => copied.length > 50));
     for (const width of widths) await layout(page, width);
+    const networkToggle = page.locator('.asc-diag-group:has(#asclash-diag-network) > summary');
+    assert(await page.locator('#asclash-diag-network').isHidden());
+    await networkToggle.click();
     const info = page.locator('.asclash-route-sample [data-tone=info]');
     await info.waitFor();
     await page.evaluate(() => (window.lanBlocked = 5));
@@ -584,6 +587,7 @@ async function diagnostics(page) {
     assert.equal(await page.locator('.asclash-route-sample .alert-message').count(), 0);
     await refresh.click();
     await info.waitFor();
+    await networkToggle.click();
     await page.evaluate(() => (window.routeConflict = true));
     await refresh.click();
     const warning = page.locator('.asclash-route-sample .alert-message');
