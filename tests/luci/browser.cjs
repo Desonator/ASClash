@@ -141,6 +141,18 @@ async function fullscreen(page, area, edit) {
 }
 
 async function config(page) {
+    for (const width of [1280, 360]) {
+        await layout(page, width);
+        const group = page.locator('.asclash-config-apply .asclash-config-buttons:visible');
+        assert.equal(await group.locator('button:visible').count(), 2);
+        const offset = await group.evaluate(el => {
+            const bar = el.getBoundingClientRect();
+            const buttons = [...el.querySelectorAll('button')].filter(b => b.offsetWidth);
+            return buttons[0].getBoundingClientRect().left + buttons.at(-1).getBoundingClientRect().right
+                - bar.left - bar.right;
+        });
+        assert(Math.abs(offset) <= 2, 'Center YAML actions at ' + width);
+    }
     const help = page.locator('.asclash-hints-toggle');
     const hints = page.locator('#asclash-apply-hints');
     assert(await hints.isHidden());

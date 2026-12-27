@@ -1269,7 +1269,6 @@ return view.extend({
                 .asclash-config .asclash-config-hints[hidden],.asclash-config .asclash-hints-toggle[hidden] { display:none; }
                 .asc-filter-tools summary .asclash-config-symbol { display:inline-grid;vertical-align:middle;margin-inline:5px; }
                 .asclash-config .asc-filter-tools summary { font-weight:500; }
-                .asclash-config .asclash-config-buttons { justify-content:flex-end; }
                 .asclash-config .asclash-editor-header { gap:10px 15px; }
                 .asclash-config .asclash-editor-header:has(.asc-filter-tools[open]) .asc-filter-tools {
                     order:5;flex-basis:100%;margin:0;padding-block:6px;border-top:1px solid var(--cfg-edge);
