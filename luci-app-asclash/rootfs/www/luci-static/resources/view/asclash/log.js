@@ -84,9 +84,10 @@ return view.extend({
                 previous === undefined ? _('Loading…') : _('Live updates');
         }
 
-        let autoFollow = true, renderedQuery = '';
+        let autoFollow = true, renderedQuery = '', unread = 0;
         const jump = E('button', { class: 'btn', type: 'button', click: () => {
             output.scrollTop = output.scrollHeight;
+            unread = 0;
             jump.textContent = _('Jump to latest');
         } }, _('Jump to latest'));
         const followToggle = E('button', { class: 'btn', type: 'button', role: 'switch', 'aria-checked': 'true', click: () => {
@@ -100,9 +101,17 @@ return view.extend({
         const shortcuts = E('div', { class: 'asc-log-shortcuts' }, [...quick, followToggle, jump]);
         const atEnd = () => output.scrollHeight - output.clientHeight - output.scrollTop <= 2;
         output.addEventListener('scroll', () => {
-            if (atEnd()) jump.textContent = _('Jump to latest');
+            if (atEnd()) {
+                unread = 0;
+                jump.textContent = _('Jump to latest');
+            }
         });
+        const toggleFilters = E('button', { type: 'button', class: 'btn asc-log-options',
+            'aria-expanded': 'false', 'aria-controls': 'asc-log-source asc-log-level',
+            click: () => toggleFilters.setAttribute('aria-expanded', String(toggleFilters.getAttribute('aria-expanded') !== 'true'))
+        }, _('Filters'));
         function renderRows(follow, incoming = false) {
+            toggleFilters.textContent = [_('Filters'), source.value, level.value !== 'normal' && level.selectedOptions?.[0]?.textContent].filter(Boolean).join(' · ');
             const query = search.value.trim().toLowerCase();
             const matches = rows.filter(row => {
                 if (source.value && source.value !== row.source) return false;
@@ -124,12 +133,19 @@ return view.extend({
                     level.value === 'warning' && view_asclash_utils.isClashLogWarning(row.level);
             });
             count.textContent = _('Showing %d of %d entries').format(filtered.length, rows.length);
+            const last = visibleText.slice(visibleText.lastIndexOf('\n') + 1);
+            if (!incoming || autoFollow && follow || !filtered.length) unread = 0;
+            else {
+                let anchor = filtered.length - 1;
+                while (anchor >= 0 && filtered[anchor].text !== last) anchor--;
+                unread = Math.min(filtered.length, unread + filtered.length - anchor - 1);
+            }
+            jump.textContent = unread ? _('New entries') + ' · ' + unread + ' ↓' : _('Jump to latest');
             visibleText = filtered.map(row => row.text).join('\n');
-            const displayText = visibleText || _('No matching log entries.');
+            const displayText = visibleText || (previous === undefined ? _('Loading…') :
+                rows.length ? _('No matching log entries.') : _('The log is empty.'));
             if (output.textContent !== displayText || renderedQuery !== query) {
                 renderedQuery = query;
-                if (incoming && previous !== undefined && (!autoFollow || !follow) && filtered.length)
-                    jump.textContent = _('New entries') + ' ↓';
                 const scrollTop = output.scrollTop;
                 if (filtered.length) {
                     output.replaceChildren(...filtered.map((row, index) => {
@@ -259,7 +275,10 @@ return view.extend({
                     .asclash-log-actions { flex:1 1 100%;gap:6px; }
                     .asclash-log-actions button.btn { flex:1 1 40%; min-height:44px; font-size:13px; }
                 }
+                .asclash-log-filters .asc-log-options { display:none; }
                 @container as-log (max-width:540px) {
+                    .asclash-log-filters .asc-log-options { display:block;min-height:44px;white-space:normal;overflow-wrap:anywhere; }
+                    .asclash-log-filters .asc-log-options[aria-expanded=false] ~ label { display:none; }
                         .asclash-log-filters { grid-template-columns:minmax(0,1fr); }
                     .asclash-log-filters select.cbi-input-select, .asclash-log-filters input[type=search] { font-size:16px; height:44px; }
                     .asclash-log pre { padding:10px; font-size:12px; line-height:1.6; }
@@ -273,8 +292,9 @@ return view.extend({
             E('section', { class: 'asclash-log-card' }, [
                 E('div', { class: 'asclash-log-filters' }, [
                     E('label', {}, [_('Search loaded entries'), search]),
-                    E('label', {}, [_('Log source'), source]),
-                    E('label', {}, [_('Log level'), level])
+                    toggleFilters,
+                    E('label', { id: 'asc-log-source' }, [_('Log source'), source]),
+                    E('label', { id: 'asc-log-level' }, [_('Log level'), level])
                 ]),
                 E('div', { class: 'asclash-log-meta' }, [count, feedback]),
                 shortcuts, output

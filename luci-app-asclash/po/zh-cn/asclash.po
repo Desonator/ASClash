@@ -3173,3 +3173,9 @@ msgstr "缩小字号"
 
 msgid "Increase font size"
 msgstr "增大字号"
+
+msgid "Filters"
+msgstr "筛选"
+
+msgid "The log is empty."
+msgstr "日志为空。"

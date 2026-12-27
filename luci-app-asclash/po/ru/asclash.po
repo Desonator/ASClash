@@ -4200,3 +4200,9 @@ msgstr "Уменьшить шрифт"
 
 msgid "Increase font size"
 msgstr "Увеличить шрифт"
+
+msgid "Filters"
+msgstr "Фильтры"
+
+msgid "The log is empty."
+msgstr "Журнал пуст."
