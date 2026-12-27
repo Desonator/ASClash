@@ -130,6 +130,24 @@ async function config(page) {
     const guarded = () =>
         page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
     assert(await guarded());
+    await page.locator(".asclash-source-title").click();
+    const switcher = page.locator('.asclash-source-switch button');
+    const draft = await page.evaluate(() => ace.edit('editor').getValue());
+    await switcher.last().click();
+    assert.equal(await page.evaluate(() => ace.edit('editor').getValue()), 'mode: global\n');
+    await switcher.first().click();
+    assert.equal(await page.evaluate(() => ace.edit('editor').getValue()), draft);
+    await page.evaluate(() => ace.edit('editor').undo());
+    assert(await page.evaluate(() => ace.edit('editor').getValue() === window.yaml));
+    await page.evaluate(() => ace.edit('editor').redo());
+    await switcher.last().click();
+    const url = page.locator('input[placeholder="https://…"]');
+    await url.fill('https://example.org/changed');
+    assert(!await area.isVisible());
+    assert(await page.locator('[data-action="activate-remote"]').isDisabled());
+    await url.fill('https://example.org/list');
+    assert(await area.isVisible());
+    await switcher.first().click();
     await tools.locator('button').last().click();
     assert.match(await page.locator('.asc-yaml-panes pre').last().innerText(), /# draft/);
     await page.locator('.asc-yaml-diff button').click();

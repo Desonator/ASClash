@@ -202,7 +202,7 @@ async function checkRequestedListUpdate() {
 
 async function checkFastManualRestart() {
     const start = config.indexOf('async function runServiceAction(');
-    const end = config.indexOf('function loadScript(', start);
+    const end = config.indexOf('async function initializeAceEditor(', start);
     assert.ok(start >= 0 && end > start);
     const createRestart = new Function('view_asclash_utils', 'getServiceStatus', 'serviceAlert', '_',
         'startStopButton', 'restartButton', serviceActionGuard + config.slice(start, end) + '\nreturn restartService;');
@@ -225,7 +225,7 @@ async function checkFastManualRestart() {
 
 async function checkManualActionsAreExclusive() {
     const start = config.indexOf('let serviceActionInProgress =');
-    const end = config.indexOf('function loadScript(', start);
+    const end = config.indexOf('async function initializeAceEditor(', start);
     const editorStart = config.indexOf('const dnsLoopWarning =');
     const editorEnd = config.indexOf("if (installed.kind !== 'meow') configApplyButtons.push", editorStart);
     const sourceStart = config.indexOf('const run = action => async () =>');
@@ -731,6 +731,7 @@ function checkEditorStatus() {
     const end = config.indexOf('let fakeIPPreviewYAML', start);
     const renderStatus = new Function('_', 'editorMode', 'remoteActive', 'remoteDraft', 'editorBaseConfig',
         'initialManual', 'manualBuffer', 'editor', `
+        const selectedUrl = 'https://example.org/list';
         const editorTitle = {}, editStatus = {}, remoteNotice = {};
         ${config.slice(start, end)}
         updateEditorTitle();
@@ -743,7 +744,7 @@ function checkEditorStatus() {
     assert.deepEqual(describe('manual', false, null, 'saved YAML'), ['Local draft', 'Saved draft · not applied']);
     assert.deepEqual(describe('manual', true, null, 'active YAML'), ['Local draft', 'Saved draft · not applied']);
     assert.deepEqual(describe('remote', true, null, 'saved YAML'), ['Active URL configuration', null]);
-    assert.deepEqual(describe('remote', true, { yaml: 'new URL YAML' }, 'saved YAML'), ['URL configuration preview', null]);
+    assert.deepEqual(describe('remote', true, { url: 'https://example.org/list', yaml: 'new URL YAML' }, 'saved YAML'), ['URL configuration preview', null]);
 }
 
 async function checkRetargetedEditor() {

@@ -61,30 +61,8 @@ async function restartService() {
     }
 }
 
-function loadScript(src) {
-    return new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = src;
-        script.onload = resolve;
-        script.onerror = reject;
-        document.head.appendChild(script);
-    });
-}
-
 async function initializeAceEditor(content, readOnly) {
-    await loadScript('/luci-static/resources/view/asclash/ace/ace.js');
-    ace.config.set('basePath', '/luci-static/resources/view/asclash/ace/');
-    editor = ace.edit("editor");
-    editor.setTheme(view_asclash_utils.isLightTheme() ? 'ace/theme/textmate' : 'ace/theme/tomorrow_night_bright');
-    editor.session.setMode("ace/mode/yaml");
-    editor.setValue(content);
-    editor.setReadOnly(readOnly);
-    editor.clearSelection();
-    editor.setOptions({
-        fontSize: "12px",
-        showPrintMargin: false,
-        wrap: true
-    });
+    editor = await view_asclash_utils.yamlEditor('editor', content, readOnly);
 }
 
 function createSubscriptionProfileCard(urlEnabled) {
@@ -476,7 +454,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const download = E('button', { type: 'button', class: 'btn', click: run('remote-download') }, _('Download from URL'));
     const save = E('button', { 'data-action': 'save', type: 'button', class: 'btn', click: run('manual-save') }, _('Save local draft'));
     const activateLocal = E('button', { type: 'button', class: 'btn', click: run('manual') }, _('Make configuration active'));
-    const activateRemote = E('button', { type: 'button', class: 'btn', click: run('remote') }, _('Make configuration active'));
+    const activateRemote = E('button', { 'data-action': 'activate-remote', type: 'button', class: 'btn', click: run('remote') }, _('Make configuration active'));
     const saveSchedule = E('button', { 'data-action': 'save', type: 'button', class: 'btn', click: run('schedule') }, _('Save update schedule'));
     const copy = E('button', { type: 'button', class: 'btn', click: () => {
         if (busy || !copyRemote(fields.url.value.trim())) return;
@@ -519,7 +497,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     }
     function showMode() {
         updateVisibility();
-        pickMode(mode);
+        pickMode(mode, fields.url.value.trim());
         updateControls();
     }
     const sourceRowStyle = 'display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;min-width:0;';
@@ -546,7 +524,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         E('div', { class: 'asclash-config-buttons' }, [...(urlEnabled && additionalLocalButtons.length === 0 ? [save, activateLocal] : additionalLocalButtons)]),
         previewStatus, editorStatus
     ]);
-    fields.url.addEventListener('input', updateControls);
+    fields.url.addEventListener('input', showMode);
     updateVisibility();
     updateControls();
     const faq = view_asclash_utils.createFaq('asclash-source-faq', E('div', {}, urlEnabled ? [
@@ -1040,12 +1018,13 @@ return view.extend({
         const editorTitle = E('h3', { class: 'asclash-editor-title' });
         function updateEditorTitle() {
             if (editorMode === 'remote') {
-                editorTitle.textContent = remoteDraft ? _('URL configuration preview') : _('Active URL configuration');
-                remoteNotice.textContent = remoteDraft
+                const preview = !!remoteDraft && remoteDraft.url === selectedUrl;
+                editorTitle.textContent = preview ? _('URL configuration preview') : _('Active URL configuration');
+                remoteNotice.textContent = preview
                     ? _('Read-only. Copy to the local editor to make changes.')
                     : _('Read-only. Select Local configuration to edit your YAML.');
                 editStatus.hidden = true;
-                if (remoteDraft?.downloaded) {
+                if (preview && remoteDraft?.downloaded) {
                     const date = new Date(remoteDraft.downloaded * 1000).toLocaleString();
                     editorTitle.textContent += ' · ' + date;
                 }
@@ -1120,7 +1099,14 @@ return view.extend({
         function finishFakeIPPreview(keep) {
             fakeIPRevision++;
             if (fakeIPBase !== null) {
-                if (!keep) editor.setValue(fakeIPBase, -1);
+                const accepted = keep && editor.getValue();
+                showDocument(manualSession, fakeIPBase, false);
+                if (keep) {
+                    editor.session.markUndoGroup();
+                    editor.selectAll();
+                    editor.insert(accepted);
+                    editor.session.markUndoGroup();
+                }
                 fakeIPBase = null;
                 sourcePanel.updateControls();
                 sourcePanel.showEditorStatus(keep
@@ -1160,7 +1146,7 @@ return view.extend({
                 sourcePanel.showEditorStatus('', 'pending');
                 sourcePanel.updateControls();
                 editor.setReadOnly(true);
-                editor.setValue(preview.yaml, -1);
+                showDocument(null, preview.yaml, true);
                 editor.gotoLine(preview.row + 1, 0, true);
                 fakeIPKeep.hidden = !report.complete;
                 const diff = compareFakeIPEntries(report.currentEntries || [], report.entries);
@@ -1453,6 +1439,12 @@ return view.extend({
             findText,
             E('button', { class: 'btn', type: 'button', title: _('Previous match'), 'aria-label': _('Previous match'), click: () => findYaml(true) }, '↑'),
             E('button', { class: 'btn', type: 'button', title: _('Next match'), 'aria-label': _('Next match'), click: () => findYaml(false) }, '↓'),
+                ...[-1, 1].map(delta => E('button', { type: 'button', class: 'btn',
+                    'aria-label': delta < 0 ? _('Decrease font size') : _('Increase font size'),
+                    click: () => {
+                        if (editor) editor.setFontSize(Math.min(24, Math.max(12, parseInt(editor.getFontSize(), 10) + delta)));
+                    }
+                }, delta < 0 ? 'A−' : 'A+')),
                 wrapLines, compare, matchText
             ])
         ]);
@@ -1468,13 +1460,26 @@ return view.extend({
             E('div', { id: 'editor' })
         ]);
         const emptyEditor = E('p', { class: 'asclash-config-card', hidden: '', role: 'status' });
-        function pickMode(mode) {
+        let selectedUrl = remoteDraft?.url ?? sourceState.profile?.url ?? '';
+        let manualSession, remoteSession;
+        function showDocument(session, value, readOnly) {
+            const wrap = editor.session.getUseWrapMode();
+            if (!session) session = ace.createEditSession(value, 'ace/mode/yaml');
+            session.setUseWrapMode(wrap);
+            editor.setSession(session);
+            editor.setReadOnly(readOnly);
+            return session;
+        }
+        function pickMode(mode, url = selectedUrl) {
+            selectedUrl = url;
             if (mode !== editorMode) finishFakeIPPreview(false);
             if (editorMode === 'manual' && editor && manualBuffer !== null) manualBuffer = editor.getValue();
             editorMode = mode;
             fakeIPActions.hidden = !sourceState.fakeIPAssistant || mode !== 'manual';
             const remote = mode === 'remote';
-            editorSection.hidden = remote ? !remoteActive && !remoteDraft : manualBuffer === null;
+            const remoteYaml = remoteDraft?.url === url ? remoteDraft.yaml :
+                (remoteActive && sourceState.profile?.url === url ? config : null);
+            editorSection.hidden = remote ? !remoteYaml : manualBuffer === null;
             emptyEditor.hidden = !editorSection.hidden;
             if (editorSection.hidden) emptyEditor.textContent = remote
                 ? _('Download a configuration from the URL to preview it here.')
@@ -1482,13 +1487,15 @@ return view.extend({
             remoteNotice.hidden = !remote;
             localNotice.hidden = remote;
             if (editor) {
-                editor.setReadOnly(remote);
-                editor.setValue(remote ? (remoteDraft?.yaml ?? config) : (manualBuffer ?? ''), -1);
+                if (remote) {
+                    if (remoteYaml && remoteSession?.getValue() !== remoteYaml) remoteSession = null;
+                    if (remoteYaml) remoteSession = showDocument(remoteSession, remoteYaml, true);
+                    else editor.setReadOnly(true);
+                } else manualSession = showDocument(manualSession, manualBuffer ?? '', false);
                 if (!editorSection.hidden) editor.resize();
             }
             updateEditorTitle();
         }
-        updateEditorTitle();
         const sourcePanel = createConfigSourcePanel(sourceState, pickMode, () => editor.getValue(),
                 url => !!remoteDraft?.yaml && remoteDraft.url === url, action => {
                 if (action === 'manual' || action === 'manual-save') return editor && manualBuffer !== null && fakeIPBase === null;
@@ -1503,22 +1510,14 @@ return view.extend({
                 if (!draft.yaml) throw new Error(_('Could not load configuration preview'));
                 remoteDraft = draft;
                 sourceState.draft = draft;
-                editorSection.hidden = false;
-                emptyEditor.hidden = true;
-                remoteNotice.hidden = false;
-                localNotice.hidden = true;
-                if (editor) {
-                    editor.setReadOnly(true);
-                    editor.setValue(draft.yaml, -1);
-                    editor.resize();
-                }
-                updateEditorTitle();
+                pickMode('remote');
             }, url => {
                 const yaml = remoteDraft?.url === url ? remoteDraft.yaml :
                     (remoteActive && sourceState.profile?.url === url ? config : '');
                 if (!yaml || !editor) return false;
                 if (manualBuffer?.trim() && manualBuffer.trim() !== yaml.trim() &&
                     !window.confirm(_('Replace the contents of the local editor with the URL configuration?'))) return false;
+                manualSession = null;
                 manualBuffer = yaml;
                 return true;
             }, additionalLocalButtons, () => fakeIPBase !== null, fakeIPControls);
@@ -1553,10 +1552,9 @@ return view.extend({
 
         const initializeMode = editorMode;
         initializeAceEditor(initializeMode === 'remote' ? (remoteDraft?.yaml ?? config) : (manualBuffer ?? ''), initializeMode === 'remote').then(() => {
-            if (editorMode !== initializeMode || (editorMode === 'remote' && remoteDraft)) {
-                editor.setReadOnly(editorMode === 'remote');
-                editor.setValue(editorMode === 'remote' ? (remoteDraft?.yaml ?? config) : (manualBuffer ?? ''), -1);
-            }
+            if (initializeMode === 'manual') manualSession = editor.session;
+            else remoteSession = editor.session;
+            pickMode(editorMode);
             // Keep both ends of ACE visible above the sticky action bar on narrow screens.
             editor.on('focus', () => {
                 const area = editorSection.querySelector('#editor');
@@ -1570,7 +1568,8 @@ return view.extend({
                 locationText.textContent = _('Line %d · Column %d').format(pos.row + 1, pos.column + 1);
             }
             updateCursor();
-            editor.selection.on('changeCursor', updateCursor);
+            editor.on('changeSelection', updateCursor);
+            editor.on('changeSession', updateCursor);
             wrapLines.setAttribute('aria-pressed', String(editor.session.getUseWrapMode()));
             const guard = event => {
                 if (!view.isConnected) return;
@@ -1589,7 +1588,11 @@ return view.extend({
             });
             for (let node = view.parentElement; node; node = node.parentElement)
                 cleanup.observe(node, { childList: true });
-            editor.session.on('change', () => { if (editorMode === 'manual') updateEditStatus(); });
+            editor.on('change', () => { if (editorMode === 'manual' && fakeIPBase === null) updateEditStatus(); });
+        }).catch(() => {
+            editorSection.hidden = true;
+            emptyEditor.hidden = false;
+            emptyEditor.textContent = _('Could not load YAML editor. Reload the page.');
         });
 
         return view;

@@ -4191,3 +4191,12 @@ msgstr "Источник и переустановка"
 
 msgid "Applied lists"
 msgstr "Применённые списки"
+
+msgid "Could not load YAML editor. Reload the page."
+msgstr "Не удалось загрузить редактор YAML. Обновите страницу."
+
+msgid "Decrease font size"
+msgstr "Уменьшить шрифт"
+
+msgid "Increase font size"
+msgstr "Увеличить шрифт"

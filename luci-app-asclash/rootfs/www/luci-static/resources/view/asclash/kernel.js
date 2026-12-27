@@ -218,9 +218,40 @@ function createKernelCandidatePanel(onApplied, onDiscarded) {
 	const downloads = E('div', { style: 'display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;' }, [current, backup]);
 	const header = E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;' },
 		[heading, downloads]);
+	// Keep the native field usable when the optional Ace bundle cannot load.
+	let enhanced, loading = false;
+	const area = E('div', { style: 'min-width:0;height:24rem;display:none' });
+	function replaceDraft(yaml) {
+		editor.value = yaml;
+		if (enhanced) {
+			enhanced.setSession(ace.createEditSession(yaml, 'ace/mode/yaml'));
+			enhanced.session.setUseWrapMode(true);
+		}
+	}
+	async function enhanceDraft() {
+		if (loading || enhanced || !view_asclash_utils.yamlEditor) return;
+		loading = true;
+		try {
+			enhanced = await view_asclash_utils.yamlEditor(area, editor.value, busy);
+			replaceDraft(editor.value);
+			enhanced.on('change', () => {
+				editor.value = enhanced.getValue();
+				updateButtons();
+			});
+			area.style.display = '';
+			editor.style.display = 'none';
+			enhanced.resize();
+		} catch (_) {
+			area.style.display = 'none';
+			editor.style.display = 'block';
+			enhanced = null;
+		} finally {
+			loading = false;
+		}
+	}
 	const editorBlock = E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:8px;margin-top:8px;' }, [
 		E('div', {}, _('The current configuration did not pass validation with the candidate. Edit a draft below and check it before switching.')),
-		editor
+		editor, area
 	]);
 	const actions = E('div', { style: 'display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:12px;' });
 	const panel = E('div', { style: 'margin-top:10px;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:4px;' },
@@ -248,6 +279,7 @@ function createKernelCandidatePanel(onApplied, onDiscarded) {
 			return;
 		busy = true;
 		editor.disabled = true;
+		enhanced?.setReadOnly(true);
 		updateButtons();
 		try {
 			const result = await fs.exec(helper, ['discard', pending]);
@@ -259,6 +291,7 @@ function createKernelCandidatePanel(onApplied, onDiscarded) {
 		} finally {
 			busy = false;
 			editor.disabled = false;
+			enhanced?.setReadOnly(false);
 			updateButtons();
 		}
 	} }, _('Discard prepared update'));
@@ -270,6 +303,7 @@ function createKernelCandidatePanel(onApplied, onDiscarded) {
 		const jobRevision = baseRevision;
 		busy = true;
 		editor.disabled = true;
+		enhanced?.setReadOnly(true);
 		updateButtons();
 		const token = Date.now() + '-' + Math.random().toString(36).slice(2);
 		const stage = currentPath + '.tmp-kernel-' + token;
@@ -290,6 +324,7 @@ function createKernelCandidatePanel(onApplied, onDiscarded) {
 			await view_asclash_utils.discardStagedConfig(stage);
 			busy = false;
 			editor.disabled = false;
+			enhanced?.setReadOnly(false);
 			updateButtons();
 		}
 	};
@@ -300,12 +335,13 @@ function createKernelCandidatePanel(onApplied, onDiscarded) {
 		    !window.confirm(_('Replace the draft in this editor with the current configuration?'))) return;
 		busy = true;
 		editor.disabled = true;
+		enhanced?.setReadOnly(true);
 		updateButtons();
 		const token = candidate;
 		try {
 			const snapshot = await readSnapshot();
 			if (candidate !== token) return;
-			editor.value = snapshot.yaml;
+			replaceDraft(snapshot.yaml);
 			baseRevision = snapshot.revision;
 			verified = null;
 			showStatus('');
@@ -314,6 +350,7 @@ function createKernelCandidatePanel(onApplied, onDiscarded) {
 		} finally {
 			busy = false;
 			editor.disabled = false;
+			enhanced?.setReadOnly(false);
 			updateButtons();
 		}
 	} }, _('Load current configuration'));
@@ -361,13 +398,14 @@ function createKernelCandidatePanel(onApplied, onDiscarded) {
 		if (token && candidate !== token) {
 			const snapshot = savedRevision ? { revision: savedRevision, yaml: savedDraft } : await readSnapshot();
 			if (revision !== refreshRevision) return;
-			editor.value = snapshot.yaml;
+			replaceDraft(snapshot.yaml);
 			if (/^[0-9a-f]{64}$/.test(snapshot.revision)) {
 				baseRevision = snapshot.revision;
 			} else {
 				showStatus(_('Download your saved draft and load the current configuration before applying edits.'), 'error');
 			}
 			candidate = token;
+			enhanceDraft();
 		}
 		updateButtons();
 	}
