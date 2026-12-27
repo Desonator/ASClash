@@ -454,8 +454,8 @@ async function run(browser, name, dark, language) {
         await page.addStyleTag({
             content: `
 * {box-sizing:border-box}
-body {margin:0;background:${dark ? '#101925' : '#f4f6fa'};color:${dark ? '#e9f1fe' : '#172639'};font:15px sans-serif}
-header {position:sticky;top:0;padding:12px 4%;z-index:10;background:#192c40;color:white}
+body {margin:0;background:${dark ? '#222' : '#f4f6fa'};color:${dark ? '#e9f1fe' : '#172639'};font:15px sans-serif}
+header {position:sticky;top:0;padding:12px 4%;z-index:10;background:#292929;color:white}
 main {width:94%;max-width:1040px;margin:16px auto}
 button,input,select {font:inherit;color:inherit}
 button {border:1px solid #8794a3;background:transparent;padding:6px 12px}
@@ -473,7 +473,7 @@ input[type=checkbox]:checked::after {content:"✓"!important}
         const surface = await root.evaluate((el) =>
             getComputedStyle(el).getPropertyValue('--asc-surface').trim()
         );
-        assert.equal(surface, dark ? '#1e2936' : '#fff');
+        assert.equal(surface, dark ? '#27292b' : '#fff');
         const accent = await root.evaluate(el => getComputedStyle(el).getPropertyValue('--asc-accent').trim());
         assert.equal(accent, dark ? '#8dcbff' : '#17669e');
         if (name === 'config' || name === 'log') {
@@ -482,7 +482,9 @@ input[type=checkbox]:checked::after {content:"✓"!important}
         }
         assert(await root.evaluate(el => {
             const css = getComputedStyle(el);
-            return css.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(css.paddingLeft) >= 12;
+            const backing = getComputedStyle(el, '::before');
+            return css.maskImage === 'none' && backing.maskImage.includes('linear-gradient') &&
+                backing.pointerEvents === 'none' && parseFloat(css.paddingLeft) >= 12;
         }), 'Shared page surface and gutters');
         assert.equal(await root.locator('footer a').first().evaluate(el => getComputedStyle(el).color),
             dark ? 'rgb(141, 203, 255)' : 'rgb(23, 102, 158)');

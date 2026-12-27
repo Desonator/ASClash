@@ -728,28 +728,40 @@ function viewStyles(root, card, light) {
             --asc-section:600 15px/1.35 system-ui,sans-serif;
             --asc-label:600 13px/1.4 system-ui,sans-serif;
             --asc-body:400 14px/1.5 system-ui,sans-serif;
-            --asc-surface:${light ? '#fff' : '#1e2936'};
-            --asc-border:${light ? '#e0e7ed' : '#354557'};
+            --asc-surface:${light ? '#fff' : '#27292b'};
+            --asc-border:${light ? '#e0e7ed' : '#414549'};
             --asc-text:${light ? '#1d3043' : '#eff5ff'};
             --asc-muted:${light ? '#536779' : '#b1c2d7'};
-            --asc-bg:${light ? '#f3f6f9' : '#151c25'};
+            --asc-bg:${light ? '#f3f6f9' : '#1e2022'};
             --asc-accent:${light ? '#17669e' : '#8dcbff'};
-            --asc-selected:${light ? '#e8f3fa' : '#233e55'};
-            --asc-primary:#186ca2;
+            --asc-selected:${light ? '#e8f3fa' : '#263a46'};
+            --asc-primary:#18688e;
             --asc-ok:${light ? '#087251' : '#5ee1ba'};
             --asc-warn:${light ? '#864b00' : '#ffca78'};
             --asc-error:${light ? '#b3263c' : '#ff929d'};
             --asc-purple:${light ? '#6844ac' : '#c3aaff'};
             box-sizing:border-box;padding:clamp(12px,2vw,24px);
-            background:var(--asc-surface);color:var(--asc-text);
+            position:relative;isolation:isolate;background:transparent;color:var(--asc-text);
             font:var(--asc-body);min-width:0;overflow-wrap:anywhere;
+        }
+        /* Only the backing layer fades. Sticky controls and dialogs stay opaque. */
+        ${root}::before {
+            content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;
+            background:linear-gradient(155deg,${light ? '#fff,#f9fafb' : '#292c2e,#252627'});
+            --fade:clamp(12px,2vw,24px);
+            mask-image:linear-gradient(90deg,transparent,black var(--fade),black calc(100% - var(--fade)),transparent),
+                linear-gradient(transparent,black var(--fade),black calc(100% - var(--fade)),transparent);
+            mask-composite:intersect;
         }
         ${root} footer { color:var(--asc-muted); }
         ${root} footer a { color:var(--asc-accent);text-underline-offset:2px; }
         ${root} ${card} {
             box-sizing:border-box;min-width:0;margin:0 0 20px;padding:0;
             border:0;border-radius:0;box-shadow:none;
-            background:var(--asc-surface);color:var(--asc-text);text-align:start;
+            background:transparent;color:var(--asc-text);text-align:start;
+        }
+        ${root} :is(.asclash-config-apply,#asclash-settings-apply) {
+            background:var(--asc-surface);
         }
         ${root} :is(.asclash-service-actions,.asclash-kernel-actions,.asclash-log-actions,
             .asclash-diagnostics-actions,.asclash-config-service,.asclash-config-buttons,.asclash-settings-actions) > button.btn {
@@ -812,7 +824,7 @@ function viewStyles(root, card, light) {
         ${root} .btn {
             box-sizing:border-box;min-width:0;max-width:100%;min-height:32px;height:auto;padding:5px 10px;
             border:1px solid var(--asc-border);border-radius:6px;background:var(--asc-surface);color:var(--asc-text);
-            font:600 12px/1.4 system-ui,sans-serif;white-space:normal;overflow-wrap:anywhere;
+            font:500 13px/1.4 system-ui,sans-serif;white-space:normal;overflow-wrap:anywhere;
             text-align:center;text-shadow:none;box-shadow:none;cursor:pointer;
         }
         ${root} .btn:enabled:hover { border-color:var(--asc-accent); }
@@ -947,7 +959,7 @@ function createVersionFooter() {
     const separator = () => E('span', { 'aria-hidden': 'true' }, '·');
     const author = (url, label) => E('a', { href: url, target: '_blank', rel: 'noopener' }, label);
     return E('footer', {
-        style: 'margin-top:12px;padding:8px 0;border-top:1px solid rgba(127,127,127,.22);font-size:12px;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px;'
+        style: 'margin-top:12px;padding:8px 0;border-top:1px solid rgba(127,127,127,.22);font-size:12px;display:flex;flex-wrap:wrap;justify-content:flex-start;gap:4px 8px;'
     }, [
         E('span', {}, 'ASClash v' + ASCLASH_VERSION),
         separator(),
