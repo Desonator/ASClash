@@ -68,6 +68,39 @@ test -L config.yaml.opkg-new
 for f in .config-upgrade-conflict.abc123 .config.yaml.upgrade.bak config.yaml-opkg user.yaml "$cache/v1_custom.txt" "$cache"/v2_*.txt; do
     cmp config.yaml "$f"
 done
+# The first cleanup failed, the retry removed one file of each type.
+grep -Eq '^event\|cleanup\|[0-9]+\|0\|1\|' "$work/result"
+grep -Eq '^last\|migrate\|[0-9]+\|[1-9][0-9]*\|0\|1\|1\|1\|' "$work/result"
+printf 'temporary' > "$cache/.conversion.TMP123"
+sh "$work/script" cleanup > "$work/result"
+grep -Eq '^last\|cleanup\|[0-9]+\|9\|0\|0\|0\|1\|' "$work/result"
+grep -E '^last\|(cleanup|migrate)\|' "$work/result" > "$work/expected"
+mkdir .asclash-preload ui
+cp user.yaml .asclash-preload/rule
+cp user.yaml ui/index.html
+cp user.yaml cache.db
+cp user.yaml 'private provider name'
+mkdir "$work/external"
+dd if=/dev/zero of="$work/external/example" bs=1024 count=64 2>/dev/null
+ln -s "$work/external" proxy_providers
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
+    sh "$work/script" scan > "$work/result"
+done
+test "$(grep -c '^event|scan|' "$work/result")" -eq 12
+test "$(grep -c '^event|' "$work/result")" -eq 12
+test "$(grep -c '^last|' "$work/result")" -eq 3
+grep -E '^last\|(cleanup|migrate)\|' "$work/result" | cmp "$work/expected" -
+for name in core ui lists database preload configuration other; do
+    grep -Eq "^usage\\|$name\\|[0-9]+$" "$work/result"
+done
+test "$(awk -F'|' '$1=="usage" {n+=$3} END {print n}' "$work/result")" = "$(du -sk . | awk '{print $1}')"
+if grep -Eq 'private provider|external|example|^usage\|providers\|[1-9]' "$work/result"; then exit 1; fi
+printf '#!/bin/sh\nexit 1\n' > "$work/tools/du"
+chmod +x "$work/tools/du"
+PATH="$work/tools:$PATH" sh "$work/script" scan > "$work/result"
+grep -qx 'usage|unavailable|0' "$work/result"
+grep -E '^last\|(cleanup|migrate)\|' "$work/result" | cmp "$work/expected" -
+echo 'Bounded maintenance history and disk accounting passed'
 sh "$work/script" cleanup | grep -Eq '^result\|[0-9]+\|0\|0$'
 if sh "$work/script" cleanup user.yaml; then exit 1; fi
 echo 'Maintenance scan, locks, migration and preservation passed'
