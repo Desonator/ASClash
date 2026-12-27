@@ -37,7 +37,7 @@ async function layout(page, width) {
             ...document.querySelectorAll('main section,main .btn,main summary,main .asclash-metric')
         ]
             .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
-            .map((el) => el.id || el.className || el.nodeName)
+            .map((el) => el.id || (el.tagName === "BUTTON" ? el.innerText + " " + el.clientWidth : el.className || el.nodeName))
     );
     assert.deepEqual(overflow, [], 'Horizontal overflow at ' + width + ': ' + overflow.join(', '));
 }
@@ -212,6 +212,9 @@ async function config(page) {
     const area = page.locator('#editor.ace_editor');
     await area.waitFor();
     const tools = page.locator('.asc-yaml-panel');
+    await page.setViewportSize({width:390,height:844});
+    await page.waitForFunction(() => !document.querySelector('.asc-yaml-panel').open);
+    assert((await area.boundingBox()).y < 700);
     await tools.evaluate((el) => (el.open = true));
     await tools.locator('button').filter({ hasText: 'A+' }).click();
     assert.equal(await page.evaluate(() => parseInt(ace.edit('editor').getFontSize(), 10)), 15);
@@ -285,7 +288,7 @@ async function config(page) {
     await url.fill('https://example.org/list');
     assert(await area.isVisible());
     await switcher.first().click();
-    await tools.locator('button').last().click();
+    await page.locator('.asc-compare').click();
     assert.match(await page.locator('.asc-yaml-panes pre').last().innerText(), /# draft/);
     await page.locator('.asc-yaml-diff button').click();
     await tools.locator('summary').click();

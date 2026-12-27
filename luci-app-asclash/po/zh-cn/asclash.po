@@ -3533,3 +3533,9 @@ msgstr "请指定设备发送流量的源端口，目标服务器端口不适用
 
 msgid "Offload affects all devices. Check Fake-IP compatibility before enabling it."
 msgstr "加速影响所有设备。启用前请查看帮助中的 Fake-IP 兼容性。"
+
+msgid "Apply YAML"
+msgstr "应用"
+
+msgid "Apply and restart"
+msgstr "应用并重启"
