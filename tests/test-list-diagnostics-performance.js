@@ -625,3 +625,12 @@ checkManualDiagnostics().then(checkPolling).then(checkTrafficAndClipboard).catch
 	console.error(error);
 	process.exitCode = 1;
 });
+
+const maintenanceParser = new Function(source.slice(source.indexOf('function parseMaintenance('),
+    source.indexOf('function maintenanceCard(')) + 'return parseMaintenance;')();
+assert.equal(maintenanceParser('safe|temporary|1|cache'), null);
+assert.equal(maintenanceParser('bad|config|0|name\nresult|123|0|0'), null);
+const maintenanceData = maintenanceParser('review|kernel|0|bin/.kernel-install.ABC123\nsafe|template|90|config.yaml.apk-new\nresult|123|18|1');
+assert.deepEqual(maintenanceData.files.map(file => file.safe), [false, true]);
+assert.equal(maintenanceData.failed, true);
+assert.equal(maintenanceData.removed, 18);

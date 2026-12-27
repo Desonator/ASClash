@@ -40,7 +40,11 @@ inspect() {
     [ -e "$path" ] || [ -L "$path" ] || return 0
     case "$path" in *[!a-zA-Z0-9_./-]*) record review "$group" 0 '?' ; return ;; esac
     if [ -f "$path" ] && [ ! -L "$path" ]; then
-        size=$(stat -c %s "$path") || { failed=1; return; }
+        size=$(stat -c %s "$path" 2>/dev/null || wc -c < "$path") || {
+            failed=1
+            record review "$group" 0 "$path"
+            return
+        }
         case "$group" in
             template)
                 if [ ! -L lib ] && [ ! -L lib/config-default.sha256 ] &&
