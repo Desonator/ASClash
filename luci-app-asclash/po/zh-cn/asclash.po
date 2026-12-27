@@ -3419,3 +3419,48 @@ msgstr "激活后 YAML 已变更"
 
 msgid "Saved YAML vs last URL activation"
 msgstr "已保存的 YAML 与上次 URL 激活比较"
+
+msgid "Source YAML"
+msgstr "原文"
+
+msgid "For the core"
+msgstr "内核配置"
+
+msgid "What changes?"
+msgstr "更改内容"
+
+msgid "YAML view"
+msgstr "配置视图"
+
+msgid "Preparing preview…"
+msgstr "正在准备预览…"
+
+msgid "Changes to this document, including formatting. Nothing has been applied."
+msgstr "红色为原文，绿色为新内容。包括格式变化，仅供预览。"
+
+msgid "Read-only preview with current settings. Nothing has been applied."
+msgstr "当前设置下的配置预览。请返回原文编辑。"
+
+msgid "Preview unavailable. Check the source YAML and router connection."
+msgstr "无法预览，请检查 YAML 和路由器连接。"
+
+msgid "Try again"
+msgstr "重试"
+
+msgid "Show more changes"
+msgstr "显示更多更改"
+
+msgid "Added"
+msgstr "新增"
+
+msgid "Removed"
+msgstr "删除"
+
+msgid "Changed"
+msgstr "变更"
+
+msgid "− Original lines: %d · + Prepared lines: %d"
+msgstr "− 原始行数：%d · + 新行数：%d"
+
+msgid "No differences"
+msgstr "没有差异"

@@ -622,6 +622,80 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     return { source, actions, updateControls, showEditorStatus, showActivationStatus: activationAlert.show };
 }
 
+// Anchor on unique unchanged lines in order. Avoid a quadratic diff table
+// on large rule lists and limit the number of DOM nodes we need to render.
+function yamlChanges(before, after) {
+    const lines = text => text ? text.replace(/\r\n/g, '\n').split('\n') : [];
+    const left = lines(before), right = lines(after);
+    let start = 0, a = left.length, b = right.length;
+    while (start < a && start < b && left[start] === right[start]) start++;
+    while (a > start && b > start && left[a - 1] === right[b - 1]) { a--; b--; }
+    const positions = (values, end) => {
+        const index = new Map();
+        for (let i = start; i < end; i++) index.set(values[i], index.has(values[i]) ? -1 : i);
+        return index;
+    };
+    const tails = [];
+    if (a + b - 2 * start <= 120000) {
+        const old = positions(left, a), next = positions(right, b);
+        for (let i = start; i < a; i++) {
+            const j = next.get(left[i]);
+            if (old.get(left[i]) !== i || !(j >= 0)) continue;
+            let lo = 0, hi = tails.length;
+            while (lo < hi) {
+                const mid = (hi + lo) >> 1;
+                if (tails[mid].j < j) lo = mid + 1;
+                else hi = mid;
+            }
+            tails[lo] = { i, j, prev: tails[lo - 1] };
+        }
+    }
+    const anchors = [{ i: a, j: b }];
+    for (let node = tails[tails.length - 1]; node; node = node.prev) anchors.push(node);
+    const groups = [];
+    let x = start, y = start, removed = 0, added = 0;
+    for (const { i, j } of anchors.reverse()) {
+        let u = i, v = j;
+        while (x < u && y < v && left[x] === right[y]) { x++; y++; }
+        while (x < u && y < v && left[u - 1] === right[v - 1]) { u--; v--; }
+        if (u > x || v > y) {
+            removed += u - x;
+            added += v - y;
+            groups.push({ x, y, u, v });
+        }
+        x = i + 1;
+        y = j + 1;
+    }
+    return { left, right, groups, removed, added };
+}
+
+function renderYamlChanges(source, prepared) {
+    const { left, right, groups, removed, added } = yamlChanges(source, prepared);
+    if (!groups.length) return E('p', {}, _('No differences'));
+    const list = E('div', { class: 'asc-change-list' });
+    const more = E('button', { type: 'button', class: 'btn', click: showMore }, _('Show more changes'));
+    let offset = 0;
+    function showMore() {
+        const end = Math.min(offset + 40, groups.length);
+        for (; offset < end; offset++) {
+            const { x, y, u, v } = groups[offset];
+            const block = (values, from, to, sign, kind) => E('pre', { class: kind },
+                values.slice(from, to).map((line, i) => sign + ' ' + (from + i + 1) + '  ' + line).join('\n'));
+            list.appendChild(E('div', { class: 'asc-change' }, [
+                E('strong', {}, u === x ? _('Added') : v === y ? _('Removed') : _('Changed')),
+                ...(u > x ? [block(left, x, u, '−', 'asc-old')] : []),
+                ...(v > y ? [block(right, y, v, '+', 'asc-new')] : [])
+            ]));
+        }
+        more.hidden = offset >= groups.length;
+    }
+    showMore();
+    return E('div', {}, [
+        E('small', {}, _('− Original lines: %d · + Prepared lines: %d').format(removed, added)),
+        list, more
+    ]);
+}
+
 function compareFakeIPEntries(current, proposed) {
     // Match duplicate entries by occurrence and compare the order of common rows.
     function indexEntries(entries) {
@@ -1138,6 +1212,7 @@ return view.extend({
                     editor.insert(accepted);
                     editor.session.markUndoGroup();
                 }
+                previewBar.hidden = false;
                 fakeIPBase = null;
                 sourcePanel.updateControls();
                 sourcePanel.showEditorStatus(keep
@@ -1173,6 +1248,8 @@ return view.extend({
                     fakeIPFeedback.textContent = _('The inline preview requires an editable block-style DNS section.');
                     return;
                 }
+                resetYamlView();
+                previewBar.hidden = true;
                 fakeIPBase = yaml;
                 sourcePanel.showEditorStatus('', 'pending');
                 sourcePanel.updateControls();
@@ -1329,6 +1406,27 @@ return view.extend({
                 .asclash-source-active { display:flex;align-items:center;gap:7px;color:var(--cfg-green);font-weight:500;font-size:var(--asc-caption-size);margin-top:3px; }
                 .asclash-source-active::before { content:'';background:currentColor;width:7px;height:7px;flex:none;border-radius:50%; }
                 .asclash-config #asclash-source-fields { margin-top:10px;border-top:1px solid var(--cfg-edge);padding-top:10px; }
+                .asc-view-bar { display:flex;align-items:center;flex-wrap:wrap;gap:7px 14px;margin:10px 0; }
+                .asc-view-switch { display:flex;gap:3px;padding:4px;background:var(--cfg-bg);border-radius:8px;max-width:100%;box-sizing:border-box; }
+                .asclash-config .asc-view-switch button { min-width:0;flex:1 1 auto;color:var(--cfg-sub);background:transparent;border-color:transparent;white-space:normal;line-height:1.25; }
+                .asclash-config .asc-view-switch [aria-pressed=true] { background:var(--cfg-card);color:var(--cfg-blue);border-color:var(--cfg-edge); }
+                .asc-view-hint { color:var(--cfg-sub);font-size:13px;flex:1 1 260px; }
+                .asc-view-hint:empty { display:none; }
+                .asclash-config .asc-view-bar[hidden], .asclash-config .asc-yaml-output[hidden],
+                .asclash-config [data-preview] > .asc-yaml-output ~ *,
+                .asclash-config [data-preview] .asclash-editor-header > :nth-child(n+3),
+                .asclash-config [data-preview] ~ .asclash-config-apply { display:none !important; }
+                .asc-yaml-output { min-width:0;overflow:auto;max-height:60dvh; }
+                .asclash-config .asc-yaml-output pre { margin:0;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2;font:13px/1.55 monospace;color:var(--cfg-ink);background:var(--cfg-bg);border:0;border-radius:5px; }
+                .asc-change { margin:12px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:4px; }
+                .asc-change strong { font-size:13px;color:var(--cfg-sub); }
+                .asclash-config .asc-yaml-output pre.asc-old { background:rgba(223,70,91,.11);border-left:3px solid #db5466; }
+                .asclash-config .asc-yaml-output pre.asc-new { background:rgba(27,174,126,.12);border-left:3px solid #16a478; }
+                .asc-yaml-output button[hidden] { display:none !important; }
+                @media(max-width:560px) {
+                    .asc-view-switch { width:100%; }
+                    .asclash-config .asc-view-switch button { padding:6px 3px;font-size:13px;min-height:40px; }
+                }
                 .asclash-source-switch { display:flex;gap:4px;padding:4px;background:var(--cfg-bg);border-radius:7px;margin-top:10px; }
                 .asclash-config .asclash-source-switch button { flex:0 1 auto;background:transparent;border-color:transparent;color:var(--cfg-sub); }
                 .asclash-config .asclash-source-switch [aria-pressed=true] {
@@ -1530,6 +1628,76 @@ return view.extend({
             ])
         ]);
         tools.open = window.innerWidth > 800;
+        let previewRequest = 0;
+        // Keep both read-only tabs on one snapshot. Drop it on return to editing.
+        let snapshot = null;
+        const previewBody = E('div', { class: 'asc-yaml-output', hidden: '' });
+        const previewHint = E('small', { role: 'status', class: 'asc-view-hint' });
+        const previewButtons = [
+            ['source', _('Source YAML')], ['prepared', _('For the core')], ['changes', _('What changes?')]
+        ].map(([key, label]) => E('button', {
+            type: 'button', class: 'btn', 'data-yaml-view': key, 'aria-pressed': String(key === 'source'),
+            click: () => showYamlView(key)
+        }, label));
+        const previewBar = E('div', { class: 'asc-view-bar' }, [
+            E('div', { class: 'asc-view-switch', role: 'group', 'aria-label': _('YAML view') }, previewButtons),
+            previewHint
+        ]);
+        function resetYamlView() {
+            previewRequest++;
+            snapshot = null;
+            editorSection.removeAttribute('data-preview');
+            previewBody.replaceChildren();
+            previewBody.hidden = true;
+            previewHint.textContent = '';
+            previewButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === 0)));
+        }
+        async function showYamlView(key) {
+            if (key === 'source') {
+                resetYamlView();
+                editor?.resize(true);
+                return;
+            }
+            if (!editor || fakeIPBase !== null || serviceActionInProgress) return;
+            const source = editor.getValue();
+            const request = ++previewRequest;
+            const mode = editorMode === 'remote' ? 'remote' : additionalLocalButtons.length ? 'local' : 'manual';
+            previewButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.yamlView === key)));
+            editorSection.dataset.preview = key;
+            previewBody.hidden = false;
+            previewBody.scrollTop = 0;
+            previewBody.replaceChildren();
+            previewHint.textContent = _('Preparing preview…');
+            try {
+                if (!snapshot || snapshot.source !== source || snapshot.mode !== mode) {
+                    const ready = (async () => {
+                        const stage = '/opt/clash/config.yaml.tmp-view-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+                        try {
+                            await view_asclash_utils.writeFile(stage, source);
+                            const result = await fs.exec('/opt/clash/bin/asclash-config-save', ['preview-yaml', stage, mode]);
+                            if (result.code !== 0) throw new Error();
+                            return await fs.read(stage);
+                        } finally {
+                            await view_asclash_utils.discardStagedConfig(stage);
+                        }
+                    })();
+                    snapshot = { source, mode, ready };
+                }
+                const output = await snapshot.ready;
+                if (request !== previewRequest || !editorSection.isConnected) return;
+                if (!output || source !== editor.getValue()) throw new Error();
+                previewHint.textContent = key === 'changes'
+                    ? _('Changes to this document, including formatting. Nothing has been applied.')
+                    : _('Read-only preview with current settings. Nothing has been applied.');
+                previewBody.replaceChildren(key === 'changes' ? renderYamlChanges(source, output) :
+                    E('pre', { class: 'asc-prepared', tabindex: '0' }, output));
+            } catch {
+                if (request !== previewRequest) return;
+                snapshot = null;
+                previewHint.textContent = _('Preview unavailable. Check the source YAML and router connection.');
+                previewBody.replaceChildren(E('button', { type: 'button', class: 'btn', click: () => showYamlView(key) }, _('Try again')));
+            }
+        }
         const editorSection = E('section', { class: 'asclash-config-card' }, [
             E('div', { class: 'asclash-editor-header' }, [
                 symbol('M8 6l-6 6 6 6m8-12 6 6-6 6M14 3l-4 18'),
@@ -1538,7 +1706,7 @@ return view.extend({
                 fakeIPActions,
                 ...(additionalLocalButtons.length ? [hintsToggle] : [])
             ]),
-            localNotice, remoteNotice, fakeIPNotice, tools,
+            previewBar, previewBody, localNotice, remoteNotice, fakeIPNotice, tools,
             E('div', { id: 'editor' })
         ]);
         const emptyEditor = E('p', { class: 'asclash-config-card', hidden: '', role: 'status' });
@@ -1553,6 +1721,7 @@ return view.extend({
             return session;
         }
         function pickMode(mode, url = selectedUrl) {
+            resetYamlView();
             selectedUrl = url;
             if (mode !== editorMode) finishFakeIPPreview(false);
             if (editorMode === 'manual' && editor && manualBuffer !== null) manualBuffer = editor.getValue();

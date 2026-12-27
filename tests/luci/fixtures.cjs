@@ -192,10 +192,12 @@ return view.extend({`
         );
     }
     if (name === 'config') {
+        window.stages = {};
+        window.previewCalls = 0;
         window.running = true;
         Object.assign(u, {
-            writeFile: async () => {},
-            discardStagedConfig: async () => {},
+            writeFile: async (path, yaml) => { window.stages[path] = yaml; },
+            discardStagedConfig: async path => { delete window.stages[path]; },
             getClashRunning: async () => running,
             runClashServiceAction: async (a) => (running = a !== 'stop')
         });
@@ -212,8 +214,17 @@ return view.extend({`
             },
             dashboard: { openDashboard: () => {} },
             fs: {
-                exec: async () => ({
-                    code: 0,
+                read: async path => window.stages[path],
+                exec: async (file, args) => {
+                    if (args[0] === 'preview-yaml') {
+                        window.previewCalls++;
+                        if (window.failPreview) return { code: 1 };
+                        if (window.pausePreview) await new Promise(resolve => { window.finishPreview = resolve; });
+                        window.previewMode = args[2];
+                        window.stages[args[1]] += '\nrouting-mark: 2\n';
+                        return { code: 0 };
+                    }
+                    return { code: 0,
                     stdout: JSON.stringify({
                         mode: 'whitelist',
                         currentMode: 'blacklist',
@@ -222,8 +233,8 @@ return view.extend({`
                         issues: [],
                         profile: {},
                         automatic: { model: 'Redmi AX6S' }
-                    })
-                })
+                    }) };
+                }
             }
         };
         const api = load(mocks);
