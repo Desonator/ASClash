@@ -4,15 +4,22 @@ on:
   push:
     branches:
       - main
+      - legacy/go
+      - dev/test
   pull_request:
     branches:
       - main
+      - legacy/go
   workflow_dispatch:
     inputs:
       release-tag:
-        description: 'Release tag (for example v4.8.2.1)'
-        required: true
+        description: 'Tag matching PKG_VERSION (only for publication)'
+        required: false
         type: string
+      publish:
+        description: 'Publish a release from an allowed branch'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,10 +33,12 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Verify release tag matches package version
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
         env:
           RELEASE_TAG: ${{ inputs.release-tag }}
-        run: sh tools/check-release-version.sh "$RELEASE_TAG" luci-app-asclash/Makefile
+        run: |
+          case "$GITHUB_REF" in refs/heads/main|refs/heads/legacy/go) ;; *) echo 'Publication blocked on this ref' >&2; exit 1 ;; esac
+          sh tools/check-release-version.sh "$RELEASE_TAG" luci-app-asclash/Makefile
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -255,7 +264,7 @@ jobs:
     name: Publish GitHub release
     needs: build
     runs-on: ubuntu-22.04
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
     permissions:
       contents: write
 
@@ -287,14 +296,17 @@ jobs:
             fi
             cp -v "$package" "release_files/$filename"
           done < <(find artifacts -type f \( -name '*.ipk' -o -name '*.apk' \) -print0)
-          if ! find release_files -maxdepth 1 -type f | grep -q .; then
-            echo "No .ipk or .apk assets were downloaded" >&2
+          if [[ $(find release_files -maxdepth 1 -name '*.ipk' | wc -l) != 4 ||
+                $(find release_files -maxdepth 1 -name '*.apk' | wc -l) != 4 ]]; then
+            echo "Expected four IPK and four APK assets" >&2
             exit 1
           fi
 
-          previous_tag="$(git tag --sort=-creatordate | grep -v -F "$RELEASE_TAG" | head -n 1 || true)"
+          previous_tag="$(git tag --list 'v[0-9]*' --sort=-creatordate | grep -v -F "$RELEASE_TAG" | head -n 1 || true)"
           {
             echo "## ASClash $RELEASE_TAG"
+            echo
+            echo "MIPS (mipsel_24kc): [final Go release v4.9.1.5](https://github.com/Desonator/ASClash/releases/tag/v4.9.1.5)"
             echo
             if [[ -n "$previous_tag" ]]; then
               git log --no-merges --pretty='- %s' "$previous_tag..HEAD"
@@ -319,5 +331,6 @@ jobs:
           body_path: release_notes.md
           draft: false
           prerelease: false
+          make_latest: ${{ github.ref == 'refs/heads/main' && 'true' || 'false' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

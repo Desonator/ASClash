@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+workflow=.github/workflows/build.yml
+grep -Fq 'default: false' "$workflow"
+grep -Fq "if: github.event_name == 'workflow_dispatch' && inputs.publish" "$workflow"
+grep -Fq 'ASCLASH_LAST_GO=4.9.1.5' install-asclash.sh
+for doc in README.md README.en.md; do
+    grep -Fq 'releases/tag/v4.9.1.5' "$doc"
+done
+arches="aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4 x86_64"
+if [ -f luci-app-asclash/src/helper/Cargo.toml ]; then
+    [ ! -d tools/reference ]
+    [ ! -d luci-app-asclash/src/cidr-intersect ]
+    ! grep -q 'package_arch: "mips' "$workflow" || exit 1
+    grep -Fq "make_latest: 'true'" "$workflow"
+else
+    [ -f luci-app-asclash/src/cidr-intersect/go.mod ]
+    [ ! -d tools/prototypes/rust-helper ]
+    grep -Fq "github.ref == 'refs/heads/main' && 'true' || 'false'" "$workflow"
+    arches="$arches mipsel_24kc"
+fi
+for arch in $arches; do
+    [ "$(grep -Fc "package_arch: \"$arch\"" "$workflow")" = 2 ]
+    grep -Fq "$arch)" install-asclash.sh
+done
+echo "Release channel and architecture checks passed"
