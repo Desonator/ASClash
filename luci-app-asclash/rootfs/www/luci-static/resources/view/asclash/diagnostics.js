@@ -1633,7 +1633,7 @@ return view.extend({
 			]),
 			E('div', { class: 'asclash-diagnostics-overview' }, overviewItems.map(({ target, title, tone, label, detail }) =>
 				E('a', { href: '#asclash-diag-' + target, 'data-target': target }, [
-					E('strong', {}, title), statePill(tone, label), detail ? E('small', {}, detail) : null
+					E('strong', {}, title), tone !== 'ok' ? statePill(tone, label) : null, detail ? E('small', {}, detail) : null
 				].filter(Boolean)))),
 			recoveryEvent && recovery.eventAt ? E('a', { class: 'asclash-diagnostics-last-event', href: '#asclash-diag-events' }, [
 				E('strong', {}, _('Last recovery action')), ' · ', recoveryEvent, ' · ', compactDate(recovery.eventAt)
@@ -1701,6 +1701,8 @@ return view.extend({
 			showIssues();
 		};
 		operations.id = 'asclash-operations';
+		operations.classList.add('asc-fold', 'asc-diag-group');
+		operations.querySelector('summary').appendChild(E('span', { class:'asc-result' }));
 		readApplication();
 		const refresh = E('button', { type: 'button', class: 'btn', click: () => Promise.all([
 			refreshDiagnostics(true), refreshCore(), maintenance.cached(), refreshOperations(), applyReport.open ? applyReport.refreshDiagnosticsContent() : readApplication()
@@ -1858,14 +1860,17 @@ return view.extend({
 				}
 				.asclash-diagnostics-toolbar { --diag-icon:${icon('M2 12h5l3-8 4 16 3-8h5')}; }
 				.asclash-diagnostics-overall { --diag-icon:${icon('M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z')}; }
-				#asclash-diag-dns { --diag-icon:${icon('M3 4h18v6H3z M3 14h18v6H3z M7 7h1 M7 17h1', true)}; }
-				#asclash-diag-network { --diag-icon:${icon('M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4', true)}; }
-				#asclash-diag-lists { --diag-icon:${icon('M4 5h1 M9 5h11 M4 12h1 M9 12h11 M4 19h1 M9 19h11')}; }
-				.asc-diag-group > summary {
-					cursor:pointer; padding:12px; border-radius:8px;
-					background:var(--diag-edge); overflow-wrap:anywhere;
+				[data-check="dns"], #asclash-diag-dns { --diag-icon:${icon('M3 4h18v6H3z M3 14h18v6H3z M7 7h1 M7 17h1', true)}; }
+				[data-check="network"], #asclash-diag-network { --diag-icon:${icon('M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4', true)}; }
+				[data-check="lists"], #asclash-diag-lists { --diag-icon:${icon('M4 5h1 M9 5h11 M4 12h1 M9 12h11 M4 19h1 M9 19h11')}; }
+				.asc-diag-group > summary::before {
+					content:'';flex:none;width:18px;height:18px;background:var(--diag-icon) center/contain no-repeat;
 				}
-				.asc-diag-group > summary > span { display:inline-block; margin-inline-start:8px; max-width:100%; }
+				.asc-diag-group > summary .asc-result { margin-inline-start:auto;max-width:52%; }
+				.asc-diag-group.asc-fold > summary::after { margin-inline-start:4px; }
+				.asc-diag-group > :not(summary) { padding:0 12px 10px; }
+				.asclash-diagnostics-meta { color:var(--diag-muted);font-size:var(--asc-caption-size); }
+				#asclash-operations { --diag-icon:${icon('M5 5h14v14H5z M9 9h6v6H9z')}; }
 				.asc-diag-group[hidden] { display:none; }
 				#asclash-diag-maintenance .asc-operations {
 					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:12px;
@@ -1880,7 +1885,7 @@ return view.extend({
 					display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr) 6rem; gap:12px; align-items:center;
 				}
 				#asclash-diag-maintenance .asc-storage-row b { text-align:right; font-variant-numeric:tabular-nums; }
-				#asclash-diag-maintenance .asc-storage-track { background:var(--diag-edge); height:6px; border-radius:6px; }
+				#asclash-diag-maintenance .asc-storage-track { background:var(--diag-edge); height:8px; border-radius:6px; }
 				#asclash-diag-maintenance .asc-storage-track span {
 					display:block; height:100%; min-width:2px; background:var(--diag-accent); border-radius:6px;
 				}
@@ -1888,8 +1893,8 @@ return view.extend({
 					#asclash-diag-maintenance .asc-storage-row { grid-template-columns:minmax(0,1fr) auto; gap:4px; }
 					#asclash-diag-maintenance .asc-storage-track { grid-column:1/-1; grid-row:2; }
 				}
-				#asclash-diag-maintenance { --diag-icon:${icon('M4 7h16v13H4z M8 7V4h8v3 M8 13l3 3 5-6', true)}; }
-				#asclash-diag-events { --diag-icon:${icon('M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2')}; }
+				[data-check="maintenance"], #asclash-diag-maintenance { --diag-icon:${icon('M4 7h16v13H4z M8 7V4h8v3 M8 13l3 3 5-6', true)}; }
+				[data-check="events"], #asclash-diag-events { --diag-icon:${icon('M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2')}; }
 				.asclash-diagnostics-toolbar, .asclash-diagnostics-actions, .asclash-diagnostics-meta {
 					display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px;
 				}
@@ -2081,12 +2086,20 @@ return view.extend({
 			E('section', { id: 'asclash-diag-lists', class: 'cbi-section asclash-diagnostics-card' }, [
 				slots.listsCard, E('div', { class: 'asclash-diagnostics-actions asclash-diagnostics-list-actions' }, [checkLists]), listAlert.element
 			]),
-			operationBox, maintenance.element,
+			operationBox, E('details', { class:'asc-fold asc-diag-group', 'data-check':'maintenance' }, [
+				E('summary', {}, [E('strong', {}, _('File maintenance')), E('span', { class:'asc-result' })]),
+				maintenance.element
+			]),
 			E('div', { id: 'asclash-diag-events' }, [card(_('Recent events'),
 				E('div', { class: 'asclash-diagnostics-content' }, [slots.events, applyReport, journal]))]),
 			view_asclash_utils.createVersionFooter()
 		]);
-		const groups = new Map();
+		const groups = new Map([['maintenance', maintenance.element.parentElement], ['operations', operations]]);
+		function updateGroup(group, tone, label, issue) {
+			if (issue && !group.wasIssue) group.open = true;
+			group.wasIssue = issue;
+			group.querySelector('summary .asc-result').replaceChildren(statePill(tone, label));
+		}
 		root.addEventListener('click', event => {
 			const link = event.target.closest('a[href^="#asclash-diag-"]');
 			const group = link && groups.get(link.hash.slice('#asclash-diag-'.length));
@@ -2100,7 +2113,10 @@ return view.extend({
 			if (operationIssue) issues.add('operations');
 			const maintenanceIssue = ['warning', 'error'].includes(maintenanceTone);
 			if (maintenanceIssue) issues.add('maintenance');
-			maintenance.element.hidden = onlyIssues && !maintenanceIssue;
+			const files = groups.get('maintenance');
+			files.hidden = onlyIssues && !maintenanceIssue;
+			updateGroup(files, maintenanceTone, null, maintenanceIssue);
+			updateGroup(operations, operationTone, null, operationIssue);
 			for (const item of summary.items) {
 				const bad = ['warning', 'error'].includes(item.tone);
 				const tone = !bad && issues.has(item.target) && item.target === 'dns' ? 'warning' : item.tone;
@@ -2111,18 +2127,15 @@ return view.extend({
 				if (section) {
 					let group = groups.get(item.target);
 					if (!group) {
-						group = E('details', { class: 'asc-diag-group' }, [
-							E('summary', {}, [E('strong', {}, item.title), E('span')])
+						group = E('details', { class: 'asc-diag-group asc-fold', 'data-check':item.target }, [
+							E('summary', {}, [E('strong', {}, item.title), E('span', { class:'asc-result' })])
 						]);
 						section.before(group);
 						group.appendChild(section);
 						groups.set(item.target, group);
 					}
 					group.hidden = hidden;
-					if (firstReport || !group.wasIssue && issues.has(item.target))
-						group.open = issues.has(item.target);
-					group.wasIssue = issues.has(item.target);
-					group.firstChild.lastChild.replaceChildren(statePill(tone, item.label));
+					updateGroup(group, tone, item.label, issues.has(item.target));
 				}
 				const link = slots.overview.querySelector('[data-target="' + item.target + '"]');
 				if (link) link.hidden = hidden;
