@@ -4245,3 +4245,57 @@ msgstr "Здесь последние сформированные списки 
 
 msgid "ASClash 4.9.1.5 is the final Go release for mipsel_24kc. Rust releases do not support this architecture."
 msgstr "ASClash 4.9.1.5 — последняя версия на Go для mipsel_24kc. Версии на Rust не поддерживают эту архитектуру."
+
+msgid "Another operation is running. Retry later."
+msgstr "Идёт другая операция. Повторите позже."
+
+msgid "Available for cleanup: %s"
+msgstr "Можно очистить: %s"
+
+msgid "Configuration recovery"
+msgstr "Восстановление конфигурации"
+
+msgid "Dashboard conflicts and backups"
+msgstr "Конфликты и резервные копии панели"
+
+msgid "Expand a group to inspect files. Backups and conflicts are kept for manual review."
+msgstr "Раскройте группу, чтобы увидеть файлы. Резервные копии и конфликтующие версии сохраняются для ручной проверки."
+
+msgid "File maintenance"
+msgstr "Обслуживание и очистка"
+
+msgid "Interrupted core installations"
+msgstr "Незавершённые установки ядра"
+
+msgid "Maintenance incomplete"
+msgstr "Обслуживание не завершено"
+
+msgid "Obsolete MRS cache"
+msgstr "Устаревший кэш MRS"
+
+msgid "Package configuration copies"
+msgstr "Копии конфигурации из пакета"
+
+msgid "Remove safe files"
+msgstr "Очистить безопасные файлы"
+
+msgid "Removed files totalling %s"
+msgstr "Удалено файлов на %s"
+
+msgid "Retained"
+msgstr "Сохранено"
+
+msgid "Review retained files"
+msgstr "Проверьте сохранённые файлы"
+
+msgid "Safe to remove"
+msgstr "Можно удалить"
+
+msgid "Scan complete"
+msgstr "Проверка завершена"
+
+msgid "Scan files"
+msgstr "Проверить файлы"
+
+msgid "Temporary cache files"
+msgstr "Временные файлы кэша"

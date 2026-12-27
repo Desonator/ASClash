@@ -3218,3 +3218,57 @@ msgstr "此处将最近生成的列表与活动防火墙集合进行比较。"
 
 msgid "ASClash 4.9.1.5 is the final Go release for mipsel_24kc. Rust releases do not support this architecture."
 msgstr "ASClash 4.9.1.5 是 mipsel_24kc 的最后一个 Go 版本。Rust 版本不支持此架构。"
+
+msgid "Another operation is running. Retry later."
+msgstr "其他操作正在进行，请稍后重试。"
+
+msgid "Available for cleanup: %s"
+msgstr "可清理：%s"
+
+msgid "Configuration recovery"
+msgstr "配置恢复"
+
+msgid "Dashboard conflicts and backups"
+msgstr "面板冲突和备份"
+
+msgid "Expand a group to inspect files. Backups and conflicts are kept for manual review."
+msgstr "展开分组以查看文件。保留备份和冲突版本供手动检查。"
+
+msgid "File maintenance"
+msgstr "文件维护"
+
+msgid "Interrupted core installations"
+msgstr "中断的内核安装"
+
+msgid "Maintenance incomplete"
+msgstr "维护未完成"
+
+msgid "Obsolete MRS cache"
+msgstr "旧版 MRS 缓存"
+
+msgid "Package configuration copies"
+msgstr "软件包配置副本"
+
+msgid "Remove safe files"
+msgstr "清理可安全删除的文件"
+
+msgid "Removed files totalling %s"
+msgstr "已删除文件，共 %s"
+
+msgid "Retained"
+msgstr "已保留"
+
+msgid "Review retained files"
+msgstr "请检查保留的文件"
+
+msgid "Safe to remove"
+msgstr "可安全删除"
+
+msgid "Scan complete"
+msgstr "扫描完成"
+
+msgid "Scan files"
+msgstr "扫描文件"
+
+msgid "Temporary cache files"
+msgstr "临时缓存文件"
