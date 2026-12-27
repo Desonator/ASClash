@@ -3182,3 +3182,18 @@ msgstr "日志为空。"
 
 msgid "LAN traffic"
 msgstr "局域网流量"
+
+msgid "Local file"
+msgstr "本地文件"
+
+msgid "From URL"
+msgstr "从 URL"
+
+msgid "Check the proposed domain list before adding it to your draft."
+msgstr "添加到草稿之前，请检查域名列表。"
+
+msgid "Fake-IP filter"
+msgstr "Fake-IP 过滤器"
+
+msgid "How to apply?"
+msgstr "怎样应用？"
