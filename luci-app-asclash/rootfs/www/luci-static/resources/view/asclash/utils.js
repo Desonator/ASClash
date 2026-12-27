@@ -874,21 +874,28 @@ function viewStyles(root, card, light) {
             ${root} .asc-fold > summary > .asc-fold-info { grid-area:2/2;margin:0;text-align:start; }
             ${root} .asc-fold > summary:has(.asc-fold-info)::after { grid-area:1/3/3/4;margin:0; }
         }
-        ${root} .asc-fold > summary {
-            display:flex;align-items:center;gap:10px;min-height:52px;box-sizing:border-box;
-            border-radius:inherit;padding:10px 14px;cursor:pointer;list-style:none;color:var(--asc-heading-ink);font:var(--asc-section);
+        ${root} .asc-fold-trigger {
+            width:100%;min-width:0;height:auto;text-align:start;white-space:normal;text-shadow:none;
+            border:1px solid var(--asc-border);border-radius:var(--asc-radius);background:var(--asc-surface);box-shadow:none;
         }
+        ${root} .asc-fold-trigger, ${root} .asc-fold > summary {
+            display:flex;align-items:center;gap:10px;min-height:52px;box-sizing:border-box;
+            padding:10px 14px;cursor:pointer;list-style:none;color:var(--asc-heading-ink);font:var(--asc-section);
+        }
+        ${root} .asc-fold > summary { border-radius:inherit; }
         ${root} .asc-fold > summary::-webkit-details-marker { display:none; }
-        ${root} .asc-fold > summary::after {
+        ${root} .asc-fold-trigger::after, ${root} .asc-fold > summary::after {
             content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;
             margin-inline-start:auto;transform:rotate(-45deg);
         }
-        ${root} .asc-fold[open] > summary::after { transform:rotate(45deg); }
-        ${root} .asc-fold[open] > summary {
+        ${root} .asc-fold-trigger[aria-expanded=true]::after, ${root} .asc-fold[open] > summary::after { transform:rotate(45deg); }
+        ${root} .asc-fold-trigger[aria-expanded=true], ${root} .asc-fold[open] > summary {
             color:var(--asc-accent);background:var(--asc-band);box-shadow:inset 3px 0 var(--asc-accent);
+        }
+        ${root} .asc-fold[open] > summary {
             border-radius:var(--asc-radius) var(--asc-radius) 0 0;border-bottom:1px solid var(--asc-border);
         }
-        ${root} .asc-fold > summary:hover { color:var(--asc-accent); }
+        ${root} .asc-fold-trigger:hover, ${root} .asc-fold > summary:hover { color:var(--asc-accent); }
         ${root} .btn:enabled:hover { border-color:var(--asc-accent); }
         ${root} .btn:is([data-action=stop],[data-action=clear],[data-action=remove]) {
             --asc-action:var(--asc-error);

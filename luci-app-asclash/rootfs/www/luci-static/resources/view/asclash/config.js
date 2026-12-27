@@ -93,13 +93,9 @@ function createSubscriptionProfileCard(urlEnabled) {
         ['osVersion', _('OS version'), 'x-ver-os'],
         ['model', _('Device model'), 'x-device-model']
     ]);
-    const advanced = E('details', {
-        style: 'margin-top:12px;border:1px solid var(--border-color-medium,rgba(127,127,127,.35));border-radius:4px;'
-    }, [
-        E('summary', {
-            style: 'cursor:pointer;padding:8px 10px;font-weight:600;background:rgba(127,127,127,.08);'
-        }, _('Advanced profile parameters')),
-        E('div', { style: 'padding:8px 10px 10px;border-top:1px solid var(--border-color-medium,rgba(127,127,127,.35));' }, [
+    const advanced = E('details', { class: 'asc-fold' }, [
+        E('summary', {}, _('Advanced profile parameters')),
+        E('div', { class: 'asc-fold-body' }, [
             E('p', { class: 'cbi-section-descr', style: 'margin:0 0 8px;' },
                 _('Overrides the values of {core} and {version} in the User-Agent or subscription URL. Blank fields use the installed core.')),
             profileFields([
@@ -198,7 +194,7 @@ function createSubscriptionProfileCard(urlEnabled) {
     body.hidden = true;
     const toggle = E('button', {
         type: 'button', 'aria-controls': body.id, 'aria-expanded': 'false',
-        style: 'display:flex;align-items:center;gap:6px;min-width:0;padding:2px 0;line-height:1.35;border:0;background:transparent;color:inherit;text-align:start;white-space:normal;cursor:pointer;',
+        class: 'asc-fold-trigger',
         click: () => {
             body.hidden = !body.hidden;
             toggle.setAttribute('aria-expanded', String(!body.hidden));
@@ -1274,7 +1270,7 @@ return view.extend({
                     E('ul', {}, entries.map(entry => E('li', {}, E('code', {}, entry))))
                 ]) : null;
                 if (modeChanged || diff.added.length || diff.removed.length || diff.reordered.length) {
-                    fakeIPChanges.replaceChildren(E('details', { class: 'asclash-fakeip-details' }, [
+                    fakeIPChanges.replaceChildren(E('details', { class: 'asclash-fakeip-details asc-fold' }, [
                         E('summary', {}, _('Filter changes · Added: %d · Removed: %d · Reordered: %d')
                             .format(diff.added.length, diff.removed.length, diff.reordered.length)),
                         E('div', { class: 'asclash-fakeip-scroll asclash-fakeip-groups' }, [
@@ -1289,7 +1285,7 @@ return view.extend({
                 }
                 if (report.firewallRules) fakeIPIssues.appendChild(E('p', { class: 'asclash-fakeip-count' },
                     _('IPv4 rules handled by ASClash firewall: %d').format(report.firewallRules)));
-                if (report.issues.length) fakeIPIssues.appendChild(E('details', { class: 'asclash-fakeip-details' }, [
+                if (report.issues.length) fakeIPIssues.appendChild(E('details', { class: 'asclash-fakeip-details asc-fold' }, [
                     E('summary', {}, _('Rule notes (%d)').format(report.issues.length)),
                     E('div', { class: 'asclash-fakeip-scroll' }, E('ul', { class: 'asclash-fakeip-rule-list' }, report.issues.map(issue =>
                         E('li', {}, [
@@ -1504,17 +1500,16 @@ return view.extend({
                 }
                 .asclash-config details > summary { list-style:none; }
                 .asclash-config details > summary::-webkit-details-marker { display:none; }
-                .asclash-config :is(button.asclash-source-title, .asclash-hints-toggle, button[aria-controls="asclash-subscription-fields"], .asc-filter-tools > summary)::after,
-                .asclash-config details:not(.asc-filter-tools) > summary::before {
+                .asclash-config :is(button.asclash-source-title, .asclash-hints-toggle, .asc-filter-tools > summary)::after,
+                .asclash-config details:not(.asc-filter-tools):not(.asc-fold) > summary::before {
                     content:'';display:inline-block;flex:none;box-sizing:content-box;width:7px;height:7px;
                     border:solid var(--asc-accent);border-width:0 1.5px 1.5px 0;
                     margin-inline:4px;vertical-align:middle;transform:rotate(-45deg);
                 }
-                .asclash-config button.asclash-source-title::after,
-                .asclash-config button[aria-controls="asclash-subscription-fields"]::after { margin-inline-start:auto; }
-                .asclash-config :is(button.asclash-source-title, .asclash-hints-toggle, button[aria-controls="asclash-subscription-fields"])[aria-expanded=true]::after,
+                .asclash-config button.asclash-source-title::after { margin-inline-start:auto; }
+                .asclash-config :is(button.asclash-source-title, .asclash-hints-toggle)[aria-expanded=true]::after,
                 .asclash-config .asc-filter-tools[open] > summary::after,
-                .asclash-config details[open]:not(.asc-filter-tools) > summary::before { transform:rotate(45deg); }
+                .asclash-config details[open]:not(.asc-filter-tools):not(.asc-fold) > summary::before { transform:rotate(45deg); }
                 .asclash-config .asclash-config-hints {
                     display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));
                     gap:8px;margin-bottom:8px;color:var(--cfg-sub);font-size:var(--asc-caption-size);
@@ -1612,13 +1607,6 @@ return view.extend({
                 .asclash-fakeip-notice > :empty { display:none; }
                 .asclash-fakeip-feedback, .asclash-fakeip-count { line-height:1.45; }
                 .asclash-fakeip-notice .asclash-fakeip-count { margin:0;padding:0 2px; }
-                .asclash-fakeip-details {
-                    margin:0;min-width:0;border:1px solid rgba(127,127,127,.30);border-radius:4px;
-                }
-                .asclash-fakeip-details > summary {
-                    margin:0;padding:7px 9px;cursor:pointer;line-height:1.4;overflow-wrap:anywhere;
-                }
-                .asclash-fakeip-details[open] > summary { border-bottom:1px solid rgba(127,127,127,.30); }
                 .asclash-fakeip-scroll {
                     max-height:12rem;overflow:auto;scrollbar-gutter:stable;min-width:0;box-sizing:border-box;
                     padding:8px 10px;line-height:1.45;overflow-wrap:anywhere;

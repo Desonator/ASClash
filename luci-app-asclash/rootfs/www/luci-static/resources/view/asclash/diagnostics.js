@@ -700,7 +700,7 @@ function providerIssueNote(state, issues) {
 	]));
 	return E('div', { 'class': 'alert-message warning', 'style': 'margin-top:6px;padding:6px 8px;' }, [
 		E('span', {}, [title, ' ', _('Affected providers: %d').format(issues.length)]),
-		E('details', { 'style': 'margin-top:4px;' }, [E('summary', { 'style': 'cursor:pointer;' }, _('Show provider files')), E('ul', { 'style': 'margin:4px 0 0;padding-left:20px;' }, entries)])
+		E('details', { class: 'asc-fold' }, [E('summary', {}, _('Show provider files')), E('ul', { 'style': 'margin:4px 0 0;padding-left:20px;' }, entries)])
 	]);
 }
 
@@ -853,7 +853,7 @@ function maintenanceCard(light, changed) {
 		for (const [key, label] of Object.entries(labels)) {
 			const files = data.files.filter(f => f.group === key);
 			if (!files.length) continue;
-			nodes.push(E('details', {}, [
+			nodes.push(E('details', { class: 'asc-fold' }, [
 				E('summary', {}, label + ' · ' + files.length),
 				...files.map(f => E('div', { class: 'asclash-diagnostics-row' }, [
 					E('code', {}, f.path),
@@ -866,7 +866,7 @@ function maintenanceCard(light, changed) {
 			nodes.push(E('div', {}, _('Removed files totalling %s').format(size(data.removed))));
 		nodes.push(E('div', { class: 'asc-operations' }, ['migrate', 'cleanup'].map(key => activity(key, data.latest[key]))));
 		nodes.push(storage(data.usage));
-		if (data.history.length) nodes.push(E('details', { class: 'asc-history' }, [
+		if (data.history.length) nodes.push(E('details', { class: 'asc-history asc-fold' }, [
 			E('summary', {}, _('Operation log') + ' · ' + data.history.length),
 			...data.history.map(item => activity(item.action, item))
 		]));
@@ -1002,7 +1002,7 @@ function bypassCounters(addresses, acceptRules, dnsRules) {
 
 function detailsPane(title, content, heading, className) {
 	const body = E('div');
-	const details = E('details', { class: heading ? 'asclash-diagnostics-help' : className || 'asclash-diagnostics-detail-card' }, [
+	const details = E('details', { class: heading ? 'asclash-diagnostics-help' : (className || 'asclash-diagnostics-detail-card') + ' asc-fold' }, [
 		E('summary', { 'data-diagnostics-label': title }, heading ? [heading, E('span', { class: 'asclash-diagnostics-help-label asc-help', role: 'img', title, 'aria-label': title })] : title),
 		body
 	]);
@@ -1786,7 +1786,7 @@ return view.extend({
 				lanProbe.disabled = probe.disabled = false;
 			}
 		} }, _('Test TPROXY reception'));
-		const tproxyDetails = E('details', { class: 'asclash-diagnostics-detail-card' }, [
+		const tproxyDetails = E('details', { class: 'asclash-diagnostics-detail-card asc-fold' }, [
 			E('summary', {}, _('TPROXY reception test')),
 			E('div', { class: 'asclash-diagnostics-content' }, [
 				E('p', {}, _('Open a new TCP connection from a LAN device while the test is running.')),
@@ -1824,7 +1824,7 @@ return view.extend({
 		const totals = E('div', { class: 'asc-check-counts' });
 		const issueCount = E('strong', { class:'asc-issue-count' });
 		const tips = E('div', {});
-		const advice = E('details', { class: 'asc-advice' }, [E('summary', {}, _('What to check')), tips]);
+		const advice = E('details', { class: 'asc-advice asc-fold' }, [E('summary', {}, _('What to check')), tips]);
 		let firstReport = true;
 		const filter = E('button', { class: 'btn', type: 'button', 'aria-pressed': 'false', click: () => {
 			onlyIssues = !onlyIssues;
@@ -1945,8 +1945,6 @@ return view.extend({
 				.asclash-diagnostics-list-grid, .asclash-diagnostics-bypass, .asclash-diagnostics-grid {
 					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr)); gap:8px;
 				}
-				.asc-advice { margin:0 0 7px;padding:5px 10px;border-radius:8px;background:var(--asc-surface); }
-				.asc-advice summary { color:var(--asc-accent);font:var(--asc-label); }
 				.asc-advice a { display:block;padding:4px; }
 				.asc-check-bar,.asc-check-counts { display:flex;align-items:center;gap:6px;flex-wrap:wrap; }
 				.asc-check-bar { margin-bottom:7px;justify-content:space-between; }
@@ -2073,12 +2071,9 @@ return view.extend({
 				.asclash-diagnostics-list-actions { margin-top:8px; }
 				.asclash-diagnostics-help p { margin:0; }
 				.asclash-diagnostics-help p + p { margin-top:6px; }
-				.asclash-diagnostics-detail-card {
-					margin-top:8px; min-width:0; border-top:1px solid var(--diag-edge);
-					background:rgba(127,127,127,.06);
-				}
-				.asclash-diagnostics .asclash-diagnostics-detail-card > summary { padding:8px 10px; font-weight:600; }
-				.asclash-diagnostics-detail-card[open] > summary { border-bottom:1px solid var(--diag-edge); }
+				.asclash-diagnostics .asc-fold .asc-fold > summary { min-height:44px;padding:8px 12px; }
+				.asclash-diagnostics .asc-fold > .asclash-diagnostics-row { padding-inline:12px; }
+				.asclash-diagnostics .asc-advice > div { padding:6px 12px; }
 				.asclash-diagnostics-detail-card > div { padding:8px 10px; min-width:0; }
 				.asclash-diagnostics pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow:auto; }
 				.asclash-diagnostics [data-state=error] { color:${light ? '#a61e32' : '#ff9ba9'}; }

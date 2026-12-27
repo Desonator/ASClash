@@ -2643,7 +2643,7 @@ return view.extend({
                     scroll-margin-block:calc(var(--as-top,0px) + var(--as-nav,64px) + 12px) calc(var(--as-bottom,80px) + 12px);
                 }
                 .asclash-settings-page :focus-visible { outline:2px solid var(--as-accent);outline-offset:2px; }
-                .asclash-settings-page :is(.asclash-settings-route-node,.asclash-settings-nav,h3) svg {
+                .asclash-settings-page :is(.asclash-settings-route-node,.asclash-settings-nav,h3,.asc-fold > summary) svg {
                     width:17px;height:17px;flex:none;fill:none;stroke:currentColor;
                     stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8;
                 }
