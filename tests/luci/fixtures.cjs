@@ -246,7 +246,7 @@ return view.extend({`
             'clash-rules[42]: Firewall policy applied',
             'clash[34]: WARN[0000] DNS upstream timeout',
             'clash-hotplug[63]: Interface wan is up',
-            'clash[34]: DNS listening on 127.0.0.1:1053',
+            'clash[34]: DNS listening on 127.0.0.1:7874',
             'asclash-fw4[54]: Unable to read rule set',
             'clash-rules[42]: Updated 128 routes',
             'clash[34]: Ready'

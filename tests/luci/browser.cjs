@@ -531,11 +531,18 @@ input[type=checkbox]:checked::after {content:"✓"!important}
             const directory = process.env.LUCI_SCREENSHOTS;
             fs.mkdirSync(directory, { recursive: true });
             if (name === 'config') await page.locator('#editor.ace_editor').waitFor();
+            if (name === 'status') await page.locator('.asclash-smart-node[data-leading=true]').first().waitFor();
             if (name === 'log') await page.evaluate(() => refresh());
             for (const width of [1280, 360]) {
                 await layout(page, width);
                 const file = name + '-' + (dark ? 'dark' : 'light') + '-' + width + '.png';
-                await page.screenshot({ path: path.join(directory, file), fullPage: true });
+                if (name === 'config')
+                    await page.locator('.asc-yaml-panel').evaluate((el, desktop) => (el.open = desktop), width > 800);
+                // A full-page capture would otherwise paint the sticky bar across the editor.
+                await page.screenshot({
+                    path: path.join(directory, file), fullPage: true,
+                    style: '.asclash-config-apply, #asclash-settings-apply { position:static !important }'
+                });
             }
         }
         await checks[name](page);
