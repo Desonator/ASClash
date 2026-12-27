@@ -4242,3 +4242,6 @@ msgstr "Обычные запросы обрабатывает Mihomo. Для у
 
 msgid "These checks compare the last generated lists with the active firewall sets."
 msgstr "Здесь последние сформированные списки сравниваются с активными наборами nftables."
+
+msgid "ASClash 4.9.1.5 is the final Go release for mipsel_24kc. Rust releases do not support this architecture."
+msgstr "ASClash 4.9.1.5 — последняя версия на Go для mipsel_24kc. Версии на Rust не поддерживают эту архитектуру."

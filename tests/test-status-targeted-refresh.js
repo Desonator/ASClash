@@ -148,7 +148,7 @@ other:
   fake-ip-filter-mode: whitelist`));
 assert(!mode(''));
 
-async function simulatePackageUpdate(initialPhase, initialCheckFailure = false) {
+async function simulatePackageUpdate(initialPhase, initialCheckFailure = false, legacy = false) {
     let phase = initialPhase;
     let redraws = 0;
     const timers = [];
@@ -188,6 +188,7 @@ async function simulatePackageUpdate(initialPhase, initialCheckFailure = false) 
             createInlineAlert: () => ({ element: {}, show: (message, tone, data) => progressEvents.push({ message, tone, ...data }) }),
             createOperationProgress,
             async checkASClashPackageUpdate() {
+                if (legacy) return 'legacy';
                 if (checkFailure) throw Error('Release check unavailable');
                 return '4.8.6.2';
             }
@@ -218,6 +219,12 @@ async function simulatePackageUpdate(initialPhase, initialCheckFailure = false) 
     assert.match(checkButton.attrs.class, /\bcbi-button-action\b/);
     assert.equal(alert, serviceAlert);
     await timers.shift()();
+    if (legacy) {
+        assert.equal(header.children[1].textContent, 'ⓘ');
+        assert.equal(updateButton.style.display, 'none');
+        assert.equal(checkButton.style.display, 'none');
+        assert.deepEqual(starts, []);
+    }
     return {
         async retryFailedCheck() {
             assert.equal(checkButton.style.display, '');
@@ -488,6 +495,7 @@ async function checkDirectStatusPolling() {
 }
 
 (async () => {
+    await simulatePackageUpdate('idle|', false, true);
     const checkError = await simulatePackageUpdate('idle|', true);
     await checkError.retryFailedCheck();
     const stale = await simulatePackageUpdate('done|4.8.6.2');

@@ -3215,3 +3215,6 @@ msgstr "普通请求由 Mihomo 处理。绕过内核的设备使用端口 1053 �
 
 msgid "These checks compare the last generated lists with the active firewall sets."
 msgstr "此处将最近生成的列表与活动防火墙集合进行比较。"
+
+msgid "ASClash 4.9.1.5 is the final Go release for mipsel_24kc. Rust releases do not support this architecture."
+msgstr "ASClash 4.9.1.5 是 mipsel_24kc 的最后一个 Go 版本。Rust 版本不支持此架构。"

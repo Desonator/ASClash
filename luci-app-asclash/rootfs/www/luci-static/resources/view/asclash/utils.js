@@ -713,6 +713,7 @@ function findMihomoReleaseAsset(release, arch) {
 async function checkASClashPackageUpdate() {
     const result = await fs.exec('/opt/clash/bin/asclash-update', ['check']);
     const version = String(result.stdout || '').trim();
+    if (result.code === 4) return 'legacy';
     if (result.code === 3) return null;
     if (result.code !== 0 || !/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(version))
         throw new Error(_('Could not check for ASClash updates.'));
