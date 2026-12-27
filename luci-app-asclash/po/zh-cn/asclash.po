@@ -3476,3 +3476,9 @@ msgstr "已复制"
 
 msgid "Text selected. Copy it manually."
 msgstr "文本已选中，请手动复制。"
+
+msgid "Selected devices: %d"
+msgstr "已选设备：%d"
+
+msgid "Interface"
+msgstr "界面"
