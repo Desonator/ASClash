@@ -2639,7 +2639,7 @@ return view.extend({
                     --as-accent:var(--asc-accent);
                     --as-green:var(--asc-ok);
                     min-width:0;overflow-wrap:anywhere;container:as-settings / inline-size;
-                    color:var(--as-text);font:14px/1.45 system-ui,sans-serif;
+                    color:var(--as-text);font:var(--asc-body);
                 }
                 .asclash-settings-page :is(button,select,input,summary) {
                     scroll-margin-block:calc(var(--as-top,0px) + var(--as-nav,64px) + 12px) calc(var(--as-bottom,80px) + 12px);
@@ -2660,7 +2660,7 @@ return view.extend({
                 .asclash-settings-page :is(.asclash-settings-nav,.asclash-settings-modes) button {
                     flex:1 1 auto;min-width:0;min-height:36px;padding:6px 5px;display:flex;align-items:center;
                     justify-content:center;gap:8px;color:var(--as-muted);background:transparent;
-                    font:600 13px/1.3 system-ui,sans-serif;border:1px solid transparent;border-radius:9px;cursor:pointer;
+                    font:var(--asc-control);font-weight:600;border:1px solid transparent;border-radius:9px;cursor:pointer;
                 }
                 .asclash-settings-page :is(.asclash-settings-nav,.asclash-settings-modes) button:is([aria-current],[aria-pressed=true],:hover) {
                     color:var(--as-accent);background:var(--as-card);border-color:var(--as-line);box-shadow:0 2px 4px #132c4a08;
@@ -2703,7 +2703,7 @@ return view.extend({
                     font:var(--asc-heading);text-align:start;letter-spacing:normal;text-transform:none;
                 }
                 .asclash-bypass-chip { padding-inline-start:10px; }
-                .asclash-bypass-chip code { padding:0;background:none;border:0;color:inherit;font:12px/1.4 ui-monospace,monospace; }
+                .asclash-bypass-chip code { padding:0;background:none;border:0;color:inherit;font:var(--asc-caption-size)/1.4 ui-monospace,monospace; }
                 .asclash-settings-page .asclash-bypass-chip button.btn {
                     flex:none;display:grid;place-items:center;width:28px;min-height:28px;margin:0;padding:0;
                     border:0;box-shadow:none;font:16px/1 system-ui;
@@ -2749,9 +2749,9 @@ return view.extend({
                 .asclash-settings-page input:disabled { opacity:.55;cursor:default; }
                 .asclash-settings-page .asclash-subnet-source-rows .btn { width:34px!important;min-height:34px!important; }
                 .asclash-settings-page :is(select,input[type=text],input[type=url]) {
-                    min-height:36px;font-size:13px;border:1px solid var(--as-line);background:var(--as-card);color:var(--as-text);border-radius:8px;
+                    min-height:36px;font:var(--asc-control);border:1px solid var(--as-line);background:var(--as-card);color:var(--as-text);border-radius:8px;
                 }
-                .asclash-settings-page .cbi-section-descr { font-size:12px;color:var(--as-muted); }
+                .asclash-settings-page .cbi-section-descr { font-size:var(--asc-caption-size);color:var(--as-muted); }
                 .asclash-settings-page .asclash-settings-explanation,#asclash-settings-apply > h2 {
                     position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;margin:0;padding:0;
                 }
@@ -2761,7 +2761,7 @@ return view.extend({
                 }
                 .asclash-settings-interface-options label {
                     min-height:34px;display:flex;align-items:center;justify-content:center;gap:6px;
-                    margin:0;cursor:pointer;font-size:13px;font-weight:600;border-radius:9px;
+                    margin:0;cursor:pointer;font:var(--asc-control);font-weight:600;border-radius:9px;
                 }
                 .asclash-settings-interface-options label:has(:checked) {
                     background:var(--as-card);color:var(--as-accent);box-shadow:0 1px 4px #132c4a14;
@@ -2774,13 +2774,13 @@ return view.extend({
                 }
                 .asclash-settings-interface-options label:has(:focus-visible),
                 .asclash-iface-tile input:focus-visible + label { outline:2px solid var(--as-accent);outline-offset:2px; }
-                .asclash-settings-page #asclash-settings-interface-info { font-size:12px;color:var(--as-muted); }
+                .asclash-settings-page #asclash-settings-interface-info { font-size:var(--asc-caption-size);color:var(--as-muted); }
                 .asclash-settings-page .asclash-detection {
                     display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;min-height:36px;
                     cursor:pointer;font-weight:600;margin:0;
                 }
                 #auto-detect-container .asclash-detection input.asclash-switch { order:2;margin:0 0 0 auto; }
-                .asclash-detection-info { font-size:12px;color:var(--as-muted);font-weight:500; }
+                .asclash-detection-info { font-size:var(--asc-caption-size);color:var(--as-muted);font-weight:500; }
                 .asclash-detection:has(:checked) .asclash-detection-info { color:var(--as-green); }
                 .asclash-settings-page .asclash-iface-filter { justify-content:flex-start;margin-bottom:8px; }
                 .asclash-settings-page input.asclash-iface-search {
@@ -2793,7 +2793,7 @@ return view.extend({
                     padding:7px 10px;border-radius:10px;background:var(--as-bg);
                 }
                 .asclash-iface-group h4 {
-                    font:600 13px/1.4 system-ui,sans-serif;color:var(--as-text);margin:0;
+                    font:var(--asc-label);color:var(--as-text);margin:0;
                     padding:7px 8px 0 0;border-inline-end:1px solid var(--as-line);
                 }
                 .asclash-iface-grid {
@@ -2805,7 +2805,7 @@ return view.extend({
                 .asclash-settings-page .asclash-iface-tile label, .asclash-settings-page .asclash-bypass-chip {
                     display:inline-flex;align-items:center;box-sizing:border-box;max-width:100%;min-width:0;
                     min-height:36px;border-radius:8px;gap:6px;background:var(--as-bg);color:var(--as-text);
-                    font:500 13px/1.4 system-ui,sans-serif;overflow-wrap:anywhere;margin:0;
+                    font:var(--asc-control);overflow-wrap:anywhere;margin:0;
                 }
                 .asclash-settings-page .asclash-iface-tile label {
                     width:100%;justify-content:center;text-align:center;padding:5px 7px;cursor:pointer;
@@ -2822,10 +2822,10 @@ return view.extend({
                 .asclash-iface-tile:hover input:enabled + label { box-shadow:inset 0 0 0 1px var(--as-accent); }
                 .asclash-iface-tile .auto-indicator {
                     flex:none;padding:2px 5px;border-radius:5px;background:rgba(13,180,131,.15);
-                    font-size:11px;line-height:1.25;font-weight:700;
+                    font-size:var(--asc-caption-size);line-height:1.25;font-weight:700;
                 }
                 .asclash-device-chip > span { display:grid;min-width:0;padding-block:4px; }
-                .asclash-device-chip small { color:var(--as-muted);font-size:12px; }
+                .asclash-device-chip small { color:var(--as-muted);font-size:var(--asc-caption-size); }
                 @container as-settings (max-width:800px) {
                     .asclash-settings-interface-options label { min-height:44px; }
                     .asclash-settings-page input.asclash-iface-search { min-height:44px;font-size:16px; }
@@ -2836,16 +2836,16 @@ return view.extend({
                     .asclash-detection-info { order:3;flex-basis:100%; }
                     .asclash-detection > span:first-child { flex:1; }
                 }
-                .asclash-settings-page #current-status { color:var(--as-muted);font-size:12px; }
+                .asclash-settings-page #current-status { color:var(--as-muted);font-size:var(--asc-caption-size); }
                 #asclash-settings-interception :is(#auto-detect-container,#interface-selector) {
                     padding:0;margin:10px 0 0;background:none;border:0;box-shadow:none;
                 }
-                .asclash-settings-saved-mode { color:var(--as-muted);font-size:12px; }
+                .asclash-settings-saved-mode { color:var(--as-muted);font-size:var(--asc-caption-size); }
                 .asclash-settings-route {
                     display:flex;justify-content:center;align-items:center;gap:10px;padding:11px;
                     border-block:1px solid var(--as-line);
                 }
-                .asclash-settings-route-node { display:grid;justify-items:center;gap:4px;font-size:12px;font-weight:600; }
+                .asclash-settings-route-node { display:grid;justify-items:center;gap:4px;font-size:var(--asc-caption-size);font-weight:600; }
                 .asclash-settings-route-node svg { color:var(--as-accent); }
                 .asclash-settings-route > div { width:60%;display:grid;gap:12px;font:600 13px/1.35 monospace;color:var(--as-accent); }
                 .asclash-settings-route > div span { display:flex;align-items:center;gap:8px; }
@@ -2878,7 +2878,7 @@ return view.extend({
                 @container as-settings (max-width:800px) {
                     .asclash-settings-page .asc-find { min-height:44px;font-size:16px; }
                 }
-                .asclash-settings-draft { background:none;border:0;padding:3px;cursor:pointer;margin-right:auto;color:var(--as-muted);font-size:12px; }
+                .asclash-settings-draft { background:none;border:0;padding:3px;cursor:pointer;margin-right:auto;color:var(--as-muted);font-size:var(--asc-caption-size); }
                 .asclash-settings-draft[data-dirty=true] { color:${light ? '#965500' : '#ffc16a'}; }
                 .asclash-settings-page .asclash-settings-action-button {
                     border:1px solid var(--as-line);background:var(--as-card);color:var(--as-text);padding:5px 10px;
@@ -2890,24 +2890,24 @@ return view.extend({
                 @container as-settings (max-width:800px) {
                     .asclash-settings-page .asclash-bypass-chip button.btn { width:36px;min-height:36px; }
                     .asclash-settings-draft { flex-basis:100%;text-align:center; }
-                    .asclash-settings-page .asclash-settings-nav button { flex:1;flex-direction:column;gap:3px;font-size:12px;padding:6px 1px; }
+                    .asclash-settings-page .asclash-settings-nav button { flex:1 1 auto;flex-direction:column;gap:3px;padding:6px 1px; }
 
                     .asclash-settings-group-content { padding:0 0 4px; }
 
                     .asclash-settings-nav { gap:1px;padding:3px; }
-                    .asclash-settings-page .btn { min-height:44px;font-size:13px; }
+                    .asclash-settings-page .btn { min-height:44px; }
                     .asclash-settings-page :is(select,input[type=text],input[type=url]) { min-height:44px;font-size:16px; }
                 }
                 @container as-settings (max-width:640px) {
                     .asclash-settings-modes { flex-wrap:wrap; }
-                    .asclash-settings-page .asclash-settings-modes button { flex:1 1 28%;font-size:13px;min-height:44px; }
+                    .asclash-settings-page .asclash-settings-modes button { flex:1 1 28%;min-height:44px; }
                     .asclash-settings-page .asclash-settings-modes button:nth-child(n+4) { flex-basis:45%; }
                     .asclash-settings-route { gap:5px;padding:12px 5px; }
-                    .asclash-settings-route-node,.asclash-settings-route > div,.asclash-settings-page .asclash-settings-nav button { font-size:11px; }
+                    .asclash-settings-route-node,.asclash-settings-route > div { font-size:var(--asc-caption-size); }
                     .asclash-settings-route > div span { gap:3px; }
                     #asclash-settings-apply { padding-inline:7px;max-height:42dvh;overflow:auto; }
                     #asclash-settings-apply .asclash-settings-actions { gap:5px; }
-                    #asclash-settings-apply .btn { flex:1;padding:6px;font-size:13px; }
+                    #asclash-settings-apply .btn { flex:1;padding:6px; }
                 }
                 .asclash-settings-note {
                     margin:4px 0 0;padding:6px 9px;border-radius:4px;

@@ -591,6 +591,16 @@ input[type=checkbox]:checked::after {content:"✓"!important}
         for (const width of [1280, 320, 360]) {
             await layout(page, width);
             await checkHeadings(page, name);
+            const action = {
+                status: '.asclash-kernel-actions button', config: '.asclash-source-switch button',
+                diagnostics: '.asclash-diagnostics-toolbar button', settings: '.asclash-settings-modes button',
+                log: '.asc-log-shortcuts button'
+            }[name];
+            const sizes = await root.evaluate((el, selector) => {
+                const size = node => getComputedStyle(node).fontSize;
+                return [size(el), size(el.querySelector('footer')), size(el.querySelector(selector))];
+            }, action);
+            assert.deepEqual(sizes, ['14px', '13px', '14px'], name + ' typography at ' + width);
             assert(await root.locator('footer').evaluate(el => {
                 const bounds = el.getBoundingClientRect();
                 const rows = new Map();

@@ -583,7 +583,7 @@ return view.extend({
                 min-height:36px;min-width:0;max-width:100%;box-sizing:border-box;
                 border:1px solid var(--st-edge);border-radius:9px;padding:5px 10px;
                 color:var(--st-ink);background:var(--st-card);text-shadow:none;box-shadow:none;
-                font:500 14px/1.3 system-ui,sans-serif;white-space:normal;overflow-wrap:anywhere;
+                font:var(--asc-control);white-space:normal;overflow-wrap:anywhere;
             }
             .asclash-status :focus-visible { outline:2px solid var(--st-blue);outline-offset:2px; }
             .asclash-status .asc-kernel-download .btn,
@@ -616,7 +616,7 @@ return view.extend({
             .asclash-status .asclash-service-actions,.asclash-status .asclash-smart-head .btn { margin-inline-start:auto; }
             .asclash-status .asclash-badges { margin-inline-start:6px; }
             .asclash-status .asclash-badge {
-                display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;
+                display:inline-flex;align-items:center;gap:6px;font-size:var(--asc-caption-size);font-weight:600;
                 border-radius:20px;padding:4px 9px;line-height:1.4;
                 background:var(--asc-bg);background:color-mix(in srgb,currentColor 11%,var(--asc-surface));
             }
@@ -645,10 +645,10 @@ return view.extend({
             .asclash-status .asclash-smart-nodes { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,246px),1fr));gap:8px; }
             .asclash-status .asclash-smart-node {
                 display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--st-card);
-                padding:8px 10px 10px;position:relative;overflow:hidden;border-radius:8px;font-size:12px;
+                padding:8px 10px 10px;position:relative;overflow:hidden;border-radius:8px;font-size:var(--asc-caption-size);
             }
             .asclash-status .asclash-smart-node[data-leading=true] { box-shadow:inset 0 0 0 1px var(--weight-color); }
-            .asclash-status .asc-weight-time { color:var(--st-sub);font-size:12px; }
+            .asclash-status .asc-weight-time { color:var(--st-sub);font-size:var(--asc-caption-size); }
             .asclash-status .asc-folded :is(.asclash-table-wrap,.asclash-grouped-mobile) { display:none!important; }
             .asclash-status .asclash-smart-node strong { font-variant-numeric:tabular-nums;flex:none; }
             .asclash-status .asclash-smart-node::after {
@@ -685,7 +685,7 @@ return view.extend({
                 background:transparent;color:var(--st-ink);padding:5px 10px;border-bottom:1px solid var(--st-edge);
                 overflow-wrap:anywhere;font-variant-numeric:tabular-nums;white-space:normal;
             }
-            .asclash-status .asclash-data-table th { color:var(--st-sub);font-weight:600;font-size:12px; }
+            .asclash-status .asclash-data-table th { color:var(--st-sub);font-weight:600;font-size:var(--asc-caption-size); }
             .asclash-status .asclash-data-table tbody tr:last-child td { border-bottom:0; }
             .asclash-status .asclash-grouped-mobile { display:none; }
             .asclash-status .asc-service-menu { display:none; }
@@ -746,7 +746,7 @@ return view.extend({
                 table.asclash-data-table tbody { display:grid !important; gap:6px; }
                 table.asclash-data-table tbody tr { display:grid !important; grid-template-columns:minmax(0,1fr) auto; gap:4px 8px; padding:8px; border:1px solid var(--st-edge); border-radius:9px; }
                 table.asclash-data-table tbody td { display:block !important; min-width:0; padding:0 !important; border:0 !important; text-align:left !important; overflow-wrap:anywhere; }
-                table.asclash-data-table tbody td::before { content:attr(data-label); display:block; margin-bottom:2px; font-size:10px; line-height:12px; opacity:.7; }
+                table.asclash-data-table tbody td::before { content:attr(data-label); display:block; margin-bottom:2px; font-size:var(--asc-caption-size); line-height:1.4; opacity:.7; }
                 table.asclash-data-table:not(.asclash-grouped-table) tbody td:nth-child(1) { grid-column:1; grid-row:1; }
                 table.asclash-data-table:not(.asclash-grouped-table) tbody td:nth-child(2) { grid-column:2; grid-row:1; text-align:right !important; }
                 .asclash-status table.asclash-grouped-table { display:none !important; }
