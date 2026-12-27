@@ -350,6 +350,8 @@ async function log(page) {
     const quick = page.locator('.asc-log-shortcuts button');
     assert.equal(await output.locator('[data-tone=error]').count(), 10);
     await quick.nth(1).click();
+    assert.equal(await quick.nth(1).getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.asc-log-shortcuts [aria-pressed=true]').count(), 1);
     assert.equal(await output.locator('[data-tone=warning]').count(), 10);
     assert.equal(await output.locator('[data-tone=error]').count(), 0);
     const search = page.locator('input[type=search]');
@@ -367,7 +369,7 @@ async function log(page) {
         assert.equal(await line.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length),
             width >= 1280 ? 4 : 3);
         await fullscreen(page, output, async () => {
-            const pause = page.locator('.asc-screen button[aria-pressed]');
+            const pause = page.locator('.asc-screen button[data-action][aria-pressed]');
             await pause.click();
             const reads = await page.evaluate(() => window.reads);
             await page.evaluate(() => refresh());
