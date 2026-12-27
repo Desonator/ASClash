@@ -623,6 +623,14 @@ Smart weights visibility, subscription profile visibility, diagnostics visibilit
 | **Diagnostics** | Inspect core, DNS, firewall and routing status, run DNS probes, and review configuration application and list processing reports. |
 | **Log** | Read service and core messages and copy the visible log. |
 
+### Reading status and applying changes
+
+- **Status.** ASClash and the core have separate versions. Expand the core source selector to switch sources or reinstall the core.
+- **Configuration.** On phones, open “•••” for running service actions. Expand, search or copy the read-only prepared YAML. The comparison can hide simple spacing changes. Use the full comparison to check indentation and quoted values. Previewing does not apply changes.
+- **Settings.** Check the selected device count and review pending changes before applying them.
+- **Diagnostics.** Totals count checks by state. One check can produce multiple messages. The issues filter includes core and URL configuration warnings. Summary links expand their sections. Periodic refresh preserves your selection unless a healthy section develops a problem. Refresh diagnostics manually for the latest operation results.
+- **Log.** Pause stops display updates. Turn off automatic scrolling to read older entries while updates continue. The jump button shows the new line count. Copy a single entry or the entire visible filtered result.
+
 <a id="os"></a>
 
 ## Technical reference
