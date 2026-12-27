@@ -1011,7 +1011,6 @@ function createFlowOffloadControls(filterMode = null) {
             }
         } catch (_error) {
             status = null;
-            status = null;
             setPreview(_('Could not read flow offload status.'));
             const retry = Date.now() < retryUntil;
             setControls(retry ? 'checking' : null);
@@ -3050,6 +3049,7 @@ return view.extend({
         // additions and the offload trial have their own commit boundaries.
         const fields = [proxyModeSection, interfaceSection, additionalSettings.dns, additionalSettings.storage]
             .flatMap(root => Array.from(root.querySelectorAll('input[type=checkbox], input[type=radio], select, #encrypted_dns_exempt_ips')));
+        const modeIndex = fields.indexOf(proxyModeSelectForTun);
         const values = () => fields.map(field => field.tagName === 'SELECT' || field.type === 'text' ? field.value : field.checked);
         const snapshot = () => ({
             controls: values(),
@@ -3119,7 +3119,7 @@ return view.extend({
             if (!baseline) return;
             const current = snapshot();
             proxyModeSection.querySelector('.asclash-settings-saved-mode').hidden =
-                current.controls[fields.indexOf(proxyModeSelectForTun)] === baseline.controls[fields.indexOf(proxyModeSelectForTun)];
+                current.controls[modeIndex] === baseline.controls[modeIndex];
             const counts = [current.devices.length, current.nets.length,
                 uniqueGithubSubnetLists(directSubnetsSection.requestedUrl()).length, current.ports.length];
             bypassPanels.forEach((panel,i) => { panel.querySelector('.asc-count').textContent = String(counts[i]); });

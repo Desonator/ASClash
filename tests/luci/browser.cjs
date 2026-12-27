@@ -37,7 +37,7 @@ async function layout(page, width) {
             ...document.querySelectorAll('main section,main .btn,main summary,main .asclash-metric')
         ]
             .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
-            .map((el) => el.id || (el.tagName === "BUTTON" ? el.innerText + " " + el.clientWidth : el.className || el.nodeName))
+            .map((el) => el.id || (el.tagName === 'BUTTON' ? el.className + ' ' + el.textContent.slice(0,50) + ' ' + el.clientWidth : el.className || el.nodeName))
     );
     assert.deepEqual(overflow, [], 'Horizontal overflow at ' + width + ': ' + overflow.join(', '));
 }
@@ -190,10 +190,13 @@ async function config(page) {
         assert(width >= 1024 ? title.x + title.width <= tabs.x : title.y + title.height <= tabs.y,
             'Source heading precedes the switch at ' + width);
     }
-    for (const width of [1280, 360]) {
+    for (const width of [320, 360, 390, 430, 768, 1280]) {
         await layout(page, width);
         const group = page.locator('.asclash-config-apply .asclash-config-buttons:visible');
         assert.equal(await group.locator('button:visible').count(), 2);
+        assert(await group.locator('button:visible').evaluateAll(buttons =>
+            buttons.every(button => getComputedStyle(button).overflowWrap === 'normal' &&
+                button.scrollWidth <= button.clientWidth + 1)), 'Whole action labels at ' + width);
         const offset = await group.evaluate(el => {
             const bar = el.getBoundingClientRect();
             const buttons = [...el.querySelectorAll('button')].filter(b => b.offsetWidth);
@@ -303,8 +306,11 @@ async function config(page) {
     await page.locator('.asclash-editor-actions button').first().click();
     const cancel = page.locator('.asclash-preview-buttons button:last-child');
     await cancel.waitFor();
+    assert(await page.locator('.asc-view-switch').isHidden());
+    assert(await page.locator('.asc-compare').isVisible());
     assert(await page.evaluate(() => ace.edit('editor').getReadOnly()));
     await cancel.click();
+    assert(await page.locator('.asc-view-switch').isVisible());
     assert(
         await page.evaluate(
             () => ace.edit('editor').getValue() === window.yaml && !ace.edit('editor').getReadOnly()
@@ -315,6 +321,8 @@ async function settings(page) {
     const get = (s) => page.locator(s),
         click = (s) => get(s).first().click();
     const nav = page.locator('.asclash-settings-nav button');
+    await nav.nth(3).click();
+    assert(await page.locator('.asc-compatibility').isVisible());
     await nav.last().click();
     assert.equal(await page.locator('[data-category=preferences] .asc-subhead').count(), 3);
     await nav.nth(2).click();
@@ -387,6 +395,7 @@ async function settings(page) {
     for (const [i, id] of ['tproxy', 'tun', 'mixed', 'redirect_tproxy', 'redirect_tun'].entries()) {
         await click('.asclash-settings-modes button:nth-child(' + (i + 1) + ')');
         assert.equal(await get('#proxy-mode-select').inputValue(), id);
+        assert.equal(await get('.asclash-settings-saved-mode').isVisible(), id !== 'redirect_tproxy');
         if (i === 2)
             assert.equal(
                 await get('.asclash-settings-modes button:nth-child(3)').textContent(),
