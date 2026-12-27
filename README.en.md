@@ -636,6 +636,12 @@ Use this section to find configuration files, understand when the firewall is re
 
 LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published packages are built by the [GitHub Actions matrix](.github/workflows/build.yml). The [developer README](luci-app-asclash/src/helper/README.md) describes the Rust helper. Check scenarios are available in [`tests/`](tests/).
 
+### Sources and package releases
+
+- The `legacy/go` branch keeps the final Go source in `luci-app-asclash/src/cidr-intersect/`. Branch `4.10.0.0` contains Rust in `luci-app-asclash/src/helper/`. To reproduce a published build, check out its version tag.
+- Release `v4.9.1.5` from `main` first with four IPKs and four APKs. Verify both `mipsel_24kc` packages under the pinned tag before switching to Rust. The Rust release from `main` ships three packages of each format. A release from `legacy/go` must leave the latest stable release unchanged.
+- Checks and builds run without publishing by default. To publish, manually enable `publish` in GitHub Actions and set `release-tag` to `v<PKG_VERSION>`. The updater selects GitHub release assets independently of branch names.
+
 </details>
 
 <details>
