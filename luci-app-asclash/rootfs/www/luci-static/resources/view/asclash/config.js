@@ -1341,6 +1341,7 @@ return view.extend({
                 .asclash-config .asclash-remote-note { margin:0 0 12px;color:var(--cfg-sub); }
                 .asc-yaml-panel { margin:4px 0; }
                 .asc-yaml-panel summary { cursor:pointer;color:var(--asc-accent);font:var(--asc-label);padding:5px 0; }
+                .asc-yaml-panel summary::after { content:'';display:block;clear:both; }
                 .asc-yaml-panel summary small { float:right;color:var(--cfg-sub);font:400 var(--asc-caption-size)/1.5 var(--asc-font); }
                 .asc-yaml-tools { display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;margin:5px 0; }
                 .asc-yaml-tools input { flex:1 1 140px;min-width:0;border-radius:7px;padding:5px 8px;border:1px solid var(--asc-border);background:var(--asc-surface);color:var(--asc-text); }
@@ -1383,6 +1384,7 @@ return view.extend({
                     .asclash-config .asclash-config-buttons .btn { padding:5px 6px; }
                 }
                 @container as-config (max-width:480px) {
+                    .asc-yaml-panel summary small { float:none;display:block;margin-top:3px; }
                     .asclash-config .asclash-config-service .btn:first-child { flex-basis:100%; }
                     .asclash-config .asclash-config-hints { gap:5px; }
                     .asclash-config .asclash-editor-header { margin-bottom:3px; }

@@ -164,6 +164,16 @@ async function fullscreen(page, area, edit) {
 async function config(page) {
     for (const width of [1280, 768, 320, 360]) {
         await layout(page, width);
+        const fits = await page.locator('.asc-yaml-panel summary small').evaluate(label => {
+            const original = label.textContent;
+            const inside = () => label.getBoundingClientRect().bottom < label.parentElement.getBoundingClientRect().bottom;
+            const normal = inside();
+            label.textContent = original.replace(/\d+/g, '123456');
+            const long = inside();
+            label.textContent = original;
+            return normal && long;
+        });
+        assert(fits, 'YAML cursor coordinates cross the divider at ' + width);
         const title = await page.locator('.asclash-source-title').boundingBox();
         const tabs = await page.locator('.asclash-source-switch').boundingBox();
         assert(width >= 1024 ? title.x + title.width <= tabs.x : title.y + title.height <= tabs.y,
