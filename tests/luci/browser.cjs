@@ -472,6 +472,10 @@ async function log(page) {
     assert(await page.locator('#asc-log-level').isVisible());
     await options.click();
     await layout(page, 320);
+    const searchBox = await page.locator('input[type=search]').boundingBox();
+    assert(Math.abs(searchBox.y - (await options.boundingBox()).y) < 2);
+    const title = await page.locator('.asclash-log-title').boundingBox();
+    assert((await page.locator('.asclash-log-title .asc-expand').boundingBox()).y < title.y + 22);
     const copyRow = output.locator('button').first();
     assert((await copyRow.boundingBox()).width >= 44);
     assert(await copyRow.getAttribute('aria-label'));

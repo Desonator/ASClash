@@ -65,7 +65,7 @@ return view.extend({
         const feedback = E('span', { role: 'status' });
         const state = E('span', { class: 'asclash-log-state', 'aria-live': 'polite' }, _('Loading…'));
         const count = E('span', { class: 'asclash-log-count' });
-        const search = E('input', { type: 'search', autocomplete: 'off', spellcheck: 'false' });
+        const search = E('input', { type: 'search', placeholder:_('Search loaded entries'), autocomplete: 'off', spellcheck: 'false' });
         const source = E('select', { class: 'cbi-input-select', 'aria-label': _('Log source') }, [
             E('option', { value: '' }, _('All sources')),
             ...view_asclash_utils.clashLogSources.map(name => E('option', { value: name }, name))
@@ -327,9 +327,22 @@ return view.extend({
                 }
                 .asclash-log-filters .asc-log-options { display:none; }
                 @container as-log (max-width:540px) {
+                    .asclash-log .asclash-log-title {
+                        display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;flex:1 1 100%;
+                    }
+                    .asclash-log-title .asc-expand { grid-area:1/2/3/3; }
+                    .asclash-log-title .asclash-log-state { justify-self:start; }
+                    .asclash-log .asclash-log-head { gap:6px;padding-bottom:6px; }
+                    .asclash-log-filters { align-items:end; }
+                    .asclash-log-filters label:first-child { grid-column:1;font-size:0;gap:0;line-height:0; }
+                    .asclash-log-filters label:first-child input { line-height:1.3; }
+                    .asclash-log-filters label:not(:first-child) { grid-column:1/-1; }
+                    .asclash-log pre > [data-tone] { padding:5px 0 5px 7px;border-inline-start:2px solid var(--log-edge); }
+                    .asclash-log pre > [data-tone=warning] { border-inline-start-color:var(--log-warn); }
+                    .asclash-log pre > [data-tone=error] { border-inline-start-color:var(--log-error); }
                     .asclash-log-filters .asc-log-options { display:block;min-height:44px;white-space:normal;overflow-wrap:anywhere; }
                     .asclash-log-filters .asc-log-options[aria-expanded=false] ~ label { display:none; }
-                        .asclash-log-filters { grid-template-columns:minmax(0,1fr); }
+                    .asclash-log-filters { grid-template-columns:minmax(0,1fr) minmax(96px,40%);gap:6px; }
                     .asclash-log-filters select.cbi-input-select, .asclash-log-filters input[type=search] { font-size:16px; height:44px; }
                     .asclash-log pre { padding:0; font-size:12px; line-height:1.6; }
                 }
