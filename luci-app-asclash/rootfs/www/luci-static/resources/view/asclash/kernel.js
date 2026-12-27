@@ -96,8 +96,8 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 	const kernelText = kernelRunning === null ? _('Kernel process status unavailable') : kernelRunning ? _('Kernel process is running') : _('Kernel process is stopped');
 	if (serviceBadge.textContent !== serviceText) serviceBadge.textContent = serviceText;
 	if (kernelBadge.textContent !== kernelText) kernelBadge.textContent = kernelText;
-	serviceBadge.style.backgroundColor = serviceRunning === null ? '#626a74' : serviceRunning ? '#237044' : '#a8333c';
-	kernelBadge.style.backgroundColor = kernelRunning === null ? '#626a74' : kernelRunning ? '#237044' : '#a8333c';
+	serviceBadge.style.color = serviceRunning === null ? 'var(--asc-muted)' : serviceRunning ? 'var(--asc-ok)' : 'var(--asc-error)';
+	kernelBadge.style.color = kernelRunning === null ? 'var(--asc-muted)' : kernelRunning ? 'var(--asc-ok)' : 'var(--asc-error)';
 	if (sampleDue) {
 		const counters = firewall?.code === 0 ? interceptionCounters(firewall.stdout || '') : null;
 		if (counters) {
@@ -117,19 +117,19 @@ async function updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, obse
 	else if (!kernelRunning)
 		scope = 'unknown';
 	const trafficStates = {
-		all: [_('Interception observed'), '#345b85'],
-		selective: [_('Selective interception'), '#654990'],
-		direct: [_('Bypass observed'), '#176b63'],
-		idle: [_('Waiting for LAN traffic'), '#626a74'],
-		none: [_('Core unavailable'), '#a33140'],
-		coreUnavailable: [_('Marked, core down'), '#b42336'],
-		sampling: [_('Sampling traffic'), '#626a74'],
-		unavailable: [_('Counters unavailable'), '#805300'],
-		unknown: [_('Interception unchecked'), '#626a74']
+		all: [_('Interception observed'), 'var(--asc-accent)'],
+		selective: [_('Selective interception'), 'var(--asc-purple)'],
+		direct: [_('Bypass observed'), 'var(--asc-ok)'],
+		idle: [_('Waiting for LAN traffic'), 'var(--asc-muted)'],
+		none: [_('Core unavailable'), 'var(--asc-error)'],
+		coreUnavailable: [_('Marked, core down'), 'var(--asc-error)'],
+		sampling: [_('Sampling traffic'), 'var(--asc-muted)'],
+		unavailable: [_('Counters unavailable'), 'var(--asc-warn)'],
+		unknown: [_('Interception unchecked'), 'var(--asc-muted)']
 	};
 	const [trafficText, trafficColor] = trafficStates[scope];
 	if (trafficBadge.textContent !== trafficText) trafficBadge.textContent = trafficText;
-	trafficBadge.style.backgroundColor = trafficColor;
+	trafficBadge.style.color = trafficColor;
 	return { serviceRunning, kernelRunning };
 }
 
@@ -254,7 +254,7 @@ function createKernelCandidatePanel(onApplied, onDiscarded) {
 		editor, area
 	]);
 	const actions = E('div', { style: 'display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:12px;' });
-	const panel = E('div', { style: 'margin-top:10px;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:4px;' },
+	const panel = E('div', { class: 'asc-candidate', style: 'margin-top:10px;padding:10px;border:1px solid rgba(127,127,127,.35);border-radius:4px;' },
 		[header, editorBlock, actions, status]);
 	panel.hidden = true;
 	let candidate = '', pending = '', selected = '', savedDraft = '', savedRevision = '', baseRevision = '';
@@ -417,7 +417,7 @@ function createKernelManagementSection() {
 	const border = 'var(--st-edge)';
 	const rowStyle = 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;';
 	const buttonStyle = 'max-width:100%;white-space:normal;text-align:center;';
-	const pendingBadgeStyle = 'background-color:#777;';
+	const pendingBadgeStyle = 'color:var(--asc-muted);';
 	const serviceBadge = E('span', { class: 'asclash-badge', 'aria-live': 'polite', style: pendingBadgeStyle }, _('Checking...'));
 	const kernelBadge = E('span', { class: 'asclash-badge', 'aria-live': 'polite', style: pendingBadgeStyle }, _('Checking...'));
 	const trafficBadge = E('span', {

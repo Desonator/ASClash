@@ -43,10 +43,18 @@ async function layout(page, width) {
 }
 
 async function status(page) {
+    await layout(page, 1280);
+    assert.equal(await page.locator('.asc-runtime').evaluate(el => getComputedStyle(el).display), 'grid');
+    await layout(page, 360);
+    assert.equal(await page.locator('.asc-runtime').evaluate(el => getComputedStyle(el).display), 'block');
     const metrics = page.locator('button.asclash-metric');
     assert.equal(await metrics.count(), 3);
     for (const width of widths) {
         await layout(page, width);
+        assert(await metrics.evaluateAll(nodes => nodes.every(node => {
+            const number = node.querySelector('span');
+            return number.offsetHeight <= parseFloat(getComputedStyle(number).lineHeight) + 2;
+        })), 'Counters must stay on one line');
         for (const m of await metrics.all()) {
             assert.equal(await m.getAttribute('aria-expanded'), 'false');
             await m.locator('strong').click();
