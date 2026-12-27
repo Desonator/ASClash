@@ -208,7 +208,7 @@ return view.extend({
                 feedback.textContent = _('Could not copy the log.');
             }
         }
-        const copy = E('button', { type: 'button', class: 'btn', disabled: true,
+        const copy = E('button', { 'data-log-action': 'copy', type: 'button', class: 'btn', disabled: true,
             click: () => copyText(visibleText) }, _('Copy visible log'));
         search.addEventListener('input', () => renderRows(true));
         source.addEventListener('change', () => renderRows(true));
@@ -270,14 +270,15 @@ return view.extend({
                 .asclash-log-meta [role=status] { color:var(--log-accent); }
                 .asclash-log-meta [role=status]:empty { display:none; }
                 .asclash-log pre > [data-tone] {
-                    display:grid;grid-template-columns:minmax(0,1fr) 30px;align-items:start;
+                    display:grid;grid-template-columns:minmax(0,1fr) 34px;align-items:start;
                     padding:8px 0;border-bottom:1px solid var(--log-edge);white-space:normal;
                 }
                 .asclash-log pre > [data-tone] > span { white-space:pre-wrap;min-width:0;grid-area:1/1; }
                 .asclash-log .asc-log-line {
                     display:grid;grid-template-columns:11ch 22ch 10ch minmax(0,1fr);gap:4px;
                 }
-                .asc-log-line :is(.time,.source) { color:var(--log-muted); }
+                .asc-log-line .source { color:var(--log-accent); }
+                .asc-log-line .time { color:var(--log-muted); }
                 .asc-log-line .marker:not(:has(mark)) { display:none; }
                 .asc-log-line .severity { font-weight:600; }
                 .asclash-log [data-tone=normal] .severity { color:var(--log-accent); }
@@ -298,8 +299,17 @@ return view.extend({
                     .asclash-log .asc-log-shortcuts [role=switch] { margin-inline-start:auto; }
                 }
                 @container (max-width:480px) { .asclash-log .asc-log-shortcuts .btn { padding:4px; } }
-                .asclash-log pre button { grid-area:1/2;width:30px;height:28px;vertical-align:middle;cursor:pointer;background:none;border:0;color:inherit;padding:0; }
-                .asclash-log pre button::before { content:'⧉'; }
+                .asclash-log pre button { grid-area:1/2;width:34px;height:34px;vertical-align:middle;cursor:pointer;background:none;border:0;color:var(--log-muted);padding:0; }
+                .asclash-log pre button:hover { color:var(--log-accent);background:var(--asc-band); }
+                .asclash-log :is(pre button,[data-log-action=copy],[data-action=pause],[data-action=resume],.asc-log-options)::before {
+                    content:'';display:inline-block;vertical-align:middle;width:15px;height:15px;background:currentColor;
+                    mask:var(--log-icon) center/contain no-repeat;
+                }
+                .asclash-log :is([data-log-action=copy],[data-action=pause],[data-action=resume],.asc-log-options)::before { margin-inline-end:6px; }
+                .asclash-log :is(pre button,[data-log-action=copy]) { --log-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath stroke='black' stroke-width='1.7' fill='none' d='M6 6h8v8H6zM3 10H2V2h8v1'/%3E%3C/svg%3E"); }
+                .asclash-log [data-action=pause] { --log-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath stroke='black' stroke-width='1.7' fill='none' d='M5 2v12M11 2v12'/%3E%3C/svg%3E"); }
+                .asclash-log [data-action=resume] { --log-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath stroke='black' stroke-width='1.7' fill='none' d='M4 2l9 6-9 6z'/%3E%3C/svg%3E"); }
+                .asclash-log .asc-log-options { --log-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath stroke='black' stroke-width='1.7' fill='none' d='M1 3h14M3 8h10M6 13h4'/%3E%3C/svg%3E"); }
                 .asclash-log pre mark { background:#ffe086;color:#162239; }
                 .asclash-log pre {
                     box-sizing:border-box; width:100%; height:clamp(280px,60vh,900px); overflow:auto;
@@ -308,6 +318,8 @@ return view.extend({
                     color:var(--log-ink); font:14px/1.55 ui-monospace,Consolas,monospace; text-align:left;
                 }
                 @container as-log (max-width:800px) {
+                    .asclash-log pre > [data-tone] { grid-template-columns:minmax(0,1fr) 44px; }
+                    .asclash-log pre button { width:44px;height:44px; }
                     .asclash-log-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
                     .asclash-log-filters label:first-child { grid-column:1/-1; }
                     .asclash-log-actions { flex:1 1 100%;gap:6px; }

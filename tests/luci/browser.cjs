@@ -448,6 +448,11 @@ async function log(page) {
     await options.click();
     assert(await page.locator('#asc-log-level').isVisible());
     await options.click();
+    await layout(page, 320);
+    const copyRow = output.locator('button').first();
+    assert((await copyRow.boundingBox()).width >= 44);
+    assert(await copyRow.getAttribute('aria-label'));
+    await layout(page, 1280);
     const quick = page.locator('.asc-log-shortcuts button');
     assert.equal(await output.locator('[data-tone=error]').count(), 10);
     await quick.nth(1).click();
