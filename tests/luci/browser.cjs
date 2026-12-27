@@ -76,6 +76,16 @@ async function status(page) {
         );
     }
     await page.locator('.asclash-smart-node[data-leading=true]').first().waitFor();
+    await layout(page, 360);
+    const menu = page.locator('.asc-service-menu');
+    await menu.click();
+    await page.locator('.asclash-source summary').click();
+    const source = page.locator('.asclash-source select');
+    await source.selectOption('prizrak');
+    assert(await page.locator('.asclash-kernel-actions button').first().isDisabled());
+    await source.selectOption('official');
+    await layout(page, 360);
+    page.once('dialog', dialog => dialog.accept());
     const service = page.locator('.asclash-service-actions button:last-child');
     for (const action of ['start', 'stop']) {
         await service.click();

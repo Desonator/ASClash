@@ -675,7 +675,17 @@ return view.extend({
             .asclash-status .asclash-data-table th { color:var(--st-sub);font-weight:600;font-size:12px; }
             .asclash-status .asclash-data-table tbody tr:last-child td { border-bottom:0; }
             .asclash-status .asclash-grouped-mobile { display:none; }
+            .asclash-status .asc-service-menu { display:none; }
+            .asclash-status .asclash-kernel:has(.asclash-source:not([open])) .asc-reinstall { display:none; }
+            .asclash-status .asclash-source code { color:var(--asc-muted); }
+            .asclash-status .asclash-source select { color:var(--asc-text);background:var(--asc-bg); }
+            .asclash-status .asclash-smart-node[data-leading=true] strong::before {content:'★ ';color:var(--asc-ok);}
+            .asclash-status .asc-applied { background:var(--asc-surface);border:1px solid var(--asc-border);border-radius:12px;padding:12px; }
+            .asclash-status .asc-applied:not(:has(.asclash-firewall-card)) { display:none; }
+            .asclash-status .asc-applied .asclash-firewall-card { margin:8px 0 0;padding:10px 0 0;border:0;border-top:1px solid var(--asc-border);border-radius:0; }
             @container as-status (max-width:800px) {
+                .asclash-status button.asc-service-menu { display:inline-flex;min-height:44px; }
+                .asclash-status .asc-service-menu[aria-expanded=false] + .asclash-service-actions:has([data-action=stop]) { display:none !important; }
                 .asclash-status .asclash-badges,.asclash-status .asclash-service-actions,
                 .asclash-status .asclash-kernel-actions { flex-basis:100%;margin-inline-start:0; }
                 .asclash-status :is(.asclash-service-actions,.asclash-kernel-actions) .btn { flex:1 1 110px; }
@@ -936,11 +946,17 @@ return view.extend({
             createASClashUpdateSection(serviceControls, serviceAlert),
             kernelSection,
             createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights),
-            directContainer,
-            firewallContainer,
+            E('div', { class: 'asc-applied' }, [
+                E('h3', {}, _('Applied lists')), directContainer, firewallContainer
+            ]),
             view_asclash_utils.createVersionFooter()
         ]);
 
+        const actions = root.querySelector('.asclash-service-actions');
+        const menu = E('button', { class: 'btn asc-service-menu', type: 'button', 'aria-expanded': 'false',
+            click: () => menu.setAttribute('aria-expanded', String(menu.getAttribute('aria-expanded') !== 'true'))
+        }, _('Service actions'));
+        actions.before(menu);
         addSymbol(root.querySelector('.asclash-service-head h2'), 'M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5');
         addSymbol(kernelSection.querySelector('h3'), 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3');
         addSymbol(root.querySelector('.asclash-smart-head h3'), 'M3 18v-5m6 5V6m6 12V9m6 9V3M2 21h20');

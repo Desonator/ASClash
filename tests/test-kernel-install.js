@@ -224,6 +224,7 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 			return { panel: {}, refresh: async () => {} };
 		},
 		document: { hidden: false },
+		window: { confirm: () => true },
 		updateRuntimeBadges: async () => ({ serviceRunning: getServiceState() }),
 		setTimeout: () => {}, setInterval: () => {},
 		OFFICIAL_REPO: officialRepo, PRIZRAK_REPO: alternativeRepo, PAUSED_REPO: 'paused/repo', REPO_PATTERN: /\//,
@@ -389,7 +390,7 @@ async function checkStaleReleaseRefresh() {
 			installedChecks++;
 			return { installed: true, kind: 'Prizrak-Core', version: 'v1.19.34-r4' };
 		},
-		latestRelease: repo => repo === officialRepo ? oldRelease : Promise.resolve({ repo, compatible: false })
+		latestRelease: repo => repo === officialRepo ? oldRelease : Promise.resolve({ repo, compatible: true, version: 'v2' })
 	});
 	const status = elements.get('Checking kernel status...');
 	const release = elements.get('Checking latest version…');
@@ -400,15 +401,15 @@ async function checkStaleReleaseRefresh() {
 	const kernel = elements.get('kernel layout').kernelSection;
 	assert.equal(kernel.children[2].children[1].children[1].children[0].textContent, alternativeRepo);
 	const download = elements.get('Download Latest Kernel');
-	assert.match(JSON.stringify(release.children), /No compatible kernel binary/);
+	assert.match(JSON.stringify(release.children), /Latest Available: v2/);
 	assert.equal(installedChecks, 1);
-	assert.equal(download.disabled, true);
+	assert.equal(download.disabled, false);
 
 	finishOld({ repo: officialRepo, version: 'old-version', compatible: true });
 	await new Promise(setImmediate);
-	assert.match(JSON.stringify(release.children), /No compatible kernel binary/);
+	assert.match(JSON.stringify(release.children), /Latest Available: v2/);
 	assert.doesNotMatch(JSON.stringify(release.children), /old-version/);
-	assert.equal(download.disabled, true);
+	assert.equal(download.disabled, false);
 }
 
 async function checkDownloadOnSourceSwitch() {
@@ -427,12 +428,21 @@ async function checkDownloadOnSourceSwitch() {
 	});
 	const download = elements.get('Download Latest Kernel');
 	assert.equal(download.disabled, false);
+	elements.get('source').value = 'prizrak';
+	elements.get('source').change();
+	assert.equal(download.disabled, true, 'unsaved repo must block installation');
+	await download.click();
+	assert.deepEqual(installed, []);
+	elements.get('Cancel source change').click();
+	assert.equal(download.disabled, false);
 	delayDetection = true;
 	const job = download.click();
 	elements.get('source').value = 'prizrak';
 	await elements.get('Save release source').click();
 	assert.equal(download.disabled, true);
 	assert.equal(download.textContent, 'Downloading...');
+	assert.equal(elements.get('source').disabled, true);
+	elements.get('source').value = 'official';
 	await download.click();
 	finishArchitecture('arm64');
 	await job;

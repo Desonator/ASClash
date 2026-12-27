@@ -12,11 +12,25 @@ const PAUSED_REPO = 'meow-rs/meow-rs';
 async function latestRelease(repo) {
 	if (!REPO_PATTERN.test(repo)) throw new Error(_('Invalid GitHub repository. Use owner/repository format.'));
 	if (repo.toLowerCase() === PAUSED_REPO) return null;
-	const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-		headers: { 'Accept': 'application/vnd.github+json' }
-	});
-	if (!response.ok) throw new Error(_('HTTP %d: %s').format(response.status, response.statusText));
-	const data = await response.json();
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 15000);
+	let data;
+	try {
+		const response = await fetch('https://api.github.com/repos/' + repo + '/releases/latest', {
+			signal: controller.signal, headers: { 'Accept': 'application/vnd.github+json' }
+		});
+		if (!response.ok) {
+			if (response.status === 404) throw new Error(_('Repository or release not found.'));
+			if (response.status === 429 || response.headers?.get('x-ratelimit-remaining') === '0')
+				throw new Error(_('GitHub request limit reached. Try again later.'));
+			throw new Error('GitHub HTTP ' + response.status);
+		}
+		data = await response.json();
+	} catch (error) {
+		if (controller.signal.aborted) throw new Error(_('GitHub did not respond in time.'));
+		if (error instanceof TypeError) throw new Error(_('Cannot reach GitHub from this browser.'));
+		throw error;
+	} finally { clearTimeout(timer); }
 	if (data.prerelease) throw new Error(_('Latest release is a pre-release'));
 	return { version: data.tag_name, assets: data.assets || [], repo };
 }
@@ -398,6 +412,7 @@ function createKernelManagementSection() {
 		kernelNotice.show(_('Prepared kernel update discarded.'), 'success');
 	});
 
+	const cancelSource = E('button', { type: 'button', class: 'btn' }, _('Cancel source change'));
 	const currentSource = E('code', { style: 'display:block;margin:0 0 8px;white-space:normal;overflow-wrap:anywhere;' });
 	const releaseSource = E('details', {
 		class: 'asclash-source'
@@ -405,7 +420,7 @@ function createKernelManagementSection() {
 		E('summary', {}, _('Source for the next download')),
 		E('div', { style: `padding:8px 10px;border-top:1px solid ${border};` }, [
 			currentSource,
-			E('div', { style: rowStyle }, [sourceSelect, repoInput, saveButton]),
+			E('div', { style: rowStyle }, [sourceSelect, repoInput, saveButton, cancelSource]),
 			sourceAlert.element
 		])
 	]);
@@ -442,6 +457,7 @@ function createKernelManagementSection() {
 		startStopButton.textContent = serviceRunning === true ? _('Stop Service') : _('Start Service');
 		startStopButton.disabled = serviceBusy || downloading || serviceRunning === null;
 		restartButton.disabled = serviceBusy || downloading;
+		syncSource();
 	}
 	function clearKernelStartHint(running) {
 		if (running === true && kernelStartRequired) {
@@ -480,6 +496,34 @@ function createKernelManagementSection() {
 	}, 5000);
 
 	let repo = OFFICIAL_REPO;
+	let saving = false, sourceReady = false, verifiedRelease = null;
+	const selection = () => sourceSelect.value === 'official' ? OFFICIAL_REPO
+		: sourceSelect.value === 'prizrak' ? PRIZRAK_REPO : repoInput.value.trim();
+	const dirty = () => selection().toLowerCase() !== repo.toLowerCase();
+	function syncSource() {
+		const locked = saving || downloading || !sourceReady;
+		sourceSelect.disabled = repoInput.disabled = cancelSource.disabled = locked;
+		saveButton.disabled = locked || !dirty();
+		cancelSource.hidden = !dirty();
+		downloadButton.disabled = locked || dirty() || !verifiedRelease || serviceBusy;
+		refreshButton.disabled = locked;
+	}
+	function resetSource() {
+		const key = repo.toLowerCase();
+		sourceSelect.value = key === OFFICIAL_REPO.toLowerCase() ? 'official'
+			: key === PRIZRAK_REPO.toLowerCase() ? 'prizrak' : 'custom';
+		repoInput.value = sourceSelect.value === 'custom' ? repo : '';
+		repoInput.style.display = sourceSelect.value === 'custom' ? '' : 'none';
+		currentSource.textContent = repo;
+		sourceAlert.show('');
+		syncSource();
+	}
+	function sourceChanged() {
+		repoInput.style.display = sourceSelect.value === 'custom' ? '' : 'none';
+		sourceAlert.show(dirty() ? _('Source not saved. Save or cancel before installing.') : '', 'warning');
+		syncSource();
+	}
+	syncSource();
 	let refreshRevision = 0;
 	let installedRevision = 0;
 	let confirmedKernel = null;
@@ -536,7 +580,8 @@ function createKernelManagementSection() {
 			kernelNotice.show(_('Kernel installed. Could not confirm the Clash service status.'), 'warning');
 	}
 
-	async function refresh() {
+	async function refresh(checked) {
+		verifiedRelease = null;
 		const revision = ++refreshRevision;
 		const selectedRepo = repo;
 		refreshRuntimeState();
@@ -547,18 +592,20 @@ function createKernelManagementSection() {
 		releaseContent.textContent = _('Checking latest version…');
 		try {
 			const [installed, release] = await Promise.all([
-				installedCheck, latestRelease(selectedRepo).catch(() => null)
+				installedCheck, checked || latestRelease(selectedRepo)
 			]);
 			if (revision !== refreshRevision) return;
 			if (installed && view_asclash_utils.findMihomoReleaseAsset(release, installed.arch)) {
 				const upToDate = installed.repo?.toLowerCase() === release.repo.toLowerCase() &&
 					normalizeVersion(installed.version) === normalizeVersion(release.version);
-				releaseContent.replaceChildren(row([upToDate ? _('Kernel is up to date') : _('Latest Available') + ': ' + release.version,
+				releaseContent.replaceChildren(row([upToDate ? _('Kernel is up to date') : _('Latest Available') + ': ' + release.version, separator(), selectedRepo,
 					separator(), _('Updated at %s').format(new Date().toLocaleTimeString())]));
+				verifiedRelease = release;
+				releaseSource.children[0].textContent = upToDate ? _('Source and reinstallation') : _('Source for the next download');
 				if (!downloading) {
 					downloadButton.className = upToDate ? 'btn asc-reinstall' : 'btn';
 					downloadButton.textContent = installed.installed ? (upToDate ? _('Reinstall Kernel') : _('Download Update')) : _('Download Latest Kernel');
-					downloadButton.disabled = false;
+					syncSource();
 				}
 			} else {
 				releaseContent.replaceChildren(E('div', { style: 'margin-top:5px;color:#dc3545' },
@@ -568,28 +615,26 @@ function createKernelManagementSection() {
 			}
 		} catch (e) {
 			if (revision !== refreshRevision) return;
-			releaseContent.textContent = _('Failed to check latest version');
+			releaseContent.replaceChildren(_('Failed to check latest version') + (e.message ? ' · ' + e.message : ''));
 			if (!downloading) downloadButton.textContent = _('Download Latest Kernel');
 		}
 	}
 	readRepository().then(value => {
 		repo = value;
-		currentSource.textContent = repo;
-		const normalizedRepo = repo.toLowerCase();
-		const source = normalizedRepo === OFFICIAL_REPO.toLowerCase() || normalizedRepo === PAUSED_REPO ? 'official'
-			: normalizedRepo === PRIZRAK_REPO.toLowerCase() ? 'prizrak' : 'custom';
-		sourceSelect.value = source;
-		repoInput.value = source === 'custom' ? repo : '';
-		repoInput.style.display = source === 'custom' ? '' : 'none';
-		refresh();
-	}).catch(() => {
-		currentSource.textContent = repo;
+		sourceReady = true;
+		resetSource();
 		return refresh();
+	}).catch(() => {
+		sourceReady = true;
+		resetSource();
+		sourceAlert.show(_('Cannot read the saved source. Check it before installing.'), 'warning');
 	});
-	sourceSelect.addEventListener('change', () => { repoInput.style.display = sourceSelect.value === 'custom' ? '' : 'none'; });
+	cancelSource.addEventListener('click', resetSource);
+	sourceSelect.addEventListener('change', sourceChanged);
+	repoInput.addEventListener('input', sourceChanged);
 	saveButton.addEventListener('click', async () => {
-		const nextRepo = sourceSelect.value === 'official' ? OFFICIAL_REPO
-			: sourceSelect.value === 'prizrak' ? PRIZRAK_REPO : repoInput.value.trim();
+		if (downloading || saving || !sourceReady || !dirty()) return;
+		const nextRepo = selection();
 		if (nextRepo.toLowerCase() === PAUSED_REPO) {
 			sourceAlert.show(_('Meow-rs downloads are paused. Select and save another source.'), 'warning');
 			return;
@@ -598,21 +643,27 @@ function createKernelManagementSection() {
 			sourceAlert.show(_('Enter a GitHub repository as owner/repository.'), 'error');
 			return;
 		}
-		saveButton.disabled = true;
+		saving = true;
+		syncSource();
+		sourceAlert.show(_('Checking the selected release…'));
 		try {
+			const [checked, arch] = await Promise.all([latestRelease(nextRepo), view_asclash_utils.detectMihomoArchitecture()]);
+			if (!view_asclash_utils.findMihomoReleaseAsset(checked, arch))
+				throw new Error(_('No compatible kernel binary in the latest release.'));
 			await saveRepository(nextRepo);
 			repo = nextRepo;
 			currentSource.textContent = repo;
 			sourceAlert.show(_('Release source saved: %s').format(repo), 'success');
-			await refresh();
+			await refresh(checked);
 		} catch (e) {
 			sourceAlert.show(_('Failed to save release source: %s').format(e.message), 'error');
-		} finally { saveButton.disabled = false; }
+		} finally { saving = false; syncSource(); }
 	});
 	downloadButton.addEventListener('click', async () => {
-		if (downloading || serviceBusy) return;
+		if (downloading || serviceBusy || saving || dirty() || !verifiedRelease) return;
 		const selectedRepo = repo;
 		downloading = true;
+		syncSource();
 		kernelStartRequired = false;
 		syncServiceButtons();
 		downloadButton.disabled = true;
@@ -623,6 +674,13 @@ function createKernelManagementSection() {
 			const release = await latestRelease(selectedRepo);
 			const asset = view_asclash_utils.findMihomoReleaseAsset(release, arch);
 			if (!asset) throw new Error(_('No compatible binary found for architecture %s in %s').format(arch, selectedRepo));
+			const target = [release.repo, release.version, arch].join(' · ');
+			const current = confirmedKernel?.installed ? [confirmedKernel.kind, confirmedKernel.version].join(' ') : _('Not Installed');
+			if (!window.confirm(_('Install kernel?') + '\n' + current + ' → ' + target + '\n' +
+				_('A running service will restart. Connections may be interrupted.'))) {
+				kernelNotice.show('');
+				return;
+			}
 			kernelNotice.show(_('Installing the kernel. A running Clash service will restart automatically…'));
 			if (await installKernel(asset.browser_download_url, release.repo) === 'done')
 				await updateKernelNotice();
@@ -632,6 +690,8 @@ function createKernelManagementSection() {
 			kernelNotice.show(_('Download failed: %s').format(e.message), 'error');
 		} finally {
 			downloading = false;
+			verifiedRelease = null;
+			syncSource();
 			syncServiceButtons();
 			await refreshKernel();
 		}
@@ -639,6 +699,7 @@ function createKernelManagementSection() {
 	refreshButton.addEventListener('click', refreshKernel);
 	async function changeService(action) {
 		if (serviceBusy || downloading) return;
+		if (action !== 'start' && !window.confirm(_('Active connections may be interrupted. Continue?'))) return;
 		serviceRevision++;
 		serviceBusy = true;
 		syncServiceButtons();
