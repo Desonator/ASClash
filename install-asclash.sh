@@ -6,7 +6,8 @@
 #  https://github.com/Desonator/ASClash
 # ================================================================
 
-ASCLASH_API="https://api.github.com/repos/Desonator/ASClash/releases/latest"
+ASCLASH_API="https://api.github.com/repos/Desonator/ASClash/releases"
+ASCLASH_LAST_GO=4.9.1.5
 OFFICIAL_MIHOMO_REPO="MetaCubeX/mihomo"
 PRIZRAK_MIHOMO_REPO="legiz-ru/Prizrak-Core"
 MIHOMO_REPO=""
@@ -239,21 +240,24 @@ release_package_url() {
 }
 
 fetch_asclash_release() {
-    log "Определяю последнюю версию ASClash..."
-
-    # GitHub API возвращает JSON; парсим grep+sed — без jq (его нет в OpenWrt по умолчанию)
-    RELEASE_JSON=$(curl -fsSL --connect-timeout 15 --max-time 30 "$ASCLASH_API") \
-        || die "Не удалось получить данные релиза ASClash"
-
-    [ -z "$RELEASE_JSON" ] && die "GitHub API вернул пустой ответ"
-
-    # Тег вида "v4.5.1"
-    ASCLASH_VER=$(printf '%s' "$RELEASE_JSON" \
-        | grep '"tag_name"' | head -1 \
-        | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\([^"]*\)".*/\1/')
-
-    [ -z "$ASCLASH_VER" ] && die "Не удалось распарсить tag_name из ответа GitHub API"
-    info "Последняя версия ASClash: ${B}v${ASCLASH_VER}${N}"
+    local endpoint="$ASCLASH_API/latest" tag
+    if [ "$ARCH_PKG" = mipsel_24kc ]; then
+        endpoint="$ASCLASH_API/tags/v$ASCLASH_LAST_GO"
+        info "Для mipsel_24kc выбрана последняя версия на Go — v$ASCLASH_LAST_GO."
+    fi
+    command -v jsonfilter >/dev/null 2>&1 || die "Для проверки релиза нужен jsonfilter."
+    RELEASE_JSON=$(curl -fsSL --connect-timeout 15 --max-time 30 "$endpoint") ||
+        die "Не удалось получить релиз ASClash: $endpoint"
+    [ "$(printf '%s' "$RELEASE_JSON" | jsonfilter -e '@.draft')" = false ] &&
+        [ "$(printf '%s' "$RELEASE_JSON" | jsonfilter -e '@.prerelease')" = false ] ||
+        die "Не найден стабильный релиз ASClash"
+    tag=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e '@.tag_name') || die "Не удалось прочитать тег ASClash"
+    printf '%s\n' "$tag" | grep -Eq '^v[0-9]+([.][0-9]+){2,3}$' || die "Некорректный тег ASClash"
+    ASCLASH_VER=${tag#v}
+    if [ "$ARCH_PKG" = mipsel_24kc ] && [ "$ASCLASH_VER" != "$ASCLASH_LAST_GO" ]; then
+        die "Ожидался релиз ASClash v$ASCLASH_LAST_GO"
+    fi
+    info "Выбранная версия ASClash: ${B}v${ASCLASH_VER}${N}"
 
     ASCLASH_APK_URL=$(release_package_url "$RELEASE_JSON" apk "$ARCH_PKG" "$ASCLASH_VER")
     ASCLASH_IPK_URL=$(release_package_url "$RELEASE_JSON" ipk "$ARCH_PKG" "$ASCLASH_VER")

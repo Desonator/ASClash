@@ -186,6 +186,36 @@ printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$TEST_DIR/journal"' > "$TEST_D
 chmod +x "$TEST_DIR/bin/"*
 PATH="$TEST_DIR/bin:$PATH"
 export PATH
+# Exercise the standalone installer with the same JSON parser as the updater.
+(
+    sed -n -e '/^ASCLASH_API=/p' -e '/^ASCLASH_LAST_GO=/p' \
+        -e '/^release_package_url() {/,/^}/p' -e '/^fetch_asclash_release() {/,/^}/p' \
+        "$SCRIPT_DIR/../install-asclash.sh" > "$TEST_DIR/installer"
+    . "$TEST_DIR/installer"
+    B= N=
+    info() { :; }
+    die() { exit 1; }
+    curl() {
+        for arg do endpoint=$arg; done
+        [ "$endpoint" = "https://api.github.com/repos/Desonator/ASClash/releases/$expected" ] || return 1
+        printf '{"tag_name":"v%s","draft":false,"prerelease":%s,"assets":[{"browser_download_url":"https://github.com/Desonator/ASClash/releases/download/v%s/luci-app-asclash_%s-r1_%s.%s"}]}\n' \
+            "$version" "$preview" "$version" "$version" "$asset_arch" "$ext"
+    }
+    for PKG_MGR in apk opkg; do
+        ext=apk; [ "$PKG_MGR" = apk ] || ext=ipk
+        for ARCH_PKG in mipsel_24kc aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4 x86_64; do
+            expected=latest version=4.10.0.0 preview=false asset_arch=$ARCH_PKG
+            if [ "$ARCH_PKG" = mipsel_24kc ]; then
+                expected=tags/v4.9.1.5 version=4.9.1.5
+                if (version=4.10.0.0; fetch_asclash_release); then exit 1; fi
+            fi
+            fetch_asclash_release
+            [ "$ASCLASH_VER" = "$version" ]
+            if (asset_arch=all; fetch_asclash_release); then exit 1; fi
+            if (preview=true; fetch_asclash_release); then exit 1; fi
+        done
+    done
+)
 wait_for_status() {
     for attempt in 1 2 3 4 5; do
         if grep -Fqx "$1|4.8.2.46" "$TEST_DIR/update.status" 2>/dev/null &&
