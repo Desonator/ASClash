@@ -51,6 +51,9 @@ async function status(page) {
     assert.equal(await page.locator('.asclash-installed .asc-runtime-row').count(), 2);
     const disclosure = page.locator('.asclash-source summary');
     const headerHeight = () => page.locator('.asclash-kernel > div:first-child').evaluate(el => el.offsetHeight);
+    const firstRowTop = selector => page.locator(selector + ' .asc-runtime-row').first()
+        .evaluate(el => el.getBoundingClientRect().top);
+    assert.equal(await firstRowTop('.asc-summary'), await firstRowTop('.asclash-installed'));
     const closedHeight = await headerHeight();
     await disclosure.click();
     assert.equal(await headerHeight(), closedHeight, 'Opening the source must not shift the kernel rows');
@@ -493,6 +496,34 @@ async function diagnostics(page) {
 }
 
 const checks = { status, config, settings, diagnostics, log };
+async function checkHeadings(page, name) {
+    const sections = {
+        status: ['.asc-summary h3', '.asclash-kernel h3', '.asc-applied > h3'],
+        config: ['.asclash-source-title b', '.asclash-editor-title'],
+        settings: ['.asclash-settings-group-title'],
+        diagnostics: ['.asclash-diagnostics-overall h3', '#asclash-diag-dns h3'],
+        log: []
+    };
+    for (const selector of sections[name]) {
+        const heading = page.locator(selector + ':visible').first();
+        assert(await heading.evaluate(el => {
+            const css = getComputedStyle(el);
+            const band = [el, el.parentElement, el.parentElement.parentElement].some(node => {
+                const style = getComputedStyle(node);
+                return style.backgroundImage.includes('linear-gradient') && style.borderInlineStartWidth === '3px';
+            });
+            return band && css.fontSize === '16px' && css.textTransform === 'none' &&
+                el.scrollWidth <= el.clientWidth + 1;
+        }), 'Section heading ' + selector);
+    }
+    const divider = {
+        status: '.asclash-service-head', config: '.asc-yaml-panel summary',
+        settings: '.asclash-ifaces', log: '.asclash-log-head'
+    }[name];
+    if (divider) assert(await page.locator(divider).first().evaluate(el =>
+        getComputedStyle(el).borderImageSource.includes('linear-gradient')), 'Divider ' + divider);
+}
+
 async function run(browser, name, dark, language) {
     const page = await browser.newPage({
         viewport: { width: 360, height: 820 },
@@ -552,6 +583,7 @@ input[type=checkbox]:checked::after {content:"✓"!important}
         }), 'Shared page surface and gutters');
         for (const width of [1280, 320, 360]) {
             await layout(page, width);
+            await checkHeadings(page, name);
             assert(await root.locator('footer').evaluate(el => {
                 const bounds = el.getBoundingClientRect();
                 const rows = new Map();
