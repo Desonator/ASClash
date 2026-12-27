@@ -1583,17 +1583,17 @@ return view.extend({
 		const root = E('div', { class: 'asclash-diagnostics' }, [
 			E('style', {}, view_asclash_utils.viewStyles('.asclash-diagnostics', '.asclash-diagnostics-card', light) + `
 				.asclash-diagnostics {
-					--diag-card:${light ? '#fff' : '#1b2533'};
-					--diag-ink:${light ? '#172639' : '#eff5ff'};
-					--diag-muted:${light ? '#52657c' : '#acbdd3'};
-					--diag-edge:${light ? '#dce4ee' : '#38495e'};
-					--diag-bg:${light ? '#f2f5fa' : '#101925'};
-					--diag-accent:${light ? '#245bcc' : '#93bdff'};
-					--diag-ok:${light ? '#087453' : '#63e1bc'};
-					--diag-warn:${light ? '#874700' : '#ffca72'};
-					--diag-error:${light ? '#a61e32' : '#ff9ba9'};
+					--diag-card:var(--asc-surface);
+					--diag-ink:var(--asc-text);
+					--diag-muted:var(--asc-muted);
+					--diag-edge:var(--asc-border);
+					--diag-bg:var(--asc-bg);
+					--diag-accent:var(--asc-accent);
+					--diag-ok:var(--asc-ok);
+					--diag-warn:var(--asc-warn);
+					--diag-error:var(--asc-error);
 					container:as-diag / inline-size; min-width:0; overflow-wrap:anywhere;
-					font:13px/1.4 system-ui,sans-serif; color:var(--diag-ink);
+					font:14px/1.45 system-ui,sans-serif; color:var(--diag-ink);
 				}
 				.asclash-diagnostics [hidden] { display:none!important; }
 				.asclash-diagnostics :is(button,a,summary,input,textarea):focus-visible {
@@ -1622,8 +1622,8 @@ return view.extend({
 				.asclash-diagnostics-content > p, .asclash-diagnostics-content h4 { margin:0; }
 				.asclash-diagnostics-meta { margin-top:8px; font-size:12px; color:var(--diag-muted); justify-content:space-between; }
 				.asclash-diagnostics-meta [data-state=warning] { font-weight:600; }
-				.asclash-diagnostics-toolbar label { display:inline-flex; align-items:center; gap:7px; cursor:pointer; margin:0; min-height:32px; }
-				.asclash-diagnostics-toolbar button.btn:first-child { background:#245bcc; border-color:#245bcc; color:white; }
+				.asclash-diagnostics-toolbar label { display:inline-flex; align-items:center; gap:7px; cursor:pointer; margin:0; min-height:36px; }
+				.asclash-diagnostics-toolbar button.btn:first-child { background:#225aca; border-color:#225aca; color:white; }
 				.asclash-diagnostics-content { display:grid; gap:8px; min-width:0; }
 				.asclash-diagnostics .asclash-diagnostics-probe-results {
 					display:grid; gap:6px; margin:0; padding:0; list-style:none;
@@ -1657,7 +1657,7 @@ return view.extend({
 					.asc-check-counts { width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr)); }
 					.asc-check-bar .btn { width:100%; }
 				}
-				.asc-check-bar .btn[aria-pressed=true] { background:#245bcc;color:white; }
+				.asc-check-bar .btn[aria-pressed=true] { background:#225aca;color:white; }
 				.asclash-diagnostics [hidden] { display:none!important; }
 				.asclash-diagnostics-overview {
 					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,188px),1fr)); gap:8px; margin-top:8px;

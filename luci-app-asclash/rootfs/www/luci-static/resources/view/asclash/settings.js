@@ -2633,15 +2633,15 @@ return view.extend({
                 .asclash-settings-page button { white-space:normal;overflow-wrap:anywhere; }
                 .asclash-settings-page [hidden] { display:none !important; }
                 .asclash-settings-page {
-                    --as-card:${light ? '#fff' : '#1b2533'};
-                    --as-text:${light ? '#172639' : '#eff5ff'};
-                    --as-muted:${light ? '#52657c' : '#acbdd3'};
-                    --as-line:${light ? '#dce4ee' : '#38495e'};
-                    --as-bg:${light ? '#f2f5fa' : '#101925'};
-                    --as-accent:${light ? '#225ac9' : '#8abaff'};
-                    --as-green:${light ? '#087654' : '#60dcb3'};
+                    --as-card:var(--asc-surface);
+                    --as-text:var(--asc-text);
+                    --as-muted:var(--asc-muted);
+                    --as-line:var(--asc-border);
+                    --as-bg:var(--asc-bg);
+                    --as-accent:var(--asc-accent);
+                    --as-green:var(--asc-ok);
                     min-width:0;overflow-wrap:anywhere;container:as-settings / inline-size;
-                    color:var(--as-text);font:13px/1.4 system-ui,sans-serif;
+                    color:var(--as-text);font:14px/1.45 system-ui,sans-serif;
                 }
                 .asclash-settings-page :is(button,select,input,summary) {
                     scroll-margin-block:calc(var(--as-top,0px) + var(--as-nav,64px) + 12px) calc(var(--as-bottom,80px) + 12px);
@@ -2660,7 +2660,7 @@ return view.extend({
                     border:1px solid var(--as-line);box-shadow:0 2px 6px #1028490a;
                 }
                 .asclash-settings-page :is(.asclash-settings-nav,.asclash-settings-modes) button {
-                    flex:1 1 auto;min-width:0;min-height:32px;padding:6px 5px;display:flex;align-items:center;
+                    flex:1 1 auto;min-width:0;min-height:36px;padding:6px 5px;display:flex;align-items:center;
                     justify-content:center;gap:8px;color:var(--as-muted);background:transparent;
                     font:600 13px/1.3 system-ui,sans-serif;border:1px solid transparent;border-radius:9px;cursor:pointer;
                 }
@@ -2694,7 +2694,7 @@ return view.extend({
                 .asclash-settings-page .asclash-settings-fields { display:grid;gap:0;min-width:0; }
                 .asclash-settings-page .asclash-settings-fields label:has(input[type=checkbox]) > span:has(input),
                 .asclash-settings-page .asclash-settings-fields label:has(> input[type=checkbox]) {
-                    font:var(--asc-label);color:var(--asc-text);cursor:pointer;min-height:32px;
+                    font:var(--asc-label);color:var(--asc-text);cursor:pointer;min-height:36px;
                 }
                 .asclash-settings-page .asclash-settings-group-content h4:not(.asclash-iface-group h4) {
                     font:var(--asc-label);color:var(--asc-text);letter-spacing:normal;text-transform:none;
@@ -2717,7 +2717,7 @@ return view.extend({
                 .asclash-settings-page input:disabled { opacity:.55;cursor:default; }
                 .asclash-settings-page .asclash-subnet-source-rows .btn { width:34px!important;min-height:34px!important; }
                 .asclash-settings-page :is(select,input[type=text],input[type=url]) {
-                    min-height:32px;font-size:13px;border:1px solid var(--as-line);background:var(--as-card);color:var(--as-text);border-radius:8px;
+                    min-height:36px;font-size:13px;border:1px solid var(--as-line);background:var(--as-card);color:var(--as-text);border-radius:8px;
                 }
                 .asclash-settings-page .cbi-section-descr { font-size:12px;color:var(--as-muted); }
                 .asclash-settings-page .asclash-settings-explanation,#asclash-settings-apply > h2 {
@@ -2753,7 +2753,7 @@ return view.extend({
                 .asclash-detection:has(:checked) .asclash-detection-info { color:var(--as-green); }
                 .asclash-settings-page .asclash-iface-filter { justify-content:flex-start;margin-bottom:8px; }
                 .asclash-settings-page input.asclash-iface-search {
-                    flex:1;min-width:0;max-width:360px;padding:6px 10px;min-height:32px;border-radius:8px;
+                    flex:1;min-width:0;max-width:360px;padding:6px 10px;min-height:36px;border-radius:8px;
                     border:1px solid var(--as-line);background:var(--as-bg);color:var(--as-text);font:inherit;
                 }
                 .asclash-iface-groups { display:grid;gap:8px;min-width:0; }
@@ -2773,7 +2773,7 @@ return view.extend({
                 .asclash-iface-tile { position:relative;display:flex;min-width:0;max-width:100%; }
                 .asclash-settings-page .asclash-iface-tile label, .asclash-settings-page .asclash-bypass-chip {
                     display:inline-flex;align-items:center;box-sizing:border-box;max-width:100%;min-width:0;
-                    min-height:32px;border-radius:8px;gap:6px;background:var(--as-bg);color:var(--as-text);
+                    min-height:36px;border-radius:8px;gap:6px;background:var(--as-bg);color:var(--as-text);
                     font:500 13px/1.4 system-ui,sans-serif;overflow-wrap:anywhere;margin:0;
                 }
                 .asclash-settings-page .asclash-iface-tile label {
@@ -2841,7 +2841,7 @@ return view.extend({
                 .asc-found { outline:2px solid var(--as-accent);outline-offset:2px; }
                 .asc-review > div { display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 0;border-bottom:1px solid var(--as-line); }
                 .asc-review > div span { flex:1 1 110px;overflow-wrap:anywhere; }
-                .asclash-iface-filter .btn[aria-pressed=true] { color:white;background:#245bcc; }
+                .asclash-iface-filter .btn[aria-pressed=true] { color:white;background:#225aca; }
                 @container as-settings (max-width:800px) {
                     .asclash-settings-page .asc-find { min-height:44px;font-size:16px; }
                 }
@@ -2851,7 +2851,7 @@ return view.extend({
                     border:1px solid var(--as-line);background:var(--as-card);color:var(--as-text);padding:5px 10px;
                 }
                 .asclash-settings-page .asclash-settings-action-button:first-of-type {
-                    color:white;background:#235cce;border-color:transparent;text-shadow:none;
+                    color:white;background:#225aca;border-color:transparent;text-shadow:none;
                 }
 
                 @container as-settings (max-width:800px) {

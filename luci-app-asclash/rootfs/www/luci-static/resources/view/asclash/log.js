@@ -189,17 +189,17 @@ return view.extend({
         const root = E('div', { class: 'cbi-map asclash-log' }, [
             E('style', {}, view_asclash_utils.viewStyles('.asclash-log', '.asclash-log-card', light) + `
                 .asclash-log {
-                    --log-card:${light ? '#fff' : '#1b2533'};
-                    --log-ink:${light ? '#172639' : '#eff5ff'};
-                    --log-muted:${light ? '#52657c' : '#acbdd3'};
-                    --log-edge:${light ? '#dce4ee' : '#38495e'};
-                    --log-bg:${light ? '#f2f5fa' : '#101925'};
-                    --log-accent:${light ? '#245bcc' : '#93bdff'};
-                    --log-ok:${light ? '#087453' : '#63e1bc'};
-                    --log-warn:${light ? '#874700' : '#ffca72'};
-                    --log-error:${light ? '#a61e32' : '#ff9ba9'};
+                    --log-card:var(--asc-surface);
+                    --log-ink:var(--asc-text);
+                    --log-muted:var(--asc-muted);
+                    --log-edge:var(--asc-border);
+                    --log-bg:var(--asc-bg);
+                    --log-accent:var(--asc-accent);
+                    --log-ok:var(--asc-ok);
+                    --log-warn:var(--asc-warn);
+                    --log-error:var(--asc-error);
                     container:as-log / inline-size; min-width:0; overflow-wrap:anywhere;
-                    font:13px/1.4 system-ui,sans-serif; color:var(--log-ink);
+                    font:14px/1.45 system-ui,sans-serif; color:var(--log-ink);
                 }
                 .asclash-log-head, .asclash-log-title, .asclash-log-actions, .asclash-log-meta {
                     display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center;
@@ -222,9 +222,9 @@ return view.extend({
                 .asclash-log-state[data-state=paused] { color:var(--log-warn); background:rgba(224,146,21,.13); }
                 .asclash-log-state[data-state=error] { color:var(--log-error); background:rgba(229,64,92,.11); }
                 .asclash-log-filters select.cbi-input-select, .asclash-log-filters input[type=search] {
-                    box-sizing:border-box; max-width:100%; min-width:0; min-height:32px; padding:5px 10px;
+                    box-sizing:border-box; max-width:100%; min-width:0; min-height:36px; padding:5px 10px;
                     border-radius:10px; border:1px solid var(--log-edge); background-color:var(--log-card);
-                    color:var(--log-ink); font:13px/1.4 system-ui,sans-serif; margin:0; box-shadow:none;
+                    color:var(--log-ink); font:14px/1.45 system-ui,sans-serif; margin:0; box-shadow:none;
                 }
                 .asclash-log :is(button,input,select,pre):focus-visible { outline:2px solid var(--log-accent); outline-offset:2px; }
                 .asclash-log-filters { display:grid; grid-template-columns:1.3fr 1fr 1fr; gap:7px 10px; }
