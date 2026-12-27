@@ -1238,7 +1238,7 @@ return view.extend({
                     box-sizing:border-box;max-width:100%;min-width:0;min-height:36px;
                     padding:5px 10px;background:var(--cfg-card);color:var(--cfg-ink);
                     border:1px solid var(--cfg-edge);border-radius:9px;box-shadow:none;text-shadow:none;
-                    font:500 14px/1.35 system-ui,sans-serif;
+                    font:var(--asc-control);
                 }
                 .asclash-config :is(button,input,select,summary):focus-visible { outline:2px solid var(--cfg-blue);outline-offset:2px; }
                 .asclash-config :is(button,input,select):disabled { opacity:.55;cursor:default; }
@@ -1248,7 +1248,7 @@ return view.extend({
                     display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;
                 }
                 .asclash-config-heading { flex:1 1 250px;gap:8px;flex-wrap:nowrap; }
-                .asclash-config-heading small { display:block;font-size:12px;color:var(--cfg-sub);margin-top:3px; }
+                .asclash-config-heading small { display:block;font-size:var(--asc-caption-size);color:var(--cfg-sub);margin-top:3px; }
                 .asclash-config-symbol {
                     display:grid;place-items:center;flex:none;width:18px;height:18px;color:var(--cfg-sub);
                 }
@@ -1296,7 +1296,7 @@ return view.extend({
                 .asclash-source-title .asclash-config-symbol { color:var(--cfg-sub); }
                 .asclash-source-marker { order:1;margin-left:auto;color:var(--cfg-sub); }
                 .asclash-source-title b { font:var(--asc-heading);color:var(--asc-heading-ink); }
-                .asclash-source-active { display:flex;align-items:center;gap:7px;color:var(--cfg-green);font-weight:500;font-size:12px;margin-top:3px; }
+                .asclash-source-active { display:flex;align-items:center;gap:7px;color:var(--cfg-green);font-weight:500;font-size:var(--asc-caption-size);margin-top:3px; }
                 .asclash-source-active::before { content:'';background:currentColor;width:7px;height:7px;flex:none;border-radius:50%; }
                 .asclash-config #asclash-source-fields { margin-top:10px;border-top:1px solid var(--cfg-edge);padding-top:10px; }
                 .asclash-source-switch { display:flex;gap:4px;padding:4px;background:var(--cfg-bg);border-radius:7px;margin-top:10px; }
@@ -1323,16 +1323,16 @@ return view.extend({
                     background:var(--asc-band);border-inline-start:var(--asc-edge);border-radius:2px;
                 }
                 .asclash-editor-title { min-width:0;overflow-wrap:anywhere; }
-                .asclash-config .asclash-edit-state { color:var(--cfg-warn);font-size:12px;font-weight:600; }
+                .asclash-config .asclash-edit-state { color:var(--cfg-warn);font-size:var(--asc-caption-size);font-weight:600; }
                 .asclash-config .asclash-hints-toggle {
-                    display:inline-flex;align-items:center;gap:6px;color:var(--cfg-blue);font:500 13px/1.4 system-ui,sans-serif;
+                    display:inline-flex;align-items:center;gap:6px;color:var(--cfg-blue);font:var(--asc-control);
                     border:0;background:transparent;cursor:pointer;min-height:42px;padding:0;text-align:start;
                 }
                 .asclash-hints-toggle::after { content:' ▾'; }
                 .asclash-hints-toggle[aria-expanded=true]::after { content:' ▴'; }
                 .asclash-config .asclash-config-hints {
                     display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));
-                    gap:8px;margin-bottom:8px;color:var(--cfg-sub);font-size:12px;
+                    gap:8px;margin-bottom:8px;color:var(--cfg-sub);font-size:var(--asc-caption-size);
                 }
                 .asclash-config-hints > div,.asclash-config .asclash-remote-note {
                     padding:7px 10px;background:var(--cfg-bg);border-radius:9px;
@@ -1341,7 +1341,7 @@ return view.extend({
                 .asclash-config .asclash-remote-note { margin:0 0 12px;color:var(--cfg-sub); }
                 .asc-yaml-panel { margin:4px 0; }
                 .asc-yaml-panel summary { cursor:pointer;color:var(--asc-accent);font:var(--asc-label);padding:5px 0; }
-                .asc-yaml-panel summary small { float:right;color:var(--cfg-sub);font:12px/1.5 system-ui; }
+                .asc-yaml-panel summary small { float:right;color:var(--cfg-sub);font:400 var(--asc-caption-size)/1.5 var(--asc-font); }
                 .asc-yaml-tools { display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;margin:5px 0; }
                 .asc-yaml-tools input { flex:1 1 140px;min-width:0;border-radius:7px;padding:5px 8px;border:1px solid var(--asc-border);background:var(--asc-surface);color:var(--asc-text); }
                 .asc-yaml-tools .btn[aria-pressed=true] { color:white;background:var(--asc-primary); }
@@ -1377,7 +1377,7 @@ return view.extend({
                     .asclash-config .asclash-editor-actions > * { flex:1 1 120px; }
                     .asclash-config :is(.cbi-input-text,select) { min-height:44px; }
                     .asclash-config .asclash-config-apply .asclash-apply-status {
-                        padding:5px 8px;margin-top:5px;font-size:12px;
+                        padding:5px 8px;margin-top:5px;font-size:var(--asc-caption-size);
                     }
                     .asclash-config .asclash-config-buttons { gap:6px; }
                     .asclash-config .asclash-config-buttons .btn { padding:5px 6px; }

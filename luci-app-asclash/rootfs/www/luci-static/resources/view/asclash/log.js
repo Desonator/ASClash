@@ -227,7 +227,7 @@ return view.extend({
                     --log-warn:var(--asc-warn);
                     --log-error:var(--asc-error);
                     container:as-log / inline-size; min-width:0; overflow-wrap:anywhere;
-                    font:14px/1.45 system-ui,sans-serif; color:var(--log-ink);
+                    font:var(--asc-body); color:var(--log-ink);
                 }
                 .asclash-log-head, .asclash-log-title, .asclash-log-actions, .asclash-log-meta {
                     display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center;
@@ -246,7 +246,7 @@ return view.extend({
                 }
                 .asclash-log-state {
                     display:inline-flex; align-items:center; gap:6px; padding:4px 9px; border-radius:14px;
-                    font-size:12px; font-weight:600; color:var(--log-muted); background:var(--log-bg);
+                    font-size:var(--asc-caption-size); font-weight:600; color:var(--log-muted); background:var(--log-bg);
                 }
                 .asclash-log-state::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; }
                 .asclash-log-state[data-state=live] { color:var(--log-ok); background:rgba(12,176,130,.11); }
@@ -255,18 +255,18 @@ return view.extend({
                 .asclash-log-filters select.cbi-input-select, .asclash-log-filters input[type=search] {
                     box-sizing:border-box; max-width:100%; min-width:0; min-height:36px; padding:5px 10px;
                     border-radius:10px; border:1px solid var(--log-edge); background-color:var(--log-card);
-                    color:var(--log-ink); font:14px/1.45 system-ui,sans-serif; margin:0; box-shadow:none;
+                    color:var(--log-ink); font:var(--asc-body); margin:0; box-shadow:none;
                 }
                 .asclash-log :is(button,input,select,pre):focus-visible { outline:2px solid var(--log-accent); outline-offset:2px; }
                 .asclash-log-filters { display:grid; grid-template-columns:1.3fr 1fr 1fr; gap:7px 10px; }
                 .asclash-log-filters label {
-                    display:grid; gap:3px; min-width:0; margin:0; color:var(--log-muted); font:600 12px/1.4 system-ui,sans-serif;
+                    display:grid; gap:3px; min-width:0; margin:0; color:var(--log-muted); font:var(--asc-label);
                 }
                 .asclash-log-filters select.cbi-input-select, .asclash-log-filters input[type=search] {
                     width:100%; height:32px; color-scheme:${light ? 'light' : 'dark'};
                 }
                 .asclash-log-filters select.cbi-input-select { padding-inline-end:26px; text-overflow:ellipsis; }
-                .asclash-log-meta { margin:7px 0 5px; font-size:12px; color:var(--log-muted); }
+                .asclash-log-meta { margin:7px 0 5px; font-size:var(--asc-caption-size); color:var(--log-muted); }
                 .asclash-log-meta [role=status] { color:var(--log-accent); }
                 .asclash-log-meta [role=status]:empty { display:none; }
                 .asclash-log pre > [data-tone] {
@@ -289,7 +289,7 @@ return view.extend({
                 .asclash-log [data-tone=error] { color:var(--log-error); }
                 .asclash-log [data-tone=warning] { color:var(--log-warn); }
                 .asc-log-shortcuts { display:flex;gap:4px;flex-wrap:wrap;margin:8px 0;padding:6px 0;border-top:1px solid;border-image:var(--asc-rule) 1; }
-                .asclash-log .asc-log-shortcuts .btn { font-size:13px;padding:5px 8px;flex:auto;background:transparent;border-color:transparent; }
+                .asclash-log .asc-log-shortcuts .btn { padding:5px 8px;flex:auto;background:transparent;border-color:transparent; }
                 .asclash-log .asc-log-shortcuts .btn:is([aria-pressed=true],[aria-checked=true]) {
                     background:var(--asc-selected);color:var(--log-accent);box-shadow:inset 0 -2px currentColor;
                 }
@@ -311,7 +311,7 @@ return view.extend({
                     .asclash-log-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
                     .asclash-log-filters label:first-child { grid-column:1/-1; }
                     .asclash-log-actions { flex:1 1 100%;gap:6px; }
-                    .asclash-log-actions button.btn { flex:1 1 40%; min-height:44px; font-size:13px; }
+                    .asclash-log-actions button.btn { flex:1 1 40%; min-height:44px; }
                 }
                 .asclash-log-filters .asc-log-options { display:none; }
                 @container as-log (max-width:540px) {
