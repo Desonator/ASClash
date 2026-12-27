@@ -843,20 +843,20 @@ function viewStyles(root, card, light) {
         ${root} .asc-help:focus-visible { outline:2px solid var(--asc-accent); }
         ${root} [role=status][data-tone] { font:var(--asc-body);border-radius:7px; }
         ${root} .btn {
-            box-sizing:border-box;min-width:0;max-width:100%;min-height:32px;height:auto;padding:5px 10px;
-            border:1px solid var(--asc-border);border-radius:6px;background:var(--asc-surface);color:var(--asc-text);
+            box-sizing:border-box;min-width:0;max-width:100%;min-height:34px;height:auto;padding:5px 10px;
+            border:1px solid var(--asc-border);border-radius:var(--asc-radius);background:var(--asc-surface);color:var(--asc-text);
             font:var(--asc-control);white-space:normal;overflow-wrap:anywhere;
             text-align:center;text-shadow:none;box-shadow:none;cursor:pointer;
         }
         ${root} .btn:enabled:hover { border-color:var(--asc-accent); }
         ${root} .btn:is([data-action=stop],[data-action=clear],[data-action=remove]) {
-            --asc-action:${light ? '#ad263d' : '#ff9dab'};
+            --asc-action:var(--asc-error);
         }
         ${root} .btn:is([data-action=start],[data-action=add],[data-action=resume]) {
-            --asc-action:${light ? '#096946' : '#65deb1'};
+            --asc-action:var(--asc-ok);
         }
         ${root} .btn:is([data-action=restart],[data-action=pause]) {
-            --asc-action:${light ? '#884900' : '#ffca72'};
+            --asc-action:var(--asc-warn);
         }
         ${root} .btn:is([data-action=refresh],[data-action=save]) { --asc-action:var(--asc-accent); }
         ${root} button.btn[data-action] {
@@ -868,6 +868,10 @@ function viewStyles(root, card, light) {
             background-color:color-mix(in srgb,var(--asc-action) 14%,var(--asc-surface));
             border-color:var(--asc-action);
         }
+        ${root} button.btn:is(.asc-primary,[data-action=activate-remote],[data-action=activate-local]) {
+            color:white;background:var(--asc-primary);border-color:transparent;
+        }
+        ${root} :is(button,summary,a):focus-visible { outline:2px solid var(--asc-accent);outline-offset:2px; }
         ${root} .btn:disabled, ${toggle}:disabled { opacity:.55;cursor:default; }
         ${root} .btn:focus-visible, ${toggle}:focus-visible { outline:2px solid var(--asc-accent);outline-offset:2px; }
         ${toggle} {
