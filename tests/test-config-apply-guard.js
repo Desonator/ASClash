@@ -44,9 +44,10 @@ function checkSourceStartsCollapsed() {
     ]) {
         const panel = makePanel(state, () => assert.fail('Expanding the source must not switch the editor'),
             () => '', () => false, () => false, () => {}, () => {}, () => false, [], () => false, []);
-        const [header, , body] = panel.source.children;
+        const [header] = panel.source.children;
+        const body = panel.source.children.at(-1);
         const [opener] = header.children;
-        const switcher = body.children.find(child => child.attrs.class === 'asclash-source-switch');
+        const switcher = panel.source.children.find(child => child.attrs.class === 'asclash-source-switch');
         assert.equal(Boolean(switcher), state.urlEnabled || state.mode === 'remote');
         if (switcher) {
             assert.deepEqual(switcher.children.map(button => button.attrs['aria-pressed']),

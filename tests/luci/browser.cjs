@@ -148,10 +148,12 @@ async function config(page) {
     const guarded = () =>
         page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
     assert(await guarded());
-    await page.locator(".asclash-source-title").click();
+    assert(await page.locator('#asclash-source-fields').isHidden());
+    assert(await page.locator('.asclash-source-switch').isVisible());
     const switcher = page.locator('.asclash-source-switch button');
     const draft = await page.evaluate(() => ace.edit('editor').getValue());
     await switcher.last().click();
+    assert(await page.locator('#asclash-source-fields').isVisible());
     assert.equal(await page.evaluate(() => ace.edit('editor').getValue()), 'mode: global\n');
     await switcher.first().click();
     assert.equal(await page.evaluate(() => ace.edit('editor').getValue()), draft);
@@ -176,6 +178,8 @@ async function config(page) {
     }
     await page.evaluate(() => ace.edit('editor').undo());
     assert(!(await guarded()));
+    const assistant = page.locator('.asc-filter-tools');
+    if (!await assistant.evaluate(el => el.open)) await assistant.locator('summary').click();
     await page.locator('.asclash-editor-actions button').first().click();
     const cancel = page.locator('.asclash-preview-buttons button:last-child');
     await cancel.waitFor();
