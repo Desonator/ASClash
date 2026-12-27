@@ -1071,6 +1071,31 @@ function yamlScalar(value) {
     return text;
 }
 
+function detectFakeIpWhitelistMode(configContent) {
+    let inDns = false;
+    let propertyIndent = null;
+    const dns = {};
+
+    for (const line of configContent.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        if (!/^\s/.test(line)) {
+            if (inDns) break;
+            inDns = /^dns:\s*(?:#.*)?$/.test(line);
+            continue;
+        }
+        if (!inDns) continue;
+        const indent = line.length - line.trimStart().length;
+        if (propertyIndent === null) propertyIndent = indent;
+        if (indent !== propertyIndent) continue;
+        const property = trimmed.match(/^(enable|enhanced-mode|fake-ip-filter-mode):\s*(.*)$/);
+        if (property) dns[property[1]] = yamlScalar(property[2]).toLowerCase();
+    }
+
+    return dns.enable === 'true' && dns['enhanced-mode'] === 'fake-ip' &&
+        ['blacklist', 'whitelist', 'rule'].includes(dns['fake-ip-filter-mode']);
+}
+
 function extractSmartGroupNames(configContent) {
     const lines = String(configContent || '').split(/\r?\n/);
     const smartAnchors = new Set();
@@ -1173,6 +1198,7 @@ async function yamlEditor(node, content, readOnly) {
 return L.Class.extend({
     yamlEditor,
     yamlScalar,
+    detectFakeIpWhitelistMode,
     extractSmartGroupNames,
     githubSubnetListKey,
     viewStyles,

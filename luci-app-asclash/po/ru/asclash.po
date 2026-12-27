@@ -1289,10 +1289,10 @@ msgid "AUTO"
 msgstr "АВТО"
 
 msgid "Store rules and proxy providers in RAM (tmpfs)"
-msgstr "Хранить правила и proxy-providers в RAM (tmpfs)"
+msgstr "Хранить списки и провайдеры в оперативной памяти"
 
 msgid "When enabled, rulesets and proxy-providers directories are placed on tmpfs to extend the lifespan of the NAND chip (at the cost of using RAM). Disable to keep them on persistent storage."
-msgstr "Если включено, каталоги rulesets и proxy-providers размещаются в tmpfs для сохранения ресурса NAND-чипа (за счёт использования оперативной памяти). Отключите, чтобы хранить их на постоянном носителе."
+msgstr "Снижает износ флеш-памяти за счёт использования RAM. После перезагрузки списки и данные провайдеров потребуется загрузить заново."
 
 ### HWID-заголовки ###
 
@@ -2667,13 +2667,13 @@ msgid "Download configuration from a URL"
 msgstr "Скачивание профиля по URL"
 
 msgid "Use a trusted HTTPS subscription only if you intend to use its rules and proxy servers on this router. A downloaded configuration can change DNS, traffic routing and listeners. Review the YAML before activating it."
-msgstr "Включайте этот режим, если понимаете, зачем роутеру нужна удалённая конфигурация. Используйте доверенный HTTPS-источник. Загруженный YAML может изменить DNS, маршрутизацию и слушатели, поэтому просмотрите его перед активацией."
+msgstr "Используйте только доверенные HTTPS-источники. Перед активацией проверьте YAML. Подписка может изменить DNS, маршруты и порты роутера."
 
 msgid "Scheduled updates can replace the active URL configuration. Select Manual update to review each download before applying it. To disable downloads, first make the local configuration active."
-msgstr "Обновления по расписанию могут заменить активную конфигурацию из URL. Выберите «Вручную», чтобы проверять каждую загрузку перед применением. Перед отключением загрузки сделайте локальную конфигурацию активной."
+msgstr "Расписание может заменить активную конфигурацию. Выберите «Вручную» для проверки каждой загрузки. Чтобы отключить подписку, сначала активируйте локальную конфигурацию."
 
 msgid "Adds a URL source to the configuration tab. Enable it only if you need to use a remote subscription."
-msgstr "Добавляет источник по URL во вкладке «Конфигурация». Включайте только для работы с удалённой подпиской."
+msgstr "Включает источник «По URL» в редакторе конфигурации."
 
 msgid "URL configuration downloads are disabled."
 msgstr "Скачивание конфигурации по URL отключено."
@@ -2733,7 +2733,7 @@ msgid "Open Diagnostics"
 msgstr "Открыть диагностику"
 
 msgid "Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash."
-msgstr "Показывает проверки ядра, firewall, DNS и обхода для устройств. Применяется сразу. Меню обновится при следующем открытии страницы, без перезапуска Clash."
+msgstr "Показывает проверки ядра, DNS, межсетевого экрана и обхода. Меню изменится при следующем открытии страницы."
 
 msgid "Could not save the URL download setting."
 msgstr "Не удалось сохранить настройку скачивания по URL."
@@ -2811,7 +2811,7 @@ msgid "Show the subscription device profile"
 msgstr "Показывать профиль устройства для подписок"
 
 msgid "Shows the device profile in Configuration. Hiding it keeps your saved profile and subscription headers. Applies immediately without restarting Clash."
-msgstr "Показывает профиль устройства во вкладке «Конфигурация». При скрытии сохранённый профиль и заголовки подписок сохраняются. Применяется сразу, без перезапуска Clash."
+msgstr "При скрытии профиля во вкладке «Конфигурация» его параметры и заголовки подписок сохраняются."
 
 msgid "Activate the local configuration before applying a kernel candidate."
 msgstr "Сделайте локальную конфигурацию активной перед переключением на скачанное ядро."
@@ -4551,3 +4551,12 @@ msgstr "Применить"
 
 msgid "Apply and restart"
 msgstr "С перезапуском"
+
+msgid "Fake-IP and an explicit filter mode detected. Check firewall support separately."
+msgstr "В YAML найден Fake-IP с явно заданным режимом фильтра. Поддержку firewall проверьте отдельно."
+
+msgid "Could not confirm the Fake-IP filter mode. Offload may bypass interception."
+msgstr "Режим фильтра Fake-IP не подтверждён. Ускорение может привести к обходу перехвата."
+
+msgid "Configuration unavailable. Offload compatibility was not checked."
+msgstr "Конфигурация недоступна. Совместимость ускорения не проверена."

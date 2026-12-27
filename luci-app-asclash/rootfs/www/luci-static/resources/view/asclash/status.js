@@ -11,7 +11,7 @@ const rulesetPath = '/opt/clash/lst/';
 const FAKEIP_WHITELIST_SUMMARY_FILENAME = 'fakeip-whitelist-summary.txt';
 const GROUPED_FAKEIP_SUMMARY_FILENAME = 'fakeip-port-summary.txt';
 
-const { yamlScalar, extractSmartGroupNames } = view_asclash_utils;
+const { detectFakeIpWhitelistMode, extractSmartGroupNames } = view_asclash_utils;
 
 function encodeApiPathSegment(value) {
 	return encodeURIComponent(value).replace(/[!'()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
@@ -466,31 +466,6 @@ function createSmartWeightsSection(smartGroupNames, configContent, showSmartWeig
         if (!document.hidden) refresh();
     }, 30000);
     return section;
-}
-
-function detectFakeIpWhitelistMode(configContent) {
-    let inDns = false;
-    let propertyIndent = null;
-    const dns = {};
-
-    for (const line of configContent.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        if (!/^\s/.test(line)) {
-            if (inDns) break;
-            inDns = /^dns:\s*(?:#.*)?$/.test(line);
-            continue;
-        }
-        if (!inDns) continue;
-        const indent = line.length - line.trimStart().length;
-        if (propertyIndent === null) propertyIndent = indent;
-        if (indent !== propertyIndent) continue;
-        const property = trimmed.match(/^(enable|enhanced-mode|fake-ip-filter-mode):\s*(.*)$/);
-        if (property) dns[property[1]] = yamlScalar(property[2]).toLowerCase();
-    }
-
-    return dns.enable === 'true' && dns['enhanced-mode'] === 'fake-ip' &&
-        ['blacklist', 'whitelist', 'rule'].includes(dns['fake-ip-filter-mode']);
 }
 
 function readStatusCidrFile(path, fallback) {
