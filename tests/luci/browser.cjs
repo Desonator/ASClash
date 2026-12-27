@@ -162,6 +162,17 @@ async function fullscreen(page, area, edit) {
 }
 
 async function config(page) {
+    await layout(page, 320);
+    const menu = page.locator('.asc-config-menu');
+    const actions = page.locator('#asc-config-service');
+    assert(await menu.isVisible());
+    assert(await actions.isHidden());
+    await menu.click();
+    assert(await actions.isVisible());
+    await menu.click();
+    await layout(page, 1280);
+    assert(await actions.isVisible());
+    assert((await page.locator('[aria-controls=asclash-source-faq]').getAttribute('aria-label')).includes(' · '));
     for (const width of [1280, 768, 320, 360]) {
         await layout(page, width);
         const fits = await page.locator('.asc-yaml-panel summary small').evaluate(label => {

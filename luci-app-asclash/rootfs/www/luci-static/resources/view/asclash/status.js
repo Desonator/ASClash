@@ -805,7 +805,8 @@ return view.extend({
             if (!heading || !faq || !summary) return;
 
             addSymbol(heading.querySelector('h3'), listSymbols[card.id]);
-            summary.replaceChildren(heading, E('span', { 'class': 'asclash-faq-label asc-help', role: 'img', title: _('FAQ'), 'aria-label': _('FAQ') }));
+            const hint = _('FAQ') + ' · ' + heading.querySelector('h3').textContent;
+            summary.replaceChildren(heading, E('span', { 'class': 'asclash-faq-label asc-help', role: 'img', title: hint, 'aria-label': hint }));
             card.insertBefore(faq, card.firstChild);
         }
 
