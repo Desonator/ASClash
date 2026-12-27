@@ -233,6 +233,13 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const editorStatus = editorAlert.element;
     const previewStatus = E('div', { hidden: '', class: 'asclash-apply-status asclash-preview-status', 'data-tone': 'warning' }, previewControls);
     const showEditorStatus = editorAlert.show;
+    try {
+        const warning = window.sessionStorage.getItem('asclash-activation');
+        if (['active-schedule', 'active-draft', 'active-both'].includes(warning)) {
+            window.sessionStorage.removeItem('asclash-activation');
+            (state.mode === 'remote' ? activationAlert : editorAlert).show(localizeConfigSourceError(warning), 'warning');
+        }
+    } catch (_) { /* Storage disabled. */ }
     const fields = {};
     const rows = [
         ['url', _('Configuration source URL'), 'password', 'https://…'],
@@ -354,6 +361,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             if (acknowledged || result?.code === 0) waiting();
             stage = null;
             const unknownResult = _('Configuration source result is unknown. Reload the page to check.');
+            let missedReplies = 0;
             for (let attempt = 0; ; attempt++) {
                 let status;
                 if (attempt < 90) {
@@ -366,13 +374,25 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
                     status = reply?.code === 0 ? (reply.stdout || '') : '';
                 }
                 const [job, outcome, lastStage] = status.trim().split('|');
+                if (attempt >= 90 && (job !== token || !outcome) && ++missedReplies >= 10)
+                    throw new Error(unknownResult);
                 if (job === token && outcome) {
+                    missedReplies = 0;
                     if (outcome === 'queued') {
                         if (lastStage) reportSourceStage(lastStage);
                         else if (attempt < 90) waiting();
                     } else {
                         reportSourceStage(lastStage);
                         if (outcome === 'unknown') throw new Error(unknownResult);
+                        if (activatesSource && ['active-schedule', 'active-draft', 'active-both'].includes(outcome)) {
+                            if (action === 'manual') manualSaved(manualContent);
+                            progress.showIncomplete(localizeConfigSourceError(outcome), 'warning');
+                            try {
+                                window.sessionStorage.setItem('asclash-activation', outcome);
+                                window.location.reload();
+                            } catch (_) { /* Keep the warning visible if storage is unavailable. */ }
+                            return;
+                        }
                         if (outcome !== 'done') throw new Error(outcome);
                         break;
                     }
@@ -414,6 +434,14 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         };
         if (failed && Object.hasOwn(recoveryResults, failed[1])) return recoveryResults[failed[1]];
         const messages = {
+            'service-unknown': _('Could not confirm service state. No changes were applied.'),
+            'active-schedule': _('Configuration active. Check the update schedule.'),
+            'active-draft': _('Configuration active. The saved draft could not be removed.'),
+            'active-both': _('Configuration active. Check the schedule and saved draft.'),
+            'previous schedule restored': _('Could not update the schedule. The previous schedule was restored.'),
+            'could not restore schedule': _('Could not update or restore the schedule. Check the system log.'),
+            'previous configuration restored': recoveryResults['previous configuration restored'],
+            'previous YAML restored but restart failed': recoveryResults['previous YAML restored, but Clash could not restart'],
             'source request timed out': _('The subscription server did not respond in time.'),
             'source request failed': _('Could not connect to the subscription server.'),
             'source rejected by core or firewall validation': _('The YAML did not pass core or firewall validation.'),

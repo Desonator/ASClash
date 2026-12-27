@@ -163,6 +163,8 @@ async function runKernelJob(token, args) {
 					throw new Error(_('Activate the local configuration before applying a kernel candidate.'));
 				if (detail === 'source-busy')
 					throw new Error(_('Another source configuration operation is running. Please wait and try again.'));
+				if (detail === 'service-unknown')
+					throw new Error(_('Could not confirm service state. No changes were applied.'));
 				if (detail === 'config-changed')
 					throw new Error(_('The working YAML changed. Download your draft, load the current configuration, and reapply your edits.'));
 				if (detail === 'validation' && args[0] !== 'start')

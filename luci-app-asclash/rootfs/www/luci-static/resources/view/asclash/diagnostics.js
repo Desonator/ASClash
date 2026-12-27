@@ -575,6 +575,10 @@ function applicationResult(apply) {
 	if (!apply) return ['unknown', _('No recorded configuration application.')];
 	if (apply.result === 'done')
 		return ['ok', apply.operation === 'reload' ? _('Mihomo accepted the reload') : _('Completed')];
+	if (apply.result === 'active-schedule') return ['warning', _('Configuration active. Check the update schedule.')];
+	if (apply.result === 'active-draft') return ['warning', _('Configuration active. The saved draft could not be removed.')];
+	if (apply.result === 'active-both') return ['warning', _('Configuration active. Check the schedule and saved draft.')];
+	if (apply.result === 'service-unknown') return ['unknown', _('Could not confirm service state. No changes were applied.')];
 	if (apply.result === 'unknown') return ['unknown', _('Result could not be confirmed')];
 	const results = { 'dns-port-conflict': _('DNS port conflict'), 'dns-loop': _('DNS forwarding loop'),
 		'config-memory': _('Insufficient available memory'), 'rolled-back': _('Previous configuration restored'),
