@@ -1033,6 +1033,13 @@ func runConfigSource(args []string) error {
 		return err
 	}
 	switch args[0] {
+	case "preview-manual", "preview-remote":
+		// Only use the selected document. Never fetch a URL from a preview.
+		body, err := io.ReadAll(io.LimitReader(os.Stdin, maxListBytes+1))
+		if err != nil || len(body) == 0 || len(body) > maxListBytes {
+			return errors.New("invalid preview size")
+		}
+		return applySourceConfig(args[0], statePath, state, global, string(body))
 	case "profile":
 		global.URL, global.Hours, global.DailyAt = "", 0, ""
 		core, _ := readInstalledCore(filepath.Join(configSourceDir, "bin/clash"), filepath.Join(configSourceDir, "bin/kernel-origin.json"))
@@ -1231,8 +1238,12 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		activeSettings = []byte("{}\n")
 	}
 	var candidate []byte
-	if action == "manual" || action == "manual-save" {
-		candidate, err = io.ReadAll(io.LimitReader(os.Stdin, maxListBytes+1))
+	if action == "preview-manual" || action == "manual" || action == "manual-save" {
+		if action == "preview-manual" {
+			candidate = []byte(downloadedYAML)
+		} else {
+			candidate, err = io.ReadAll(io.LimitReader(os.Stdin, maxListBytes+1))
+		}
 		if err != nil || len(candidate) == 0 || len(candidate) > maxListBytes {
 			return errors.New("invalid local configuration size")
 		}
@@ -1264,7 +1275,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 				attempt.Result = "download-failed"
 				return fetchErr
 			}
-		} else if err := requestProfile.validate(); err != nil {
+		} else if err := requestProfile.validate(); action != "preview-remote" && err != nil {
 			return err
 		}
 		if action == "remote" {
@@ -1275,6 +1286,9 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		if err := checkConfigYAMLMemory(int64(len(body)), availableConfigRAM); err != nil {
 			attempt.Result = "validation-failed"
 			return err
+		}
+		if action == "remote-download" {
+			downloadedYAML = string(body)
 		}
 		candidate, err = mergeSourceSettings(body, activeSettings, requestProfile.withCore(core))
 		if err == nil {
@@ -1296,6 +1310,10 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 			attempt.Result = "validation-failed"
 			return err
 		}
+	}
+	if action == "preview-remote" || action == "preview-manual" {
+		_, err = os.Stdout.Write(candidate)
+		return err
 	}
 	stage, err := os.CreateTemp(configSourceDir, "config.yaml.tmp-source-")
 	if err != nil {
@@ -1342,7 +1360,7 @@ func applySourceConfig(action, statePath string, state configSourceState, profil
 		return nil
 	case "remote-download":
 		return writeListFile(filepath.Join(configSourceDir, sourceDraftFile), func(file *os.File) error {
-			return json.NewEncoder(file).Encode(sourceDraft{URL: profile.URL, Hours: profile.Hours, DailyAt: profile.DailyAt, YAML: string(candidate), Downloaded: time.Now().Unix()})
+			return json.NewEncoder(file).Encode(sourceDraft{URL: profile.URL, Hours: profile.Hours, DailyAt: profile.DailyAt, YAML: downloadedYAML, Downloaded: time.Now().Unix()})
 		})
 	case "manual-save":
 		return writeSourceBytes(filepath.Join(configSourceDir, ".config-source-manual-draft.yaml"), candidate)

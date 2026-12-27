@@ -38,6 +38,23 @@ cp "$base/config.yaml" "$work/original"
 touch "$base/settings"
 printf '#!/bin/sh\necho "Mihomo v1.19.5"\n' > "$base/bin/clash"
 chmod +x "$base/bin/clash"
+# Render a draft for both implementations without modifying the live files.
+echo PROXY_MODE=redirect_tproxy > "$base/settings"
+echo 'rules: []' > "$base/draft"
+for impl in go rust; do
+    if [ "$impl" = go ]; then
+        run go preview-remote < "$base/draft" > "$work/preview"
+        run go preview-manual < "$base/draft" > "$work/local-preview"
+        grep -q '7894' "$work/local-preview"
+    else
+        PATH=/usr/sbin:/usr/bin:/bin unshare -Urn chroot "$work" /rust preview-native /opt/clash /opt/clash/draft > "$work/preview"
+    fi
+    grep -q '17893' "$work/preview"
+    grep -q '7894' "$work/preview"
+    cmp "$base/config.yaml" "$work/original"
+    [ ! -e "$base/.config-source.json" ]
+done
+: > "$base/settings"
 for impl in go rust; do
     echo '{"url":"https://example.invalid/test","yaml":"rules: []"}' > "$base/.config-source-url-draft.json"
     touch "$base/fail-cron"
