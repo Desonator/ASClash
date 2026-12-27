@@ -33,7 +33,7 @@ SH
     cat >"$root/etc/init.d/clash" <<'SH'
 #!/bin/sh
 case "$1" in
-    running) exit 0 ;;
+    transaction_state) [ ! -f /opt/clash/unknown ] || exit 2; exit 0 ;;
     restart) [ ! -f /opt/clash/fail ] || [ -z "$ASCLASH_APPLY_ASSETS" ] ;;
     *) exit 1 ;;
 esac
@@ -75,6 +75,11 @@ SH
     cp "$base/config.yaml" "$root/applied"
     echo true >"$base/.config-source-url-enabled"
     echo '{"url":"https://example.invalid/sub","yaml":"rules:\n  - MATCH,DIRECT\n"}' >"$base/.config-source-url-draft.json"
+    touch "$base/unknown"
+    if echo '{"url":"https://example.invalid/sub"}' | run config-source remote 2>"$root/error"; then exit 1; fi
+    grep -q service-unknown "$root/error"
+    cmp "$root/applied" "$base/config.yaml"
+    rm "$base/unknown"
     echo '{"url":"https://example.invalid/sub"}' | run config-source remote
     echo '{"url":"https://example.invalid/sub","hours":12}' | run config-source schedule
     run config-source tick

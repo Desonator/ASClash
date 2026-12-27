@@ -102,7 +102,7 @@ struct Jobs {
 }
 impl Jobs {
     fn call(&self, args: &[&str], assets: &str) -> Result<i32> {
-        let service = matches!(args[0], "running" | "restart");
+        let service = matches!(args[0], "transaction_state" | "restart");
         let status = Command::new(if service { &self.service } else { &self.worker })
             .args(args)
             .env("ASCLASH_APPLY_ASSETS", assets)
@@ -125,7 +125,12 @@ impl Jobs {
         assets: &str,
     ) -> Result<()> {
         let changed = rev != next;
-        let running = changed && self.call(&["running"], "")? == 0;
+        let running = changed
+            && match self.call(&["transaction_state"], "") {
+                Ok(0) => true,
+                Ok(3) => false,
+                _ => return Err("service-unknown".into()),
+            };
         if running && old.is_none() {
             return Err("could not replace a missing config while Clash is running".into());
         }
@@ -134,8 +139,11 @@ impl Jobs {
         }
         let restart = |receiver: &str| {
             matches!(self.call(&["restart"], receiver), Ok(0))
-                && matches!(self.call(&["running"], ""), Ok(0))
+                && matches!(self.call(&["transaction_state", "ready"], ""), Ok(0))
         };
+        if running {
+            progress("restarting");
+        }
         if !running || restart(assets) {
             match self.call(&["commit-source-state", state, next], "") {
                 Ok(0) => return Ok(()),
