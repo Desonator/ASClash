@@ -630,7 +630,7 @@ function createDeviceDirectSection(dhcpDevices, existingIPs, dhcpAvailable) {
                 ]);
             });
             if (!rows.length) rows.push(E('small', { 'style': 'color:' + PANEL_MUTED_TEXT + ';' }, _('No devices selected.')));
-            selectedList.replaceChildren(...rows);
+            selectedList.replaceChildren(...(selectedDevices.size ? [E('strong', { class:'asc-device-count', role:'status' }, _('Selected devices: %d').format(selectedDevices.size))] : []), ...rows);
         }
 
         restore = devices => {
@@ -1394,7 +1394,7 @@ function renderSettingsLayout(sections, footer) {
                 activate(index);
                 categories[index].scrollIntoView({ block: 'start' });
             }
-        }, [settingsIcon(key), E('span', {}, short || title)]));
+        }, [settingsIcon(key), ...(key === 'preferences' ? [E('span', { class:'asc-wide-label' }, _('Interface')), E('span', { class:'asc-short-label' }, short)] : [E('span', {}, short || title)])]));
     const navigation = E('nav', { class: 'asclash-settings-nav', 'aria-label': _('Settings sections') }, links);
     const page = E('div', { class: 'asclash-settings-page' }, [
         E('div', { class: 'asc-settings-layout' }, [navigation, ...categories]),
@@ -2824,6 +2824,9 @@ return view.extend({
                     flex:none;padding:2px 5px;border-radius:5px;background:rgba(13,180,131,.15);
                     font-size:var(--asc-caption-size);line-height:1.25;font-weight:700;
                 }
+                .asc-device-count { flex-basis:100%;font:var(--asc-label); }
+                .asclash-settings-nav .asc-short-label { display:none; }
+                .asclash-device-chip { max-width:100%;overflow-wrap:anywhere; }
                 .asclash-device-chip > span { display:grid;min-width:0;padding-block:4px; }
                 .asclash-device-chip small { color:var(--as-muted);font-size:var(--asc-caption-size); }
                 @container as-settings (max-width:800px) {
@@ -2890,7 +2893,11 @@ return view.extend({
                 @container as-settings (max-width:800px) {
                     .asclash-settings-page .asclash-bypass-chip button.btn { width:36px;min-height:36px; }
                     .asclash-settings-draft { flex-basis:100%;text-align:center; }
-                    .asclash-settings-page .asclash-settings-nav button { flex:1 1 auto;flex-direction:column;gap:3px;padding:6px 1px; }
+                    .asclash-settings-nav .asc-wide-label { display:none; }
+                    .asclash-settings-nav .asc-short-label { display:inline; }
+                    .asclash-settings-page .asclash-subnet-source-rows .btn { width:44px!important;min-height:44px!important; }
+                    .asclash-settings-page .asclash-bypass-chip button.btn { width:44px;min-height:44px; }
+                    .asclash-settings-page .asclash-settings-nav button { min-width:44px;flex:1 1 auto;flex-direction:column;gap:3px;padding:6px 1px; }
 
                     .asclash-settings-group-content { padding:0 0 4px; }
 
@@ -2905,6 +2912,8 @@ return view.extend({
                     .asclash-settings-route { gap:5px;padding:12px 5px; }
                     .asclash-settings-route-node,.asclash-settings-route > div { font-size:var(--asc-caption-size); }
                     .asclash-settings-route > div span { gap:3px; }
+                    #asclash-settings-apply:has([data-idle=true]) .asclash-settings-draft { display:none; }
+                    #asclash-settings-apply:has([data-idle=true]) button[data-action=restart] { background:transparent;color:var(--asc-text); }
                     #asclash-settings-apply { padding-inline:7px;max-height:42dvh;overflow:auto; }
                     #asclash-settings-apply .asclash-settings-actions { gap:5px; }
                     #asclash-settings-apply .btn { flex:1;padding:6px; }
@@ -3070,6 +3079,7 @@ return view.extend({
             saveButton.hidden = !dirty && !saveButton.disabled;
             discard.disabled = saveButton.disabled || directSubnetsSection.url.disabled;
             draftText.dataset.dirty = String(dirty);
+            draftText.dataset.idle = String(!dirty && !restartPending);
             const items = dirty ? changes(current) : [];
             draftText.tabIndex = dirty ? 0 : -1;
             draftText.setAttribute('aria-disabled', String(!dirty));

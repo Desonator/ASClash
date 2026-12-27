@@ -1799,7 +1799,7 @@ msgid "Keep TCP on Tproxy and use the selected Tun stack for UDP. Useful when UD
 msgstr "TCP остаётся на TPROXY, UDP идёт через выбранный стек Tun. Подходит, если UDP на вашей системе стабильнее через Tun."
 
 msgid "Redirect TCP to the router listener and use Tproxy for UDP. Useful when you prefer Redir for TCP and want to avoid a virtual interface."
-msgstr "TCP перенаправляется на слушатель роутера, UDP идёт через TPROXY. Подходит, если для TCP нужен Redir и можно обойтись без виртуального интерфейса."
+msgstr "TCP-трафик проходит через Redirect, UDP — через TPROXY. Виртуальный интерфейс TUN не используется."
 
 msgid "Redirect TCP to the router listener and use the selected Tun stack for UDP. Useful when Redir suits TCP and UDP works better through Tun."
 msgstr "TCP перенаправляется на слушатель роутера, UDP идёт через выбранный стек Tun. Подходит, если для TCP нужен Redir, а UDP стабильнее через Tun."
@@ -4491,3 +4491,9 @@ msgstr "Скопировано"
 
 msgid "Text selected. Copy it manually."
 msgstr "Текст выделен. Скопируйте его вручную."
+
+msgid "Selected devices: %d"
+msgstr "Выбрано устройств: %d"
+
+msgid "Interface"
+msgstr "Интерфейс"
