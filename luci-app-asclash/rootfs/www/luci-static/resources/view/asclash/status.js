@@ -178,7 +178,7 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
         status.setAttribute('data-tone', tone);
         status.textContent = symbols[tone];
         help.textContent = message;
-        status.title = message;
+        status.title = 'ASClash · ' + message;
         status.setAttribute('aria-label', message);
     };
     setStatus('pending', _('Checking for ASClash updates…'));
@@ -615,7 +615,7 @@ return view.extend({
             .asclash-status .asclash-version-status[data-tone=available] { color:var(--st-blue); }
             .asclash-status .asclash-version-status[data-tone=ok] { color:var(--st-green); }
             .asclash-status .asclash-version-status[data-tone=attention] { color:var(--st-red); }
-            .asclash-status .asclash-service-head:has(.asclash-version-status:focus) .asclash-version-help { display:block; }
+            .asclash-status .asclash-service-head:has(.asclash-version-status:is(:focus,:hover)) .asclash-version-help { display:block; }
             .asclash-status .asclash-version-help { display:none;flex-basis:100%;color:var(--st-sub); }
             .asclash-status .asclash-service-actions,.asclash-status .asclash-smart-head .btn { margin-inline-start:auto; }
             .asclash-status .asclash-badges { margin-inline-start:6px; }
@@ -641,7 +641,7 @@ return view.extend({
             .asclash-status .asclash-kernel > div:first-child { margin-bottom:0!important; }
             .asclash-status .asclash-kernel > div:has(> .asclash-release) { margin-top:0!important; }
             .asclash-status .asclash-service-actions .asc-open-panel { background:var(--asc-primary);color:white; }
-            .asclash-status .asclash-service-actions [data-action=restart] { color:var(--asc-text);background:transparent; }
+            .asclash-status .asclash-service-actions { gap:var(--asc-gap); }
             .asclash-status .asclash-source { margin-top:8px;border-radius:10px;border:1px solid var(--st-edge);min-width:0; }
             .asclash-status .asclash-source > summary { padding:8px 12px;cursor:pointer;color:var(--st-blue);font-weight:600; }
             .asclash-status .asclash-source code { color:var(--st-sub);background:none; }
@@ -731,7 +731,7 @@ return view.extend({
             .asclash-status .asc-applied:not(:has(.asclash-firewall-card)) { display:none; }
             .asclash-status .asc-applied .asclash-firewall-card { margin:0 0 10px;padding:12px 14px;border:0;border-radius:8px;background:var(--asc-bg); }
             @container as-status (max-width:800px) {
-                .asclash-status button.asc-service-menu { display:inline-flex;min-height:44px; }
+                .asclash-status button.asc-service-menu { display:inline-flex;justify-content:center;align-items:center;flex:1 0 100%;min-height:44px; }
                 .asclash-status .asc-service-menu[aria-expanded=false] + .asclash-service-actions:has([data-action=stop]) { display:none !important; }
                 .asclash-status .asclash-badges,.asclash-status .asclash-service-actions,
                 .asclash-status .asclash-kernel-actions { flex-basis:100%;margin-inline-start:0; }
@@ -1033,8 +1033,11 @@ return view.extend({
         const menu = E('button', { class: 'btn asc-service-menu', type: 'button', 'aria-expanded': 'false',
             click: () => menu.setAttribute('aria-expanded', String(menu.getAttribute('aria-expanded') !== 'true'))
         }, _('Service actions'));
+        actions.id = 'asc-service-controls';
+        menu.setAttribute('aria-controls', actions.id);
         actions.before(menu);
         actions.prepend(E('button', { type: 'button', class: 'btn asc-open-panel', click: dashboard.openDashboard }, _('Open Dashboard')));
+        addSymbol(root.querySelector('.asc-applied > h3'), 'M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1');
         addSymbol(summary.querySelector('h3'), 'M2 12h5l3-8 4 16 3-8h5');
         addSymbol(root.querySelector('.asclash-service-head h2'), 'M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5');
         addSymbol(kernelSection.querySelector('h3'), 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3');
