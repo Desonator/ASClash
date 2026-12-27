@@ -286,6 +286,28 @@ if [ "${1:-}" = config-revision ]; then
     revision "$CONFIG_FILE"
     exit $?
 fi
+# Convert only a dedicated editor scratch file. No validation downloads,
+# service calls, configuration commits or changes to the active runtime.
+if [ "${1:-}" = preview-yaml ]; then
+    [ "$#" -eq 3 ] && valid_stage "$2" "$CONFIG_FILE" || exit 2
+    case "$2" in "$CONFIG_FILE".tmp-view-?*) ;; *) exit 2 ;; esac
+    case "$3" in local|manual|remote) ;; *) exit 2 ;; esac
+    helper="$CLASH_DIR/lib/asclash-helper"
+    tmp=$(mktemp "$CONFIG_FILE.tmp-view-XXXXXX") || exit 1
+    trap 'rm -f "$tmp"' EXIT
+    trap 'exit 1' INT TERM HUP
+    kind=$("$helper" core-config-prepare "$CLASH_BIN" "$2" "$tmp") || exit 1
+    case "$kind" in
+        meow) ;;
+        native)
+            "$helper" preview-native "$CLASH_DIR" "$2" > "$tmp" || exit 1
+            ;;
+        *) exit 1 ;;
+    esac
+    [ -s "$tmp" ] && mv -f "$tmp" "$2"
+    exit $?
+fi
+
 if [ "${1:-}" = preview-fakeip-filter ]; then
     [ "$#" -eq 4 ] || exit 2
     [ "$(cat "$CLASH_DIR/.luci-fakeip-assistant" 2>/dev/null)" = true ] || exit 2

@@ -151,6 +151,14 @@ fn run(args: &[&str], w: &mut dyn Write) -> Result<()> {
         | "prepare-direct-mrs-cache"
         | "reuse-direct-subnet-cache"
         | "prepare-direct-cache-hit", ..] => direct::prepare(args, input, w),
+        ["preview-native", root, config] => {
+            native::memory(config)?;
+            let base = std::path::Path::new(root);
+            let yaml = std::fs::read_to_string(config)?;
+            let settings = std::fs::read_to_string(base.join("settings"))?;
+            let result = source::runtime(base, &yaml, &settings)?;
+            Ok(w.write_all(result.as_bytes())?)
+        }
         ["prepare-native-config", config, settings, path] => {
             native::prepare(config, settings, path)
         }
