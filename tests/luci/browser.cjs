@@ -559,6 +559,8 @@ async function diagnostics(page) {
     await operations.getByText('MetaCubeX/mihomo', { exact: true }).waitFor();
     assert.equal(await operations.locator(':scope > div [data-tone=warning]').count(), 2);
     await layout(page, 320);
+    assert(await operations.locator('summary').evaluate(el =>
+        el.querySelector('.asc-result').getBoundingClientRect().top >= el.querySelector('strong').getBoundingClientRect().bottom));
     await operations.locator('summary').click();
     const maintenance = page.locator('#asclash-diag-maintenance');
     assert.equal(await page.locator('.asc-diag-group > summary .asc-result').count(), 6);

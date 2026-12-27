@@ -1702,7 +1702,8 @@ return view.extend({
 		};
 		operations.id = 'asclash-operations';
 		operations.classList.add('asc-fold', 'asc-diag-group');
-		operations.querySelector('summary').appendChild(E('span', { class:'asc-result' }));
+		operations.querySelector('summary').replaceChildren(
+			E('strong', {}, _('Core and URL configuration')), E('span', { class:'asc-result' }));
 		readApplication();
 		const refresh = E('button', { type: 'button', class: 'btn', click: () => Promise.all([
 			refreshDiagnostics(true), refreshCore(), maintenance.cached(), refreshOperations(), applyReport.open ? applyReport.refreshDiagnosticsContent() : readApplication()
@@ -1871,6 +1872,18 @@ return view.extend({
 				.asc-diag-group > :not(summary) { padding:0 12px 10px; }
 				.asclash-diagnostics-meta { color:var(--diag-muted);font-size:var(--asc-caption-size); }
 				#asclash-operations { --diag-icon:${icon('M5 5h14v14H5z M9 9h6v6H9z')}; }
+				#asclash-diag-maintenance > section > .asclash-diagnostics-heading { display:none; }
+				#asclash-operations .asclash-diagnostics-row { padding:7px 0;border-bottom:1px solid var(--diag-edge); }
+				@container as-diag (max-width:480px) {
+					.asclash-diagnostics .asc-diag-group > summary {
+						display:grid;grid-template-columns:18px minmax(0,1fr) 12px;gap:4px 8px;
+					}
+					.asc-diag-group > summary::before { grid-area:1/1; }
+					.asc-diag-group > summary > strong { grid-area:1/2; }
+					.asc-diag-group > summary .asc-result { grid-area:2/2;max-width:100%;margin:0; }
+					.asc-diag-group > summary::after { grid-area:1/3/3/4; }
+					#asclash-operations .asclash-diagnostics-row { display:grid;gap:4px;justify-items:start; }
+				}
 				.asc-diag-group[hidden] { display:none; }
 				#asclash-diag-maintenance .asc-operations {
 					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:12px;
@@ -1937,6 +1950,7 @@ return view.extend({
 					background:color-mix(in srgb,currentColor 10%,var(--asc-surface)); }
 				@container (max-width:520px) {
 					.asc-check-counts { width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr)); }
+					.asc-check-counts > span { padding:5px 7px;border-radius:6px;align-self:stretch;display:flex;align-items:center; }
 					.asc-check-bar .btn { width:100%; }
 				}
 				.asc-check-bar .btn[aria-pressed=true] { background:var(--asc-primary);color:white; }
