@@ -103,7 +103,7 @@ assert.equal(compareVersions('4.8.6.3', '4.8.6.4~rc1'), -1);
 assert.equal(compareVersions('4.8.6.4-rc-2', '4.8.6.4~rc1'), 1);
 assert.equal(compareVersions('4.8.6.4', 'v4.8.6.4'), 0);
 
-const kernelSection = kernel.slice(kernel.indexOf('function createKernelManagementSection()'));
+const kernelSection = kernel.slice(kernel.indexOf('function createKernelManagementSection('));
 assert(!kernelSection.includes('window.location.reload()'), 'Kernel runtime badge polling must not reload the page');
 assert(kernelSection.includes('updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation)'), 'Kernel runtime badges must refresh independently');
 assert(!kernelSection.includes('getRecoveryStatus('), 'Recovery monitoring is shown and polled on Diagnostics');

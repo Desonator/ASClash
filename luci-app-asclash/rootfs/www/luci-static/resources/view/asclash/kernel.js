@@ -412,7 +412,7 @@ function createKernelCandidatePanel(onApplied, onDiscarded) {
 	return { panel, refresh };
 }
 
-function createKernelManagementSection() {
+function createKernelManagementSection(onRuntimeChange = () => {}) {
 	const light = view_asclash_utils.isLightTheme();
 	const border = 'var(--st-edge)';
 	const rowStyle = 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;';
@@ -513,6 +513,7 @@ function createKernelManagementSection() {
 				clearKernelStartHint(state.serviceRunning);
 				if (serviceRunning !== null && state.serviceRunning !== null && serviceRunning !== state.serviceRunning)
 					serviceAlert.show('');
+				if (serviceRunning !== state.serviceRunning) onRuntimeChange(state.serviceRunning);
 				serviceRunning = state.serviceRunning;
 				syncServiceButtons();
 			}
@@ -565,8 +566,9 @@ function createKernelManagementSection() {
 	let refreshRevision = 0;
 	let installedRevision = 0;
 	let confirmedKernel = null;
-	const separator = () => E('span', { 'aria-hidden': 'true', style: 'opacity:.55' }, '·');
-	const row = items => E('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:4px 0;' }, items);
+	const row = (label, value) => E('div', { class: 'asc-runtime-row' }, [
+		E('span', {}, label), E('span', {}, value)
+	]);
 
 	async function refreshInstalledKernel() {
 		const revision = ++installedRevision;
@@ -579,14 +581,12 @@ function createKernelManagementSection() {
 			if (!confirmedKernel || confirmedKernel.installed !== current.installed ||
 			    confirmedKernel.kind !== current.kind || confirmedKernel.version !== current.version ||
 			    confirmedKernel.arch !== current.arch) {
-				const installState = E('strong', {}, installed.installed ? _('Installed') : _('Not Installed'));
-				installedContent.replaceChildren(row(installed.installed ? [
-					installState, separator(),
-					E('strong', { title: _('Kernel') }, [coreIdentity.coreIcon(installed.kind), ' ', coreIdentity.coreName(installed.kind)])
-				] : [installState]), row([
-					...(installed.installed ? [`${_('Version')}: ${installed.version}`, separator()] : []),
-					`${_('System Architecture')}: ${arch || _('Unknown')}`
-				]));
+				installedContent.replaceChildren(
+					row(_('Installed'), installed.installed ?
+						[coreIdentity.coreIcon(installed.kind), ' ', coreIdentity.coreName(installed.kind), ' ', installed.version] :
+						_('Not Installed')),
+					row(_('System Architecture'), arch || _('Unknown'))
+				);
 			}
 			confirmedKernel = current;
 			return current;
@@ -607,6 +607,7 @@ function createKernelManagementSection() {
 		const running = await view_asclash_utils.getClashRunning(null);
 		if (!serviceBusy && revision === serviceRevision && running !== null) {
 			serviceRunning = running;
+			onRuntimeChange(running);
 			syncServiceButtons();
 		}
 		kernelStartRequired = running === false;
@@ -636,8 +637,11 @@ function createKernelManagementSection() {
 			if (installed && view_asclash_utils.findMihomoReleaseAsset(release, installed.arch)) {
 				const upToDate = installed.repo?.toLowerCase() === release.repo.toLowerCase() &&
 					normalizeVersion(installed.version) === normalizeVersion(release.version);
-				releaseContent.replaceChildren(row([upToDate ? _('Kernel is up to date') : _('Latest Available') + ': ' + release.version, separator(), selectedRepo,
-					separator(), _('Updated at %s').format(new Date().toLocaleTimeString())]));
+				releaseContent.replaceChildren(
+					row(_('Release source'), selectedRepo),
+					row(_('Updated at %s').format(new Date().toLocaleTimeString()),
+						upToDate ? _('Kernel is up to date') : _('Latest Available') + ': ' + release.version)
+				);
 				verifiedRelease = release;
 				releaseSource.children[0].textContent = upToDate ? _('Source and reinstallation') : _('Source for the next download');
 				if (!downloading) {
@@ -734,7 +738,10 @@ function createKernelManagementSection() {
 			await refreshKernel();
 		}
 	});
-	refreshButton.addEventListener('click', refreshKernel);
+	refreshButton.addEventListener('click', () => {
+		onRuntimeChange(serviceRunning);
+		return refreshKernel();
+	});
 	async function changeService(action) {
 		if (serviceBusy || downloading) return;
 		if (action !== 'start' && !window.confirm(_('Active connections may be interrupted. Continue?'))) return;
@@ -748,6 +755,7 @@ function createKernelManagementSection() {
 		} finally {
 			serviceRevision++;
 			serviceBusy = false;
+			onRuntimeChange(serviceRunning);
 			syncServiceButtons();
 			refreshRuntimeState();
 		}
