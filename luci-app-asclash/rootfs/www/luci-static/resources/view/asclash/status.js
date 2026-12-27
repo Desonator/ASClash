@@ -586,7 +586,7 @@ return view.extend({
             .asclash-status :focus-visible { outline:2px solid var(--st-blue);outline-offset:2px; }
             .asclash-status .asclash-kernel-actions button:first-child:not(.asc-reinstall),
             .asclash-status .asclash-service-head > .btn {
-                background:#225aca;color:white;border-color:transparent;
+                background:var(--asc-primary);color:white;border-color:transparent;
             }
             .asclash-status .asclash-service-head,.asclash-status .asclash-smart-head,
             .asclash-status .asclash-card-heading { display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0; }

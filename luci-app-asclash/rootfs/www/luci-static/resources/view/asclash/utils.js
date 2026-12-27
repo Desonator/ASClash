@@ -724,26 +724,29 @@ function viewStyles(root, card, light) {
     const toggle = root + ' input[type=checkbox]:is(.asclash-settings-fields input,.asclash-switch):not(:where([id^="iface_"]))';
     return `
         ${root} {
-            --asc-title:650 18px/1.35 system-ui,sans-serif;
-            --asc-section:650 16px/1.35 system-ui,sans-serif;
+            --asc-title:600 clamp(21px,2vw,25px)/1.35 system-ui,sans-serif;
+            --asc-section:600 15px/1.35 system-ui,sans-serif;
             --asc-label:600 13px/1.4 system-ui,sans-serif;
             --asc-body:400 14px/1.5 system-ui,sans-serif;
-            --asc-surface:${light ? '#fff' : '#192534'};
-            --asc-border:${light ? '#d6e0ed' : '#33475d'};
-            --asc-text:${light ? '#17263a' : '#eff5ff'};
-            --asc-muted:${light ? '#50617a' : '#b1c2d7'};
-            --asc-bg:${light ? '#f4f7fb' : '#101822'};
-            --asc-accent:${light ? '#2056c4' : '#94bdff'};
-            --asc-selected:${light ? '#eaf1ff' : '#243c60'};
+            --asc-surface:${light ? '#fff' : '#1e2936'};
+            --asc-border:${light ? '#e0e7ed' : '#354557'};
+            --asc-text:${light ? '#1d3043' : '#eff5ff'};
+            --asc-muted:${light ? '#536779' : '#b1c2d7'};
+            --asc-bg:${light ? '#f3f6f9' : '#151c25'};
+            --asc-accent:${light ? '#17669e' : '#8dcbff'};
+            --asc-selected:${light ? '#e8f3fa' : '#233e55'};
+            --asc-primary:#186ca2;
             --asc-ok:${light ? '#087251' : '#5ee1ba'};
             --asc-warn:${light ? '#864b00' : '#ffca78'};
             --asc-error:${light ? '#b3263c' : '#ff929d'};
             --asc-purple:${light ? '#6844ac' : '#c3aaff'};
+            box-sizing:border-box;padding:clamp(12px,2vw,24px);
+            background:var(--asc-surface);color:var(--asc-text);
             font:var(--asc-body);min-width:0;overflow-wrap:anywhere;
         }
         ${root} ${card} {
-            box-sizing:border-box;min-width:0;margin:0 0 12px;padding:12px 14px;
-            border:1px solid var(--asc-border);border-radius:12px;box-shadow:none;
+            box-sizing:border-box;min-width:0;margin:0 0 20px;padding:0;
+            border:0;border-radius:0;box-shadow:none;
             background:var(--asc-surface);color:var(--asc-text);text-align:start;
         }
         ${root} :is(.asclash-service-actions,.asclash-kernel-actions,.asclash-log-actions,
@@ -758,7 +761,7 @@ function viewStyles(root, card, light) {
             outline:2px solid var(--asc-accent);outline-offset:2px;
         }
         @media(max-width:700px) {
-            ${root} ${card} { padding:12px;margin-bottom:8px; }
+            ${root} ${card} { margin-bottom:14px; }
             ${root} button.btn.asc-expand { width:44px;min-height:44px; }
             ${root} :is(input:not([type=checkbox],[type=radio],.ace_text-input),select,textarea:not(.ace_text-input)) {
                 font-size:16px !important;
@@ -806,7 +809,7 @@ function viewStyles(root, card, light) {
         ${root} [role=status][data-tone] { font:var(--asc-body);border-radius:7px; }
         ${root} .btn {
             box-sizing:border-box;min-width:0;max-width:100%;min-height:32px;height:auto;padding:5px 10px;
-            border:1px solid var(--asc-border);border-radius:8px;background:var(--asc-surface);color:var(--asc-text);
+            border:1px solid var(--asc-border);border-radius:6px;background:var(--asc-surface);color:var(--asc-text);
             font:600 12px/1.4 system-ui,sans-serif;white-space:normal;overflow-wrap:anywhere;
             text-align:center;text-shadow:none;box-shadow:none;cursor:pointer;
         }
