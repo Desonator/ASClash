@@ -10,7 +10,7 @@ cp "$1" "$work/go"
 cp "$2" "$work/rust"
 cp "$(command -v busybox)" "$work/bin/busybox"
 ln -s busybox "$work/bin/sh"
-ln -s busybox "$work/bin/cp"
+for tool in cp mktemp rm mv; do ln -s busybox "$work/bin/$tool"; done
 ldd "$work/bin/busybox" "$work/rust" 2>/dev/null |
     awk '/=> \//{print $3} /^[[:space:]]*\/.*ld-linux/{print $1}' |
     sort -u | while read -r lib; do cp -L --parents "$lib" "$work"; done
@@ -48,6 +48,34 @@ for impl in go rust; do
         grep -q '7894' "$work/local-preview"
     else
         PATH=/usr/sbin:/usr/bin:/bin unshare -Urn chroot "$work" /rust preview-native /opt/clash /opt/clash/draft > "$work/preview"
+    fi
+    # Optional package roots exercise the exact LuCI worker on both branches.
+    if [ "$#" -eq 4 ]; then
+        mkdir -p "$base/lib/grouped-go"
+        if [ "$impl" = go ]; then
+            package=$3
+            ln -s /go "$base/lib/grouped-go/cidr-intersect"
+        else
+            package=$4
+            ln -s /rust "$base/lib/asclash-helper"
+        fi
+        cp "$package/rootfs/opt/clash/bin/asclash-config-save" "$work/worker"
+        preview() { PATH=/usr/sbin:/usr/bin:/bin unshare -Urn chroot "$work" /bin/sh /worker preview-yaml "$@"; }
+        file=/opt/clash/config.yaml.tmp-view-test
+        for mode in manual remote local; do
+            cp "$base/draft" "$work$file"
+            preview "$file" "$mode"
+            grep -q '17893' "$work$file"
+            grep -q '7894' "$work$file"
+        done
+        echo 'rules: [' > "$work$file"
+        if preview "$file" local; then exit 1; fi
+        rm "$work$file"
+        if preview /opt/clash/config.yaml remote; then exit 1; fi
+        ln -s config.yaml "$work$file"
+        if preview "$file" manual; then exit 1; fi
+        rm "$work$file"
+        [ -z "$(find "$base" -name 'config.yaml.tmp-view-*')" ]
     fi
     grep -q '17893' "$work/preview"
     grep -q '7894' "$work/preview"
