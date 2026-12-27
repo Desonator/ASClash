@@ -91,6 +91,14 @@ async function status(page) {
         await service.click();
         await page.locator('.asclash-service-actions [data-action=' + action + ']').waitFor();
     }
+    await page.evaluate(() => { window.candidate = true; window.render(); });
+    const candidate = page.locator('.ace_editor');
+    await candidate.waitFor();
+    await layout(page, 320);
+    await candidate.evaluate(el => ace.edit(el).insert('# check\n'));
+    assert.equal(await page.locator('textarea.cbi-input-text').inputValue(), '# check\nmode: rule\n');
+    await candidate.evaluate(el => ace.edit(el).undo());
+    assert.equal(await page.locator('textarea.cbi-input-text').inputValue(), 'mode: rule\n');
 }
 
 async function fullscreen(page, area, edit) {
@@ -120,6 +128,8 @@ async function config(page) {
     await area.waitFor();
     const tools = page.locator('.asc-yaml-panel');
     await tools.evaluate((el) => (el.open = true));
+    await tools.locator('button').filter({ hasText: 'A+' }).click();
+    assert.equal(await page.evaluate(() => parseInt(ace.edit('editor').getFontSize(), 10)), 15);
     await tools.locator('input').fill('rules');
     await tools.locator('input').press('Enter');
     assert.equal(await page.evaluate(() => ace.edit('editor').getSelectedText()), 'rules');
@@ -432,6 +442,14 @@ input[type=checkbox]:checked::after {content:"✓"!important}
             assert.equal(label, language === 'ru' ? 'На весь экран' : 'Full screen');
         }
         await checks[name](page);
+        const broken = await page.evaluate(() => {
+            const ids = Array.from(document.querySelectorAll('main [id]'), el => el.id).filter(Boolean);
+            const refs = Array.from(document.querySelectorAll('main [aria-controls]'),
+                el => el.getAttribute('aria-controls').split(/\s+/)).flat();
+            return [...ids.filter((id, i) => ids.indexOf(id) !== i),
+                ...refs.filter(id => id && !document.getElementById(id))];
+        });
+        assert.deepEqual(broken, [], 'Duplicate identifier or broken control reference');
         assert.deepEqual(errors, []);
         console.log('PASS', name, language, dark ? 'dark' : 'light');
     } catch (error) {
