@@ -120,7 +120,6 @@ assert(!status.includes('position:sticky; top:0; z-index:1'), 'Table headers mus
 
 const mode = vm.runInNewContext(`
     ${utilsSource.slice(utilsSource.indexOf('function yamlScalar('), utilsSource.indexOf('function extractSmartGroupNames('))}
-    ${status.slice(status.indexOf('function detectFakeIpWhitelistMode('), status.indexOf('return view.extend('))}
     detectFakeIpWhitelistMode;
 `);
 assert(mode(`dns:

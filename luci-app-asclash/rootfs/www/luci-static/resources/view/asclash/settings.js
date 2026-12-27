@@ -897,7 +897,7 @@ function createModeSelector(currentMode) {
     return E('div', {}, [E('div', { class: 'asclash-settings-interface-options' }, labels), explanation]);
 }
 
-function createFlowOffloadControls() {
+function createFlowOffloadControls(filterMode = null) {
     const helper = '/opt/clash/bin/asclash-offload';
     const modes = { off: _('Disabled'), software: _('Software'), hardware: _('Hardware') };
     const states = {
@@ -938,13 +938,17 @@ function createFlowOffloadControls() {
                 E('p', {}, _('The selector starts at the mode configured in OpenWrt. After testing a new mode, confirm it within 45 seconds to save it.'))
             ])),
         E('div', { class: 'cbi-section-descr', style: SETTINGS_DESCRIPTION_STYLE }, _('Offload affects all devices. Check Fake-IP compatibility before enabling it.')),
+        E('div', { class:'asclash-settings-note asc-compatibility', 'data-tone': filterMode === null ? 'unknown' : filterMode ? 'info' : 'warning' },
+            filterMode === null ? _('Configuration unavailable. Offload compatibility was not checked.') :
+                filterMode ? _('Fake-IP and an explicit filter mode detected. Check firewall support separately.') :
+                    _('Could not confirm the Fake-IP filter mode. Offload may bypass interception.')),
         E('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center' }, [mode, check, apply, confirm, preview]),
         result.element
     ]);
 
     function setPreview(text) {
         preview.textContent = text;
-        preview.dataset.match = status && status.configured === status.active && mode.value === status.configured && !busy ? 'yes' : 'unknown';
+        preview.style.color = status && status.configured === status.active && mode.value === status.configured && !pendingStates.includes(status.trial) ? 'var(--asc-ok)' : PANEL_TEXT;
     }
 
     function updateStatus() {
@@ -1006,6 +1010,7 @@ function createFlowOffloadControls() {
                 retryUntil = 0;
             }
         } catch (_error) {
+            status = null;
             status = null;
             setPreview(_('Could not read flow offload status.'));
             const retry = Date.now() < retryUntil;
@@ -2228,12 +2233,16 @@ return view.extend({
             L.resolveDefault(fs.read('/opt/clash/.luci-subscription-profile'), ''),
             L.resolveDefault(fs.read('/opt/clash/.luci-fakeip-assistant'), ''),
             L.resolveDefault(fs.read('/opt/clash/.luci-fakeip-capture-rest'), ''),
-            L.resolveDefault(fs.read('/opt/clash/config.yaml').then(view_asclash_utils.extractSmartGroupNames), null)
+            L.resolveDefault(fs.read('/opt/clash/config.yaml').then(text => ({
+                smartGroupNames: view_asclash_utils.extractSmartGroupNames(text),
+                filterMode: view_asclash_utils.detectFakeIpWhitelistMode(text)
+            })), null)
         ]);
     },
 
     render: async function(data) {
-        const [interfaces, form, sourceState, diagnosticsVisible, smartWeightsPreference = '', profilePreference = '', fakeIPAssistant = '', fakeIPCaptureRest = '', smartGroupNames = null] = data;
+        const [interfaces, form, sourceState, diagnosticsVisible, smartWeightsPreference = '', profilePreference = '', fakeIPAssistant = '', fakeIPCaptureRest = '', configInfo = null] = data;
+        const smartGroupNames = configInfo?.smartGroupNames ?? null;
         if (form.busy) return renderSettingsBusy();
         if (form.error) return E('div', { class: 'alert-message error', role: 'alert' }, form.error);
         const { settings, settingsRevision } = form;
@@ -2633,7 +2642,7 @@ return view.extend({
         ]);
         interfaceSection.addEventListener('change', refreshInterfaceSummary);
         interfaceSection.addEventListener('asclash-settings-summary-change', refreshInterfaceSummary);
-        const offloadPanel = createFlowOffloadControls();
+        const offloadPanel = createFlowOffloadControls(configInfo?.filterMode);
         const style = E('style', {}, view_asclash_utils.viewStyles('.asclash-settings-page', '.asclash-settings-group', light) + `
                 .asclash-subnet-source-rows { display:grid;gap:6px;min-width:0; }
                 .asclash-subnet-source-rows:empty { display:none; }
@@ -2860,7 +2869,7 @@ return view.extend({
                 .asclash-settings-page .asc-fold svg { width:18px;height:18px;color:var(--asc-accent); }
                 .asclash-settings-page .asc-count { font:var(--asc-control);color:var(--asc-accent); }
                 .asclash-settings-page .asclash-bypass-chip:has([data-default=false]) { color:var(--asc-ok);background:var(--asc-surface); }
-                .asclash-settings-page [data-match=yes] { color:var(--asc-ok); }
+                .asclash-settings-page .asc-compatibility[data-tone=warning] { border-color:var(--asc-warn);color:var(--asc-warn); }
                 .asclash-settings-page[data-section=preferences] #asclash-settings-apply:has([data-idle=true]) { position:static; }
                 .asclash-settings-page[data-section=preferences] #asclash-settings-apply:has([data-idle=true]) .btn { flex:none;background:transparent;color:var(--asc-muted); }
                 .asclash-settings-page .asclash-settings-route { max-width:740px;margin-inline:auto; }
