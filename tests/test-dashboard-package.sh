@@ -89,7 +89,9 @@ ln -s index.html "$clash/ui/current.html"
 ln -s previous.css "$clash/ui/changing.html"
 sh "$tmp/preinst"
 printf 'package panel left by interrupted unpacking\n' > "$clash/ui/index.html"
-printf 'external-controller: ":9090"\nexternal-ui: ./ui\n' > "$clash/config.yaml"
+mkdir -p "$clash/lib"
+sha256sum "$sample" | cut -d ' ' -f1 > "$clash/lib/config-default.sha256"
+cp "$sample" "$clash/config.yaml"
 rm "$clash/ui/changing.html"
 ln -s new.css "$clash/ui/changing.html"
 sh "$tmp/preinst"
@@ -112,6 +114,17 @@ for conflict in "$clash"/.ui-upgrade-conflicts.*/ui/index.html; do
     fi
 done
 test "$saved" -eq 1
+
+# Retry after a user edit must preserve both versions.
+sh "$tmp/preinst"
+printf 'mode: direct\n' > "$clash/config.yaml"
+sh "$tmp/preinst"
+cp "$sample" "$clash/config.yaml"
+sh "$tmp/postinst"
+grep -qx 'mode: direct' "$clash/config.yaml"
+set -- "$clash"/.config-upgrade-conflict.*
+test "$#" -eq 1
+cmp "$tmp/expected.yaml" "$1"
 
 printf 'external-controller: ":9191"\n' > "$clash/user-config.yaml"
 for config_target in user-config.yaml missing-config.yaml; do
