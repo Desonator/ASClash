@@ -850,9 +850,28 @@ function viewStyles(root, card, light) {
         ${root} .btn {
             box-sizing:border-box;min-width:0;max-width:100%;min-height:34px;height:auto;padding:5px 10px;
             border:1px solid var(--asc-border);border-radius:var(--asc-radius);background:var(--asc-surface);color:var(--asc-text);
-            font:var(--asc-control);white-space:normal;overflow-wrap:anywhere;
+            font:var(--asc-control);white-space:normal;word-break:normal;overflow-wrap:normal;hyphens:manual;
             text-align:center;text-shadow:none;box-shadow:none;cursor:pointer;
         }
+        ${root} :is(button,summary,select,a):focus-visible { outline:2px solid var(--asc-accent);outline-offset:2px; }
+        ${root} select { min-width:0;max-width:100%;font:var(--asc-control); }
+        ${root} .asc-subhead {
+            display:flex;align-items:center;gap:8px;font:var(--asc-section);color:var(--asc-heading-ink);
+            margin:16px 0 6px;padding:7px 10px;background:var(--asc-band);border-inline-start:var(--asc-edge);
+        }
+        ${root} .asc-fold { min-width:0;margin:8px 0;border:1px solid var(--asc-border);border-radius:var(--asc-radius); }
+        ${root} .asc-fold > summary {
+            display:flex;align-items:center;gap:8px;min-height:44px;box-sizing:border-box;
+            padding:8px 12px;cursor:pointer;list-style:none;color:var(--asc-heading-ink);font:var(--asc-section);
+        }
+        ${root} .asc-fold > summary::-webkit-details-marker { display:none; }
+        ${root} .asc-fold > summary::after {
+            content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+            margin-inline-start:auto;transform:rotate(-45deg);
+        }
+        ${root} .asc-fold[open] > summary::after { transform:rotate(45deg); }
+        ${root} .asc-fold[open] > summary { background:var(--asc-band); }
+        ${root} .asc-fold > summary:hover { color:var(--asc-accent); }
         ${root} .btn:enabled:hover { border-color:var(--asc-accent); }
         ${root} .btn:is([data-action=stop],[data-action=clear],[data-action=remove]) {
             --asc-action:var(--asc-error);
