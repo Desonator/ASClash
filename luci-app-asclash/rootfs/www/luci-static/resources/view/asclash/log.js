@@ -24,7 +24,7 @@ function daemonMarker(daemon) {
 function formatLogEntry(time, level, daemon, rawMessage) {
     const message = view_asclash_utils.formatClashLogMessage(rawMessage);
     if (!message) return null;
-    return '[' + time + '] ' + daemonMarker(daemon) + ' [' + daemon + '] [' + level.toUpperCase() + '] ' + message;
+    return ['[' + time + '] ', daemonMarker(daemon) + ' ', '[' + daemon + '] ', '[' + level.toUpperCase() + '] ', message];
 }
 
 function processLogLine(line) {
@@ -33,8 +33,8 @@ function processLogLine(line) {
     const entry = view_asclash_utils.parseClashLogEntry(line);
     if (!entry) return null;
 
-    return { level: entry.level, source: entry.source,
-        text: formatLogEntry(extractLogTime(line), entry.level, entry.source, entry.message) };
+    const fields = formatLogEntry(extractLogTime(line), entry.level, entry.source, entry.message);
+    return fields && { level: entry.level, source: entry.source, fields, text: fields.join('') };
 }
 
 function latestClashLogLines(text) {
@@ -151,17 +151,25 @@ return view.extend({
                     output.replaceChildren(...filtered.map((row, index) => {
                         const tone = view_asclash_utils.isClashLogError(row.level) ? 'error' :
                             view_asclash_utils.isClashLogWarning(row.level) ? 'warning' : 'normal';
-                        const parts = [];
-                        const lower = row.text.toLowerCase();
-                        let from = 0, pos;
-                        while (query && (pos = lower.indexOf(query, from)) >= 0) {
-                            parts.push(row.text.slice(from, pos), E('mark', {}, row.text.slice(pos, pos + query.length)));
-                            from = pos + query.length;
-                        }
-                        parts.push(row.text.slice(from));
-                        const line = E('span', {}, parts);
+                        // Preserve the exact text for copying and for queries crossing column boundaries.
+                        const highlight = text => {
+                            if (!query) return text;
+                            const parts = [], lower = text.toLowerCase();
+                            let from = 0, pos;
+                            while ((pos = lower.indexOf(query, from)) >= 0) {
+                                parts.push(text.slice(from, pos), E('mark', {}, text.slice(pos, pos + query.length)));
+                                from = pos + query.length;
+                            }
+                            parts.push(text.slice(from));
+                            return parts;
+                        };
+                        const fields = row.fields;
+                        const split = !query || fields.some(text => text.toLowerCase().includes(query));
+                        const line = split ? E('span', { class: 'asc-log-line' }, fields.map((text, i) =>
+                            E('span', { class: ['time', 'marker', 'source', 'severity', 'message'][i] }, highlight(text))
+                        )) : E('span', {}, highlight(row.text));
                         const one = E('button', { type: 'button', title: _('Copy entry'), 'aria-label': _('Copy entry'),
-                            click: () => copyText(row.text, line) });
+                            click: () => copyText(row.text) });
                         return E('span', { 'data-tone': tone }, [index ? '\n' : '', one, line]);
                     }));
                 } else {
@@ -179,17 +187,21 @@ return view.extend({
             pause.setAttribute('data-action', paused ? 'resume' : 'pause');
             if (!paused) refresh();
         } }, _('Pause log'));
-        async function copyText(text, target) {
+        async function copyText(text) {
             try {
                 if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
                 else {
-                    const selection = window.getSelection();
-                    const range = document.createRange();
-                    range.selectNodeContents(target);
-                    selection.removeAllRanges();
-                    selection.addRange(range);
-                    if (!document.execCommand('copy')) throw new Error();
-                    selection.removeAllRanges();
+                    const buffer = E('textarea', { style: 'position:fixed;opacity:0;inset:0;pointer-events:none;' });
+                    const focused = document.activeElement;
+                    buffer.value = text;
+                    (output.closest('dialog') || root).appendChild(buffer);
+                    try {
+                        buffer.select();
+                        if (!document.execCommand('copy')) throw new Error();
+                    } finally {
+                        buffer.remove();
+                        focused?.focus({ preventScroll: true });
+                    }
                 }
                 feedback.textContent = _('Log copied.');
             } catch (_error) {
@@ -197,7 +209,7 @@ return view.extend({
             }
         }
         const copy = E('button', { type: 'button', class: 'btn', disabled: true,
-            click: () => copyText(visibleText, output) }, _('Copy visible log'));
+            click: () => copyText(visibleText) }, _('Copy visible log'));
         search.addEventListener('input', () => renderRows(true));
         source.addEventListener('change', () => renderRows(true));
         level.addEventListener('change', () => renderRows(true));
@@ -254,19 +266,36 @@ return view.extend({
                 .asclash-log-meta { margin:7px 0 5px; font-size:12px; color:var(--log-muted); }
                 .asclash-log-meta [role=status] { color:var(--log-accent); }
                 .asclash-log-meta [role=status]:empty { display:none; }
+                .asclash-log pre > [data-tone] {
+                    display:grid;grid-template-columns:minmax(0,1fr) 30px;align-items:start;
+                    padding:8px 0;border-bottom:1px solid var(--log-edge);white-space:normal;
+                }
+                .asclash-log pre > [data-tone] > span { white-space:pre-wrap;min-width:0;grid-area:1/1; }
+                .asclash-log .asc-log-line {
+                    display:grid;grid-template-columns:11ch 22ch 10ch minmax(0,1fr);gap:4px;
+                }
+                .asc-log-line :is(.time,.source) { color:var(--log-muted); }
+                .asc-log-line .marker:not(:has(mark)) { display:none; }
+                .asc-log-line .severity { font-weight:600; }
+                .asclash-log [data-tone=normal] .severity { color:var(--log-accent); }
+                .asc-log-line .message { color:var(--log-ink); }
+                @container as-log (max-width:740px) {
+                    .asclash-log .asc-log-line { grid-template-columns:11ch minmax(0,1fr) auto; }
+                    .asc-log-line .message { grid-column:1/-1; }
+                }
                 .asclash-log [data-tone=error] { color:var(--log-error); }
                 .asclash-log [data-tone=warning] { color:var(--log-warn); }
-                .asc-log-shortcuts { display:flex;gap:4px;flex-wrap:wrap;margin:0 0 6px; }
-                .asclash-log .asc-log-shortcuts .btn { font-size:12px;padding:4px 7px;flex:auto; }
-                .asc-log-shortcuts .btn:is([data-active=true],[aria-checked=true]) { background:var(--log-accent);color:var(--log-card); }
+                .asc-log-shortcuts { display:flex;gap:4px;flex-wrap:wrap;margin:0 0 6px;padding:4px;background:var(--log-bg);border-radius:7px; }
+                .asclash-log .asc-log-shortcuts .btn { font-size:13px;padding:5px 8px;flex:auto;background:transparent;border-color:transparent; }
+                .asclash-log .asc-log-shortcuts .btn:is([data-active=true],[aria-checked=true]) { background:var(--log-card);color:var(--log-accent);border-color:var(--log-edge); }
                 @container (max-width:480px) { .asclash-log .asc-log-shortcuts .btn { padding:4px; } }
-                .asclash-log pre button { display:inline-block;width:20px;height:18px;vertical-align:middle;cursor:pointer;background:none;border:0;color:inherit;padding:0; }
+                .asclash-log pre button { grid-area:1/2;width:30px;height:28px;vertical-align:middle;cursor:pointer;background:none;border:0;color:inherit;padding:0; }
                 .asclash-log pre button::before { content:'⧉'; }
                 .asclash-log pre mark { background:#ffe086;color:#162239; }
                 .asclash-log pre {
                     box-sizing:border-box; width:100%; height:clamp(280px,60vh,900px); overflow:auto;
-                    white-space:pre-wrap; overflow-wrap:anywhere; word-break:normal; margin:0; padding:10px 12px;
-                    border:1px solid var(--log-edge); border-radius:10px; background:var(--log-bg);
+                    white-space:pre-wrap; overflow-wrap:anywhere; word-break:normal; margin:0; padding:0;
+                    border:0;border-top:1px solid var(--log-edge);border-radius:0;background:var(--log-card);
                     color:var(--log-ink); font:13px/1.5 ui-monospace,Consolas,monospace; text-align:left;
                 }
                 @container as-log (max-width:800px) {
@@ -281,7 +310,7 @@ return view.extend({
                     .asclash-log-filters .asc-log-options[aria-expanded=false] ~ label { display:none; }
                         .asclash-log-filters { grid-template-columns:minmax(0,1fr); }
                     .asclash-log-filters select.cbi-input-select, .asclash-log-filters input[type=search] { font-size:16px; height:44px; }
-                    .asclash-log pre { padding:10px; font-size:12px; line-height:1.6; }
+                    .asclash-log pre { padding:0; font-size:12px; line-height:1.6; }
                 }
             `),
             E('section', { class: 'asclash-log-card asclash-log-head' }, [

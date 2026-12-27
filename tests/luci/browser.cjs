@@ -326,6 +326,8 @@ async function log(page) {
     assert.equal(await output.locator('[data-tone=warning]').count(), 10);
     assert.equal(await output.locator('[data-tone=error]').count(), 0);
     const search = page.locator('input[type=search]');
+    await search.fill('[clash] [warning]');
+    assert.equal(await output.locator('mark').count(), 10);
     await search.fill('timeout');
     assert.equal(await output.locator('mark').count(), 10);
     await output.locator('button').first().click();
@@ -334,6 +336,9 @@ async function log(page) {
     await quick.first().click();
     for (const width of widths) {
         await layout(page, width);
+        const line = output.locator('.asc-log-line').first();
+        assert.equal(await line.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length),
+            width >= 1280 ? 4 : 3);
         await fullscreen(page, output, async () => {
             const pause = page.locator('.asc-screen button[aria-pressed]');
             await pause.click();
@@ -354,6 +359,17 @@ async function log(page) {
     assert.doesNotMatch(await quick.last().innerText(), /↓/);
     await page.locator('.asclash-log-actions button').last().click();
     assert.equal(await page.evaluate(() => copied), await output.textContent());
+    await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+        document.execCommand = cmd => {
+            if (cmd !== 'copy') return false;
+            window.fallbackCopy = document.activeElement.value;
+            return true;
+        };
+    });
+    await page.locator('.asclash-log-actions button').last().click();
+    assert.equal(await page.evaluate(() => fallbackCopy), await output.textContent());
+    assert.equal(await page.locator('.asclash-log textarea').count(), 0);
 }
 
 async function diagnostics(page) {
