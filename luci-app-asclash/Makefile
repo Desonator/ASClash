@@ -108,6 +108,8 @@ define Package/$(PKG_NAME)/install
 
 	$(INSTALL_DIR) $(1)/opt/clash
 	$(INSTALL_DATA) ./rootfs/opt/clash/config.yaml $(1)/opt/clash/
+	sha256sum ./rootfs/opt/clash/config.yaml | cut -d ' ' -f1 > $(1)/opt/clash/lib/config-default.sha256
+	test -s $(1)/opt/clash/lib/config-default.sha256
 
 	$(INSTALL_DIR) $(1)/usr/share/nftables.d/ruleset-post
 	$(INSTALL_DATA) ./rootfs/usr/share/nftables.d/ruleset-post/90-asclash-tun.nft $(1)/usr/share/nftables.d/ruleset-post/
@@ -143,7 +145,27 @@ define Package/$(PKG_NAME)/preinst
 CLASH_DIR="$${IPKG_INSTROOT:-}/opt/clash"
 mkdir -p "$$CLASH_DIR" || exit 1
 CONFIG_BACKUP="$$CLASH_DIR/.config.yaml.upgrade.bak"
-if { [ -f "$$CLASH_DIR/config.yaml" ] || [ -L "$$CLASH_DIR/config.yaml" ]; } &&
+LIVE="$$CLASH_DIR/config.yaml"
+DEFAULT_HASH="$$CLASH_DIR/lib/config-default.sha256"
+# An interrupted unpack can leave either the template or a newer user edit.
+# Only a verified template can be discarded in favour of the saved file.
+if [ -e "$$CONFIG_BACKUP" ] || [ -L "$$CONFIG_BACKUP" ]; then
+	[ ! -d "$$CONFIG_BACKUP" ] || exit 1
+	if [ -L "$$LIVE" ] || [ -f "$$LIVE" ]; then
+		if [ ! -L "$$LIVE" ] && [ ! -L "$$CONFIG_BACKUP" ] &&
+		   cmp -s "$$LIVE" "$$CONFIG_BACKUP"; then
+			:
+		elif [ ! -L "$$LIVE" ] && [ -f "$$DEFAULT_HASH" ] &&
+		     digest="$$(sha256sum "$$LIVE")" && [ "$${digest%% *}" = "$$(cat "$$DEFAULT_HASH")" ]; then
+			:
+		else
+			conflict="$$(mktemp "$$CLASH_DIR/.config-upgrade-conflict.XXXXXX")" || exit 1
+			mv -f "$$CONFIG_BACKUP" "$$conflict" || exit 1
+			printf 'ASClash: previous configuration saved at %s\n' "$$conflict" >&2
+		fi
+	fi
+fi
+if { [ -f "$$LIVE" ] || [ -L "$$LIVE" ]; } &&
    [ ! -e "$$CONFIG_BACKUP" ] && [ ! -L "$$CONFIG_BACKUP" ]; then
 	CONFIG_STAGE="$$(mktemp -d "$$CLASH_DIR/.config.yaml.upgrade.XXXXXX")" || exit 1
 	if ! cp -a "$$CLASH_DIR/config.yaml" "$$CONFIG_STAGE/config.yaml" ||
