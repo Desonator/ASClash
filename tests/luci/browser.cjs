@@ -357,6 +357,11 @@ async function log(page) {
 }
 
 async function diagnostics(page) {
+    for (const [width, count] of [[1280, 2], [360, 1]]) {
+        await layout(page, width);
+        assert.equal(await page.locator('.asclash-diagnostics-overview').evaluate(el =>
+            getComputedStyle(el).gridTemplateColumns.split(' ').length), count);
+    }
     const filter = page.locator('.asc-check-bar button');
     const refresh = page.locator('.asclash-diagnostics-toolbar button').first();
     const dns = page.locator('#asclash-diag-dns');
