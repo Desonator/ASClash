@@ -94,9 +94,9 @@ while IFS='|' read -r DISTRIB_ARCH arch asset; do
 done <<'MATRIX'
 aarch64_cortex-a53|arm64|arm64
 arm_cortex-a7_neon-vfpv4|armv7|armv7
+mipsel_24kc|mipsle-softfloat|mipsle-softfloat
 x86_64|amd64-compatible|amd64-v1
 MATRIX
-if (DISTRIB_ARCH=mipsel_24kc; detect_arch); then exit 1; fi
 if (DISTRIB_ARCH=mips_24kc; detect_arch); then exit 1; fi
 deps='luci-base coreutils-base64 firewall4 kmod-nft-tproxy kmod-tun curl'
 [ "$(PKG_MGR=opkg install_deps)" = "opkg install $deps" ]
