@@ -318,7 +318,9 @@ async function checkManualActionsAreExclusive() {
         text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text,
         startStopButton, restartButton, scope => dispatch(scope === 'restart-worker' ? 'stage-restart-worker' : 'stage-reload'), editorButtons,
         { resolveDefault: (promise, fallback) => promise.catch(() => fallback) }, resolve => resolve(),
-        { location: { reload() { reloads++; } } }, editorFeedback);
+        { location: { reload() { reloads++; } }, sessionStorage: {
+            setItem(key, value) { assert.equal(key, 'asclash-activation'); assert.equal(value, slowResult); }
+        } }, editorFeedback);
 
         const firstAction = actions[first]();
         await dispatched;
@@ -340,7 +342,8 @@ async function checkManualActionsAreExclusive() {
         assert.equal(sourceWrites, first === 'activateLocal' || first === 'activateRemote' ? 1 : 0);
         assert.equal(statusReads, slowResult ? 90 : 0);
         assert.equal(jobStatusReads, slowResult === 'lost' ? 12 : slowResult ? 3 : 0);
-        assert.equal(reloads, slowResult === 'done' ? 1 : 0);
+        if (slowResult?.startsWith('active-')) assert.equal(editorFeedback.at(-1).tone, 'warning');
+        assert.equal(reloads, slowResult === 'done' || slowResult?.startsWith('active-') ? 1 : 0);
         assert.equal(startStopButton.disabled, false);
         assert.equal(restartButton.disabled, false);
         assert.equal(editorButtons.disabled, false);

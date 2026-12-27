@@ -317,10 +317,19 @@ case "$*" in *"/origin "*"/kernel-origin.json") exit 1 ;; esac
 exec "$REAL_MV" "$@"
 EOF
 chmod +x "$work/bin/mv"
+echo last-good > "$work/clash/.kernel-last-config.yaml"
 run_job failed-origin failed metadata
+grep -qx last-good "$work/clash/.kernel-last-config.yaml"
 cmp "$work/old" "$target"
 cmp "$work/origin-before" "$work/clash/bin/kernel-origin.json"
 [ -e "$work/running" ]
 printf '%s\n' stop start stop start | cmp - "$work/calls"
 rm "$work/bin/mv"
+# The installer uses the prepared executable synchronously, without another fetch.
+touch "$work/fail-download"
+ASCLASH_INSTALL_BINARY="$work/new" sh "$work/worker" start local MetaCubeX/mihomo \
+    'https://github.com/MetaCubeX/mihomo/releases/download/v1/mihomo.gz'
+grep -qx 'done|local|' "$work/install.status-local"
+cmp "$work/new" "$target"
+[ -e "$work/running" ]
 printf '%s\n' 'Kernel worker validates before stop and rolls back failed startup or metadata publication.'

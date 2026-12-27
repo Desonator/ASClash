@@ -1681,6 +1681,7 @@ return view.extend({
 		};
 		const applyReport = applyDiagnosticsCard(readApplication);
 		const operations = detailsPane(_('Core and URL configuration'), operationDetails);
+		operations.id = 'asclash-operations';
 		readApplication();
 		const refresh = E('button', { type: 'button', class: 'btn', click: () => Promise.all([
 			refreshDiagnostics(true), refreshCore(), maintenance.cached(), operations.refreshDiagnosticsContent(), applyReport.open ? applyReport.refreshDiagnosticsContent() : readApplication()

@@ -301,6 +301,10 @@ return view.extend({`
             },
             async exec(file, args) {
                 let stdout = '';
+                if (file.endsWith('/asclash-operations')) {
+                    if (args.join(' ') !== 'status') throw new Error('Read-only diagnostics expected');
+                    return { code: 0, stdout: 'binary=present\nruntime=different\norigin=MetaCubeX/mihomo\nselected=legiz-ru/Prizrak-Core\nmode=remote\nschedule=mismatch\nfailed=1730000000' };
+                }
                 if (file.endsWith('/asclash-maintenance')) {
                     window.maintenanceCalls.push(args[0]);
                     return { code: 0, stdout: history + (args[0] === 'scan'
