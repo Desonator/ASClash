@@ -117,6 +117,7 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-offload $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-reload $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-update $(1)/opt/clash/bin/
+	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-maintenance $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-kernel-install $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-config-save $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-dashboard $(1)/opt/clash/bin/
@@ -388,6 +389,8 @@ fi
 		fi
 	) || exit 1
 	/opt/clash/bin/asclash-config-save source sync-cron || exit 1
+	/opt/clash/bin/asclash-maintenance migrate >/dev/null ||
+		echo "ASClash: maintenance deferred, check Diagnostics" >&2
 }
 exit 0
 endef

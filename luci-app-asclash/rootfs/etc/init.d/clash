@@ -1015,6 +1015,9 @@ wait_for_clash_runtime() {
 service_started() {
 	local rc=0
 	complete_clash_start || rc=$?
+	if [ ! -e /tmp/asclash-maintenance.last ] && [ -x "$CLASH_DIR/bin/asclash-maintenance" ]; then
+		"$CLASH_DIR/bin/asclash-maintenance" scan >/dev/null || msg "WARNING: Maintenance scan deferred"
+	fi
 	if [ -n "${core_asset_stage:-}" ]; then
 		if [ "$rc" -eq 0 ]; then
 			core_assets_finish commit || {
