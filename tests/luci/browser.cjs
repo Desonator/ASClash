@@ -224,7 +224,13 @@ async function settings(page) {
             if (!index) {
                 const columns = await panel.locator('.asclash-settings-group-content').evaluate(el =>
                     getComputedStyle(el).gridTemplateColumns.split(' ').length);
-                assert.equal(columns, width === 1280 ? 2 : 1);
+                assert.equal(columns, 1);
+                if (width === 1280) {
+                    const tops = await panel.locator('.asclash-settings-modes button').evaluateAll(
+                        buttons => buttons.map(b => b.offsetTop));
+                    assert.equal(tops.length, 5);
+                    assert.equal(new Set(tops).size, 1);
+                }
             }
             assert.equal(await nav.nth(index).getAttribute('aria-current'), 'location');
         }
@@ -241,7 +247,12 @@ async function settings(page) {
     await click('.asc-review button');
     assert(!(await get('#block_quic').isChecked()));
     await click('.asclash-settings-nav button');
+    await layout(page, 1280);
+    const routeWidth = () => get('.asclash-settings-route').evaluate(el => el.offsetWidth);
+    const closedWidth = await routeWidth();
     await click('.asclash-settings-disclosure > summary');
+    assert.equal(await routeWidth(), closedWidth);
+    assert(await get('#current-status').isVisible());
     assert(await get('.asclash-iface-filter').isVisible());
     await layout(page, 1280);
     await click('.asclash-iface-filter button');
