@@ -749,7 +749,11 @@ function viewStyles(root, card, light) {
                 linear-gradient(transparent,black var(--fade),black calc(100% - var(--fade)),transparent);
             mask-composite:intersect;
         }
-        ${root} footer { color:var(--asc-muted); }
+        ${root} footer { color:var(--asc-muted);container:asc-footer / inline-size; }
+        @container asc-footer (max-width:360px) {
+            ${root} footer > span:first-child { flex-basis:100%; }
+            ${root} footer > span:nth-child(2) { display:none; }
+        }
         ${root} footer a { color:var(--asc-accent);text-underline-offset:2px; }
         ${root} ${card} {
             box-sizing:border-box;min-width:0;margin:0 0 20px;padding:0;
@@ -955,7 +959,7 @@ function createVersionFooter() {
     const separator = () => E('span', { 'aria-hidden': 'true' }, '·');
     const author = (url, label) => E('a', { href: url, target: '_blank', rel: 'noopener' }, label);
     return E('footer', {
-        style: 'margin-top:12px;padding:8px 0;border-top:1px solid rgba(127,127,127,.22);font-size:12px;display:flex;flex-wrap:wrap;justify-content:flex-start;gap:4px 8px;'
+        style: 'margin-top:12px;padding:8px 0;border-top:1px solid rgba(127,127,127,.22);font-size:12px;display:flex;flex-wrap:wrap;justify-content:center;text-align:center;gap:4px 8px;'
     }, [
         E('span', {}, 'ASClash v' + ASCLASH_VERSION),
         separator(),

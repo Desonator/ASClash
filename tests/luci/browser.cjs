@@ -532,6 +532,19 @@ input[type=checkbox]:checked::after {content:"✓"!important}
             return css.maskImage === 'none' && backing.maskImage.includes('linear-gradient') &&
                 backing.pointerEvents === 'none' && parseFloat(css.paddingLeft) >= 12;
         }), 'Shared page surface and gutters');
+        for (const width of [1280, 320, 360]) {
+            await layout(page, width);
+            assert(await root.locator('footer').evaluate(el => {
+                const bounds = el.getBoundingClientRect();
+                const rows = new Map();
+                for (const child of el.children) {
+                    const rect = child.getBoundingClientRect();
+                    if (rect.width) rows.set(rect.top, [rows.get(rect.top)?.[0] ?? rect.left, rect.right]);
+                }
+                return rows.size > 0 && [...rows.values()].every(([left, right]) =>
+                    Math.abs(left + right - bounds.left - bounds.right) <= 2);
+            }), 'Center each footer row at ' + width);
+        }
         assert.equal(await root.locator('footer a').first().evaluate(el => getComputedStyle(el).color),
             dark ? 'rgb(141, 203, 255)' : 'rgb(23, 102, 158)');
         assert(await root.evaluate(el =>
