@@ -4,6 +4,10 @@ set -u
 umask 077
 
 CLASH_DIR=/opt/clash
+record_event() {
+    [ -x "$CLASH_DIR/bin/asclash-operations" ] &&
+        "$CLASH_DIR/bin/asclash-operations" record "$1" || :
+}
 CLASH_BIN="$CLASH_DIR/bin/clash"
 CONFIG_FILE="$CLASH_DIR/config.yaml"
 SETTINGS_FILE="$CLASH_DIR/settings"
@@ -773,6 +777,11 @@ if [ "${1:-}" = source ]; then
                     "$token|queued|"*) phase="${last#*|queued|}" ;;
                     *) phase= ;;
                 esac
+                case "$action:$result" in
+                    remote-download:done|check:done) record_event downloaded ;;
+                    remote:done|remote:active-*) record_event activated ;;
+                    remote:*|remote-download:*|check:*) record_event failed ;;
+                esac
                 case "$action" in
                     manual|remote)
                         report_phase="$phase"
@@ -822,7 +831,18 @@ if [ "${1:-}" = source ]; then
                 tick)
                     [ "$#" -eq 2 ] || exit 2
                     source_tick_due || exit 0
-                    exec "$helper" config-source "$2"
+                    attempt=/tmp/asclash-config-source-attempt.json
+                    before=$(cat "$attempt" 2>/dev/null) || before=
+                    "$helper" config-source "$2"
+                    rc=$?
+                    if [ "$rc" != 0 ]; then
+                        record_event failed
+                    elif [ -s "$attempt" ] && [ "$before" != "$(cat "$attempt")" ]; then
+                        case "$(jsonfilter -i "$attempt" -e '@.result')" in
+                            updated|unchanged) record_event downloaded; record_event activated ;;
+                        esac
+                    fi
+                    exit "$rc"
                     ;;
             esac
             ;;

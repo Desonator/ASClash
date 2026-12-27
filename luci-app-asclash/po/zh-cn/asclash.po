@@ -3341,3 +3341,75 @@ msgstr "配置已生效，无法删除已保存的草稿。"
 
 msgid "Configuration active. Check the schedule and saved draft."
 msgstr "配置已生效，请检查计划和草稿。"
+
+msgid "Core and URL configuration"
+msgstr "内核和 URL 配置"
+
+msgid "Matches"
+msgstr "匹配"
+
+msgid "Absent"
+msgstr "不存在"
+
+msgid "URL configuration"
+msgstr "URL 配置"
+
+msgid "Local configuration"
+msgstr "本地配置"
+
+msgid "Check cron and the saved schedule"
+msgstr "请检查 cron 和已保存的计划"
+
+msgid "Running process matches installed core"
+msgstr "进程与已安装内核一致"
+
+msgid "Installed core source"
+msgstr "已安装内核来源"
+
+msgid "Selected release source"
+msgstr "所选发布源"
+
+msgid "Pending core"
+msgstr "待验证内核"
+
+msgid "Last core replacement"
+msgstr "上次内核更换"
+
+msgid "Last core rollback"
+msgstr "上次内核回滚"
+
+msgid "Incomplete core rollback"
+msgstr "内核回滚未完成"
+
+msgid "YAML backup before core replacement"
+msgstr "内核更换前的 YAML 备份"
+
+msgid "Configuration source"
+msgstr "配置来源"
+
+msgid "Local YAML backup"
+msgstr "本地 YAML 备份"
+
+msgid "Last validated URL download"
+msgstr "上次验证通过的 URL 下载"
+
+msgid "Last URL activation or refresh"
+msgstr "上次 URL 激活或更新"
+
+msgid "Last failed URL attempt"
+msgstr "上次 URL 操作失败"
+
+msgid "Update schedule"
+msgstr "更新计划"
+
+msgid "Daily check (router time)"
+msgstr "每日检查（路由器时间）"
+
+msgid "Next scheduled check (estimate)"
+msgstr "预计下次检查"
+
+msgid "Operation history is kept in RAM until reboot. A dash means no record."
+msgstr "操作历史保存在内存中，重启后清除。横线表示无记录。"
+
+msgid "A different executable is running"
+msgstr "正在运行其他可执行文件"

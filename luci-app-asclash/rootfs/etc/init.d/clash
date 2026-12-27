@@ -21,7 +21,7 @@ transaction_state() {
 			pid=$(jsonfilter -s "$reply" -e '@.clash.instances.*.pid') || return 2
 			case "$pid" in ''|*[!0-9]*) return 2 ;; esac
 			[ -d "/proc/$pid" ] || return 2
-			[ "${1:-}" != ready ] || [ "/proc/$pid/exe" -ef "$CLASH_BIN" ] || return 2
+			[ "${1:-}" != ready ] || [ "/proc/$pid/exe" -ef "$CLASH_BIN" ] || return 4
 			return 0 ;;
 		false|'')
 			if [ -z "$state" ]; then

@@ -1,0 +1,105 @@
+#!/bin/sh
+# No URL, subscription headers, raw error messages or arbitrary event names.
+set -u
+umask 077
+root=/opt/clash
+history=/tmp/asclash-operation
+state="$root/.config-source.json"
+cron=/etc/crontabs/root
+job='/opt/clash/bin/asclash-config-save source tick >/dev/null 2>&1 # ASCLASH:CONFIG-SOURCE'
+events='installed rollback rollback_failed downloaded activated failed'
+case "$*" in
+    record\ *)
+        [ "$#" -eq 2 ] || exit 2
+        case " $events " in *" $2 "*) ;; *) exit 2 ;; esac
+        case "$2" in ''|*[!a-z_]*) exit 2 ;; esac
+        tmp=$(mktemp "$history.XXXXXX") || exit 1
+        trap 'rm -f "$tmp"' EXIT
+        date +%s > "$tmp" && mv -f "$tmp" "$history-$2"
+        exit $? ;;
+    status) ;;
+    *) exit 2 ;;
+esac
+
+repo() {
+    printf '%s\n' "$2" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || return
+    case "$2" in *[!A-Za-z0-9_./-]*) return ;; esac
+    printf '%s=%s\n' "$1" "$2"
+}
+number() {
+    case "$2" in ''|*[!0-9]*) return ;; esac
+    [ "${#2}" -le 11 ] && printf '%s=%s\n' "$1" "$2"
+}
+for event in $events; do
+    [ -f "$history-$event" ] && number "$event" "$(cat "$history-$event")"
+done
+[ ! -x "$root/bin/clash" ] && echo binary=missing || echo binary=present
+/etc/init.d/clash transaction_state ready >/dev/null 2>&1
+case $? in
+    0) echo runtime=matched ;;
+    3) echo runtime=stopped ;;
+    4) echo runtime=different ;;
+    *) echo runtime=unknown ;;
+esac
+origin="$root/bin/kernel-origin.json"
+if [ -f "$origin" ] && [ -f "$root/bin/clash" ]; then
+    digest=$(md5sum "$root/bin/clash") &&
+        [ "${digest%% *}" = "$(jsonfilter -i "$origin" -e '@.fingerprint')" ] &&
+        repo origin "$(jsonfilter -i "$origin" -e '@.repo')"
+fi
+repo selected "$(sed -n 's/^MIHOMO_RELEASE_REPO=//p' "$root/settings" | head -n 1)"
+pending="$root/bin/.kernel-pending"
+if [ -f "$pending/kernel" ]; then
+    echo pending=present
+    read -r token source < "$pending/source" && repo candidate "$source"
+else
+    echo pending=missing
+fi
+for backup in kernel-last-config config-source-manual; do
+    if [ -s "$root/.$backup.yaml" ]; then echo "$backup=present"; else echo "$backup=missing"; fi
+done
+
+mode=manual
+if [ -e "$state" ]; then
+    mode=$(jsonfilter -i "$state" -e '@.mode') || mode=unknown
+fi
+expected=
+case "$mode" in
+    remote)
+        echo mode=remote
+        updated=$(jsonfilter -i "$state" -e '@.updated') || updated=
+        number updated "$updated"
+        daily=$(jsonfilter -i "$state" -e '@.profile.dailyAt') || daily=
+        hours=$(jsonfilter -i "$state" -e '@.profile.hours') || hours=
+        case "$daily" in
+            [01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9])
+                expected="* * * * * $job"
+                echo "daily=$daily" ;;
+            '')
+                case "$hours" in
+                    0|'') ;;
+                    *[!0-9]*) echo schedule=unknown; exit 0 ;;
+                    *)
+                        expected="*/15 * * * * $job"
+                        case "$updated" in ''|*[!0-9]*) ;; *)
+                            [ "${#hours}" -le 5 ] && [ "${#updated}" -le 11 ] &&
+                                number next "$(( (updated + hours * 3600 + 899) / 900 * 900 ))" ;;
+                        esac ;;
+                esac ;;
+            *) echo schedule=unknown; exit 0 ;;
+        esac ;;
+    manual) echo mode=manual ;;
+    *) echo mode=unknown; exit 0 ;;
+esac
+actual=
+if [ -e "$cron" ]; then
+    actual=$(awk '/ # ASCLASH:CONFIG-SOURCE$/ && $1 !~ /^#/ {print}' "$cron") ||
+        { echo schedule=unknown; exit 0; }
+fi
+if [ -e /var/run/asclash-source-cron.retry ] || [ "$expected" != "$actual" ]; then
+    echo schedule=mismatch
+elif [ -n "$expected" ]; then
+    echo schedule=matched
+else
+    echo schedule=disabled
+fi

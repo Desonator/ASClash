@@ -4368,3 +4368,66 @@ msgstr "Конфигурация активна. Не удалось удали�
 
 msgid "Configuration active. Check the schedule and saved draft."
 msgstr "Конфигурация активна. Проверьте расписание и сохранённый черновик."
+
+msgid "Core and URL configuration"
+msgstr "Ядро и конфигурация по URL"
+
+msgid "Matches"
+msgstr "Соответствует"
+
+msgid "Absent"
+msgstr "Нет"
+
+msgid "URL configuration"
+msgstr "Конфигурация по URL"
+
+msgid "Check cron and the saved schedule"
+msgstr "Проверьте cron и сохранённое расписание"
+
+msgid "Running process matches installed core"
+msgstr "Соответствие процесса установленному ядру"
+
+msgid "Installed core source"
+msgstr "Источник установленного ядра"
+
+msgid "Selected release source"
+msgstr "Выбранный источник релизов"
+
+msgid "Pending core"
+msgstr "Ядро на проверке"
+
+msgid "Last core replacement"
+msgstr "Последняя замена ядра"
+
+msgid "Last core rollback"
+msgstr "Последний откат ядра"
+
+msgid "Incomplete core rollback"
+msgstr "Незавершённый откат ядра"
+
+msgid "YAML backup before core replacement"
+msgstr "Копия YAML перед заменой ядра"
+
+msgid "Local YAML backup"
+msgstr "Копия локального YAML"
+
+msgid "Last validated URL download"
+msgstr "Последняя проверенная загрузка по URL"
+
+msgid "Last URL activation or refresh"
+msgstr "Последняя активация или обновление по URL"
+
+msgid "Last failed URL attempt"
+msgstr "Последний сбой при работе с URL"
+
+msgid "Daily check (router time)"
+msgstr "Ежедневная проверка по времени роутера"
+
+msgid "Next scheduled check (estimate)"
+msgstr "Ближайшая проверка по расписанию (оценка)"
+
+msgid "Operation history is kept in RAM until reboot. A dash means no record."
+msgstr "История операций хранится в памяти до перезагрузки. Прочерк означает отсутствие записи."
+
+msgid "A different executable is running"
+msgstr "Запущен другой исполняемый файл"
