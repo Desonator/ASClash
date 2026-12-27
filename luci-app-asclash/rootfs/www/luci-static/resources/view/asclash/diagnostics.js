@@ -906,8 +906,7 @@ function maintenanceCard(light, changed) {
 	return { element, cached };
 }
 
-async function operationDetails() {
-	const response = await command('/opt/clash/bin/asclash-operations', ['status']);
+function operationDetails(response) {
 	if (!response.ok) return [E('p', {}, _('Diagnostics refresh failed'))];
 	const data = Object.create(null);
 	for (const line of response.output.split('\n')) {
@@ -1685,11 +1684,30 @@ return view.extend({
 			return result;
 		};
 		const applyReport = applyDiagnosticsCard(readApplication);
-		const operations = detailsPane(_('Core and URL configuration'), operationDetails);
+		let operationRows = [], operationTone = 'pending', operationRead = 0;
+		const operations = detailsPane(_('Core and URL configuration'), () => operationRows);
+		const operationBox = E('div', { id: 'asclash-diag-operations' }, [operations]);
+		const operationAlert = E('div', { class: 'asc-operation-alert' });
+		const refreshOperations = async () => {
+			const request = ++operationRead;
+			const result = await command('/opt/clash/bin/asclash-operations', ['status']);
+			if (request !== operationRead) return;
+			operationRows = operationDetails(result);
+			const warnings = operationRows.filter(row => row.querySelector('[data-tone=warning]'));
+			operationTone = warnings.length ? 'warning' :
+				result.ok && /^runtime=(matched|stopped)$/m.test(result.output) &&
+				/^schedule=(matched|disabled)$/m.test(result.output) ? 'ok' : 'unknown';
+			operationAlert.replaceChildren(...warnings.map(row =>
+				E('a', { href:'#asclash-diag-operations', click: () => { operations.open = true; } },
+					row.querySelector('strong').textContent + ' · ' + row.querySelector('[data-tone]').textContent)));
+			operationAlert.hidden = !warnings.length;
+			if (operations.open) await operations.refreshDiagnosticsContent();
+			showIssues();
+		};
 		operations.id = 'asclash-operations';
 		readApplication();
 		const refresh = E('button', { type: 'button', class: 'btn', click: () => Promise.all([
-			refreshDiagnostics(true), refreshCore(), maintenance.cached(), operations.refreshDiagnosticsContent(), applyReport.open ? applyReport.refreshDiagnosticsContent() : readApplication()
+			refreshDiagnostics(true), refreshCore(), maintenance.cached(), refreshOperations(), applyReport.open ? applyReport.refreshDiagnosticsContent() : readApplication()
 		]) }, _('Refresh diagnostics'));
 		const copyAlert = view_asclash_utils.createInlineAlert(light);
 		const reportField = E('textarea', { class: 'asclash-diagnostics-report', readonly: '', hidden: '',
@@ -1801,6 +1819,7 @@ return view.extend({
 		});
 		maintenance.cached();
 		const totals = E('div', { class: 'asc-check-counts' });
+		const issueCount = E('strong', { class:'asc-issue-count' });
 		const tips = E('div', {});
 		const advice = E('details', { class: 'asc-advice' }, [E('summary', {}, _('What to check')), tips]);
 		let firstReport = true;
@@ -1937,6 +1956,10 @@ return view.extend({
 				}
 				.asclash-diagnostics-runtime { display:flex; flex-wrap:wrap; gap:4px 14px; }
 				.asclash-diagnostics-runtime > span { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 7px; min-width:0; }
+				.asc-operation-alert a {
+					display:block;background:color-mix(in srgb,var(--asc-warn) 9%,transparent);
+					color:var(--asc-warn);border-inline-start:3px solid currentColor;padding:8px 12px;margin:4px 0;
+				}
 				.asclash-diagnostics-attention {
 					margin:8px 0 0;padding:0;list-style:none;
 				}
@@ -2047,7 +2070,7 @@ return view.extend({
 				E('div', { class: 'asclash-diagnostics-meta' }, [lastCheck, installedCore])
 			]),
 			copyAlert.element, reportField,
-			E('div', { class: 'asc-check-bar' }, [totals, filter]), slots.priorities, advice, slots.overview,
+			E('div', { class: 'asc-check-bar' }, [totals, filter]), issueCount, slots.priorities, operationAlert, advice, slots.overview,
 			E('div', { id: 'asclash-diag-dns' }, [slots.dnsCard, dnsProbeCard(light, value => {
 				dnsTargets = value;
 				update(current, false);
@@ -2056,14 +2079,17 @@ return view.extend({
 			E('section', { id: 'asclash-diag-lists', class: 'cbi-section asclash-diagnostics-card' }, [
 				slots.listsCard, E('div', { class: 'asclash-diagnostics-actions asclash-diagnostics-list-actions' }, [checkLists]), listAlert.element
 			]),
-			maintenance.element,
+			operationBox, maintenance.element,
 			E('div', { id: 'asclash-diag-events' }, [card(_('Recent events'),
-				E('div', { class: 'asclash-diagnostics-content' }, [slots.events, operations, applyReport, journal]))]),
+				E('div', { class: 'asclash-diagnostics-content' }, [slots.events, applyReport, journal]))]),
 			view_asclash_utils.createVersionFooter()
 		]);
 		function showIssues() {
 			const issues = new Set(summary.issues);
-			const tones = [summary.serviceTone, summary.apiTone, maintenanceTone];
+			const tones = [summary.serviceTone, summary.apiTone, maintenanceTone, operationTone];
+			const operationIssue = operationTone === 'warning';
+			operationBox.hidden = onlyIssues && !operationIssue;
+			if (operationIssue) issues.add('operations');
 			const maintenanceIssue = ['warning', 'error'].includes(maintenanceTone);
 			if (maintenanceIssue) issues.add('maintenance');
 			maintenance.element.hidden = onlyIssues && !maintenanceIssue;
@@ -2079,6 +2105,7 @@ return view.extend({
 				if (link) link.hidden = hidden;
 			}
 			const hints = {
+				operations: _('Core and URL configuration'),
 				maintenance: _('Review retained files'),
 				dns: _('Check the DNS test and upstream servers below.'),
 				network: _('Check the service and interception rules below.'),
@@ -2090,11 +2117,14 @@ return view.extend({
 			firstReport = false;
 			tips.replaceChildren(...Array.from(issues, key =>
 				E('a', { href: '#asclash-diag-' + key }, hints[key])));
-			const labels = { pending: _('In progress'), ok: _('Healthy'), warning: _('Warnings'), error: _('Errors'), unknown: _('Not checked') };
+			const labels = { pending: _('In progress'), ok: _('Healthy'), warning: _('Checks with warnings'), error: _('Checks with errors'), unknown: _('Not checked') };
 			totals.replaceChildren(...Object.entries(labels).filter(([tone]) => tone !== 'pending' || tones.includes(tone)).map(([tone, label]) => {
 				const count = tones.filter(t => (labels[t] ? t : 'unknown') === tone).length;
 				return E('span', { 'data-state': tone, 'data-count': String(count) }, label + ' · ' + count);
 			}));
+			const count = summary.issues.length + operationAlert.childElementCount;
+			issueCount.hidden = count === 0;
+			issueCount.textContent = _('Messages requiring attention: %d').format(count);
 			if (stale) totals.prepend(E('span', { 'data-state': 'warning' }, _('Previous reading')));
 			else if (onlyIssues && !issues.size) totals.appendChild(E('span', {}, _('No warnings or errors')));
 		}
@@ -2136,6 +2166,7 @@ return view.extend({
 			}
 		};
 		update(initial);
+		refreshOperations();
 		const timer = setInterval(() => {
 			if (!root.isConnected) clearInterval(timer);
 			else if (autoRefresh.checked) refreshDiagnostics();

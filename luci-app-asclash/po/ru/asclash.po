@@ -4497,3 +4497,12 @@ msgstr "Выбрано устройств: %d"
 
 msgid "Interface"
 msgstr "Интерфейс"
+
+msgid "Messages requiring attention: %d"
+msgstr "Сообщений, требующих внимания: %d"
+
+msgid "Checks with warnings"
+msgstr "С предупреждениями"
+
+msgid "Checks with errors"
+msgstr "С ошибками"

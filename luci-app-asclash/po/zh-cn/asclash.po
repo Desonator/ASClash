@@ -3482,3 +3482,12 @@ msgstr "已选设备：%d"
 
 msgid "Interface"
 msgstr "界面"
+
+msgid "Messages requiring attention: %d"
+msgstr "需注意的消息：%d"
+
+msgid "Checks with warnings"
+msgstr "有警告的检查"
+
+msgid "Checks with errors"
+msgstr "有错误的检查"
