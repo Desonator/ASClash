@@ -4233,3 +4233,12 @@ msgstr "Укажите устройства, сети или исходные п
 
 msgid "Configure flow offloading and storage for core files."
 msgstr "Настройте ускорение трафика и место хранения файлов ядра."
+
+msgid "Compare the selected mode with active firewall rules and routes."
+msgstr "Сверьте выбранный режим с действующими правилами и маршрутами."
+
+msgid "Mihomo handles regular requests. Devices set to bypass it use WAN DNS on port 1053."
+msgstr "Обычные запросы обрабатывает Mihomo. Для устройств в обходе используется DNS через WAN на порту 1053."
+
+msgid "These checks compare the last generated lists with the active firewall sets."
+msgstr "Здесь последние сформированные списки сравниваются с активными наборами nftables."

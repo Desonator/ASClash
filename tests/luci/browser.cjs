@@ -405,6 +405,11 @@ async function diagnostics(page) {
         assert.equal(await page.locator('.asclash-diagnostics-overview').evaluate(el =>
             getComputedStyle(el).gridTemplateColumns.split(' ').length), count);
     }
+    const priorities = page.locator('.asc-priorities .asclash-diagnostics-attention');
+    assert.equal(await priorities.count(), 1);
+    assert(await priorities.evaluate(el => Boolean(el.compareDocumentPosition(
+        document.querySelector('.asclash-diagnostics-overall')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+    assert(await page.locator('.asc-check-counts [data-count="0"]').count() > 0);
     const filter = page.locator('.asc-check-bar button');
     const refresh = page.locator('.asclash-diagnostics-toolbar button').first();
     const dns = page.locator('#asclash-diag-dns');

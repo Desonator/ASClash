@@ -1173,6 +1173,7 @@ return view.extend({
 				E('p', {}, _('List status is based on the last generation cycle and the presence of the expected firewall objects. A retained list means ASClash is still using the last successful result. Open the provider details or the journal to see which input failed.')),
 				E('p', {}, _('CIDR totals describe the generated data. Traffic counters and connection tests are separate checks.'))
 			], listHeading),
+			E('p', { class: 'asc-diag-intro' }, _('These checks compare the last generated lists with the active firewall sets.')),
 			...(cycleResult ? [E('div', { class: 'asclash-diagnostics-row' }, [
 				E('strong', {}, _('Last list cycle')), E('span', {}, cycleResult),
 				cycleSource ? E('span', {}, cycleSource) : null
@@ -1239,6 +1240,7 @@ return view.extend({
 		const missingModeChecks = modeChecks.filter(([, ok]) => ok === false).map(([label]) => label);
 		const routingOk = missingModeChecks.length ? false : modeChecks.some(([, ok]) => ok === null) ? null : true;
 		const modeCard = card(_('Network mode consistency'), E('div', {}, [
+			E('p', { class: 'asc-diag-intro' }, _('Compare the selected mode with active firewall rules and routes.')),
 			E('div', { class: 'asclash-diagnostics-row' }, [_('Configured mode'), E('strong', {}, modeLabel),
 				serviceRunning !== true ? statePill('unknown', serviceRunning === false ? _('Service stopped') : _('Not checked')) :
 					conflict ? statePill('error', routeLabel) : statusPill(routingOk, _('Consistent'), _('Mismatch'))]),
@@ -1316,6 +1318,7 @@ return view.extend({
 			'network-restored': _('Released interception after a Clash failure')
 		}[recovery.event];
 		const dnsCard = card(_('DNS and device bypass'), E('div', {}, [
+			E('p', { class: 'asc-diag-intro' }, _('Mihomo handles regular requests. Devices set to bypass it use WAN DNS on port 1053.')),
 			...(data.forcedDnsIngressRisk ? [E('p', { class: 'alert-message warning' },
 				_('An input rule or zone policy may block redirected DNS. Check TCP and UDP port 53 from a client on the affected network.'))] : []),
 			...(dnsUpstreamMissing ? [E('p', { class: 'alert-message warning' },
@@ -1409,15 +1412,17 @@ return view.extend({
 			{ target: 'events', title: _('Automatic recovery'), tone: recoveryTone, label: recoveryLabel,
 				detail: recovery.checkedAt ? _('Last recovery check: %s').format(compactDate(recovery.checkedAt)) : '' }
 		];
+		const priorities = E('div', { class: 'asc-priorities' }, [
+			actionable.length ? E('ul', { class: 'asclash-diagnostics-attention' },
+				actionable.map(([tone, label, detail, target]) => E('li', { 'data-state': tone }, [
+					E('a', { href: '#asclash-diag-' + target }, label), ' · ', detail
+				]))) : null
+		].filter(Boolean));
 		const overview = card(_('Overall status'), E('div', {}, [
 			E('div', { class: 'asclash-diagnostics-runtime' }, [
 				E('span', {}, [_('ASClash status'), statePill(serviceTone, serviceLabel)]),
 				E('span', {}, [_('Mihomo API'), statePill(apiTone, apiLabel)])
 			]),
-			actionable.length ? E('ul', { class: 'asclash-diagnostics-attention' },
-				actionable.map(([tone, label, detail, target]) => E('li', { 'data-state': tone }, [
-					E('a', { href: '#asclash-diag-' + target }, label), ' · ', detail
-				]))) : null,
 			E('div', { class: 'asclash-diagnostics-overview' }, overviewItems.map(({ target, title, tone, label, detail }) =>
 				E('a', { href: '#asclash-diag-' + target, 'data-target': target }, [
 					E('strong', {}, title), statePill(tone, label), detail ? E('small', {}, detail) : null
@@ -1438,7 +1443,7 @@ return view.extend({
 			mode: modeLabel, forceDns: forceDnsState, plain: fakeStatus, grouped: groupedStatus,
 			listsEvent, listsTime: listDiagnostics.cycle.time || progressTime,
 			recoveryEvent: recoveryEvent || _('Not checked'), recoveryTime: recovery.eventAt };
-		return { overview, modeCard, listsCard, dnsCard, events, summary, proxyMode };
+		return { priorities, overview, modeCard, listsCard, dnsCard, events, summary, proxyMode };
 	},
 
 	render: function(initial) {
@@ -1567,7 +1572,7 @@ return view.extend({
 				return warnings.length ? [E('pre', {}, warnings.join('\n'))] : [E('p', {},
 					result.code == null ? _('Diagnostics refresh failed') : _('No parser or firewall warnings found in the current system log buffer.'))];
 			});
-		const slots = Object.fromEntries(['overview', 'modeCard', 'listsCard', 'dnsCard', 'events'].map(key => [key, E('div')]));
+		const slots = Object.fromEntries(['priorities', 'overview', 'modeCard', 'listsCard', 'dnsCard', 'events'].map(key => [key, E('div')]));
 		const icon = (path, teal = false) => {
 			const stroke = teal ? (light ? '087453' : '63e1bc') : (light ? '245bcc' : '93bdff');
 			return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23${stroke}' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='${path}'/%3E%3C/svg%3E")`;
@@ -1750,7 +1755,12 @@ return view.extend({
 				}
 				.asclash-diagnostics-help > summary::-webkit-details-marker { display:none; }
 				.asclash-diagnostics-help > summary::before { display:none; }
-				.asclash-diagnostics-help .asclash-diagnostics-heading { margin:0; }
+				.asclash-diagnostics-help .asclash-diagnostics-heading { margin:0;border-bottom:0; }
+				.asclash-diagnostics-help > summary { border-bottom:1px solid var(--diag-edge); }
+				.asclash-diagnostics .asc-check-counts span[data-count="0"] { color:var(--diag-muted);background:transparent; }
+				.asclash-diagnostics .asc-diag-intro { color:var(--diag-muted);margin:4px 0 12px;font-size:13px; }
+				#asclash-diag-dns > section { --diag-icon:${icon('M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15 15l6 6M7 10l2 2 4-4')}; }
+				#asclash-diag-network > section { --diag-icon:${icon('M2 12h5l3-8 4 16 3-8h5', true)}; }
 				.asclash-diagnostics-help {
 					--asclash-help-accent:${light ? '#5b368f' : '#d8baff'};
 					--asclash-help-border:${light ? '#8b63bb' : '#a57cd4'};
@@ -1787,7 +1797,7 @@ return view.extend({
 				E('div', { class: 'asclash-diagnostics-meta' }, [lastCheck, installedCore])
 			]),
 			copyAlert.element, reportField,
-			E('div', { class: 'asc-check-bar' }, [totals, filter]), advice, slots.overview,
+			E('div', { class: 'asc-check-bar' }, [totals, filter]), slots.priorities, advice, slots.overview,
 			E('div', { id: 'asclash-diag-dns' }, [slots.dnsCard, dnsProbeCard(light, value => {
 				dnsTargets = value;
 				update(current, false);
@@ -1826,8 +1836,10 @@ return view.extend({
 			tips.replaceChildren(...Array.from(issues, key =>
 				E('a', { href: '#asclash-diag-' + key }, hints[key])));
 			const labels = { pending: _('In progress'), ok: _('Healthy'), warning: _('Warnings'), error: _('Errors'), unknown: _('Not checked') };
-			totals.replaceChildren(...Object.entries(labels).filter(([tone]) => tone !== 'pending' || tones.includes(tone)).map(([tone, label]) =>
-				E('span', { 'data-state': tone }, label + ' · ' + tones.filter(t => (labels[t] ? t : 'unknown') === tone).length)));
+			totals.replaceChildren(...Object.entries(labels).filter(([tone]) => tone !== 'pending' || tones.includes(tone)).map(([tone, label]) => {
+				const count = tones.filter(t => (labels[t] ? t : 'unknown') === tone).length;
+				return E('span', { 'data-state': tone, 'data-count': String(count) }, label + ' · ' + count);
+			}));
 			if (stale) totals.prepend(E('span', { 'data-state': 'warning' }, _('Previous reading')));
 			else if (onlyIssues && !issues.size) totals.appendChild(E('span', {}, _('No warnings or errors')));
 		}
