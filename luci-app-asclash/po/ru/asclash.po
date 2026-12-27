@@ -4437,3 +4437,45 @@ msgstr "YAML изменился после активации"
 
 msgid "Saved YAML vs last URL activation"
 msgstr "Сохранённый YAML и последняя активация по URL"
+
+msgid "Source YAML"
+msgstr "Исходник"
+
+msgid "For the core"
+msgstr "Для ядра"
+
+msgid "What changes?"
+msgstr "Что изменится"
+
+msgid "YAML view"
+msgstr "Вид конфигурации"
+
+msgid "Preparing preview…"
+msgstr "Готовим предпросмотр…"
+
+msgid "Changes to this document, including formatting. Nothing has been applied."
+msgstr "Красным отмечены исходные строки, зелёным — новые. Учитывается и форматирование. Это только предпросмотр."
+
+msgid "Read-only preview with current settings. Nothing has been applied."
+msgstr "Так будет выглядеть YAML с вашими настройками. Для правок вернитесь в «Исходник»."
+
+msgid "Preview unavailable. Check the source YAML and router connection."
+msgstr "Не удалось подготовить предпросмотр. Проверьте YAML и подключение к роутеру."
+
+msgid "Try again"
+msgstr "Повторить"
+
+msgid "Show more changes"
+msgstr "Показать ещё"
+
+msgid "Added"
+msgstr "Добавлено"
+
+msgid "Removed"
+msgstr "Удалено"
+
+msgid "Changed"
+msgstr "Изменено"
+
+msgid "− Original lines: %d · + Prepared lines: %d"
+msgstr "− Исходных строк: %d · + Новых строк: %d"
