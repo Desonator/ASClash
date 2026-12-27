@@ -4152,3 +4152,42 @@ msgstr "Первый замер. Обновите диагностику для 
 
 msgid "No new Fake-IP blocks since the previous check."
 msgstr "С прошлой проверки новых блокировок Fake-IP нет."
+
+msgid "Repository or release not found."
+msgstr "Репозиторий или релиз не найден."
+
+msgid "GitHub request limit reached. Try again later."
+msgstr "Достигнут лимит запросов GitHub. Повторите позже."
+
+msgid "GitHub did not respond in time."
+msgstr "GitHub не ответил вовремя."
+
+msgid "Cannot reach GitHub from this browser."
+msgstr "Браузеру не удалось подключиться к GitHub."
+
+msgid "Cancel source change"
+msgstr "Отменить выбор"
+
+msgid "Source not saved. Save or cancel before installing."
+msgstr "Источник не сохранён. Сохраните или отмените выбор перед установкой."
+
+msgid "Cannot read the saved source. Check it before installing."
+msgstr "Не удалось прочитать источник. Проверьте его перед установкой."
+
+msgid "Install kernel?"
+msgstr "Установить ядро?"
+
+msgid "A running service will restart. Connections may be interrupted."
+msgstr "Работающая служба перезапустится. Возможен разрыв соединений."
+
+msgid "Active connections may be interrupted. Continue?"
+msgstr "Активные соединения могут прерваться. Продолжить?"
+
+msgid "Service actions"
+msgstr "Управление службой"
+
+msgid "Source and reinstallation"
+msgstr "Источник и переустановка"
+
+msgid "Applied lists"
+msgstr "Применённые списки"

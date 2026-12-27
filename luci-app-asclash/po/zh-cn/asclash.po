@@ -3125,3 +3125,42 @@ msgstr "首次采样。请刷新以检查新增拦截。"
 
 msgid "No new Fake-IP blocks since the previous check."
 msgstr "自上次检查以来没有新增 Fake-IP 拦截。"
+
+msgid "Repository or release not found."
+msgstr "未找到仓库或版本。"
+
+msgid "GitHub request limit reached. Try again later."
+msgstr "已达到 GitHub 请求限制，请稍后重试。"
+
+msgid "GitHub did not respond in time."
+msgstr "GitHub 响应超时。"
+
+msgid "Cannot reach GitHub from this browser."
+msgstr "浏览器无法连接 GitHub。"
+
+msgid "Cancel source change"
+msgstr "取消更改来源"
+
+msgid "Source not saved. Save or cancel before installing."
+msgstr "来源未保存。安装前请保存或取消。"
+
+msgid "Cannot read the saved source. Check it before installing."
+msgstr "无法读取来源，请先检查。"
+
+msgid "Install kernel?"
+msgstr "安装内核？"
+
+msgid "A running service will restart. Connections may be interrupted."
+msgstr "运行中的服务将重启，连接可能中断。"
+
+msgid "Active connections may be interrupted. Continue?"
+msgstr "连接可能中断，是否继续？"
+
+msgid "Service actions"
+msgstr "管理服务"
+
+msgid "Source and reinstallation"
+msgstr "来源和重新安装"
+
+msgid "Applied lists"
+msgstr "已应用列表"
