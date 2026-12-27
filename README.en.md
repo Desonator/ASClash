@@ -381,6 +381,20 @@ The core handles downloads from `external-ui-url`. For an existing dashboard, se
 
 ASClash can run YAML you edit locally or a complete Mihomo configuration from an HTTPS subscription. Switching to a URL keeps the local configuration available. The Configuration source badge shows which profile is active, and the editor title shows which YAML is open.
 
+**Preview what the core will receive**
+
+Open a local YAML document or download a URL configuration. The editor offers three views.
+
+| View | What you see |
+|---|---|
+| **Source YAML** | The open document, including your edits. Copy a subscription to the local editor to edit it. |
+| **For the core** | The selected document prepared with current ASClash settings. For example, Redirect + TPROXY uses a TCP listener on port `17893` and `tproxy-port: 7894`. |
+| **What changes?** | Red minus signs indicate original lines and green plus signs indicate prepared lines. Each side uses its own line numbers. Formatting changes are included. |
+
+Previewing does not save edits, refresh the subscription or restart the service. The preview includes unsaved changes and may differ from the running configuration. Core and firewall checks take place separately when applying. Return to **Source YAML** and reopen **For the core** to refresh the preview after changing settings. **Compare with saved** still shows your own edits.
+
+Go shows the original download in new URL previews and stores the processed file after activation. Download the subscription again to inspect its current original text. Rust keeps the original YAML separate from the working configuration for Mihomo and Prizrak-Core. Hide keys and subscription URLs before sharing screenshots.
+
 When applying a profile, ASClash prepares geo databases and HTTP rule sets ahead of time. If a rule set is unreachable directly, Mihomo can fetch it after startup through the proxy configured for that provider. For required geo databases, ASClash can use the running Mihomo's local proxy or start a temporary Mihomo instance if a node or subscription is reachable. Before validating YAML that uses geo databases, ASClash checks available RAM and defers application if memory is insufficient.
 
 <details>
