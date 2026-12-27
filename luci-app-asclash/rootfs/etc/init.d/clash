@@ -7,6 +7,31 @@ USE_PROCD=1
 extra_command "recover_core" "Restore normal networking after a Clash startup or runtime failure"
 extra_command "recover_wan" "Retry a DNS-blocked cold start when WAN returns"
 extra_command "recover_watch_sync" "Ensure the running core or pending recovery is monitored"
+extra_command "transaction_state" "Check the managed core before or after a transaction"
+
+# Only 3 confirms stopped. Query errors and transitional states fail closed.
+transaction_state() {
+	local reply state pid
+	reply=$(ubus call service list '{"name":"clash"}') || return 2
+	case "$reply" in *'{'*) ;; *) return 2 ;; esac
+	jsonfilter -s "$reply" -e '@' >/dev/null || return 2
+	state=$(jsonfilter -s "$reply" -e '@.clash.instances.*.running') || state=
+	case "$state" in
+		true)
+			pid=$(jsonfilter -s "$reply" -e '@.clash.instances.*.pid') || return 2
+			case "$pid" in ''|*[!0-9]*) return 2 ;; esac
+			[ -d "/proc/$pid" ] || return 2
+			[ "${1:-}" != ready ] || [ "/proc/$pid/exe" -ef "$CLASH_BIN" ] || return 2
+			return 0 ;;
+		false|'')
+			if [ -z "$state" ]; then
+				case "$reply" in *'"clash"'*) return 2 ;; esac
+			fi
+			pidof clash >/dev/null 2>&1 && return 2
+			return 3 ;;
+		*) return 2 ;;
+	esac
+}
 
 CLASH_DIR="/opt/clash"
 CLASH_BIN="${CLASH_DIR}/bin/clash"

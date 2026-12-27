@@ -25,7 +25,7 @@ sed -e "s@/opt/clash@$work/clash@g" \
 cat > "$work/init" <<'EOF'
 #!/bin/sh
 case "$1" in
-    running) [ -e "$fixture/running" ] ;;
+    transaction_state) [ ! -e "$fixture/unknown" ] || exit 2; [ -e "$fixture/running" ] || exit 3 ;;
     stop)
         echo stop >> "$fixture/calls"
         for backup in "$fixture"/clash/bin/.kernel-install.*/previous; do
@@ -108,6 +108,12 @@ wait_job() {
     done
     flock "$work/install.flock" true
 }
+
+touch "$work/unknown"
+run_job badstate failed service-unknown
+cmp "$work/old" "$target"
+[ ! -e "$work/calls" ]
+rm "$work/unknown"
 
 touch "$work/fail-download"
 run_job bad-download failed download
