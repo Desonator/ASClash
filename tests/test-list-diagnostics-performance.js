@@ -625,3 +625,14 @@ checkManualDiagnostics().then(checkPolling).then(checkTrafficAndClipboard).catch
 	console.error(error);
 	process.exitCode = 1;
 });
+
+function extractFunction(name, ...args) {
+    const pos = source.indexOf('function ' + name + '(');
+    return new Function(...args, source.slice(pos, source.indexOf('\n}', pos) + 2) + '\nreturn ' + name);
+}
+const stageLabel = extractFunction('performanceStageLabel', '_')(key => key);
+for (const stage of ['grouped_cidr_intersect', 'grouped_nft_render', 'firewall_config', 'provider_extract_ipcidr'])
+    assert.equal(stageLabel(stage + '_go'), stageLabel(stage + '_helper'));
+const parserStatus = extractFunction('configParserStatus', '_', 'E', 'statePill')(key => key, (_, attrs, children) => children, tone => tone);
+assert.equal(parserStatus('helper||')[0][1], 'ok');
+assert.deepStrictEqual(parserStatus('go||'), parserStatus('helper||'));

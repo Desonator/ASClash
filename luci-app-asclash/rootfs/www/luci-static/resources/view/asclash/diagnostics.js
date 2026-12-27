@@ -373,13 +373,16 @@ function formatGroupedSkipReason(reason) {
 }
 
 function performanceStageLabel(stage) {
+	stage = String(stage || '').replace(/_go$/, '_helper');
+	if (/^(grouped_provider_prepare(_classical|_mrs)?|grouped_nested_parse|provider_extract_(ipcidr|classical|domain))_helper$/.test(stage))
+		return _('Provider parsing');
 	const labels = { config_parse: _('Configuration parsing'), provider_scan: _('Provider scanning'),
 		provider_parse: _('Provider parsing'), provider: _('Parsed providers'),
 		plain_list: _('IP-CIDR list without conditions'), grouped_list: _('IP-CIDR list with AND conditions'),
 		firewall_apply: _('Firewall application'), grouped_nft: _('Grouped nftables application'),
 		plain_nft: _('IP-CIDR set application'), subscription_scan: _('Subscription file scanning'),
 		subscription_dns: _('Subscription DNS resolution'),
-		firewall_config_go: _('Reading firewall settings with the Rust helper'),
+		firewall_config_helper: _('Reading firewall settings with the Rust helper'),
 		firewall_lock_wait: _('Waiting for the firewall lock'),
 		firewall_nft_commit: _('Applying the nftables batch'),
 		firewall_nft_device_bypass: _('Device bypass rules'),
@@ -396,19 +399,19 @@ function performanceStageLabel(stage) {
 		firewall_start_total: _('Total firewall startup time'),
 		firewall_whitelist_stage: _('Preparing the IP-CIDR set'),
 		grouped_cidr_intersect: _('Intersecting CIDR lists'),
-		grouped_cidr_intersect_go: _('Intersecting CIDR lists with the Rust helper'),
-		grouped_finalize_go: _('Finalizing grouped rules with the Rust helper'),
+		grouped_cidr_intersect_helper: _('Intersecting CIDR lists with the Rust helper'),
+		grouped_finalize_helper: _('Finalizing grouped rules with the Rust helper'),
 		grouped_nft_apply: _('Applying grouped rules to nftables'),
 		grouped_nft_atomic: _('Atomic update of grouped rules'),
 		grouped_nft_check: _('Checking grouped nftables rules'),
 		grouped_nft_render: _('Generating grouped nftables rules'),
-		grouped_nft_render_go: _('Generating grouped nftables rules with the Rust helper'),
+		grouped_nft_render_helper: _('Generating grouped nftables rules with the Rust helper'),
 		grouped_provider_filter: _('Filtering provider entries'),
 		grouped_provider_read: _('Reading a provider for grouped rules'),
 		provider_cache_read: _('Reading the provider cache'),
 		provider_hash: _('Calculating the provider checksum'),
-		provider_mrs_decode_go: _('Decoding the MRS provider'),
-		provider_mrs_fused_go: _('Reading and filtering the MRS provider')
+		provider_mrs_decode_helper: _('Decoding the MRS provider'),
+		provider_mrs_fused_helper: _('Reading and filtering the MRS provider')
 	};
 	return Object.hasOwn(labels, stage) ? labels[stage] : _('Unknown stage (%s)').format(stage || '—');
 }
@@ -845,6 +848,7 @@ function patchDiagnosticsSection(container, next, manualRefresh) {
 function configParserStatus(text) {
 	const [state, reason, timestamp] = String(text || '').trim().split('|');
 	const statuses = {
+		helper: ['ok', _('Rust snapshot ready')],
 		go: ['ok', _('Rust snapshot ready')],
 		shell: ['warning', _('Shell fallback')],
 		blocked: ['error', _('Application blocked')]

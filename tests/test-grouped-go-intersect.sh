@@ -33,7 +33,7 @@ chmod +x "$work/asclash-helper"
 
 intersect_grouped_cidrs "$work/left" "$work/right" "$work/out"
 cmp "$work/expected" "$work/out"
-grep -Eq '^timing\|grouped_cidr_intersect_go\|[0-9]+\|0$' "$work/profile"
+grep -Eq '^timing\|grouped_cidr_intersect_helper\|[0-9]+\|0$' "$work/profile"
 
 printf '%s\n' '- AND,((IP-CIDR,192.0.2.0/24),(IP-CIDR,192.0.2.0/25),(NETWORK,tcp),(DST-PORT,443))' > "$work/nested"
 extract_classical_and_ipcidr_entries "$work/nested" uncached > "$work/out"
@@ -45,7 +45,7 @@ printf '%s\n' partial
 exit 3
 EOF
 if intersect_grouped_cidrs "$work/left" "$work/right" "$work/out"; then exit 1; fi
-grep -Eq '^timing\|grouped_cidr_intersect_go\|[0-9]+\|3$' "$ASCLASH_PROFILE_FILE"
+grep -Eq '^timing\|grouped_cidr_intersect_helper\|[0-9]+\|3$' "$ASCLASH_PROFILE_FILE"
 rm "$work/asclash-helper"
 if intersect_grouped_cidrs "$work/left" "$work/right" "$work/out"; then exit 1; fi
 rc=0
@@ -121,6 +121,6 @@ rc=0
 elapsed=$(($(profile_now_ms) - started))
 [ "$rc" -eq 3 ]
 [ "$elapsed" -ge 4000 ] && [ "$elapsed" -lt 12000 ]
-grep -Eq '^timing\|grouped_cidr_intersect_go\|[0-9]+\|137$' "$ASCLASH_PROFILE_FILE"
+grep -Eq '^timing\|grouped_cidr_intersect_helper\|[0-9]+\|137$' "$ASCLASH_PROFILE_FILE"
 [ -z "$(ls -A "$work/watchdog")" ]
 printf 'Grouped Rust watchdog stopped hung helper after %s ms.\n' "$elapsed"

@@ -1736,7 +1736,7 @@ EOF
 
     local finalized_dir finalized_summary finalized_set
     finalized_dir=$(mktemp -d /tmp/clash/.grouped-finalize.XXXXXX) || { [ -z "$auto_temp" ] || rm -f "$auto_temp"; return 1; }
-    if ! profile_run grouped_finalize_go /opt/clash/lib/asclash-helper finalize-grouped /tmp/clash "$finalized_dir" "$auto_file"; then
+    if ! profile_run grouped_finalize_helper /opt/clash/lib/asclash-helper finalize-grouped /tmp/clash "$finalized_dir" "$auto_file"; then
         [ -z "$auto_temp" ] || rm -f "$auto_temp"
         rm -rf "$finalized_dir"
         warn "Could not finalize grouped CIDR artifacts"
@@ -1880,11 +1880,11 @@ prepare_grouped_text_ipcidr() {
             extract_ipv4_cidr_from_rule_provider_file "$1" ipcidr uncached "$hash" "$before" grouped-helper || return 1
             ;;
         classical:*)
-            prepare_grouped_ipcidr_file "$1" grouped_provider_prepare_classical_go \
+            prepare_grouped_ipcidr_file "$1" grouped_provider_prepare_classical_helper \
                 prepare-verified-provider "$2" "$hash" "${before%% *}" || return 1
             ;;
         *)
-            prepare_grouped_ipcidr_file "$1" grouped_provider_prepare_go \
+            prepare_grouped_ipcidr_file "$1" grouped_provider_prepare_helper \
                 prepare-verified-provider "$2" "$hash" "${before%% *}" || return 1
             ;;
     esac
@@ -1926,7 +1926,7 @@ render_grouped_port_nft_batch() {
     [ -x "$helper" ] || return 1
     (
         ulimit -f 8192 &&
-        profile_run grouped_nft_render_go run_grouped_renderer_stage \
+        profile_run grouped_nft_render_helper run_grouped_renderer_stage \
             "$helper" render-grouped /tmp/clash "$MARK_TPROXY" "$udp_mark"
     ) > "$batch" && [ -s "$batch" ]
 }
@@ -2197,13 +2197,13 @@ extract_ipv4_cidr_from_rule_provider_file() {
                 cache_file=$(mktemp /tmp/clash/provider_mrs.XXXXXX) || return 2
                 if [ "${6:-}" = grouped-helper ]; then
                     grouped_output=$(mktemp /tmp/clash/provider_mrs_grouped.XXXXXX) || { rm -f "$cache_file"; return 2; }
-                    if ! profile_run provider_mrs_fused_go \
+                    if ! profile_run provider_mrs_fused_helper \
                         /opt/clash/lib/asclash-helper prepare-grouped-mrs "$file" "$cache_file" \
                         "$conversion_hash" "${conversion_digest%% *}" > "$grouped_output"; then
                         rm -f "$cache_file" "$grouped_output"
                         return 2
                     fi
-                elif ! profile_run provider_mrs_decode_go \
+                elif ! profile_run provider_mrs_decode_helper \
                     /opt/clash/lib/asclash-helper parse-list mrs ipcidr "$file" "$cache_file" \
                     "$conversion_hash" "${conversion_digest%% *}"; then
                     rm -f "$cache_file"
@@ -2250,15 +2250,15 @@ extract_ipv4_cidr_from_rule_provider_file() {
     esac
 
     if [ "${6:-}" = grouped-helper ]; then
-        local go_rc=0
+        local helper_rc=0
         if [ -n "$grouped_output" ]; then
-            cat "$grouped_output" || go_rc=$?
+            cat "$grouped_output" || helper_rc=$?
             rm -f "$grouped_output"
         else
-            prepare_grouped_ipcidr_file "$parse_file" grouped_provider_prepare_mrs_go || go_rc=$?
+            prepare_grouped_ipcidr_file "$parse_file" grouped_provider_prepare_mrs_helper || helper_rc=$?
         fi
         [ -z "${cache_file:-}" ] || rm -f "$cache_file"
-        return "$go_rc"
+        return "$helper_rc"
     fi
 
     local parse_rc=0 subcommand=extract-ipcidr
@@ -2268,7 +2268,7 @@ extract_ipv4_cidr_from_rule_provider_file() {
     else
         set -- "$subcommand"
     fi
-    prepare_grouped_ipcidr_file "$parse_file" "provider_extract_${behavior}_go" "$@" || parse_rc=$?
+    prepare_grouped_ipcidr_file "$parse_file" "provider_extract_${behavior}_helper" "$@" || parse_rc=$?
     [ -z "${cache_file:-}" ] || rm -f "$cache_file"
     return "$parse_rc"
 }
@@ -2288,7 +2288,7 @@ extract_classical_and_ipcidr_entries() {
     else
         set -- prepare-classical-and
     fi
-    if ! prepare_grouped_ipcidr_file "$file" grouped_nested_parse_go "$@"; then
+    if ! prepare_grouped_ipcidr_file "$file" grouped_nested_parse_helper "$@"; then
         warn "Grouped classical AND Rust helper missing or failed"
         return 3
     fi
@@ -2326,7 +2326,7 @@ filter_valid_provider_entries() {
 intersect_ipv4_cidr_files() {
     local helper=/opt/clash/lib/asclash-helper
     if [ -x "$helper" ] &&
-        profile_run grouped_cidr_intersect_go run_grouped_renderer_stage \
+        profile_run grouped_cidr_intersect_helper run_grouped_renderer_stage \
             "$helper" intersect-cidr "$1" "$2"; then
         return 0
     fi
@@ -6424,10 +6424,10 @@ prepare_firewall_config_snapshot() {
         parser_reason=stage-unavailable
     elif ! cp "$CONFIG_FILE" "$stage/source"; then
         parser_reason=config-copy-failed
-    elif profile_run firewall_config_go "$helper" read-firewall-config \
+    elif profile_run firewall_config_helper "$helper" read-firewall-config \
         "$stage" "${SETTINGS_FILE:-}" "" /tmp/clash/direct-subnets.prepared < "$stage/source" 2>"$stage/parser-error"; then
         if cmp -s "$CONFIG_FILE" "$stage/source"; then
-            parser_state=go
+            parser_state=helper
         else
             parser_state=blocked
             parser_reason=config-changed
@@ -6463,7 +6463,7 @@ prepare_firewall_config_snapshot() {
         fi
     fi
 
-    if [ "$parser_state" = go ]; then
+    if [ "$parser_state" = helper ]; then
         firewall_config_snapshot="$stage"
     else
         [ -z "$stage" ] || rm -rf "$stage"
