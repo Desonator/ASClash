@@ -109,11 +109,11 @@ function formatClashTestError(stdout, stderr) {
 }
 
 const proxyModeLabels = Object.freeze({
-    tproxy: 'Tproxy (TCP + UDP)',
-    mixed: 'Tproxy (TCP) + Tun (UDP)',
-    redirect_tproxy: 'Redir (TCP) + Tproxy (UDP)',
-    redirect_tun: 'Redir (TCP) + Tun (UDP)',
-    tun: 'Tun (TCP + UDP)'
+    tproxy: 'TPROXY',
+    mixed: 'TPROXY + TUN',
+    redirect_tproxy: 'Redirect + TPROXY',
+    redirect_tun: 'Redirect + TUN',
+    tun: 'TUN'
 });
 
 function proxyModeLabel(mode) {
