@@ -3464,3 +3464,15 @@ msgstr "− 原始行数：%d · + 新行数：%d"
 
 msgid "No differences"
 msgstr "没有差异"
+
+msgid "Hide simple spacing changes"
+msgstr "隐藏简单字段的空格变化"
+
+msgid "Copy YAML"
+msgstr "复制 YAML"
+
+msgid "Copied"
+msgstr "已复制"
+
+msgid "Text selected. Copy it manually."
+msgstr "文本已选中，请手动复制。"

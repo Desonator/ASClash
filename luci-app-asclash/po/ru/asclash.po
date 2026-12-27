@@ -4479,3 +4479,15 @@ msgstr "Изменено"
 
 msgid "− Original lines: %d · + Prepared lines: %d"
 msgstr "− Исходных строк: %d · + Новых строк: %d"
+
+msgid "Hide simple spacing changes"
+msgstr "Скрыть изменения пробелов в простых полях"
+
+msgid "Copy YAML"
+msgstr "Копировать YAML"
+
+msgid "Copied"
+msgstr "Скопировано"
+
+msgid "Text selected. Copy it manually."
+msgstr "Текст выделен. Скопируйте его вручную."

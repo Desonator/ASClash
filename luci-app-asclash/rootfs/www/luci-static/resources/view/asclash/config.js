@@ -669,8 +669,20 @@ function yamlChanges(before, after) {
     return { left, right, groups, removed, added };
 }
 
-function renderYamlChanges(source, prepared) {
-    const { left, right, groups, removed, added } = yamlChanges(source, prepared);
+// Only suppress unambiguous whitespace changes in simple mapping lines.
+// Never trim scalar bodies or quoted strings.
+function spacingOnly(a, b) {
+    const simple = /^( *[\w.-]+:) +([\w.\/-]+) *$/;
+    const x = simple.exec(a), y = simple.exec(b);
+    return !!x && !!y && x[1] === y[1] && x[2] === y[2];
+}
+
+function renderYamlChanges(source, prepared, compact = false) {
+    const { left, right, groups: all } = yamlChanges(source, prepared);
+    const groups = compact && !/[|>'"]/.test(source + prepared) ? all.filter(({ x, y, u, v }) =>
+        u - x !== v - y || left.slice(x, u).some((line, i) => !spacingOnly(line, right[y + i]))) : all;
+    const removed = groups.reduce((n, g) => n + g.u - g.x, 0);
+    const added = groups.reduce((n, g) => n + g.v - g.y, 0);
     if (!groups.length) return E('p', {}, _('No differences'));
     const list = E('div', { class: 'asc-change-list' });
     const more = E('button', { type: 'button', class: 'btn', click: showMore }, _('Show more changes'));
@@ -1406,17 +1418,33 @@ return view.extend({
                 .asclash-source-active { display:flex;align-items:center;gap:7px;color:var(--cfg-green);font-weight:500;font-size:var(--asc-caption-size);margin-top:3px; }
                 .asclash-source-active::before { content:'';background:currentColor;width:7px;height:7px;flex:none;border-radius:50%; }
                 .asclash-config #asclash-source-fields { margin-top:10px;border-top:1px solid var(--cfg-edge);padding-top:10px; }
+                .asclash-config .asc-document { min-width:0;overflow:auto;max-height:52dvh; }
+                .asclash-config .asc-prepared { height:50dvh;min-height:200px;border:1px solid var(--asc-border);border-radius:var(--asc-radius); }
+                .asclash-config .asc-screen .asc-document { flex:1;min-height:0;max-height:none; }
+                .asclash-config .asc-screen .asc-prepared { height:100%; }
+                .asclash-config .asc-yaml-output { max-height:none; }
+                .asclash-config .asc-yaml-output .asc-expand { margin-inline-start:auto; }
+                .asclash-config .asc-yaml-tools .btn[title] { min-width:44px; }
+                .asclash-config .asc-config-menu { display:none; }
+                .asclash-config .asclash-config-service .btn.asc-primary { background:var(--asc-primary);color:white; }
+                @media(max-width:800px) {
+                    .asclash-config .asc-config-menu { display:inline-flex;align-items:center;justify-content:center;width:44px; }
+                    .asclash-config .asc-config-menu[aria-expanded=false] + .asclash-config-service:has([data-action=stop]) { display:none; }
+                    .asclash-config .asc-yaml-tools input { flex-basis:100%; }
+                }
                 .asc-view-bar { display:flex;align-items:center;flex-wrap:wrap;gap:7px 14px;margin:10px 0; }
                 .asc-view-switch { display:flex;gap:3px;padding:4px;background:var(--cfg-bg);border-radius:8px;max-width:100%;box-sizing:border-box; }
                 .asclash-config .asc-view-switch button { min-width:0;flex:1 1 auto;color:var(--cfg-sub);background:transparent;border-color:transparent;white-space:normal;line-height:1.25; }
                 .asclash-config .asc-view-switch [aria-pressed=true] { background:var(--cfg-card);color:var(--cfg-blue);border-color:var(--cfg-edge); }
                 .asc-view-hint { color:var(--cfg-sub);font-size:13px;flex:1 1 260px; }
+                .asc-view-switch button svg { vertical-align:middle;margin-right:5px; }
+                @media(max-width:560px) { .asc-view-switch button svg { display:none; } }
                 .asc-view-hint:empty { display:none; }
                 .asclash-config .asc-view-bar[hidden], .asclash-config .asc-yaml-output[hidden],
                 .asclash-config [data-preview] > .asc-yaml-output ~ *,
                 .asclash-config [data-preview] .asclash-editor-header > :nth-child(n+3),
                 .asclash-config [data-preview] ~ .asclash-config-apply { display:none !important; }
-                .asc-yaml-output { min-width:0;overflow:auto;max-height:60dvh; }
+                .asc-yaml-output { min-width:0; }
                 .asclash-config .asc-yaml-output pre { margin:0;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2;font:13px/1.55 monospace;color:var(--cfg-ink);background:var(--cfg-bg);border:0;border-radius:5px; }
                 .asc-change { margin:12px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:4px; }
                 .asc-change strong { font-size:13px;color:var(--cfg-sub); }
@@ -1628,7 +1656,55 @@ return view.extend({
             ])
         ]);
         tools.open = window.innerWidth > 800;
-        let previewRequest = 0;
+        let previewRequest = 0, viewer;
+        function disposeViewer() {
+            viewer?.destroy();
+            viewer = null;
+        }
+        async function displayPreview(key, source, output) {
+            const content = E('div', { class: 'asc-document' });
+            const expand = view_asclash_utils.createExpandButton(key === 'changes' ? _('What changes?') : _('For the core'),
+                () => content, () => viewer?.resize(true));
+            const bar = E('div', { class: 'asc-yaml-tools' });
+            previewBody.replaceChildren(bar, content);
+            if (key === 'changes') {
+                const compact = E('input', { type: 'checkbox', change: () =>
+                    content.replaceChildren(renderYamlChanges(source, output, compact.checked)) });
+                bar.append(E('label', {}, [compact, ' ', _('Hide simple spacing changes')]), expand);
+                content.appendChild(renderYamlChanges(source, output));
+                return;
+            }
+            const node = E('div', { class: 'asc-prepared' });
+            const status = E('span', { role: 'status' });
+            const search = E('input', { type: 'search', placeholder: _('Find in YAML'), 'aria-label': _('Find in YAML') });
+            const find = backwards => {
+                const found = !search.value || viewer?.find(search.value, { backwards, wrap:true, regExp:false, caseSensitive:false });
+                status.textContent = found ? '' : _('No matches');
+            };
+            search.addEventListener('keydown', e => {
+                if (e.key === 'Enter') { e.preventDefault(); find(e.shiftKey); }
+            });
+            const copy = E('button', { type: 'button', class: 'btn', click: async () => {
+                try {
+                    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(output);
+                    else {
+                        viewer.selectAll();
+                        viewer.focus();
+                        if (!document.execCommand('copy')) throw new Error();
+                        viewer.clearSelection();
+                    }
+                    status.textContent = _('Copied');
+                } catch { viewer.selectAll(); viewer.focus(); status.textContent = _('Text selected. Copy it manually.'); }
+            } }, _('Copy YAML'));
+            bar.append(search, E('button', { type:'button', class:'btn', title:_('Next match'),
+                'aria-label':_('Next match'), click:() => find(false) }, '↓'), copy, expand, status);
+            content.appendChild(node);
+            const instance = await view_asclash_utils.yamlEditor(node, output, true);
+            if (!node.isConnected) { instance.destroy(); return; }
+            viewer = instance;
+            viewer.setFontSize(editor.getFontSize());
+            viewer.resize(true);
+        }
         // Keep both read-only tabs on one snapshot. Drop it on return to editing.
         let snapshot = null;
         const previewBody = E('div', { class: 'asc-yaml-output', hidden: '' });
@@ -1639,11 +1715,14 @@ return view.extend({
             type: 'button', class: 'btn', 'data-yaml-view': key, 'aria-pressed': String(key === 'source'),
             click: () => showYamlView(key)
         }, label));
+        ['M5 3h10l4 4v14H5zM9 11h6M9 15h6','M5 5h14v14H5zM9 9h6v6H9z','M4 6h7M16 14v8m-4-4h8'].forEach((path, i) =>
+            previewButtons[i].prepend(symbol(path)));
         const previewBar = E('div', { class: 'asc-view-bar' }, [
             E('div', { class: 'asc-view-switch', role: 'group', 'aria-label': _('YAML view') }, previewButtons),
             previewHint
         ]);
         function resetYamlView() {
+            disposeViewer();
             previewRequest++;
             snapshot = null;
             editorSection.removeAttribute('data-preview');
@@ -1664,6 +1743,7 @@ return view.extend({
             const mode = editorMode === 'remote' ? 'remote' : additionalLocalButtons.length ? 'local' : 'manual';
             previewButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.yamlView === key)));
             editorSection.dataset.preview = key;
+            disposeViewer();
             previewBody.hidden = false;
             previewBody.scrollTop = 0;
             previewBody.replaceChildren();
@@ -1689,8 +1769,7 @@ return view.extend({
                 previewHint.textContent = key === 'changes'
                     ? _('Changes to this document, including formatting. Nothing has been applied.')
                     : _('Read-only preview with current settings. Nothing has been applied.');
-                previewBody.replaceChildren(key === 'changes' ? renderYamlChanges(source, output) :
-                    E('pre', { class: 'asc-prepared', tabindex: '0' }, output));
+                await displayPreview(key, source, output);
             } catch {
                 if (request !== previewRequest) return;
                 snapshot = null;
@@ -1789,8 +1868,15 @@ return view.extend({
                         E('small', {}, [coreIdentity.coreIcon(installed.kind), ' ', kernelLabel])
                     ])
                 ]),
-                E('div', { class: 'asclash-config-service' }, [
-                    E('button', { type: 'button', class: 'btn', click: dashboard.openDashboard }, _('Open Dashboard')),
+                E('button', { type:'button', class:'btn asc-config-menu', 'aria-expanded':'false',
+                    'aria-label':_('Service actions'), title:_('Service actions'), 'aria-controls':'asc-config-service',
+                    click: e => {
+                        const el = e.currentTarget;
+                        el.setAttribute('aria-expanded', String(el.getAttribute('aria-expanded') !== 'true'));
+                    }
+                }, '•••'),
+                E('div', { class: 'asclash-config-service', id:'asc-config-service' }, [
+                    E('button', { type: 'button', class: 'btn asc-primary', click: dashboard.openDashboard }, _('Open Dashboard')),
                     restartButton, startStopButton
                 ])
             ]),
@@ -1834,6 +1920,7 @@ return view.extend({
             window.addEventListener('beforeunload', guard);
             const cleanup = new MutationObserver(() => {
                 if (!view.isConnected) {
+                    disposeViewer();
                     window.removeEventListener('beforeunload', guard);
                     cleanup.disconnect();
                 }

@@ -144,7 +144,7 @@ async function fullscreen(page, area, edit) {
         window.original = el;
         el.scrollTop = el.scrollHeight;
     });
-    await page.locator('.asc-expand').click();
+    await page.locator('.asc-expand').first().click();
     const dialog = page.locator('dialog.asc-screen[open]');
     await dialog.waitFor();
     assert(
@@ -222,12 +222,22 @@ async function config(page) {
     const prepared = page.locator('.asc-prepared');
     await choose('prepared');
     await prepared.waitFor();
-    assert.equal(await prepared.textContent(), draft + '\nrouting-mark: 2\n');
+    assert(await prepared.evaluate(node => ace.edit(node).getReadOnly()));
+    assert.equal(await prepared.evaluate(node => ace.edit(node).getValue()), draft + '\nrouting-mark: 2\n');
+    await page.locator('.asc-yaml-output input[type=search]').fill('routing-mark');
+    await page.locator('.asc-yaml-output input[type=search]').press('Enter');
+    assert.equal(await prepared.evaluate(node => ace.edit(node).getSelectedText()), 'routing-mark');
+    await page.locator('.asc-yaml-output .asc-expand').click();
+    assert(await page.locator('dialog .asc-prepared').isVisible());
+    await page.keyboard.press('Escape');
     assert(await area.isHidden());
     assert(await page.locator('.asclash-config-apply').isHidden());
     assert(await guarded());
     await choose('changes');
     await page.locator('.asc-new').first().waitFor();
+    await page.locator('.asc-yaml-output .asc-expand').click();
+    assert(await page.locator('dialog .asc-new').first().isVisible());
+    await page.keyboard.press('Escape');
     assert.match(await page.locator('.asc-new').first().textContent(), /routing-mark/);
     await layout(page, 320);
     assert.equal(await page.evaluate(() => window.previewCalls), 1);
