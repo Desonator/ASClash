@@ -99,10 +99,28 @@ if [ ! -L lst ] && [ ! -L lst/mrs_cache ]; then
     for path in lst/mrs_cache/v1_*.txt; do inspect "$path" obsolete; done
     for path in lst/mrs_cache/.conversion.*; do inspect "$path" temporary; done
 fi
-# Account allocated KiB once, without following links or crossing mounts.
-# Only fixed category names leave awk. A partial du result is not a total.
+# BusyBox du -x can skip regular overlayfs files even on the same mount.
+# Check the mount namespace instead, including bind mounts on the same device.
+# The fixed root path has no characters escaped by Linux mountinfo.
+usage_tree_clear() {
+    [ "$(pwd -P)" = "$root" ] || return 1
+    { cat /proc/self/mountinfo 2>/dev/null && echo complete; } | awk -v prefix="$root/" '
+        $0 == "complete" { done=1; next }
+        NF < 10 || $1 !~ /^[0-9]+$/ || $5 !~ /^\// { bad=1 }
+        $5 == "/" { seen=1 }
+        index($5, prefix) == 1 { bad=1 }
+        END { exit !(done && seen && !bad) }
+    '
+}
+
+# Count allocated KiB once without following links. Discard partial results
+# if a mount appeared during traversal. Only fixed category names leave awk.
 {
-    if du -akx -d 1 . 2>/dev/null; then echo complete; else echo incomplete; fi
+    if usage_tree_clear && du -ak -d 1 . 2>/dev/null && usage_tree_clear; then
+        echo complete
+    else
+        echo incomplete
+    fi
 } | awk '
     BEGIN {
         group["./bin"]="core"; group["./lib"]="library"; group["./ui"]="ui"
@@ -118,7 +136,7 @@ fi
         else if ($2 in group) { used[group[$2]]+=$1; known+=$1 }
     }
     END {
-        if ($0 != "complete" || total == "" || known > total) {
+        if ($0 != "complete" || total == "" || total <= 0 || known > total) {
             print "usage|unavailable|0"
             exit
         }

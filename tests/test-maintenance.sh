@@ -96,7 +96,46 @@ for name in core ui lists database preload configuration other; do
 done
 test "$(awk -F'|' '$1=="usage" {n+=$3} END {print n}' "$work/result")" = "$(du -sk . | awk '{print $1}')"
 if grep -Eq 'private provider|external|example|^usage\|providers\|[1-9]' "$work/result"; then exit 1; fi
-printf '#!/bin/sh\nexit 1\n' > "$work/tools/du"
+# BusyBox on AX6S reports success and zero blocks with -x on overlayfs.
+cat > "$work/tools/du" <<'STUB'
+#!/bin/sh
+echo called >> "$trace"
+case "$1" in
+    -*x*) printf '0\t./bin\n0\t.\n'; exit 0 ;;
+esac
+"$real_du" "$@" || exit 1
+if [ -n "$late" ]; then printf '%s\n' "$late" >> "$mounts"; fi
+STUB
+chmod +x "$work/tools/du"
+export real_du="$(command -v du)" trace="$work/trace" mounts="$work/mountinfo" late=
+sed "s@/proc/self/mountinfo@$mounts@g" "$work/script" > "$work/probe"
+probe() {
+    : > "$trace"
+    PATH="$work/tools:$PATH" sh "$work/probe" scan > "$work/result"
+}
+base='1 0 0:1 / / rw - overlay overlay rw'
+bind="2 1 0:1 /outside $root/ui/nested rw - overlay overlay rw"
+printf '%s\n' "$base" "3 1 0:2 / ${root}-other rw - tmpfs tmpfs rw" > "$mounts"
+probe
+test "$(awk -F'|' '$1=="usage" {n+=$3} END {print n}' "$work/result")" = "$(du -sk . | awk '{print $1}')"
+late=$bind
+probe
+grep -qx 'usage|unavailable|0' "$work/result"
+late=
+for entry in "$bind" "4 1 0:2 / $root/lst rw - tmpfs tmpfs rw" invalid ''; do
+    printf '%s\n' "$base" "$entry" > "$mounts"
+    probe
+    test ! -s "$trace"
+    grep -qx 'usage|unavailable|0' "$work/result"
+done
+rm "$mounts"
+probe
+test ! -s "$trace"
+grep -qx 'usage|unavailable|0' "$work/result"
+printf '#!/bin/sh\necho "0 ."\n' > "$work/tools/du"
+PATH="$work/tools:$PATH" sh "$work/script" scan > "$work/result"
+grep -qx 'usage|unavailable|0' "$work/result"
+printf '#!/bin/sh\necho "10 ."\nexit 1\n' > "$work/tools/du"
 chmod +x "$work/tools/du"
 PATH="$work/tools:$PATH" sh "$work/script" scan > "$work/result"
 grep -qx 'usage|unavailable|0' "$work/result"
