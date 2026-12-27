@@ -473,6 +473,12 @@ async function diagnostics(page) {
     assert(await priorities.evaluate(el => Boolean(el.compareDocumentPosition(
         document.querySelector('.asclash-diagnostics-overall')) & Node.DOCUMENT_POSITION_FOLLOWING)));
     assert(await page.locator('.asc-check-counts [data-count="0"]').count() > 0);
+    const operations = page.locator('#asclash-operations');
+    await operations.locator('summary').click();
+    await operations.getByText('MetaCubeX/mihomo', { exact: true }).waitFor();
+    assert.equal(await operations.locator('[data-tone=warning]').count(), 2);
+    await layout(page, 320);
+    await operations.locator('summary').click();
     const maintenance = page.locator('#asclash-diag-maintenance');
     const maintenanceButtons = maintenance.locator('button.btn');
     const autoResult = maintenance.locator('.asc-operations [data-operation=migrate]');

@@ -1,0 +1,59 @@
+#!/bin/sh
+# Pass the static Go helper first and the Rust helper second. No router or network.
+set -eu
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+base="$work/opt/clash"
+mkdir -p "$base/bin" "$work/bin" "$work/etc/init.d" "$work/dev" "$work/tmp"
+touch "$work/dev/null"
+cp "$1" "$work/go"
+cp "$2" "$work/rust"
+cp "$(command -v busybox)" "$work/bin/busybox"
+ln -s busybox "$work/bin/sh"
+ln -s busybox "$work/bin/cp"
+ldd "$work/bin/busybox" "$work/rust" 2>/dev/null |
+    awk '/=> \//{print $3} /^[[:space:]]*\/.*ld-linux/{print $1}' |
+    sort -u | while read -r lib; do cp -L --parents "$lib" "$work"; done
+cat > "$work/etc/init.d/clash" <<'EOF'
+#!/bin/sh
+[ "$1" = transaction_state ] && exit 3
+exit 1
+EOF
+cat > "$base/bin/asclash-config-save" <<'EOF'
+#!/bin/sh
+cd /opt/clash || exit 1
+case "$1" in
+    validate-config) test -s "$2" ;;
+    commit-config) cp "$2" config.yaml ;;
+    commit-source-state) cp "$2" .config-source.json ;;
+    source) [ "$2" = sync-cron ] && [ ! -e fail-cron ] ;;
+    *) exit 1 ;;
+esac
+EOF
+chmod +x "$work/etc/init.d/clash" "$base/bin/asclash-config-save"
+run() { PATH=/usr/sbin:/usr/bin:/bin unshare -Urn chroot "$work" "/$1" config-source "$2"; }
+echo true > "$base/.config-source-url-enabled"
+echo 'mode: rule' > "$base/config.yaml"
+cp "$base/config.yaml" "$work/original"
+touch "$base/settings"
+printf '#!/bin/sh\necho "Mihomo v1.19.5"\n' > "$base/bin/clash"
+chmod +x "$base/bin/clash"
+for impl in go rust; do
+    echo '{"url":"https://example.invalid/test","yaml":"rules: []"}' > "$base/.config-source-url-draft.json"
+    touch "$base/fail-cron"
+    if echo '{"url":"https://example.invalid/test"}' | run "$impl" remote 2>"$work/error"; then exit 1; fi
+    grep -q active-schedule "$work/error" || { cat "$work/error"; exit 1; }
+    rm "$base/fail-cron"
+    [ ! -e "$base/.config-source-url-draft.json" ]
+    cmp "$base/.config-source-manual.yaml" "$work/original"
+    other=go
+    if [ "$impl" = go ]; then other=rust; fi
+    run "$other" status | grep -Eq '"mode": *"remote"'
+    echo '{"url":"https://example.invalid/test","hours":12}' | run "$other" schedule
+    run "$impl" status | grep -Eq '"hours": *12'
+    run "$other" manual-draft > "$work/local"
+    cmp "$work/local" "$work/original"
+    run "$other" manual < "$work/local"
+    run "$impl" status | grep -Eq '"mode": *"manual"'
+done
+echo 'Go and Rust source transitions passed'
