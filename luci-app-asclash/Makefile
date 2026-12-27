@@ -156,6 +156,9 @@ if [ -e "$$CONFIG_BACKUP" ] || [ -L "$$CONFIG_BACKUP" ]; then
 		if [ ! -L "$$LIVE" ] && [ ! -L "$$CONFIG_BACKUP" ] &&
 		   cmp -s "$$LIVE" "$$CONFIG_BACKUP"; then
 			:
+		elif [ -L "$$LIVE" ] && [ -L "$$CONFIG_BACKUP" ] &&
+		     a="$$(readlink "$$LIVE" && printf .)" && b="$$(readlink "$$CONFIG_BACKUP" && printf .)" && [ "$$a" = "$$b" ]; then
+			:
 		elif [ ! -L "$$LIVE" ] && [ -f "$$DEFAULT_HASH" ] &&
 		     digest="$$(sha256sum "$$LIVE")" && [ "$${digest%% *}" = "$$(cat "$$DEFAULT_HASH")" ]; then
 			:
@@ -255,7 +258,23 @@ fi
 CLASH_DIR="$${IPKG_INSTROOT:-}/opt/clash"
 if [ -f "$$CLASH_DIR/.config.yaml.upgrade.bak" ] || [ -L "$$CLASH_DIR/.config.yaml.upgrade.bak" ]; then
 	[ ! -d "$$CLASH_DIR/config.yaml" ] || exit 1
-	mv "$$CLASH_DIR/.config.yaml.upgrade.bak" "$$CLASH_DIR/config.yaml" || exit 1
+	# Package managers may retry configuration without re-running preinst.
+	live="$$CLASH_DIR/config.yaml"
+	saved="$$CLASH_DIR/.config.yaml.upgrade.bak"
+	hash="$$CLASH_DIR/lib/config-default.sha256"
+	if { [ ! -e "$$live" ] && [ ! -L "$$live" ]; } ||
+	   { [ -f "$$live" ] && [ ! -L "$$live" ] && [ -f "$$hash" ] &&
+	     digest="$$(sha256sum "$$live")" && [ "$${digest%% *}" = "$$(cat "$$hash")" ]; }; then
+		mv "$$saved" "$$live" || exit 1
+	elif { [ -f "$$live" ] && [ ! -L "$$live" ] && [ ! -L "$$saved" ] && cmp -s "$$live" "$$saved"; } ||
+	     { [ -L "$$live" ] && [ -L "$$saved" ] &&
+	       a="$$(readlink "$$live" && printf .)" && b="$$(readlink "$$saved" && printf .)" && [ "$$a" = "$$b" ]; }; then
+		rm -f "$$saved" || exit 1
+	else
+		conflict="$$(mktemp "$$CLASH_DIR/.config-upgrade-conflict.XXXXXX")" || exit 1
+		mv -f "$$saved" "$$conflict" || exit 1
+		printf 'ASClash: previous configuration saved at %s\n' "$$conflict" >&2
+	fi
 	FIRST_INSTALL=0
 elif [ "$${PKG_UPGRADE:-}" = "1" ]; then
 	FIRST_INSTALL=0
