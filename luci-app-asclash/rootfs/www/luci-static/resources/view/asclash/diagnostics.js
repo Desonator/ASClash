@@ -745,16 +745,80 @@ function parseMaintenance(text) {
 	const rows = String(text || '').trim().split('\n');
 	const result = /^result\|(\d+)\|(\d+)\|([01])$/.exec(rows.pop());
 	if (!result) return null;
-	const files = [];
+	const files = [], history = [], latest = {}, usage = {};
 	for (const line of rows) {
+		const entry = /^(event|last)\|(scan|cleanup|migrate)\|(\d+)\|(\d+)\|([01])\|(\d+)\|(\d+)\|(\d+)\|(\d+)\|(\d+)$/.exec(line);
+		if (entry) {
+			const [, type, action, ...numbers] = entry;
+			const [time, removed, failed, templates, obsolete, temporary, safe, review] = numbers.map(Number);
+			if (!numbers.every(n => Number.isSafeInteger(Number(n)))) return null;
+			const item = { action, time, removed, failed, templates, obsolete, temporary, safe, review };
+			if (type === 'event') {
+				if (history.length >= 12) return null;
+				history.push(item);
+			} else {
+				if (latest[action]) return null;
+				latest[action] = item;
+			}
+			continue;
+		}
+		const bucket = /^usage\|(core|library|ui|lists|preload|database|providers|configuration|other|unavailable)\|(\d+)$/.exec(line);
+		if (bucket) {
+			const value = Number(bucket[2]) * 1024;
+			if (Object.hasOwn(usage, bucket[1]) || !Number.isSafeInteger(value)) return null;
+			usage[bucket[1]] = value;
+			continue;
+		}
 		const match = /^(safe|review)\|(template|config|kernel|dashboard|temporary|obsolete)\|(\d+)\|([a-zA-Z0-9_./?-]+)$/.exec(line);
 		if (!match) return null;
 		files.push({ safe: match[1] === 'safe', group: match[2], size: Number(match[3]), path: match[4] });
 	}
-	return { files, time: Number(result[1]), removed: Number(result[2]), failed: result[3] === '1' };
+	return { files, history, latest, usage, time: Number(result[1]), removed: Number(result[2]), failed: result[3] === '1' };
 }
 
 function maintenanceCard(light, changed) {
+	const actions = { migrate: _('Automatic cleanup'), cleanup: _('Manual cleanup'), scan: _('File scan') };
+	const buckets = {
+		core: _('Core and scripts'), library: _('Helper and libraries'), ui: _('Dashboard files'),
+		lists: _('Lists and MRS cache'), preload: _('Preloaded resources'), database: _('Mihomo cache'),
+		providers: _('Provider files'), configuration: _('Configuration and settings'), other: _('Other files')
+	};
+	function activity(action, item) {
+		const row = [E('strong', {}, actions[action])];
+		if (!item) row.push(E('small', {}, _('No record since startup')));
+		else {
+			const count = item.templates + item.obsolete + item.temporary;
+			const timestamp = new Date(item.time * 1000).toLocaleString();
+			row.push(E('small', {}, timestamp));
+			row.push(E('span', {}, action === 'scan'
+				? _('Eligible: %s · Retained: %s').format(item.safe, item.review)
+				: _('Files removed: %s · %s').format(count, size(item.removed))));
+			const groups = ['template', 'obsolete', 'temporary'];
+			const details = [item.templates, item.obsolete, item.temporary]
+				.map((n, i) => n ? labels[groups[i]] + ' × ' + n : '').filter(Boolean);
+			if (details.length) row.push(E('small', {}, details.join(' · ')));
+			if (item.failed) row.push(statePill('error', _('Maintenance incomplete')));
+		}
+		return E('div', { class: 'asc-operation', 'data-operation': action }, row);
+	}
+	function storage(usage) {
+		const entries = Object.entries(usage).filter(([, bytes]) => bytes > 0).sort((a, b) => b[1] - a[1]);
+		const used = entries.reduce((sum, [, bytes]) => sum + bytes, 0);
+		if ('unavailable' in usage || !Object.keys(usage).length)
+			return E('small', {}, _('Storage usage unavailable. Scan files to retry.'));
+		return E('div', { class: 'asc-storage' }, [
+			E('strong', {}, _('Space used in /opt/clash: %s').format(size(used))),
+			...entries.map(([key, bytes]) => E('div', { class: 'asc-storage-row' }, [
+				E('span', {}, buckets[key]),
+				E('span', { class: 'asc-storage-track', 'aria-hidden': 'true' }, [
+					E('span', { style: 'width:' + (100 * bytes / used).toFixed(2) + '%' })
+				]),
+				E('b', {}, size(bytes))
+			])),
+			E('small', {}, _('Estimated disk usage. Linked directories are excluded.'))
+		]);
+	}
+
 	const labels = {
 		template: _('Package configuration copies'), config: _('Configuration recovery'),
 		dashboard: _('Dashboard conflicts and backups'), kernel: _('Interrupted core installations'),
@@ -794,7 +858,14 @@ function maintenanceCard(light, changed) {
 			]));
 		}
 		nodes.push(E('div', {}, _('Available for cleanup: %s').format(size(total))));
-		if (data.removed) nodes.push(E('div', {}, _('Removed files totalling %s').format(size(data.removed))));
+		if (!data.history.length && data.removed)
+			nodes.push(E('div', {}, _('Removed files totalling %s').format(size(data.removed))));
+		nodes.push(E('div', { class: 'asc-operations' }, ['migrate', 'cleanup'].map(key => activity(key, data.latest[key]))));
+		nodes.push(storage(data.usage));
+		if (data.history.length) nodes.push(E('details', { class: 'asc-history' }, [
+			E('summary', {}, _('Operation log') + ' · ' + data.history.length),
+			...data.history.map(item => activity(item.action, item))
+		]));
 		body.replaceChildren(...nodes);
 		changed(tone);
 	};
@@ -1725,6 +1796,27 @@ return view.extend({
 				#asclash-diag-dns { --diag-icon:${icon('M3 4h18v6H3z M3 14h18v6H3z M7 7h1 M7 17h1', true)}; }
 				#asclash-diag-network { --diag-icon:${icon('M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4', true)}; }
 				#asclash-diag-lists { --diag-icon:${icon('M4 5h1 M9 5h11 M4 12h1 M9 12h11 M4 19h1 M9 19h11')}; }
+				#asclash-diag-maintenance .asc-operations {
+					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:12px;
+				}
+				#asclash-diag-maintenance .asc-operation {
+					display:grid; align-content:start; justify-items:start; min-width:0; gap:4px;
+					border-top:1px solid var(--diag-edge); padding:10px 0;
+				}
+				#asclash-diag-maintenance small { color:var(--diag-muted); font-size:13px; }
+				#asclash-diag-maintenance .asc-storage { display:grid; gap:8px; margin:10px 0; }
+				#asclash-diag-maintenance .asc-storage-row {
+					display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr) 6rem; gap:12px; align-items:center;
+				}
+				#asclash-diag-maintenance .asc-storage-row b { text-align:right; font-variant-numeric:tabular-nums; }
+				#asclash-diag-maintenance .asc-storage-track { background:var(--diag-edge); height:6px; border-radius:6px; }
+				#asclash-diag-maintenance .asc-storage-track span {
+					display:block; height:100%; min-width:2px; background:var(--diag-accent); border-radius:6px;
+				}
+				@container as-diag (max-width:600px) {
+					#asclash-diag-maintenance .asc-storage-row { grid-template-columns:minmax(0,1fr) auto; gap:4px; }
+					#asclash-diag-maintenance .asc-storage-track { grid-column:1/-1; grid-row:2; }
+				}
 				#asclash-diag-maintenance { --diag-icon:${icon('M4 7h16v13H4z M8 7V4h8v3 M8 13l3 3 5-6', true)}; }
 				#asclash-diag-events { --diag-icon:${icon('M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2')}; }
 				.asclash-diagnostics-toolbar, .asclash-diagnostics-actions, .asclash-diagnostics-meta {
