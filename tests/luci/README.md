@@ -28,15 +28,21 @@ subset, for example `node tests/luci/browser.cjs status settings`.
 Each scenario starts in a new browser context. The runner serves the local
 LuCI sources, Ace assets and Russian translations, with simulated RPC responses
 and a sticky header. It blocks requests outside the test origin. It does not
-require router access or write screenshots into the repository.
+require router access. By default the suite writes no screenshots.
+
+To review the rendered Minimal + Hybrid pages, set `LUCI_SCREENSHOTS` to an
+absolute directory outside the checkout. Russian scenarios save full-page
+PNGs at 1280 and 360 pixels in both themes before interacting with the page.
+The images use fixture data. The browser checks cover shared surfaces, link
+colors, responsive layouts and controls with valid target IDs.
 
 | View | Behaviors covered |
 | --- | --- |
-| status | Three independent CIDR disclosures, keyboard controls, mobile AND rows, Smart leader and service actions |
-| settings | One visible category, search, single undo, five proxy modes, automatic interfaces, filtering 138 interfaces, hidden validation errors, rollback and save retry |
-| config | YAML search, wrapping, comparison, unload warning, full-screen editing, undo and Fake-IP preview cancellation |
-| diagnostics | Problem filter, DNS retry over TCP, expanded help, failed refresh and recovery, copying a report |
-| log | Warning filter, highlighted matches, row and bulk copy, full screen, pause and scroll position |
+| status | Three independent CIDR disclosures, keyboard controls, mobile AND rows, single-line counters, Smart leader, service actions, repository lock and candidate YAML editing |
+| settings | Horizontal navigation, responsive traffic summary, one visible category, search, single undo, five proxy modes, automatic interfaces, filtering 138 interfaces, hidden validation errors, rollback and save retry |
+| config | Source tabs, stale URL previews, isolated undo, YAML search, zoom, wrapping, comparison, unload warning, full-screen editing, undo and Fake-IP preview cancellation |
+| diagnostics | Responsive summary, problem filter, DNS retry over TCP, expanded help, failed refresh and recovery, copying a report |
+| log | Responsive columns, unread entries, warning filter, cross-column matches, row and bulk copy with clipboard fallback, full screen, pause and scroll position |
 
 The runner checks English and Russian, light and dark themes, and widths of
 320, 360, 768, 1024 and 1280 CSS pixels. The 1024 case reserves space for a
