@@ -1228,7 +1228,7 @@ return view.extend({
                     editor.insert(accepted);
                     editor.session.markUndoGroup();
                 }
-                previewBar.hidden = false;
+                previewBar.querySelector('.asc-view-switch').hidden = false;
                 fakeIPBase = null;
                 sourcePanel.updateControls();
                 sourcePanel.showEditorStatus(keep
@@ -1265,7 +1265,7 @@ return view.extend({
                     return;
                 }
                 resetYamlView();
-                previewBar.hidden = true;
+                previewBar.querySelector('.asc-view-switch').hidden = true;
                 fakeIPBase = yaml;
                 sourcePanel.showEditorStatus('', 'pending');
                 sourcePanel.updateControls();
@@ -1465,7 +1465,7 @@ return view.extend({
                     .asclash-config .asc-compare .asc-desktop-label { display:inline; }
                 }
                 .asc-view-hint:empty { display:none; }
-                .asclash-config .asc-view-bar[hidden], .asclash-config .asc-yaml-output[hidden],
+                .asclash-config .asc-view-switch[hidden], .asclash-config .asc-yaml-output[hidden],
                 .asclash-config [data-preview] > .asc-yaml-output ~ *,
                 .asclash-config [data-preview] .asclash-editor-header > :nth-child(n+3),
                 .asclash-config [data-preview] ~ .asclash-config-apply { display:none !important; }
@@ -1568,7 +1568,13 @@ return view.extend({
                     .asc-yaml-panel summary small { float:none;display:block;margin-top:3px; }
                     .asclash-config .asclash-config-service .btn:first-child { flex-basis:100%; }
                     .asclash-config .asclash-config-hints { gap:5px; }
-                    .asclash-config .asclash-editor-header { margin-bottom:3px; }
+                    .asclash-config .asclash-editor-header { margin-bottom:3px;gap:2px 8px; }
+                    .asclash-config .asc-filter-tools:not([open]) > :not(summary) { display:none; }
+                    .asclash-config .asc-filter-tools[open] .btn { min-width:min(100%,140px); }
+                    .asclash-config .asclash-editor-header :is(.asclash-hints-toggle,.asc-filter-tools summary) { font-size:13px; }
+                    .asclash-config .asclash-editor-header :is(.asclash-hints-toggle,.asc-filter-tools summary) .asclash-config-symbol { display:none; }
+                    .asclash-config .asc-source-layout { padding-block:4px; }
+                    .asclash-config .asclash-editor-header .asclash-hints-toggle { gap:2px; }
                     .asclash-config #editor { height:clamp(230px,48dvh,600px); }
                     .asclash-config-hints > div { padding:7px 10px; }
                     .asclash-config .asclash-editor-actions > * { flex-basis:100%; }

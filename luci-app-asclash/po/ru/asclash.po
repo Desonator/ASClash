@@ -4223,7 +4223,7 @@ msgid "Fake-IP filter"
 msgstr "Фильтр Fake-IP"
 
 msgid "How to apply?"
-msgstr "Способы применения"
+msgstr "Как применить?"
 
 msgid "Choose how LAN devices resolve names and whether to restrict QUIC."
 msgstr "Выберите, как устройства в локальной сети получают DNS-ответы и нужно ли ограничить QUIC."
