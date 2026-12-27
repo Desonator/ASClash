@@ -22,7 +22,7 @@ run() {
     TEST_PROXY_RULE_SET_NAMES=classic TEST_APPLY_GROUPED=1 sh "$harness" "$1" "$w/providers" "$w/rules" "$w/manifest" "$w/$2"
 }
 helper="$w/go/go/cidr-intersect"
-"${GO_BIN:-go}" build -o "$helper.base" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
+sh "$root/tests/helpers/build-rust-helper.sh" "$helper.base"
 cat > "$helper" <<EOF
 #!/bin/sh
 set -eu
@@ -55,14 +55,12 @@ if run "$rules" go > "$w/log" 2>&1; then exit 1; fi
 grep -Fq 'Grouped IP-CIDR preparation failed' "$w/log"
 cmp "$w/baseline" "$w/go/runtime/fakeip_port_groups.nft"
 [ "$(wc -l < "$w/go/nft-apply-paths")" -eq 1 ]
-echo 'Grouped Go provider integration and failure tests passed.'
+echo 'Grouped Rust provider integration and failure tests passed.'
 
 # Exercise the real native conversion and persistent cache lifecycle.
 mkdir "$w/mrs-cache"
-(
-    cd "$root/luci-app-asclash/src/cidr-intersect"
-    GO111MODULE=on "${GO_BIN:-go}" build -mod=readonly -tags listparser -o "$helper.real" .
-)
+
+sh "$root/tests/helpers/build-rust-helper.sh" "$helper.real"
 cat > "$helper" <<'EOF'
 #!/bin/sh
 if [ "${1:-}" = prepare-grouped-mrs ]; then
@@ -166,4 +164,4 @@ FAIL_PREPARE=1
 export FAIL_PREPARE
 if prepare_grouped_text_ipcidr "$w/provider.mrs" ipcidr > "$w/out"; then exit 1; fi
 [ "$(wc -l < "$w/provider.mrs.calls")" -eq 1 ]
-echo 'Grouped Go MRS conversion, cache reuse and failure checks passed.'
+echo 'Grouped Rust MRS conversion, cache reuse and failure checks passed.'

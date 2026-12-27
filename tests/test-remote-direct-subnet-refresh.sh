@@ -61,7 +61,7 @@ msg() { :; }
 warn() { printf '%s\n' "$*" >&2; }
 bypass_set_memory_available() { [ "${low_memory:-0}" = 0 ]; }
 profile_run() {
-    [ "$1:$5:$6:$7" = "direct_nft_commit:$mock_root/helper:apply-nft-set-update:1" ] || return 1
+    [ "$1:$2:$3:$4" = "direct_nft_commit:$mock_root/helper:apply-nft-set-update:1" ] || return 1
     [ "${reject_apply:-0}" = 0 ] || return 1
     cat > "$mock_root/applied"
     [ "${interrupt_after_apply:-0}" = 0 ] || return 143

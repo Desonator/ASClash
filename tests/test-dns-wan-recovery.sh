@@ -8,7 +8,7 @@ sed -n -e '/^complete_clash_start() {/,/^}/p' -e '/^activate_clash_dns() {/,/^}/
     -e '/^report_clash_startup() {/,/^}/p' \
     -e '/^clash_procd_has_no_instances() {/,/^}/p' \
     -e '/^recover_wan() {/,/^}/p' -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' \
-    -e '/^recover_running_dns() {/,/^}/p' -e '/^dns_health_record() (/,/^)/p' \
+    -e '/^verify_fallback_dns() {/,/^}/p' -e '/^recover_running_dns() {/,/^}/p' -e '/^dns_health_record() (/,/^)/p' \
     -e '/^dnsmasq_settings_fingerprint() {/,/^}/p' -e '/^committed_dhcp_fingerprint() {/,/^}/p' "$init" |
     sed "s@/etc/config/dhcp@$work/dhcp@g" > "$work/functions"
 . "$work/functions"
@@ -28,7 +28,7 @@ cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh" "$work/
 cat >> "$work/lib/asclash-dns-listener.sh" <<'SH'
 asclash_dns_spec() { printf '%s\n' "$clash_dns_target"; }
 asclash_dns_target() { printf '%s\n' "$1"; }
-asclash_dns_core_pid() { printf '%s\n' "$pid"; }
+asclash_dns_core_pid() { printf '%s\n' "$fixture_pid"; }
 SH
 record() { printf '%s\n' "$*" >> "$work/calls"; }
 msg() { :; }
@@ -63,10 +63,14 @@ jsonfilter() {
 dns_core_answering() { return "${probe:-0}"; }
 dns_settings_match() { [ "${managed:-true}" = true ] && [ -f "$DNS_BACKUP_FILE" ]; }
 setup_dns_and_confirm_policy() {
-    [ "${2:-}" = "$pid" ] || return 1
+    [ "${2:-}" = "$fixture_pid" ] || return 1
     record attach "$1"
     printf 'DNS_SERVER=%s\n' "$1" > "$DNS_BACKUP_FILE"
     [ "${attach_fails:-false}" = false ]
+}
+wait_for_main_dnsmasq() {
+    [ "$2" = check-fallback ] || exit 1
+    return "${fallback_rc:-0}"
 }
 restore_dnsmasq() {
     record restore
@@ -172,7 +176,7 @@ rm -f "$DNS_COLD_RETRY"
 # Two consecutive upstream failures on the same live core fall back to
 # dnsmasq; healthy recovery takes no service restart or cleanup.
 action=recover_core
-pid=42
+fixture_pid=42
 printf 'DNS_SERVER=%s\n' "$clash_dns_target" > "$DNS_BACKUP_FILE"
 : > "$work/calls"
 probe=2
@@ -187,6 +191,24 @@ recover_core
 probe=3
 recover_core
 [ ! -s "$work/calls" ] && [ ! -e "$DNS_HEALTH_FILE" ]
+(
+    probe=2
+    recover_core watch
+    for fallback_rc in 2 3; do
+        if recover_core watch; then exit 1; fi
+        grep -Eq '^[0-9]+\|error\|[0-9]+\|dns-fallback-(failed|unknown)$' "$RECOVERY_STATUS_FILE"
+        grep -q '^fallback ' "$DNS_HEALTH_FILE"
+        expect_calls restore
+    done
+    fallback_rc=0
+    recover_core watch
+    grep -Eq '^[0-9]+\|dns-fallback\|[0-9]+\|dns-fallback$' "$RECOVERY_STATUS_FILE"
+    probe=0
+    recover_core watch
+    expect_calls restore "attach $clash_dns_target"
+    [ ! -f "$DNS_HEALTH_FILE" ]
+)
+: > "$work/calls"
 probe=2
 recover_core watch
 [ ! -s "$work/calls" ] && [ -f "$DNS_BACKUP_FILE" ]
@@ -247,14 +269,14 @@ recover_core
 managed=true
 recover_core
 recover_core
-pid=43
+fixture_pid=43
 probe=0
 recover_core
 expect_calls restore
 [ ! -e "$DNS_BACKUP_FILE" ] && [ ! -e "$DNS_HEALTH_FILE" ]
 
 # A failed dnsmasq restart while reattaching restores the fallback and can retry.
-pid=42
+fixture_pid=42
 printf 'DNS_SERVER=%s\n' "$clash_dns_target" > "$DNS_BACKUP_FILE"
 probe=2
 recover_core
@@ -282,7 +304,7 @@ expect_calls restore
 [ ! -e "$DNS_HEALTH_FILE" ] && [ ! -e "$DNS_BACKUP_FILE" ]
 
 # An earlier release could leave a fallback record with no configuration baseline.
-printf 'fallback %s %s\n' "$pid" "$clash_dns_target" > "$DNS_HEALTH_FILE"
+printf 'fallback %s %s\n' "$fixture_pid" "$clash_dns_target" > "$DNS_HEALTH_FILE"
 recover_core
 expect_calls restore
 [ ! -e "$DNS_HEALTH_FILE" ] && [ ! -e "$DNS_BACKUP_FILE" ]

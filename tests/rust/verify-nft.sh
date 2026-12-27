@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # All kernel mutations are confined to a fresh user and network namespace.
 set -euo pipefail
-go=$(realpath -e "$1")
-rs=$(realpath -e "$2")
-[[ $(stat -f -c %T /tmp) == tmpfs ]]
-work=$(mktemp -d /tmp/asclash-nft.XXXXXXXX)
+debug=$(realpath -e "$1")
+release=$(realpath -e "$2")
+
+work=$(mktemp -d "$TMPDIR"/asclash-nft.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
-unshare -Urn bash -eu -o pipefail -s -- "$go" "$rs" <<'NS'
-go=$1
-rs=$2
+unshare -Urn bash -eu -o pipefail -s -- "$debug" "$release" <<'NS'
+debug=$1
+release=$2
 cat >batch <<'EOF'
 create table inet clash
 add chain inet clash CLASH_MARK
@@ -28,9 +28,9 @@ snapshot() {
     nft -a -j -s -t list table inet clash >meta
 }
 same() {
-    "$go" "$@" <meta >go.out
-    "$rs" "$@" <meta >rs.out
-    cmp go.out rs.out
+    "$debug" "$@" <meta >debug.out
+    "$release" "$@" <meta >release.out
+    cmp debug.out release.out
 }
 snapshot
 same nft-generation
@@ -43,35 +43,35 @@ same write-nft-rollback-table text
 for action in capture-live-nft-policy confirm-grouped-rebuild; do
     args=("$action")
     if [[ $action == confirm* ]]; then args+=(empty expected text empty empty); fi
-    for variant in go rs; do
+    for variant in debug release; do
         "${!variant}" "${args[@]}" <meta | python3 -c 'import sys,json;print(json.dumps(json.load(sys.stdin),sort_keys=True))' >"$variant.json"
     done
-    cmp go.json rs.json
+    cmp debug.json release.json
 done
 echo 198.51.100.0/24 >next
 same plan-nft-ipv4-set-update fakeip_whitelist next text
-gen=$("$rs" nft-generation)
-"$rs" apply-nft-set-update "$gen" <rs.out
+gen=$("$release" nft-generation)
+"$release" apply-nft-set-update "$gen" <release.out
 snapshot
 same verify-live-fakeip-whitelist next text
-if "$rs" apply-nft-set-update "$gen" < <(echo 'set fakeip_whitelist'); then exit 1; fi
+if "$release" apply-nft-set-update "$gen" < <(echo 'set fakeip_whitelist'); then exit 1; fi
 same verify-live-fakeip-whitelist next text
-hash=$("$go" nft-rebuild-shape <batch)
-gen=$("$rs" nft-generation)
-"$go" plan-nft-set-update "$hash" go.plan /proc/meminfo missing "$gen" <batch >go.cache
-"$rs" plan-nft-set-update "$hash" rs.plan /proc/meminfo missing "$gen" <batch >rs.cache
-cmp go.plan rs.plan
-cmp go.cache rs.cache
-"$rs" apply-nft-set-update "$gen" <rs.plan
+hash=$("$debug" nft-rebuild-shape <batch)
+gen=$("$release" nft-generation)
+"$debug" plan-nft-set-update "$hash" debug.plan /proc/meminfo missing "$gen" <batch >debug.cache
+"$release" plan-nft-set-update "$hash" release.plan /proc/meminfo missing "$gen" <batch >release.cache
+cmp debug.plan release.plan
+cmp debug.cache release.cache
+"$release" apply-nft-set-update "$gen" <release.plan
 snapshot
 same verify-live-fakeip-whitelist expected text
 nft 'add set inet clash wan_intercept_exclusions { type ifname; }'
-printf 'lo\nclash-tun\nwan0\n' | "$rs" apply-nft-wan-exclusions "$("$rs" nft-generation)"
+printf 'lo\nclash-tun\nwan0\n' | "$release" apply-nft-wan-exclusions "$("$release" nft-generation)"
 nft list set inet clash wan_intercept_exclusions | grep -q wan0
 snapshot
 same write-nft-rollback-table text
 nft delete table inet clash
-nft -f rs.out
+nft -f release.out
 snapshot
 same verify-live-fakeip-whitelist expected text
 echo 'Isolated nft generation, updates, stale generation rejection and rollback passed'

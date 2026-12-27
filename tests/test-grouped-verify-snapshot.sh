@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 ASCLASH_PROVIDER_GO_HELPER="$work/cidr-intersect"
 export ASCLASH_PROVIDER_GO_HELPER
-"${GO_BIN:-go}" build -o "$ASCLASH_PROVIDER_GO_HELPER" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
+sh "$root/tests/helpers/build-rust-helper.sh" "$ASCLASH_PROVIDER_GO_HELPER"
 d="$work/source"
 mkdir "$d"
 printf '192.0.2.0/24\n' > "$d/cidrs"

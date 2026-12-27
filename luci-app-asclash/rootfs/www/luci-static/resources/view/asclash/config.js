@@ -444,7 +444,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             'could not update the schedule; previous schedule restored': _('Could not update the schedule. The previous schedule was restored.'),
             'configuration is active; could not update its schedule': _('The configuration is active, but its schedule could not be updated.'),
             'download the URL configuration before activating it': _('Download the configuration from this URL before activating it.'),
-            'DNS listen port is already in use by another service; current configuration was retained': _('The DNS listen port conflicts with another service. Check the WAN/DIRECT DNS port (1053 by default). The previous configuration was retained.'),
+            'DNS listen port is already in use by another service; current configuration was retained': _('Choose another port for dns.listen. Port 1053 is reserved for WAN/DIRECT DNS. The previous configuration was retained.'),
             'not enough available RAM to validate this configuration safely; current configuration was retained': _('Not enough available RAM to validate this configuration safely. The previous configuration was retained.'),
             'configuration changed before applying source': _('Settings or configuration changed. Reload the page and retry.'),
             'configuration changed during source update': _('Settings or configuration changed. Reload the page and retry.'),
@@ -752,7 +752,8 @@ return view.extend({
         const validateAndStageConfig = async function(scope) {
             if (remoteActive || editorMode !== 'manual') return null;
             const inputValue = editor.getValue();
-            const value = inputValue.trim() + '\n';
+            // Preserve comments, blank lines and block scalar chomping.
+            const value = inputValue;
             let previousConfig, previousRevision;
             try {
                 previousRevision = (await view_asclash_utils.configRevisions()).config;
@@ -800,7 +801,7 @@ return view.extend({
                         'source-busy': _('Another source configuration operation is running. Please wait and try again.'),
                         'source-active': _('Remote configuration is active'),
                         'conflict': _('Settings or configuration changed. Reload the page and retry.'),
-                        'dns-port-conflict': _('The DNS listen port conflicts with another service. Check the WAN/DIRECT DNS port (1053 by default). The previous configuration was retained.'),
+                        'dns-port-conflict': _('Choose another port for dns.listen. Port 1053 is reserved for WAN/DIRECT DNS. The previous configuration was retained.'),
                         'dns-loop': dnsLoopWarning(),
                         'config-memory': _('Not enough available RAM to validate this configuration safely. The previous configuration was retained.'),
                         'invalid': _('The configuration did not pass the final validation. The previous configuration was retained.'),

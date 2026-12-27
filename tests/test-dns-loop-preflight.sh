@@ -6,10 +6,8 @@ trap 'rm -rf "$work"' EXIT
 CLASH_DIR="$work"
 mkdir -p "$work/lib/grouped-go"
 . "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
-(
-    cd "$root/luci-app-asclash/src/cidr-intersect"
-    "${GO_BIN:-go}" build -mod=readonly -tags listparser -o "$work/lib/grouped-go/cidr-intersect" .
-)
+
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/lib/grouped-go/cidr-intersect"
 uci() {
     if [ "$2" = show ]; then
         [ "${PRIMARY:-yes}" = yes ] && [ "${FAIL_SECTION_READ:-0}" = 0 ] || return 1
@@ -46,6 +44,14 @@ expect() {
         0) grep -Fxq '127.0.0.1|127.0.0.1|7874' "$work/spec" ;;
     esac
 }
+# The WAN/DIRECT listener is reserved even before either feature is enabled.
+for listener in ':1053' '0.0.0.0:1053' '192.0.2.22:1053' '[::1]:1053'; do
+    printf "base: &dns {enable: true, listen: '%s'}\ndns: {<<: *dns}\n" "$listener" > "$work/config.yaml"
+    actual=0
+    asclash_dns_spec "$work/config.yaml" >"$work/spec" 2>"$work/err" || actual=$?
+    [ "$actual" = 21 ] && [ ! -s "$work/spec" ] || exit 1
+    grep -Fq 'Choose a different dns.listen port' "$work/err"
+done
 expect 24 53
 expect 0 1053
 SERVERS='192.0.2.53' expect 0 1053

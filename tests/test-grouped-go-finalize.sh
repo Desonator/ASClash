@@ -4,12 +4,11 @@ export LC_ALL=C
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-go_source="$root/luci-app-asclash/src/cidr-intersect"
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 fixture="$root/tests/helpers/run-grouped-generator-fixture.sh"
 
 mkdir -p "$work/providers" "$work/go/go" "$work/failed/go"
-"${GO_BIN:-go}" build -o "$work/go/go/cidr-intersect" "$go_source/cidr-prepare.go"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/go/go/cidr-intersect"
 cat > "$work/manifest" <<'EOF'
 alpha|ipcidr|file|alpha.txt
 beta|ipcidr|file|beta.txt
@@ -61,7 +60,7 @@ chmod +x "$work/failed/go/cidr-intersect"
 mkdir -p "$work/failed/runtime"
 cp "$work/go/runtime/fakeip_port_groups.nft" "$work/failed/runtime/"
 if run "$rules" failed; then
-    echo 'Go finalization failure was ignored' >&2
+    echo 'Rust finalization failure was ignored' >&2
     exit 1
 fi
 [ ! -e "$work/failed/nft-apply-called" ]
@@ -77,4 +76,4 @@ if TEST_GROUPED_MAX_GROUPS=1 run "$rules" limited; then
 fi
 [ ! -e "$work/limited/nft-apply-called" ]
 [ ! -e "$work/limited/runtime/fakeip_port_groups.digest" ]
-echo 'Grouped Go finalization and failure tests passed.'
+echo 'Grouped Rust finalization and failure tests passed.'

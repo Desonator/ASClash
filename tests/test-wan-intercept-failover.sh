@@ -4,9 +4,7 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 runtime="$root/luci-app-asclash/rootfs/opt/clash"
-go_source="$root/luci-app-asclash/src/cidr-intersect"
-"${GO_BIN:-go}" build -o "$work/helper-go" "$go_source/cidr-prepare.go" \
-    "$go_source/nft-generation_linux.go" "$go_source/nft-set-elements_linux.go"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/helper-go"
 cat > "$work/helper" <<'EOF'
 #!/bin/sh
 if [ "$1" = apply-nft-wan-exclusions ]; then

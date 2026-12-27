@@ -11,6 +11,15 @@ fn put(map: &mut Mapping, k: &str, v: impl Into<Value>) {
     map.insert(k.into(), v.into());
 }
 
+pub(crate) fn active_runtime(root: &std::path::Path) -> Option<&'static std::path::Path> {
+    use std::path::Path;
+    let file = Path::new("/tmp/clash/.native-runtime.yaml");
+    (root == Path::new("/opt/clash")
+        && file.is_file()
+        && !Path::new("/tmp/clash/.meow-runtime.yaml").exists())
+    .then_some(file)
+}
+
 fn provider_paths(root: &mut Value) -> Result<()> {
     let Some(providers) = root
         .get_mut("rule-providers")
@@ -150,6 +159,11 @@ fn normalize_document(data: &str, settings: &str) -> Result<String> {
         return Err("source must return one YAML mapping".into());
     }
     root.apply_merge().map_err(|_| "invalid YAML merge")?;
+    if crate::dns::reserved(&root["dns"]) {
+        return Err(
+            "Port 1053 is reserved for WAN/DIRECT DNS. Choose a different dns.listen port.".into(),
+        );
+    }
     let original = root.clone();
     let redirect = matches!(mode, "redirect_tun" | "redirect_tproxy");
     let map = root.as_mapping_mut().unwrap();
@@ -292,14 +306,7 @@ pub fn prepare(config: &str, settings: &str, output: &str) -> Result<()> {
     };
     let normalized = normalize(&input, &settings)?;
     if output == config {
-        if input == normalized {
-            return Ok(());
-        }
-        // ASClash passes the same staged candidate as input and output.
-        // Never replace it if another writer changed it during normalization.
-        if fs::read(config)? != input.as_bytes() {
-            return Err("configuration changed during normalization".into());
-        }
+        return Err("runtime output must differ from the source".into());
     }
     atomic(output, |f| Ok(f.write_all(normalized.as_bytes())?))
 }

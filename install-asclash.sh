@@ -2,7 +2,7 @@
 # ================================================================
 #  ASClash Auto-Installer for OpenWrt
 #  Поддерживаемые версии: OpenWrt 22.03+ с firewall4/nftables
-#  Архитектуры пакетов: aarch64_cortex-a53, arm_cortex-a7_neon-vfpv4, mipsel_24kc, x86_64
+#  Архитектуры пакетов: aarch64_cortex-a53, arm_cortex-a7_neon-vfpv4, x86_64
 #  https://github.com/Desonator/ASClash
 # ================================================================
 
@@ -106,7 +106,6 @@ detect_arch() {
     case "$ARCH_PKG" in
         aarch64_cortex-a53) MIHOMO_ARCH=arm64 ;;
         arm_cortex-a7_neon-vfpv4) MIHOMO_ARCH=armv7 ;;
-        mipsel_24kc) MIHOMO_ARCH=mipsle-softfloat ;;
         x86_64) MIHOMO_ARCH=amd64-compatible ;;
         *) die "Архитектура OpenWrt не поддерживается: ${ARCH_PKG:-DISTRIB_ARCH отсутствует}" ;;
     esac

@@ -40,7 +40,7 @@ EOF
 printf '%s\n' 192.0.2.0/24 > "$work/providers/auto.txt"
 printf '%s\n' 192.0.2.0/24 198.51.100.0/24 > "$work/providers/grouped.txt"
 fi
-"${GO_BIN:-go}" build -o "$work/cidr-intersect" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/cidr-intersect"
 for name in extract_rule_providers extract_proxy_rule_set_names extract_grouped_port_rules \
     extract_proxy_ip_cidr_rules get_fakeip_whitelist_provider_names \
     is_valid_ipv4_cidr is_valid_ip generate_fakeip_whitelist_auto filter_auto_fakeip_entries \
@@ -143,4 +143,4 @@ run_grouped runtime-projection
 run_grouped go
 cmp "$work/original" "$work/runtime-projection/result/nft-apply-called"
 cmp "$work/original" "$work/go/result/nft-apply-called"
-echo 'Go JSON and runtime snapshot produced the same whitelist, grouped sets and nft batch, including provider outage.'
+echo 'Rust JSON and runtime snapshot produced the same whitelist, grouped sets and nft batch, including provider outage.'

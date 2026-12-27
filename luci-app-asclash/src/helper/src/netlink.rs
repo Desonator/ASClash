@@ -111,7 +111,7 @@ fn batch(input: impl BufRead, generation: u32, wan: bool) -> Result<Vec<u8>> {
                 continue;
             }
             if !super::nft::interface(&line) {
-                return Err("invalid WAN interface".into());
+                return Err("invalid interface in WAN exclusions".into());
             }
             let mut name = [0; 16];
             name[..line.len()].copy_from_slice(line.as_bytes());

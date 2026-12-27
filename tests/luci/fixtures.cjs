@@ -284,7 +284,7 @@ return view.extend({`
             async read(file) {
                 if (file.endsWith('/settings')) {
                     if (window.fail) throw Error('RPC unavailable');
-                    return 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111\nWAN_DNS_ENABLED=true';
+                    return 'PROXY_MODE=mixed\nBLOCK_ENCRYPTED_DNS=true\nDEVICE_BYPASS_IPS=192.168.1.111\nWAN_DNS_ENABLED=true';
                 }
                 return '';
             },
@@ -297,14 +297,19 @@ return view.extend({`
                             : args[3] === '100'
                               ? 'local default dev lo'
                               : 'default dev clash-tun';
+                if (args.join(' ') === 'list chain inet clash encrypted_dns_block')
+                    stdout = 'tcp dport 853 counter packets 3 bytes 180 drop\nct original proto-dst 853 counter packets 5 bytes 300 drop\nudp dport 853 counter packets 0 bytes 0 drop';
                 if (args.join(' ') === 'list chains inet')
-                    stdout = 'table inet clash {\nchain mangle {}\nchain proxy {}\nchain CLASH_MARK {}\n}';
+                    stdout = 'table inet clash {\nchain mangle {}\nchain proxy {}\nchain CLASH_MARK {}\nchain fakeip_guard {}\n}';
                 if (args[0] === 'version') stdout = '{}\n200';
-                if (args[0] === 'client-route-status')
-                    stdout = window.routeConflict ? 'mark1|ok\nmark3|conflict\nblocked|4' : 'mark1|ok\nmark3|ok\nblocked|0';
+                if (args[0] === 'client-route-status' || args[0] === 'fakeip-block-status') {
+                    const lan = window.lanBlocked || 3;
+                    stdout = (window.routeConflict ? 'mark1|ok\nmark3|conflict\n' : 'mark1|ok\nmark3|ok\n') +
+                        'blocked|' + (lan + 7) + '\nblocked-lan|' + lan + '\nblocked-router|7';
+                }
                 if (args[0] === 'dns-diagnostics')
                     stdout =
-                        'target|main|127.0.0.1:53\nprobe|main|udp|truncated|1\nprobe|main|tcp|answer|4\ntarget|core|unavailable\ntarget|wan|disabled';
+                        'target|main|127.0.0.1:53\nprobe|main|udp|truncated|1\nprobe|main|tcp|answer|4\nupstream|main|healthy\ntarget|core|unavailable\ntarget|wan|disabled';
                 if (args[0] === 'device-bypass-status') stdout = 'listener|active\ndirect\ndns';
                 return { code: 0, stdout };
             }

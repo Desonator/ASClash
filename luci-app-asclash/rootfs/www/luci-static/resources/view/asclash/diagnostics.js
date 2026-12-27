@@ -379,7 +379,7 @@ function performanceStageLabel(stage) {
 		firewall_apply: _('Firewall application'), grouped_nft: _('Grouped nftables application'),
 		plain_nft: _('IP-CIDR set application'), subscription_scan: _('Subscription file scanning'),
 		subscription_dns: _('Subscription DNS resolution'),
-		firewall_config_go: _('Reading firewall settings with the Go helper'),
+		firewall_config_go: _('Reading firewall settings with the Rust helper'),
 		firewall_lock_wait: _('Waiting for the firewall lock'),
 		firewall_nft_commit: _('Applying the nftables batch'),
 		firewall_nft_device_bypass: _('Device bypass rules'),
@@ -396,13 +396,13 @@ function performanceStageLabel(stage) {
 		firewall_start_total: _('Total firewall startup time'),
 		firewall_whitelist_stage: _('Preparing the IP-CIDR set'),
 		grouped_cidr_intersect: _('Intersecting CIDR lists'),
-		grouped_cidr_intersect_go: _('Intersecting CIDR lists with the Go helper'),
-		grouped_finalize_go: _('Finalizing grouped rules with the Go helper'),
+		grouped_cidr_intersect_go: _('Intersecting CIDR lists with the Rust helper'),
+		grouped_finalize_go: _('Finalizing grouped rules with the Rust helper'),
 		grouped_nft_apply: _('Applying grouped rules to nftables'),
 		grouped_nft_atomic: _('Atomic update of grouped rules'),
 		grouped_nft_check: _('Checking grouped nftables rules'),
 		grouped_nft_render: _('Generating grouped nftables rules'),
-		grouped_nft_render_go: _('Generating grouped nftables rules with the Go helper'),
+		grouped_nft_render_go: _('Generating grouped nftables rules with the Rust helper'),
 		grouped_provider_filter: _('Filtering provider entries'),
 		grouped_provider_read: _('Reading a provider for grouped rules'),
 		provider_cache_read: _('Reading the provider cache'),
@@ -470,6 +470,8 @@ function parseDNSDiagnostics(text) {
 		const [kind, name, value, outcome, ms] = line.split('|');
 		if (kind === 'target' && ['main', 'core', 'wan'].includes(name))
 			targets.set(name, { address: value, probes: [] });
+		else if (kind === 'upstream' && targets.has(name))
+			targets.get(name).health = ['healthy', 'failed', 'inconclusive'].includes(value) ? value : 'unknown';
 		else if (kind === 'probe' && targets.has(name) && ['udp', 'tcp'].includes(value) && /^\d+$/.test(ms))
 			targets.get(name).probes.push({ transport: value.toUpperCase(), outcome, ms: Number(ms) });
 	}
@@ -500,12 +502,24 @@ function dnsProbeRows(targets) {
 			return { transport, ms: probe?.ms, description,
 				state: !probe ? 'unknown' : outcome === 'answer' ? 'ok' : 'warning' };
 		}) : [];
+		if (address && !['disabled', 'unavailable'].includes(address)) {
+			const health = target.health;
+			transports.push({ transport: _('External DNS'), state: health === 'healthy' ? 'ok' : 'warning',
+				description: health === 'healthy' ? _('Fresh lookup succeeded') :
+					health === 'failed' ? _('External lookup failed') :
+					health === 'inconclusive' ? _('Inconclusive DNS reply') : _('Not checked') });
+		}
 		return { label, address, transports };
 	});
 }
 
 function dnsProbeStatus(targets) {
 	if (!targets) return ['unknown', _('Not checked')];
+	const active = [...targets.values()].filter(t => !['disabled', 'unavailable'].includes(t.address));
+	const failed = active.filter(t => t.health === 'failed').length;
+	if (failed && failed === active.length)
+		return ['error', _('External DNS failed on all tested active listeners')];
+	if (failed) return ['warning', _('External DNS failed on some active listeners')];
 	const incomplete = dnsProbeRows(targets).some(row => row.address === 'unavailable' ||
 		(row.address !== 'disabled' && (row.transports.length === 0 || row.transports.some(probe => probe.state !== 'ok'))));
 	return incomplete ? ['warning', _('Completed with warnings')] : ['ok', _('Completed')];
@@ -537,11 +551,11 @@ function dnsProbeCard(light, recordResult) {
 		try {
 			const reply = await command('/opt/clash/bin/asclash-api', ['dns-diagnostics']);
 			const targets = parseDNSDiagnostics(reply.output);
-			if (!reply.ok || targets.size !== 3) throw new Error('DNS diagnostics failed');
+			if (!reply.ok || !['main', 'core', 'wan'].every(name => targets.has(name))) throw new Error('DNS diagnostics failed');
 			result.replaceChildren(...rows(targets));
 			recordResult(targets);
 			const [tone, label] = dnsProbeStatus(targets);
-			alert.show(label, tone === 'ok' ? 'success' : 'warning');
+			alert.show(label, tone === 'ok' ? 'success' : tone);
 		} catch (_e) {
 			result.replaceChildren(...rows());
 			alert.show(_('Diagnostics refresh failed'), 'error');
@@ -550,7 +564,7 @@ function dnsProbeCard(light, recordResult) {
 		}
 	});
 	return card(_('DNS listener checks'), E('div', { class: 'asclash-diagnostics-content' }, [
-		E('p', { class: 'cbi-section-descr' }, _('Queries run on the router for example.com and may receive a cached or Fake-IP answer. Test from a LAN client to verify interception.')),
+		E('p', { class: 'cbi-section-descr' }, _('UDP and TCP timings may include cached or Fake-IP answers. External DNS uses fresh TXT and SOA queries. Test interception from a LAN client.')),
 		E('div', { class: 'asclash-diagnostics-actions' }, [button]),
 		alert.element,
 		result
@@ -831,12 +845,12 @@ function patchDiagnosticsSection(container, next, manualRefresh) {
 function configParserStatus(text) {
 	const [state, reason, timestamp] = String(text || '').trim().split('|');
 	const statuses = {
-		go: ['ok', _('Go snapshot ready')],
+		go: ['ok', _('Rust snapshot ready')],
 		shell: ['warning', _('Shell fallback')],
 		blocked: ['error', _('Application blocked')]
 	};
 	const reasons = {
-		'helper-unavailable': _('Go helper unavailable'),
+		'helper-unavailable': _('Rust helper unavailable'),
 		'stage-unavailable': _('Could not create the snapshot directory'),
 		'config-copy-failed': _('Could not copy config.yaml for analysis'),
 		'config-changed': _('config.yaml changed during analysis'),
@@ -848,7 +862,7 @@ function configParserStatus(text) {
 		'invalid-dns-value': _('Invalid DNS configuration value'),
 		'invalid-direct-subnet': _('Invalid subnet in the direct bypass list'),
 		'direct-subnet-overlap': _('A direct bypass subnet overlaps the Fake-IP range'),
-		'helper-failed': _('Go helper could not prepare the snapshot')
+		'helper-failed': _('Rust helper could not prepare the snapshot')
 	};
 	const [tone, label] = Object.hasOwn(statuses, state) ? statuses[state] : ['unknown', _('Not checked')];
 	return E('div', { class: 'asclash-diagnostics-tile' }, [
@@ -871,6 +885,27 @@ function configuredProxyMode(settings) {
 
 function forcedDnsConfigured(settings) {
 	return /^FORCE_DNS_REDIRECT=true\s*$/mi.test(settings || '');
+}
+
+function encryptedDnsStatus(mode, result) {
+	const title = _('Encrypted DNS blocking (port 853)');
+	if (!result?.ok)
+		return { title, text: _('Not checked'), warning: !!result };
+	const packets = { tcp: null, udp: null };
+	for (const line of result.output.split('\n')) {
+		const match = line.match(/\b(tcp dport|udp dport|ct original proto-dst) 853 counter packets (\d+) bytes \d+ drop\b/);
+		if (!match) continue;
+		const proto = match[1] === 'udp dport' ? 'udp' : 'tcp';
+		packets[proto] = (packets[proto] || 0) + Number(match[2]);
+	}
+	const active = Object.keys(packets).filter(proto => packets[proto] !== null);
+	const expected = mode === 'true' ? 'tcp,udp' : mode;
+	if (!active.length || active.join(',') !== expected)
+		return { title, text: _('Rules missing'), warning: true };
+	const counts = active.map(proto => proto.toUpperCase() + '/853 · ' + packets[proto]).join(' / ');
+	const warning = active.some(proto => packets[proto] > 0);
+	return { title, warning, text: _('Packets blocked since rules were installed') + ' — ' + counts +
+		(warning ? '. ' + _('If Private DNS or a VPN fails, check the device IP exceptions in DNS settings.') : '') };
 }
 
 async function readForcedDnsRules() {
@@ -935,6 +970,20 @@ async function readRoutingChecks(names, available = {}) {
 		[name, available[name] ?? await command('/sbin/ip', routingCommands[name])])));
 }
 
+function fakeipBlocks(result, previous) {
+	if (!result?.ok) return null;
+	const read = key => {
+		const value = new RegExp('^' + key + '\\|([0-9]+)$', 'm').exec(result.output);
+		return value && Number.isSafeInteger(Number(value[1])) ? Number(value[1]) : null;
+	};
+	const total = read('blocked'), lan = read('blocked-lan'), router = read('blocked-router');
+	if (total == null || ((lan != null || router != null) &&
+		(lan == null || router == null || total !== lan + router))) return null;
+	const comparable = previous && (previous.lan == null) === (lan == null) &&
+		total >= previous.total && (lan == null || (lan >= previous.lan && router >= previous.router));
+	return { total, lan, router, delta: comparable ? total - previous.total : null };
+}
+
 return view.extend({
 	load: async function(previous, manualRefresh = false) {
 		const summaries = [FILES.whitelist, FILES.grouped, FILES.parserDiagnostics];
@@ -964,15 +1013,20 @@ return view.extend({
 		// A FIB lookup samples one neighbour. Do not repeat it on every poll.
 		const probeRoute = manualRefresh || previous?.serviceRunning !== true ||
 			previous?.rules?.output !== rules.output || previous?.files?.[FILES.settings] !== files[FILES.settings];
-		const [clientRoute, bypass, dnsUpstream, groupedChain, fw4DnsInput, summaryValues] = await Promise.all([
+		const encryptedMode = /^BLOCK_ENCRYPTED_DNS=(true|tcp|udp)\r?$/m.exec(files[FILES.settings] || '')?.[1];
+		const [blockSample, bypass, dnsUpstream, groupedChain, fw4DnsInput, encryptedRules, summaryValues] = await Promise.all([
 			serviceRunning !== true ? null : probeRoute
-				? command('/opt/clash/bin/clash-rules', ['client-route-status']) : previous.clientRoute,
+				? command('/opt/clash/bin/clash-rules', ['client-route-status'])
+				: nft.ok && /\bchain\s+fakeip_guard\b/.test(nft.output)
+					? command('/opt/clash/bin/clash-rules', ['fakeip-block-status']) : null,
 			addresses.length || wanDnsEnabled ? command('/opt/clash/bin/clash-rules', ['device-bypass-status']) : null,
 			serviceRunning === true ? command('/opt/clash/bin/clash-rules', ['dns-upstream-status']) : null,
 			markChain.ok && /\bjump\s+CLASH_GROUPED\b/.test(markChain.output)
 				? command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'CLASH_GROUPED']) : null,
 			serviceRunning === true && dnsRedirect?.ok && forcedDnsConfigured(files[FILES.settings])
 				? command('/usr/sbin/nft', ['-s', '-t', 'list', 'table', 'inet', 'fw4']) : null,
+			serviceRunning === true && encryptedMode
+				? command('/usr/sbin/nft', ['list', 'chain', 'inet', 'clash', 'encrypted_dns_block']) : null,
 			Promise.all(summaries.map(path => summariesChanged || previous.files[path] == null
 				? fs.read(path).catch(error => error?.name === 'NotFoundError' ? '' : null)
 				: previous.files[path]))
@@ -981,7 +1035,10 @@ return view.extend({
 		const [directRules, redirectRules] = (bypass?.output || '').split(/^dns$/m);
 		const wanDns = /^wan-dns\|(127\.0\.0\.1:[0-9]+)\|((?:[0-9.]+(?:,[0-9.]+)*)?)$/m.exec(directRules);
 		const previousBypass = new Map((previous?.bypass || []).map(row => [row.address, row]));
-		return { files, nft, rules, ...routing, serviceRunning, clientRoute,
+		return { files, nft, rules, ...routing, serviceRunning,
+			clientRoute: serviceRunning !== true || probeRoute ? blockSample : previous.clientRoute,
+			blocks: fakeipBlocks(blockSample, previous?.files?.[FILES.settings] === files[FILES.settings] ? previous?.blocks : null),
+			encryptedDns: encryptedMode ? encryptedDnsStatus(encryptedMode, encryptedRules) : null,
 			whitelistSet, markChain, groupedChain, dnsRedirect, api, recovery, checkedAt: new Date().toLocaleString(),
 			forcedDnsIngressRisk: fw4DnsInput?.ok && dnsRedirect.guard?.ok !== false &&
 				forcedDnsIngressRisk(dnsRedirect.output, fw4DnsInput.output, dnsRedirect.guard?.output),
@@ -1160,7 +1217,8 @@ return view.extend({
 		const conflict = marks.some(mark => results.includes(mark + '|conflict'));
 		const routeLabel = conflict ? _('Routing conflict') :
 			marks.every(mark => results.includes(mark + '|ok')) ? _('Consistent') : _('Not checked');
-		const blocked = Number(/^blocked\|(\d+)$/m.exec(sample)?.[1] || 0);
+		const blocks = data.blocks;
+		const growing = blocks?.delta > 0;
 		const markCount = name => (markChain?.ok ? markChain.output : '').split('\n').reduce((sum, rule) =>
 			sum + (rule.includes(name) ? Number(/counter packets (\d+)/.exec(rule)?.[1] || 0) : 0), 0);
 		const restored = markCount('asclash-fakeip-restored');
@@ -1168,12 +1226,15 @@ return view.extend({
 		const externalOnly = serviceRunning === true && external > 0 &&
 			['asclash-full-tcp', 'asclash-full-udp'].every(name => markChain.output.includes(name) && !markCount(name));
 		const externalWarning = externalOnly ? _('External marks detected, but full interception has recorded no TCP or UDP packets. Check VPN and Multi-WAN policies.') : '';
-		const blockedLabel = blocked ? _('Fake-IP packets blocked on an unexpected route: %d').format(blocked) : '';
+		const blockedLabel = blocks ? _('Fake-IP packets blocked on an unexpected route: %d').format(blocks.total) : '';
+		const increase = growing ? _('New Fake-IP packets blocked since the previous check: %d').format(blocks.delta) : '';
 		const routeDetails = serviceRunning !== true ? [] : [
 			_('Last LAN route check: %s').format(routeLabel),
 			restored ? _('Fake-IP packets with corrected marks: %d').format(restored) : '',
 			external ? _('Packets left to external routing policies: %d').format(external) : '',
-			blockedLabel, externalWarning
+			blockedLabel,
+			blocks?.lan != null ? _('Blocked Fake-IP packets from LAN: %d, from router: %d').format(blocks.lan, blocks.router) : '',
+			increase, externalWarning
 		].filter(Boolean);
 		const missingModeChecks = modeChecks.filter(([, ok]) => ok === false).map(([label]) => label);
 		const routingOk = missingModeChecks.length ? false : modeChecks.some(([, ok]) => ok === null) ? null : true;
@@ -1185,8 +1246,10 @@ return view.extend({
 				E('div', { class: 'asclash-diagnostics-tile asclash-diagnostics-row' }, [E('span', { class: 'asclash-diagnostics-label' }, label), statusPill(ok, _('Present'), _('Missing'))]))) : null,
 			serviceRunning === true ? E('div', { class: 'asclash-route-sample' }, [
 				...routeDetails.map(text => E('div', {}, text)),
+				blocks?.total && !growing && !conflict ? statePill('info', blocks.delta === null ?
+					_('First sample. Refresh to check for new blocks.') : _('No new Fake-IP blocks since the previous check.')) : null,
 				E('small', {}, _('Refresh diagnostics to check the marked route for one LAN neighbour. Counters cover the lifetime of the rules.')),
-				conflict || blocked ? E('p', { class: 'alert-message warning' },
+				conflict ? E('p', { class: 'alert-message warning' },
 					_('Check the priority of VPN and Multi-WAN rules. A client route can bypass ASClash even when its routing tables are present.')) : null
 			].filter(Boolean)) : null,
 			serviceRunning === true && routingOk === false ? E('p', { 'class': 'alert-message warning', 'style': 'margin:10px 0 0;' }, [_('Missing or inconsistent components: %s. Compare the configured mode with the active nftables chains, ip rules, routes and TUN interface; after changing network-mode settings, restart the Clash service.').format(missingModeChecks.join(', '))]) : null,
@@ -1246,6 +1309,8 @@ return view.extend({
 			: recovery.state === 'monitoring' ? 'ok' : 'unknown';
 		const recoveryEvent = {
 			'dns-fallback': _('Switched DNS to dnsmasq'),
+			'dns-fallback-failed': _('Restored dnsmasq could not resolve external names'),
+			'dns-fallback-unknown': _('Could not verify restored DNS'),
 			'dns-restored': _('Restored forwarding to Mihomo DNS'),
 			'wan-retry': _('Retried Clash startup after WAN recovery'),
 			'network-restored': _('Released interception after a Clash failure')
@@ -1261,7 +1326,9 @@ return view.extend({
 			E('div', { class: 'asclash-diagnostics-grid' }, [
 				E('div', { class: 'asclash-diagnostics-tile' }, [
 					E('div', { class: 'asclash-diagnostics-row' }, [_('Forced DNS'), forceDnsStatusPill]),
-					...(forceDnsEnabled && serviceRunning === true ? [forceDnsCounterText] : [])
+					...(forceDnsEnabled && serviceRunning === true ? [forceDnsCounterText] : []),
+					...(data.encryptedDns ? [E('div', { class: 'asclash-diagnostics-dns-counters' },
+						[data.encryptedDns.title + ' — ' + data.encryptedDns.text])] : [])
 				]),
 				E('div', { class: 'asclash-diagnostics-tile' }, [
 					E('div', { class: 'asclash-diagnostics-row' }, [
@@ -1295,7 +1362,7 @@ return view.extend({
 					formatBypassPackets(row.tcp, row.previous?.tcp)))
 			]))) : null
 		].filter(Boolean)), undefined, dnsHelp);
-		const dnsProblem = forceDnsTone === 'warning' || dnsUpstreamMissing || competingDnsUpstream || systemDnsWarning ||
+		const dnsProblem = data.encryptedDns?.warning || forceDnsTone === 'warning' || dnsUpstreamMissing || competingDnsUpstream || systemDnsWarning ||
 			(data.wanDnsEnabled && data.wanDnsChecked && !data.wanDns) ||
 			(bypassConfigured && data.listener !== null && !bypassHealthy);
 		const recoveryLabel = view_asclash_utils.recoveryStatusLabel(recovery, serviceRunning);
@@ -1311,9 +1378,10 @@ return view.extend({
 		if (serviceRunning === true) {
 			if (api.state !== 'ok') attention.push([api.state, _('Mihomo API'), api.detail || _('Not checked'), 'network']);
 			if (conflict || routingOk === false) attention.push(['error', _('Network mode'), routingLabel, 'network']);
-			if (blocked) attention.push(['warning', _('Traffic interception'), blockedLabel, 'network']);
+			if (growing && !conflict) attention.push(['warning', _('Traffic interception'), increase, 'network']);
 			if (externalOnly) attention.push(['warning', _('Traffic interception'), externalWarning, 'network']);
 			if (['error', 'warning'].includes(listsState)) attention.push([listsState, _('Rule-list generation and application'), listsStatus, 'lists']);
+			if (data.encryptedDns?.warning) attention.push(['warning', data.encryptedDns.title, data.encryptedDns.text, 'dns']);
 			if (forceDnsTone === 'warning') attention.push(['warning', _('Forced DNS'), forceDnsState, 'dns']);
 			if (dnsUpstreamMissing) attention.push(['warning', _('DNS and device bypass'), _('The Mihomo DNS server is missing from dnsmasq.'), 'dns']);
 			if (competingDnsUpstream) attention.push(['warning', _('DNS and device bypass'), _('Another global DNS upstream is configured'), 'dns']);
@@ -1324,14 +1392,16 @@ return view.extend({
 				attention.push(['warning', _('DIRECT device bypass'), _('Not confirmed active'), 'dns']);
 		}
 		if (['warning', 'error'].includes(recoveryTone))
-			attention.push([recoveryTone, _('Automatic recovery'), recoveryLabel, 'events']);
+			attention.push([recoveryTone, _('Automatic recovery'),
+				recovery.state === 'error' && recovery.event?.startsWith('dns-fallback-') ? recoveryEvent || recoveryLabel : recoveryLabel, 'events']);
 		const [dnsTone, dnsLabel] = dnsProbeStatus(dnsTargets);
+		if (dnsTargets && dnsTone !== 'ok') attention.push([dnsTone, _('DNS listener checks'), dnsLabel, 'dns']);
 		const overviewItems = [
-			{ target: 'dns', title: _('DNS'), tone: dnsProblem ? 'warning' : dnsTone,
-				label: dnsProblem ? _('Needs attention') : dnsLabel, detail: _('Last router DNS test') },
+			{ target: 'dns', title: _('DNS'), tone: dnsProblem && dnsTone !== 'error' ? 'warning' : dnsTone,
+				label: dnsProblem && dnsTone !== 'error' ? _('Needs attention') : dnsLabel, detail: _('Last router DNS test') },
 			{ target: 'network', title: _('Traffic interception'), tone: conflict ? 'error' : serviceRunning !== true || routingOk === null
-				? 'unknown' : !routingOk ? 'error' : blocked || externalOnly ? 'warning' : 'ok',
-				label: routingOk && !conflict && (blocked || externalOnly) ? _('Needs attention') : routingLabel, detail: modeLabel },
+				? 'unknown' : !routingOk ? 'error' : growing || externalOnly ? 'warning' : 'ok',
+				label: routingOk && !conflict && (growing || externalOnly) ? _('Needs attention') : routingLabel, detail: modeLabel },
 			{ target: 'lists', title: _('Rule lists'), tone: listsState, label: listsStatus, detail: cycleResult },
 			{ target: 'events', title: _('Automatic recovery'), tone: recoveryTone, label: recoveryLabel,
 				detail: recovery.checkedAt ? _('Last recovery check: %s').format(compactDate(recovery.checkedAt)) : '' }
@@ -1642,7 +1712,7 @@ return view.extend({
 				}
 				.asclash-diagnostics-pill[data-tone=ok] { color:var(--diag-ok); background:rgba(12,176,130,.11); }
 				.asclash-diagnostics-pill[data-tone=warning] { color:var(--diag-warn); background:rgba(224,146,21,.13); }
-				.asclash-diagnostics-pill[data-tone=pending] { color:var(--diag-accent); background:rgba(60,124,245,.12); }
+				.asclash-diagnostics-pill[data-tone=info], .asclash-diagnostics-pill[data-tone=pending] { color:var(--diag-accent); background:rgba(60,124,245,.12); }
 				.asclash-diagnostics-pill[data-tone=error] { color:var(--diag-error); background:rgba(229,64,92,.11); }
 				.asclash-diagnostics-list-heading, .asclash-diagnostics-list-status {
 					display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-width:0;

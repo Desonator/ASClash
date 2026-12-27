@@ -16,13 +16,13 @@ extract_function() {
 } | sed -e 's@/tmp/clash@'"$TEST_DIR"'/runtime@g' \
     -e 's@/opt/clash/lst/mrs_cache@'"$TEST_DIR"'/persistent@g' \
     -e "s@/opt/clash/lib/grouped-go@$TEST_DIR@g" > "$TEST_DIR/functions"
-"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect.real" "$SCRIPT_DIR/../luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
+sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/cidr-intersect.real"
 . "$TEST_DIR/functions"
 ASCLASH_PROFILE_FILE=""
 warn() { printf '%s\n' "$*" >&2; }
 mkdir -p "$TEST_DIR/a" "$TEST_DIR/b" "$TEST_DIR/runtime"
 # Stub native MRS decoding so failures and source replacement are deterministic.
-# All text extraction still runs through the real Go helper.
+# All text extraction still runs through the real Rust helper.
 cat > "$TEST_DIR/cidr-intersect" <<'EOF'
 #!/bin/sh
 case "${1:-}:${2:-}:${3:-}" in

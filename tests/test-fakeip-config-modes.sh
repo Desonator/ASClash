@@ -14,7 +14,7 @@ extract_function() {
 	' "$RULES_SCRIPT"
 }
 
-"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
+sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/cidr-intersect"
 check_fake_ip() {
 	"$TEST_DIR/cidr-intersect" read-firewall-config "$TEST_DIR" < "$1" || return 1
 	cat "$TEST_DIR/fake-ip"

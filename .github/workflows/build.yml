@@ -31,16 +31,15 @@ jobs:
           RELEASE_TAG: ${{ inputs.release-tag }}
         run: sh tools/check-release-version.sh "$RELEASE_TAG" luci-app-asclash/Makefile
 
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.11'
-          cache: false
+      - name: Set up Rust
+        run: |
+          rustup toolchain install 1.93.1 --profile minimal
+          rustup default 1.93.1
 
       - name: Install test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y busybox gettext gawk iproute2 nftables dnsmasq-base
+          sudo apt-get install -y busybox gettext gawk iproute2 nftables dnsmasq-base python3-yaml curl openssl libzstd1
 
       - name: Validate source and run project tests
         shell: bash
@@ -48,6 +47,20 @@ jobs:
           DNSMASQ_BIN: /usr/sbin/dnsmasq
         run: |
           set -euo pipefail
+          manifest=luci-app-asclash/src/helper/Cargo.toml
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/rust"
+          cargo test --locked --manifest-path "$manifest"
+          cargo build --locked --manifest-path "$manifest"
+          cargo build --locked --release --manifest-path "$manifest"
+          export ASCLASH_TEST_HELPER="$CARGO_TARGET_DIR/release/asclash-helper"
+          for check in commands network; do
+            python3 "tests/rust/verify-$check.py" "$CARGO_TARGET_DIR/debug/asclash-helper" "$ASCLASH_TEST_HELPER"
+          done
+          export TMPDIR="$RUNNER_TEMP"
+          for check in tests/rust/*.sh; do
+            bash "$check" "$CARGO_TARGET_DIR/debug/asclash-helper" "$ASCLASH_TEST_HELPER"
+          done
+          sh -n luci-app-asclash/src/helper/build.sh
           for script in \
             install-asclash.sh \
             luci-app-asclash/rootfs/etc/init.d/clash \
@@ -59,7 +72,7 @@ jobs:
             luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh \
             luci-app-asclash/rootfs/opt/clash/bin/asclash-offload \
             luci-app-asclash/rootfs/www/cgi-bin/asclash-direct-export \
-            tests/*.sh tools/grouped-and/*.sh tools/prototypes/nft-full-generation/verify.sh; do
+            tests/*.sh tools/grouped-and/*.sh tests/helpers/*.sh; do
             sh -n "$script"
           done
 
@@ -76,8 +89,6 @@ jobs:
             printf 'Running %s\n' "$test"
             sh "$test"
           done
-          (cd luci-app-asclash/src/cidr-intersect && GO111MODULE=on go test -mod=readonly -tags listparser ./...)
-          go build -o "$RUNNER_TEMP/asclash-nft-full-generation" tools/prototypes/nft-full-generation/main_linux_amd64.go
           msgfmt --check -o /dev/null luci-app-asclash/po/ru/asclash.po
 
           node -e 'JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/rpcd/acl.d/luci-app-asclash.json", "utf8")); JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/luci/menu.d/luci-app-asclash.json", "utf8"));'
@@ -95,34 +106,32 @@ jobs:
             pkg_format: "ipk"
             arch: "x86/64"
             package_arch: "x86_64"
+            rust_target: "x86_64-unknown-linux-musl"
           - version: "24.10.8"
             pkg_format: "ipk"
             arch: "mediatek/mt7622"
             package_arch: "aarch64_cortex-a53"
+            rust_target: "aarch64-unknown-linux-musl"
           - version: "24.10.8"
             pkg_format: "ipk"
             arch: "ipq40xx/generic"
             package_arch: "arm_cortex-a7_neon-vfpv4"
-          - version: "24.10.8"
-            pkg_format: "ipk"
-            arch: "ramips/mt7621"
-            package_arch: "mipsel_24kc"
+            rust_target: "armv7-unknown-linux-musleabihf"
           - version: "25.12.6"
             pkg_format: "apk"
             arch: "x86/64"
             package_arch: "x86_64"
+            rust_target: "x86_64-unknown-linux-musl"
           - version: "25.12.6"
             pkg_format: "apk"
             arch: "mediatek/mt7622"
             package_arch: "aarch64_cortex-a53"
+            rust_target: "aarch64-unknown-linux-musl"
           - version: "25.12.6"
             pkg_format: "apk"
             arch: "ipq40xx/generic"
             package_arch: "arm_cortex-a7_neon-vfpv4"
-          - version: "25.12.6"
-            pkg_format: "apk"
-            arch: "ramips/mt7621"
-            package_arch: "mipsel_24kc"
+            rust_target: "armv7-unknown-linux-musleabihf"
 
     env:
       PACKAGE_NAME: luci-app-asclash
@@ -132,16 +141,19 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v5
 
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.11'
-          cache: false
+      - name: Set up Rust
+        run: |
+          rustup toolchain install 1.93.1 --profile minimal
+          rustup default 1.93.1
+          rustup target add "$RUST_TARGET"
+          echo "$(dirname "$(rustup which rustc)")" >> "$GITHUB_PATH"
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gettext libncurses5-dev rsync xsltproc build-essential gawk unzip zstd
+          sudo apt-get install -y gettext libncurses5-dev rsync xsltproc build-essential gawk unzip zstd qemu-user
 
       - name: Create SDK directories
         run: |
@@ -189,7 +201,7 @@ jobs:
           ln -s "$GITHUB_WORKSPACE/$PACKAGE_NAME" "$package_path"
 
           printf 'CONFIG_PACKAGE_%s=m\n' "$PACKAGE_NAME" >> .config
-          build_args=(ASCLASH_GO="$(command -v go)")
+          build_args=(ASCLASH_CARGO="$(command -v cargo)")
           make defconfig "${build_args[@]}"
           if ! grep -Fxq 'CONFIG_TARGET_ARCH_PACKAGES="${{ matrix.package_arch }}"' .config; then
             echo "SDK package architecture does not match the build matrix" >&2
@@ -218,6 +230,7 @@ jobs:
             "$SDK_HOME/staging_dir/host/bin/apk" adbdump "$package" > "$metadata"
             grep -Fxq '  arch: ${{ matrix.package_arch }}' "$metadata"
             grep -Fxq "    - '!luci-app-ssclash'" "$metadata"
+            grep -Fxq '    - curl' "$metadata"
             grep -Fxq '    - ip' "$metadata"
             apk_version=$(sed -n 's/^  version: //p' "$metadata")
             if [[ -z "$apk_version" || "$filename" != "$PACKAGE_NAME-$apk_version.apk" ]]; then
@@ -232,9 +245,14 @@ jobs:
           else
             tar -xzOf "$package" ./control.tar.gz | tar -xzOf - ./control > "$contents/control"
             grep -Eq '^Depends:.*[ ,]ip([ ,]|$)' "$contents/control"
-            mkdir -p "$contents/${helper%/*}"
-            tar -xzOf "$package" ./data.tar.gz | tar -xzOf - "./$helper" > "$contents/$helper"
+            grep -Eq '^Depends:.*[ ,]curl([ ,]|$)' "$contents/control"
+            tar -xzOf "$package" ./data.tar.gz | tar -xzf - -C "$contents"
           fi
+          sh "$GITHUB_WORKSPACE/tests/helpers/check-packaged-helper.sh" "$contents/$helper" "${{ matrix.package_arch }}"
+          test -x "$contents/$helper"
+          test -f "$contents/opt/clash/lib/native-runtime"
+          LC_ALL=C readelf -hld "$contents/$helper" > "$contents/elf"
+          if grep -Eq 'INTERP|NEEDED' "$contents/elf"; then exit 1; fi
           if ! LC_ALL=C readelf -SW "$contents/$helper" > "$contents/elf-sections" 2> "$contents/elf-errors" ||
              [[ -s "$contents/elf-errors" ]] || ! grep -Eq '[[:space:]]\.shstrtab[[:space:]]' "$contents/elf-sections"; then
             echo "Invalid ELF section table in packaged cidr-intersect" >&2
@@ -287,8 +305,9 @@ jobs:
             fi
             cp -v "$package" "release_files/$filename"
           done < <(find artifacts -type f \( -name '*.ipk' -o -name '*.apk' \) -print0)
-          if ! find release_files -maxdepth 1 -type f | grep -q .; then
-            echo "No .ipk or .apk assets were downloaded" >&2
+          if [[ $(find release_files -maxdepth 1 -name '*.ipk' | wc -l) != 3 ||
+                $(find release_files -maxdepth 1 -name '*.apk' | wc -l) != 3 ]]; then
+            echo "Expected three IPK and three APK assets" >&2
             exit 1
           fi
 

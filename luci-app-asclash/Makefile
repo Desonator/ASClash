@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-asclash
-PKG_VERSION:=4.9.1.2
+PKG_VERSION:=4.10.0.0
 PKG_RELEASE:=1
 PKG_MAINTAINER:=Desonator <https://github.com/Desonator>
 
@@ -19,16 +19,18 @@ LUCI_PKGARCH:=$(ARCH_PACKAGES)
 
 PKG_BUILD_DEPENDS:=luci-base/host
 
-ASCLASH_GO ?= go
-ASCLASH_GOARCH_aarch64_cortex-a53:=arm64
-ASCLASH_GOARCH_x86_64:=amd64
-ASCLASH_GOARCH_arm_cortex-a7_neon-vfpv4:=arm
-ASCLASH_GOARCH_mipsel_24kc:=mipsle
-ASCLASH_GOARCH:=$(ASCLASH_GOARCH_$(ARCH_PACKAGES))
+ASCLASH_CARGO ?= cargo
+ASCLASH_TARGET_aarch64_cortex-a53:=aarch64-unknown-linux-musl
+ASCLASH_TARGET_x86_64:=x86_64-unknown-linux-musl
+ASCLASH_TARGET_arm_cortex-a7_neon-vfpv4:=armv7-unknown-linux-musleabihf
+ASCLASH_TARGET:=$(ASCLASH_TARGET_$(ARCH_PACKAGES))
+ASCLASH_MACHINE_aarch64_cortex-a53:=AArch64
+ASCLASH_MACHINE_x86_64:=Advanced Micro Devices X86-64
+ASCLASH_MACHINE_arm_cortex-a7_neon-vfpv4:=ARM
 
 include $(INCLUDE_DIR)/package.mk
 
-# Both helper builds are already stripped. Preserve the ELF section table.
+# Rust release binaries are already stripped. Preserve the ELF section table.
 RSTRIP:=:
 
 define Package/$(PKG_NAME)
@@ -49,28 +51,29 @@ define Build/Prepare
 	# No preparation steps required
 endef
 
-define Build/Compile/GoIntersect
-	@test -n "$(ASCLASH_GOARCH)" || { echo "Unsupported ASClash architecture: $(ARCH_PACKAGES)" >&2; exit 1; }
+# Use the SDK linker and archiver for Rust and the bundled zstd native code.
+define Build/Compile/Helper
+	@test -n "$(ASCLASH_TARGET)" || { echo "Unsupported ASClash architecture: $(ARCH_PACKAGES)" >&2; exit 1; }
 	mkdir -p $(PKG_BUILD_DIR)
-	cd src/cidr-intersect && GO111MODULE=on GOOS=linux GOARCH=$(ASCLASH_GOARCH) GOARM64=v8.0 GOAMD64=v1 GOARM=7 GOMIPS=softfloat CGO_ENABLED=0 GOTOOLCHAIN=local \
-		"$(ASCLASH_GO)" build -mod=readonly -tags listparser -trimpath -ldflags="-s -w" -o "$(PKG_BUILD_DIR)/cidr-intersect" .
+	$(if $(ASCLASH_RUST_HELPER),$(Build/Compile/Prebuilt),$(Build/Compile/Cargo))
+	@cd "$(PKG_BUILD_DIR)" && LC_ALL=C $(TARGET_CROSS)readelf -h -l -d cidr-intersect > helper.elf && \
+		grep -Exq ' +Machine: +$(ASCLASH_MACHINE_$(ARCH_PACKAGES))' helper.elf && ! grep -Eq 'INTERP|NEEDED' helper.elf
 endef
 
-# Opt-in for local AX6S comparisons. Keep Cargo and its cache outside the SDK.
-define Build/Compile/RustIntersect
-	@test "$(ARCH_PACKAGES)" = aarch64_cortex-a53 || { echo "Experimental Rust helper requires aarch64_cortex-a53" >&2; exit 1; }
-	mkdir -p $(PKG_BUILD_DIR)
+define Build/Compile/Cargo
+	ASCLASH_CARGO="$(ASCLASH_CARGO)" sh ./src/helper/build.sh "$(ASCLASH_TARGET)" "$(TARGET_CROSS)gcc" "$(PKG_BUILD_DIR)/cargo" "$(PKG_BUILD_DIR)/cidr-intersect"
+endef
+
+define Build/Compile/Prebuilt
 	$(INSTALL_BIN) "$(ASCLASH_RUST_HELPER)" "$(PKG_BUILD_DIR)/cidr-intersect"
 	@cd "$(PKG_BUILD_DIR)" && printf '%s  cidr-intersect\n' "$(ASCLASH_RUST_SHA256)" | sha256sum -c -
-	@cd "$(PKG_BUILD_DIR)" && LC_ALL=C $(TARGET_CROSS)readelf -h -l -d cidr-intersect > helper.elf && \
-		grep -Eq 'Machine: +AArch64' helper.elf && ! grep -Eq 'INTERP|NEEDED' helper.elf
 endef
 
 define Build/Compile
 	@if LC_ALL=C grep -IlP '\r' ./rootfs/etc/init.d/* ./rootfs/etc/hotplug.d/*/* ./rootfs/opt/clash/bin/*; then \
 		echo "Packaged shell scripts must use LF line endings" >&2; exit 1; \
 	fi
-	$(if $(strip $(ASCLASH_RUST_HELPER)),$(Build/Compile/RustIntersect),$(Build/Compile/GoIntersect))
+	$(Build/Compile/Helper)
 	@mkdir -p $(PKG_BUILD_DIR)/po/ru
 	@if [ -f "./po/ru/asclash.po" ]; then \
 		$(STAGING_DIR_HOSTPKG)/bin/po2lmo \
@@ -83,7 +86,7 @@ define Package/$(PKG_NAME)/conffiles
 /opt/clash/config.yaml
 endef
 
-define Package/Install/GoIntersect
+define Package/Install/Helper
 	$(INSTALL_DIR) $(1)/opt/clash/lib/grouped-go
 	$(INSTALL_BIN) "$(PKG_BUILD_DIR)/cidr-intersect" $(1)/opt/clash/lib/grouped-go/
 endef
@@ -102,12 +105,13 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-bypass-dns $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-bypass-dns-watch $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-recovery-watch $(1)/opt/clash/bin/
-	$(Package/Install/GoIntersect)
+	$(Package/Install/Helper)
 	$(INSTALL_DIR) $(1)/opt/clash/lib
 	$(INSTALL_DATA) ./rootfs/opt/clash/lib/yaml-scalar.sh $(1)/opt/clash/lib/
 	$(INSTALL_DATA) ./rootfs/opt/clash/lib/asclash-core-paths.sh $(1)/opt/clash/lib/
 	$(INSTALL_DATA) ./rootfs/opt/clash/lib/asclash-core-assets.sh $(1)/opt/clash/lib/
 	$(INSTALL_DATA) ./rootfs/opt/clash/lib/asclash-dns-listener.sh $(1)/opt/clash/lib/
+	touch $(1)/opt/clash/lib/native-runtime
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-api $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-offload $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-reload $(1)/opt/clash/bin/

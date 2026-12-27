@@ -477,7 +477,9 @@ async function checkRepositorySave() {
 	arch = 'x86_64';
 	assert.equal(await detectMihomoArchitecture(), 'amd64-v1');
 	arch = 'mipsel_24kc';
-	assert.equal(await detectMihomoArchitecture(), 'mipsle-softfloat');
+	assert.equal(await detectMihomoArchitecture(), null);
+	arch = 'mips_24kc';
+	assert.equal(await detectMihomoArchitecture(), null);
 	arch = 'arm_cortex-a7_neon-vfpv4';
 	assert.equal(await detectMihomoArchitecture(), 'armv7');
 	arch = 'unknown_board';

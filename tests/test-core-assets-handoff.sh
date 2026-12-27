@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 CLASH_DIR="$work/clash"
 mkdir -p "$CLASH_DIR/lib/grouped-go"
-(cd "$root/luci-app-asclash/src/cidr-intersect" && go build -tags listparser -o "$CLASH_DIR/lib/grouped-go/cidr-intersect" .)
+sh "$root/tests/helpers/build-rust-helper.sh" "$CLASH_DIR/lib/grouped-go/cidr-intersect"
 CLASH_BIN="$CLASH_DIR/core"
 SETTINGS_FILE="$CLASH_DIR/settings"
 printf 'core\n' > "$CLASH_BIN"

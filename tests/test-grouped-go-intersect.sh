@@ -53,7 +53,7 @@ extract_classical_and_ipcidr_entries "$work/nested" uncached > "$work/out" || rc
 [ "$rc" -eq 3 ]
 [ ! -s "$work/out" ]
 [ "$(wc -l < "$work/warnings")" -eq 3 ]
-echo 'Grouped Go intersection success and hard failure tests passed.'
+echo 'Grouped Rust intersection success and hard failure tests passed.'
 
 # The configuration worker ignores TERM before it starts clash-rules.
 (
@@ -123,4 +123,4 @@ elapsed=$(($(profile_now_ms) - started))
 [ "$elapsed" -ge 4000 ] && [ "$elapsed" -lt 12000 ]
 grep -Eq '^timing\|grouped_cidr_intersect_go\|[0-9]+\|137$' "$ASCLASH_PROFILE_FILE"
 [ -z "$(ls -A "$work/watchdog")" ]
-printf 'Grouped Go watchdog stopped hung helper after %s ms.\n' "$elapsed"
+printf 'Grouped Rust watchdog stopped hung helper after %s ms.\n' "$elapsed"

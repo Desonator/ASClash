@@ -147,12 +147,13 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
 }
 
 async function checkRestartLoopAlert() {
+    let state = 'dns-loop';
     const start = config.indexOf('const dnsLoopWarning =');
     const end = config.indexOf('\n        const saveAndReloadConfig', start);
     const alerts = [];
     const action = new Function('view_asclash_utils', '_', 'sourcePanel', 'validateAndStageConfig', 'fakeIPBase', 'serviceActionInProgress', 'setServiceActionInProgress',
         config.slice(start, end) + '\nreturn saveAndRestartCore;')(
-        { createOperationProgress, applyStagedConfigWithRestart: async () => ({ state: 'dns-loop' }) },
+        { createOperationProgress, applyStagedConfigWithRestart: async () => ({ state }) },
         x => x,
         { showEditorStatus(message, tone) { alerts.push({ message, tone }); } },
         async () => ({ stagedPath: '/staged', previousRevision: 'old' }),
@@ -160,6 +161,9 @@ async function checkRestartLoopAlert() {
     await action();
     assert.equal(alerts.at(-1).tone, 'warning');
     assert.match(alerts.at(-1).message, /main dnsmasq.*dns\.nameserver.*1053/);
+    state = 'dns-port-conflict';
+    await action();
+    assert.match(alerts.at(-1).message, /another port for dns\.listen.*1053/);
 }
 
 async function checkRequestedListUpdate() {
@@ -756,6 +760,20 @@ async function checkRetargetedEditor() {
         { configRevisions: async () => ({ config: 'new-target' }), stageValidatedConfig: () => assert.fail('Staged stale edit') },
         value => value.includes('%s') ? { format: message => value.replace('%s', message) } : value);
     await assert.rejects(validate(), /configuration changed after this page was opened/);
+    const text = '\r\n# user comment\r\nx-fork: |+\r\n  value  \r\n\r\n';
+    const exact = new Function('fs', 'view_asclash_utils', 'editor', `
+        const remoteActive = false, editorMode = 'manual';
+        const editorBaseConfig = 'old', editorBaseRevision = 'previous';
+        ${config.slice(start, end)}
+        return validateAndStageConfig;
+    `)({ read: async path => path === 'stage' ? text : 'old' }, {
+        configRevisions: async () => ({ config: 'previous' }),
+        stageValidatedConfig: async value => {
+            assert.equal(value, text);
+            return { ok: true, path: 'stage' };
+        }
+    }, { getValue: () => text });
+    assert.equal((await exact()).prepared, false);
 }
 
 async function checkSavePairReply(reply) {
@@ -777,20 +795,43 @@ async function checkSavePairReply(reply) {
     assert.equal(cleaned, false);
 }
 
-function createSettingsForm(read, helpers) {
+function createSettingsForm(read, helpers, separate = false) {
     const settings = fs.readFileSync(path.join(path.dirname(configPath), 'settings.js'), 'utf8');
     return new Function('fs', 'view_asclash_utils', '_',
-        'transformProxyMode', 'normalizeDhcpIPv4', 'removeLegacyDeviceDirectRules',
+        'transformProxyMode', 'normalizeDhcpIPv4', 'removeLegacyDeviceDirectRules', 'SEPARATE_RUNTIME',
         settings.slice(settings.indexOf('const DEFAULT_DIRECT_SUBNETS'), settings.indexOf('function normalizeDhcpIPv4(')) +
         settings.slice(settings.indexOf('async function saveSettings('), settings.indexOf('// SECTION: System detection')) +
         '\nreturn { loadSettingsForm, saveSettings };')(
         { read }, helpers,
         value => value.includes('%s') ? { format: text => value.replace('%s', text) } : value,
-        yaml => yaml, ip => ip, yaml => yaml);
+        yaml => separate ? assert.fail('rewrote source mode') : yaml,
+        new Function(settings.slice(settings.indexOf('function normalizeDhcpIPv4('),
+            settings.indexOf('async function getPermanentDhcpDevices(')) + '\nreturn normalizeDhcpIPv4;')(),
+        yaml => separate ? assert.fail('rewrote source DIRECT rules') : yaml, separate);
 }
 
 const settingsArgs = ['explicit', 'mixed', 'system', false, false, false, false, false,
     [], false, '', '', undefined, false, false, '', ''];
+
+async function checkSeparateRuntime() {
+    for (const mode of ['tun', 'mixed', 'tproxy', 'redirect_tun', 'redirect_tproxy']) {
+        let saved = false;
+        const { saveSettings } = createSettingsForm(async path =>
+            path.endsWith('config.yaml') ? '# retain\nrules: []\n' : '', {
+            configRevisions: async () => ({ settings: 'before', config: 'raw' }),
+            saveSettingsPair: async (text, staged) => {
+                assert.ok(text.includes('PROXY_MODE=' + mode + '\n'));
+                assert.equal(staged, null);
+                saved = true;
+            }
+        }, true);
+        const args = settingsArgs.slice();
+        args[1] = mode;
+        args[12] = [];
+        assert.equal((await saveSettings(...args, 'before')).needsRestart, true);
+        assert.ok(saved);
+    }
+}
 
 async function checkSettingsReadFailure() {
     let staged = false;
@@ -853,6 +894,20 @@ async function checkDirectSourcePortSettings() {
     assert.equal((await saveSettings(...settingsArgs, revision, ['both:6881', 'udp:7'])).changed, false);
     assert.equal((await saveSettings(...settingsArgs, revision, [])).needsRestart, true);
     assert.doesNotMatch(content, /^DIRECT_SOURCE_PORTS=/m);
+    const dnsArgs = [...settingsArgs];
+    const before = content;
+    assert.equal(await saveSettings(...dnsArgs, revision, [], null, '192.0.2.4/24'), false);
+    assert.equal(content, before);
+    for (const mode of ['true', 'tcp', 'udp', 'false']) {
+        dnsArgs[14] = mode;
+        assert.equal((await saveSettings(...dnsArgs, revision, [], null, '192.0.2.4, 192.0.2.4')).needsRestart, true);
+        const { settings } = await loadSettingsForm();
+        assert.equal(settings.blockEncryptedDns, mode);
+        assert.equal(settings.encryptedDnsExemptIps, '192.0.2.4');
+        assert.doesNotMatch(content, /^DEVICE_BYPASS_IPS=192/m);
+    }
+    assert.equal((await saveSettings(...dnsArgs, revision, [])).needsRestart, true);
+    assert.doesNotMatch(content, /^ENCRYPTED_DNS_EXEMPT_IPS=/m);
 }
 
 async function checkSettingsFormSnapshot() {
@@ -921,6 +976,7 @@ async function checkSettingsFormSnapshot() {
     await checkServiceActionAlerts();
     await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
     await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
+    await checkSeparateRuntime();
     await checkSettingsReadFailure();
     await checkSettingsKeepsCurrentReleaseSource();
     await checkSettingsFormSnapshot();

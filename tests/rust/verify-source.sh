@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Both programs see a temporary /opt/clash and simulated init/ubus only.
 set -euo pipefail
-[[ $(stat -f -c %T /tmp) == tmpfs ]]
-work=$(mktemp -d /tmp/asclash-source.XXXXXXXX)
+
+work=$(mktemp -d "$TMPDIR"/asclash-source.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
-go=$(realpath -e "$1")
-rs=$(realpath -e "$2")
+debug=$(realpath -e "$1")
+release=$(realpath -e "$2")
 busy=$(command -v busybox)
-for variant in go rs; do
+for variant in debug release; do
     helper=${!variant}
     root="$work/$variant"
     base=$root/opt/clash
@@ -18,7 +18,7 @@ for variant in go rs; do
     for cmd in sh cp mv date; do ln -s busybox "$root/bin/$cmd"; done
     while read -r lib; do
         cp -L --parents "$lib" "$root"
-    done < <(ldd "$busy" "$rs" | awk '/=> \//{print $3} /^[[:space:]]*\/.*ld-linux/{print $1}' | sort -u)
+    done < <(ldd "$busy" "$helper" | awk '/=> \//{print $3} /^[[:space:]]*\/.*ld-linux/{print $1}' | sort -u)
     cat >"$base/bin/asclash-config-save" <<'SH'
 #!/bin/sh
 cd /opt/clash || exit 1
@@ -80,8 +80,18 @@ SH
     run config-source tick
     cp "$base/config.yaml" "$root/remote"
     cp "$base/.config-source.json" "$root/state"
+    if [[ $variant == release ]]; then
+        printf 'PROXY_MODE=redirect_tun\nTUN_STACK=system\n' > "$base/settings"
+        printf '# preserve\r\ndefaults: &d {udp: true}\r\nlisteners: [{name: Local-Games, <<: *d}]\r\nrules: []' > "$root/exact"
+        run config-source manual < "$root/exact"
+        cmp "$root/exact" "$base/config.yaml"
+        echo '{"url":"https://example.invalid/sub","yaml":"# original\nmode: rule\nrules: []"}' >"$base/.config-source-url-draft.json"
+        echo '{"url":"https://example.invalid/sub"}' | run config-source remote
+        printf '# original\nmode: rule\nrules: []' > "$root/exact"
+        cmp "$root/exact" "$base/config.yaml"
+    fi
 done
-python3 - "$work/go" "$work/rs" <<'PY'
+python3 - "$work/debug" "$work/release" <<'PY'
 import json, sys, yaml
 from pathlib import Path
 a,b=map(Path,sys.argv[1:])
@@ -96,3 +106,44 @@ for name in ("core","dashboard","status","profile","state"):
     assert left==right,(name,left,right)
 print("Isolated source, core, dashboard and CGI parity passed")
 PY
+
+# Run the actual hot-reload transaction against a stub controller. Neither
+# a rejected PUT nor a successful PUT may replace the editor document.
+(
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+lib="$repo/luci-app-asclash/rootfs/opt/clash"
+base="$work/reload"
+mkdir "$base"
+r="$release"
+cd "$base"
+mkdir -p bin lib/grouped-go tmp
+ln -s "$r" lib/grouped-go/cidr-intersect
+touch lib/native-runtime
+cp "$lib/lib/yaml-scalar.sh" lib/
+sed "s@/tmp/clash@$base/tmp@g" "$lib/lib/asclash-core-assets.sh" >lib/asclash-core-assets.sh
+sed "s@/opt/clash@$base@g;s@/var/run@$base@g;s@/tmp/clash@$base/tmp@g" "$lib/bin/asclash-reload" >reload
+export PATH="$base/bin:$PATH"
+printf '#!/bin/sh\nexit 0\n' >bin/nft
+cp bin/nft bin/asclash-config-save
+cat >bin/curl <<'EOF'
+#!/bin/sh
+grep -q 'updated' tmp/.native-runtime.yaml || exit 1
+echo "$HTTP"
+EOF
+chmod +x bin/*
+printf 'PROXY_MODE=redirect_tproxy\n' > settings
+printf 'external-controller: 127.0.0.1:9090\nx-fork: old\nrules: []\n' > config.yaml
+"$r" prepare-native-config config.yaml settings tmp/.native-runtime.yaml
+cp tmp/.native-runtime.yaml before
+sed -i 's/old/updated/' config.yaml
+cp config.yaml source
+HTTP=400 sh reload >response
+grep -qx 400 response
+cmp before tmp/.native-runtime.yaml
+cmp source config.yaml
+HTTP=204 sh reload >response
+grep -qx 204 response
+grep -q updated tmp/.native-runtime.yaml
+cmp source config.yaml
+echo "reload HTTP rollback and success passed"
+)

@@ -19,7 +19,8 @@ import time
 
 import yaml
 
-GO, RS = map(os.path.abspath, sys.argv[1:])
+DEBUG, RELEASE = map(os.path.abspath, sys.argv[1:])
+API = Path(__file__).resolve().parents[2] / "luci-app-asclash/rootfs/opt/clash/bin/asclash-api"
 runner = [os.environ["RUNNER"]] if os.environ.get("RUNNER") else []
 
 
@@ -31,8 +32,8 @@ def run(helper, *args, data=b"", code=0):
 
 
 def compare(*args, **kw):
-    ref = run(GO, *args, **kw)
-    got = run(RS, *args, **kw)
+    ref = run(DEBUG, *args, **kw)
+    got = run(RELEASE, *args, **kw)
     assert ref == got, (args, ref, got)
     return ref[0]
 
@@ -80,45 +81,45 @@ rules:
     compare("config-memory-check", "oversized", code=1)
     for mode in ["tun", "mixed", "tproxy", "redirect_tun", "redirect_tproxy"]:
         profile.write_text("PROXY_MODE=" + mode + "\nTUN_STACK=gvisor\n")
-        for helper, path in [(GO, "go.yml"), (RS, "rs.yml")]:
+        for helper, path in [(DEBUG, "debug.yml"), (RELEASE, "release.yml")]:
             run(helper, "prepare-native-config", config, profile, path)
-        assert yaml.safe_load(Path("go.yml").read_bytes()) == yaml.safe_load(Path("rs.yml").read_bytes()), mode
-        result = Path("rs.yml").read_bytes()
+        assert yaml.safe_load(Path("debug.yml").read_bytes()) == yaml.safe_load(Path("release.yml").read_bytes()), mode
+        result = Path("release.yml").read_bytes()
         for marker in [b"TCP-REDIRECT-BEGIN", b"TCP-REDIRECT-END"]:
             assert result.count(marker) == int(mode.startswith("redirect"))
-        run(RS, "prepare-native-config", "rs.yml", profile, "second.yml")
+        run(RELEASE, "prepare-native-config", "release.yml", profile, "second.yml")
         assert Path("second.yml").read_bytes() == result
         Path("staged.yml").write_bytes(body)
-        run(RS, "prepare-native-config", "staged.yml", profile, "staged.yml")
-        assert Path("staged.yml").read_bytes() == result
+        run(RELEASE, "prepare-native-config", "staged.yml", profile, "staged.yml", code=1)
+        assert Path("staged.yml").read_bytes() == body
         assert config.read_bytes() == body
     profile.write_text("PROXY_MODE=invalid\n")
-    compare("prepare-native-config", config, profile, "rs.yml", code=1)
-    assert Path("rs.yml").read_bytes() == result
+    compare("prepare-native-config", config, profile, "release.yml", code=1)
+    assert Path("release.yml").read_bytes() == result
 
 
 def large_rules():
     rules = b"rules:\n" + b"  - IP-CIDR,192.0.2.0/24,PROXY\n" * 10000
     source = Path("large.yml")
-    source.write_bytes(rules + b"dns: {enable: true, listen: '127.0.0.1:1053'}\n")
+    source.write_bytes(rules + b"dns: {enable: true, listen: '127.0.0.1:7874'}\n")
     compare("dns-listener", "config", source)
     Path("settings").write_text("PROXY_MODE=redirect_tun\n")
-    for helper in (GO, RS):
+    for helper in (DEBUG, RELEASE):
         run(helper, "prepare-native-config", source, "settings", "large.out")
         assert rules in Path("large.out").read_bytes()
     # A mapping in the sequence cannot use the plain-scalar optimization.
     source.write_bytes(rules + b"  - {broken\n")
-    run(RS, "prepare-native-config", source, "settings", "large.out", code=1)
+    run(RELEASE, "prepare-native-config", source, "settings", "large.out", code=1)
     assert rules in Path("large.out").read_bytes()
 
 
 def response(q):
-    # Go's resolver can append an EDNS OPT record after the question.
+    # A resolver can append an EDNS OPT record after the question.
     end = q.index(b"\0", 12) + 5
     ans = bytearray(q[:end])
     ans[10:12] = b"\0\0"
     ans[2] = 0x81
-    if DNS.mode == "fail":
+    if DNS.mode == "fail" or (DNS.mode == "cached-only" and ans[-4:-2] != b"\0\1"):
         ans[3] = 2
         return bytes(ans)
     if DNS.mode == "negative":
@@ -141,6 +142,8 @@ class DNS(socketserver.BaseRequestHandler):
             sock.sendto(response(q), self.client_address)
         else:
             size = int.from_bytes(self.request.recv(2, socket.MSG_WAITALL), "big")
+            if not size:  # A readiness probe only opens the TCP socket.
+                return
             reply = response(self.request.recv(size, socket.MSG_WAITALL))
             self.request.sendall(len(reply).to_bytes(2, "big") + reply)
 
@@ -149,7 +152,83 @@ def serve(server):
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
+def dns_api(port):
+    # Run the actual LuCI command against the fixture. Log all external checks,
+    # including any calls whose output might be discarded by the UI.
+    root = Path.cwd() / "dns-api"
+    helper = root / "lib/grouped-go/cidr-intersect"
+    helper.parent.mkdir(parents=True)
+    helper.write_text("""#!/bin/sh
+if [ "$2" = upstream-health ]; then echo "$3:$4" >> "$PROBES"; fi
+if [ -n "$RUNNER" ]; then exec "$RUNNER" "$HELPER" "$@"; fi
+exec "$HELPER" "$@"
+""")
+    helper.chmod(0o700)
+    (root / "api").write_text(API.read_text().replace("/opt/clash", str(root)))
+    (root / "settings").touch()
+    (root / "config.yaml").write_text("dns:\n  enable: false\n")
+    (root / ".dns_backup").write_text("DNS_SUPPRESSED_SERVER=127.0.0.1#5054\n")
+    uci = root / "uci"
+    uci.write_text("""#!/bin/sh
+case "$3" in
+    'dhcp.@dnsmasq[0]') echo dnsmasq ;;
+    'dhcp.@dnsmasq[0].port') echo "$PORT" ;;
+    *) exit 1 ;;
+esac
+""")
+    uci.chmod(0o700)
+    probes = root / "calls"
+    for binary in (DEBUG, RELEASE):
+        env = dict(os.environ, PATH=str(root) + ":" + os.environ["PATH"],
+                   HELPER=binary, PORT=port, PROBES=str(probes))
+        for mode, expected in [("normal", "healthy"), ("cached-only", "failed"), ("fake", "inconclusive")]:
+            DNS.mode = mode
+            probes.write_text("")
+            report = subprocess.check_output(["sh", str(root / "api"), "dns-diagnostics"],
+                                             env=env, text=True, timeout=15)
+            assert probes.read_text().splitlines() == ["127.0.0.1:" + port]
+            assert "probe|main|udp|answer|" in report and "probe|main|tcp|answer|" in report
+            assert "upstream|main|" + expected in report.splitlines(), report
+    DNS.mode = "normal"
+
+
 def dns():
+    # Expected values are independent of either build profile.
+    for text, expected in [
+        ("dns: {enable: false, listen: garbage}", b""),
+        ("dns: {enable: true, listen: '192.168.1.1:7874'}", b"192.168.1.1|192.168.1.1|7874\n"),
+        ("base: &d {enable: true, listen: 'localhost:7874'}\ndns: *d", b"127.0.0.1|127.0.0.1|7874\n"),
+    ]:
+        Path("dns.yml").write_text(text + "\n")
+        assert compare("dns-listener", "config", "dns.yml") == expected
+    valid = "dns: {enable: true, listen: ':7874'}\n"
+    for text in [
+        "dns: {enable: true}\n",
+        valid + "---\n" + valid,
+        valid + "--- {dns: {enable: false}}\n",
+        valid + "'dns': {enable: false}\n",
+        "dns: {enable: true, 'enable': false, listen: ':7874'}\n",
+        valid + "rules: ['MATCH,DIRECT']\n'rules': ['MATCH,REJECT']\n",
+        valid + "...\n# end\n  additional: value\n",
+    ]:
+        Path("dns.yml").write_text(text)
+        compare("dns-listener", "config", "dns.yml", code=1)
+    for port, servers, loop in [
+        ("53", "[127.0.0.2]", True),
+        ("8053", "['tcp://127.255.0.1:8053']", True),
+        ("53", "['udp://128.0.0.1:53']", False),
+        ("53", "['udp://127.0.0.1:1053']", False),
+        ("53", "['127.0.0.1:53', '127.0.0.1:1053']", False),
+    ]:
+        Path("dns.yml").write_text("dns: {enable: true, listen: ':7874', nameserver: " + servers + "}\n")
+        result = compare("dns-listener", "config", "dns.yml", port)
+        assert result == (b"loop|" if loop else b"") + b"0.0.0.0|127.0.0.1|7874\n"
+    for listener in [":1053", "0.0.0.0:1053", "192.0.2.5:1053", "[::1]:1053", "127.0.0.1:01053"]:
+        for enabled in ("true", "false"):
+            Path("dns.yml").write_text(f"base: &d {{enable: {enabled}, listen: '{listener}'}}\ndns: {{<<: *d}}\n")
+            assert compare("dns-listener", "config", "dns.yml", "53", "", "") == b"reserved|1053\n"
+    Path("dns.yml").write_text("dns: {enable: true, listen: ':7874', nameserver: ['udp://127.0.0.1:1053']}\n")
+    assert compare("dns-listener", "config", "dns.yml", "53", "", "") == b"0.0.0.0|127.0.0.1|7874\n"
     for extra, expected in [
         ("", b"loop|0.0.0.0|127.0.0.1|1053\n"),
         (", fallback: [1.1.1.1]", b"0.0.0.0|127.0.0.1|1053\n")
@@ -170,7 +249,7 @@ def dns():
         compare("dns-listener", "ready", port, host)
         compare("dns-listener", "local-zone", host, port, "lan")
         compare("wan-dns-probe", port)
-        for helper in (GO, RS):
+        for helper in (DEBUG, RELEASE):
             lines = run(helper, "dns-listener", "diagnostics", host + ":" + port,
                         "disabled", "192.0.2.1:53")[0].decode().splitlines()
             assert lines[1].startswith("probe|main|udp|answer|")
@@ -182,6 +261,7 @@ def dns():
             DNS.mode = state
             assert compare("dns-listener", "upstream-health", host, port) == expected
             compare("dns-listener", "upstream-fresh", host, port, code=int(state != "normal"))
+        dns_api(port)
         udp.shutdown()
         tcp.shutdown()
 
@@ -237,18 +317,18 @@ def https():
             data = json.dumps(dict(url=f"https://127.0.0.1:{server.server_port}/{route}",
                                    core="mihomo", version="v1", sendHWID=True, hwid="demo-id-12345")).encode()
             if route == "ok":
-                run(RS, "fetch-source-yaml", "candidate", data=data, code=1)
+                run(RELEASE, "fetch-source-yaml", "candidate", data=data, code=1)
                 if not runner:
                     elapsed = []
                     for _ in range(11):
                         start = time.monotonic_ns()
-                        run(RS, "fetch-source-yaml", "candidate", "ca.pem", data=data)
+                        run(RELEASE, "fetch-source-yaml", "candidate", "ca.pem", data=data)
                         elapsed.append((time.monotonic_ns() - start) / 1e6)
                     print("Loopback HTTPS median ms", statistics.median(elapsed), flush=True)
-            run(RS, "fetch-source-yaml", "candidate", "ca.pem", data=data, code=int(route != "ok"))
+            run(RELEASE, "fetch-source-yaml", "candidate", "ca.pem", data=data, code=int(route != "ok"))
             assert Path("candidate").read_bytes() == b"rules: []\n"
         for url in ("http://127.0.0.1/", "https://user:password@example.invalid/", "https://host/#fragment"):
-            run(RS, "fetch-source-yaml", "candidate", data=json.dumps({"url": url}).encode(), code=1)
+            run(RELEASE, "fetch-source-yaml", "candidate", data=json.dumps({"url": url}).encode(), code=1)
             assert Path("candidate").read_bytes() == b"rules: []\n"
         server.shutdown()
 

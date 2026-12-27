@@ -21,9 +21,13 @@ asclash_dns_socket_table ready 127.0.0.1 7874 42
     asclash_dns_preflight '0.0.0.0|127.0.0.1|1053' 2>"$CLASH_DIR/error" || rc=$?
     [ "$rc" -eq 21 ]
     grep -Fq 'reserved for WAN/DIRECT DNS' "$CLASH_DIR/error"
-    asclash_dns_preflight '192.0.2.1|192.0.2.1|1053'
+    rc=0
+    asclash_dns_preflight '192.0.2.1|192.0.2.1|1053' 2>/dev/null || rc=$?
+    [ "$rc" -eq 21 ]
     printf '%s\n' WAN_DNS_ENABLED=true DEVICE_BYPASS_DNS_PORT=1153 > "$CLASH_DIR/settings"
-    asclash_dns_preflight '127.0.0.1|127.0.0.1|1053'
+    rc=0
+    asclash_dns_preflight '127.0.0.1|127.0.0.1|1053' 2>/dev/null || rc=$?
+    [ "$rc" -eq 21 ]
     rc=0
     asclash_dns_preflight '127.0.0.1|127.0.0.1|1153' 2>/dev/null || rc=$?
     [ "$rc" -eq 21 ]

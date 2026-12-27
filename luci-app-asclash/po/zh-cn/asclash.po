@@ -2040,8 +2040,8 @@ msgstr "DIRECT 设备绕过 Mihomo"
 msgid "Firewall configuration parser"
 msgstr "防火墙配置解析器"
 
-msgid "Go snapshot ready"
-msgstr "Go 快照已就绪"
+msgid "Rust snapshot ready"
+msgstr "Rust 快照已就绪"
 
 msgid "Shell fallback"
 msgstr "已回退到 Shell 解析器"
@@ -2049,8 +2049,8 @@ msgstr "已回退到 Shell 解析器"
 msgid "Application blocked"
 msgstr "已阻止应用"
 
-msgid "Go helper unavailable"
-msgstr "Go 辅助程序不可用"
+msgid "Rust helper unavailable"
+msgstr "Rust 辅助程序不可用"
 
 msgid "Could not create the snapshot directory"
 msgstr "无法创建快照目录"
@@ -2076,8 +2076,8 @@ msgstr "不受支持的规则提供者格式"
 msgid "Invalid DNS configuration value"
 msgstr "DNS 配置值无效"
 
-msgid "Go helper could not prepare the snapshot"
-msgstr "Go 辅助程序无法准备快照"
+msgid "Rust helper could not prepare the snapshot"
+msgstr "Rust 辅助程序无法准备快照"
 
 msgid "All eligible traffic intercepted"
 msgstr "接管所有符合条件的流量"
@@ -2207,6 +2207,30 @@ msgstr "“检查支持”会验证防火墙并试验流表，不会应用配置
 
 msgid "Use OpenWrt settings leaves the firewall unchanged. After testing a new mode, confirm it within 45 seconds to save it."
 msgstr "“沿用 OpenWrt 设置”不会更改防火墙。试用新模式后，请在 45 秒内确认以保存。"
+
+msgid "Invalid encrypted DNS policy."
+msgstr "加密 DNS 策略无效。"
+
+msgid "Enter individual IPv4 addresses separated by commas."
+msgstr "请输入以逗号分隔的 IPv4 地址。"
+
+msgid "Encrypted DNS blocking (port 853)"
+msgstr "阻止加密 DNS（端口 853）"
+
+msgid "Blocking port 853 can interrupt Private DNS and VPN connections."
+msgstr "阻止端口 853 可能会中断私人 DNS 和 VPN 连接。"
+
+msgid "Exempt IPv4 addresses (port 853 only)"
+msgstr "豁免的 IPv4 地址（仅端口 853）"
+
+msgid "Separate addresses with commas. Reserve each IP in DHCP. Proxy rules still apply."
+msgstr "用逗号分隔地址。请在 DHCP 中保留每个 IP。代理规则仍然有效。"
+
+msgid "Packets blocked since rules were installed"
+msgstr "自应用规则以来已阻止的数据包"
+
+msgid "If Private DNS or a VPN fails, check the device IP exceptions in DNS settings."
+msgstr "如果私人 DNS 或 VPN 无法连接，请检查 DNS 设置中的设备 IP 豁免列表。"
 
 msgid "Block DoT and DoQ (TCP/UDP 853)"
 msgstr "阻止 DoT 和 DoQ（TCP/UDP 853）"
@@ -2373,8 +2397,8 @@ msgstr "在本地编辑器中预览 whitelist 和 rule 的域名过滤器。CIDR
 msgid "In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence."
 msgstr "在 Fake-IP 的 blacklist、whitelist 和 rule 模式下，即使 DNS 返回真实 IP，只要目标地址命中生效的 CIDR 拦截规则，ASClash 就会将连接交给 Mihomo。对于分组 AND 规则，还需匹配已指定的传输协议和目标端口。之后由 Mihomo 决定如何路由该连接。绕过内核的子网优先。"
 
-msgid "The DNS listen port conflicts with another service. Check the WAN/DIRECT DNS port (1053 by default). The previous configuration was retained."
-msgstr "DNS 监听端口与其他服务冲突。请检查 WAN/DIRECT DNS 端口（默认为 1053）。已保留原配置。"
+msgid "Choose another port for dns.listen. Port 1053 is reserved for WAN/DIRECT DNS. The previous configuration was retained."
+msgstr "请为 dns.listen 选择其他端口。端口 1053 已预留给 WAN/DIRECT DNS。已保留原配置。"
 
 msgid "Not enough available RAM to validate this configuration safely. The previous configuration was retained."
 msgstr "可用内存不足，无法安全验证此配置，已保留原配置。"
@@ -2538,8 +2562,8 @@ msgstr "应用失败，无法删除首个配置。请查看系统日志。"
 msgid "Application failed. Could not prepare the rollback. Check the system log."
 msgstr "应用失败，无法准备回滚。请查看系统日志。"
 
-msgid "Reading firewall settings with the Go helper"
-msgstr "通过 Go 读取防火墙设置"
+msgid "Reading firewall settings with the Rust helper"
+msgstr "通过 Rust 读取防火墙设置"
 
 msgid "Waiting for the firewall lock"
 msgstr "等待防火墙锁"
@@ -2586,11 +2610,11 @@ msgstr "准备 IP-CIDR 集合"
 msgid "Intersecting CIDR lists"
 msgstr "计算 CIDR 列表交集"
 
-msgid "Intersecting CIDR lists with the Go helper"
-msgstr "通过 Go 计算 CIDR 列表交集"
+msgid "Intersecting CIDR lists with the Rust helper"
+msgstr "通过 Rust 计算 CIDR 列表交集"
 
-msgid "Finalizing grouped rules with the Go helper"
-msgstr "通过 Go 完成 AND 规则构建"
+msgid "Finalizing grouped rules with the Rust helper"
+msgstr "通过 Rust 完成 AND 规则构建"
 
 msgid "Applying grouped rules to nftables"
 msgstr "将 AND 规则应用到 nftables"
@@ -2604,8 +2628,8 @@ msgstr "检查 nftables 中的 AND 规则"
 msgid "Generating grouped nftables rules"
 msgstr "生成 nftables 的 AND 规则"
 
-msgid "Generating grouped nftables rules with the Go helper"
-msgstr "通过 Go 生成 nftables 的 AND 规则"
+msgid "Generating grouped nftables rules with the Rust helper"
+msgstr "通过 Rust 生成 nftables 的 AND 规则"
 
 msgid "Filtering provider entries"
 msgstr "筛选规则提供者的条目"
@@ -2780,6 +2804,33 @@ msgstr "无法恢复服务状态"
 
 msgid "DNS forwarding loop"
 msgstr "DNS 转发环路"
+
+msgid "External DNS"
+msgstr "外部 DNS"
+
+msgid "Fresh lookup succeeded"
+msgstr "新查询成功"
+
+msgid "External lookup failed"
+msgstr "外部查询失败"
+
+msgid "Inconclusive DNS reply"
+msgstr "无法根据响应确认 DNS 可用性"
+
+msgid "External DNS failed on all tested active listeners"
+msgstr "所有已测试的活动监听端口均无法解析外部域名"
+
+msgid "External DNS failed on some active listeners"
+msgstr "部分活动监听端口无法解析外部域名"
+
+msgid "Restored dnsmasq could not resolve external names"
+msgstr "恢复后的 dnsmasq 无法解析外部域名"
+
+msgid "Could not verify restored DNS"
+msgstr "无法验证恢复后的 DNS"
+
+msgid "UDP and TCP timings may include cached or Fake-IP answers. External DNS uses fresh TXT and SOA queries. Test interception from a LAN client."
+msgstr "UDP 和 TCP 响应时间可能包含缓存或 Fake-IP 响应。使用新的 TXT 和 SOA 查询检查外部 DNS。请从局域网客户端测试拦截。"
 
 msgid "DNS listener checks"
 msgstr "DNS 监听器检查"
@@ -3062,3 +3113,15 @@ msgstr "刷新诊断以检查一台 LAN 客户端的标记路由。计数从规�
 
 msgid "Check the priority of VPN and Multi-WAN rules. A client route can bypass ASClash even when its routing tables are present."
 msgstr "请检查 VPN 和多 WAN 规则的优先级。即使存在 ASClash 路由表，客户端流量也可能绕过 ASClash。"
+
+msgid "New Fake-IP packets blocked since the previous check: %d"
+msgstr "自上次检查以来新拦截的 Fake-IP 数据包：%d"
+
+msgid "Blocked Fake-IP packets from LAN: %d, from router: %d"
+msgstr "已拦截的 Fake-IP 数据包，来自局域网：%d，来自路由器：%d"
+
+msgid "First sample. Refresh to check for new blocks."
+msgstr "首次采样。请刷新以检查新增拦截。"
+
+msgid "No new Fake-IP blocks since the previous check."
+msgstr "自上次检查以来没有新增 Fake-IP 拦截。"

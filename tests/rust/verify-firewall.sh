@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-go=$(realpath -e "$1")
-rs=$(realpath -e "$2")
-root=$(cd "$(dirname "$0")/../../.." && pwd)
-[[ $(stat -f -c %T /tmp) == tmpfs ]]
-work=$(mktemp -d /tmp/asclash-firewall.XXXXXXXX)
+debug=$(realpath -e "$1")
+release=$(realpath -e "$2")
+root=$(cd "$(dirname "$0")/../.." && pwd)
+
+work=$(mktemp -d "$TMPDIR"/asclash-firewall.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 export TMPDIR=$work
@@ -25,18 +25,18 @@ run() {
 compare() {
     local code=$1
     shift
-    run "$go" go "$code" "$@"
-    run "$rs" rs "$code" "$@"
-    diff -u go.out rs.out
-    diff -u go.err rs.err
+    run "$debug" debug "$code" "$@"
+    run "$release" release "$code" "$@"
+    diff -u debug.out release.out
+    diff -u debug.err release.err
 }
 snapshot() {
     local label=$1
     shift
-    mkdir "$label-go" "$label-rs"
-    run "$go" go 0 read-firewall-config "$label-go" "$@"
-    run "$rs" rs 0 read-firewall-config "$label-rs" "$@"
-    diff -ru "$label-go" "$label-rs"
+    mkdir "$label-debug" "$label-release"
+    run "$debug" debug 0 read-firewall-config "$label-debug" "$@"
+    run "$release" release 0 read-firewall-config "$label-release" "$@"
+    diff -ru "$label-debug" "$label-release"
 }
 cat >input <<'YAML'
 x-fork: {unknown: [one, two], flag: true}
@@ -85,7 +85,7 @@ second=https://cdn.jsdelivr.net/gh/org/repo@main/more.txt
 printf '%s\n' '{"source":"https://raw.githubusercontent.com/org/repo/main/rules.txt","rows":["203.0.113.1/24"],"updated":123,"digest":"abc"}' >one
 printf '%s\n' '{"source":"https://raw.githubusercontent.com/org/repo/main/more.txt","rows":["10.0.0.0/8","203.0.113.1/24"],"updated":200}' >two
 compare 0 combine-direct-subnet-caches one two
-cp go.out both
+cp debug.out both
 compare 0 select-direct-subnet-cache both "$first"
 compare 0 direct-subnets-cache-status both "$second" show
 compare 0 direct-subnets-cache-status both "$second" page 1
@@ -97,16 +97,16 @@ compare 0 direct-subnet-refresh-timestamp one "$second" 201
 compare 1 select-direct-subnet-cache one "$second"
 for cycle in cold warm damaged changed; do
     if [[ $cycle == damaged ]]; then
-        printf 'corrupt' >>go.prepared
-        printf 'corrupt' >>rs.prepared
+        printf 'corrupt' >>debug.prepared
+        printf 'corrupt' >>release.prepared
     elif [[ $cycle == changed ]]; then
         echo 'DIRECT_SUBNETS=10.0.0.0/8' >>settings
     fi
-    mkdir "$cycle-go" "$cycle-rs"
-    run "$go" go 0 read-firewall-config "$cycle-go" settings cache go.prepared
-    run "$rs" rs 0 read-firewall-config "$cycle-rs" settings cache rs.prepared
-    cmp go.prepared rs.prepared
-    diff -ru "$cycle-go" "$cycle-rs"
+    mkdir "$cycle-debug" "$cycle-release"
+    run "$debug" debug 0 read-firewall-config "$cycle-debug" settings cache debug.prepared
+    run "$release" release 0 read-firewall-config "$cycle-release" settings cache release.prepared
+    cmp debug.prepared release.prepared
+    diff -ru "$cycle-debug" "$cycle-release"
 done
 echo 'DIRECT_SOURCE_PORTS=tcp:01' >bad
 compare 1 validate-direct-source-ports bad
@@ -151,15 +151,3 @@ compare 1 read-firewall-config
 printf 'dns: {}\n---\nrules: []\n' >input
 compare 1 read-firewall-config
 echo 'Firewall parity passed'
-if [[ -z ${RUNNER:-}  ]]; then
-    export TEST_RUST_HELPER=$rs GO_BIN=$work/helper-builder
-    cat >"$GO_BIN" <<'SH'
-#!/bin/sh
-set -eu
-[ "$1" = build ] && [ "$2" = -o ] && [ "$3" = "$TMPDIR"/$(basename "$(dirname "$3")")/helper ] || exit 1
-cp "$TEST_RUST_HELPER" "$3"
-SH
-    chmod +x "$GO_BIN"
-    cd "$root"
-    sh tests/test-go-firewall-config.sh
-fi

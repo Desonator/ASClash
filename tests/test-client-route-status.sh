@@ -3,7 +3,7 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n '/^client_route_lookup() {/,/^}/p; /^client_route_status() {/,/^}/p' \
+sed -n '/^fakeip_block_status() {/,/^}/p; /^client_route_lookup() {/,/^}/p; /^client_route_status() {/,/^}/p' \
     "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" > "$work/functions"
 . "$work/functions"
 MARK_TPROXY=0x0001 MARK_TUN_UDP=0x0003
@@ -56,4 +56,15 @@ mark3|$state" ;; esac
 done
 neighbour=no
 [ "$(client_route_status)" = 'blocked|0' ]
+nft() {
+    [ "$*" = "list chain inet clash fakeip_guard" ] || return 1
+    printf '%s\n' 'iif != 0 counter packets 3 bytes 180 drop comment "asclash-fakeip-blocked-lan"'
+    [ "$partial" = yes ] || printf '%s\n' 'counter packets 7 bytes 380 drop comment "asclash-fakeip-blocked-router"'
+}
+partial=no
+[ "$(fakeip_block_status)" = 'blocked|10
+blocked-lan|3
+blocked-router|7' ]
+partial=yes
+if fakeip_block_status; then exit 1; fi
 echo 'LAN route lookup excludes DIRECT clients and local destinations and handles all five modes.'

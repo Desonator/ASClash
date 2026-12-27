@@ -444,6 +444,70 @@ fn headers(data: &str, p: &Profile) -> Result<String> {
         &format!("\n    header: # {MARK}\n"),
     ))
 }
+fn source_profile(mut p: Profile, saved: Option<String>, settings: &str) -> Result<Profile> {
+    if let Some(raw) = saved {
+        p = serde_json::from_str(&raw)?
+    } else if !p.send_hwid
+        && !p.provider_hwid
+        && [
+            &p.hwid,
+            &p.model,
+            &p.core,
+            &p.version,
+            &p.user_agent,
+            &p.device_os,
+            &p.os_version,
+        ]
+        .iter()
+        .all(|s| s.is_empty())
+    {
+        for row in settings.lines() {
+            match row.trim().split_once('=') {
+                Some(("ENABLE_HWID", v)) => p.provider_hwid = v == "true",
+                Some(("HWID_USER_AGENT", v)) => p.user_agent = v.into(),
+                Some(("HWID_DEVICE_OS", v)) => p.device_os = v.into(),
+                _ => (),
+            }
+        }
+        if !p.provider_hwid {
+            p.user_agent.clear();
+            p.device_os.clear()
+        }
+    }
+    Ok(p)
+}
+
+pub(crate) fn runtime(root: &Path, data: &str, settings: &str) -> Result<String> {
+    let read = |name: &str| -> Result<Option<String>> {
+        optional(root.join(name).to_str().ok_or("invalid source path")?)
+    };
+    let prior = match read(STATE)? {
+        Some(raw) => serde_json::from_str::<State>(&raw)?.profile,
+        None => Profile::default(),
+    };
+    let mut profile = source_profile(prior, read(PROFILE)?, settings)?;
+    if profile.provider_hwid {
+        let identity = core::identity("/opt/clash/bin/clash", "/opt/clash/bin/kernel-origin.json")?;
+        profile = resolve(profile, &identity);
+    }
+    let mut body = headers(data, &profile)?;
+    // Keep the previous provider cache isolated on a URL change, without
+    // recording generated paths in the next editor draft.
+    if body.contains("proxy-providers") {
+        if let Some(path) = native::active_runtime(root) {
+            let active = fs::read_to_string(path)?;
+            let mut doc: Value = serde_yaml_ng::from_str(&body)?;
+            let current: Value = serde_yaml_ng::from_str(&active)?;
+            let original = doc.clone();
+            isolate(&mut doc, &current)?;
+            if doc != original {
+                body = serde_yaml_ng::to_string(&doc)?;
+            }
+        }
+    }
+    native::normalize(&body, settings)
+}
+
 fn draft(data: &str) -> Result<Profile> {
     let v: serde_json::Value = serde_json::from_str(data)?;
     let p = Profile {
@@ -488,36 +552,7 @@ pub fn run(action: &str, input: impl Read, w: &mut dyn Write) -> Result<()> {
     if !enabled && matches!(action, "remote" | "remote-download" | "check") {
         return Err("configuration URL downloads are disabled".into());
     }
-    let mut p = state.profile.clone();
-    if let Some(raw) = optional(PROFILE)? {
-        p = serde_json::from_str(&raw)?
-    } else if !p.send_hwid
-        && !p.provider_hwid
-        && [
-            &p.hwid,
-            &p.model,
-            &p.core,
-            &p.version,
-            &p.user_agent,
-            &p.device_os,
-            &p.os_version,
-        ]
-        .iter()
-        .all(|s| s.is_empty())
-    {
-        for row in settings.lines() {
-            match row.trim().split_once('=') {
-                Some(("ENABLE_HWID", v)) => p.provider_hwid = v == "true",
-                Some(("HWID_USER_AGENT", v)) => p.user_agent = v.into(),
-                Some(("HWID_DEVICE_OS", v)) => p.device_os = v.into(),
-                _ => (),
-            }
-        }
-        if !p.provider_hwid {
-            p.user_agent.clear();
-            p.device_os.clear()
-        }
-    }
+    let mut p = source_profile(state.profile.clone(), optional(PROFILE)?, &settings)?;
     let id = || core::identity("/opt/clash/bin/clash", "/opt/clash/bin/kernel-origin.json");
     match action {
         "status" => {
@@ -677,17 +712,21 @@ pub fn run(action: &str, input: impl Read, w: &mut dyn Write) -> Result<()> {
             }
         }
         result = "validation-failed";
-        if data.contains(MARK) {
-            data = headers(&data, &Profile::default())?;
-        }
-        let normalized = candidate(
-            &data,
-            old.as_deref().unwrap_or("{}\n"),
-            !manual,
-            &settings,
-            identity["kind"] == "meow",
-        )?;
-        let body = headers(&normalized, &request)?;
+        // Keep the exact editor/download bytes for native cores. Validation
+        // builds the effective document in the private asset stage.
+        let body = if identity["kind"] == "meow" {
+            let clean = headers(&data, &Profile::default())?;
+            let normalized = candidate(
+                &clean,
+                old.as_deref().unwrap_or("{}\n"),
+                !manual,
+                &settings,
+                true,
+            )?;
+            headers(&normalized, &request)?
+        } else {
+            data
+        };
         save(&stage.0, body.as_bytes())?;
         let receiver = if apply {
             Some(Stage::create(&format!("{ROOT}/.core-apply."), true)?)
@@ -704,7 +743,7 @@ pub fn run(action: &str, input: impl Read, w: &mut dyn Write) -> Result<()> {
             assets,
         )? {
             0 => (),
-            21 => return Err("DNS listen port is already in use by another service".into()),
+            21 => return Err("DNS listen port is already in use by another service; current configuration was retained".into()),
             _ => return Err("source rejected by core or firewall validation".into()),
         }
         if matches!(action, "remote" | "remote-download") {
@@ -825,11 +864,11 @@ mod tests {
     }
     #[test]
     fn source_merge() -> Result<()> {
-        let active="tproxy-port: 7893\ndns: {listen: '127.0.0.1:1053'}\nproxy-providers:\n  p: {type: http, url: 'https://example.invalid/a', path: p.yaml}\n";
+        let active="tproxy-port: 7893\ndns: {listen: '127.0.0.1:7874'}\nproxy-providers:\n  p: {type: http, url: 'https://example.invalid/a', path: p.yaml}\n";
         let data="dns: {enable: true}\nproxy-providers:\n  p: {type: http, url: 'https://example.invalid/b', path: p.yaml}\n";
         let body = candidate(data, active, true, "", false)?;
         let doc: Value = serde_yaml_ng::from_str(&body)?;
-        assert_eq!(doc["dns"]["listen"], "127.0.0.1:1053");
+        assert_eq!(doc["dns"]["listen"], "127.0.0.1:7874");
         assert_eq!(doc["tproxy-port"], 7893);
         assert!(doc["proxy-providers"]["p"]["path"]
             .as_str()

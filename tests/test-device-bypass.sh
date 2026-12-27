@@ -385,12 +385,10 @@ sed -n -e '/^device_bypass_lan() {/,/^}/p' -e '/^prepare_device_bypass() {/,/^}/
     sed -e "s@/tmp/clash/device-bypass.suspended@$work/suspended@g" \
         -e "s@/opt/clash/lib/asclash-dns-listener.sh@$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh@g" > "$work/functions"
 if [ -n "${DNSMASQ_BIN:-}" ]; then
-    "${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"
+    install -m 755 "$root/tests/helpers/device-bypass-dns-query.py" "$work/query"
     mkdir -p "$work/lib/grouped-go"
-    (
-        cd "$root/luci-app-asclash/src/cidr-intersect"
-        "${GO_BIN:-go}" build -mod=readonly -tags listparser -o "$work/lib/grouped-go/cidr-intersect" .
-    )
+
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/lib/grouped-go/cidr-intersect"
 fi
 
 unshare -Urn sh -eu -c '

@@ -447,7 +447,10 @@ udp 0 0 192.0.2.1:53 0.0.0.0:* 11/dnsmasq"
     rc=0
     DNS_HEALTH=inconclusive CORE_DNS_HEALTH=inconclusive \
         wait_for_main_dnsmasq " " check-upstream '127.0.0.1#7874' || rc=$?
-    [ "$rc" = 2 ]
+    [ "$rc" = 3 ]
+    rc=0
+    DNS_HEALTH=inconclusive wait_for_main_dnsmasq " " check-fallback || rc=$?
+    [ "$rc" = 3 ]
     DNS_HEALTH=healthy wait_for_main_dnsmasq " " check-upstream
     rc=0
     rules='' DNS_HEALTH=failed wait_for_main_dnsmasq " " check-upstream || rc=$?

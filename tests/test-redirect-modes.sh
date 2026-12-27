@@ -246,7 +246,7 @@ PYTHON
 printf '%s\n' 'Router-local Fake-IP OUTPUT and WAN exclusions passed nftables validation.'
 
 if [ -n "${DNSMASQ_BIN:-}" ]; then
-    "${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"
+    install -m 755 "$root/tests/helpers/device-bypass-dns-query.py" "$work/query"
     unshare -Urn sh -eu -c '
         work=$1
         nft_bin=$(command -v "$2")

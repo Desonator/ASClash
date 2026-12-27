@@ -2,11 +2,11 @@
 # Differential tests for the implemented CLI subset. To run ARM64,
 # set RUNNER=qemu-aarch64 or RUNNER=qemu-aarch64-static.
 set -euo pipefail
-go_helper=$(realpath -e "$1")
-rust_helper=$(realpath -e "$2")
-root=$(cd "$(dirname "$0")/../../.." && pwd)
-[[ $(stat -f -c %T /tmp) == tmpfs ]]
-work=$(mktemp -d /tmp/asclash-compare.XXXXXXXX)
+debug_helper=$(realpath -e "$1")
+release_helper=$(realpath -e "$2")
+root=$(cd "$(dirname "$0")/../.." && pwd)
+
+work=$(mktemp -d "$TMPDIR"/asclash-compare.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 compare() {
@@ -20,19 +20,19 @@ compare() {
     if [[ -n $artifact && -f $artifact ]]; then
         cp "$artifact" previous
     fi
-    ${RUNNER:+"$RUNNER"} "$go_helper" "$@" <input >reference 2>go.err || code=$?
-    [[ $code == "$expected" ]] || { echo "Go exit $code: $*" >&2; cat go.err >&2; exit 1; }
+    ${RUNNER:+"$RUNNER"} "$debug_helper" "$@" <input >reference 2>debug.err || code=$?
+    [[ $code == "$expected" ]] || { echo "Debug exit $code: $*" >&2; cat debug.err >&2; exit 1; }
     if [[ -n $artifact ]]; then
         mv "$artifact" expected-file
         if [[ -f previous ]]; then mv previous "$artifact"; fi
     fi
     code=0
-    ${RUNNER:+"$RUNNER"} "$rust_helper" "$@" <input >candidate 2>rust.err || code=$?
+    ${RUNNER:+"$RUNNER"} "$release_helper" "$@" <input >candidate 2>rust.err || code=$?
     [[ $code == "$expected" ]] || { echo "Rust exit $code: $*" >&2; cat rust.err >&2; exit 1; }
     if [[ -n $artifact ]]; then cmp expected-file "$artifact"; fi
     cmp reference candidate || { echo "stdout mismatch $*" >&2; exit 1; }
-    if [[ $* == "prepare-grouped-mrs input.mrs cache" && $expected == 1 ]]; then [[ -s go.err && -s rust.err ]]; return; fi
-    cmp go.err rust.err || { cat go.err rust.err >&2; exit 1; }
+    if [[ $* == "prepare-grouped-mrs input.mrs cache" && $expected == 1 ]]; then [[ -s debug.err && -s rust.err ]]; return; fi
+    cmp debug.err rust.err || { cat debug.err rust.err >&2; exit 1; }
 }
 printf '%s\n' 'payload: [192.0.2.0/24, 10.0.0.1/32]' >input
 compare 0 extract-ipcidr
@@ -153,38 +153,11 @@ for mode in normalize-grouped-sets finalize-grouped; do
     extra=()
     if [[ $mode == finalize-grouped ]]; then extra=(auto); fi
     mkdir "expected/$mode" "actual/$mode"
-    ${RUNNER:+"$RUNNER"} "$go_helper" "$mode" raw "expected/$mode" "${extra[@]}"
-    ${RUNNER:+"$RUNNER"} "$rust_helper" "$mode" raw "actual/$mode" "${extra[@]}"
+    ${RUNNER:+"$RUNNER"} "$debug_helper" "$mode" raw "expected/$mode" "${extra[@]}"
+    ${RUNNER:+"$RUNNER"} "$release_helper" "$mode" raw "actual/$mode" "${extra[@]}"
     diff -ru "expected/$mode" "actual/$mode"
     compare 1 "$mode" raw "actual/$mode"
 done
 compare 0 render-grouped actual/finalize-grouped 0x1 0x3
 grep -q 'counter reject' candidate
 echo "Parity passed"
-if [[ -z ${RUNNER:-} ]] && ! command -v busybox >/dev/null; then
-    echo "BusyBox absent, skipping shell integration fixtures" >&2
-elif [[ -z ${RUNNER:-} ]]; then
-    # These two original shell fixtures use GO_BIN only to populate their
-    # private helper paths. Exercise the Rust binary without a Go fallback.
-    export TEST_RUST_HELPER="$rust_helper" TMPDIR="$work"
-    export GO_BIN="$work/place-helper"
-    cat >"$GO_BIN" <<'SH'
-#!/bin/sh
-set -eu
-[ "$1" = build ]
-while [ "$#" -gt 1 ]; do
-    if [ "$1" = -o ]; then
-        case "$2" in
-            "$TMPDIR"/*) exec cp "$TEST_RUST_HELPER" "$2" ;;
-        esac
-        exit 1
-    fi
-    shift
-done
-exit 1
-SH
-    chmod +x "$GO_BIN"
-    cd "$root"
-    sh tests/test-grouped-go-provider-prepare.sh
-    sh tests/test-grouped-go-renderer.sh
-fi

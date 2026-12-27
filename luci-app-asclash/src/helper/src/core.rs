@@ -285,7 +285,9 @@ pub(crate) fn identity(path: &str, meta: &str) -> Result<serde_json::Value> {
 pub fn run(args: &[&str], input: impl Read, w: &mut dyn Write) -> Result<()> {
     match args {
         ["dashboard", "controllers"] => {
-            let doc = document(fs::File::open(Path::new("/opt/clash/config.yaml"))?)?;
+            let path = crate::native::active_runtime(Path::new("/opt/clash"))
+                .unwrap_or(Path::new("/opt/clash/config.yaml"));
+            let doc = document(fs::File::open(path)?)?;
             let field = |key: &str| -> Result<&str> {
                 match &doc[key] {
                     Value::Null => Ok(""),

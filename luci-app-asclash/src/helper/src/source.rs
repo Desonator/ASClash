@@ -2,15 +2,8 @@ mod state;
 use crate::{atomic, Result};
 use serde::Deserialize;
 pub use state::run;
+pub(crate) use state::runtime;
 use std::io::{Read, Write};
-#[cfg(feature = "https")]
-use std::time::Duration;
-#[cfg(feature = "https")]
-use ureq::{
-    tls::{Certificate, RootCerts, TlsConfig},
-    Agent,
-};
-
 #[derive(Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Profile {
@@ -170,15 +163,7 @@ fn request(input: impl Read, path: &str, ca: Option<&str>, proxy: Option<&str>) 
             }
         }
     }
-    #[cfg(not(feature = "https"))]
-    return fetch(&url, &headers, path, ca, proxy);
-    #[cfg(feature = "https")]
-    {
-        if proxy.is_some() {
-            return Err("proxy fallback requires curl".into());
-        }
-        fetch(&url, &headers, path, ca)
-    }
+    fetch(&url, &headers, path, ca, proxy)
 }
 
 const DENIED: [&str; 3] = [
@@ -187,7 +172,6 @@ const DENIED: [&str; 3] = [
     "x-hwid-not-supported",
 ];
 
-#[cfg(not(feature = "https"))]
 fn fetch(
     url: &str,
     headers: &[(&str, String)],
@@ -296,58 +280,6 @@ fn fetch(
         if !exit.success() {
             return Err("source request failed".into());
         }
-        Ok(())
-    })
-}
-
-#[cfg(feature = "https")]
-fn fetch(url: &str, headers: &[(&str, String)], path: &str, ca: Option<&str>) -> Result<()> {
-    let mut config = Agent::config_builder()
-        .https_only(true)
-        .proxy(None)
-        .timeout_global(Some(Duration::from_secs(25)))
-        .max_redirects(0)
-        .http_status_as_error(false);
-    if let Some(ca) = ca {
-        let pem = std::fs::read(ca)?;
-        let cert = Certificate::from_pem(&pem)
-            .map_err(|_| "invalid certificate")?
-            .to_owned();
-        let roots = RootCerts::Specific(std::sync::Arc::new(vec![cert]));
-        config = config.tls_config(TlsConfig::builder().root_certs(roots).build());
-    }
-    let agent: Agent = config.build().into();
-    let mut request = agent.get(url);
-    for (key, value) in headers {
-        request = request.header(*key, value.as_str());
-    }
-    let mut response = request.call().map_err(|e| match e {
-        ureq::Error::Timeout(_) => "source request timed out",
-        _ => "source request failed",
-    })?;
-    for key in DENIED {
-        if response
-            .headers()
-            .get(key)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|s| s.eq_ignore_ascii_case("true"))
-        {
-            return Err(format!("Remnawave refused the request ({key})").into());
-        }
-    }
-    if response.status().as_u16() != 200 {
-        return Err(format!("source HTTP {}", response.status().as_u16()).into());
-    }
-    atomic(path, |out| {
-        let n = std::io::copy(
-            &mut response.body_mut().as_reader().take((2 << 20) + 1),
-            out,
-        )
-        .map_err(|_| "invalid source response size")?;
-        if n == 0 || n > 2 << 20 {
-            return Err("invalid source response size".into());
-        }
-        out.flush()?;
         Ok(())
     })
 }

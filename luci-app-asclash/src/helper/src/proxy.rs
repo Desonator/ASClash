@@ -145,7 +145,14 @@ fn existing(pid: u32, config: &str, legacy: bool) -> Result<String> {
     Err("no verified local proxy".into())
 }
 pub fn source(config: &str) -> Result<String> {
-    existing(running()?.ok_or("core unavailable")?, config, false)
+    let active = crate::native::active_runtime(Path::new("/opt/clash"))
+        .map(fs::read_to_string)
+        .transpose()?;
+    existing(
+        running()?.ok_or("core unavailable")?,
+        active.as_deref().unwrap_or(config),
+        false,
+    )
 }
 
 pub struct Proxy {
@@ -186,7 +193,9 @@ impl Proxy {
             start: Instant::now(),
         };
         if let Some(pid) = running()? {
-            proxy.options = existing(pid, &fs::read_to_string(root.join("config.yaml"))?, true)?;
+            let source = root.join("config.yaml");
+            let config = crate::native::active_runtime(root).unwrap_or(&source);
+            proxy.options = existing(pid, &fs::read_to_string(config)?, true)?;
             return Ok(proxy);
         }
         let lock = fs::OpenOptions::new()

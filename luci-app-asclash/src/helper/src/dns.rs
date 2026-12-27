@@ -32,6 +32,13 @@ fn local(s: &str, args: &[&str]) -> bool {
         && (bind.trim().is_empty() || bind.split_whitespace().any(|v| v == host || v == "0.0.0.0"))
 }
 
+pub(crate) fn reserved(d: &Value) -> bool {
+    d["listen"]
+        .as_str()
+        .and_then(|s| s.trim().rsplit_once(':'))
+        .is_some_and(|(_, port)| port.trim_start_matches('0') == "1053")
+}
+
 fn config(path: &str, args: &[&str], w: &mut dyn Write) -> Result<()> {
     let mut f =
         File::open(path).map_err(|_| "could not open configuration for the DNS listener check")?;
@@ -62,6 +69,10 @@ fn config(path: &str, args: &[&str], w: &mut dyn Write) -> Result<()> {
     let d = &doc["dns"];
     if !d.is_mapping() && !d.is_null() {
         return Err(invalid.into());
+    }
+    if args.len() == 3 && reserved(d) {
+        writeln!(w, "reserved|1053")?;
+        return Ok(());
     }
     let enabled = match &d["enable"] {
         Value::Null => false,

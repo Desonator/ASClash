@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 package="$root/luci-app-asclash"
 rules="$package/rootfs/opt/clash/bin/clash-rules"
 
-"${GO_BIN:-go}" build -o "$work/helper" "$package/src/cidr-intersect/cidr-prepare.go"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/helper"
 for name in is_valid_ip is_valid_ipv4_cidr extract_fake_ip_config extract_rule_providers \
     extract_proxy_ip_cidr_rules extract_grouped_port_rules extract_proxy_rule_set_names \
     get_fakeip_whitelist_provider_names prepare_firewall_config_snapshot with_firewall_config_snapshot \
@@ -167,7 +167,7 @@ assert config["providers"][0]["path"] == "./alpha"
 assert config["plain_cidrs"] == config["grouped_rules"] == []
 assert config["rules"][0] == "IP-CIDR,192.0.2.0/24,PROXY,no-resolve"
 PY
-echo 'Go firewall JSON and snapshot agree for Fake-IP, providers, AUTO, plain CIDRs and grouped rules.'
+echo 'Rust firewall JSON and snapshot agree for Fake-IP, providers, AUTO, plain CIDRs and grouped rules.'
 
 CONFIG_FILE="$work/live.yaml"
 cp "$work/config.yaml" "$CONFIG_FILE"
@@ -365,7 +365,7 @@ if prepare_firewall_config_snapshot "$work/helper"; then
 fi
 grep -Eq '^blocked\|invalid-flow\|[0-9]+$' "$work/config-parser.txt"
 printf '%s\n' 'dns: null' > "$CONFIG_FILE"
-echo 'Go firewall config snapshot reuse, invalidation and error handling passed.'
+echo 'Rust firewall config snapshot reuse, invalidation and error handling passed.'
 
 apply_firewall_policy_with_capture() {
     [ "$1" = startup ] || return 1

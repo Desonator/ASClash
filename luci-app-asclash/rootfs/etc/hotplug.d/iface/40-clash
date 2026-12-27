@@ -252,6 +252,10 @@ fi
 # ---------------------------------------------------------------------------
 
 CONFIG_FILE="/opt/clash/config.yaml"
+if [ -f /opt/clash/lib/native-runtime ]; then
+    . /opt/clash/lib/asclash-core-paths.sh || exit 1
+    CONFIG_FILE=$(asclash_active_config /opt/clash) || exit 1
+fi
 
 prepare_provider_api() {
     [ -r /opt/clash/lib/yaml-scalar.sh ] || return 1

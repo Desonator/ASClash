@@ -304,15 +304,36 @@ fn prepare(
     mode: &Path,
     stage: Option<&Path>,
     check: bool,
+    live: Option<(&Path, &Path)>,
 ) -> Result<()> {
     native::memory(path(config)?)?;
     let original = fs::read_to_string(config)?;
-    let mode = settings(mode)?;
-    let normalized = native::normalize(&original, &mode)?;
+    let mode_path = mode;
+    let mode = settings(mode_path)?;
+    let normalized = crate::source::runtime(root, &original, &mode)?;
     let current = manifest(&root.join(ACTIVE))?;
     let mut next = Assets::default();
-    if stage.is_none() && normalized != original {
-        return Err("managed transport or provider paths changed".into());
+    if let Some((active, _)) = live {
+        let previous: Value = serde_yaml_ng::from_reader(fs::File::open(active)?)?;
+        let next: Value = serde_yaml_ng::from_str(&normalized)?;
+        for key in [
+            "tun",
+            "routing-mark",
+            "tproxy-port",
+            "listeners",
+            "external-controller",
+            "external-controller-tls",
+            "secret",
+        ] {
+            if previous.get(key) != next.get(key) {
+                return Err("managed transport or controller changed".into());
+            }
+        }
+        if previous["dns"]["listen"] != next["dns"]["listen"]
+            || previous["dns"]["enable"] != next["dns"]["enable"]
+        {
+            return Err("DNS listener changed".into());
+        }
     }
     let legacy_ok = fs::read(root.join("config.yaml")).is_ok_and(|b| b == original.as_bytes());
     let mut proxy: Option<crate::proxy::Proxy> = None;
@@ -423,6 +444,12 @@ fn prepare(
             copy(&staged, &cache)?
         }
     }
+    if let Some((_, out)) = live {
+        if fs::read(config)? != original.as_bytes() || settings(mode_path)? != mode {
+            return Err("configuration or settings changed".into());
+        }
+        save(out, normalized.as_bytes())?;
+    }
     if let Some(stage) = stage {
         for (file, content) in [
             ("config.yaml", normalized),
@@ -456,13 +483,7 @@ fn rollback(root: &Path, stage: &Path) -> Result<()> {
             errors.push(e.to_string())
         }
     }
-    let saved = backup.join("config.yaml");
-    if saved.exists() {
-        let active = root.join("config.yaml").canonicalize()?;
-        if fs::read(&active)? == fs::read(stage.join("config.yaml"))? {
-            copy(&active, &saved)?
-        }
-    }
+    // The init transaction owns runtime rollback. The source is read-only.
     if !errors.is_empty() {
         return Err(errors.join(", ").into());
     }
@@ -482,7 +503,9 @@ fn activate(root: &Path, stage: &Path, set: &Assets) -> Result<()> {
         Ok(())
     };
     unchanged()?;
-    let updated = fs::read(stage.join("config.yaml"))?;
+    if !available(&stage.join("config.yaml")) {
+        return Err("missing validated runtime".into());
+    }
     let backup = stage.join("backup");
     fs::DirBuilder::new().mode(0o700).create(&backup)?;
     let outcome = (|| -> Result<()> {
@@ -508,10 +531,7 @@ fn activate(root: &Path, stage: &Path, set: &Assets) -> Result<()> {
             copy(&dst, &src)?;
         }
         unchanged()?;
-        if original != updated {
-            save(&backup.join("config.yaml"), &original)?;
-            save(&config, &updated)?
-        }
+        // Publication is deferred until all assets are ready.
         Ok(())
     })();
     if outcome.is_err() {
@@ -634,7 +654,25 @@ pub fn run(args: &[&str], w: &mut dyn Write) -> Result<()> {
         }
         [_, "check-live", root] => {
             let p = Path::new(root);
-            prepare(p, &p.join("config.yaml"), &p.join("settings"), None, true)?
+            prepare(
+                p,
+                &p.join("config.yaml"),
+                &p.join("settings"),
+                None,
+                true,
+                None,
+            )?
+        }
+        [_, "prepare-live", root, active, out] => {
+            let p = Path::new(root);
+            prepare(
+                p,
+                &p.join("config.yaml"),
+                &p.join("settings"),
+                None,
+                true,
+                Some((Path::new(active), Path::new(out))),
+            )?
         }
         [_, op @ ("prepare" | "prepare-check"), root, file, settings, stage] => prepare(
             Path::new(root),
@@ -642,6 +680,7 @@ pub fn run(args: &[&str], w: &mut dyn Write) -> Result<()> {
             Path::new(settings),
             Some(Path::new(stage)),
             *op == "prepare-check",
+            None,
         )?,
         [_, op, root, stage] => {
             let (base, stage) = (Path::new(root), Path::new(stage));

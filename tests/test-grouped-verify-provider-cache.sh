@@ -7,10 +7,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 ASCLASH_PROVIDER_GO_HELPER="$tmp/provider-go"
 export ASCLASH_PROVIDER_GO_HELPER
-(
-    cd "$root/luci-app-asclash/src/cidr-intersect"
-    GO111MODULE=on "${GO_BIN:-go}" build -mod=readonly -tags listparser -o "$ASCLASH_PROVIDER_GO_HELPER" .
-)
+
+sh "$root/tests/helpers/build-rust-helper.sh" "$ASCLASH_PROVIDER_GO_HELPER"
 mkdir "$tmp/parsed"
 printf '%s\n' 'payload:' '  - IP-CIDR,192.0.2.0/24' '  - IP-CIDR,10.0.0.0/8' '  - IP-CIDR,invalid' '  - IP-CIDR,192.0.2.0/24' > "$tmp/provider.yaml"
 cp "$tmp/provider.yaml" "$tmp/original.yaml"

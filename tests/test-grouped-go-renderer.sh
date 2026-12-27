@@ -54,4 +54,4 @@ for mode in warm reject empty; do
         [ ! -e "$run/nft-apply-called" ]
     fi
 done
-echo 'Grouped Go renderer and failure tests passed.'
+echo 'Grouped Rust renderer and failure tests passed.'

@@ -13,21 +13,19 @@ from tempfile import TemporaryDirectory
 
 import yaml
 
-go, rs = map(os.path.abspath, sys.argv[1:])
+debug, release = map(os.path.abspath, sys.argv[1:])
 runner = os.environ.get("RUNNER", "").split()
 
 
 def dispatch():
     # Inventory only. Actual behaviour is checked against both executables below.
     here = Path(__file__).resolve().parent
-    source = here.parents[2] / "luci-app-asclash/src/cidr-intersect"
-    names = set()
-    for file in ("cidr-prepare.go", "list-parser.go"):
-        names.update(re.findall(r'args\[0\]\s*[!=]=\s*"([^"]+)"', (source / file).read_text()))
-    rust = (here / "src/main.rs").read_text().split("fn run(", 1)[1].split("fn main(", 1)[0]
+    names = set((here / "commands.txt").read_text().splitlines())
+    source = here.parents[1] / "luci-app-asclash/src/helper"
+    rust = (source / "src/main.rs").read_text().split("fn run(", 1)[1].split("fn main(", 1)[0]
     missing = names - set(re.findall(r'"([a-z0-9-]+)"', rust))
     assert not missing and len(names) >= 69, (len(names), sorted(missing))
-    print(f"Found {len(names)} Go command names in Rust dispatch")
+    print(f"Found {len(names)} required command names in Rust dispatch")
 
 
 def run(binary, *args, data=b"", code=0, method="POST"):
@@ -48,7 +46,7 @@ def compare(*args, fmt="bytes", **kw):
                 assert obj.pop("updated") > 0
             return obj
         return data
-    a, b = map(parsed, (go, rs))
+    a, b = map(parsed, (debug, release))
     assert a == b, (args, a, b)
     return a
 
@@ -87,7 +85,7 @@ def direct():
         return run(bin, "prepare-direct-cache-hit", "cache", link, digest, "settings",
                    "batch", "expected", data=f"dns:\n  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-range: {prefix}\n".encode(), code=code)
     outputs = []
-    for binary in (go, rs):
+    for binary in (debug, release):
         for path in ("batch", "expected"):
             Path(path).write_text("old")
         hit(binary, "wrong", "198.18.0.1/16", 4)
@@ -129,7 +127,7 @@ rules:
             Path("mock").write_text("#!/bin/sh\necho '" + banner + "' >&2\n")
             Path("mock").chmod(0o700)
             outputs = []
-            for binary in (go, rs):
+            for binary in (debug, release):
                 Path("runtime").write_text("old")
                 out = run(binary, "core-config-prepare", "./mock", "source", "runtime", code=code)
                 outputs.append((out, yaml.safe_load(Path("runtime").read_bytes())))
@@ -137,12 +135,12 @@ rules:
 
 
 def assets():
-    for variant, binary in (("go", go), ("rust", rs)):
+    for variant, binary in (("debug", debug), ("rust", release)):
         root = Path("root-" + variant)
         root.mkdir(mode=0o700)
         stage = root / ".core-apply.test"
         stage.mkdir(mode=0o700)
-        compare("core-assets", "handoff-id", root, stage, go)
+        compare("core-assets", "handoff-id", root, stage, debug)
         config = root / "config.yaml"
         original = b"rules:\n  - GEOSITE,local,DIRECT\n  - MATCH,DIRECT\n"
         config.write_bytes(original)
@@ -160,7 +158,7 @@ def assets():
         assert config.read_bytes() == b"other: value\n"
         config.write_bytes(original)
         call("activate", root, stage)
-        assert config.read_bytes() == (stage / "config.yaml").read_bytes()
+        assert config.read_bytes() == original
         call("rollback", root, stage)
         assert config.read_bytes() == original
         second = root / ".core-apply.next"
@@ -170,6 +168,72 @@ def assets():
         call("commit", root, second)
         call("check-live", root)
         assert (root / "GeoSite.dat").read_bytes() == b"preseeded"
+
+
+def separate_runtime():
+    lib = Path(__file__).resolve().parents[2] / "luci-app-asclash/rootfs/opt/clash/lib/asclash-core-assets.sh"
+    base = Path("separate").resolve()
+    base.mkdir(mode=0o700)
+    source = base / "config.yaml"
+    settings = base / "settings"
+    active = base / "runtime.yaml"
+    raw = b"""# retained editor comment
+defaults: &defaults {udp: true}
+listeners:
+  - {name: asclash-redir, type: redir, port: 123, custom: keep}
+  - {name: Local-Games, type: mixed, port: 7777, <<: *defaults}
+tun: {mtu: 1420, enable: false}
+dns: {enable: true, listen: '127.0.0.1:7874', nameserver: ['udp://127.0.0.1:1053']}
+x-fork: [a, b]
+rules: ['MATCH,DIRECT']""".replace(b"\n", b"\r\n")
+    source.write_bytes(raw)
+    def shell(stage, op):
+        subprocess.run(["sh", "-ec", '. "$1"; native_runtime="$2"; "$3" "$4"',
+                        "sh", lib, active, "native_runtime_" + op, stage], check=True)
+    for mode in ("tproxy", "tun", "mixed", "redirect_tproxy", "redirect_tun"):
+        settings.write_text(f"PROXY_MODE={mode}\nTUN_STACK=gvisor\n")
+        previous = active.read_bytes() if active.exists() else None
+        for attempt in ("rollback", "commit"):
+            stage = base / (mode + attempt)
+            stage.mkdir(mode=0o700)
+            run(release, "core-assets", "prepare-check", base, source, settings, stage)
+            assert (stage / "original.yaml").read_bytes() == raw
+            run(release, "core-assets", "activate", base, stage)
+            shell(stage, "publish")
+            doc = yaml.safe_load(active.read_bytes())
+            assert active.stat().st_mode & 0o077 == 0
+            assert doc["routing-mark"] == 2 and doc["rules"] == ["MATCH,DIRECT"]
+            assert doc["x-fork"] == ["a", "b"]
+            assert doc.get("tproxy-port") == (7894 if mode.endswith("tproxy") or mode == "mixed" else None)
+            if mode.endswith("tun") or mode == "mixed":
+                assert doc["tun"] == {"enable": True, "device": "clash-tun", "stack": "gvisor",
+                                      "mtu": 1420, "auto-route": False, "auto-redirect": False,
+                                      "auto-detect-interface": False}
+            else:
+                assert "tun" not in doc
+            listeners = {x["name"]: x for x in doc["listeners"]}
+            assert listeners["Local-Games"]["udp"] and listeners["Local-Games"]["port"] == 7777
+            assert ("asclash-redir" in listeners) == mode.startswith("redirect")
+            if mode.startswith("redirect"):
+                assert listeners["asclash-redir"]["port"] == 17893
+                assert listeners["asclash-redir"]["custom"] == "keep"
+            if attempt == "rollback":
+                shell(stage, "rollback")
+                assert (active.read_bytes() if active.exists() else None) == previous
+            run(release, "core-assets", attempt, base, stage)
+            assert source.read_bytes() == raw
+        live = base / "reload.yaml"
+        run(release, "core-assets", "prepare-live", base, active, live)
+        assert active.read_bytes() == live.read_bytes()
+        settings.write_text("PROXY_MODE=" + ("tun" if mode == "tproxy" else "tproxy"))
+        run(release, "core-assets", "prepare-live", base, active, live, code=1)
+        assert source.read_bytes() == raw and active.read_bytes() == live.read_bytes()
+    bad = base / "bad"
+    bad.mkdir()
+    source.write_bytes(raw.replace(b":7874", b":1053"))
+    run(release, "core-assets", "prepare-check", base, source, settings, bad, code=1)
+    assert active.read_bytes() == live.read_bytes() and not (bad / "config.yaml").exists()
+    print("Five runtime modes, source bytes, rollback, live reload and DNS rejection passed")
 
 
 def rebuild():
@@ -185,7 +249,7 @@ def rebuild():
     compare("stage-nft-rebuild", "mem", "classify", data=commands)
     Path("mem").write_text("MemAvailable: 22000 kB\n")
     large = b"add element inet clash direct_subnets { " + b"192.0.2.1, " * 11000 + b"192.0.2.2 }\n"
-    for binary in (go, rs):
+    for binary in (debug, release):
         run(binary, "stage-nft-rebuild", "mem", data=large, code=75)
     compare("stage-nft-rebuild", "mem", "classify", data=large)
     compare("verify-empty-grouped-policy", data=b'{"nftables":[]}', code=5)
@@ -215,7 +279,7 @@ def downloads():
         try:
             for route in ("list", "html", "empty"):
                 output = []
-                for variant, helper in (("go", go), ("rust", rs)):
+                for variant, helper in (("debug", debug), ("rust", release)):
                     base = Path(route + variant)
                     stage = base / "stage"
                     stage.mkdir(parents=True)
@@ -245,6 +309,7 @@ with TemporaryDirectory(dir="/tmp") as tmp:
     direct()
     previews()
     assets()
+    separate_runtime()
     rebuild()
     downloads()
     print("DIRECT, preview, asset and rebuild checks passed")

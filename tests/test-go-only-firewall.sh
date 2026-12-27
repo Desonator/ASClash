@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 helper="$work/cidr-intersect"
-"${GO_BIN:-go}" build -o "$helper" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
+sh "$root/tests/helpers/build-rust-helper.sh" "$helper"
 
 mkdir "$work/providers" "$work/runtime"
 printf '%s\n' 198.51.100.0/24 > "$work/providers/alpha.txt"
@@ -150,7 +150,7 @@ fi
 [ ! -s "$work/reuse-changed" ]
 printf '%s\n' 198.51.100.0/24 > "$work/providers/alpha.txt"
 
-# Run the real grouped generator and capture path using the production Go snapshot.
+# Run the real grouped generator and capture path using the production Rust snapshot.
 TEST_USE_GO_SNAPSHOT=1 TEST_GROUPED_CONFIG="$work/config" TEST_CAPTURE_SOURCES=1 \
     TEST_APPLY_GROUPED=1 ASCLASH_TEST_GO_HELPER="$helper" \
     sh "$root/tests/helpers/run-grouped-generator-fixture.sh" "$rules" \
@@ -177,4 +177,4 @@ if restart_unlocked || run_update_cycle update ready; then exit 1; fi
 grep -q '^blocked|config-changed|' "$work/runtime/asclash-config-parser.txt"
 cmp "$work/before" "$work/applied"
 cmp "$work/plain-before" "$work/plain-applied"
-echo 'Go-only startup, restart, update, provider readiness, rebuild and failure checks passed.'
+echo 'Rust-only startup, restart, update, provider readiness, rebuild and failure checks passed.'

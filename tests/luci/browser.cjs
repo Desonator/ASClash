@@ -218,6 +218,11 @@ async function settings(page) {
     assert.equal(await get('#proxy-mode-select').inputValue(), 'tun');
     assert.equal(await get('.asclash-settings-route>div span').last().textContent(), 'UDP → TUN');
     await click('.asclash-settings-nav button:nth-child(2)');
+    const policy = get('#block_encrypted_dns'), exemptions = get('#encrypted_dns_exempt_ips');
+    assert.equal(await policy.inputValue(), 'false');
+    assert(await exemptions.isHidden());
+    await policy.selectOption('tcp');
+    await exemptions.fill('192.0.2.4');
     await click('#block_quic');
     await click('#block_quic');
     assert(!(await get('#block_quic').isChecked()));
@@ -230,6 +235,9 @@ async function settings(page) {
     assert.equal(await page.evaluate(() => document.activeElement.id), 'asclash-direct-subnets');
     await click('#asclash-settings-apply .btn:last-child');
     assert.equal(await get('#proxy-mode-select').inputValue(), 'redirect_tproxy');
+    assert.equal(await policy.inputValue(), 'false');
+    assert.equal(await exemptions.inputValue(), '');
+    assert(await exemptions.isHidden());
     assert(!(await get('#block_quic').isChecked()));
     assert(await get('#mode_exclude').isChecked());
     assert(await get('#asclash-settings-apply .btn:last-child').isHidden());
@@ -281,12 +289,16 @@ async function diagnostics(page) {
     await page.locator('.asclash-diagnostics-toolbar input').click();
     await filter.click();
     assert(await dns.isVisible());
+    assert((await dns.textContent()).includes('TCP/853 · 8 / UDP/853 · 0'));
     assert(await page.locator('#asclash-diag-network').isHidden());
     await filter.click();
     await dns.locator('button').first().click();
     await page.waitForFunction(() =>
         document.querySelector('.asclash-diagnostics-probe-results')?.innerText.includes('TCP')
     );
+    assert.equal(await dns.locator('.asclash-diagnostics-probe-row').count(), 3);
+    assert.equal(await dns.locator('.asclash-diagnostics-probe-transport').count(), 3);
+    assert(!(await dns.textContent()).includes('127.0.0.1:5054'));
     await dns.locator('.asclash-diagnostics-help summary').click();
     await refresh.click();
     assert(await dns.locator('.asclash-diagnostics-help').evaluate((el) => el.open));
@@ -299,6 +311,14 @@ async function diagnostics(page) {
     await page.locator('.asclash-diagnostics-toolbar button').nth(1).click();
     assert(await page.evaluate(() => copied.length > 50));
     for (const width of widths) await layout(page, width);
+    const info = page.locator('.asclash-route-sample [data-tone=info]');
+    await info.waitFor();
+    await page.evaluate(() => (window.lanBlocked = 5));
+    await refresh.click();
+    await info.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.asclash-route-sample .alert-message').count(), 0);
+    await refresh.click();
+    await info.waitFor();
     await page.evaluate(() => (window.routeConflict = true));
     await refresh.click();
     const warning = page.locator('.asclash-route-sample .alert-message');

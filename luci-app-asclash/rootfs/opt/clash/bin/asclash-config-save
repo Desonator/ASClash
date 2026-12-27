@@ -21,7 +21,7 @@ content_revision() {
     printf '%s\n' "${digest%% *}"
 }
 
-# Keep the path-and-digest encoding in sync with sourceConfigRevision in Go.
+# Keep the path-and-digest encoding in sync with sourceConfigRevision in Rust.
 linked_revision() {
     local digest
     digest=$(printf '%s\000%s' "$1" "$2" | sha256sum) || return 1
@@ -80,7 +80,7 @@ validate_config() (
     local candidate_size
     candidate_size=$(wc -c < "$candidate") || exit 1
     if [ "$candidate_size" -ge 262144 ]; then
-        GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" config-memory-check "$candidate" || exit 23
+        "$CLASH_DIR/lib/grouped-go/cidr-intersect" config-memory-check "$candidate" || exit 23
     fi
     case "$scope" in
         core|full) ;;
@@ -89,18 +89,18 @@ validate_config() (
     esac
     [ "${3:-}" != normalize ] || publish_geo=true
 
+    record_validation_phase dns-checks
+    local dns_spec
+    . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
+    dns_spec=$(asclash_dns_spec "$candidate") || exit $?
     if [ "$publish_geo" = true ]; then
-        record_validation_phase dns-checks
-        local dns_spec
-        . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
-        dns_spec=$(asclash_dns_spec "$candidate") || exit $?
         asclash_dns_preflight "$dns_spec" || exit $?
     fi
 
     snapshot=$(mktemp -d /tmp/asclash-config-check.XXXXXX) || exit 1
     trap 'if [ -n "${core_asset_stage:-}" ]; then core_assets_discard; fi; rm -rf "$snapshot"' EXIT
     trap 'exit 1' HUP INT TERM
-    config_kind=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
+    config_kind=$("$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
         "$CLASH_DIR/bin/clash" "$candidate" "$snapshot/meow.yaml") || exit $?
     record_validation_phase core-checks
     case "$config_kind" in
@@ -116,8 +116,8 @@ validate_config() (
                 receiver="$ASCLASH_APPLY_ASSETS"
                 core_identity=$(core_assets_handoff_identity "$receiver") || exit 1
             fi
-            if [ "${3:-}" = normalize ]; then
-                GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" prepare-native-config \
+            if [ "${3:-}" = normalize ] && [ ! -f "$CLASH_DIR/lib/native-runtime" ]; then
+                "$CLASH_DIR/lib/grouped-go/cidr-intersect" prepare-native-config \
                     "$candidate" "$SETTINGS_FILE" "$candidate" || exit $?
             fi
             core_assets_prepare "$candidate" check || exit $?
@@ -127,7 +127,7 @@ validate_config() (
     esac
     [ "$scope" = full ] || exit 0
     record_validation_phase firewall-checks
-    if ! GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" read-firewall-config \
+    if ! "$CLASH_DIR/lib/grouped-go/cidr-intersect" read-firewall-config \
         "$snapshot" "$SETTINGS_FILE" "" /tmp/clash/direct-subnets.prepared < "$candidate"; then
         printf '%s\n' 'ASClash firewall could not prepare this configuration.' >&2
         exit 1
@@ -183,7 +183,23 @@ queue_status() {
     write_status queued
 }
 
-validate_direct_source_ports() {
+validate_settings() {
+    # Accept legacy booleans and individual IPv4 addresses only. Check before
+    # either file is replaced, including saves from outside the LuCI form.
+    awk -F= '
+        /^BLOCK_ENCRYPTED_DNS=/ {
+            if (++mode > 1 || NF != 2 || $2 !~ /^(true|false|tcp|udp)$/) exit 1
+        }
+        /^ENCRYPTED_DNS_EXEMPT_IPS=/ {
+            if (++list > 1 || NF != 2) exit 1
+            n = split($2, ips, ",")
+            for (i = 1; i <= n; i++) {
+                if (split(ips[i], parts, "[.]") != 4) exit 1
+                for (j = 1; j <= 4; j++)
+                    if (parts[j] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || parts[j] + 0 > 255) exit 1
+            }
+        }
+    ' "$1" || return 1
     # Older installed configurations may not have this setting.
     ! grep -q '^DIRECT_SOURCE_PORTS=' "$1" ||
         "$CLASH_DIR/lib/grouped-go/cidr-intersect" validate-direct-source-ports "$1"
@@ -222,7 +238,12 @@ save_pair() (
         result=conflict
         exit 1
     fi
-    validate_direct_source_ports "$settings_stage" || exit 1
+    validate_settings "$settings_stage" || exit 1
+    # A cached settings page from a previous build may still submit a rewritten YAML.
+    if [ -f "$CLASH_DIR/lib/native-runtime" ] && [ "$config_stage" != '-' ]; then
+        result=conflict
+        exit 1
+    fi
     if [ "$config_stage" = '-' ]; then
         mv -f "$settings_stage" "$SETTINGS_FILE" || exit 1
         result=done
@@ -272,7 +293,7 @@ if [ "${1:-}" = preview-fakeip-filter ]; then
     esac
     candidate="$1"
     shift
-    GOMAXPROCS=1 "$CLASH_DIR/lib/grouped-go/cidr-intersect" preview-fakeip-filter "$@" < "$candidate"
+    "$CLASH_DIR/lib/grouped-go/cidr-intersect" preview-fakeip-filter "$@" < "$candidate"
     exit $?
 fi
 
@@ -294,7 +315,7 @@ reload_policy_matches_live() {
 # Called by asclash-reload, which already holds the source and rules locks.
 if [ "${1:-}" = verify-live-reload-policy ]; then
     [ "$#" -eq 1 ] || exit 2
-    policy=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" fake-ip-policy < "$CONFIG_FILE") || exit 1
+    policy=$("$CLASH_DIR/lib/grouped-go/cidr-intersect" fake-ip-policy < "$CONFIG_FILE") || exit 1
     reload_policy_matches_live "$policy"
     exit $?
 fi
@@ -779,6 +800,8 @@ if [ "${1:-}" = source ]; then
             case "$2" in
                 profile-prepare)
                     [ "$#" -eq 3 ] && valid_stage "$3" "$CONFIG_FILE" || exit 2
+                    # Rust adds subscription headers only to the validated runtime.
+                    [ ! -f "$CLASH_DIR/lib/native-runtime" ] || exit 0
                     prepared=$(mktemp "$CONFIG_FILE.tmp-profile-XXXXXX") || exit 1
                     trap 'rm -f "$prepared"' EXIT
                     "$helper" config-source profile-prepare < "$3" > "$prepared" && mv -f "$prepared" "$3"
@@ -875,8 +898,8 @@ case "${1:-}" in
         helper="$CLASH_DIR/lib/grouped-go/cidr-intersect"
         . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
         asclash_dns_spec "$2" >/dev/null || exit $?
-        previous=$(GOMAXPROCS=1 GOGC=25 "$helper" fake-ip-policy < "$CONFIG_FILE") || exit 1
-        candidate=$(GOMAXPROCS=1 GOGC=25 "$helper" fake-ip-policy < "$2") || exit 1
+        previous=$("$helper" fake-ip-policy < "$CONFIG_FILE") || exit 1
+        candidate=$("$helper" fake-ip-policy < "$2") || exit 1
         [ "$previous" = "$candidate" ] || exit 3
         reload_policy_matches_live "$candidate" || exit $?
         ;;
@@ -912,7 +935,7 @@ case "${1:-}" in
             exit 3
         fi
         if [ "$target" = "$SETTINGS_FILE" ]; then
-            validate_direct_source_ports "$2" || exit 1
+            validate_settings "$2" || exit 1
         fi
         next=$(revision "$2") || exit 1
         if [ "$target" = "$CONFIG_FILE" ] && [ -L "$target" ]; then

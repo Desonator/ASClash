@@ -64,7 +64,6 @@ The script checks the firmware architecture against the package manager and sele
 | --- | --- |
 | `aarch64_cortex-a53` | ARM64, including the Redmi AX6S |
 | `arm_cortex-a7_neon-vfpv4` | ARMv7 |
-| `mipsel_24kc` | Little-endian MIPS, soft-float |
 | `x86_64` | AMD64, compatible build |
 
 **Check your router**
@@ -227,7 +226,7 @@ nft list table inet clash
 ip -4 rule show
 ```
 
-[Set preparation and nftables transaction](luci-app-asclash/src/cidr-intersect/README.md#pipeline)
+[Set preparation and nftables transaction](luci-app-asclash/src/helper/README.md#pipeline)
 
 </details>
 
@@ -284,7 +283,7 @@ Under Settings → Traffic that bypasses the core, add **Subnets** manually or u
 <details>
 <summary>⚙️ OpenWrt · GitHub import and cache</summary>
 
-Public GitHub file links include `blob`, `raw` and supported GitHub links through jsDelivr. ASClash reads IP-CIDR MRS with its built-in Go decoder. Each source has its own cached copy. Status shows the imported source lists, while the built-in service subnets are edited in Settings.
+Public GitHub file links include `blob`, `raw` and supported GitHub links through jsDelivr. ASClash reads IP-CIDR MRS with its built-in Rust decoder. Each source has its own cached copy. Status shows the imported source lists, while the built-in service subnets are edited in Settings.
 
 </details>
 
@@ -294,7 +293,7 @@ Public GitHub file links include `blob`, `raw` and supported GitHub links throug
 
 #### Client DNS and WAN DNS
 
-Forced DNS sends ordinary DNS requests from managed clients through the router, including requests from devices configured with another IPv4 resolver. A separate switch blocks DoT and DoQ on the standard port. Direct-access devices are exempt from this block.
+Forced DNS sends ordinary DNS requests from managed clients through the router, including requests from devices configured with another IPv4 resolver. A separate setting can block DoT, DoQ or both on port 853. Direct-access devices are exempt from this block.
 
 WAN DNS provides a local address for reaching WAN resolvers. The same DNS service handles direct-access devices. To use it from Mihomo, add the listener address to the relevant part of your YAML. Diagnostics shows listener status, upstream servers and the result of a test query.
 
@@ -303,7 +302,9 @@ WAN DNS provides a local address for reaching WAN resolvers. The same DNS servic
 
 <br>
 
-When Mihomo DNS is active, the service points dnsmasq at its listener and restores the previous DNS settings on a full stop. **Forced DNS** redirects eligible client IPv4 TCP/UDP requests to router port 53. **Block DoT and DoQ** blocks TCP/UDP 853 for managed LAN clients except direct-access devices. This option leaves HTTPS-based DoH untouched. Android can report a connectivity failure if its Private DNS hostname is configured in strict mode.
+When Mihomo DNS is active, the service points dnsmasq at its listener and restores the previous DNS settings on a full stop. **Forced DNS** redirects eligible client IPv4 TCP/UDP requests to router port 53. **Encrypted DNS blocking (port 853)** is disabled by default. You can block DoT (TCP), DoQ (UDP) or both for IPv4 LAN clients. Upgrades preserve an existing block on both protocols. Direct-access devices are exempt. This setting leaves DoH untouched.
+
+If Private DNS or a VPN stops working while blocking is enabled, check the TCP/853 and UDP/853 counters in Diagnostics. They cover all clients since the rules were installed. Reserve the affected device's IPv4 address in DHCP and add it to the port 853 exceptions. The device can then use external DNS outside the router's DNS filtering. Other proxy rules still apply.
 
 **WAN DNS** exposes a shared local listener using WAN resolvers. The same DNS service is used for direct-access devices. To use it from Mihomo, explicitly add `udp://127.0.0.1:1053` to the appropriate DNS list in your YAML. Port `1053` is the default.
 
@@ -405,7 +406,7 @@ The assistant uses domain rules and references to providers. Supported IPv4 fire
 <details>
 <summary>⚙️ OpenWrt · Fake-IP</summary>
 
-The [preview helper](luci-app-asclash/src/cidr-intersect/fakeip-preview.go) prepares a proposal for the LuCI editor. Viewing it leaves live nftables rules unchanged.
+The [preview helper](luci-app-asclash/src/helper/src/rules.rs) prepares a proposal for the LuCI editor. Viewing it leaves live nftables rules unchanged.
 
 </details>
 
@@ -437,7 +438,7 @@ For a custom **AX6S** template in Remnawave, set the device model to `AX6S`, ena
 <details>
 <summary>⚙️ OpenWrt · HTTP</summary>
 
-The [downloader](luci-app-asclash/src/cidr-intersect/config-source.go) uses the profile in `/opt/clash/.subscription-profile.json`. Hiding the card preserves delivery settings. Redact HWID and subscription URLs from shared reports.
+The [downloader](luci-app-asclash/src/helper/src/source.rs) uses the profile in `/opt/clash/.subscription-profile.json`. Hiding the card preserves delivery settings. Redact HWID and subscription URLs from shared reports.
 
 </details>
 
@@ -478,6 +479,10 @@ Overall status lists the issues currently detected. Waiting for provider files a
 Rule-list status refers to the latest preparation and application cycle. Service status, LAN traffic observations and list results update independently. When the traffic check has yet to observe new connections, the service status alone cannot establish whether interception is working.
 
 In **DNS listener checks**, select **Test DNS from the router**. ASClash queries `example.com` through the main dnsmasq, Mihomo DNS and WAN / DIRECT DNS when their listeners are available. UDP and TCP have separate results and timings. A reply may be cached or contain a Fake-IP address. To verify DNS interception, repeat the query from a LAN client and compare the firewall counters.
+
+**External DNS** shows the result of fresh TXT and SOA queries with randomized names. A resolver policy that rejects these lookups can give an inconclusive result. Diagnostics does not query the servers in the dnsmasq backup directly.
+
+After automatic failover to dnsmasq, ASClash checks external resolution. Diagnostics warns if verification fails. The watchdog retries and can restore forwarding to the core once it recovers.
 
 Open **Last configuration application** to see the recorded operation result, the latest firewall startup timings and the list status when it can be confirmed for that operation.
 
@@ -618,7 +623,7 @@ Use this section to find configuration files, understand when the firewall is re
 | `/opt/clash/bin/kernel-origin.json`, `/opt/clash/bin/.kernel-pending/` and `/opt/clash/.kernel-last-config.yaml` | Installed binary origin, pending candidate and draft, and a YAML backup from before the switch. |
 | `/tmp/clash/` | Generated sets, batches and reports for the running service. |
 
-LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published packages are built by the [GitHub Actions matrix](.github/workflows/build.yml). The [developer README](luci-app-asclash/src/cidr-intersect/README.md) describes the Go helper. Check scenarios are available in [`tests/`](tests/).
+LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published packages are built by the [GitHub Actions matrix](.github/workflows/build.yml). The [developer README](luci-app-asclash/src/helper/README.md) describes the Rust helper. Check scenarios are available in [`tests/`](tests/).
 
 </details>
 
@@ -627,7 +632,7 @@ LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published package
 
 <br>
 
-The Go helper `cidr-intersect` reads the firewall projection of the configuration and prepares lists and nftables batches. It merges adjacent IPv4 intervals within each set in nft output and keeps the source CIDRs for reporting. Shell handles procd, locking and policy application. The router does not need a Go compiler.
+The Rust helper `cidr-intersect` reads the firewall projection of the configuration and prepares lists and nftables batches. It merges adjacent IPv4 intervals within each set in nft output and keeps the source CIDRs for reporting. Shell handles procd, locking and policy application. The router does not need a Rust compiler.
 
 On a full start, the service validates the configuration, prepares the firewall and launches Mihomo through procd. It then verifies listeners and routes and points dnsmasq at the ready DNS listener. Providers that appear after the core launches are handled by a separate background cycle.
 

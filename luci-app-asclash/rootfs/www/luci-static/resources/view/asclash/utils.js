@@ -345,7 +345,9 @@ async function stageValidatedConfig(content, scope = 'core') {
         phase = _('Validating the configuration with the core');
         const result = await fs.exec(CONFIG_SAVE_HELPER, ['validate-config', tempPath, scope]);
         if (result.code !== 0) {
-            const detail = formatClashTestError(result.stdout, result.stderr);
+            const detail = result.code === 21
+                ? _('Choose another port for dns.listen. Port 1053 is reserved for WAN/DIRECT DNS. The previous configuration was retained.')
+                : formatClashTestError(result.stdout, result.stderr);
             await removeFile(tempPath);
             return { ok: false, detail: detail || _('unknown error') };
         }
@@ -669,10 +671,6 @@ async function detectMihomoArchitecture() {
     if (/^arm_(?:cortex-a|armv7)/.test(arch)) return 'armv7';
     if (/^arm_(?:arm1176|armv6)/.test(arch)) return 'armv6';
     if (/^arm_(?:arm9|armv5|xscale|fa526)/.test(arch)) return 'armv5';
-    if (/^mips64el(?:_|$)/.test(arch)) return 'mips64le';
-    if (/^mips64(?:_|$)/.test(arch)) return 'mips64';
-    if (/^mips(?:el)?_/.test(arch))
-        return (arch.startsWith('mipsel_') ? 'mipsle-' : 'mips-') + (arch.includes('hardfloat') ? 'hardfloat' : 'softfloat');
     return null;
 }
 

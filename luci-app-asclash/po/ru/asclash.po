@@ -2057,8 +2057,8 @@ msgstr "Обход Mihomo для устройств DIRECT"
 msgid "Firewall configuration parser"
 msgstr "Парсер конфигурации firewall"
 
-msgid "Go snapshot ready"
-msgstr "Снимок Go готов"
+msgid "Rust snapshot ready"
+msgstr "Снимок Rust готов"
 
 msgid "Shell fallback"
 msgstr "Резервный парсер Shell"
@@ -2066,8 +2066,8 @@ msgstr "Резервный парсер Shell"
 msgid "Application blocked"
 msgstr "Применение заблокировано"
 
-msgid "Go helper unavailable"
-msgstr "Помощник Go недоступен"
+msgid "Rust helper unavailable"
+msgstr "Помощник Rust недоступен"
 
 msgid "Could not create the snapshot directory"
 msgstr "Не удалось создать каталог снимка"
@@ -2093,8 +2093,8 @@ msgstr "Неподдерживаемый формат провайдера пр�
 msgid "Invalid DNS configuration value"
 msgstr "Недопустимое значение в настройках DNS"
 
-msgid "Go helper could not prepare the snapshot"
-msgstr "Помощник Go не смог подготовить снимок"
+msgid "Rust helper could not prepare the snapshot"
+msgstr "Помощник Rust не смог подготовить снимок"
 
 msgid "All eligible traffic intercepted"
 msgstr "Перехват всего подходящего трафика"
@@ -2227,6 +2227,30 @@ msgstr "«Проверить поддержку» проверяет firewall и
 
 msgid "Use OpenWrt settings leaves the firewall unchanged. After testing a new mode, confirm it within 45 seconds to save it."
 msgstr "«Как в OpenWrt» оставляет настройки firewall без изменений. Чтобы сохранить новый режим, подтвердите его в течение 45 секунд после пробного применения."
+
+msgid "Invalid encrypted DNS policy."
+msgstr "Недопустимый режим блокировки зашифрованного DNS."
+
+msgid "Enter individual IPv4 addresses separated by commas."
+msgstr "Укажите отдельные IPv4-адреса через запятую."
+
+msgid "Encrypted DNS blocking (port 853)"
+msgstr "Блокировка зашифрованного DNS (порт 853)"
+
+msgid "Blocking port 853 can interrupt Private DNS and VPN connections."
+msgstr "Блокировка порта 853 может нарушить работу частного DNS и VPN."
+
+msgid "Exempt IPv4 addresses (port 853 only)"
+msgstr "Исключения по IPv4 (только для порта 853)"
+
+msgid "Separate addresses with commas. Reserve each IP in DHCP. Proxy rules still apply."
+msgstr "Разделяйте адреса запятыми. Закрепите каждый IP за устройством в DHCP. Правила прокси сохранятся."
+
+msgid "Packets blocked since rules were installed"
+msgstr "Пакеты, заблокированные с момента установки правил"
+
+msgid "If Private DNS or a VPN fails, check the device IP exceptions in DNS settings."
+msgstr "Если частный DNS или VPN не работает, проверьте IP устройства в исключениях настроек DNS."
 
 msgid "Block DoT and DoQ (TCP/UDP 853)"
 msgstr "Блокировать DoT и DoQ (TCP/UDP 853)"
@@ -3187,8 +3211,8 @@ msgstr "Исходный порт принадлежит устройству, �
 msgid "Torrent example: if the client sends DHT or µTP from UDP port 6881, add 6881 (UDP). Outgoing TCP connections can use other local ports, so this does not bypass all torrent traffic."
 msgstr "Пример с торрентом: если клиент отправляет DHT или µTP с UDP-порта 6881, добавьте 6881 (UDP). Исходящие TCP-соединения могут использовать другие локальные порты, поэтому это не обходит весь торрент-трафик."
 
-msgid "The DNS listen port conflicts with another service. Check the WAN/DIRECT DNS port (1053 by default). The previous configuration was retained."
-msgstr "Порт прослушивания DNS конфликтует с другой службой. Проверьте порт WAN/DIRECT DNS (по умолчанию 1053). Прежняя конфигурация сохранена."
+msgid "Choose another port for dns.listen. Port 1053 is reserved for WAN/DIRECT DNS. The previous configuration was retained."
+msgstr "Укажите другой порт в dns.listen. Порт 1053 зарезервирован для DNS через WAN и устройств DIRECT. Прежняя конфигурация сохранена."
 
 msgid "Not enough available RAM to validate this configuration safely. The previous configuration was retained."
 msgstr "Недостаточно свободной оперативной памяти для безопасной проверки конфига. Прежняя конфигурация сохранена."
@@ -3352,8 +3376,8 @@ msgstr "Не удалось применить или удалить перву�
 msgid "Application failed. Could not prepare the rollback. Check the system log."
 msgstr "Не удалось применить конфигурацию и подготовить откат. Проверьте системный журнал."
 
-msgid "Reading firewall settings with the Go helper"
-msgstr "Чтение настроек файрвола через Go"
+msgid "Reading firewall settings with the Rust helper"
+msgstr "Чтение настроек файрвола через Rust"
 
 msgid "Waiting for the firewall lock"
 msgstr "Ожидание блокировки файрвола"
@@ -3400,11 +3424,11 @@ msgstr "Подготовка набора IP-CIDR"
 msgid "Intersecting CIDR lists"
 msgstr "Пересечение списков CIDR"
 
-msgid "Intersecting CIDR lists with the Go helper"
-msgstr "Пересечение списков CIDR через Go"
+msgid "Intersecting CIDR lists with the Rust helper"
+msgstr "Пересечение списков CIDR через Rust"
 
-msgid "Finalizing grouped rules with the Go helper"
-msgstr "Завершение сборки правил AND через Go"
+msgid "Finalizing grouped rules with the Rust helper"
+msgstr "Завершение сборки правил AND через Rust"
 
 msgid "Applying grouped rules to nftables"
 msgstr "Применение правил AND в nftables"
@@ -3418,8 +3442,8 @@ msgstr "Проверка правил AND для nftables"
 msgid "Generating grouped nftables rules"
 msgstr "Формирование правил AND для nftables"
 
-msgid "Generating grouped nftables rules with the Go helper"
-msgstr "Формирование правил AND для nftables через Go"
+msgid "Generating grouped nftables rules with the Rust helper"
+msgstr "Формирование правил AND для nftables через Rust"
 
 msgid "Filtering provider entries"
 msgstr "Фильтрация записей провайдера"
@@ -3555,6 +3579,33 @@ msgstr "Не удалось восстановить состояние служ
 
 msgid "DNS forwarding loop"
 msgstr "Петля перенаправления DNS"
+
+msgid "External DNS"
+msgstr "Внешний DNS"
+
+msgid "Fresh lookup succeeded"
+msgstr "Получен ответ на новый запрос"
+
+msgid "External lookup failed"
+msgstr "Внешний запрос не прошёл"
+
+msgid "Inconclusive DNS reply"
+msgstr "По ответу нельзя определить доступность DNS"
+
+msgid "External DNS failed on all tested active listeners"
+msgstr "Внешний DNS недоступен на всех проверенных активных портах"
+
+msgid "External DNS failed on some active listeners"
+msgstr "Внешний DNS недоступен на части активных портов"
+
+msgid "Restored dnsmasq could not resolve external names"
+msgstr "После восстановления dnsmasq не разрешает внешние имена"
+
+msgid "Could not verify restored DNS"
+msgstr "Не удалось проверить DNS после восстановления"
+
+msgid "UDP and TCP timings may include cached or Fake-IP answers. External DNS uses fresh TXT and SOA queries. Test interception from a LAN client."
+msgstr "Время ответа по UDP и TCP может учитывать кэш или Fake-IP. Для проверки внешнего DNS используются новые запросы TXT и SOA. Перехват проверяйте с устройства в локальной сети."
 
 msgid "DNS listener checks"
 msgstr "Проверка DNS-слушателей"
@@ -4089,3 +4140,15 @@ msgstr "Обновите диагностику, чтобы проверить �
 
 msgid "Check the priority of VPN and Multi-WAN rules. A client route can bypass ASClash even when its routing tables are present."
 msgstr "Проверьте приоритет правил VPN и Multi-WAN. Трафик клиента может идти в обход ASClash даже при наличии его таблиц маршрутизации."
+
+msgid "New Fake-IP packets blocked since the previous check: %d"
+msgstr "Новых блокировок Fake-IP с прошлой проверки: %d"
+
+msgid "Blocked Fake-IP packets from LAN: %d, from router: %d"
+msgstr "Заблокировано пакетов Fake-IP от клиентов LAN: %d, от роутера: %d"
+
+msgid "First sample. Refresh to check for new blocks."
+msgstr "Первый замер. Обновите диагностику для проверки новых блокировок."
+
+msgid "No new Fake-IP blocks since the previous check."
+msgstr "С прошлой проверки новых блокировок Fake-IP нет."
