@@ -376,7 +376,9 @@ input[type=checkbox]:checked::after {content:"✓"!important}
         const surface = await root.evaluate((el) =>
             getComputedStyle(el).getPropertyValue('--asc-surface').trim()
         );
-        assert.equal(surface, dark ? '#1b2533' : '#fff');
+        assert.equal(surface, dark ? '#192534' : '#fff');
+        const accent = await root.evaluate(el => getComputedStyle(el).getPropertyValue('--asc-accent').trim());
+        assert.equal(accent, dark ? '#94bdff' : '#2056c4');
         if (name === 'config' || name === 'log') {
             const label = await root.locator('.asc-expand').getAttribute('aria-label');
             assert.equal(label, language === 'ru' ? 'На весь экран' : 'Full screen');

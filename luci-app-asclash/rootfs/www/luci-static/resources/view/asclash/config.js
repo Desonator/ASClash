@@ -1223,15 +1223,15 @@ return view.extend({
         }
         const style = E('style', {}, view_asclash_utils.viewStyles('.asclash-config', '.asclash-config-card', light) + `
                 .asclash-config {
-                    --cfg-card:${light ? '#fff' : '#1b2533'};
-                    --cfg-ink:${light ? '#172639' : '#eff5ff'};
-                    --cfg-sub:${light ? '#52657c' : '#acbdd3'};
-                    --cfg-edge:${light ? '#dce4ee' : '#38495e'};
-                    --cfg-bg:${light ? '#f2f5fa' : '#101925'};
-                    --cfg-blue:${light ? '#225ac9' : '#8abaff'};
-                    --cfg-green:${light ? '#087654' : '#60dcb3'};
-                    --cfg-purple:${light ? '#7650c8' : '#c3aaff'};
-                    --cfg-warn:${light ? '#945200' : '#ffca72'};
+                    --cfg-card:var(--asc-surface);
+                    --cfg-ink:var(--asc-text);
+                    --cfg-sub:var(--asc-muted);
+                    --cfg-edge:var(--asc-border);
+                    --cfg-bg:var(--asc-bg);
+                    --cfg-blue:var(--asc-accent);
+                    --cfg-green:var(--asc-ok);
+                    --cfg-purple:var(--asc-purple);
+                    --cfg-warn:var(--asc-warn);
                     container:as-config / inline-size;min-width:0;overflow-wrap:anywhere;
                     color:var(--cfg-ink);
                 }
@@ -1243,14 +1243,14 @@ return view.extend({
                 .asclash-config h2 { font:var(--asc-title); }
                 .asclash-config .cbi-section-descr { color:var(--cfg-sub); }
                 .asclash-config :is(select,.cbi-input-text) {
-                    box-sizing:border-box;max-width:100%;min-width:0;min-height:32px;
+                    box-sizing:border-box;max-width:100%;min-width:0;min-height:36px;
                     padding:5px 10px;background:var(--cfg-card);color:var(--cfg-ink);
                     border:1px solid var(--cfg-edge);border-radius:9px;box-shadow:none;text-shadow:none;
-                    font:500 13px/1.35 system-ui,sans-serif;
+                    font:500 14px/1.35 system-ui,sans-serif;
                 }
                 .asclash-config :is(button,input,select,summary):focus-visible { outline:2px solid var(--cfg-blue);outline-offset:2px; }
                 .asclash-config :is(button,input,select):disabled { opacity:.55;cursor:default; }
-                .asclash-config .btn.cbi-button-action { background:#235cce;color:#fff;border-color:transparent; }
+                .asclash-config .btn.cbi-button-action { background:#225aca;color:#fff;border-color:transparent; }
                 .asclash-config .asclash-config-top,.asclash-config-heading,.asclash-config-service,
                 .asclash-editor-header,.asclash-config-buttons {
                     display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;
@@ -1312,7 +1312,7 @@ return view.extend({
                 .asc-yaml-panel summary small { float:right;color:var(--cfg-sub);font:12px/1.5 system-ui; }
                 .asc-yaml-tools { display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;margin:5px 0; }
                 .asc-yaml-tools input { flex:1 1 140px;min-width:0;border-radius:7px;padding:5px 8px;border:1px solid var(--asc-border);background:var(--asc-surface);color:var(--asc-text); }
-                .asc-yaml-tools .btn[aria-pressed=true] { color:white;background:#245bcc; }
+                .asc-yaml-tools .btn[aria-pressed=true] { color:white;background:#225aca; }
                 .asclash-config dialog.asc-yaml-diff { width:min(94vw,1100px);max-height:85dvh;overflow:auto;border-radius:10px;background:var(--asc-surface);color:var(--asc-text);border:1px solid var(--asc-border); }
                 .asc-yaml-diff::backdrop { background:#10192599; }
                 .asc-yaml-panes { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px;margin-top:10px; }

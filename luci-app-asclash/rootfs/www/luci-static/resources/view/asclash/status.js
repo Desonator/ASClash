@@ -560,15 +560,15 @@ return view.extend({
         const _light = view_asclash_utils.isLightTheme();
         const style = E('style', {}, view_asclash_utils.viewStyles('.asclash-status', ':is(.asclash-service,.asclash-kernel,.asclash-smart,.asclash-firewall-card)', _light) + `
             .asclash-status {
-                --st-card:${_light ? '#fff' : '#1b2533'};
-                --st-ink:${_light ? '#172639' : '#eff5ff'};
-                --st-sub:${_light ? '#52657c' : '#acbdd3'};
-                --st-edge:${_light ? '#dce4ee' : '#38495e'};
-                --st-bg:${_light ? '#f2f5fa' : '#101925'};
-                --st-blue:${_light ? '#225ac9' : '#8abaff'};
-                --st-green:${_light ? '#087654' : '#60dcb3'};
-                --st-purple:${_light ? '#7650c8' : '#c3aaff'};
-                --st-red:${_light ? '#ad263d' : '#ff9dab'};
+                --st-card:var(--asc-surface);
+                --st-ink:var(--asc-text);
+                --st-sub:var(--asc-muted);
+                --st-edge:var(--asc-border);
+                --st-bg:var(--asc-bg);
+                --st-blue:var(--asc-accent);
+                --st-green:var(--asc-ok);
+                --st-purple:var(--asc-purple);
+                --st-red:var(--asc-error);
                 color:var(--st-ink);
                 min-width:0;container:as-status / inline-size;
             }
@@ -578,15 +578,15 @@ return view.extend({
             }
             .asclash-status h2 { font:var(--asc-title); }
             .asclash-status :is(select,input[type=text]) {
-                min-height:32px;min-width:0;max-width:100%;box-sizing:border-box;
+                min-height:36px;min-width:0;max-width:100%;box-sizing:border-box;
                 border:1px solid var(--st-edge);border-radius:9px;padding:5px 10px;
                 color:var(--st-ink);background:var(--st-card);text-shadow:none;box-shadow:none;
-                font:500 13px/1.3 system-ui,sans-serif;white-space:normal;overflow-wrap:anywhere;
+                font:500 14px/1.3 system-ui,sans-serif;white-space:normal;overflow-wrap:anywhere;
             }
             .asclash-status :focus-visible { outline:2px solid var(--st-blue);outline-offset:2px; }
             .asclash-status .asclash-kernel-actions button:first-child:not(.asc-reinstall),
             .asclash-status .asclash-service-head > .btn {
-                background:#235cce;color:white;border-color:transparent;
+                background:#225aca;color:white;border-color:transparent;
             }
             .asclash-status .asclash-service-head,.asclash-status .asclash-smart-head,
             .asclash-status .asclash-card-heading { display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0; }
