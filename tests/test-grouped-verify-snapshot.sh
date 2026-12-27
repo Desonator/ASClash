@@ -4,7 +4,7 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 script="$root/tools/grouped-and/grouped-and-verify-snapshot.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-ASCLASH_PROVIDER_GO_HELPER="$work/cidr-intersect"
+ASCLASH_PROVIDER_GO_HELPER="$work/asclash-helper"
 export ASCLASH_PROVIDER_GO_HELPER
 sh "$root/tests/helpers/build-rust-helper.sh" "$ASCLASH_PROVIDER_GO_HELPER"
 d="$work/source"

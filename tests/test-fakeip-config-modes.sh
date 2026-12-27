@@ -14,9 +14,9 @@ extract_function() {
 	' "$RULES_SCRIPT"
 }
 
-sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/cidr-intersect"
+sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/asclash-helper"
 check_fake_ip() {
-	"$TEST_DIR/cidr-intersect" read-firewall-config "$TEST_DIR" < "$1" || return 1
+	"$TEST_DIR/asclash-helper" read-firewall-config "$TEST_DIR" < "$1" || return 1
 	cat "$TEST_DIR/fake-ip"
 }
 

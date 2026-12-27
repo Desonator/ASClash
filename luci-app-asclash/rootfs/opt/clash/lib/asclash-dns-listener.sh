@@ -97,7 +97,7 @@ asclash_dns_spec() {
                 awk '$3 == "inet" { split($4, address, "/"); print address[1] }')
         fi
     fi
-    spec=$("$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener config "$1" "$port" "$addresses" "$local_addresses") || return 1
+    spec=$("$CLASH_DIR/lib/asclash-helper" dns-listener config "$1" "$port" "$addresses" "$local_addresses") || return 1
     case "$spec" in
         reserved\|1053)
             printf '%s\n' 'Port 1053 is reserved for WAN/DIRECT DNS. Choose a different dns.listen port.' >&2
@@ -181,7 +181,7 @@ asclash_dns_preflight() {
     probes=$(asclash_dns_socket_table preflight "$host" "$port" "$pid") || rc=$?
     if [ "$rc" -eq 0 ]; then
         for proto in $probes; do
-            if ! "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener probe "$proto" "$host" "$port" 2>/dev/null; then
+            if ! "$CLASH_DIR/lib/asclash-helper" dns-listener probe "$proto" "$host" "$port" 2>/dev/null; then
                 rc=21
                 break
             fi

@@ -4,7 +4,7 @@ TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 RULES_SCRIPT="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/cidr-intersect"
+sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/asclash-helper"
 awk '
   /^extract_subscription_ips\(\) \{/ { active=1 }
   active && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{/ && $0 !~ /^extract_subscription_ips\(\) \{/ { exit }
@@ -39,14 +39,14 @@ printf 'one|first|10\ntwo|second|20\n' > "$TEST_DIR/providers-expected"
 if firewall_config_snapshot='' extract_proxy_providers; then exit 1; fi
 mkdir "$TEST_DIR/snapshot"
 firewall_config_snapshot="$TEST_DIR/snapshot"
-"$TEST_DIR/cidr-intersect" read-firewall-config "$TEST_DIR/snapshot" < "$CONFIG_FILE"
+"$TEST_DIR/asclash-helper" read-firewall-config "$TEST_DIR/snapshot" < "$CONFIG_FILE"
 extract_proxy_providers > "$TEST_DIR/providers-actual"
 cmp "$TEST_DIR/providers-expected" "$TEST_DIR/providers-actual"
 sed -n -e '/^extract_servers_from_subscription() {/,/^}/p' \
     -e '/^parsed_provider_cache() {/,/^}/p' "$RULES_SCRIPT" |
     sed "s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/parser"
 . "$TEST_DIR/parser"
-ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/cidr-intersect"
+ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/asclash-helper"
 printf '%s\n' 'vless://token@one.example:443' 'vmess://token@two.example?param' \
     'ss://token@three.example:443' 'trojan://token@four.example:443' \
     'vless://token@host.example:443?redirect=https://a@ignored.example:1234' \
@@ -283,7 +283,7 @@ if cache_subscription_ips; then exit 1; fi
 cmp "$TEST_DIR/cache-before" "$SUBSCRIPTION_CACHE_FILE"
 [ -d "$SUBSCRIPTION_LOCK_FILE" ]
 printf '%s\n' 'proxy-providers: {}' > "$CONFIG_FILE"
-"$TEST_DIR/cidr-intersect" read-firewall-config "$TEST_DIR/snapshot" < "$CONFIG_FILE"
+"$TEST_DIR/asclash-helper" read-firewall-config "$TEST_DIR/snapshot" < "$CONFIG_FILE"
 cache_subscription_ips
 [ ! -s "$SUBSCRIPTION_CACHE_FILE" ]
 printf '%s\n' 'Subscription DNS deduplication and incomplete-source checks passed.'

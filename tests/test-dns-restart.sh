@@ -306,14 +306,14 @@ rm -f "$DNS_COLD_RETRY" "$DNS_HEALTH_FILE"
 (
     eval "$(sed -n '/^validate_restart_config() (/,/^)/p' "$script")"
     CLASH_DIR="$work"; CLASH_BIN="$work/bin-core"; SETTINGS_FILE="$work/restart-settings"
-    mkdir -p "$work/lib/grouped-go"
-    cat > "$work/lib/grouped-go/cidr-intersect" <<'MOCK'
+    mkdir -p "$work/lib"
+    cat > "$work/lib/asclash-helper" <<'MOCK'
 #!/bin/sh
 [ "$1" = core-config-prepare ] && [ "$2" = "$EXPECTED_BIN" ] || exit 1
 [ "$RESTART_KIND" != meow ] || cp "$3" "$4"
 printf '%s\n' "$RESTART_KIND"
 MOCK
-    chmod +x "$work/lib/grouped-go/cidr-intersect"
+    chmod +x "$work/lib/asclash-helper"
     EXPECTED_BIN="$CLASH_BIN"; export EXPECTED_BIN
     printf '%s\n' 'PROXY_MODE=mixed' > "$SETTINGS_FILE"
     printf '%s\n' 'mode: rule' > "$work/config.yaml"
@@ -405,8 +405,8 @@ cmp "$work/expected" "$work/calls"
             *) return 1 ;;
         esac
     }
-    mkdir -p "$CLASH_DIR/lib/grouped-go"
-    cat > "$CLASH_DIR/lib/grouped-go/cidr-intersect" <<'EOF'
+    mkdir -p "$CLASH_DIR/lib"
+    cat > "$CLASH_DIR/lib/asclash-helper" <<'EOF'
 #!/bin/sh
 case "$1 $2 $3 $4" in
     'dns-listener ready 53 127.0.0.1') : ;;
@@ -416,7 +416,7 @@ case "$1 $2 $3 $4" in
     *) exit 1 ;;
 esac
 EOF
-    chmod +x "$CLASH_DIR/lib/grouped-go/cidr-intersect"
+    chmod +x "$CLASH_DIR/lib/asclash-helper"
     ip() {
         [ "$*" = '-o -4 addr show' ] && [ "${IP_READ_FAIL:-false}" = false ] || return 1
         printf '%s\n' '1: lo inet 127.0.0.1/8 scope host lo' \

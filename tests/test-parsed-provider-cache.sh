@@ -15,19 +15,19 @@ extract_function() {
     done
 } | sed -e 's@/tmp/clash@'"$TEST_DIR"'/runtime@g' \
     -e 's@/opt/clash/lst/mrs_cache@'"$TEST_DIR"'/persistent@g' \
-    -e "s@/opt/clash/lib/grouped-go@$TEST_DIR@g" > "$TEST_DIR/functions"
-sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/cidr-intersect.real"
+    -e "s@/opt/clash/lib@$TEST_DIR@g" > "$TEST_DIR/functions"
+sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/asclash-helper.real"
 . "$TEST_DIR/functions"
 ASCLASH_PROFILE_FILE=""
 warn() { printf '%s\n' "$*" >&2; }
 mkdir -p "$TEST_DIR/a" "$TEST_DIR/b" "$TEST_DIR/runtime"
 # Stub native MRS decoding so failures and source replacement are deterministic.
 # All text extraction still runs through the real Rust helper.
-cat > "$TEST_DIR/cidr-intersect" <<'EOF'
+cat > "$TEST_DIR/asclash-helper" <<'EOF'
 #!/bin/sh
 case "${1:-}:${2:-}:${3:-}" in
     parse-list:mrs:ipcidr) ;;
-    *) exec "$TEST_DIR/cidr-intersect.real" "$@" ;;
+    *) exec "$TEST_DIR/asclash-helper.real" "$@" ;;
 esac
 echo call >> "$TEST_DIR/calls"
 case "$(cat "$4")" in
@@ -37,7 +37,7 @@ case "$(cat "$4")" in
     *) cat "$4" > "$5" ;;
 esac
 EOF
-chmod +x "$TEST_DIR/cidr-intersect"
+chmod +x "$TEST_DIR/asclash-helper"
 ASCLASH_OPERATION_LOCK_HELD=true
 printf '%s\n' '10.0.0.0/24' > "$TEST_DIR/a/same.mrs"
 printf '%s\n' '20.0.0.0/24' > "$TEST_DIR/b/same.mrs"
@@ -61,13 +61,13 @@ printf '%s\n' '192.0.2.1/32' '192.0.2.1/32' invalid > "$TEST_DIR/expected"
 parse "$TEST_DIR/classical.yaml" classical > "$TEST_DIR/result"
 cmp "$TEST_DIR/expected" "$TEST_DIR/result"
 
-mv "$TEST_DIR/cidr-intersect" "$TEST_DIR/cidr-intersect.saved"
+mv "$TEST_DIR/asclash-helper" "$TEST_DIR/asclash-helper.saved"
 printf '%s\n' '198.51.100.0/24' > "$TEST_DIR/parse-failure.txt"
 before=$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)
 if parse "$TEST_DIR/parse-failure.txt" ipcidr > "$TEST_DIR/result"; then exit 1; fi
 [ ! -s "$TEST_DIR/result" ]
 [ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$before" ]
-mv "$TEST_DIR/cidr-intersect.saved" "$TEST_DIR/cidr-intersect"
+mv "$TEST_DIR/asclash-helper.saved" "$TEST_DIR/asclash-helper"
 # Behavior and content both invalidate, including same-length replacements.
 if parse "$TEST_DIR/a/same.mrs" classical > "$TEST_DIR/result"; then exit 1; fi
 [ ! -s "$TEST_DIR/result" ]
@@ -146,15 +146,15 @@ if parse "$TEST_DIR/mutate.mrs" > "$TEST_DIR/result"; then exit 1; fi
 ASCLASH_PROFILE_FILE="$TEST_DIR/profile"
 profile_now_ms() { printf '1\n'; }
 printf '%s\n' '10.9.0.0/24' > "$TEST_DIR/error.txt"
-mv "$TEST_DIR/cidr-intersect" "$TEST_DIR/cidr-intersect.saved"
-cat > "$TEST_DIR/cidr-intersect" <<'EOF'
+mv "$TEST_DIR/asclash-helper" "$TEST_DIR/asclash-helper.saved"
+cat > "$TEST_DIR/asclash-helper" <<'EOF'
 #!/bin/sh
 printf '%s\n' partial
 exit 1
 EOF
-chmod +x "$TEST_DIR/cidr-intersect"
+chmod +x "$TEST_DIR/asclash-helper"
 if parse "$TEST_DIR/error.txt" ipcidr > "$TEST_DIR/result"; then exit 1; fi
-mv -f "$TEST_DIR/cidr-intersect.saved" "$TEST_DIR/cidr-intersect"
+mv -f "$TEST_DIR/asclash-helper.saved" "$TEST_DIR/asclash-helper"
 [ ! -s "$TEST_DIR/result" ]
 [ "$(find "$TEST_DIR/runtime/parsed_provider_cache" -name '*.parsed' | wc -l)" -eq "$before" ]
 parse "$TEST_DIR/error.txt" ipcidr > /dev/null

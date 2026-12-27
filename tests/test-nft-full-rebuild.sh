@@ -7,9 +7,9 @@ mkdir -p "$work/bin" "$work/state"
 sed '/^case "$1" in$/,$d' "$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules" |
     sed -e "s@/tmp/clash@$work/state@g" -e "s@/var/run/asclash-rules.flock@$work/state/operation.flock@g" \
         -e "s@/opt/clash/direct-subnets-cache.json@$work/state/direct-subnets-cache.json@g" \
-        -e "s@/opt/clash/lib/grouped-go@$work/bin@g" \
+        -e "s@/opt/clash/lib@$work/bin@g" \
         -e "s@/opt/clash/lib/asclash-dns-listener.sh@$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh@g" > "$work/functions"
-sh "$root/tests/helpers/build-rust-helper.sh" "$work/bin/cidr-intersect"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/bin/asclash-helper"
 cat > "$work/bin/nft" <<'EOF'
 #!/bin/sh
 batch=""
@@ -85,18 +85,18 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     command nft add set inet clash proxy_servers "{ type ipv4_addr; flags interval; auto-merge; }"
     command nft add element inet clash direct_subnets "{ 198.18.0.0/15 }"
     command nft add element inet clash proxy_servers "{ 192.0.2.1 }"
-    batch_generation=$("$w/bin/cidr-intersect" nft-generation)
+    batch_generation=$("$w/bin/asclash-helper" nft-generation)
     {
         printf "%s\n" "set direct_subnets"
         awk "BEGIN { for (i=0; i<1024; i++) printf \"%.0f %.0f\\n\", 3323068416+i*4, 3323068417+i*4 }"
         printf "%s\n" "4294967295 4294967295" "set proxy_servers"
-    } | "$w/bin/cidr-intersect" apply-nft-set-update "$batch_generation"
+    } | "$w/bin/asclash-helper" apply-nft-set-update "$batch_generation"
     command nft list set inet clash direct_subnets | grep -Fq "198.18.15.252"
     command nft list set inet clash direct_subnets | grep -Fq "255.255.255.255"
     if command nft list set inet clash proxy_servers | grep -q "elements"; then exit 1; fi
-    batch_generation=$("$w/bin/cidr-intersect" nft-generation)
+    batch_generation=$("$w/bin/asclash-helper" nft-generation)
     if printf "%s\n" "set direct_subnets" "set fakeip_whitelist" |
-        "$w/bin/cidr-intersect" apply-nft-set-update "$batch_generation" 2>"$w/batch-rejected"; then
+        "$w/bin/asclash-helper" apply-nft-set-update "$batch_generation" 2>"$w/batch-rejected"; then
         echo "Invalid set update committed despite a missing set" >&2; exit 1
     fi
     grep -Fq "nft set transaction rejected" "$w/batch-rejected"
@@ -629,10 +629,10 @@ for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
         exit 1
     fi
     command nft -j -s -t list table inet clash > "$w/empty-grouped.json"
-    "$w/bin/cidr-intersect" verify-empty-grouped-policy < "$w/empty-grouped.json"
+    "$w/bin/asclash-helper" verify-empty-grouped-policy < "$w/empty-grouped.json"
     command nft add rule inet clash CLASH_GROUPED counter
     command nft -j -s -t list table inet clash > "$w/empty-grouped.json"
-    if "$w/bin/cidr-intersect" verify-empty-grouped-policy < "$w/empty-grouped.json"; then exit 1; fi
+    if "$w/bin/asclash-helper" verify-empty-grouped-policy < "$w/empty-grouped.json"; then exit 1; fi
     printf "previous-plain\n" > "$FAKEIP_WHITELIST_DIGEST_FILE"
     PROXY_MODE=tproxy
     if INTERRUPT_AFTER_COMMIT=true apply_nft_rules_impl "" 198.18.0.0/15 whitelist; then

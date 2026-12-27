@@ -25,7 +25,7 @@ for function in get_wan_interface get_auto_wan_interfaces get_excluded_interface
     force_dns_confirmed_lan_device force_dns_wan_exclusions; do
     sed -n "/^$function() {/,/^}/p" "$runtime/bin/clash-rules"
 done | sed -e "s@/opt/clash/lib/asclash-dns-listener.sh@$runtime/lib/asclash-dns-listener.sh@" \
-    -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@" > "$work/functions"
+    -e "s@/opt/clash/lib/asclash-helper@$work/helper@" > "$work/functions"
 
 unshare -Urn sh -eu -c '
     . "$1/functions"

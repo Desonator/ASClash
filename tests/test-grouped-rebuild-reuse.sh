@@ -35,7 +35,7 @@ echo 'Grouped rebuild reuse tests passed.'
 
 # A failed application must be retried even when the generation digest is unchanged.
 sed -n -e '/^grouped_atomic_refresh_enabled() {/,/^}/p' -e '/^grouped_policy_drift_confirmed() {/,/^}/p' -e '/^run_update_cycle() {/,/^}/p' "$rules" |
-    sed "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/update"
+    sed "s@/opt/clash/lib/asclash-helper@$work/helper@g" > "$work/update"
 . "$work/update"
 GROUPED_FAKEIP_DIGEST_FILE="$work/generated"
 GROUPED_FAKEIP_APPLIED_DIGEST_FILE="$work/applied"

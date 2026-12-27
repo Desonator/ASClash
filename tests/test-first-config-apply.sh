@@ -5,7 +5,7 @@ SOURCE=luci-app-asclash/rootfs/opt/clash/bin/asclash-config-save
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 export ROOT="$work/clash"
-mkdir -p "$ROOT/bin" "$ROOT/lib/grouped-go" "$work/bin"
+mkdir -p "$ROOT/bin" "$ROOT/lib" "$work/bin"
 export PATH="$work/bin:$PATH"
 chmod 700 "$work"
 sed -e "s|^CLASH_DIR=/opt/clash$|CLASH_DIR=$ROOT|" \
@@ -25,7 +25,7 @@ core_assets_handoff_identity() { test -d "$1" && echo test-core; }
 core_assets_offer() { mv "$core_asset_stage" "$1/ready" && core_asset_stage=""; }
 core_assets_prepare() { core_asset_stage="$ROOT/bootstrap"; mkdir -p "$core_asset_stage"; cp "$1" "$core_asset_stage/config.yaml" && ! grep -q '^bad:' "$1"; }
 SH
-cat > "$ROOT/lib/grouped-go/cidr-intersect" <<'SH'
+cat > "$ROOT/lib/asclash-helper" <<'SH'
 #!/bin/sh
 case "$1" in core-config-prepare) echo native;; esac
 SH
@@ -61,7 +61,7 @@ case "$1" in
     *) exit 2 ;;
 esac
 SH
-chmod +x "$work/service" "$work/bin/ubus" "$work/bin/jsonfilter" "$ROOT/lib/grouped-go/cidr-intersect"
+chmod +x "$work/service" "$work/bin/ubus" "$work/bin/jsonfilter" "$ROOT/lib/asclash-helper"
 run() {
     name=$1; data=$2; failure=$3; expect=$4
     rm -f "$ROOT/config.yaml" "$ROOT/running" "$ROOT/service-actions"

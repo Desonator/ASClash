@@ -18,7 +18,7 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/opt/clash/bin/asclash-bypass-dns@$work/bin/bypass-dns@g" \
     -e "s@/opt/clash/lib/yaml-scalar.sh@$work/yaml-scalar.sh@g" \
     -e "s@/opt/clash/lib/asclash-dns-listener.sh@$work/asclash-dns-listener.sh@g" \
-    -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/bin/provider-helper@g" \
+    -e "s@/opt/clash/lib/asclash-helper@$work/bin/provider-helper@g" \
     -e "s@/tmp/asclash-wan-provider-update.lock@$work/lock@g" \
     -e "s@/var/run/asclash-wan-provider-update.flock@$work/lockfile@g" \
     -e "s@/var/run/asclash-wan-provider-update@$work/lock@g" \

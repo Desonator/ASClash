@@ -1,8 +1,9 @@
 # ASClash helper
 
-The OpenWrt package builds one short-lived Rust CLI. The installed filename
-`/opt/clash/lib/grouped-go/cidr-intersect` and existing profiling keys are
-retained for upgrades. The package needs curl for HTTPS and includes no second
+The OpenWrt package builds one short-lived Rust CLI. The binary is installed at
+`/opt/clash/lib/asclash-helper`. The old path
+`/opt/clash/lib/grouped-go/cidr-intersect` is a relative symlink for scripts
+from earlier packages. The package needs curl for HTTPS and includes no second
 HTTP client. Rust, Cargo and a separate zstd library are unnecessary on the router.
 
 ## Build

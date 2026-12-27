@@ -4,7 +4,7 @@ core_assets_prepare() {
     local status=0 operation=prepare
     [ "${2:-}" != check ] || operation=prepare-check
     core_asset_stage=$(mktemp -d "$CLASH_DIR/.core-stage.XXXXXX") || return 1
-    if "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets "$operation" \
+    if "$CLASH_DIR/lib/asclash-helper" core-assets "$operation" \
         "$CLASH_DIR" "$1" "$SETTINGS_FILE" "$core_asset_stage" &&
        core_assets_validate &&
        { [ "${2:-}" = check ] || core_assets_publish_geo; }; then
@@ -18,7 +18,7 @@ core_assets_prepare() {
 
 core_assets_validate() (
     local profile
-    profile=$("$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets validation-memory \
+    profile=$("$CLASH_DIR/lib/asclash-helper" core-assets validation-memory \
         "$core_asset_stage") || exit 23
     if [ "$profile" = geo ]; then
         export GOMAXPROCS=1 GOGC=25
@@ -27,7 +27,7 @@ core_assets_validate() (
 )
 
 core_assets_publish_geo() {
-    "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets cache-validated \
+    "$CLASH_DIR/lib/asclash-helper" core-assets cache-validated \
         "$CLASH_DIR" "$core_asset_stage"
 }
 
@@ -76,7 +76,7 @@ core_assets_finish() {
     if [ "$1" = rollback ] && [ -f "$CLASH_DIR/lib/native-runtime" ]; then
         native_runtime_rollback "$core_asset_stage" || return 1
     fi
-    "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets "$1" \
+    "$CLASH_DIR/lib/asclash-helper" core-assets "$1" \
         "$CLASH_DIR" "$core_asset_stage" || return 1
     core_assets_discard
 }
@@ -87,7 +87,7 @@ core_assets_finish() {
 core_assets_handoff_identity() {
     local receiver="$1"
     shift
-    "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets handoff-id \
+    "$CLASH_DIR/lib/asclash-helper" core-assets handoff-id \
         "$CLASH_DIR" "$receiver" "$CLASH_BIN" "$@"
 }
 

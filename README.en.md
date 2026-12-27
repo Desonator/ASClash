@@ -643,7 +643,7 @@ LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published package
 
 <br>
 
-The Rust helper `cidr-intersect` reads the firewall projection of the configuration and prepares lists and nftables batches. It merges adjacent IPv4 intervals within each set in nft output and keeps the source CIDRs for reporting. Shell handles procd, locking and policy application. The router does not need a Rust compiler.
+The Rust helper `asclash-helper` reads the firewall projection of the configuration and prepares lists and nftables batches. It merges adjacent IPv4 intervals within each set in nft output and keeps the source CIDRs for reporting. Shell handles procd, locking and policy application. The router does not need a Rust compiler.
 
 On a full start, the service validates the configuration, prepares the firewall and launches Mihomo through procd. It then verifies listeners and routes and points dnsmasq at the ready DNS listener. Providers that appear after the core launches are handled by a separate background cycle.
 

@@ -143,10 +143,10 @@ sed -n '/^start_service() {/,/^}/p' "$init" > "$work/start"
 [ ! -e "$work/empty-service-published" ]
 
 api="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-api"
-mkdir -p "$work/api/bin" "$work/api/lib/grouped-go"
+mkdir -p "$work/api/bin" "$work/api/lib"
 sed '/^validate_encoded_segment()/,$d' "$api" | sed "s@/opt/clash@$work/api@g" > "$work/api/probe"
 printf '%s\n' 'WAN_DNS_ENABLED=true' > "$work/api/settings"
-cat > "$work/api/lib/grouped-go/cidr-intersect" <<'SH'
+cat > "$work/api/lib/asclash-helper" <<'SH'
 #!/bin/sh
 case "$2" in
     config) printf '%s\n' '0.0.0.0|127.0.0.1|7874' ;;
@@ -181,7 +181,7 @@ case "$3" in
     *) exit 2 ;;
 esac
 SH
-chmod +x "$work/api/lib/grouped-go/cidr-intersect" "$work/api/bin/clash-rules" "$work/api/bin/uci"
+chmod +x "$work/api/lib/asclash-helper" "$work/api/bin/clash-rules" "$work/api/bin/uci"
 export PATH="$work/api/bin:$PATH"
 [ "$(sh "$work/api/probe" dns-diagnostics)" = "$(printf '%s\n' '192.168.1.1:5353' '127.0.0.1:7874' '192.168.1.1:1053')" ]
 [ "$(TEST_MAIN_DISABLED=1 sh "$work/api/probe" dns-diagnostics | head -n 1)" = disabled ]

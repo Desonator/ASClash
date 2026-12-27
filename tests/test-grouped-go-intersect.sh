@@ -11,7 +11,7 @@ for fn in profile_now_ms profile_run run_grouped_renderer_stage intersect_groupe
         active && /^[})]$/ { exit }
     ' "$rules"
 done > "$work/raw"
-sed "s@/opt/clash/lib/grouped-go@$work@g; s@/tmp/clash@$work@g" "$work/raw" > "$work/functions"
+sed "s@/opt/clash/lib@$work@g; s@/tmp/clash@$work@g" "$work/raw" > "$work/functions"
 . "$work/functions"
 
 warn() { printf '%s\n' "$*" >> "$work/warnings"; }
@@ -20,7 +20,7 @@ printf '%s\n' '192.0.2.0/24' > "$work/left"
 printf '%s\n' '192.0.2.0/25' > "$work/right"
 printf '%s\n' '192.0.2.0/25' > "$work/expected"
 
-cat > "$work/cidr-intersect" <<'EOF'
+cat > "$work/asclash-helper" <<'EOF'
 #!/bin/sh
 case "$1" in
     prepare-classical-and) cat >/dev/null; printf '%s\n' '192.0.2.0/25|tcp|443'; exit ;;
@@ -29,7 +29,7 @@ case "$1" in
 esac
 cat "$3"
 EOF
-chmod +x "$work/cidr-intersect"
+chmod +x "$work/asclash-helper"
 
 intersect_grouped_cidrs "$work/left" "$work/right" "$work/out"
 cmp "$work/expected" "$work/out"
@@ -39,14 +39,14 @@ printf '%s\n' '- AND,((IP-CIDR,192.0.2.0/24),(IP-CIDR,192.0.2.0/25),(NETWORK,tcp
 extract_classical_and_ipcidr_entries "$work/nested" uncached > "$work/out"
 grep -qx '192.0.2.0/25|tcp|443' "$work/out"
 
-cat > "$work/cidr-intersect" <<'EOF'
+cat > "$work/asclash-helper" <<'EOF'
 #!/bin/sh
 printf '%s\n' partial
 exit 3
 EOF
 if intersect_grouped_cidrs "$work/left" "$work/right" "$work/out"; then exit 1; fi
 grep -Eq '^timing\|grouped_cidr_intersect_go\|[0-9]+\|3$' "$ASCLASH_PROFILE_FILE"
-rm "$work/cidr-intersect"
+rm "$work/asclash-helper"
 if intersect_grouped_cidrs "$work/left" "$work/right" "$work/out"; then exit 1; fi
 rc=0
 extract_classical_and_ipcidr_entries "$work/nested" uncached > "$work/out" || rc=$?
@@ -100,13 +100,13 @@ busybox ash -eu -c '
 ' ash "$work" 2> "$work/staging-errors" || { cat "$work/staging-errors" >&2; exit 1; }
 [ ! -s "$work/staging-errors" ]
 
-cat > "$work/cidr-intersect" <<'EOF'
+cat > "$work/asclash-helper" <<'EOF'
 #!/bin/sh
 trap '' TERM
 printf '%s\n' partial
 exec sleep 30
 EOF
-chmod +x "$work/cidr-intersect"
+chmod +x "$work/asclash-helper"
 started=$(profile_now_ms)
 rc=0
 (

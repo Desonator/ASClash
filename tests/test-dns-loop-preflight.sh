@@ -4,10 +4,10 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 CLASH_DIR="$work"
-mkdir -p "$work/lib/grouped-go"
+mkdir -p "$work/lib"
 . "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh"
 
-sh "$root/tests/helpers/build-rust-helper.sh" "$work/lib/grouped-go/cidr-intersect"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/lib/asclash-helper"
 uci() {
     if [ "$2" = show ]; then
         [ "${PRIMARY:-yes}" = yes ] && [ "${FAIL_SECTION_READ:-0}" = 0 ] || return 1

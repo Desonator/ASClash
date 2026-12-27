@@ -8,10 +8,10 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 runtime="$root/luci-app-asclash/rootfs/opt/clash"
-mkdir -p "$work/lib/grouped-go"
+mkdir -p "$work/lib"
 cp "$runtime/lib/asclash-dns-listener.sh" "$work/lib/"
 
-sh "$root/tests/helpers/build-rust-helper.sh" "$work/lib/grouped-go/cidr-intersect"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/lib/asclash-helper"
 install -m 755 "$root/tests/helpers/device-bypass-dns-query.py" "$work/query"
 sed -e "s@^CLASH_DIR=/opt/clash@CLASH_DIR=$work@" \
     -e "s@/opt/clash/settings@$work/settings@g" \

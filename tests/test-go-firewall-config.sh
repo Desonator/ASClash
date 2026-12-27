@@ -15,7 +15,7 @@ for name in is_valid_ip is_valid_ipv4_cidr extract_fake_ip_config extract_rule_p
     sed -n "/^$name() {/,/^}/p" "$rules"
 done | sed -e "s@/tmp/clash/.firewall-config@$work/.firewall-config@g" \
     -e "s@/tmp/clash/asclash-config-parser.txt@$work/config-parser.txt@g" \
-    -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/functions"
+    -e "s@/opt/clash/lib/asclash-helper@$work/helper@g" > "$work/functions"
 . "$work/functions"
 warn() { printf '%s\n' "$*" >&2; }
 

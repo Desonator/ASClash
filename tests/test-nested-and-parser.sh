@@ -20,8 +20,8 @@ extract_function() {
 	extract_function intersect_ipv4_cidr_files
 	extract_function prepare_grouped_ipcidr_file
 	extract_function extract_classical_and_ipcidr_entries
-} | sed "s@/opt/clash/lib/grouped-go@$TEST_DIR@g; s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/functions.sh"
-sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/cidr-intersect"
+} | sed "s@/opt/clash/lib@$TEST_DIR@g; s@/tmp/clash@$TEST_DIR@g" > "$TEST_DIR/functions.sh"
+sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/asclash-helper"
 {
 	cat "$TEST_DIR/functions.sh"
 	printf '%s\n' 'extract_classical_and_ipcidr_entries "$1"'

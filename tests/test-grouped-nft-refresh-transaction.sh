@@ -43,7 +43,7 @@ sed -n '/^run_grouped_nft_batch() (/,/^)/p' "$rules" |
 sed -n -e '/^run_grouped_renderer_stage() (/,/^)/p' \
     -e '/^render_grouped_port_nft_batch() {/,/^}/p' \
     -e '/^apply_grouped_port_nft_rules_impl() {/,/^}/p' "$rules" |
-    sed -e "s@/tmp/clash@$work@g" -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/hung-renderer@g" > "$work/render"
+    sed -e "s@/tmp/clash@$work@g" -e "s@/opt/clash/lib/asclash-helper@$work/hung-renderer@g" > "$work/render"
 cat > "$work/hung-renderer" <<'EOF'
 #!/bin/sh
 trap '' TERM

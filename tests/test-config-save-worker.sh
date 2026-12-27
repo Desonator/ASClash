@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export work
 mkdir -p "$work/bin"
-mkdir -p "$work/lib/grouped-go"
+mkdir -p "$work/lib"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-core-assets.sh" "$work/lib/"
 cat >"$work/lib/asclash-dns-listener.sh" <<'SH'
 asclash_dns_spec() { :; }
@@ -48,7 +48,7 @@ printf '%s\n' core >> "$work/validation"
 grep -Fq 'reject-core' "$4" && exit 7
 exit 0
 EOF
-cat > "$work/lib/grouped-go/cidr-intersect" <<'EOF'
+cat > "$work/lib/asclash-helper" <<'EOF'
 #!/bin/sh
 if [ "$1" = config-memory-check ]; then
     [ "${TEST_BIG_CONFIG_OOM:-false}" != true ]
@@ -102,7 +102,7 @@ printf '%s\n' firewall >> "$work/validation"
 grep -Fq 'reject-firewall' && exit 9
 exit 0
 EOF
-chmod +x "$work/bin/clash" "$work/lib/grouped-go/cidr-intersect"
+chmod +x "$work/bin/clash" "$work/lib/asclash-helper"
 
 preview="$work/config.yaml.tmp-fakeip-test"
 printf '%s\n' 'rules: [MATCH,DIRECT]' > "$preview"

@@ -386,9 +386,9 @@ sed -n -e '/^device_bypass_lan() {/,/^}/p' -e '/^prepare_device_bypass() {/,/^}/
         -e "s@/opt/clash/lib/asclash-dns-listener.sh@$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-dns-listener.sh@g" > "$work/functions"
 if [ -n "${DNSMASQ_BIN:-}" ]; then
     install -m 755 "$root/tests/helpers/device-bypass-dns-query.py" "$work/query"
-    mkdir -p "$work/lib/grouped-go"
+    mkdir -p "$work/lib"
 
-sh "$root/tests/helpers/build-rust-helper.sh" "$work/lib/grouped-go/cidr-intersect"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/lib/asclash-helper"
 fi
 
 unshare -Urn sh -eu -c '

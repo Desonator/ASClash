@@ -5,15 +5,15 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fixture="$work"
 export fixture
-mkdir -p "$work/clash/bin" "$work/clash/lib/grouped-go" "$work/bin"
+mkdir -p "$work/clash/bin" "$work/clash/lib" "$work/bin"
 printf 'current YAML\n' > "$work/clash/custom.yaml"
 ln -s custom.yaml "$work/clash/config.yaml"
 printf '%s\n' 'asclash_dns_spec() { :; }' > "$work/clash/lib/asclash-dns-listener.sh"
-cat > "$work/clash/lib/grouped-go/cidr-intersect" <<'EOF'
+cat > "$work/clash/lib/asclash-helper" <<'EOF'
 #!/bin/sh
 [ "$1" = read-firewall-config ] && [ ! -e "$fixture/fail-firewall-validation" ]
 EOF
-chmod +x "$work/clash/lib/grouped-go/cidr-intersect"
+chmod +x "$work/clash/lib/asclash-helper"
 sed -e "s@/opt/clash@$work/clash@g" \
     -e "s@/etc/init.d/clash@$work/init@g" \
     -e "s@/tmp/asclash-kernel-install@$work/install@g" \

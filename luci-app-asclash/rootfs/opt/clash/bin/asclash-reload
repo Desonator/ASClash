@@ -41,7 +41,7 @@ if ! /opt/clash/bin/asclash-config-save verify-live-reload-policy; then
     printf '%s\n' 'Could not confirm that the active Fake-IP policy matches the configuration. Restart the service to apply it.' >&2
     exit 13
 fi
-helper=/opt/clash/lib/grouped-go/cidr-intersect
+helper=/opt/clash/lib/asclash-helper
 if [ -f /opt/clash/lib/native-runtime ]; then
     . /opt/clash/lib/asclash-core-assets.sh || exit 1
     runtime_stage=$(mktemp -d /tmp/clash/.reload.XXXXXX) || exit 1

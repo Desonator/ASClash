@@ -85,7 +85,7 @@ validate_kernel_config() {
             printf '%s\n' 'Meow-rs requires Tproxy (TCP) + Tun (UDP)' >&2
             return 1
         }
-        kind=$("$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
+        kind=$("$CLASH_DIR/lib/asclash-helper" core-config-prepare \
             "$kernel" "$config" "$work/meow.yaml") || return 1
         [ "$kind" = meow ] || return 1
         runtime="$work/meow.yaml"
@@ -96,14 +96,14 @@ validate_kernel_config() {
     else
         if [ -f "$CLASH_DIR/lib/native-runtime" ]; then
             runtime="$work/native.yaml"
-            "$CLASH_DIR/lib/grouped-go/cidr-intersect" prepare-native-config \
+            "$CLASH_DIR/lib/asclash-helper" prepare-native-config \
                 "$config" "$CLASH_DIR/settings" "$runtime" || return 1
             config="$runtime"
         fi
         "$kernel" -d "$CLASH_DIR" -f "$runtime" -t || return 1
     fi
     mkdir "$work/firewall" || return 1
-    "$CLASH_DIR/lib/grouped-go/cidr-intersect" read-firewall-config \
+    "$CLASH_DIR/lib/asclash-helper" read-firewall-config \
         "$work/firewall" "$CLASH_DIR/settings" "" /tmp/clash/direct-subnets.prepared < "$config"
 }
 

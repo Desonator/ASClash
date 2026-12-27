@@ -21,7 +21,7 @@ printf '%s\n' 'plain|ipcidr|file|plain.txt' 'classic|classical|file|classical.ya
 run() {
     TEST_PROXY_RULE_SET_NAMES=classic TEST_APPLY_GROUPED=1 sh "$harness" "$1" "$w/providers" "$w/rules" "$w/manifest" "$w/$2"
 }
-helper="$w/go/go/cidr-intersect"
+helper="$w/go/go/asclash-helper"
 sh "$root/tests/helpers/build-rust-helper.sh" "$helper.base"
 cat > "$helper" <<EOF
 #!/bin/sh
@@ -75,7 +75,7 @@ chmod +x "$helper"
 {
     sed -n '/^extract_ipv4_cidr_from_rule_provider_file() {/,/^}/p' "$rules"
     sed -n -e '/^prepare_grouped_text_ipcidr() {/,/^}/p' -e '/^prepare_grouped_ipcidr_file() {/,/^}/p' "$rules"
-} | sed "s@/opt/clash/lst/mrs_cache@$w/mrs-cache@g; s@/opt/clash/lib/grouped-go@$w/go/go@g; s@/tmp/clash@$w@g" > "$w/provider-functions"
+} | sed "s@/opt/clash/lst/mrs_cache@$w/mrs-cache@g; s@/opt/clash/lib@$w/go/go@g; s@/tmp/clash@$w@g" > "$w/provider-functions"
 . "$w/provider-functions"
 profile_run() { shift; "$@"; }
 run_grouped_renderer_stage() { "$@"; }

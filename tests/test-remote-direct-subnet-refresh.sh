@@ -15,7 +15,7 @@ sed -n -e '/^direct_subnet_elements() {/,/^}/p' -e '/^publish_direct_subnets() {
     sed -e "s@/opt/clash/direct-subnets-cache.json@$work/cache@" \
         -e "s@/tmp/clash/direct-subnets.updated@$work/updated@" \
         -e "s@/tmp/clash/.nft-set@$work/.nft-set@" \
-        -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@" > "$work/functions"
+        -e "s@/opt/clash/lib/asclash-helper@$work/helper@" > "$work/functions"
 . "$work/functions"
 SETTINGS_FILE="$work/input-settings"
 CONFIG_FILE="$work/input-config"
@@ -254,7 +254,7 @@ echo 'GitHub subnet update, stale source and rollback checks passed.'
 sed -n -e '/^refresh_multiple_direct_subnets() (/,/^)/p' \
     -e '/^refresh_direct_subnets() (/,/^)/p' "$rules" |
     sed -e "s@/opt/clash/direct-subnets-cache.json@$mock_root/cache@" \
-        -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$mock_root/helper@" \
+        -e "s@/opt/clash/lib/asclash-helper@$mock_root/helper@" \
         -e "s@/opt/clash/.direct-subnets\.@$mock_root/refresh.@" \
         -e "s@/tmp/clash/.direct-subnets-recovery\.@$mock_root/recovery.@" \
         -e "s@/var/run/asclash-direct-subnets.flock@$mock_root/direct.flock@" > "$mock_root/locking-functions"
@@ -457,7 +457,7 @@ echo 'Multiple DIRECT sources download without the firewall lock and publish und
     printf 'direct_subnet_source() { printf "%%s\\n" "%s"; }\n' "$other $source"
     printf 'case "$1" in\n'
     sed -n '/^    direct-subnets-status)/,/^        if \[ "${2:-}" = source \]/p' "$rules" |
-        sed -e '$d' -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$mock_root/helper@"
+        sed -e '$d' -e "s@/opt/clash/lib/asclash-helper@$mock_root/helper@"
     printf ';;\nesac\n'
 } > "$mock_root/status-entry"
 [ "$(sh "$mock_root/status-entry" direct-subnets-status sources "$source $other")" = "$source $other" ]

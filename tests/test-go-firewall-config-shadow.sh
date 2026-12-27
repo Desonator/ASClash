@@ -40,7 +40,7 @@ EOF
 printf '%s\n' 192.0.2.0/24 > "$work/providers/auto.txt"
 printf '%s\n' 192.0.2.0/24 198.51.100.0/24 > "$work/providers/grouped.txt"
 fi
-sh "$root/tests/helpers/build-rust-helper.sh" "$work/cidr-intersect"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/asclash-helper"
 for name in extract_rule_providers extract_proxy_rule_set_names extract_grouped_port_rules \
     extract_proxy_ip_cidr_rules get_fakeip_whitelist_provider_names \
     is_valid_ipv4_cidr is_valid_ip generate_fakeip_whitelist_auto filter_auto_fakeip_entries \
@@ -48,7 +48,7 @@ for name in extract_rule_providers extract_proxy_rule_set_names extract_grouped_
     prepare_grouped_ipcidr_file run_grouped_renderer_stage; do
     sed -n -e "/^$name() {/,/^}/p" -e "/^$name() (/,/^)/p" "$rules"
 done | sed -e "s@/tmp/clash@$work/runtime@g" \
-    -e "s@/opt/clash/lib/grouped-go@$work@g" \
+    -e "s@/opt/clash/lib@$work@g" \
     -e "s@/opt/clash/lst/mrs_cache@$cache_dir@g" > "$work/functions"
 . "$work/functions"
 warn() { printf '%s\n' "$*" >&2; }
@@ -58,7 +58,7 @@ get_providers_base_dir() { printf '%s\n' "$provider_dir"; }
 firewall_config_snapshot="$work/snapshot"
 mkdir "$firewall_config_snapshot"
 cp "$CONFIG_FILE" "$firewall_config_snapshot/source"
-"$work/cidr-intersect" read-firewall-config "$firewall_config_snapshot" < "$firewall_config_snapshot/source"
+"$work/asclash-helper" read-firewall-config "$firewall_config_snapshot" < "$firewall_config_snapshot/source"
 fake_ip_config=$(extract_fake_ip_config)
 FAKE_IP_FILTER_MODE=${fake_ip_config#*|}
 AUTO_FAKEIP_DEFER_MISSING=false
@@ -75,7 +75,7 @@ extract_grouped_port_rules "" > "$work/runtime-projection/grouped"
 generate_fakeip_whitelist_auto "$work/runtime-projection/plain" "$work/runtime-projection/plain-summary"
 printf '%s\n' "$AUTO_FAKEIP_ISSUES" > "$work/runtime-projection/plain-issues"
 
-"$work/cidr-intersect" read-firewall-config < "$CONFIG_FILE" > "$work/config.json"
+"$work/asclash-helper" read-firewall-config < "$CONFIG_FILE" > "$work/config.json"
 python3 - "$work" <<'PY'
 import json
 import sys

@@ -28,13 +28,13 @@ if [ "$capture" = 1 ]; then
 fi
 
 mkdir -p "$TEST_RUNTIME"
-if [ ! -x "$TEST_ROOT/go/cidr-intersect" ]; then
+if [ ! -x "$TEST_ROOT/go/asclash-helper" ]; then
     root=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
     mkdir -p "$TEST_ROOT/go"
     if [ -n "${ASCLASH_TEST_GO_HELPER:-}" ]; then
-        cp "$ASCLASH_TEST_GO_HELPER" "$TEST_ROOT/go/cidr-intersect"
+        cp "$ASCLASH_TEST_GO_HELPER" "$TEST_ROOT/go/asclash-helper"
     else
-        sh "$root/tests/helpers/build-rust-helper.sh" "$TEST_ROOT/go/cidr-intersect"
+        sh "$root/tests/helpers/build-rust-helper.sh" "$TEST_ROOT/go/asclash-helper"
     fi
 fi
 for name in \
@@ -49,7 +49,7 @@ for name in \
 		active { print }
 	' "$RULES_SCRIPT"
 done | awk -v runtime="$TEST_RUNTIME" -v go="$TEST_ROOT/go" -v cache="${TEST_MRS_CACHE:-$TEST_ROOT/mrs_cache}" '
-    { sub(/\r$/, ""); gsub(/\/tmp\/clash/, runtime); gsub(/\/opt\/clash\/lib\/grouped-go/, go); gsub(/\/opt\/clash\/lst\/mrs_cache/, cache); print }
+    { sub(/\r$/, ""); gsub(/\/tmp\/clash/, runtime); gsub(/\/opt\/clash\/lib/, go); gsub(/\/opt\/clash\/lst\/mrs_cache/, cache); print }
 ' > "$FUNCTIONS"
 
 if [ "$capture" = 1 ]; then

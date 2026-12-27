@@ -156,7 +156,7 @@ def dns_api(port):
     # Run the actual LuCI command against the fixture. Log all external checks,
     # including any calls whose output might be discarded by the UI.
     root = Path.cwd() / "dns-api"
-    helper = root / "lib/grouped-go/cidr-intersect"
+    helper = root / "lib/asclash-helper"
     helper.parent.mkdir(parents=True)
     helper.write_text("""#!/bin/sh
 if [ "$2" = upstream-health ]; then echo "$3:$4" >> "$PROBES"; fi

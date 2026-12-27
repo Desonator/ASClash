@@ -332,7 +332,7 @@ api_request() {
 
 update_http_providers() {
     local kind="$1" names name ok=0 failed=0 rc retry_available=1 first_error=""
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect
+    local helper=/opt/clash/lib/asclash-helper
     local response="$update_work/response"
     if ! api_request GET "/providers/$kind" "$response" 10; then
         provider_summary="list unavailable ($api_error)"

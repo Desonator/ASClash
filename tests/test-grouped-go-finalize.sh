@@ -8,7 +8,7 @@ rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 fixture="$root/tests/helpers/run-grouped-generator-fixture.sh"
 
 mkdir -p "$work/providers" "$work/go/go" "$work/failed/go"
-sh "$root/tests/helpers/build-rust-helper.sh" "$work/go/go/cidr-intersect"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/go/go/asclash-helper"
 cat > "$work/manifest" <<'EOF'
 alpha|ipcidr|file|alpha.txt
 beta|ipcidr|file|beta.txt
@@ -44,19 +44,19 @@ rules:
   - AND,((IP-CIDR,198.51.100.4/32),(NETWORK,udp),(DST-PORT,9443)),PASS
 EOF
 TEST_GROUPED_CONFIG="$work/actions.yaml" TEST_USE_GO_SNAPSHOT=1 \
-    ASCLASH_TEST_GO_HELPER="$work/go/go/cidr-intersect" run "$rules" actions
+    ASCLASH_TEST_GO_HELPER="$work/go/go/asclash-helper" run "$rules" actions
 for action in DIRECT REJECT REJECT-DROP PASS; do
     grep -Fq "skipped|excluded-action-$action|1|" "$work/actions/runtime/grouped-diagnostics"
 done
 printf '%s\n' '203.0.113.7/32' | cmp - "$work/actions/runtime"/fakeip_port_group_set_*.cidr
 grep -Fq 'udp dport 9443' "$work/actions/nft-apply-called"
 
-cat > "$work/failed/go/cidr-intersect" <<EOF
+cat > "$work/failed/go/asclash-helper" <<EOF
 #!/bin/sh
 [ "\$1" != finalize-grouped ] || exit 1
-exec "$work/go/go/cidr-intersect" "\$@"
+exec "$work/go/go/asclash-helper" "\$@"
 EOF
-chmod +x "$work/failed/go/cidr-intersect"
+chmod +x "$work/failed/go/asclash-helper"
 mkdir -p "$work/failed/runtime"
 cp "$work/go/runtime/fakeip_port_groups.nft" "$work/failed/runtime/"
 if run "$rules" failed; then
@@ -69,7 +69,7 @@ cmp "$work/go/runtime/fakeip_port_groups.nft" "$work/failed/runtime/fakeip_port_
 set -- "$work/failed/runtime"/.grouped-finalize.*
 [ ! -e "$1" ]
 mkdir -p "$work/limited/go"
-cp "$work/go/go/cidr-intersect" "$work/limited/go/"
+cp "$work/go/go/asclash-helper" "$work/limited/go/"
 if TEST_GROUPED_MAX_GROUPS=1 run "$rules" limited; then
     echo 'Grouped limit was ignored' >&2
     exit 1

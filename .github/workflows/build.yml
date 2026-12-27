@@ -224,7 +224,7 @@ jobs:
           package="${built_packages[0]}"
           filename="${package##*/}"
           contents=$(mktemp -d)
-          helper=opt/clash/lib/grouped-go/cidr-intersect
+          helper=opt/clash/lib/asclash-helper
           if [[ ${{ matrix.pkg_format }} == apk ]]; then
             metadata=$(mktemp)
             "$SDK_HOME/staging_dir/host/bin/apk" adbdump "$package" > "$metadata"
@@ -250,12 +250,14 @@ jobs:
           fi
           sh "$GITHUB_WORKSPACE/tests/helpers/check-packaged-helper.sh" "$contents/$helper" "${{ matrix.package_arch }}"
           test -x "$contents/$helper"
+          legacy="$contents/opt/clash/lib/grouped-go/cidr-intersect"
+          [[ $(readlink "$legacy") == ../asclash-helper && "$legacy" -ef "$contents/$helper" ]]
           test -f "$contents/opt/clash/lib/native-runtime"
           LC_ALL=C readelf -hld "$contents/$helper" > "$contents/elf"
           if grep -Eq 'INTERP|NEEDED' "$contents/elf"; then exit 1; fi
           if ! LC_ALL=C readelf -SW "$contents/$helper" > "$contents/elf-sections" 2> "$contents/elf-errors" ||
              [[ -s "$contents/elf-errors" ]] || ! grep -Eq '[[:space:]]\.shstrtab[[:space:]]' "$contents/elf-sections"; then
-            echo "Invalid ELF section table in packaged cidr-intersect" >&2
+            echo "Invalid ELF section table in packaged asclash-helper" >&2
             cat "$contents/elf-errors" >&2
             exit 1
           fi

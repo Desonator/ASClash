@@ -12,12 +12,12 @@ fi
 
 if [ "${1:-}" = core-identity ]; then
 	[ "$#" -eq 1 ] || exit 2
-	exec /opt/clash/lib/grouped-go/cidr-intersect core-identity
+	exec /opt/clash/lib/asclash-helper core-identity
 fi
 
 if [ "${1:-}" = dns-diagnostics ]; then
 	[ "$#" -eq 1 ] || exit 2
-	helper=/opt/clash/lib/grouped-go/cidr-intersect
+	helper=/opt/clash/lib/asclash-helper
 	settings=/opt/clash/settings
 	dnsmasq='dhcp.@dnsmasq[0]'
 	main=unavailable

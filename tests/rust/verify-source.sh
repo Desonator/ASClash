@@ -116,8 +116,8 @@ base="$work/reload"
 mkdir "$base"
 r="$release"
 cd "$base"
-mkdir -p bin lib/grouped-go tmp
-ln -s "$r" lib/grouped-go/cidr-intersect
+mkdir -p bin lib tmp
+ln -s "$r" lib/asclash-helper
 touch lib/native-runtime
 cp "$lib/lib/yaml-scalar.sh" lib/
 sed "s@/tmp/clash@$base/tmp@g" "$lib/lib/asclash-core-assets.sh" >lib/asclash-core-assets.sh

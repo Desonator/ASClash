@@ -51,7 +51,7 @@ for file in "$dir"/fakeip_port_group_set_*.cidr; do
     key=${file##*/fakeip_port_group_}; key=${key%.cidr}
     awk -F'|' -v k="$key" '$1 == k { found=1 } END { exit !found }' "$dir/metadata" || fail 'unreferenced CIDR set'
 done
-helper=${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}
+helper=${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/asclash-helper}
 [ -x "$helper" ] || fail 'Go grouped renderer missing'
 [ "$(awk 'END { print NR }' "$dir/routing")" -eq 1 ] || fail 'invalid routing context'
 IFS='|' read -r mode tcp_mark tun_udp_mark extra < "$dir/routing" || fail 'cannot read routing context'

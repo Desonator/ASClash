@@ -14,12 +14,12 @@ trap 'rm -rf "$work"' EXIT
     sed "s@/proc/\$pid/status@$work/proc/\$pid/status@g" > "$work/functions"
 . "$work/functions"
 CLASH_DIR="$work"
-mkdir -p "$work/proc/42" "$work/proc/80" "$work/lib/grouped-go"
+mkdir -p "$work/proc/42" "$work/proc/80" "$work/lib"
 printf 'PPid:\t41\n' > "$work/proc/42/status"
 printf 'PPid:\t79\n' > "$work/proc/80/status"
-cat > "$work/lib/grouped-go/cidr-intersect" <<'EOF'
+cat > "$work/lib/asclash-helper" <<'EOF'
 #!/bin/sh
-printf '%s\n' "$*" >> "${0%/lib/grouped-go/cidr-intersect}/queries"
+printf '%s\n' "$*" >> "${0%/lib/asclash-helper}/queries"
 case "$*" in
     'dns-listener ready 53 192.0.2.1')
         [ "${LOCAL_PROBES_DOWN:-false}" = false ] ;;
@@ -32,7 +32,7 @@ case "$*" in
         printf '%s\n' healthy ;;
 esac
 EOF
-chmod +x "$work/lib/grouped-go/cidr-intersect"
+chmod +x "$work/lib/asclash-helper"
 
 uci() {
     case "$*" in

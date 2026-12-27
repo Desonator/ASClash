@@ -56,17 +56,17 @@ define Build/Compile/Helper
 	@test -n "$(ASCLASH_TARGET)" || { echo "Unsupported ASClash architecture: $(ARCH_PACKAGES)" >&2; exit 1; }
 	mkdir -p $(PKG_BUILD_DIR)
 	$(if $(ASCLASH_RUST_HELPER),$(Build/Compile/Prebuilt),$(Build/Compile/Cargo))
-	@cd "$(PKG_BUILD_DIR)" && LC_ALL=C $(TARGET_CROSS)readelf -h -l -d cidr-intersect > helper.elf && \
+	@cd "$(PKG_BUILD_DIR)" && LC_ALL=C $(TARGET_CROSS)readelf -h -l -d asclash-helper > helper.elf && \
 		grep -Exq ' +Machine: +$(ASCLASH_MACHINE_$(ARCH_PACKAGES))' helper.elf && ! grep -Eq 'INTERP|NEEDED' helper.elf
 endef
 
 define Build/Compile/Cargo
-	ASCLASH_CARGO="$(ASCLASH_CARGO)" sh ./src/helper/build.sh "$(ASCLASH_TARGET)" "$(TARGET_CROSS)gcc" "$(PKG_BUILD_DIR)/cargo" "$(PKG_BUILD_DIR)/cidr-intersect"
+	ASCLASH_CARGO="$(ASCLASH_CARGO)" sh ./src/helper/build.sh "$(ASCLASH_TARGET)" "$(TARGET_CROSS)gcc" "$(PKG_BUILD_DIR)/cargo" "$(PKG_BUILD_DIR)/asclash-helper"
 endef
 
 define Build/Compile/Prebuilt
-	$(INSTALL_BIN) "$(ASCLASH_RUST_HELPER)" "$(PKG_BUILD_DIR)/cidr-intersect"
-	@cd "$(PKG_BUILD_DIR)" && printf '%s  cidr-intersect\n' "$(ASCLASH_RUST_SHA256)" | sha256sum -c -
+	$(INSTALL_BIN) "$(ASCLASH_RUST_HELPER)" "$(PKG_BUILD_DIR)/asclash-helper"
+	@cd "$(PKG_BUILD_DIR)" && printf '%s  asclash-helper\n' "$(ASCLASH_RUST_SHA256)" | sha256sum -c -
 endef
 
 define Build/Compile
@@ -88,7 +88,8 @@ endef
 
 define Package/Install/Helper
 	$(INSTALL_DIR) $(1)/opt/clash/lib/grouped-go
-	$(INSTALL_BIN) "$(PKG_BUILD_DIR)/cidr-intersect" $(1)/opt/clash/lib/grouped-go/
+	$(INSTALL_BIN) "$(PKG_BUILD_DIR)/asclash-helper" $(1)/opt/clash/lib/asclash-helper
+	ln -sf ../asclash-helper $(1)/opt/clash/lib/grouped-go/cidr-intersect
 endef
 
 define Package/$(PKG_NAME)/install

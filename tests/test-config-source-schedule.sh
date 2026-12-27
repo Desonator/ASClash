@@ -5,7 +5,7 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export work
-mkdir -p "$work/crontabs" "$work/clash/lib/grouped-go" "$work/bin"
+mkdir -p "$work/crontabs" "$work/clash/lib" "$work/bin"
 export PATH="$work/bin:$PATH"
 
 sed -e "s|^CLASH_DIR=/opt/clash$|CLASH_DIR=$work/clash|" \
@@ -42,14 +42,14 @@ if [ -f "$work/fail-cron-once" ]; then
     exit 1
 fi
 EOF
-cat > "$work/clash/lib/grouped-go/cidr-intersect" <<'EOF'
+cat > "$work/clash/lib/asclash-helper" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$work/ticks"
 case "${ASCLASH_SOURCE_JOB_STATUS:-}" in
     */source.status-first) printf '%s\n' 'first|queued|validated' > "$ASCLASH_SOURCE_JOB_STATUS" ;;
 esac
 EOF
-chmod +x "$work/bin/"* "$work/clash/lib/grouped-go/cidr-intersect"
+chmod +x "$work/bin/"* "$work/clash/lib/asclash-helper"
 
 cron="$work/crontabs/root"
 state="$work/clash/.config-source.json"

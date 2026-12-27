@@ -17,7 +17,7 @@ bypass_dns_local_server() {
                 $2 == iface && $3 == "inet" { split($4, addr, "/"); print addr[1] }')
         fi
         for address in $listeners; do
-            if "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener local-zone "$address" "$port" "$bypass_dns_domain" >/dev/null 2>&1; then
+            if "$CLASH_DIR/lib/asclash-helper" dns-listener local-zone "$address" "$port" "$bypass_dns_domain" >/dev/null 2>&1; then
                 printf '%s\n' "$address"
                 return 0
             fi

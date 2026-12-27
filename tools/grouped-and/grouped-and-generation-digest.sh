@@ -20,7 +20,7 @@ esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/asclash-generation.XXXXXX") || fail 'cannot create temporary directory'
 trap 'rm -rf "$work"' 0
 trap 'exit 1' HUP INT TERM
-helper=${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}
+helper=${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/asclash-helper}
 [ -x "$helper" ] || fail 'Go configuration parser missing'
 "$helper" read-firewall-config "$work" < "$CONFIG_FILE" || fail 'cannot parse configuration'
 for name in select_rule_provider_rows grouped_rule_set_operands grouped_digest_provider_rows fakeip_whitelist_header fakeip_whitelist_managed legacy_fakeip_whitelist_bounds read_fakeip_whitelist_entries; do

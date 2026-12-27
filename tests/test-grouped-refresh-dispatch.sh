@@ -39,7 +39,7 @@ sed -n -e '/^changed_firewall_policy_components() {/,/^}/p' \
     -e '/^render_bypass_set_replacement() {/,/^}/p' \
     -e '/^grouped_policy_drift_confirmed() {/,/^}/p' \
     -e '/^run_update_cycle() {/,/^}/p' "$rules" |
-    sed -e "s@/tmp/clash@$work@g" -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/functions"
+    sed -e "s@/tmp/clash@$work@g" -e "s@/opt/clash/lib/asclash-helper@$work/helper@g" > "$work/functions"
 . "$work/functions"
 
 GROUPED_REFRESH_POLICY_FILE="$work/policy"

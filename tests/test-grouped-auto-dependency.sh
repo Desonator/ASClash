@@ -10,9 +10,9 @@ for name in fakeip_whitelist_header fakeip_whitelist_managed legacy_fakeip_white
         active && /^[A-Za-z_][A-Za-z0-9_]*\(\) [({]/ && $0 !~ ("^" name "\\(\\) [({]") { exit }
         active { print }
     ' "$RULES_SCRIPT"
-done | sed "s@/tmp/clash@$TEST_DIR/runtime@g; s@/opt/clash/lib/grouped-go@$TEST_DIR@g" > "$TEST_DIR/functions"
-sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/cidr-intersect"
-ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/cidr-intersect"
+done | sed "s@/tmp/clash@$TEST_DIR/runtime@g; s@/opt/clash/lib@$TEST_DIR@g" > "$TEST_DIR/functions"
+sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/asclash-helper"
+ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/asclash-helper"
 export ASCLASH_PROVIDER_GO_HELPER
 . "$TEST_DIR/functions"
 mkdir -p "$TEST_DIR/runtime"
