@@ -740,6 +740,8 @@ function viewStyles(root, card, light) {
             background:var(--asc-surface);color:var(--asc-text);
             font:var(--asc-body);min-width:0;overflow-wrap:anywhere;
         }
+        ${root} footer { color:var(--asc-muted); }
+        ${root} footer a { color:var(--asc-accent);text-underline-offset:2px; }
         ${root} ${card} {
             box-sizing:border-box;min-width:0;margin:0 0 20px;padding:0;
             border:0;border-radius:0;box-shadow:none;

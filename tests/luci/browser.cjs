@@ -484,6 +484,13 @@ input[type=checkbox]:checked::after {content:"✓"!important}
             const css = getComputedStyle(el);
             return css.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(css.paddingLeft) >= 12;
         }), 'Shared page surface and gutters');
+        assert.equal(await root.locator('footer a').first().evaluate(el => getComputedStyle(el).color),
+            dark ? 'rgb(141, 203, 255)' : 'rgb(23, 102, 158)');
+        assert(await root.evaluate(el =>
+            [...el.querySelectorAll('.asclash-config-card, .asclash-diagnostics-card, .asclash-log-card, .asclash-service, .asclash-kernel, [data-category]')]
+                .filter(node => node.clientWidth)
+                .every(node => getComputedStyle(node).borderLeftWidth === '0px')
+        ), 'Main sections should share the page surface');
         if (process.env.LUCI_SCREENSHOTS && language === 'ru') {
             const directory = process.env.LUCI_SCREENSHOTS;
             fs.mkdirSync(directory, { recursive: true });
