@@ -59,6 +59,7 @@ chmod +x "$work/tools/rm"
 if PATH="$work/tools:$PATH" sh "$work/script" cleanup > "$work/result"; then exit 1; fi
 grep -q '^result|.*|1$' "$work/result"
 test -f "$old"
+rm "$work/tools/rm"
 sh "$work/script" migrate > "$work/result"
 test ! -e config.yaml.apk-new
 test ! -e "$old"
