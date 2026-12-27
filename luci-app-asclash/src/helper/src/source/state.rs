@@ -794,13 +794,16 @@ pub fn run(action: &str, input: impl Read, w: &mut dyn Write) -> Result<()> {
                 progress("activated")
             }
             let _ = fs::remove_file(ATTEMPT);
-            if !jobs.cron() {
-                return Err("configuration is active but schedule update failed".into());
-            }
-            if let Err(e) = fs::remove_file(if manual { MANUAL } else { REMOTE }) {
-                if e.kind() != ErrorKind::NotFound {
-                    return Err(e.into());
-                }
+            let scheduled = jobs.cron();
+            let cleaned = match fs::remove_file(if manual { MANUAL } else { REMOTE }) {
+                Ok(()) => true,
+                Err(e) => e.kind() == ErrorKind::NotFound,
+            };
+            match (scheduled, cleaned) {
+                (true, true) => (),
+                (false, true) => return Err("active-schedule".into()),
+                (true, false) => return Err("active-draft".into()),
+                (false, false) => return Err("active-both".into()),
             }
         }
         Ok(())
