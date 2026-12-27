@@ -637,6 +637,12 @@ uci show firewall | grep '\.flow_offloading'
 
 LuCI обращается к службе OpenWrt через `/etc/init.d/clash`. Готовые пакеты собираются матрицей [GitHub Actions](.github/workflows/build.yml). Устройство Go-помощника описано в [README для разработчиков](luci-app-asclash/src/cidr-intersect/README.ru.md). Сценарии проверок находятся в [`tests/`](tests/).
 
+### Исходники и выпуск пакетов
+
+- Ветка `legacy/go` сохраняет последнюю версию Go в `luci-app-asclash/src/cidr-intersect/`. Ветка `4.10.0.0` содержит Rust в `luci-app-asclash/src/helper/`. Для воспроизведения опубликованной сборки выбирайте тег её версии.
+- Сначала выпускается `v4.9.1.5` из `main` с четырьмя IPK и четырьмя APK. Перед переходом на Rust проверьте оба пакета для `mipsel_24kc` по закреплённому тегу. Релиз Rust из `main` содержит по три пакета каждого формата. Публикация из `legacy/go` не должна менять последний стабильный релиз.
+- Проверки и сборка запускаются без публикации. Для выпуска в GitHub Actions вручную включите `publish` и укажите `release-tag` в формате `v<PKG_VERSION>`. Обновлятор ищет пакеты в релизах GitHub. Имена веток на роутере не используются.
+
 </details>
 
 <details>
