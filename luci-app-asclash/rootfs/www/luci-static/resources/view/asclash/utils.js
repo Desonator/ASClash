@@ -725,7 +725,7 @@ function viewStyles(root, card, light) {
             --asc-caption-size:13px;
             --asc-control-size:14px;
             --asc-control:500 var(--asc-control-size)/1.4 var(--asc-font);
-            --asc-title:600 clamp(21px,2vw,25px)/1.35 var(--asc-font);
+            --asc-title:600 clamp(20px,2vw,24px)/1.35 var(--asc-font);
             --asc-heading:600 16px/1.4 var(--asc-font);
             --asc-heading-ink:${light ? '#185984' : '#b0d9fa'};
             --asc-heading-rgb:${light ? '33,119,187' : '127,193,246'};
@@ -743,6 +743,8 @@ function viewStyles(root, card, light) {
             --asc-accent:${light ? '#17669e' : '#8dcbff'};
             --asc-selected:${light ? '#e8f3fa' : '#263a46'};
             --asc-primary:#18688e;
+            --asc-radius:8px;
+            --asc-gap:8px;
             --asc-ok:${light ? '#087251' : '#5ee1ba'};
             --asc-warn:${light ? '#864b00' : '#ffca78'};
             --asc-error:${light ? '#b3263c' : '#ff929d'};
@@ -751,6 +753,10 @@ function viewStyles(root, card, light) {
             position:relative;isolation:isolate;background:transparent;color:var(--asc-text);
             font:var(--asc-body);min-width:0;overflow-wrap:anywhere;
         }
+        @media (max-width:600px) {
+            ${root} { --asc-section:600 14px/1.4 var(--asc-font); }
+        }
+        ${root} .ace_editor:not(.ace_dark) .ace_comment { color:#446659; }
         /* Only the backing layer fades. Sticky controls and dialogs stay opaque. */
         ${root}::before {
             content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;
@@ -810,7 +816,7 @@ function viewStyles(root, card, light) {
         body:has(dialog.asc-screen[open]) { overflow:hidden; }
         ${root} .asc-screen-toolbar { display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-bottom:4px; }
         ${root} .asc-screen-toolbar strong { margin-inline-end:auto;font:var(--asc-section); }
-        ${root} .asc-screen-actions { display:flex;gap:6px; }
+        ${root} .asc-screen-actions { display:flex;gap:var(--asc-gap); }
         ${root} .asc-screen-toolbar .asc-collapse { order:1; }
         ${root} .asc-screen :is(pre,#editor) { flex:1 1 0;min-height:70px;height:auto;max-height:none;resize:none; }
         @container (max-width:800px) {
