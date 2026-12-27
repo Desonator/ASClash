@@ -1395,7 +1395,10 @@ function renderSettingsLayout(sections, footer) {
             }
         }, [settingsIcon(key), E('span', {}, short || title)]));
     const navigation = E('nav', { class: 'asclash-settings-nav', 'aria-label': _('Settings sections') }, links);
-    const page = E('div', { class: 'asclash-settings-page' }, [navigation, ...panels, footer]);
+    const page = E('div', { class: 'asclash-settings-page' }, [
+        E('div', { class: 'asc-settings-layout' }, [navigation, ...categories]),
+        panels[panels.length - 1], footer
+    ]);
     function activate(index) {
         categories.forEach((panel, i) => {
             panel.hidden = i !== index;
@@ -1413,7 +1416,7 @@ function renderSettingsLayout(sections, footer) {
                 offset = header.offsetHeight + Math.max(0, parseFloat(top) || 0);
         }
         page.style.setProperty('--as-top', offset + 'px');
-        page.style.setProperty('--as-nav', navigation.offsetHeight + 'px');
+        page.style.setProperty('--as-nav', ((getComputedStyle(navigation).flexDirection === 'column') ? 0 : navigation.offsetHeight) + 'px');
         page.style.setProperty('--as-bottom', panels[panels.length - 1].offsetHeight + 'px');
     }
     activate(0);
@@ -2667,6 +2670,21 @@ return view.extend({
                 .asclash-settings-page :is(.asclash-settings-nav,.asclash-settings-modes) button:is([aria-current],[aria-pressed=true],:hover) {
                     color:var(--as-accent);background:var(--as-card);border-color:var(--as-line);box-shadow:0 2px 4px #132c4a08;
                 }
+                .asc-settings-layout { display:contents; }
+                .asclash-settings-page :is(.asclash-settings-nav,.asclash-settings-modes) button:is([aria-current],[aria-pressed=true]) {
+                    background:var(--asc-selected);border-color:var(--as-accent);font-weight:650;
+                    box-shadow:inset 0 -3px var(--as-accent);
+                }
+                .asclash-settings-page [data-category=preferences] .asclash-settings-note {
+                    border-inline-start:3px solid var(--as-accent);padding:8px 12px;background:var(--asc-selected);
+                    color:var(--as-text);
+                }
+                @container as-settings (min-width:940px) {
+                    .asc-settings-layout { display:grid;grid-template-columns:11rem minmax(0,1fr);gap:12px;align-items:start; }
+                    .asc-settings-layout .asclash-settings-nav { flex-direction:column;margin-top:0;max-height:55dvh;overflow:auto; }
+                    .asc-settings-layout .asclash-settings-nav button { justify-content:flex-start;padding:10px; }
+                    .asc-settings-layout .asclash-settings-nav button[aria-current] { box-shadow:inset 3px 0 var(--as-accent); }
+                }
                 .asclash-settings-page .asclash-settings-group {
                     padding:0;
                     scroll-margin-top:calc(var(--as-top,0px) + var(--as-nav,64px) + 10px);
@@ -2831,7 +2849,7 @@ return view.extend({
                 #asclash-settings-apply .asclash-settings-actions { justify-content:center; }
                 @container as-settings (min-width:801px) {
                     #asclash-settings-apply .asclash-settings-actions {
-                        display:grid;grid-template-columns:minmax(0,1fr) auto auto minmax(0,1fr);
+                        display:flex;justify-content:center;
                     }
                     #asclash-settings-apply .asclash-settings-actions > :last-child { justify-self:end; }
                 }
@@ -2923,7 +2941,7 @@ return view.extend({
         const finder = E('input', { type: 'search', class: 'asc-find', placeholder: _('Search settings'),
             'aria-label': _('Search settings'), autocomplete: 'off' });
         const hits = E('div', { class: 'asc-results', hidden: '' });
-        page.querySelector('.asclash-settings-nav').before(finder, hits);
+        page.querySelector('.asc-settings-layout').before(finder, hits);
         function searchSettings() {
             const query = finder.value.trim().toLowerCase();
             hits.hidden = !query;
@@ -3033,6 +3051,7 @@ return view.extend({
             const dirty = JSON.stringify(current) !== savedKey ||
                 directSubnetsSection.hasDraft() || !!directSourcePortsSection.input.value.trim();
             discard.hidden = !dirty;
+            saveButton.hidden = !dirty && !saveButton.disabled;
             discard.disabled = saveButton.disabled || directSubnetsSection.url.disabled;
             draftText.dataset.dirty = String(dirty);
             const items = dirty ? changes(current) : [];
