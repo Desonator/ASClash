@@ -1865,6 +1865,12 @@ return view.extend({
 				#asclash-diag-dns { --diag-icon:${icon('M3 4h18v6H3z M3 14h18v6H3z M7 7h1 M7 17h1', true)}; }
 				#asclash-diag-network { --diag-icon:${icon('M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4', true)}; }
 				#asclash-diag-lists { --diag-icon:${icon('M4 5h1 M9 5h11 M4 12h1 M9 12h11 M4 19h1 M9 19h11')}; }
+				.asc-diag-group > summary {
+					cursor:pointer; padding:12px; border-radius:8px;
+					background:var(--diag-edge); overflow-wrap:anywhere;
+				}
+				.asc-diag-group > summary > span { display:inline-block; margin-inline-start:8px; max-width:100%; }
+				.asc-diag-group[hidden] { display:none; }
 				#asclash-diag-maintenance .asc-operations {
 					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:12px;
 				}
@@ -2084,6 +2090,12 @@ return view.extend({
 				E('div', { class: 'asclash-diagnostics-content' }, [slots.events, applyReport, journal]))]),
 			view_asclash_utils.createVersionFooter()
 		]);
+		const groups = new Map();
+		root.addEventListener('click', event => {
+			const link = event.target.closest('a[href^="#asclash-diag-"]');
+			const group = link && groups.get(link.hash.slice('#asclash-diag-'.length));
+			if (group) group.open = true;
+		});
 		function showIssues() {
 			const issues = new Set(summary.issues);
 			const tones = [summary.serviceTone, summary.apiTone, maintenanceTone, operationTone];
@@ -2100,7 +2112,22 @@ return view.extend({
 				if (bad) issues.add(item.target);
 				const hidden = onlyIssues && !issues.has(item.target);
 				const section = root.querySelector('#asclash-diag-' + item.target);
-				if (section) section.hidden = hidden;
+				if (section) {
+					let group = groups.get(item.target);
+					if (!group) {
+						group = E('details', { class: 'asc-diag-group' }, [
+							E('summary', {}, [E('strong', {}, item.title), E('span')])
+						]);
+						section.before(group);
+						group.appendChild(section);
+						groups.set(item.target, group);
+					}
+					group.hidden = hidden;
+					if (firstReport || !group.wasIssue && issues.has(item.target))
+						group.open = issues.has(item.target);
+					group.wasIssue = issues.has(item.target);
+					group.firstChild.lastChild.replaceChildren(statePill(tone, item.label));
+				}
 				const link = slots.overview.querySelector('[data-target="' + item.target + '"]');
 				if (link) link.hidden = hidden;
 			}
