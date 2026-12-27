@@ -275,6 +275,7 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     ].map(([value, label]) => E('button', { type: 'button', class: 'btn', click: () => {
         if (busy || mode === value) return;
         mode = value;
+        if (mode === 'remote' && body.hidden) toggle.click();
         showMode();
     } }, label));
     let busy = false;
@@ -559,10 +560,6 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
             E('strong', {}, _('Last scheduled check: %s').format(new Date(attempt.started * 1000).toLocaleString())),
             E('div', {}, attemptResult)
         ])] : []),
-        ...(urlEnabled ? [
-            E('strong', { id: 'asclash-editor-choice' }, _('Configuration to edit')),
-            E('div', { class: 'asclash-source-switch', role: 'group', 'aria-labelledby': 'asclash-editor-choice' }, modeButtons)
-        ] : []),
         remoteFields,
         ...(state.profileVisible !== false ? [createSubscriptionProfileCard(urlEnabled)] : [])
     ]);
@@ -587,6 +584,8 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
     const source = E('section', { class: 'asclash-config-card' }, [
         E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [heading, faq.button]),
         faq.panel,
+        ...(urlEnabled ? [E('div', { class: 'asclash-source-switch', role: 'group',
+            'aria-label': _('Configuration to edit') }, modeButtons)] : []),
         body
     ]);
     const actions = E('div', { class: 'asclash-config-card asclash-config-apply' }, [remoteActions, localActions]);
@@ -1197,7 +1196,11 @@ return view.extend({
             }
         }
         fakeIPMode.addEventListener('change', () => { if (fakeIPBase !== null) showFakeIPPreview(); });
-        const fakeIPActions = E('div', { class: 'asclash-editor-actions' }, [fakeIPPreview, fakeIPMode]);
+        const fakeIPActions = E('details', { class: 'asc-filter-tools' }, [
+            E('summary', {}, _('Fake-IP filter preview')),
+            E('div', { class: 'asclash-editor-actions' }, [fakeIPPreview, fakeIPMode])
+        ]);
+        fakeIPActions.open = window.innerWidth > 800;
         fakeIPActions.hidden = !sourceState.fakeIPAssistant || editorMode !== 'manual';
         function symbol(pathData) {
             const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1244,8 +1247,7 @@ return view.extend({
                 .asclash-config-heading { flex:1 1 250px;gap:8px;flex-wrap:nowrap; }
                 .asclash-config-heading small { display:block;font-size:12px;color:var(--cfg-sub);margin-top:3px; }
                 .asclash-config-symbol {
-                    display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:10px;
-                    color:var(--cfg-blue);background:color-mix(in srgb,currentColor 11%,transparent);
+                    display:grid;place-items:center;flex:none;width:18px;height:18px;color:var(--cfg-sub);
                 }
                 .asclash-config-symbol svg { width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linejoin:round;stroke-linecap:round; }
                 .asclash-config-service .btn:first-child { color:var(--cfg-blue); }
@@ -1254,14 +1256,14 @@ return view.extend({
                     text-align:start;white-space:normal;color:inherit;box-shadow:none;text-shadow:none;font:inherit;
                 }
                 .asclash-config button.asclash-source-title { cursor:pointer; }
-                .asclash-source-title .asclash-config-symbol { color:var(--cfg-green); }
+                .asclash-source-title .asclash-config-symbol { color:var(--cfg-sub); }
                 .asclash-source-marker { order:1;margin-left:auto;color:var(--cfg-sub); }
                 .asclash-source-title b { font:var(--asc-section); }
                 .asclash-source-active { display:flex;align-items:center;gap:7px;color:var(--cfg-green);font-weight:500;font-size:12px;margin-top:3px; }
                 .asclash-source-active::before { content:'';background:currentColor;width:7px;height:7px;flex:none;border-radius:50%; }
                 .asclash-config #asclash-source-fields { margin-top:10px;border-top:1px solid var(--cfg-edge);padding-top:10px; }
-                .asclash-source-switch { display:flex;gap:4px;padding:4px;background:var(--cfg-bg);border-radius:10px;margin-top:6px; }
-                .asclash-config .asclash-source-switch button { flex:1;background:transparent;border-color:transparent;color:var(--cfg-sub); }
+                .asclash-source-switch { display:flex;gap:4px;padding:4px;background:var(--cfg-bg);border-radius:7px;margin-top:10px; }
+                .asclash-config .asclash-source-switch button { flex:0 1 auto;background:transparent;border-color:transparent;color:var(--cfg-sub); }
                 .asclash-config .asclash-source-switch [aria-pressed=true] {
                     background:var(--cfg-card);border-color:var(--cfg-edge);color:var(--cfg-blue);box-shadow:0 2px 4px #132c4a08;
                 }
@@ -1275,7 +1277,11 @@ return view.extend({
                 }
                 .asclash-config #asclash-subscription-fields details { background:var(--cfg-card); }
                 .asclash-editor-header { gap:10px;margin-bottom:8px; }
-                .asclash-editor-header .asclash-config-symbol { color:var(--cfg-purple); }
+                .asclash-editor-header .asclash-config-symbol { color:var(--cfg-sub); }
+                .asclash-config .asclash-editor-title {
+                    font:var(--asc-label);text-transform:uppercase;letter-spacing:.06em;color:var(--cfg-sub);
+                }
+                .asclash-editor-header { border-bottom:1px solid var(--cfg-edge);padding-bottom:8px; }
                 .asclash-editor-title { min-width:0;overflow-wrap:anywhere; }
                 .asclash-config .asclash-edit-state { color:var(--cfg-warn);font-size:12px;font-weight:600; }
                 .asclash-config .asclash-hints-toggle {
@@ -1313,13 +1319,13 @@ return view.extend({
                     /* Keep ACE's internal scrollbar layers below the sticky action bar. */
                     isolation:isolate;
                     position:relative;width:100%;height:clamp(280px,56vh,900px);height:clamp(260px,56dvh,900px);
-                    box-sizing:border-box;overflow:hidden;border:1px solid var(--cfg-edge);border-radius:10px;
+                    box-sizing:border-box;overflow:hidden;border:1px solid var(--cfg-edge);border-radius:6px;
                     background:var(--cfg-bg);
                 }
                 .asclash-config #editor:focus-within { border-color:var(--cfg-blue); }
                 .asclash-config .asclash-config-apply {
                     position:sticky;bottom:0;z-index:5;padding:6px 12px calc(6px + env(safe-area-inset-bottom,0px));
-                    max-height:42vh;max-height:42dvh;overflow:auto;box-shadow:0 -4px 18px #162c4810;
+                    max-height:42vh;max-height:42dvh;overflow:auto;border-top:1px solid var(--cfg-edge);
                 }
                 .asclash-config-buttons { justify-content:center; }
                 .asclash-config .asclash-apply-status[data-tone=error] { border-color:#cf3447;background:rgba(207,52,71,.10); }
@@ -1346,10 +1352,15 @@ return view.extend({
                     .asclash-config-hints > div { padding:7px 10px; }
                     .asclash-config .asclash-editor-actions > * { flex-basis:100%; }
                     .asclash-config :is(.cbi-input-text,select) { font-size:16px; }
-                    .asclash-config .asclash-source-switch button { padding:6px; }
+                    .asclash-config .asclash-source-switch button { flex:1;padding:6px; }
                     .asclash-config #asclash-source-fields .btn { flex-grow:1; }
                 }
-                .asclash-editor-actions { margin-inline-start:auto;min-width:0; }
+                .asc-filter-tools { margin-inline-start:auto;min-width:0; }
+                .asc-filter-tools summary { cursor:pointer;color:var(--asc-accent);font:var(--asc-label);padding:8px 0; }
+                @container as-config (max-width:800px) {
+                    .asc-filter-tools { flex-basis:100%; }
+                    .asc-filter-tools summary { padding:11px 0; }
+                }
                 .asclash-editor-actions:not([hidden]) { display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px 6px; }
                 .asclash-editor-actions .btn { max-width:100%;white-space:normal; }
                 .asclash-apply-status {
