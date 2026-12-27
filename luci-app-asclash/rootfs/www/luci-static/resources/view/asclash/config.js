@@ -185,7 +185,6 @@ function createSubscriptionProfileCard(urlEnabled) {
             E('a', { href: 'https://docs.rw/learn-en/routing-rules/', target: '_blank', rel: 'noopener noreferrer' }, _('Remnawave response rules'))
         ])
     ]), _('Subscription device profile'));
-    const marker = E('span', { 'aria-hidden': 'true' }, '▸');
     const body = E('div', { id: 'asclash-subscription-fields', style: 'margin-top:8px;' }, [
         grid,
         E('div', { style: 'display:grid;gap:6px;margin:10px 0;' + descriptionStyle }, [
@@ -203,10 +202,8 @@ function createSubscriptionProfileCard(urlEnabled) {
         click: () => {
             body.hidden = !body.hidden;
             toggle.setAttribute('aria-expanded', String(!body.hidden));
-            marker.textContent = body.hidden ? '▸' : '▾';
         }
     }, [
-        marker,
         E('span', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px;min-width:0;' }, [
             E('strong', {}, _('Subscription device profile')),
             E('span', { 'aria-hidden': 'true', style: 'flex:0 0 2px;height:1.05em;border-radius:2px;background:currentColor;opacity:.38;' }),
@@ -593,24 +590,21 @@ function createConfigSourcePanel(state, pickMode, readManual, hasRemoteDraft, ca
         remoteFields,
         ...(state.profileVisible !== false ? [createSubscriptionProfileCard(urlEnabled)] : [])
     ]);
-    const sourceMarker = E('span', { class: 'asclash-source-marker', 'aria-hidden': 'true' }, '▸');
     const toggle = E('button', {
         type: 'button', 'aria-controls': body.id, 'aria-expanded': 'false',
         class: 'asclash-source-title',
         click: () => {
             body.hidden = !body.hidden;
             toggle.setAttribute('aria-expanded', String(!body.hidden));
-            sourceMarker.textContent = body.hidden ? '▸' : '▾';
         }
     }, [
-        sourceMarker,
         E('span', {}, [
             E('b', {}, _('Configuration source')),
             E('span', { class: 'asclash-source-active' }, activeMode)
         ])
     ]);
     const heading = urlEnabled || state.profileVisible !== false ? toggle
-        : E('div', { class: 'asclash-source-title' }, Array.from(toggle.children).slice(1));
+        : E('div', { class: 'asclash-source-title' }, Array.from(toggle.children));
     const source = E('section', { class: 'asclash-config-card asc-source-layout' }, [
         E('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;' }, [heading, faq.button]),
         faq.panel,
@@ -1417,7 +1411,6 @@ return view.extend({
                 }
                 .asclash-config button.asclash-source-title { cursor:pointer; }
                 .asclash-source-title .asclash-config-symbol { color:var(--cfg-sub); }
-                .asclash-source-marker { order:1;margin-left:auto;color:var(--cfg-sub); }
                 .asclash-source-title b { font:var(--asc-heading);color:var(--asc-heading-ink); }
                 .asclash-source-active { display:flex;align-items:center;gap:7px;color:var(--cfg-green);font-weight:500;font-size:var(--asc-caption-size);margin-top:3px; }
                 .asclash-source-active::before { content:'';background:currentColor;width:7px;height:7px;flex:none;border-radius:50%; }
@@ -1509,8 +1502,19 @@ return view.extend({
                     display:inline-flex;align-items:center;gap:6px;color:var(--cfg-blue);font:var(--asc-control);
                     border:0;background:transparent;cursor:pointer;min-height:42px;padding:0;text-align:start;
                 }
-                .asclash-hints-toggle::after { content:' ▾'; }
-                .asclash-hints-toggle[aria-expanded=true]::after { content:' ▴'; }
+                .asclash-config details > summary { list-style:none; }
+                .asclash-config details > summary::-webkit-details-marker { display:none; }
+                .asclash-config :is(button.asclash-source-title, .asclash-hints-toggle, button[aria-controls="asclash-subscription-fields"], .asc-filter-tools > summary)::after,
+                .asclash-config details:not(.asc-filter-tools) > summary::before {
+                    content:'';display:inline-block;flex:none;box-sizing:content-box;width:7px;height:7px;
+                    border:solid var(--asc-accent);border-width:0 1.5px 1.5px 0;
+                    margin-inline:4px;vertical-align:middle;transform:rotate(-45deg);
+                }
+                .asclash-config button.asclash-source-title::after,
+                .asclash-config button[aria-controls="asclash-subscription-fields"]::after { margin-inline-start:auto; }
+                .asclash-config :is(button.asclash-source-title, .asclash-hints-toggle, button[aria-controls="asclash-subscription-fields"])[aria-expanded=true]::after,
+                .asclash-config .asc-filter-tools[open] > summary::after,
+                .asclash-config details[open]:not(.asc-filter-tools) > summary::before { transform:rotate(45deg); }
                 .asclash-config .asclash-config-hints {
                     display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));
                     gap:8px;margin-bottom:8px;color:var(--cfg-sub);font-size:var(--asc-caption-size);
