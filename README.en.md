@@ -625,6 +625,8 @@ Smart weights visibility, subscription profile visibility, diagnostics visibilit
 
 ### Reading status and applying changes
 
+Click a subsection heading or focus it with Tab and press Enter or Space. A right-pointing arrow means the subsection is collapsed. A downward arrow means it is open. The Interfaces heading shows the mode and selected interfaces even when collapsed. AUTO follows the name detected by the router. Opening a subsection or its help does not change settings.
+
 - **Status.** ASClash and the core have separate version checks. Expand the core source section to change sources or reinstall the core. A positive API indicator requires a confirmed reply.
 - **Configuration.** On phones, use “•••” for running service actions. Expand the tools for search, wrapping and font size. “Compare with saved” (⇄) shows your edits. “What changes?” shows how ASClash prepares the YAML for the core. Previewing does not apply changes. Reload rules and groups with “Apply YAML”. Use “Apply and restart” for listener or TUN changes. Restarting interrupts active connections.
 - **Settings.** The saved interception mode appears when selecting a different one. Expand devices, subnets, GitHub sources and client ports separately under Bypass. Each heading shows its entry count. Review pending changes before saving.
