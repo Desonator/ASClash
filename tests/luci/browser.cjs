@@ -82,7 +82,10 @@ async function status(page) {
         })), 'Counters must stay on one line');
         for (const m of await metrics.all()) {
             assert.equal(await m.getAttribute('aria-expanded'), 'false');
+            const direction = () => m.evaluate(el => Math.sign(new DOMMatrix(getComputedStyle(el, '::after').transform).b));
+            assert.equal(await direction(), -1);
             await m.locator('strong').click();
+            assert.equal(await direction(), 1);
             assert.equal(await m.getAttribute('aria-expanded'), 'true');
             await m.locator('span').click();
             assert.equal(await m.getAttribute('aria-expanded'), 'false');
@@ -286,6 +289,15 @@ async function config(page) {
     assert(await area.isVisible());
     await switcher.last().click();
     assert(await page.locator('#asclash-source-fields').isVisible());
+    const profileToggle = page.locator('button[aria-controls="asclash-subscription-fields"]');
+    await profileToggle.click();
+    const advanced = page.locator('#asclash-subscription-fields .asc-fold > summary');
+    assert.equal(await advanced.evaluate(el => getComputedStyle(el, '::before').content), 'none');
+    await advanced.press('Enter');
+    assert(await advanced.evaluate(el => el.parentElement.open));
+    await advanced.press('Space');
+    assert(await advanced.evaluate(el => !el.parentElement.open));
+    await profileToggle.click();
     assert.equal(await page.evaluate(() => ace.edit('editor').getValue()), 'mode: global\n');
     await choose('prepared');
     await prepared.waitFor();
@@ -387,6 +399,10 @@ async function settings(page) {
     const iface = page.locator('.asclash-settings-disclosure');
     const summary = iface.locator(':scope > summary');
     assert(await summary.locator('#current-status').isVisible());
+    assert(await summary.locator('svg').evaluate(svg => {
+        const css = getComputedStyle(svg);
+        return css.fill === 'none' && css.stroke === css.color;
+    }));
     const original = await summary.innerText();
     await summary.focus();
     await page.keyboard.press('Enter');
@@ -589,6 +605,7 @@ async function diagnostics(page) {
         el.querySelector('.asc-result').getBoundingClientRect().top >= el.querySelector('strong').getBoundingClientRect().bottom));
     await operations.locator('summary').click();
     const maintenance = page.locator('#asclash-diag-maintenance');
+    assert.equal(await page.locator('.asclash-diagnostics-detail-card:not(.asc-fold)').count(), 0);
     assert.equal(await page.locator('.asc-diag-group > summary .asc-result').count(), 6);
     const maintenanceFold = page.locator('[data-check=maintenance]');
     if (!await maintenanceFold.evaluate(e => e.open)) await maintenanceFold.locator(':scope > summary').click();
@@ -808,8 +825,12 @@ input[type=checkbox]:checked::after {content:"✓"!important}
                 if (name === 'settings') {
                     const panel = page.locator('.asclash-settings-disclosure');
                     await panel.evaluate(el => el.open = true);
+                    const search = panel.locator('.asclash-iface-search');
+                    await search.fill('br-');
+                    await search.blur();
                     await panel.screenshot({ path: path.join(directory, 'interfaces-' + file),
-                        style: '#asclash-settings-apply, .asc-settings-nav { position:static !important }' });
+                        style: '#asclash-settings-apply, .asclash-settings-nav, header { position:static !important }' });
+                    await search.fill('');
                     await panel.evaluate(el => el.open = false);
                 }
             }

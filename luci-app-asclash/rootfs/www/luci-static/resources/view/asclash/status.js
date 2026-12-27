@@ -622,7 +622,6 @@ return view.extend({
             .asclash-status .asclash-service-actions .asc-open-panel { background:var(--asc-primary);color:white; }
             .asclash-status .asclash-service-actions { gap:var(--asc-gap); }
             .asclash-status .asclash-source { margin-top:8px;border-radius:10px;border:1px solid var(--st-edge);min-width:0; }
-            .asclash-status .asclash-source > summary { padding:8px 12px;cursor:pointer;color:var(--st-blue);font-weight:600; }
             .asclash-status .asclash-source code { color:var(--st-sub);background:none; }
             .asclash-status .asclash-smart-group h4 { margin-bottom:6px;font-size:13px; }
             .asclash-status .asclash-smart-nodes { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,246px),1fr));gap:8px; }
@@ -644,20 +643,10 @@ return view.extend({
             .asclash-status .asclash-faq summary::before { display:none; }
             .asclash-status .asclash-faq-label { margin-inline-start:auto; }
             .asclash-status .asclash-faq-content { margin-top:10px;padding:6px 10px;border-radius:10px;background:var(--st-bg); }
-            .asclash-status .asclash-metric {
-                display:flex;align-items:center;justify-content:space-between;gap:12px;
-                box-sizing:border-box;width:100%;min-height:52px;height:auto;cursor:pointer;
-                border:0;box-shadow:none;font:inherit;color:inherit;text-align:start;white-space:normal;text-shadow:none;
-                padding:6px 4px;border-radius:6px;background:none;margin:0 0 6px;
-            }
+            .asclash-status .asclash-metric { margin:0 0 6px; }
             .asclash-status .asclash-metric[aria-expanded=false] { margin-bottom:0; }
             .asclash-status .asclash-metric:hover { box-shadow:inset 0 0 0 1px var(--st-blue); }
             .asclash-status .asclash-metric > strong { margin-inline-end:auto; }
-            .asclash-status .asclash-metric::after {
-                content:'';width:7px;height:7px;flex:none;border:solid var(--st-blue);border-width:0 2px 2px 0;
-                transform:rotate(45deg) translate(-1px,-1px);
-            }
-            .asclash-status .asclash-metric[aria-expanded=true]::after { transform:rotate(225deg) translate(-1px,-1px); }
             @container (max-width:800px) {
                 .asclash-status .asclash-metric { min-height:44px;gap:9px; }
             }
@@ -727,7 +716,6 @@ return view.extend({
 
                 .asclash-status .asclash-smart-head .btn { margin:0;flex:1 1 150px; }
 
-                .asclash-status .asclash-source > summary { padding-block:11px; }
                 .asclash-status :is(.asc-reinstall,.asc-kernel-download .btn) { width:100%; }
             }
             @container as-status (max-width:640px) {
@@ -825,7 +813,7 @@ return view.extend({
                         )
                     ])
                 ]),
-                E('button', { type: 'button', class: 'asclash-metric' }, [
+                E('button', { type: 'button', class: 'asclash-metric asc-fold-trigger' }, [
                     E('strong', {}, _('Total IP-CIDR entries')),
                     E('span', {}, formatEntryCount(String(whitelistStats.total)))
                 ]),
@@ -913,7 +901,7 @@ return view.extend({
                         E('p', { 'class': 'cbi-section-descr' }, _('This block is generated from IP-CIDR entries in AND rules, specified directly or through providers referenced by non-DIRECT rules. Entries are loaded into separate nftables IPv4 sets; port ranges and transport are preserved instead of expanding into IP/port pairs. It is refreshed on service start and every clash-rules update (every 30 minutes) only when the configuration, rules or provider data changes.'))
                     ])
                 ]),
-                E('button', { type: 'button', class: 'asclash-metric' }, [
+                E('button', { type: 'button', class: 'asclash-metric asc-fold-trigger' }, [
                     E('strong', {}, _('Total IP-CIDR entries')),
                     E('span', {}, formatEntryCount(String(groupedTotal)))
                 ]),
@@ -954,7 +942,7 @@ return view.extend({
                         E('p', {}, _('Imported subnets also bypass Mihomo when they overlap interception lists. A subnet that overlaps the Fake-IP range rejects the update and keeps the previous list.'))
                     ])
                 ]),
-                E('button', { type: 'button', class: 'asclash-metric' }, [
+                E('button', { type: 'button', class: 'asclash-metric asc-fold-trigger' }, [
                     E('strong', {}, _('Unique CIDR entries')),
                     E('span', { class: 'asclash-direct-total' }, formatEntryCount(directStatus.total))
                 ]),
