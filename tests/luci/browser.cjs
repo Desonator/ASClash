@@ -182,6 +182,9 @@ async function settings(page) {
             assert.equal(await panel.count(), 1);
             assert.equal(await panel.getAttribute('id'), await nav.nth(index).getAttribute('aria-controls'));
             assert(await apply.isVisible());
+            const vertical = await nav.first().evaluate(el => getComputedStyle(el.parentNode).flexDirection === 'column');
+            assert.equal(vertical, await page.locator('.asclash-settings-page').evaluate(el => el.clientWidth >= 940));
+            assert.equal(await nav.nth(index).getAttribute('aria-current'), 'location');
         }
     }
     await nav.first().click();
@@ -189,6 +192,7 @@ async function settings(page) {
     await click('.asc-results button');
     assert(await get('#block_quic').isVisible());
     await click('#block_quic');
+    assert(await apply.locator('.asclash-settings-action-button').first().isVisible());
     await click('.asclash-settings-draft');
     assert(await get('.asc-review').isVisible());
     assert((await get('.asc-review').innerText()).includes('QUIC'));

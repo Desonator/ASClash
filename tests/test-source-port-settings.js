@@ -70,7 +70,8 @@ const page = controls.renderSettingsLayout([
     { key: 'bypass', title: 'Traffic that bypasses the core', content: [devices, network, github, view.element] },
     { key: 'apply', title: 'Saving and restarting', content: [apply] }
 ], footer);
-const [navigation, bypassGroup, applyGroup, pageFooter] = page.children;
+const [layout, applyGroup, pageFooter] = page.children;
+const [navigation, bypassGroup] = layout.children;
 const shortcut = navigation.children[0];
 assert.equal(navigation.children.length, 1, 'Sticky actions need no shortcut');
 assert.equal(shortcut.attrs['aria-controls'], 'asclash-settings-bypass');
@@ -104,7 +105,7 @@ const multiple = controls.renderSettingsLayout([
     { key: 'dns', title: 'DNS', content: [] },
     { key: 'apply', title: 'Actions', content: [apply] }
 ], footer);
-const [nav, first, second] = multiple.children;
+const [nav, first, second] = multiple.children[0].children;
 assert.equal(first.hidden, false);
 assert.equal(second.hidden, true);
 draftPortInput.value = '65535';
