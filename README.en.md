@@ -626,11 +626,14 @@ Smart weights visibility, subscription profile visibility, diagnostics visibilit
 
 ### Reading status and applying changes
 
-- **Status.** ASClash and the core have separate versions. Expand the core source selector to switch sources or reinstall the core.
-- **Configuration.** On phones, open “•••” for running service actions. Expand, search or copy the read-only prepared YAML. The comparison can hide simple spacing changes. Use the full comparison to check indentation and quoted values. Previewing does not apply changes.
-- **Settings.** Check the selected device count and review pending changes before applying them.
-- **Diagnostics.** Totals count checks by state. One check can produce multiple messages. The issues filter includes core and URL configuration warnings. Summary links expand their sections. Periodic refresh preserves your selection unless a healthy section develops a problem. Refresh diagnostics manually for the latest operation results.
-- **Log.** Pause stops display updates. Turn off automatic scrolling to read older entries while updates continue. The jump button shows the new line count. Copy a single entry or the entire visible filtered result.
+- **Status.** ASClash and the core have separate version checks. Expand the core source section to change sources or reinstall the core. A positive API indicator requires a confirmed reply.
+- **Configuration.** On phones, use “•••” for running service actions. Expand the tools for search, wrapping and font size. “Compare with saved” (⇄) shows your edits. “What changes?” shows how ASClash prepares the YAML for the core. Previewing does not apply changes. Reload rules and groups with “Apply YAML”. Use “Apply and restart” for listener or TUN changes. Restarting interrupts active connections.
+- **Settings.** The saved interception mode appears when selecting a different one. Expand devices, subnets, GitHub sources and client ports separately under Bypass. Each heading shows its entry count. Review pending changes before saving.
+  - Check exemptions for Private DNS and VPN clients before blocking port 853. If the saved QUIC policy differs from the firewall reading, both states are displayed.
+  - Under Resources, the Fake-IP hint is based on the available YAML. Hardware acceleration requires a separate support check and a forwarded client connection after applying changes.
+  - Advanced settings (“More” on phones) groups display, subscriptions and editor assistants. Switches take effect immediately. Activate the local configuration before disabling URL downloads.
+- **Diagnostics.** Totals count checks by state. One check can produce multiple messages. The issues filter includes core and URL configuration warnings. A new problem expands the affected group. Routine refresh preserves your selection. Refresh diagnostics manually for the latest operation results. Expand File maintenance to scan storage.
+- **Log.** On phones, additional filters sit next to search. Pause stops display updates. Turn off automatic scrolling to read older entries while updates continue. The jump button shows the new line count. Copy a single entry or the entire filtered result.
 
 <a id="os"></a>
 
