@@ -29,7 +29,7 @@ msgid "Status"
 msgstr "Статус"
 
 msgid "Log"
-msgstr "Журнал"
+msgstr "Системный журнал"
 
 msgid "Diagnostics"
 msgstr "Диагностика"
@@ -215,7 +215,7 @@ msgid "No parser or firewall warnings found in the current system log buffer."
 msgstr "В текущем буфере системного журнала предупреждений парсера или firewall не найдено."
 
 msgid "Clash service"
-msgstr "Служба Clash"
+msgstr "Служба ASClash"
 
 msgid "Running"
 msgstr "Запущена"
@@ -245,7 +245,7 @@ msgid "No recent Fake-IP parser errors in the log buffer."
 msgstr "В недавних сообщениях журнала ошибок парсера Fake-IP нет."
 
 msgid "Network mode consistency"
-msgstr "Согласованность сетевого режима"
+msgstr "Перехват и маршрутизация"
 
 msgid "Configured mode: "
 msgstr "Режим в настройках: "
@@ -433,7 +433,7 @@ msgid "Rules are active"
 msgstr "Правила активны"
 
 msgid "Not confirmed active"
-msgstr "Применение не подтверждено"
+msgstr "Не удалось подтвердить применение"
 
 msgid "Disabled"
 msgstr "Отключено"
@@ -594,7 +594,7 @@ msgid "Installed binary failed its version check"
 msgstr "Не удалось проверить версию установленного ядра."
 
 msgid "Kernel installed. The Clash service was stopped; restart it to activate the new version."
-msgstr "Ядро установлено. Служба Clash остановлена; перезапустите её, чтобы активировать новую версию."
+msgstr "Ядро установлено. Служба ASClash остановлена; перезапустите её, чтобы активировать новую версию."
 
 msgid "Checking kernel status..."
 msgstr "Проверка состояния ядра..."
@@ -603,10 +603,10 @@ msgid "Active URL configuration"
 msgstr "Активная конфигурация по URL"
 
 msgid "Clash Service"
-msgstr "Служба Clash"
+msgstr "Служба ASClash"
 
 msgid "Installed kernel"
-msgstr "Установленное ядро"
+msgstr "Ядро"
 
 msgid "Kernel installed. Start the Clash service to use it."
 msgstr "Ядро установлено. Запустите службу Clash, чтобы его использовать."
@@ -654,7 +654,7 @@ msgid "Your current Clash config. When applied, the changes will be saved and th
 msgstr "Ваша текущая конфигурация Clash. При применении изменения будут сохранены, а служба перезапущена."
 
 msgid "Save & Restart core"
-msgstr "Сохранить и перезапустить ядро"
+msgstr "Применить с перезапуском"
 
 msgid "Save & Reload config"
 msgstr "Сохранить и перезагрузить конфиг"
@@ -746,22 +746,22 @@ msgstr "Не удалось сохранить содержимое: %s"
 ### Модуль config.js — Reload config / Restart core ###
 
 msgid "Reload configuration via Mihomo API — active connections are preserved. Firewall rules are NOT rebuilt; use \"Save & Restart core\" when changing external-controller / tproxy-port / tun / fake-ip-filter-mode / proxy mode."
-msgstr "Перезагрузка конфигурации через API Mihomo — активные соединения сохраняются. Правила файрвола НЕ перестраиваются; используйте «Сохранить и перезапустить ядро» при изменении external-controller / tproxy-port / tun / fake-ip-filter-mode / режима проксирования."
+msgstr "Перезагрузка конфигурации через API Mihomo — активные соединения сохраняются. Правила файрвола НЕ перестраиваются; используйте «Применить с перезапуском» при изменении external-controller / tproxy-port / tun / fake-ip-filter-mode / режима проксирования."
 
 msgid "Full restart: stops and starts the Mihomo core, rebuilds firewall rules and refreshes subscription IPs. Active connections are dropped."
 msgstr "Полный перезапуск: останавливает и запускает ядро Mihomo, перестраивает правила файрвола и обновляет IP подписок. Активные соединения будут разорваны."
 
 msgid "Service is not running — config reload requires a running Mihomo instance. Use \"Save & Restart core\" instead."
-msgstr "Служба не запущена — для перезагрузки конфига нужен работающий Mihomo. Используйте «Сохранить и перезапустить ядро»."
+msgstr "Служба не запущена — для перезагрузки конфигурации нужен работающий Mihomo. Используйте «Применить с перезапуском»."
 
 msgid "Config reload failed (%s, HTTP %s). %s %s Try \"Save & Restart core\" for a full restart."
-msgstr "Перезагрузка конфига не удалась (%s, HTTP %s). %s %s Попробуйте «Сохранить и перезапустить ядро» для полного перезапуска."
+msgstr "Перезагрузка конфигурации не удалась (%s, HTTP %s). %s %s Попробуйте «Применить с перезапуском» для полного перезапуска."
 
 msgid "(Hint: the system curl has no HTTPS support. Install curl-ssl, or use plain external-controller for hot reload.)"
-msgstr "(Подсказка: системный curl не поддерживает HTTPS. Установите пакет curl-ssl или используйте обычный external-controller для перезагрузки конфига.)"
+msgstr "(Подсказка: системный curl не поддерживает HTTPS. Установите пакет curl-ssl или используйте обычный external-controller для перезагрузки конфигурации.)"
 
 msgid "Config reload failed (HTTP %s). %s %s Try \"Save & Restart core\" for a full restart."
-msgstr "Перезагрузка конфига не удалась (HTTP %s). %s %s Попробуйте «Сохранить и перезапустить ядро» для полного перезапуска."
+msgstr "Перезагрузка конфигурации не удалась (HTTP %s). %s %s Попробуйте «Применить с перезапуском» для полного перезапуска."
 
 msgid "(Hint: the system curl has no HTTPS support. Install curl-ssl.)"
 msgstr "(Подсказка: системный curl не поддерживает HTTPS. Установите curl-ssl.)"
@@ -776,7 +776,7 @@ msgid "Config reloaded via Mihomo API — active connections preserved."
 msgstr "Конфиг перезагружен через API Mihomo — активные соединения сохранены."
 
 msgid "Config reload error: %s. Try \"Save & Restart core\" for a full restart."
-msgstr "Ошибка перезагрузки конфига: %s. Попробуйте «Сохранить и перезапустить ядро» для полного перезапуска."
+msgstr "Ошибка перезагрузки конфигурации: %s. Попробуйте «Применить с перезапуском» для полного перезапуска."
 
 ### Модуль log.js ###
 
@@ -1082,7 +1082,7 @@ msgid "Version"
 msgstr "Версия"
 
 msgid "System Architecture"
-msgstr "Архитектура системы"
+msgstr "Архитектура"
 
 msgid "Latest Available"
 msgstr "Последняя доступная"
@@ -1091,7 +1091,7 @@ msgid "Update Available"
 msgstr "Доступно обновление"
 
 msgid "Kernel is up to date"
-msgstr "Ядро обновлено до последней версии"
+msgstr "Установлена последняя версия"
 
 msgid "Mihomo kernel binary not found"
 msgstr "Исполняемый файл ядра Mihomo не найден"
@@ -1178,7 +1178,7 @@ msgid "Failed to save settings: %s"
 msgstr "Не удалось сохранить настройки: %s"
 
 msgid "Clash service restarted successfully."
-msgstr "Служба Clash успешно перезапущена."
+msgstr "Служба ASClash успешно перезапущена."
 
 msgid "Failed to restart Clash service: %s"
 msgstr "Не удалось перезапустить службу Clash: %s"
@@ -1354,13 +1354,13 @@ msgid "FIREWALL"
 msgstr "ФАЙРВОЛ"
 
 msgid "IP-CIDR list without conditions"
-msgstr "Список IP-CIDR без условий"
+msgstr "IP-CIDR без условий"
 
 msgid "This block is generated automatically from IP-CIDR entries in providers referenced by non-DIRECT rules. It is refreshed on service start and every clash-rules update (every 30 minutes) only when the configuration or provider data changes."
 msgstr "Этот блок автоматически формируется из записей IP-CIDR provider-ов, на которые ссылаются правила не DIRECT. Он обновляется при запуске службы и каждом обновлении clash-rules (раз в 30 минут), только если изменились конфигурация или данные provider-ов."
 
 msgid "Total IP-CIDR entries"
-msgstr "Всего записей IP-CIDR"
+msgstr "Всего записей"
 
 msgid "No data available."
 msgstr "Нет данных."
@@ -1372,7 +1372,7 @@ msgid "Destination ports"
 msgstr "Порты назначения"
 
 msgid "IP-CIDR list with AND conditions"
-msgstr "Список IP-CIDR с AND-условиями"
+msgstr "IP-CIDR с условиями AND"
 
 msgid "This list is used by nftables to mark traffic to subnets matching the conditions when fake-ip-filter-mode is set to \"whitelist\" or \"rule\". Saving applies changes immediately without restarting Mihomo."
 msgstr "Этот список используется nftables для маркировки трафика к подсетям, подходящим под условия, при fake-ip-filter-mode «whitelist» или «rule». Изменения применяются сразу без перезапуска Mihomo."
@@ -1793,19 +1793,19 @@ msgid "Choose how TCP and UDP are sent to Mihomo. The selected mode applies to t
 msgstr "Выберите, как передавать TCP и UDP в Mihomo. Режим действует для трафика, который совпал с правилами перехвата ASClash."
 
 msgid "Use Tproxy for both protocols when you want transparent interception without a virtual interface."
-msgstr "Tproxy для обоих протоколов. Подходит, когда нужен прозрачный перехват без виртуального интерфейса."
+msgstr "TPROXY для обоих протоколов. Подходит, когда нужен прозрачный перехват без виртуального интерфейса."
 
 msgid "Keep TCP on Tproxy and use the selected Tun stack for UDP. Useful when UDP works better through Tun on your setup."
-msgstr "TCP остаётся на Tproxy, UDP идёт через выбранный стек Tun. Подходит, если UDP на вашей системе стабильнее через Tun."
+msgstr "TCP остаётся на TPROXY, UDP идёт через выбранный стек Tun. Подходит, если UDP на вашей системе стабильнее через Tun."
 
 msgid "Redirect TCP to the router listener and use Tproxy for UDP. Useful when you prefer Redir for TCP and want to avoid a virtual interface."
-msgstr "TCP перенаправляется на слушатель роутера, UDP идёт через Tproxy. Подходит, если для TCP нужен Redir и можно обойтись без виртуального интерфейса."
+msgstr "TCP перенаправляется на слушатель роутера, UDP идёт через TPROXY. Подходит, если для TCP нужен Redir и можно обойтись без виртуального интерфейса."
 
 msgid "Redirect TCP to the router listener and use the selected Tun stack for UDP. Useful when Redir suits TCP and UDP works better through Tun."
 msgstr "TCP перенаправляется на слушатель роутера, UDP идёт через выбранный стек Tun. Подходит, если для TCP нужен Redir, а UDP стабильнее через Tun."
 
 msgid "Use the same Tun interface and stack for both protocols when you want to handle TCP and UDP without Tproxy."
-msgstr "Оба протокола идут через один интерфейс и стек Tun. Подходит, когда TCP и UDP нужно обрабатывать через Tun без Tproxy."
+msgstr "Оба протокола идут через один интерфейс и стек Tun. Подходит, когда TCP и UDP нужно обрабатывать через Tun без TPROXY."
 msgid "dnsmasq has another global DNS server. Some queries may bypass the core DNS and its Fake-IP policy."
 msgstr "В dnsmasq настроен ещё один глобальный DNS-сервер. Часть запросов может обойти DNS ядра и его политику Fake-IP."
 
@@ -1848,7 +1848,7 @@ msgid "The AND rule contains a condition that ASClash cannot represent in nftabl
 msgstr "Правило AND содержит условие, которое ASClash не может перенести в nftables."
 
 msgid "Tproxy keeps the original destination for Mihomo. Redir redirects TCP to a listener on the router. Tun sends the selected traffic through clash-tun and uses the configured Tun stack."
-msgstr "Tproxy сохраняет исходное назначение соединения для Mihomo. Redir перенаправляет TCP на слушатель роутера. Tun передаёт выбранный трафик через clash-tun и использует настроенный стек Tun."
+msgstr "TPROXY сохраняет исходное назначение соединения для Mihomo. Redir перенаправляет TCP на слушатель роутера. Tun передаёт выбранный трафик через clash-tun и использует настроенный стек Tun."
 
 msgid "How to read the network checks"
 msgstr "Как читать результаты сетевых проверок"
@@ -1893,7 +1893,7 @@ msgid "Forced DNS counts traffic affected by the TCP/UDP port 53 firewall rules.
 msgstr "Счётчики принудительного DNS показывают трафик, учтённый правилами firewall для TCP/UDP на порту 53. Счётчики обхода показывают, почему пакет миновал перенаправление. По ним нельзя оценить время ответа DNS или трафик DoH и DoT."
 
 msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use the DNS listener checks to test the response."
-msgstr "Адрес loopback принадлежит локальному слушателю DNS через WAN. Список вышестоящих серверов показывает, куда слушатель передаёт запросы. Проверить ответ можно в блоке «Проверка DNS-слушателей»."
+msgstr "Адрес loopback принадлежит локальному слушателю DNS через WAN. Список вышестоящих серверов показывает, куда слушатель передаёт запросы. Проверить ответ можно в блоке «Проверка DNS»."
 
 msgid "Could not read the Clash service status."
 msgstr "Не удалось получить состояние службы Clash."
@@ -1905,7 +1905,7 @@ msgid "Could not confirm that Clash started. Check the system log."
 msgstr "Не удалось подтвердить запуск Clash. Проверьте системный журнал."
 
 msgid "Clash is starting…"
-msgstr "Служба Clash запускается…"
+msgstr "Служба ASClash запускается…"
 
 msgid "Service operation progress"
 msgstr "Ход операции со службой"
@@ -2031,28 +2031,28 @@ msgid "Waiting for the router to acknowledge the service command."
 msgstr "Ожидаем подтверждения, что роутер принял команду."
 
 msgid "Clash is stopping…"
-msgstr "Служба Clash останавливается…"
+msgstr "Служба ASClash останавливается…"
 
 msgid "Clash is running. Firewall lists were updated after startup."
-msgstr "Служба Clash работает. Списки firewall обновлены после запуска."
+msgstr "Служба ASClash работает. Списки firewall обновлены после запуска."
 
 msgid "Clash is running. Active firewall lists were already up to date."
-msgstr "Служба Clash работает. Действующие списки firewall уже актуальны."
+msgstr "Служба ASClash работает. Действующие списки firewall уже актуальны."
 
 msgid "Clash is running. Firewall lists are ready."
-msgstr "Служба Clash работает. Списки межсетевого экрана применены."
+msgstr "Служба ASClash работает. Списки межсетевого экрана применены."
 
 msgid "Clash is running. Firewall list application was deferred."
-msgstr "Служба Clash работает. Применение списков межсетевого экрана отложено."
+msgstr "Служба ASClash работает. Применение списков межсетевого экрана отложено."
 
 msgid "Clash is running, but firewall list application failed. Check Diagnostics and the system log."
-msgstr "Служба Clash запущена. Не удалось применить списки межсетевого экрана. Проверьте «Диагностику» и системный журнал."
+msgstr "Служба ASClash запущена. Не удалось применить списки межсетевого экрана. Проверьте «Диагностику» и системный журнал."
 
 msgid "Could not change the Clash service state: %s"
 msgstr "Не удалось изменить состояние службы Clash: %s"
 
 msgid "DIRECT device bypass"
-msgstr "Обход Mihomo для устройств DIRECT"
+msgstr "Прямое подключение устройств"
 
 msgid "Firewall configuration parser"
 msgstr "Парсер конфигурации firewall"
@@ -2265,7 +2265,7 @@ msgid "Restore default subnets"
 msgstr "Восстановить подсети по умолчанию"
 
 msgid "Subnets that bypass the core"
-msgstr "Подсети мимо ядра"
+msgstr "Прямые подсети"
 
 msgid "Add IPv4 subnets in CIDR notation. These destinations bypass Mihomo before the CIDR and Fake-IP rules."
 msgstr "Добавьте подсети IPv4 в формате CIDR. Эти назначения обходят Mihomo до проверки правил CIDR и Fake-IP."
@@ -2373,7 +2373,7 @@ msgid "Resume log"
 msgstr "Возобновить журнал"
 
 msgid "Pause log"
-msgstr "Приостановить журнал"
+msgstr "Пауза"
 
 msgid "Log copied."
 msgstr "Журнал скопирован."
@@ -2382,7 +2382,7 @@ msgid "Could not copy the log."
 msgstr "Не удалось скопировать журнал."
 
 msgid "Copy visible log"
-msgstr "Скопировать видимые записи"
+msgstr "Копировать"
 
 msgid "Automatic refresh"
 msgstr "Автообновление"
@@ -2403,7 +2403,7 @@ msgid "Forced DNS counters show matches for the TCP and UDP port 53 rules. Bypas
 msgstr "Счётчики принудительного DNS показывают совпадения с правилами для порта 53 TCP и UDP. Счётчики обхода показывают, почему пакеты миновали перенаправление. Рост счётчика подтверждает совпадение с правилом. Ответ DNS и зашифрованные запросы здесь не измеряются."
 
 msgid "Both actions validate the YAML with the installed core before saving. Reloading uses the Mihomo API and keeps active connections. Restart the core after changing listeners, TUN or the interception mode; active connections will reconnect."
-msgstr "Оба действия проверяют YAML установленным ядром перед сохранением. Перезагрузка конфига использует API Mihomo и сохраняет активные соединения. После изменения слушателей, TUN или режима перехвата перезапустите ядро. Активным соединениям потребуется переподключение."
+msgstr "Оба действия проверяют YAML установленным ядром перед сохранением. Перезагрузка конфигурации использует API Mihomo и сохраняет активные соединения. После изменения слушателей, TUN или режима перехвата перезапустите ядро. Активным соединениям потребуется переподключение."
 
 msgid "How to read the rule-list checks"
 msgstr "Как читать проверки списков правил"
@@ -2505,7 +2505,7 @@ msgid "Source configuration is active"
 msgstr "Активна конфигурация из источника"
 
 msgid "Manual configuration is active"
-msgstr "Активна ручная конфигурация"
+msgstr "Активна локальная конфигурация"
 
 msgid "Send HWID with source requests"
 msgstr "Отправлять HWID при загрузке из источника"
@@ -2658,7 +2658,7 @@ msgid "Save local draft"
 msgstr "Сохранить черновик"
 
 msgid "Save and reload without restarting"
-msgstr "Сохранить и загрузить без перезапуска"
+msgstr "Применить без перезапуска"
 
 msgid "Activate the local configuration before disabling URL downloads."
 msgstr "Сделайте локальную конфигурацию активной перед отключением загрузки по URL."
@@ -2904,7 +2904,7 @@ msgid "Enables preview of a proposed domain filter for whitelist or rule in the 
 msgstr "Включает предпросмотр предлагаемого доменного фильтра для whitelist или rule в локальном редакторе. Результат можно проверить перед добавлением в черновик. Включение помощника не меняет действующую конфигурацию."
 
 msgid "Preview Fake-IP filter"
-msgstr "Предпросмотр Fake-IP-фильтра"
+msgstr "Предпросмотр"
 
 msgid "Fake-IP filter mode"
 msgstr "Режим Fake-IP-фильтра"
@@ -3140,10 +3140,10 @@ msgid "%s (currently unavailable)"
 msgstr "%s (сейчас недоступен)"
 
 msgid "Changing the Fake-IP interception policy requires Save & Restart core."
-msgstr "Чтобы изменить политику перехвата Fake-IP, выберите «Сохранить и перезапустить ядро»."
+msgstr "Чтобы изменить политику перехвата Fake-IP, выберите «Применить с перезапуском»."
 
 msgid "In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence."
-msgstr "В режимах Fake-IP blacklist, whitelist и rule ASClash передаёт соединение в Mihomo, если адрес назначения совпал с действующим правилом перехвата по CIDR, даже когда DNS вернул реальный IP. Для сгруппированных правил AND должны также совпасть указанные условия по протоколу и порту назначения. Дальнейший маршрут выбирает Mihomo. Подсети мимо ядра имеют приоритет."
+msgstr "В режимах Fake-IP blacklist, whitelist и rule ASClash передаёт соединение в Mihomo, если адрес назначения совпал с действующим правилом перехвата по CIDR, даже когда DNS вернул реальный IP. Для сгруппированных правил AND должны также совпасть указанные условия по протоколу и порту назначения. Дальнейший маршрут выбирает Mihomo. Прямые подсети имеют приоритет."
 
 msgid "The configuration did not pass the final validation. The previous configuration was retained."
 msgstr "Конфигурация не прошла повторную проверку. Прежняя конфигурация сохранена."
@@ -3215,7 +3215,7 @@ msgid "Choose another port for dns.listen. Port 1053 is reserved for WAN/DIRECT 
 msgstr "Укажите другой порт в dns.listen. Порт 1053 зарезервирован для DNS через WAN и устройств DIRECT. Прежняя конфигурация сохранена."
 
 msgid "Not enough available RAM to validate this configuration safely. The previous configuration was retained."
-msgstr "Недостаточно свободной оперативной памяти для безопасной проверки конфига. Прежняя конфигурация сохранена."
+msgstr "Недостаточно свободной оперативной памяти для безопасной проверки конфигурации. Прежняя конфигурация сохранена."
 
 msgid "DNS loop: Mihomo uses the main dnsmasq (usually 127.0.0.1:53), which forwards queries back to Mihomo. No configuration changes were applied. Set an independent upstream in dns.nameserver. If DNS via WAN is enabled, use the address shown in Settings (default: udp://127.0.0.1:1053)."
 msgstr "DNS-петля: Mihomo обращается к основному dnsmasq (обычно 127.0.0.1:53), а тот отправляет запросы обратно в Mihomo. Изменения не применены. Укажите независимый DNS-сервер в dns.nameserver. Если включён «DNS через WAN», используйте адрес из настроек ASClash (по умолчанию udp://127.0.0.1:1053)."
@@ -3401,7 +3401,7 @@ msgid "Saving firewall state for rollback"
 msgstr "Сохранение состояния файрвола для отката"
 
 msgid "Tproxy rules"
-msgstr "Правила Tproxy"
+msgstr "Правила TPROXY"
 
 msgid "TUN forwarding rules"
 msgstr "Правила пересылки через TUN"
@@ -3608,7 +3608,7 @@ msgid "UDP and TCP timings may include cached or Fake-IP answers. External DNS u
 msgstr "Время ответа по UDP и TCP может учитывать кэш или Fake-IP. Для проверки внешнего DNS используются новые запросы TXT и SOA. Перехват проверяйте с устройства в локальной сети."
 
 msgid "DNS listener checks"
-msgstr "Проверка DNS-слушателей"
+msgstr "Проверка DNS"
 
 msgid "DNS port conflict"
 msgstr "Конфликт порта DNS"
@@ -3665,7 +3665,7 @@ msgid "Show application and startup details"
 msgstr "Показать детали применения и запуска"
 
 msgid "Test DNS from the router"
-msgstr "Проверить DNS с роутера"
+msgstr "Проверить DNS"
 
 msgid "Truncated reply"
 msgstr "Усечённый ответ"
@@ -3761,7 +3761,7 @@ msgid "Diagnostics report copied"
 msgstr "Отчёт диагностики скопирован"
 
 msgid "Installed core"
-msgstr "Установленное ядро"
+msgstr "Ядро"
 
 msgid "LAN traffic counters are unavailable."
 msgstr "Счётчики трафика LAN недоступны."
@@ -3962,7 +3962,7 @@ msgid "How should I apply changes?"
 msgstr "Как применить изменения?"
 
 msgid "Search loaded entries"
-msgstr "Поиск по загруженным записям"
+msgstr "Поиск по журналу"
 
 msgid "Log paused"
 msgstr "На паузе"
@@ -3974,7 +3974,7 @@ msgid "Log unavailable"
 msgstr "Журнал недоступен"
 
 msgid "Showing %d of %d entries"
-msgstr "Показано записей: %d из %d"
+msgstr "Показано %d из %d"
 
 msgid "Find an interface"
 msgstr "Поиск интерфейса"
@@ -4058,7 +4058,7 @@ msgid "Follow log"
 msgstr "Автопрокрутка"
 
 msgid "Jump to latest"
-msgstr "К последней записи"
+msgstr "В конец"
 
 msgid "Copy entry"
 msgstr "Копировать запись"
@@ -4070,7 +4070,7 @@ msgid "Highest weight"
 msgstr "Наибольший вес"
 
 msgid "Updated at %s"
-msgstr "Обновлено в %s"
+msgstr "Проверено в %s"
 
 msgid "Show entries"
 msgstr "Показать записи"
@@ -4103,7 +4103,7 @@ msgid "Devices"
 msgstr "Устройства"
 
 msgid "YAML tools"
-msgstr "Инструменты YAML"
+msgstr "Инструменты"
 
 msgid "All"
 msgstr "Все"
@@ -4223,7 +4223,7 @@ msgid "Fake-IP filter"
 msgstr "Фильтр Fake-IP"
 
 msgid "How to apply?"
-msgstr "Как применить?"
+msgstr "Способы применения"
 
 msgid "Choose how LAN devices resolve names and whether to restrict QUIC."
 msgstr "Выберите, как устройства в локальной сети получают DNS-ответы и нужно ли ограничить QUIC."
@@ -4445,7 +4445,7 @@ msgid "For the core"
 msgstr "Для ядра"
 
 msgid "What changes?"
-msgstr "Что изменится"
+msgstr "Изменения"
 
 msgid "YAML view"
 msgstr "Вид конфигурации"
