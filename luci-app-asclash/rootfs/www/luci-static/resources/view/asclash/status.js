@@ -528,6 +528,10 @@ async function readDirectStatus(settingsContent, previous = null) {
     return { sources, revision, total: summary[1], rows };
 }
 
+function formatEntryCount(value) {
+    return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f');
+}
+
 return view.extend({
     load: async function() {
         const config = L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
@@ -699,6 +703,11 @@ return view.extend({
             .asclash-status .asclash-source select { color:var(--asc-text);background:var(--asc-bg); }
             .asclash-status .asclash-smart-node[data-leading=true] strong::before {content:'★ ';color:var(--asc-ok);}
             .asclash-status .asc-applied { margin-bottom:20px; }
+            .asclash-status .asc-applied > h3 { display:flex;align-items:center;gap:8px; }
+            .asclash-status .asc-api-result { font:var(--asc-label);padding:3px 9px;border-radius:20px;color:var(--asc-muted);background:var(--st-bg); }
+            .asclash-status .asc-api-result[data-ok=true] { color:var(--asc-ok);background:rgba(24,163,123,.13); }
+            .asclash-status .asclash-version-status[data-tone=ok] { background:rgba(24,163,123,.13); }
+            .asclash-status .asclash-source.asc-fold { margin:8px 0 0; }
             .asclash-status .asclash-service-head {
                 padding-bottom:10px;border-bottom:1px solid;border-image:var(--asc-rule) 1;margin-bottom:10px;
             }
@@ -731,6 +740,8 @@ return view.extend({
             .asclash-status .asc-applied:not(:has(.asclash-firewall-card)) { display:none; }
             .asclash-status .asc-applied .asclash-firewall-card { margin:0 0 10px;padding:12px 14px;border:0;border-radius:8px;background:var(--asc-bg); }
             @container as-status (max-width:800px) {
+                .asclash-status .asclash-service-head { gap:5px 8px; }
+                .asclash-status .asclash-service-head h2 { font-size:20px; }
                 .asclash-status button.asc-service-menu { display:inline-flex;justify-content:center;align-items:center;flex:1 0 100%;min-height:44px; }
                 .asclash-status .asc-service-menu[aria-expanded=false] + .asclash-service-actions:has([data-action=stop]) { display:none !important; }
                 .asclash-status .asclash-badges,.asclash-status .asclash-service-actions,
@@ -841,7 +852,7 @@ return view.extend({
                 ]),
                 E('button', { type: 'button', class: 'asclash-metric' }, [
                     E('strong', {}, _('Total IP-CIDR entries')),
-                    E('span', {}, String(whitelistStats.total))
+                    E('span', {}, formatEntryCount(String(whitelistStats.total)))
                 ]),
                 E('div', { 'class': 'asclash-table-wrap' }, [E('table', { 'class': 'table asclash-data-table' }, [
                     E('colgroup', {}, [E('col', { 'style': 'width: 70%;' }), E('col', { 'style': 'width: 30%;' })]),
@@ -929,7 +940,7 @@ return view.extend({
                 ]),
                 E('button', { type: 'button', class: 'asclash-metric' }, [
                     E('strong', {}, _('Total IP-CIDR entries')),
-                    E('span', {}, String(groupedTotal))
+                    E('span', {}, formatEntryCount(String(groupedTotal)))
                 ]),
                 E('div', { 'class': 'asclash-table-wrap' }, [E('table', { 'class': 'table asclash-data-table asclash-grouped-table' }, [
                     E('colgroup', {}, [E('col', { 'style': 'width: 24%;' }), E('col', { 'style': 'width: 12%;' }), E('col', { 'style': 'width: 44%;' }), E('col', { 'style': 'width: 20%;' })]),
@@ -970,7 +981,7 @@ return view.extend({
                 ]),
                 E('button', { type: 'button', class: 'asclash-metric' }, [
                     E('strong', {}, _('Unique CIDR entries')),
-                    E('span', { class: 'asclash-direct-total' }, directStatus.total)
+                    E('span', { class: 'asclash-direct-total' }, formatEntryCount(directStatus.total))
                 ]),
                 E('div', { class: 'asclash-table-wrap' }, [
                     E('table', { class: 'table asclash-data-table' }, [
@@ -994,13 +1005,17 @@ return view.extend({
         let apiRequest = 0;
         async function updateApi(running) {
             const ticket = ++apiRequest;
+            apiLabel.dataset.ok = 'false';
             apiLabel.textContent = _('Not checked');
             if (!running) return;
             try {
                 const result = await fs.exec('/opt/clash/bin/asclash-api', ['version']);
                 if (ticket !== apiRequest || result.code !== 0) return;
                 const reply = result.stdout.match(/^([\s\S]+)\n2\d\d\s*$/);
-                if (reply && JSON.parse(reply[1])) apiLabel.textContent = _('API reachable');
+                if (reply && JSON.parse(reply[1])) {
+                    apiLabel.dataset.ok = 'true';
+                    apiLabel.textContent = _('API reachable');
+                }
             } catch (_) { /* Failed or incomplete probes remain unconfirmed. */ }
         }
         fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(result => {
@@ -1093,7 +1108,7 @@ return view.extend({
                     if (!directStatus?.rows.length) {
                         directContainer.replaceChildren();
                     } else if (card) {
-                        card.querySelector('.asclash-direct-total').textContent = directStatus.total;
+                        card.querySelector('.asclash-direct-total').textContent = formatEntryCount(directStatus.total);
                         card.querySelector('tbody').replaceChildren(...buildDirectStatusRows());
                     } else {
                         directContainer.appendChild(buildDirectStatusCard());

@@ -464,7 +464,7 @@ function createKernelManagementSection(onRuntimeChange = () => {}) {
 	const sourceHeading = E('div', { style: rowStyle + 'justify-content:space-between;margin-bottom:8px;' }, [currentSource]);
 	const updateActions = E('div', { class: 'asc-kernel-download' }, [downloadButton]);
 	const releaseSource = E('details', {
-		class: 'asclash-source'
+		class: 'asclash-source asc-fold'
 	}, [
 		E('summary', {}, _('Source for the next download')),
 		E('div', { style: `padding:8px 10px;border-top:1px solid ${border};` }, [

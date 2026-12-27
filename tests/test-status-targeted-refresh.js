@@ -283,6 +283,7 @@ async function simulatePackageUpdate(initialPhase, initialCheckFailure = false, 
 }
 
 const cidrReadHelper = status.slice(status.indexOf('function readStatusCidrFile('), status.indexOf('return view.extend('));
+assert.strictEqual(vm.runInNewContext(cidrReadHelper + '\nformatEntryCount("21217")'), '21\u202f217');
 
 async function checkCidrReadFailure() {
     let result = 'updated';
