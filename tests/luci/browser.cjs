@@ -434,12 +434,27 @@ input[type=checkbox]:checked::after {content:"✓"!important}
         const surface = await root.evaluate((el) =>
             getComputedStyle(el).getPropertyValue('--asc-surface').trim()
         );
-        assert.equal(surface, dark ? '#192534' : '#fff');
+        assert.equal(surface, dark ? '#1e2936' : '#fff');
         const accent = await root.evaluate(el => getComputedStyle(el).getPropertyValue('--asc-accent').trim());
-        assert.equal(accent, dark ? '#94bdff' : '#2056c4');
+        assert.equal(accent, dark ? '#8dcbff' : '#17669e');
         if (name === 'config' || name === 'log') {
             const label = await root.locator('.asc-expand').getAttribute('aria-label');
             assert.equal(label, language === 'ru' ? 'На весь экран' : 'Full screen');
+        }
+        assert(await root.evaluate(el => {
+            const css = getComputedStyle(el);
+            return css.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(css.paddingLeft) >= 12;
+        }), 'Shared page surface and gutters');
+        if (process.env.LUCI_SCREENSHOTS && language === 'ru') {
+            const directory = process.env.LUCI_SCREENSHOTS;
+            fs.mkdirSync(directory, { recursive: true });
+            if (name === 'config') await page.locator('#editor.ace_editor').waitFor();
+            if (name === 'log') await page.evaluate(() => refresh());
+            for (const width of [1280, 360]) {
+                await layout(page, width);
+                const file = name + '-' + (dark ? 'dark' : 'light') + '-' + width + '.png';
+                await page.screenshot({ path: path.join(directory, file), fullPage: true });
+            }
         }
         await checks[name](page);
         const broken = await page.evaluate(() => {

@@ -1626,7 +1626,7 @@ return view.extend({
 				.asclash-diagnostics-meta { margin-top:8px; font-size:12px; color:var(--diag-muted); justify-content:space-between; }
 				.asclash-diagnostics-meta [data-state=warning] { font-weight:600; }
 				.asclash-diagnostics-toolbar label { display:inline-flex; align-items:center; gap:7px; cursor:pointer; margin:0; min-height:36px; }
-				.asclash-diagnostics-toolbar button.btn:first-child { background:#225aca; border-color:#225aca; color:white; }
+				.asclash-diagnostics-toolbar button.btn:first-child { background:var(--asc-primary); border-color:var(--asc-primary); color:white; }
 				.asclash-diagnostics-content { display:grid; gap:8px; min-width:0; }
 				.asclash-diagnostics .asclash-diagnostics-probe-results {
 					display:grid; gap:6px; margin:0; padding:0; list-style:none;
@@ -1660,7 +1660,7 @@ return view.extend({
 					.asc-check-counts { width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr)); }
 					.asc-check-bar .btn { width:100%; }
 				}
-				.asc-check-bar .btn[aria-pressed=true] { background:#225aca;color:white; }
+				.asc-check-bar .btn[aria-pressed=true] { background:var(--asc-primary);color:white; }
 				.asclash-diagnostics [hidden] { display:none!important; }
 				.asclash-diagnostics-overview {
 					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,188px),1fr)); gap:8px; margin-top:8px;

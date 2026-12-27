@@ -2859,7 +2859,7 @@ return view.extend({
                 .asc-found { outline:2px solid var(--as-accent);outline-offset:2px; }
                 .asc-review > div { display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 0;border-bottom:1px solid var(--as-line); }
                 .asc-review > div span { flex:1 1 110px;overflow-wrap:anywhere; }
-                .asclash-iface-filter .btn[aria-pressed=true] { color:white;background:#225aca; }
+                .asclash-iface-filter .btn[aria-pressed=true] { color:white;background:var(--asc-primary); }
                 @container as-settings (max-width:800px) {
                     .asclash-settings-page .asc-find { min-height:44px;font-size:16px; }
                 }
@@ -2869,7 +2869,7 @@ return view.extend({
                     border:1px solid var(--as-line);background:var(--as-card);color:var(--as-text);padding:5px 10px;
                 }
                 .asclash-settings-page .asclash-settings-action-button:first-of-type {
-                    color:white;background:#225aca;border-color:transparent;text-shadow:none;
+                    color:white;background:var(--asc-primary);border-color:transparent;text-shadow:none;
                 }
 
                 @container as-settings (max-width:800px) {

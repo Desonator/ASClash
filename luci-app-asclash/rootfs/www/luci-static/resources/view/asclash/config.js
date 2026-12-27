@@ -1236,7 +1236,7 @@ return view.extend({
                 }
                 .asclash-config :is(button,input,select,summary):focus-visible { outline:2px solid var(--cfg-blue);outline-offset:2px; }
                 .asclash-config :is(button,input,select):disabled { opacity:.55;cursor:default; }
-                .asclash-config .btn.cbi-button-action { background:#225aca;color:#fff;border-color:transparent; }
+                .asclash-config .btn.cbi-button-action { background:var(--asc-primary);color:#fff;border-color:transparent; }
                 .asclash-config .asclash-config-top,.asclash-config-heading,.asclash-config-service,
                 .asclash-editor-header,.asclash-config-buttons {
                     display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;
@@ -1298,7 +1298,7 @@ return view.extend({
                 .asc-yaml-panel summary small { float:right;color:var(--cfg-sub);font:12px/1.5 system-ui; }
                 .asc-yaml-tools { display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;margin:5px 0; }
                 .asc-yaml-tools input { flex:1 1 140px;min-width:0;border-radius:7px;padding:5px 8px;border:1px solid var(--asc-border);background:var(--asc-surface);color:var(--asc-text); }
-                .asc-yaml-tools .btn[aria-pressed=true] { color:white;background:#225aca; }
+                .asc-yaml-tools .btn[aria-pressed=true] { color:white;background:var(--asc-primary); }
                 .asclash-config dialog.asc-yaml-diff { width:min(94vw,1100px);max-height:85dvh;overflow:auto;border-radius:10px;background:var(--asc-surface);color:var(--asc-text);border:1px solid var(--asc-border); }
                 .asc-yaml-diff::backdrop { background:#10192599; }
                 .asc-yaml-panes { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px;margin-top:10px; }
