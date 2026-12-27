@@ -664,6 +664,19 @@ The parsed-provider cache uses file contents and parsing parameters as its key. 
 
 ## Updates, backups and removal
 
+### Core replacement and URL configuration
+
+On upgrades, the installer and LuCI check the candidate against the current YAML. If validation fails, the previous core stays in place. Open **Status**, review the pending core and test a draft before applying or discarding it. Switch to local configuration before activating a candidate with new YAML. On a fresh install without a core or YAML, the installer checks the executable and leaves configuration to LuCI.
+
+Startup at boot and the current service state are tracked separately. Replacing a running core may briefly interrupt traffic. ASClash checks the procd process and its executable after startup. An unknown service state blocks replacement. If replacement fails, ASClash attempts to restore the previous core, YAML and service state. Keep the system log and the staging directory named in it if rollback is incomplete. Core rollback does not undo the package upgrade.
+
+Downloading a URL configuration prepares a preview. Activation saves a local YAML backup and applies the validated configuration. If schedule synchronization or draft removal fails afterwards, LuCI warns that the configuration is already active. Check the active source and save the schedule again or review the retained draft. There is no need to activate again solely because of this warning.
+
+Expand **Core and URL configuration** in **Diagnostics** to review release sources, a pending core, backups, replacement and rollback times, URL downloads, activations, failures and cron consistency. Interval times are estimates. Daily checks use the router clock. A matching cron entry does not confirm server availability.
+
+Operation history in RAM is cleared on reboot. When a reference digest is available, the report compares the saved YAML with the last confirmed URL activation. It cannot verify the configuration in Mihomo memory. The report excludes subscription URLs, request headers and YAML text.
+
+
 **App updates:** check for an update on the Status tab and install it there, or download the matching IPK/APK from Releases. **Core updates:** on the same tab, select a source and download the matching core. The auto-installer can update both components in one run.
 
 Before upgrading, refresh the package index with `opkg update` on 24.10 or `apk update` on 25.12. The built-in updater delegates installation of the package and its dependencies to the package manager. On 24.10, the service may briefly restart during installation.
