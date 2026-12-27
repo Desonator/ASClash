@@ -1264,12 +1264,12 @@ return view.extend({
                 }
                 .asclash-config .asc-source-layout {
                     padding-block:8px;
-                    display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px;align-items:center;
+                    display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:center;
                 }
                 .asc-source-layout > :not(:first-child,.asclash-source-switch) { grid-column:1/-1; }
-                .asc-source-layout > div:first-child { grid-column:2;grid-row:1;justify-self:end;max-width:100%; }
-                .asc-source-layout:not(:has(.asclash-source-switch)) > div:first-child { grid-column:1/-1;justify-self:stretch; }
-                .asc-source-layout .asclash-source-switch { grid-column:1;grid-row:1;margin:0; }
+                .asc-source-layout > div:first-child { grid-column:1;grid-row:1;min-width:0; }
+                .asc-source-layout:not(:has(.asclash-source-switch)) > div:first-child { grid-column:1/-1; }
+                .asc-source-layout .asclash-source-switch { grid-column:2;grid-row:1;margin:0; }
                 .asclash-config .asclash-config-hints[hidden],.asclash-config .asclash-hints-toggle[hidden] { display:none; }
                 .asc-filter-tools summary .asclash-config-symbol { display:inline-grid;vertical-align:middle;margin-inline:5px; }
                 .asclash-config .asc-filter-tools summary { font-weight:500; }
@@ -1285,9 +1285,10 @@ return view.extend({
                 .asclash-config .asc-yaml-tools { margin:5px 0 12px; }
                 .asclash-config #editor .ace_gutter { background:var(--cfg-bg);color:var(--cfg-sub); }
                 .asclash-config .ace_editor.ace_dark :is(.ace_meta,.ace_keyword,.ace_variable) { color:var(--cfg-blue); }
-                @container as-config (max-width:660px) {
+                @container as-config (max-width:800px) {
                     .asclash-config .asc-source-layout { display:flex;flex-direction:column;align-items:stretch; }
-                    .asc-source-layout .asclash-source-switch { order:-1; }
+                }
+                @container as-config (max-width:660px) {
                     .asclash-config .asc-filter-tools:not([open]) { flex:0 1 auto;margin-inline-start:0; }
                     .asclash-config .asclash-editor-header { gap:4px 10px; }
                 }
