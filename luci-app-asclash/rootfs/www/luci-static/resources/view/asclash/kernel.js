@@ -451,13 +451,15 @@ function createKernelManagementSection(onRuntimeChange = () => {}) {
 	});
 
 	const cancelSource = E('button', { type: 'button', class: 'btn' }, _('Cancel source change'));
-	const currentSource = E('code', { style: 'display:block;margin:0 0 8px;white-space:normal;overflow-wrap:anywhere;' });
+	const currentSource = E('code', { style: 'min-width:0;white-space:normal;overflow-wrap:anywhere;' });
+	const sourceHeading = E('div', { style: rowStyle + 'justify-content:space-between;margin-bottom:8px;' }, [currentSource]);
+	const updateActions = E('div', { class: 'asc-kernel-download' }, [downloadButton]);
 	const releaseSource = E('details', {
 		class: 'asclash-source'
 	}, [
 		E('summary', {}, _('Source for the next download')),
 		E('div', { style: `padding:8px 10px;border-top:1px solid ${border};` }, [
-			currentSource,
+			sourceHeading,
 			E('div', { style: rowStyle }, [sourceSelect, repoInput, saveButton, cancelSource]),
 			sourceAlert.element
 		])
@@ -472,11 +474,12 @@ function createKernelManagementSection(onRuntimeChange = () => {}) {
 				E('h3', { style: 'margin:0;' }, _('Installed kernel')),
 				kernelBadge
 			]),
-			E('div', { class: 'asclash-kernel-actions', style: rowStyle + 'min-width:0;margin-inline-start:auto;' }, [downloadButton, refreshButton])
+			E('div', { class: 'asclash-kernel-actions', style: rowStyle + 'min-width:0;margin-inline-start:auto;' }, [refreshButton])
 		]),
 		installedContent,
 		E('div', { style: `margin-top:5px;min-width:0;` }, [
 			releaseContent,
+			updateActions,
 			releaseSource,
 			kernelNotice.element, candidatePanel.panel
 		])
@@ -645,6 +648,8 @@ function createKernelManagementSection(onRuntimeChange = () => {}) {
 				verifiedRelease = release;
 				releaseSource.children[0].textContent = upToDate ? _('Source and reinstallation') : _('Source for the next download');
 				if (!downloading) {
+					const target = upToDate ? sourceHeading : updateActions;
+					if (downloadButton.parentNode !== target) target.appendChild(downloadButton);
 					downloadButton.className = upToDate ? 'btn asc-reinstall' : 'btn';
 					downloadButton.textContent = installed.installed ? (upToDate ? _('Reinstall Kernel') : _('Download Update')) : _('Download Latest Kernel');
 					syncSource();
