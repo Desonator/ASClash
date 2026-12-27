@@ -906,6 +906,49 @@ function maintenanceCard(light, changed) {
 	return { element, cached };
 }
 
+async function operationDetails() {
+	const response = await command('/opt/clash/bin/asclash-operations', ['status']);
+	if (!response.ok) return [E('p', {}, _('Diagnostics refresh failed'))];
+	const data = Object.create(null);
+	for (const line of response.output.split('\n')) {
+		const pair = /^([a-z_-]+)=([a-zA-Z0-9_.:/-]+)$/.exec(line);
+		if (pair) data[pair[1]] = pair[2];
+	}
+	const unknown = _('Not checked');
+	const states = {
+		matched: _('Matches'), stopped: _('Stopped'), missing: _('Absent'), present: _('Present'),
+		remote: _('URL configuration'), manual: _('Local configuration'), disabled: _('Disabled'),
+		different: _('A different executable is running'),
+		mismatch: _('Check cron and the saved schedule')
+	};
+	const state = key => Object.hasOwn(states, data[key]) ? states[data[key]] : unknown;
+	const time = key => compactDate(Number(data[key])) || '—';
+	const row = (label, value, warning) => E('div', { class: 'asclash-diagnostics-row' }, [
+		E('strong', {}, label), warning ? statePill('warning', value) : E('span', { style: 'overflow-wrap:anywhere' }, value || unknown)
+	]);
+	return [
+		row(_('Installed core'), state('binary')),
+		row(_('Running process matches installed core'), state('runtime'), data.runtime === 'different'),
+		row(_('Installed core source'), data.origin),
+		row(_('Selected release source'), data.selected),
+		row(_('Pending core'), data.candidate || state('pending')),
+		row(_('Last core replacement'), time('installed')),
+		row(_('Last core rollback'), time('rollback')),
+		row(_('Incomplete core rollback'), time('rollback_failed'), Number(data.rollback_failed) > Math.max(+data.installed || 0, +data.rollback || 0)),
+		row(_('YAML backup before core replacement'), state('kernel-last-config')),
+		row(_('Configuration source'), state('mode')),
+		row(_('Local YAML backup'), state('config-source-manual')),
+		row(_('Last validated URL download'), time('downloaded')),
+		row(_('Last URL activation or refresh'), compactDate(Math.max(+data.activated || 0, +data.updated || 0)) || '—'),
+		row(_('Last failed URL attempt'), time('failed')),
+		row(_('Update schedule'), state('schedule'), data.schedule === 'mismatch'),
+		...(data.schedule === 'matched' ? [data.daily
+			? row(_('Daily check (router time)'), data.daily)
+			: row(_('Next scheduled check (estimate)'), time('next'))] : []),
+		E('small', {}, _('Operation history is kept in RAM until reboot. A dash means no record.'))
+	];
+}
+
 function compactDate(timestamp) {
 	const date = new Date(timestamp * 1000);
 	return timestamp && Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat(undefined, {
@@ -1641,9 +1684,10 @@ return view.extend({
 			return result;
 		};
 		const applyReport = applyDiagnosticsCard(readApplication);
+		const operations = detailsPane(_('Core and URL configuration'), operationDetails);
 		readApplication();
 		const refresh = E('button', { type: 'button', class: 'btn', click: () => Promise.all([
-			refreshDiagnostics(true), refreshCore(), maintenance.cached(), applyReport.open ? applyReport.refreshDiagnosticsContent() : readApplication()
+			refreshDiagnostics(true), refreshCore(), maintenance.cached(), operations.refreshDiagnosticsContent(), applyReport.open ? applyReport.refreshDiagnosticsContent() : readApplication()
 		]) }, _('Refresh diagnostics'));
 		const copyAlert = view_asclash_utils.createInlineAlert(light);
 		const reportField = E('textarea', { class: 'asclash-diagnostics-report', readonly: '', hidden: '',
@@ -2012,7 +2056,7 @@ return view.extend({
 			]),
 			maintenance.element,
 			E('div', { id: 'asclash-diag-events' }, [card(_('Recent events'),
-				E('div', { class: 'asclash-diagnostics-content' }, [slots.events, applyReport, journal]))]),
+				E('div', { class: 'asclash-diagnostics-content' }, [slots.events, operations, applyReport, journal]))]),
 			view_asclash_utils.createVersionFooter()
 		]);
 		function showIssues() {

@@ -4,6 +4,10 @@ set -u
 umask 077
 
 CLASH_DIR=/opt/clash
+record_event() {
+    [ -x "$CLASH_DIR/bin/asclash-operations" ] &&
+        "$CLASH_DIR/bin/asclash-operations" record "$1" || :
+}
 CLASH_INIT=/etc/init.d/clash
 STATUS_FILE=/tmp/asclash-kernel-install.status
 LOCK_FILE=/var/run/asclash-kernel-install.flock
@@ -224,6 +228,11 @@ install_kernel() {
                 rm -rf "$work"
                 logger -p daemon.err -t asclash-kernel-install "Kernel installation failed at $detail; see $LOG_FILE"
             fi
+            if [ "$detail" = rollback ]; then
+                record_event rollback_failed
+            elif [ "$replace_attempted" = true ]; then
+                record_event rollback
+            fi
             write_status failed "$detail" || :
         else
             rm -rf "$work"
@@ -241,6 +250,7 @@ install_kernel() {
                 if [ -x "$CLASH_DIR/bin/asclash-maintenance" ]; then
                     "$CLASH_DIR/bin/asclash-maintenance" scan >/dev/null || :
                 fi
+                record_event installed
                 write_status done || :
             fi
         fi
@@ -426,6 +436,21 @@ install_kernel() {
 }
 
 action="${1:-}"
+if [ "$action" = job-status ] && [ "$#" -eq 2 ]; then
+    case "$2" in ''|*[!0-9a-zA-Z-]*) exit 2 ;; esac
+    [ "${#2}" -le 64 ] || exit 2
+    exec 7>>"$LOCK_FILE" || exit 1
+    if flock -n 7; then
+        result=$(cat "$STATUS_FILE-$2") || exit 1
+        case "$result" in
+            queued\|*|downloading\|*|activating\|*) printf 'unknown|%s|\n' "$2" ;;
+            *) printf '%s\n' "$result" ;;
+        esac
+    else
+        cat "$STATUS_FILE-$2"
+    fi
+    exit $?
+fi
 if [ "$action" = set-repository ] && [ "$#" -eq 2 ]; then
     set_repository "$2"
     exit $?

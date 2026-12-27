@@ -18,6 +18,7 @@
                 "/opt/clash/bin/asclash-api": [ "read", "stat", "exec" ],
                 "/tmp/asclash-maintenance.last": [ "read" ],
                 "/opt/clash/bin/asclash-maintenance scan": [ "exec" ],
+                "/opt/clash/bin/asclash-operations status": [ "exec" ],
                 "/opt/clash/bin/asclash-offload status": [ "exec" ],
                 "/opt/clash/bin/asclash-offload check *": [ "exec" ],
                 "/opt/clash/lst/fakeip-whitelist-summary.txt": [ "read" ],

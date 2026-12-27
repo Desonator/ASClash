@@ -109,6 +109,9 @@ wait_job() {
     flock "$work/install.flock" true
 }
 
+echo 'activating|stale|' > "$work/install.status-stale"
+[ "$(sh "$work/worker" job-status stale)" = 'unknown|stale|' ]
+if sh "$work/worker" job-status ../bad; then exit 1; fi
 touch "$work/unknown"
 run_job badstate failed service-unknown
 cmp "$work/old" "$target"

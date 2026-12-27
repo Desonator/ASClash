@@ -151,11 +151,18 @@ async function runKernelJob(token, args) {
 	if (start && start.code !== 0)
 		throw view_asclash_utils.configOperationError(start, _('Could not start kernel installation.'));
 
-	let accepted = false;
-	for (let attempt = 0; attempt < 420; attempt++) {
-		const status = await L.resolveDefault(fs.read(statusPath), '');
+	let accepted = false, missed = 0;
+	for (let attempt = 0; ; attempt++) {
+		let status;
+		if (attempt < 45) {
+			status = await L.resolveDefault(fs.read(statusPath), '');
+		} else {
+			const reply = await L.resolveDefault(fs.exec(helper, ['job-status', token]), null);
+			status = reply?.code === 0 ? reply.stdout || '' : '';
+		}
 		const [state, job, detail] = status.trim().split('|');
-		if (job === token) {
+		if (job === token && ['queued', 'downloading', 'activating', 'done', 'pending', 'checked', 'failed'].includes(state)) {
+			missed = 0;
 			accepted = true;
 			if (['done', 'pending', 'checked'].includes(state)) return state;
 			if (state === 'failed') {
@@ -184,12 +191,12 @@ async function runKernelJob(token, args) {
 				};
 				throw new Error(_('Kernel installation failed. Stage: %s. Check the system log.').format(Object.hasOwn(stages, detail) ? stages[detail] : _('Unknown')));
 			}
-		}
+		} else if (++missed >= 11 && accepted)
+			throw new Error(_('Kernel installation status is unavailable. Check the system log before retrying.'));
 		if (!accepted && attempt >= 10)
 			throw new Error(_('Could not confirm that the router accepted the kernel installation.'));
 		await new Promise(resolve => setTimeout(resolve, 2000));
 	}
-	throw new Error(_('Kernel installation status is unavailable. Check the system log before retrying.'));
 }
 
 function createKernelCandidatePanel(onApplied, onDiscarded) {
