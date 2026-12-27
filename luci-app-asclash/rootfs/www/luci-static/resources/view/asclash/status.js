@@ -3,6 +3,7 @@
 'require fs';
 'require view.asclash.utils';
 'require view.asclash.kernel';
+'require view.asclash.dashboard as dashboard';
 
 view_asclash_utils.bumpRpcTimeout();
 
@@ -540,6 +541,7 @@ return view.extend({
         const [whitelistSummary = '', groupedSummary = ''] = cidrData;
         return {
             isWhitelistMode,
+            proxyMode: settingsContent.match(/^PROXY_MODE=(\S+)/m)?.[1],
             directStatus: await readDirectStatus(settingsContent),
             whitelistSummary,
             groupedSummary,
@@ -619,11 +621,23 @@ return view.extend({
                 background:var(--asc-bg);background:color-mix(in srgb,currentColor 11%,var(--asc-surface));
             }
             .asclash-status .asclash-badge::before { content:'';width:6px;height:6px;border-radius:50%;background:currentColor;flex:none; }
-            .asclash-status .asclash-installed,.asclash-status .asclash-smart-group {
+            .asclash-status .asclash-smart-group {
                 padding:6px 10px;border-radius:9px;background:var(--st-bg);margin-top:9px;
             }
-            .asclash-status .asclash-installed { display:flex;align-items:center;justify-content:space-between;gap:6px 14px;flex-wrap:wrap; }
-            .asclash-status .asclash-installed > div:last-child,.asclash-status .asclash-release { color:var(--st-sub); }
+            .asclash-status .asc-runtime-row {
+                display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;
+                min-height:44px;padding:8px 0;box-sizing:border-box;border-bottom:1px solid var(--asc-border);
+            }
+            .asc-runtime-row > span:first-child { color:var(--asc-muted); }
+            .asc-runtime-row > span:last-child { font-weight:500;margin-inline-start:auto; }
+            .asc-summary { margin-bottom:20px;min-width:0; }
+            .asclash-status .asc-summary h3 {
+                display:flex;gap:8px;align-items:center;min-height:42px;box-sizing:border-box;padding-bottom:10px;border-bottom:1px solid var(--asc-border);
+            }
+            .asclash-status .asclash-kernel > div:first-child { margin-bottom:0!important; }
+            .asclash-status .asclash-kernel > div:has(> .asclash-release) { margin-top:0!important; }
+            .asclash-status .asclash-service-actions .asc-open-panel { background:var(--asc-primary);color:white; }
+            .asclash-status .asclash-service-actions [data-action=restart] { color:var(--asc-text);background:transparent; }
             .asclash-status .asclash-source { margin-top:8px;border-radius:10px;border:1px solid var(--st-edge);min-width:0; }
             .asclash-status .asclash-source > summary { padding:8px 12px;cursor:pointer;color:var(--st-blue);font-weight:600; }
             .asclash-status .asclash-source code { color:var(--st-sub);background:none; }
@@ -651,7 +665,7 @@ return view.extend({
                 display:flex;align-items:center;justify-content:space-between;gap:12px;
                 box-sizing:border-box;width:100%;min-height:52px;height:auto;cursor:pointer;
                 border:0;box-shadow:none;font:inherit;color:inherit;text-align:start;white-space:normal;text-shadow:none;
-                padding:6px 12px 6px 10px;border-radius:10px;background:var(--st-bg);margin:0 0 6px;
+                padding:6px 4px;border-radius:6px;background:none;margin:0 0 6px;
             }
             .asclash-status .asclash-metric[aria-expanded=false] { margin-bottom:0; }
             .asclash-status .asclash-metric:hover { box-shadow:inset 0 0 0 1px var(--st-blue); }
@@ -684,14 +698,14 @@ return view.extend({
             .asclash-status .asclash-service-head,.asclash-status .asclash-kernel > div:first-child {
                 padding-bottom:10px;border-bottom:1px solid var(--asc-border);margin-bottom:10px;
             }
-            .asclash-status :is(.asc-applied > h3,.asclash-smart-head h3,.asclash-kernel h3) {
+            .asclash-status :is(.asc-summary h3,.asc-applied > h3,.asclash-smart-head h3,.asclash-kernel h3) {
                 font:var(--asc-label);color:var(--asc-muted);text-transform:uppercase;letter-spacing:.06em;
             }
             @container as-status (min-width:920px) {
                 .asc-runtime:not(:has(.asc-candidate:not([hidden]))) {
                     display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px;
                 }
-                .asc-runtime .asclash-service-actions { margin-inline-start:0; }
+
             }
             @container as-status (min-width:760px) {
                 .asc-applied { display:flex;flex-wrap:wrap;gap:12px; }
@@ -702,7 +716,7 @@ return view.extend({
                 .asc-applied .asclash-firewall-card:has(details[open]) { flex-basis:100%; }
             }
             .asclash-status .asc-applied:not(:has(.asclash-firewall-card)) { display:none; }
-            .asclash-status .asc-applied .asclash-firewall-card { margin:0 0 10px;padding:0;border:0; }
+            .asclash-status .asc-applied .asclash-firewall-card { margin:0 0 10px;padding:12px 14px;border:0;border-radius:8px;background:var(--asc-bg); }
             @container as-status (max-width:800px) {
                 .asclash-status button.asc-service-menu { display:inline-flex;min-height:44px; }
                 .asclash-status .asc-service-menu[aria-expanded=false] + .asclash-service-actions:has([data-action=stop]) { display:none !important; }
@@ -713,7 +727,7 @@ return view.extend({
                 .asclash-status :is(select,input[type=text]) { min-height:44px;font-size:16px; }
 
                 .asclash-status .asclash-smart-head .btn { margin:0;flex:1 1 150px; }
-                .asclash-status .asclash-installed { padding:8px;gap:0; }
+
                 .asclash-status .asclash-source > summary { padding-block:11px; }
             }
             @container as-status (max-width:640px) {
@@ -960,13 +974,40 @@ return view.extend({
         const directCard = buildDirectStatusCard();
         const directContainer = E('div', {}, directCard ? [directCard] : []);
         const firewallContainer = E('div', {}, buildFirewallSections());
-        const { kernelSection, serviceControls, serviceAlert } = view_asclash_kernel.createKernelManagementSection();
+        const sourceLabel = E('span', { class: 'asc-source-mode' }, _('Checking...'));
+        const apiLabel = E('span', { class: 'asc-api-result' }, _('Not checked'));
+        let apiRequest = 0;
+        async function updateApi(running) {
+            const ticket = ++apiRequest;
+            apiLabel.textContent = _('Not checked');
+            if (!running) return;
+            try {
+                const result = await fs.exec('/opt/clash/bin/asclash-api', ['version']);
+                if (ticket !== apiRequest || result.code !== 0) return;
+                const reply = result.stdout.match(/^([\s\S]+)\n2\d\d\s*$/);
+                if (reply && JSON.parse(reply[1])) apiLabel.textContent = _('API reachable');
+            } catch (_) { /* Failed or incomplete probes remain unconfirmed. */ }
+        }
+        fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(result => {
+            const mode = result.code === 0 ? JSON.parse(result.stdout).mode : null;
+            sourceLabel.textContent = mode === 'remote' ? _('Configuration from URL') :
+                mode === 'manual' ? _('Local configuration') : _('Unknown');
+        }).catch(() => { sourceLabel.textContent = _('Unknown'); });
+
+        const { kernelSection, serviceControls, serviceAlert } = view_asclash_kernel.createKernelManagementSection(updateApi);
+        const traffic = serviceControls[0].lastElementChild;
+        const service = createASClashUpdateSection(serviceControls, serviceAlert);
+        const field = (label, value) => E('div', { class: 'asc-runtime-row' }, [E('span', {}, label), value]);
+        const summary = E('section', { class: 'asc-summary' }, [
+            E('h3', {}, _('Clash Service')),
+            field(_('LAN traffic'), traffic),
+            field(_('Traffic interception'), E('span', {}, view_asclash_utils.proxyModeLabel(data?.proxyMode))),
+            field(_('Configuration source'), sourceLabel), field(_('Mihomo API'), apiLabel)
+        ]);
         const root = E('div', { class: 'asclash-status' }, [
             style,
-            E('div', { class: 'asc-runtime' }, [
-                createASClashUpdateSection(serviceControls, serviceAlert),
-                kernelSection
-            ]),
+            service,
+            E('div', { class: 'asc-runtime' }, [summary, kernelSection]),
             E('div', { class: 'asc-applied' }, [
                 E('h3', {}, _('Applied lists')), directContainer, firewallContainer
             ]),
@@ -979,6 +1020,8 @@ return view.extend({
             click: () => menu.setAttribute('aria-expanded', String(menu.getAttribute('aria-expanded') !== 'true'))
         }, _('Service actions'));
         actions.before(menu);
+        actions.prepend(E('button', { type: 'button', class: 'btn asc-open-panel', click: dashboard.openDashboard }, _('Open Dashboard')));
+        addSymbol(summary.querySelector('h3'), 'M2 12h5l3-8 4 16 3-8h5');
         addSymbol(root.querySelector('.asclash-service-head h2'), 'M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5');
         addSymbol(kernelSection.querySelector('h3'), 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3');
         addSymbol(root.querySelector('.asclash-smart-head h3'), 'M3 18v-5m6 5V6m6 12V9m6 9V3M2 21h20');

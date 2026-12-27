@@ -3179,3 +3179,6 @@ msgstr "筛选"
 
 msgid "The log is empty."
 msgstr "日志为空。"
+
+msgid "LAN traffic"
+msgstr "局域网流量"

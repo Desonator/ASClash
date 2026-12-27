@@ -54,6 +54,8 @@ module.exports = async function mount({ name, source, utils, kernel, dict }) {
             exec: async (path, args) => ({
                 code: path === '/bin/sh' && !running ? 1 : 0,
                 stdout:
+                    args[0] === 'version' ? '{"version":"v1.19.35"}\n200' :
+                    args[0] === 'source' ? '{"mode":"manual"}' :
                     window.candidate && args[0] === 'pending' ? 'test|MetaCubeX/mihomo|true' :
                     window.candidate && args[0] === 'editor' ? 'a'.repeat(64) + '\nmode: rule\n' :
                     path === '/usr/sbin/nft'
@@ -94,10 +96,11 @@ module.exports = async function mount({ name, source, utils, kernel, dict }) {
             }),
             readRepository: async () => 'MetaCubeX/mihomo'
         };
-        const mocks = { L, E, _, view: { extend: (x) => x }, view_asclash_utils: u, rpc, fs, coreIdentity };
+        const mocks = { L, E, _, dashboard: { openDashboard: () => { window.panelOpened = true; } }, view: { extend: (x) => x }, view_asclash_utils: u, rpc, fs, coreIdentity };
         mocks.view_asclash_kernel = load(mocks, kernel);
         const api = load(mocks);
         window.data = {
+            proxyMode: 'redirect_tproxy',
             isWhitelistMode: true,
             whitelistSummary: 'entries|1204\nprovider|Streaming|1098\nprovider|Video|106',
             groupedSummary:

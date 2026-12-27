@@ -45,6 +45,10 @@ async function layout(page, width) {
 async function status(page) {
     await layout(page, 1280);
     assert.equal(await page.locator('.asc-runtime').evaluate(el => getComputedStyle(el).display), 'grid');
+    await page.locator('.asc-open-panel').click();
+    assert(await page.evaluate(() => window.panelOpened));
+    assert.equal(await page.locator('.asc-summary .asc-runtime-row').count(), 4);
+    assert.equal(await page.locator('.asclash-installed .asc-runtime-row').count(), 2);
     await layout(page, 360);
     assert.equal(await page.locator('.asc-runtime').evaluate(el => getComputedStyle(el).display), 'block');
     const metrics = page.locator('button.asclash-metric');
@@ -85,6 +89,10 @@ async function status(page) {
     }
     await page.locator('.asclash-smart-node[data-leading=true]').first().waitFor();
     await layout(page, 360);
+    const api = page.locator('.asc-api-result');
+    const reachable = await api.textContent();
+    assert.match(reachable, /API reachable|Доступен/);
+    assert.match(await page.locator('.asc-source-mode').textContent(), /Local configuration|Локальная конфигурация/);
     const menu = page.locator('.asc-service-menu');
     await menu.click();
     await page.locator('.asclash-source summary').click();
@@ -98,6 +106,7 @@ async function status(page) {
     for (const action of ['start', 'stop']) {
         await service.click();
         await page.locator('.asclash-service-actions [data-action=' + action + ']').waitFor();
+        assert.equal(await api.textContent() === reachable, action === 'stop');
     }
     await page.evaluate(() => { window.candidate = true; window.render(); });
     const candidate = page.locator('.ace_editor');
