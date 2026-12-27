@@ -244,6 +244,20 @@ async function config(page) {
     await tools.locator('[aria-pressed]').click();
     assert(!(await page.evaluate(() => ace.edit('editor').session.getUseWrapMode())));
     await tools.locator('[aria-pressed]').click();
+    const compareButton = page.locator('.asc-compare');
+    for (const width of [1280, 320]) {
+        await layout(page, width);
+        await compareButton.click();
+        const dialog = page.locator('dialog.asc-yaml-diff');
+        assert(await dialog.locator('p').isVisible());
+        assert(await dialog.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            return Math.abs(r.left + r.right - innerWidth) < 2 && Math.abs(r.top + r.bottom - innerHeight) < 2;
+        }), 'Comparison should be centered at ' + width);
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({state:'detached'});
+        assert(await compareButton.evaluate(el => document.activeElement === el));
+    }
     await page.evaluate(() => ace.edit('editor').insert('# draft'));
     const guarded = () =>
         page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
@@ -319,6 +333,8 @@ async function config(page) {
     await switcher.first().click();
     await page.locator('.asc-compare').click();
     assert.match(await page.locator('.asc-yaml-panes pre').last().innerText(), /# draft/);
+    await page.locator('.asc-yaml-panes pre').last().evaluate(el => el.textContent += '\\nlong line '.repeat(200));
+    assert(await page.locator('.asc-yaml-panes').evaluate(el => el.scrollHeight > el.clientHeight));
     await page.locator('.asc-yaml-diff button').click();
     await tools.locator('summary').click();
     for (const width of widths) {
@@ -354,6 +370,15 @@ async function settings(page) {
     await nav.nth(2).click();
     const groups = page.locator('[data-category=bypass] .asc-fold');
     assert.equal(await groups.count(), 4);
+    assert(await groups.evaluateAll(nodes => nodes.every(node => {
+        const css = getComputedStyle(node.querySelector('summary svg'));
+        return css.fill === 'none' && css.stroke === css.color;
+    })));
+    await layout(page, 1280);
+    assert(await page.locator('.asc-settings-heading').evaluate(el => {
+        const centers = [...el.children].map(n => { const r = n.getBoundingClientRect(); return r.y + r.height / 2; });
+        return Math.abs(centers[0] - centers[1]) <= 1;
+    }), 'Search and settings heading must align');
     await groups.last().locator('summary').click();
     assert(await groups.last().evaluate(el => el.open));
     await nav.first().click();
@@ -607,6 +632,10 @@ async function diagnostics(page) {
     const maintenance = page.locator('#asclash-diag-maintenance');
     assert.equal(await page.locator('.asclash-diagnostics-detail-card:not(.asc-fold)').count(), 0);
     assert.equal(await page.locator('.asc-diag-group > summary .asc-result').count(), 6);
+    const lists = page.locator('details[data-check=lists]');
+    assert(await lists.locator('#asclash-diag-lists').evaluate(el => parseFloat(getComputedStyle(el).paddingLeft) >= 10),
+        'Lists must have an inset inside the panel');
+    assert.equal(await lists.locator('.asc-list-cycle > *').count(), 3);
     const maintenanceFold = page.locator('[data-check=maintenance]');
     if (!await maintenanceFold.evaluate(e => e.open)) await maintenanceFold.locator(':scope > summary').click();
     const maintenanceButtons = maintenance.locator('button.btn');
@@ -743,6 +772,8 @@ async function run(browser, name, dark, language) {
         await page.addStyleTag({
             content: `
 * {box-sizing:border-box}
+dialog {margin:0;padding:0}
+main input[type=search].asc-find {margin-bottom:8px}
 body {margin:0;background:${dark ? '#222' : '#f4f6fa'};color:${dark ? '#e9f1fe' : '#172639'};font:15px sans-serif}
 header {position:sticky;top:0;padding:12px 4%;z-index:10;background:#292929;color:white}
 main {width:94%;max-width:1040px;margin:16px auto}
@@ -832,8 +863,24 @@ input[type=checkbox]:checked::after {content:"✓"!important}
                         style: '#asclash-settings-apply, .asclash-settings-nav, header { position:static !important }' });
                     await search.fill('');
                     await panel.evaluate(el => el.open = false);
+                    const tabs = page.locator('.asclash-settings-nav button');
+                    await tabs.nth(2).click();
+                    await page.locator('[data-category=bypass]').screenshot({ path: path.join(directory, 'bypass-' + file),
+                        style: '#asclash-settings-apply, .asclash-settings-nav, header { position:static !important }' });
+                    await tabs.first().click();
+                } else if (name === 'config') {
+                    await page.locator('.asc-compare').click();
+                    await page.locator('dialog.asc-yaml-diff').screenshot({ path: path.join(directory, 'compare-' + file) });
+                    await page.keyboard.press('Escape');
+                } else if (name === 'diagnostics') {
+                    const lists = page.locator('details[data-check=lists]');
+                    const opened = await lists.evaluate(el => el.open);
+                    await lists.evaluate(el => el.open = true);
+                    await lists.screenshot({ path: path.join(directory, 'lists-' + file), style: 'header { position:static !important }' });
+                    await lists.evaluate((el, value) => el.open = value, opened);
                 }
             }
+            await page.evaluate(() => window.scrollTo(0, 0));
         }
         await checks[name](page);
         const broken = await page.evaluate(() => {
