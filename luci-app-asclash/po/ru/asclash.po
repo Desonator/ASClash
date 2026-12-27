@@ -4545,3 +4545,9 @@ msgstr "Укажите порт, с которого устройство отп
 
 msgid "Offload affects all devices. Check Fake-IP compatibility before enabling it."
 msgstr "Ускорение влияет на все устройства. Перед включением проверьте совместимость с Fake-IP в справке."
+
+msgid "Apply YAML"
+msgstr "Применить"
+
+msgid "Apply and restart"
+msgstr "С перезапуском"

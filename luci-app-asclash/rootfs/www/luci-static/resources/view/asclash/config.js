@@ -1094,18 +1094,22 @@ return view.extend({
             }
         };
 
+        const applyLabel = (full, compact) => [
+            E('span', { class:'asc-desktop-label' }, full),
+            E('span', { class:'asc-mobile-label' }, compact)
+        ];
         if (installed.kind !== 'meow') configApplyButtons.push(E('button', {
             type: 'button',
             class: 'btn',
             click: saveAndReloadConfig,
             title: _('Reloads YAML via the Mihomo API and then checks the generated firewall lists. Use Save & Restart core for changes to listeners, TUN, Fake-IP filter mode or the interception mode.')
-        }, _('Save and reload without restarting')));
+        }, applyLabel(_('Save and reload without restarting'), _('Apply YAML'))));
         configApplyButtons.push(E('button', {
             type: 'button',
             class: 'btn',
             'data-action': 'restart', click: saveAndRestartCore,
             title: _('Restarts Mihomo and reconciles the firewall policy. Active connections must reconnect.')
-        }, _('Save & Restart core')));
+        }, applyLabel(_('Save & Restart core'), _('Apply and restart'))));
 
         const additionalLocalButtons = !remoteActive && (manual === null || manual === config) ? configApplyButtons : [];
         const hintsToggle = E('button', {
@@ -1439,6 +1443,27 @@ return view.extend({
                 .asc-view-hint { color:var(--cfg-sub);font-size:13px;flex:1 1 260px; }
                 .asc-view-switch button svg { vertical-align:middle;margin-right:5px; }
                 @media(max-width:560px) { .asc-view-switch button svg { display:none; } }
+                .asclash-config .asc-mobile-label, .asclash-config [data-preview] .asc-compare { display:none; }
+                .asclash-config .asc-view-switch button { display:flex;align-items:center;justify-content:center; }
+                @container as-config (max-width:800px) {
+                    .asclash-config .asc-mobile-label { display:inline; }
+                    .asclash-config .asc-desktop-label { display:none; }
+                    .asclash-config .asc-view-bar { gap:4px;margin:5px 0; }
+                    .asclash-config .asc-view-switch { flex:1 1 276px;min-width:0;width:auto; }
+                    .asclash-config .asc-view-hint { flex-basis:100%; }
+                    .asclash-config .asc-compare { width:40px;padding:0; }
+                    .asclash-config .asc-compare::before { content:'⇄';font-size:20px; }
+                    .asclash-config .asc-yaml-panel { margin:0; }
+                    .asclash-config .asc-yaml-panel summary { padding:6px 0; }
+                    .asclash-config .asclash-config-buttons .btn { flex:1 1 auto; }
+                    .asclash-config .asclash-config-buttons .btn[data-action=restart] { flex-grow:2; }
+                    .asclash-config .asc-view-switch button { padding-inline:2px;flex-basis:min-content; }
+                }
+                @container as-config (max-width:319px) {
+                    .asclash-config .asc-compare { flex-basis:100%; }
+                    .asclash-config .asc-compare::before { content:none; }
+                    .asclash-config .asc-compare .asc-desktop-label { display:inline; }
+                }
                 .asc-view-hint:empty { display:none; }
                 .asclash-config .asc-view-bar[hidden], .asclash-config .asc-yaml-output[hidden],
                 .asclash-config [data-preview] > .asc-yaml-output ~ *,
@@ -1619,7 +1644,7 @@ return view.extend({
             editor.session.setUseWrapMode(wrap);
             wrapLines.setAttribute('aria-pressed', String(wrap));
         } }, _('Wrap lines'));
-        const compare = E('button', { type: 'button', class: 'btn', click: () => {
+        const compare = E('button', { type:'button', class:'btn asc-compare', title:_('Compare with saved'), 'aria-label':_('Compare with saved'), click: () => {
             if (!editor) return;
             const saved = (editorMode === 'manual' ? initialManual : config).replace(/\r\n/g, '\n').split('\n');
             const shown = editor.getValue().replace(/\r\n/g, '\n').split('\n');
@@ -1639,7 +1664,7 @@ return view.extend({
             compare.parentElement.appendChild(dialog);
             dialog.addEventListener('close', () => dialog.remove(), { once: true });
             dialog.showModal();
-        } }, _('Compare with saved'));
+        } }, E('span', { class:'asc-desktop-label' }, _('Compare with saved')));
         const tools = E('details', { class: 'asc-yaml-panel' }, [
             E('summary', {}, [_('YAML tools'), locationText]),
             E('div', { class: 'asc-yaml-tools' }, [
@@ -1652,10 +1677,14 @@ return view.extend({
                         if (editor) editor.setFontSize(Math.min(24, Math.max(12, parseInt(editor.getFontSize(), 10) + delta)));
                     }
                 }, delta < 0 ? 'A−' : 'A+')),
-                wrapLines, compare, matchText
+                wrapLines, matchText
             ])
         ]);
-        tools.open = window.innerWidth > 800;
+        const narrow = window.matchMedia('(max-width:800px)');
+        tools.open = !narrow.matches;
+        const fitTools = () => {
+            if (narrow.matches && !tools.contains(document.activeElement)) tools.open = false;
+        };
         let previewRequest = 0, viewer;
         function disposeViewer() {
             viewer?.destroy();
@@ -1719,7 +1748,7 @@ return view.extend({
             previewButtons[i].prepend(symbol(path)));
         const previewBar = E('div', { class: 'asc-view-bar' }, [
             E('div', { class: 'asc-view-switch', role: 'group', 'aria-label': _('YAML view') }, previewButtons),
-            previewHint
+            compare, previewHint
         ]);
         function resetYamlView() {
             disposeViewer();
@@ -1918,10 +1947,12 @@ return view.extend({
                 }
             };
             window.addEventListener('beforeunload', guard);
+            narrow.addEventListener('change', fitTools);
             const cleanup = new MutationObserver(() => {
                 if (!view.isConnected) {
                     disposeViewer();
                     window.removeEventListener('beforeunload', guard);
+                    narrow.removeEventListener('change', fitTools);
                     cleanup.disconnect();
                 }
             });
