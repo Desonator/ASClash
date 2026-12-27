@@ -636,7 +636,7 @@ return view.extend({
             .asc-runtime-row > span:last-child { font-weight:500;margin-inline-start:auto; }
             .asc-summary { margin-bottom:20px;min-width:0; }
             .asclash-status .asc-summary h3 {
-                display:flex;gap:8px;align-items:center;min-height:46px;
+                display:flex;gap:8px;align-items:center;min-height:48px;
             }
             .asclash-status .asclash-kernel > div:first-child { margin-bottom:0!important; }
             .asclash-status .asclash-kernel > div:has(> .asclash-release) { margin-top:0!important; }
