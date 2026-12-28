@@ -15,6 +15,7 @@ PKG_FILE_MODES:=/etc/init.d/clash:root:root:0755
 LUCI_TITLE:=ASClash LuCI Support
 # Policy snapshots need the numeric route protocol from iproute2.
 LUCI_DEPENDS:=+luci-base +coreutils-base64 +firewall4 +kmod-nft-tproxy +kmod-tun +curl +ip
+ASCLASH_LANGS:=ru zh-cn
 LUCI_PKGARCH:=$(ARCH_PACKAGES)
 
 PKG_BUILD_DEPENDS:=luci-base/host
@@ -74,12 +75,10 @@ define Build/Compile
 		echo "Packaged shell scripts must use LF line endings" >&2; exit 1; \
 	fi
 	$(Build/Compile/Helper)
-	@mkdir -p $(PKG_BUILD_DIR)/po/ru
-	@if [ -f "./po/ru/asclash.po" ]; then \
-		$(STAGING_DIR_HOSTPKG)/bin/po2lmo \
-			"./po/ru/asclash.po" \
-			"$(PKG_BUILD_DIR)/po/ru/asclash.lmo"; \
-	fi
+	@mkdir -p $(PKG_BUILD_DIR)/po
+	@set -e; $(foreach lang,$(ASCLASH_LANGS), \
+		$(STAGING_DIR_HOSTPKG)/bin/po2lmo "./po/$(lang)/asclash.po" \
+			"$(PKG_BUILD_DIR)/po/asclash.$(lang).lmo";)
 endef
 
 define Package/$(PKG_NAME)/conffiles
@@ -150,11 +149,10 @@ ifdef CONFIG_USE_APK
 	$(INSTALL_DATA) ./rootfs/etc/apk/protected_paths.d/asclash.list $(1)/etc/apk/protected_paths.d/
 endif
 
-	@if [ -f "$(PKG_BUILD_DIR)/po/ru/asclash.lmo" ]; then \
-		$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n; \
-		$(INSTALL_DATA) "$(PKG_BUILD_DIR)/po/ru/asclash.lmo" \
-			"$(1)/usr/lib/lua/luci/i18n/asclash.ru.lmo"; \
-	fi
+	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n
+	@set -e; $(foreach lang,$(ASCLASH_LANGS), \
+		$(INSTALL_DATA) "$(PKG_BUILD_DIR)/po/asclash.$(lang).lmo" \
+			"$(1)/usr/lib/lua/luci/i18n/asclash.$(lang).lmo";)
 endef
 
 define Package/$(PKG_NAME)/preinst

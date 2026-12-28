@@ -96,6 +96,7 @@ jobs:
             sh "$test"
           done
           msgfmt --check -o /dev/null luci-app-asclash/po/ru/asclash.po
+          msgfmt --check -o /dev/null luci-app-asclash/po/zh-cn/asclash.po
 
           node -e 'JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/rpcd/acl.d/luci-app-asclash.json", "utf8")); JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/luci/menu.d/luci-app-asclash.json", "utf8"));'
 
@@ -254,6 +255,7 @@ jobs:
             grep -Eq '^Depends:.*[ ,]curl([ ,]|$)' "$contents/control"
             tar -xzOf "$package" ./data.tar.gz | tar -xzf - -C "$contents"
           fi
+          sh "$GITHUB_WORKSPACE/tests/helpers/check-packaged-translations.sh" "$contents" "$SDK_HOME/staging_dir/hostpkg/bin/po2lmo"
           sh "$GITHUB_WORKSPACE/tests/helpers/check-packaged-helper.sh" "$contents/$helper" "${{ matrix.package_arch }}"
           test -x "$contents/$helper"
           legacy="$contents/opt/clash/lib/grouped-go/cidr-intersect"
