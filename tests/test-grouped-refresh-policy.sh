@@ -5,8 +5,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
-    -e '/^capture_address_timer_shadow() (/,/^)/p' \
-    -e '/^address_timer_shadow_matches() (/,/^)/p' \
+    -e '/^profile_now_ms() {/,/^}/p' \
+    -e '/^capture_address_timers() (/,/^)/p' \
+    -e '/^address_countdown_matches() (/,/^)/p' \
     -e '/^capture_grouped_refresh_policy() (/,/^)/p' \
     -e '/^changed_firewall_policy_components() {/,/^}/p' \
     -e '/^restart_reuse_policy_view() {/,/^}/p' \
@@ -49,7 +50,7 @@ capture_live_grouped_evidence() {
 }
 ASCLASH_OPERATION_LOCK_HELD=true
 CLASH_RULES_UPDATE_LOCK="$work/lock"
-profile_now_ms() { printf '%s\n' 0; }
+profile_now_ms() { printf '%s\n' "${TEST_MS:-10000}"; }
 acquire_update_lock() { mkdir "$CLASH_RULES_UPDATE_LOCK"; }
 msg() { printf '%s\n' "$*"; }
 capture_grouped_refresh_policy > "$work/baseline"
@@ -155,27 +156,37 @@ for fixture_mode in tproxy redirect_tproxy mixed redirect_tun tun; do
     printf 'PROXY_MODE=%s\n' "$fixture_mode" > "$SETTINGS_FILE"
     case "$fixture_mode" in tun) TUN_TABLE=100 ;; *) TUN_TABLE=101 ;; esac
     ASCLASH_LOG_LEVEL=info remember_grouped_refresh_policy
-    [ ! -e "$GROUPED_REFRESH_POLICY_FILE.timers" ]
+    [ -s "$GROUPED_REFRESH_POLICY_FILE.timers" ]
+    TEST_MS=11000 VALID=599sec PREFERRED=499sec check_restart_reuse_shadow true > "$work/result"
+    grep -Fq 'candidate (address lifetime countdown)' "$work/result"
+    if TEST_MS=11000 VALID=601sec PREFERRED=501sec check_restart_reuse_shadow true >/dev/null; then exit 1; fi
+    if TEST_MS=11000 VALID=550sec PREFERRED=450sec check_restart_reuse_shadow true >/dev/null; then exit 1; fi
     cp "$GROUPED_REFRESH_POLICY_FILE" "$work/strict"
     ASCLASH_LOG_LEVEL=debug
     remember_grouped_refresh_policy
     cmp "$work/strict" "$GROUPED_REFRESH_POLICY_FILE"
-    # Shadow evidence must never make an actual restart eligible for reuse.
-    if VALID=599sec PREFERRED=499sec check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
-    grep -Fq 'full apply (live policy changed:' "$work/result"
-    grep -Fq 'shadow: address timers only' "$work/result"
-    for change in VALID=0sec PREFERRED=0sec VALID=forever VALID=bad TEST_IP=192.0.2.2 TEST_FLAGS=deprecated WAN_GATEWAY=192.0.2.250 NFT_REVISION=2 TEST_REUSE_SOURCES=changed; do
+    TEST_MS=11000 VALID=599sec PREFERRED=499sec check_restart_reuse_shadow true > "$work/result"
+    grep -Fq 'candidate (address lifetime countdown)' "$work/result"
+    for change in TEST_MS=9000 TEST_MS=40000 VALID=601sec VALID=598sec VALID=0sec PREFERRED=0sec VALID=forever VALID=bad TEST_IP=192.0.2.2 TEST_FLAGS=deprecated WAN_GATEWAY=192.0.2.250 NFT_REVISION=2 TEST_REUSE_SOURCES=changed; do
         (
-            VALID=599sec PREFERRED=499sec
+            TEST_MS=11000 VALID=599sec PREFERRED=499sec
             export "$change"
             if check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
-            if grep -q 'address timers only' "$work/result"; then echo "Masked $change" >&2; exit 1; fi
+            grep -q 'full apply' "$work/result"
         )
     done
     printf 'stale\n' > "$GROUPED_REFRESH_POLICY_FILE.timers"
-    VALID=599sec check_restart_reuse_shadow > "$work/result"
-    if grep -q 'address timers only' "$work/result"; then exit 1; fi
+    if TEST_MS=11000 VALID=599sec PREFERRED=499sec check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
     check_restart_reuse_shadow true >/dev/null
+    # After a confirmed grouped update the new raw hashes and timer sample
+    # must advance together, including the restart view without the TUN.
+    TEST_MS=11000 VALID=599sec PREFERRED=499sec capture_grouped_refresh_policy "" "" "$work/verified" "$work/sample" > "$work/new-policy"
+    remember_grouped_refresh_policy "$work/verified" "$work/new-policy" "" "$work/sample"
+    grep -qx 'lft-v1 11000' "$GROUPED_REFRESH_POLICY_FILE.timers"
+    TEST_MS=12000 VALID=598sec PREFERRED=498sec check_restart_reuse_shadow true >/dev/null
+    case "$fixture_mode" in
+        mixed|tun|redirect_tun) TUN_GONE=1 TEST_MS=12000 VALID=598sec PREFERRED=498sec check_restart_reuse_shadow true >/dev/null ;;
+    esac
 done
 # The dependency report must not turn a strict rejection into acceptance
 # or reject a previously eligible firewall reuse just because the core changed.
@@ -273,6 +284,24 @@ unshare -Urn sh -eu -c '
     ip link set clash-tun up
     ip route add default dev clash-tun table 100
     ip -4 rule add pref 1000 fwmark 0x1 table 100
+
+    # Use real kernel lifetimes and real ip -o formatting, including the
+    # backslash separating the lifetime fields from the address line.
+    GROUPED_REFRESH_POLICY_FILE="$1/kernel-policy"
+    ip link add lease0 type dummy
+    ip link set lease0 up
+    ip addr add 192.0.2.1/24 dev lease0 valid_lft 600 preferred_lft 500
+    ip addr add 198.51.100.1/24 dev lease0 valid_lft 900 preferred_lft 800
+    capture_grouped_refresh_policy "" "" "" "$GROUPED_REFRESH_POLICY_FILE.timers" > "$GROUPED_REFRESH_POLICY_FILE"
+    sleep 2
+    capture_grouped_refresh_policy "" "" "" "$1/timers" "$1" > "$1/current"
+    components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$1/current")
+    [ "$components" = addresses,restart-addresses ]
+    address_countdown_matches "$components" "$GROUPED_REFRESH_POLICY_FILE" "$1/current" "$1"
+    ip addr change 192.0.2.1/24 dev lease0 valid_lft 700 preferred_lft 600
+    capture_grouped_refresh_policy "" "" "" "$1/timers" "$1" > "$1/current"
+    if address_countdown_matches "$components" "$GROUPED_REFRESH_POLICY_FILE" "$1/current" "$1"; then exit 1; fi
+    ip link del lease0
 
     capture_reuse_view() {
         capture_grouped_refresh_policy > "$1/raw" &&
