@@ -173,8 +173,70 @@ general_dns_servers() {
 	asclash_general_dns_servers
 }
 
+dns_uci_clean() {
+	local changes
+	changes=$(uci -q changes dhcp) || {
+		msg "ERROR: Cannot check pending DHCP changes; DNS handoff cancelled"
+		return 1
+	}
+	[ -z "$changes" ] || {
+		msg "WARNING: Apply or discard pending DHCP changes before retrying the ASClash DNS handoff"
+		return 1
+	}
+}
+
+dns_uci_transaction() {
+	local operation="$1" dns_delta dns_before dns_dirty=0 rc=0
+	shift
+	dns_before=$(committed_dhcp_fingerprint) && [ -n "$dns_before" ] || {
+		msg "ERROR: Cannot read committed DHCP configuration; DNS handoff cancelled"
+		return 1
+	}
+	dns_uci_clean || return 1
+	dns_delta=$(mktemp -d /tmp/.asclash-dhcp.XXXXXX) || {
+		msg "ERROR: Cannot prepare a private DHCP transaction"
+		return 1
+	}
+	"$operation" "$@" || rc=$?
+	rm -rf "$dns_delta"
+	return "$rc"
+}
+
+dns_uci_write() {
+	uci -t "$dns_delta" "$@" || return 1
+	dns_dirty=1
+}
+
+dns_uci_commit() {
+	local current backup="${1:-}" temp
+	# -t isolates our writes, but UCI still reads the shared delta path.
+	current=$(committed_dhcp_fingerprint) && [ "$current" = "$dns_before" ] || {
+		msg "WARNING: DHCP configuration changed or became unreadable during DNS handoff"
+		return 1
+	}
+	dns_uci_clean || return 1
+	if [ -n "$backup" ] && ! cmp -s "$DNS_BACKUP_FILE" "$backup"; then
+		# Publish ownership before the commit so interrupted activation is recoverable.
+		temp="${backup}.tmp.$$"
+		cp -p "$DNS_BACKUP_FILE" "$temp" && mv -f "$temp" "$backup" || {
+			rm -f "$temp"
+			return 1
+		}
+	fi
+	[ "$dns_dirty" = 1 ] || return 0
+	uci -t "$dns_delta" commit dhcp || return 1
+	# Do not restart dnsmasq with a new draft overlaid on committed data.
+	dns_uci_clean
+}
+
 setup_dns() {
+	dns_uci_transaction setup_dns_staged "$1" "$DNS_BACKUP_FILE"
+}
+
+setup_dns_staged() {
 	local dns_server="$1" dns_server_owned servers
+	local DNS_BACKUP_FILE="$dns_delta/backup"
+	if [ -f "$2" ]; then cp -p "$2" "$DNS_BACKUP_FILE" || return 1; fi
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
 
 	# Check if the server is already added
@@ -199,7 +261,7 @@ setup_dns() {
 			msg "ERROR: Could not read original dnsmasq options; DNS settings were not changed"
 			return 1
 		fi
-		mkdir -p "$(dirname "$DNS_BACKUP_FILE")" 2>/dev/null || return 1
+		mkdir -p "$(dirname "$2")" 2>/dev/null || return 1
 		write_dns_backup "$orig_cachesize" "$orig_noresolv" "$dns_server" "$dns_server_owned" || return 1
 	fi
 	if ! grep -q '^DNS_SERVER=' "$DNS_BACKUP_FILE"; then
@@ -237,29 +299,29 @@ setup_dns() {
 	fi
 	while IFS= read -r server; do
 		[ -n "$server" ] || continue
-		uci del_list dhcp.@dnsmasq[0].server="$server" || return 1
+		dns_uci_write del_list dhcp.@dnsmasq[0].server="$server" || return 1
 	done <<EOF
 $suppressed
 EOF
 
 	if [ -z "$existing_server" ]; then
-		uci add_list dhcp.@dnsmasq[0].server="$dns_server" || {
+		dns_uci_write add_list dhcp.@dnsmasq[0].server="$dns_server" || {
 			msg "ERROR: Failed to add DNS server"
 			return 1
 		}
 	fi
 
-	uci set dhcp.@dnsmasq[0].cachesize='0' || {
+	dns_uci_option cachesize 0 || {
 		msg "ERROR: Failed to set cachesize"
 		return 1
 	}
 
-	uci set dhcp.@dnsmasq[0].noresolv='1' || {
+	dns_uci_option noresolv 1 || {
 		msg "ERROR: Failed to set noresolv"
 		return 1
 	}
 
-	if ! uci commit dhcp; then
+	if ! dns_uci_commit "$2"; then
 		msg "ERROR: Failed to commit DNS changes"
 		return 1
 	fi
@@ -268,14 +330,18 @@ EOF
 	return 0
 }
 
-dnsmasq_restore_option() {
-	local option="$1" original="$2"
-	if [ -n "$original" ]; then
-		uci -q set "dhcp.@dnsmasq[0].$option=$original"
-	elif uci -q get "dhcp.@dnsmasq[0].$option" >/dev/null; then
-		uci -q delete "dhcp.@dnsmasq[0].$option"
+dns_uci_option() {
+	local option="$1" original="$2" current
+	if current=$(uci -q get "dhcp.@dnsmasq[0].$option"); then
+		if [ -n "$original" ] && [ "$current" = "$original" ]; then return 0; fi
 	else
-		dnsmasq_option_is_absent "$option"
+		dnsmasq_option_is_absent "$option" || return 1
+		[ -n "$original" ] || return 0
+	fi
+	if [ -n "$original" ]; then
+		dns_uci_write -q set "dhcp.@dnsmasq[0].$option=$original"
+	else
+		dns_uci_write -q delete "dhcp.@dnsmasq[0].$option"
 	fi
 }
 
@@ -302,6 +368,10 @@ restore_dns() {
 		msg "DEBUG: No DNS backup found; leaving dnsmasq settings unchanged"
 		return 0
 	fi
+	dns_uci_transaction restore_dns_staged
+}
+
+restore_dns_staged() {
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
 
 	local dns_server=""
@@ -329,14 +399,14 @@ restore_dns() {
 	}
 	if [ "$dns_server_owned" = "1" ]; then
 		if [ -n "$dns_server" ] && printf '%s\n' "$servers" | grep -F -x -q "$dns_server"; then
-			uci del_list dhcp.@dnsmasq[0].server="$dns_server" 2>/dev/null || {
+			dns_uci_write del_list dhcp.@dnsmasq[0].server="$dns_server" 2>/dev/null || {
 				msg "WARNING: Could not remove the ASClash DNS upstream; backup retained"
 				return 1
 			}
 		fi
 	fi
 	if [ "$legacy_dns_server_owned" = "1" ] && printf '%s\n' "$servers" | grep -F -x -q "$legacy_dns_server"; then
-		uci del_list dhcp.@dnsmasq[0].server="$legacy_dns_server" 2>/dev/null || {
+		dns_uci_write del_list dhcp.@dnsmasq[0].server="$legacy_dns_server" 2>/dev/null || {
 			msg "WARNING: Could not remove the legacy ASClash DNS upstream; backup retained"
 			return 1
 		}
@@ -351,12 +421,12 @@ restore_dns() {
 		if [ "$present" != "$suppressed" ]; then
 			while IFS= read -r server; do
 				[ -n "$server" ] || continue
-				uci del_list dhcp.@dnsmasq[0].server="$server" || return 1
+				dns_uci_write del_list dhcp.@dnsmasq[0].server="$server" || return 1
 			done <<EOF
 $present
 EOF
 			while IFS= read -r server; do
-				uci add_list dhcp.@dnsmasq[0].server="$server" || return 1
+				dns_uci_write add_list dhcp.@dnsmasq[0].server="$server" || return 1
 			done <<EOF
 $suppressed
 EOF
@@ -371,13 +441,13 @@ EOF
 		orig_noresolv=$(grep '^NORESOLV=' "$DNS_BACKUP_FILE" | cut -d= -f2)
 	fi
 
-	if ! dnsmasq_restore_option cachesize "$orig_cachesize" ||
-	   ! dnsmasq_restore_option noresolv "$orig_noresolv"; then
+	if ! dns_uci_option cachesize "$orig_cachesize" ||
+	   ! dns_uci_option noresolv "$orig_noresolv"; then
 		msg "WARNING: Could not restore dnsmasq options; backup retained"
 		return 1
 	fi
 
-	if ! uci commit dhcp; then
+	if ! dns_uci_commit; then
 		msg "WARNING: Failed to restore DNS settings"
 		return 1
 	fi
