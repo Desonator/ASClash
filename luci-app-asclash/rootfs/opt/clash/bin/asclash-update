@@ -154,13 +154,13 @@ checked_status() (
 	local record
 	record=$(read_status) || exit 1
 	case "${record%%|*}" in
-		queued|downloading|verifying|installing)
+		queued|downloading|verifying|preflight|installing)
 			exec 9>>"$LOCK_FILE" || exit 1
 			if flock -n 9 && ! legacy_update_running; then
 				# Re-read after locking in case the worker finished while we waited.
 				record=$(read_status) || exit 1
 				case "${record%%|*}" in
-					queued|downloading|verifying|installing)
+					queued|downloading|verifying|preflight|installing)
 						write_status interrupted "${record#*|}" || exit 1
 						log warning "ASClash update was interrupted"
 						record="interrupted|${record#*|}"
@@ -170,6 +170,23 @@ checked_status() (
 			;;
 	esac
 	printf '%s\n' "$record"
+)
+
+CLASH_DIR=/opt/clash
+
+ validate_source() (
+	config="$CLASH_DIR/config.yaml"
+	[ -s "$config" ] && [ ! -L "$config" ] || exit 1
+	if [ ! -e "$CLASH_DIR/bin/clash" ] && [ ! -L "$CLASH_DIR/bin/clash" ]; then
+		# Fresh install, no core to validate against yet.
+		exit 0
+	fi
+	[ -x "$CLASH_DIR/bin/clash" ] || exit 1
+	stage=$(mktemp "$config.tmp-update-XXXXXX") || exit 1
+	trap 'rm -f "$stage"' EXIT
+	trap 'exit 1' HUP INT TERM
+	cp "$config" "$stage" || exit 1
+	"$CLASH_DIR/bin/asclash-config-save" validate-config "$stage" full
 )
 
 run_update() {
@@ -207,6 +224,12 @@ run_update() {
 	if ! actual=$(sha256sum "$package_file") || [ "${actual%% *}" != "$digest" ]; then
 		write_status integrity-failed "$version"
 		log err "SHA-256 verification failed for ASClash $version"
+		return 1
+	fi
+	write_status preflight "$version" || return 1
+	if ! validate_source >"$INSTALL_LOG_FILE" 2>&1 9>&-; then
+		write_status config-failed "$version"
+		log err "ASClash configuration validation failed before upgrade"
 		return 1
 	fi
 	write_status installing "$version" || return 1
