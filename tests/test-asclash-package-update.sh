@@ -6,11 +6,6 @@ HELPER="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash/bin/asclash-update"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
-if grep -Fq '/etc/init.d/clash' "$HELPER"; then
-	echo 'ASClash package updater must not restart the Mihomo service' >&2
-	exit 1
-fi
-
 extract_function() {
 	awk -v name="$1" '
 		$0 ~ ("^" name "\\(.*\\) \\{") { active=1 }
@@ -111,6 +106,9 @@ sed -e "s|^CLASH_DIR=/opt/clash|CLASH_DIR=$TEST_DIR/clash|" \
     -e "s|/etc/openwrt_release|$TEST_DIR/release|g" \
     -e "s|/etc/apk/arch|$TEST_DIR/architectures|g" "$HELPER" > "$TEST_DIR/worker"
 export TEST_DIR
+# The worker fixture models a disabled, stopped service.
+sed -i -e "s|^INIT=.*|INIT=$TEST_DIR/bin/init|" -e '/^service_pid() {/,/^}/c service_pid() { echo stopped; }' "$TEST_DIR/worker"
+printf '#!/bin/sh\nexit 1\n' > "$TEST_DIR/bin/init"
 if ! command -v jsonfilter >/dev/null 2>&1; then
     cat > "$TEST_DIR/bin/jsonfilter" <<'STUB'
 #!/usr/bin/env node
@@ -255,6 +253,11 @@ done
 [ ! -e "$TEST_DIR/installs" ]
 printf "%s\\n" "DISTRIB_ARCH='aarch64_cortex-a53'" > "$TEST_DIR/release"
 : > "$TEST_DIR/downloads"
+ln -s /dev/null "$TEST_DIR/clash/settings"
+sh "$TEST_DIR/worker" start 4.8.2.46 >/dev/null
+wait_for_status backup-failed
+[ ! -e "$TEST_DIR/installs" ]
+rm "$TEST_DIR/clash/settings"
 touch "$TEST_DIR/clash/bin/clash"
 chmod +x "$TEST_DIR/clash/bin/clash"
 cat > "$TEST_DIR/clash/bin/asclash-config-save" <<'CHECK'
@@ -307,7 +310,7 @@ wait_for_status integrity-failed
 [ "$(wc -l < "$TEST_DIR/installs")" -eq 3 ]
 rm "$TEST_DIR/tamper"
 
-for phase in queued downloading verifying preflight installing; do
+for phase in queued downloading verifying saving preflight installing; do
     printf '%s|4.8.2.46\n' "$phase" > "$TEST_DIR/update.status"
     [ "$(sh "$TEST_DIR/worker" status)" = 'interrupted|4.8.2.46' ]
     grep -Fxq 'interrupted|4.8.2.46' "$TEST_DIR/update.status"
