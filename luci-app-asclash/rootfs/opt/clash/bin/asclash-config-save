@@ -658,7 +658,7 @@ apply_config_restart() (
         # Report service readiness separately from the detached list refresh.
         # Use the installed policy, not a browser guess based on YAML spelling.
         case "$(read_live_fake_ip_policy)" in
-            '|') list_mode=none ;;
+            *'|') list_mode=none ;;
             ?*'|blacklist'|?*'|whitelist'|?*'|rule') list_mode=selective ;;
         esac
         result="done|$next|$list_mode"

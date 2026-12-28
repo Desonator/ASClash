@@ -115,6 +115,9 @@ nft 'delete element inet clash proxy_servers { 192.0.2.99 }'
 
 update_rules
 [ ! -e "$SUBSCRIPTION_CACHE_FILE" ]
+printf '%s\n' '198.18.0.1/16|' > "$firewall_config_snapshot/fake-ip"
+update_rules
+[ ! -e "$SUBSCRIPTION_CACHE_FILE" ]
 printf '%s\n' '198.18.0.0/15|blacklist' > "$firewall_config_snapshot/fake-ip"
 printf '%s\n' preserved > "$PROXY_SERVERS_APPLIED_FILE.nft-digest"
 LOW_MEMORY=true FAIL_COMMIT=true update_rules

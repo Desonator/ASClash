@@ -2809,7 +2809,8 @@ func stripConfigComment(line string) string {
 }
 
 func (c firewallConfig) fakeIPPolicy() string {
-	if c.FilterMode == "" {
+	// Keep the DNS range guard active even with full interception.
+	if c.FakeIPRange == "" {
 		return ""
 	}
 	return c.FakeIPRange + "|" + c.FilterMode
@@ -3087,6 +3088,8 @@ func writeFirewallConfigSnapshot(config firewallConfig, dir string) error {
 	var groupedInputs []string
 	if policy := config.fakeIPPolicy(); policy != "" {
 		fakeIP = []string{policy}
+	}
+	if config.FilterMode != "" {
 		groupedInputs = config.groupedInputs
 	}
 	var groupedInputBytes int

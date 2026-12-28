@@ -1064,7 +1064,7 @@ func TestDirectSourcePortPolicy(t *testing.T) {
 	const legacy = "mode: rule\nrules:\n  - AND,((NETWORK,UDP),(SRC-PORT,6881)),DIRECT\n"
 	for _, tc := range []struct{ name, dns, guard, policy string }{
 		{"selective", "  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-filter-mode: rule\n", "198.18.0.0/15", "198.18.0.0/15|rule"},
-		{"general fake-ip", "  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.19.0.0/16\n", "198.19.0.0/16", ""},
+		{"general fake-ip", "  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.19.0.0/16\n", "198.19.0.0/16", "198.19.0.0/16|"},
 		{"redir-host", "  enable: true\n  enhanced-mode: redir-host\n", "", ""},
 		{"normal", "  enable: true\n  enhanced-mode: normal\n", "", ""},
 		{"DNS off", "  enable: false\n  enhanced-mode: fake-ip\n  fake-ip-filter-mode: rule\n", "", ""},

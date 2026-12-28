@@ -1158,6 +1158,22 @@ else:
         printf "%s\n" "$sample" | grep -Fxq "blocked-lan|1"
         printf "%s\n" "$sample" | grep -Fxq "blocked-router|1"
 
+        # An omitted filter mode still needs the synthetic range guard.
+        # Keep full interception for other destinations, including UDP.
+        apply_nft_rules_impl "" 198.18.0.1/16 ""
+        command nft list chain inet clash CLASH_MARK | grep -q "asclash-full-tcp"
+        command nft list chain inet clash CLASH_MARK | grep -q "asclash-full-udp"
+        command nft add rule inet fw4 fixture_egress oifname dnat-server ip daddr 198.18.0.9 udp dport 9555 counter comment synthetic-leak
+        command nft add rule inet fw4 fixture_egress oifname clash-tun ip daddr 11.0.0.19 udp dport 9555 counter comment general-tun
+        ip rule add pref 729 from 192.0.2.0/24 to 198.18.0.0/16 lookup 122
+        nsenter -t "$peer" -n python3 -c "$udp_probe" 198.18.0.9 9555
+        nsenter -t "$peer" -n python3 -c "$udp_probe" 11.0.0.19 9555
+        ip rule del pref 729
+        command nft list chain inet clash fakeip_guard | grep -Eq "counter packets 1 .*asclash-fakeip-blocked-lan"
+        command nft list chain inet fw4 fixture_egress | grep -Eq "counter packets 0 .*synthetic-leak"
+        command nft list chain inet fw4 fixture_egress | grep -Eq "counter packets 1 .*general-tun"
+        apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+
         # Model dynamic port mapping on an already running firewall. A new
         # five-tuple after deletion must go back through the normal TUN path.
         command nft add chain inet fw4 fixture_upnp "{ type nat hook prerouting priority -101; policy accept; }"

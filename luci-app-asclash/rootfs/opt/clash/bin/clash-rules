@@ -4657,7 +4657,9 @@ build_nft_rules() {
         grouped_use_regular_chain=true apply_grouped_port_nft_rules || return 1
     fi
 
-    profile_run firewall_nft_marking apply_nft_marking_mangle "$fake_ip_range" || return 1
+    # The guard above protects every synthetic range. Only an explicit
+    # filter mode limits LAN interception to Fake-IP and selected CIDRs.
+    profile_run firewall_nft_marking apply_nft_marking_mangle "${fake_ip_filter_mode:+$fake_ip_range}" || return 1
     apply_nft_traffic_observation || return 1
 
     profile_run firewall_nft_redirect apply_nft_tcp_redirect
@@ -4805,6 +4807,9 @@ prepare_proxy_dns_refresh() (
     prepare_firewall_config_snapshot "" quiet || exit 1
     # Same gating as update_rules: other DNS modes do not refresh this set.
     [ -s "$firewall_config_snapshot/fake-ip" ] || exit 0
+    local range filter
+    IFS='|' read -r range filter < "$firewall_config_snapshot/fake-ip" || exit 1
+    [ -n "$filter" ] || exit 0
     # Both private stages share /tmp/clash; do not duplicate YAML in tmpfs.
     ln "$firewall_config_snapshot/source" "$work/source" || exit 1
     grouped_nft_generation nft-generation > "$work/generation" || exit 1
@@ -4886,8 +4891,11 @@ update_rules() {
         return 1
     }
     [ "$ASCLASH_UPDATE_DEFERRED" != "true" ] || return 0
-    if [ -n "${firewall_config_snapshot:-}" ] && [ ! -s "$firewall_config_snapshot/fake-ip" ]; then
-        return 0
+    if [ -n "${firewall_config_snapshot:-}" ]; then
+        local range filter
+        [ -s "$firewall_config_snapshot/fake-ip" ] || return 0
+        IFS='|' read -r range filter < "$firewall_config_snapshot/fake-ip" || return 1
+        [ -n "$filter" ] || return 0
     fi
 
     if [ -n "${prepared_proxy_dns:-}" ]; then
@@ -5518,7 +5526,7 @@ update_fakeip_whitelist_sets() {
         ASCLASH_FAKEIP_STATE="disabled"
         ASCLASH_FAKEIP_ISSUES=""
         ASCLASH_GROUPED_STATE="disabled"
-        msg "DEBUG: Fake-IP DNS inactive; clearing the derived CIDR set if present"
+        msg "DEBUG: Selective interception inactive; clearing the derived CIDR set if present"
         set_list_progress "applying"
         if nft -t list set inet clash fakeip_whitelist >/dev/null 2>&1; then
             apply_fakeip_whitelist_replacement /dev/null || apply_rc=$?
@@ -6040,7 +6048,7 @@ apply_firewall_policy() {
     if [ -n "$fake_ip_config" ]; then
         fake_ip_range="${fake_ip_config%|*}"
         fake_ip_filter_mode="${fake_ip_config#*|}"
-        if ! server_ips=$(collect_firewall_server_ips "$reason"); then
+        if [ -n "$fake_ip_filter_mode" ] && ! server_ips=$(collect_firewall_server_ips "$reason"); then
             if [ "$reason" = update ]; then
                 warn "Proxy server addresses are incomplete; keeping the active firewall policy"
                 set_list_progress "failed"
@@ -6093,7 +6101,7 @@ apply_firewall_policy() {
 
     if [ -n "$server_ips" ]; then
         msg "DEBUG: Extracted server IPs: $(echo "$server_ips" | tr '\n' ' ')"
-    elif [ -n "$fake_ip_range" ]; then
+    elif [ -n "$fake_ip_filter_mode" ]; then
         msg "DEBUG: No proxy server IPs to exclude from interception"
     fi
 

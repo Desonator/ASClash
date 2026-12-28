@@ -700,6 +700,9 @@ linked=$(sh "$work/worker" config-revision)
 [ "$(stat -c %a "$work/linked.yaml")" = 640 ]
 # Use the installed policy to decide whether the editor should wait on lists.
 expected=$(sh "$work/worker" config-revision)
+actual=$(TEST_LIVE_POLICY='198.18.0.1/16|' apply_job apply-general good "$expected")
+[ "$actual" = "apply-general|done|$(sh "$work/worker" config-revision)|none" ]
+expected=$(sh "$work/worker" config-revision)
 actual=$(TEST_LIVE_POLICY='198.18.0.0/15|rule' apply_job apply-selective good "$expected")
 [ "$actual" = "apply-selective|done|$(sh "$work/worker" config-revision)|selective" ]
 touch "$work/nft-fails"
