@@ -772,7 +772,13 @@ validate_clash_config() {
 start_service() {
 	clash_start_prepared=false
 	restore_upgrade_config_backup || return 1
-	if [ "${ASCLASH_UPDATE_KEEP_STOPPED:-}" = 1 ]; then
+	# apk resets inherited variables. Only its ASClash hook may use the
+	# marker, and only while the update worker still holds the lock.
+	local update_lock=/var/run/asclash-package-update.flock
+	if [ "${ASCLASH_UPDATE_KEEP_STOPPED:-}" = 1 ] ||
+	   { [ "${pkgname:-}" = luci-app-asclash ] &&
+	     grep -qx stopped "$update_lock" 2>/dev/null &&
+	     ! flock -n "$update_lock" true; }; then
 		msg "Keeping the stopped Clash service during package upgrade"
 		exit 0
 	fi

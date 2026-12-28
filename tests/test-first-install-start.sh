@@ -18,6 +18,16 @@ mark="$work/asclash-first-start.$PPID"
 unset pkgname PKG_UPGRADE ASCLASH_UPDATE_KEEP_STOPPED
 (ASCLASH_UPDATE_KEEP_STOPPED=1 start_service; exit 7)
 [ ! -e events ]
+# A stale marker must not suppress manual or later package starts.
+lock="$work/asclash-package-update.flock"
+echo stopped > "$lock"
+(
+    exec 9>>"$lock"
+    flock -n 9
+    pkgname=luci-app-asclash start_service
+    exit 7
+)
+[ ! -e events ]
 (pkgname=luci-app-asclash start_service; exit 7)
 [ "$(cat events)" = disabled ]
 : >events
