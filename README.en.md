@@ -800,3 +800,5 @@ With a core installed, ASClash validates a copy of config.yaml and checks firewa
 The updater records service and boot state and copies YAML, settings, profile and source drafts into a private directory under /tmp. Retry if the inputs changed during validation.
 
 After installation, ASClash checks the version, configuration and prior service state. A running core must have ready listeners, valid routing and a stable PID. The boot setting is preserved separately.
+
+Version changes require a published package matching the installed revision with SHA-256. Free space is checked before replacement. Failed checks trigger recovery of the previous package and saved files. If recovery fails, the system log identifies the private backup. Save it before rebooting. This does not protect against power loss.
