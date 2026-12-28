@@ -3,12 +3,9 @@ name: Build ASClash packages
 on:
   push:
     branches:
-      - main
       - legacy/go
-      - dev/test
   pull_request:
     branches:
-      - main
       - legacy/go
   workflow_dispatch:
     inputs:
@@ -37,7 +34,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release-tag }}
         run: |
-          case "$GITHUB_REF" in refs/heads/main|refs/heads/legacy/go) ;; *) echo 'Publication blocked on this ref' >&2; exit 1 ;; esac
+          case "$GITHUB_REF" in refs/heads/legacy/go) ;; *) echo 'Publication blocked on this ref' >&2; exit 1 ;; esac
           sh tools/check-release-version.sh "$RELEASE_TAG" luci-app-asclash/Makefile
 
       - name: Set up Go
@@ -331,6 +328,6 @@ jobs:
           body_path: release_notes.md
           draft: false
           prerelease: false
-          make_latest: ${{ github.ref == 'refs/heads/main' && 'true' || 'false' }}
+          make_latest: 'false'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

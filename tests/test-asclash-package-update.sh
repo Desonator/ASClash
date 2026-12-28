@@ -188,7 +188,7 @@ PATH="$TEST_DIR/bin:$PATH"
 export PATH
 # Exercise the standalone installer with the same JSON parser as the updater.
 (
-    sed -n -e '/^ASCLASH_API=/p' -e '/^ASCLASH_LAST_GO=/p' \
+    sed -n -e '/^ASCLASH_API=/p' -e '/^ASCLASH_LAST_GO=/p' -e '/^ASCLASH_CHANNEL=/p' \
         -e '/^release_package_url() {/,/^}/p' -e '/^fetch_asclash_release() {/,/^}/p' \
         "$SCRIPT_DIR/../install-asclash.sh" > "$TEST_DIR/installer"
     . "$TEST_DIR/installer"
@@ -205,9 +205,12 @@ export PATH
         ext=apk; [ "$PKG_MGR" = apk ] || ext=ipk
         for ARCH_PKG in mipsel_24kc aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4 x86_64; do
             expected=latest version=4.10.0.0 preview=false asset_arch=$ARCH_PKG
-            if [ "$ARCH_PKG" = mipsel_24kc ]; then
+            if [ "$ASCLASH_CHANNEL" = legacy ] || [ "$ARCH_PKG" = mipsel_24kc ]; then
                 expected=tags/v4.9.1.5 version=4.9.1.5
                 if (version=4.10.0.0; fetch_asclash_release); then exit 1; fi
+                if (curl() { return 22; }; fetch_asclash_release); then exit 1; fi
+            else
+                (version=4.9.1.2; fetch_asclash_release; [ "$ASCLASH_VER" = 4.9.1.2 ])
             fi
             fetch_asclash_release
             [ "$ASCLASH_VER" = "$version" ]

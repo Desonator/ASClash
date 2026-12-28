@@ -22,12 +22,14 @@ ASClash — приложение LuCI для управления Mihomo и пе
 
 ## Какую версию выбрать
 
+**Ветка `legacy/go` · Go 4.9.1.5.** Здесь сохранена последняя версия на Go. Основная разработка продолжается в [main](https://github.com/Desonator/ASClash/tree/main). Установщик скачивает готовый пакет из раздела [Releases](https://github.com/Desonator/ASClash/releases). Версия исходников в ветке может опережать опубликованный пакет.
+
 | Архитектура OpenWrt | Версия ASClash |
 | --- | --- |
-| `aarch64_cortex-a53`, `arm_cortex-a7_neon-vfpv4`, `x86_64` | Последний стабильный релиз. С 4.10.0.0 помощник написан на Rust. |
+| `aarch64_cortex-a53`, `arm_cortex-a7_neon-vfpv4`, `x86_64` | Go 4.9.1.5 |
 | `mipsel_24kc` | [4.9.1.5 — последняя версия на Go](https://github.com/Desonator/ASClash/releases/tag/v4.9.1.5) |
 
-Проверьте `DISTRIB_ARCH` командой `grep '^DISTRIB_ARCH=' /etc/openwrt_release`. Для других вариантов MIPS готовых пакетов в этой матрице нет. Если тег 4.9.1.5 ещё не опубликован, установщик на `mipsel_24kc` остановится. Подмена архитектуры недопустима.
+Проверьте `DISTRIB_ARCH` командой `grep '^DISTRIB_ARCH=' /etc/openwrt_release`. Для других вариантов MIPS готовых пакетов в этой матрице нет. Установщик `legacy/go` на всех архитектурах и установщик `main` на `mipsel_24kc` требуют релиз `v4.9.1.5`. Если он недоступен, установка прервётся без выбора другой версии. Подмена архитектуры недопустима.
 
 Если вы пропустили последний Go-релиз и старый обновлятор больше не видит пакет для вашего роутера, скачайте его по ссылке выше и установите вручную. Перед переходом с Go на Rust сохраните копию конфигурации. Штатное обновление приложения оставляет установленное ядро Mihomo на месте. Скрипт ниже устанавливает и приложение, и ядро.
 
@@ -41,6 +43,13 @@ ASClash — приложение LuCI для управления Mihomo и пе
 ### 1. Установите приложение и ядро
 
 Подключитесь к OpenWrt по SSH и выполните:
+
+```sh
+wget -O /tmp/install-asclash.sh https://raw.githubusercontent.com/Desonator/ASClash/legacy/go/install-asclash.sh &&
+sh /tmp/install-asclash.sh
+```
+
+Для установки последнего стабильного релиза используйте скрипт из `main`.
 
 ```sh
 wget -O /tmp/install-asclash.sh https://raw.githubusercontent.com/Desonator/ASClash/main/install-asclash.sh &&
@@ -666,8 +675,8 @@ LuCI обращается к службе OpenWrt через `/etc/init.d/clash`
 
 ### Исходники и выпуск пакетов
 
-- Ветка `legacy/go` сохраняет последнюю версию Go в `luci-app-asclash/src/cidr-intersect/`. Ветка `4.10.0.0` содержит Rust в `luci-app-asclash/src/helper/`. Для воспроизведения опубликованной сборки выбирайте тег её версии.
-- Сначала выпускается `v4.9.1.5` из `main` с четырьмя IPK и четырьмя APK. Перед переходом на Rust проверьте оба пакета для `mipsel_24kc` по закреплённому тегу. Релиз Rust из `main` содержит по три пакета каждого формата. Публикация из `legacy/go` не должна менять последний стабильный релиз.
+- В `main` находится Rust (`luci-app-asclash/src/helper/`), в `legacy/go` — Go (`luci-app-asclash/src/cidr-intersect/`). Для воспроизведения сборки выбирайте тег релиза.
+- Выпускайте `v4.9.1.5` из `legacy/go` (четыре IPK и четыре APK). Этот выпуск не меняет Latest. Проверьте оба пакета для `mipsel_24kc`. Стабильные релизы Rust из `main` содержат три IPK и три APK и обновляют Latest.
 - Проверки и сборка запускаются без публикации. Для выпуска в GitHub Actions вручную включите `publish` и укажите `release-tag` в формате `v<PKG_VERSION>`. Обновлятор ищет пакеты в релизах GitHub. Имена веток на роутере не используются.
 
 </details>

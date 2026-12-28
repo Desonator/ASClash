@@ -22,12 +22,14 @@ Your `config.yaml` determines what happens to connections that reach Mihomo. Dev
 
 ## Choosing a release
 
+**Branch `legacy/go` · Go 4.9.1.5.** This branch preserves the final Go version. Active development continues on [main](https://github.com/Desonator/ASClash/tree/main). The installer downloads a package from [Releases](https://github.com/Desonator/ASClash/releases). Branch source code may be newer than the published package.
+
 | OpenWrt architecture | ASClash version |
 | --- | --- |
-| `aarch64_cortex-a53`, `arm_cortex-a7_neon-vfpv4`, `x86_64` | Latest stable release. The helper uses Rust starting with 4.10.0.0. |
+| `aarch64_cortex-a53`, `arm_cortex-a7_neon-vfpv4`, `x86_64` | Go 4.9.1.5 |
 | `mipsel_24kc` | [4.9.1.5, the final Go release](https://github.com/Desonator/ASClash/releases/tag/v4.9.1.5) |
 
-Check `grep '^DISTRIB_ARCH=' /etc/openwrt_release`. No packages are built for other MIPS variants. Until the pinned tag is published, installation on `mipsel_24kc` stops. Never substitute another architecture.
+Check `grep '^DISTRIB_ARCH=' /etc/openwrt_release`. No packages are built for other MIPS variants. The `legacy/go` installer on all architectures and the `main` installer on `mipsel_24kc` require release `v4.9.1.5`. If unavailable, installation stops without switching versions. Never substitute another architecture.
 
 If an older updater missed the final Go package, download it from the link above and install it manually. Back up your configuration before upgrading from Go to Rust. The built-in app updater keeps the installed Mihomo core. The script below installs both the application and the core.
 
@@ -41,6 +43,13 @@ If an older updater missed the final Go package, download it from the link above
 ### 1. Install the app and core
 
 Connect to OpenWrt over SSH and run:
+
+```sh
+wget -O /tmp/install-asclash.sh https://raw.githubusercontent.com/Desonator/ASClash/legacy/go/install-asclash.sh &&
+sh /tmp/install-asclash.sh
+```
+
+To install the latest stable release, use the script from `main`.
 
 ```sh
 wget -O /tmp/install-asclash.sh https://raw.githubusercontent.com/Desonator/ASClash/main/install-asclash.sh &&
@@ -666,8 +675,8 @@ LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published package
 
 ### Sources and package releases
 
-- The `legacy/go` branch keeps the final Go source in `luci-app-asclash/src/cidr-intersect/`. Branch `4.10.0.0` contains Rust in `luci-app-asclash/src/helper/`. To reproduce a published build, check out its version tag.
-- Release `v4.9.1.5` from `main` first with four IPKs and four APKs. Verify both `mipsel_24kc` packages under the pinned tag before switching to Rust. The Rust release from `main` ships three packages of each format. A release from `legacy/go` must leave the latest stable release unchanged.
+- Rust lives in `main` (`luci-app-asclash/src/helper/`), Go in `legacy/go` (`luci-app-asclash/src/cidr-intersect/`). Check out a release tag to reproduce a build.
+- Publish `v4.9.1.5` from `legacy/go` with four IPKs and four APKs. This release leaves Latest unchanged. Verify both `mipsel_24kc` packages. Stable Rust releases from `main` provide three IPKs and three APKs and update Latest.
 - Checks and builds run without publishing by default. To publish, manually enable `publish` in GitHub Actions and set `release-tag` to `v<PKG_VERSION>`. The updater selects GitHub release assets independently of branch names.
 
 </details>
