@@ -488,6 +488,8 @@ Developers can run `sh tests/test-wan-provider-hotplug.sh --benchmark` on Linux 
 
 OpenWrt can process subsequent network events while ASClash waits for the route to settle and updates providers in the background. On a normal `ifup`, the worker waits 10 seconds. If the route arrives later, an `ifupdate` event can resume the update. WAN exclusions and fallback DNS are checked independently of provider updates.
 
+For ordinary WAN and LAN `ifupdate` bursts, ASClash checks WAN exclusions immediately. If more events arrive during the check or within one second afterwards, it checks again using the current state of all interfaces. Interface shutdown, WAN route loss and failover bypass this queue. DNS and TUN recovery remain independent.
+
 Returning from `ifup` does not mean the lists are ready. Look for `clash-hotplug` in the system log. Before each new API request and local list update, the worker checks the uplink and core process and stops if its context is stale.
 
 #### Diagnostics and reliable rule refresh

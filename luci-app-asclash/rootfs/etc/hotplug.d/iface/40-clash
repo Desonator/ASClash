@@ -68,15 +68,45 @@ wan_exclusions_needed() {
         nft -t list chain inet clash dns_wan_guard >/dev/null 2>&1
 }
 
+apply_wan_exclusions() {
+    /opt/clash/bin/clash-rules refresh-wan-exclusions ||
+        logger -p daemon.warn -t clash-hotplug "Could not update WAN exclusions"
+}
+
+drain_wan_exclusions() {
+    local pending=/var/run/asclash-wan-exclusions.pending
+    # The rules command reads all live interfaces. One dirty bit covers
+    # WAN and LAN, without retaining the triggering event's route or device.
+    printf '' > "$pending" || { apply_wan_exclusions; return; }
+    while [ -f "$pending" ]; do
+        exec 5>>/var/run/asclash-wan-exclusions.flock
+        flock -n 5 || return 0
+        while [ -f "$pending" ]; do
+            # Consume before reading state so arrivals during apply survive.
+            rm -f "$pending" || { apply_wan_exclusions; return; }
+            pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1 &&
+                wan_exclusions_needed && apply_wan_exclusions
+            sleep 1
+        done
+        # Recheck after unlock: an event may have lost the lock race
+        # between the last empty check and closing our descriptor.
+        exec 5>&-
+    done
+}
+
 refresh_wan_exclusions() {
-    if wan_exclusions_needed; then
-        # The nft-only refresh must not wait for the provider refresh or
-        # depend on the optional WAN dnsmasq listener being enabled.
-        (
-            /opt/clash/bin/clash-rules refresh-wan-exclusions ||
-                logger -p daemon.warn -t clash-hotplug "Could not update WAN exclusions"
-        ) </dev/null >/dev/null 2>&1 &
-    fi
+    wan_exclusions_needed || return 0
+    (
+        # Keep transitions, route loss, failover and TUN off the timer.
+        if [ "$ACTION" = ifupdate ] && [ ! -d "$pending_failover" ] &&
+            [ ! -f "$pending_wan" ] && [ "${DEVICE:-}" != clash-tun ]; then
+            case "$INTERFACE" in
+                lan) drain_wan_exclusions; exit ;;
+                wan) if has_uplink_route; then drain_wan_exclusions; exit; fi ;;
+            esac
+        fi
+        apply_wan_exclusions
+    ) </dev/null >/dev/null 2>&1 &
 }
 
 refresh_wan_dns() {
