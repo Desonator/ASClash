@@ -5,6 +5,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
+    -e '/^capture_address_timer_shadow() (/,/^)/p' \
+    -e '/^address_timer_shadow_matches() (/,/^)/p' \
     -e '/^capture_grouped_refresh_policy() (/,/^)/p' \
     -e '/^changed_firewall_policy_components() {/,/^}/p' \
     -e '/^restart_reuse_policy_view() {/,/^}/p' \
@@ -110,16 +112,17 @@ ip() {
             [ "${TUN_GONE:-0}" -eq 1 ] || printf '18: clash-tun: UP\n'
             ;;
         '-o -4 addr show')
-            printf '2: br-lan inet 192.0.2.1/24\n'
+            printf '2: br-lan inet %s/24 scope global %s valid_lft %s preferred_lft %s\n' \
+                "${TEST_IP:-192.0.2.1}" "${TEST_FLAGS:-dynamic}" "${VALID:-600sec}" "${PREFERRED:-500sec}"
             [ "${TUN_GONE:-0}" -eq 1 ] || printf '18: clash-tun inet 198.18.0.1/30\n'
             ;;
         '-4 route show table all')
             printf 'default via %s dev pppoe-wan\n' "${WAN_GATEWAY:-192.0.2.254}"
-            if [ "$mode" = mixed ]; then
+            if [ "$fixture_mode" = mixed ]; then
                 printf 'local default dev lo table 100 scope host\n'
             fi
             if [ "${TUN_GONE:-0}" -eq 1 ]; then
-                case "$mode" in
+                case "$fixture_mode" in
                     tun) printf 'local default dev lo table 100 scope host\n' ;;
                     *) printf 'unreachable default table 101\n' ;;
                 esac
@@ -134,7 +137,7 @@ ip() {
                 printf 'unreachable default table %s proto static metric 42760\n' "$TUN_TABLE"
             fi
             if [ "${FOREIGN_FALLBACK:-0}" -eq 1 ]; then
-                case "$mode" in
+                case "$fixture_mode" in
                     tun) printf 'unreachable default table 101\n' ;;
                     redirect_tun) printf 'local default dev lo table 100 scope host\n' ;;
                 esac
@@ -143,15 +146,42 @@ ip() {
         *) printf '%s\n' "$*" ;;
     esac
 }
-for mode in mixed redirect_tun tun; do
-    printf 'PROXY_MODE=%s\n' "$mode" > "$SETTINGS_FILE"
-    case "$mode" in tun) TUN_TABLE=100 ;; *) TUN_TABLE=101 ;; esac
+for fixture_mode in tproxy redirect_tproxy mixed redirect_tun tun; do
+    printf 'PROXY_MODE=%s\n' "$fixture_mode" > "$SETTINGS_FILE"
+    case "$fixture_mode" in tun) TUN_TABLE=100 ;; *) TUN_TABLE=101 ;; esac
+    ASCLASH_LOG_LEVEL=info remember_grouped_refresh_policy
+    [ ! -e "$GROUPED_REFRESH_POLICY_FILE.timers" ]
+    cp "$GROUPED_REFRESH_POLICY_FILE" "$work/strict"
+    ASCLASH_LOG_LEVEL=debug
+    remember_grouped_refresh_policy
+    cmp "$work/strict" "$GROUPED_REFRESH_POLICY_FILE"
+    # Shadow evidence must never make an actual restart eligible for reuse.
+    if VALID=599sec PREFERRED=499sec check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'full apply (live policy changed:' "$work/result"
+    grep -Fq 'shadow: address timers only' "$work/result"
+    for change in VALID=0sec PREFERRED=0sec VALID=forever VALID=bad TEST_IP=192.0.2.2 TEST_FLAGS=deprecated WAN_GATEWAY=192.0.2.250 NFT_REVISION=2 TEST_REUSE_SOURCES=changed; do
+        (
+            VALID=599sec PREFERRED=499sec
+            export "$change"
+            if check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+            if grep -q 'address timers only' "$work/result"; then echo "Masked $change" >&2; exit 1; fi
+        )
+    done
+    printf 'stale\n' > "$GROUPED_REFRESH_POLICY_FILE.timers"
+    VALID=599sec check_restart_reuse_shadow > "$work/result"
+    if grep -q 'address timers only' "$work/result"; then exit 1; fi
+    check_restart_reuse_shadow true >/dev/null
+done
+ASCLASH_LOG_LEVEL=info
+for fixture_mode in mixed redirect_tun tun; do
+    printf 'PROXY_MODE=%s\n' "$fixture_mode" > "$SETTINGS_FILE"
+    case "$fixture_mode" in tun) TUN_TABLE=100 ;; *) TUN_TABLE=101 ;; esac
     remember_grouped_refresh_policy
     TUN_GONE=1 check_restart_reuse_shadow true | grep -Fq 'candidate (sources and live policy match)'
     TUN_GONE=1 WAN_GATEWAY=192.0.2.250 check_restart_reuse_shadow | grep -Fq 'live policy changed: restart-routes'
     if TUN_GONE=1 FOREIGN_DEFAULT=1 check_restart_reuse_shadow true >/dev/null; then exit 1; fi
     FOREIGN_GUARD=1 check_restart_reuse_shadow | grep -Fq 'live policy changed: restart-routes'
-    if [ "$mode" != mixed ]; then
+    if [ "$fixture_mode" != mixed ]; then
         FOREIGN_FALLBACK=1 check_restart_reuse_shadow | grep -Fq 'live policy changed: restart-routes'
     fi
 done
