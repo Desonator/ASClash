@@ -138,6 +138,39 @@ cat > "$work/bin/nft" <<'EOF'
 EOF
 chmod +x "$work/bin/nft"
 
+# Opt in to real delays only for the isolated WAN baseline. All API, network
+# and firewall commands still use the fixtures above. Never time compilation.
+if [ "${1:-}" = --benchmark ]; then
+    printf '%s\n' FORCE_DNS_REDIRECT=true INTERFACE_MODE=exclude AUTO_DETECT_WAN=true > "$work/settings"
+    replace_sleep <<'EOF'
+#!/bin/sh
+exec /bin/sleep "$@"
+EOF
+    now_ms() { awk '{printf "%.0f\n", $1 * 1000}' /proc/uptime; }
+    start=$(now_ms)
+    PROXY_FIXTURE=persistent ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+    returned=$(now_ms)
+    # Distinguish return from completion when provider work runs in the background.
+    for n in $(seq 1 400); do
+        if grep -q 'WAN update (iface=wan)' "$work/messages" 2>/dev/null &&
+           [ -s "$work/forced-dns-refresh" ]; then break; fi
+        /bin/sleep .1
+    done
+    grep -q 'WAN update (iface=wan)' "$work/messages"
+    [ -s "$work/local" ] && [ -s "$work/http" ] || exit 1
+    completed=$(now_ms)
+    before=$(wc -l < "$work/forced-dns-refresh")
+    for n in $(seq 1 10); do
+        ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+    done
+    # Fixed observation window after the last event, not a timing assertion.
+    /bin/sleep 2
+    after=$(wc -l < "$work/forced-dns-refresh")
+    printf 'ifup_return_ms=%s provider_complete_ms=%s api_calls=%s local_updates=%s ifupdate_events=10 extra_wan_refresh_calls=%s\n' \
+        "$((returned-start))" "$((completed-start))" "$(wc -l < "$work/http")" "$(wc -l < "$work/local")" "$((after-before))"
+    exit 0
+fi
+
 ACTION=ifup INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
 [ ! -e "$work/http" ]
 # Firewall WAN exclusions refresh even with the optional resolver disabled
