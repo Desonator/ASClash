@@ -4632,3 +4632,39 @@ msgstr "Изменился состав наборов"
 
 msgid "Rules and sets match"
 msgstr "Правила и наборы совпадают"
+
+msgid "Saving ASClash settings…"
+msgstr "Сохранение настроек ASClash…"
+
+msgid "Validating the configuration…"
+msgstr "Проверка конфигурации…"
+
+msgid "Preparing the previous package for recovery…"
+msgstr "Подготовка предыдущего пакета для отката…"
+
+msgid "Checking configuration and service state…"
+msgstr "Проверка конфигурации и состояния службы…"
+
+msgid "Restoring the previous ASClash version…"
+msgstr "Восстановление предыдущей версии ASClash…"
+
+msgid "Not enough free space for a safe update. No package was installed."
+msgstr "Недостаточно места для безопасного обновления. Пакет не установлен."
+
+msgid "Configuration check failed. Check YAML and the core before retrying."
+msgstr "Конфигурация не прошла проверку. Проверьте YAML и ядро перед повтором."
+
+msgid "Cannot save the current settings or service state. Update cancelled."
+msgstr "Не удалось сохранить настройки или состояние службы. Обновление отменено."
+
+msgid "Settings or service state changed. Check them and retry."
+msgstr "Настройки или состояние службы изменились. Проверьте их и повторите обновление."
+
+msgid "Cannot verify the previous package for recovery. Update cancelled."
+msgstr "Не удалось проверить пакет для отката. Обновление отменено."
+
+msgid "Update failed. The previous version and settings were restored."
+msgstr "Обновление не удалось. Предыдущая версия и настройки восстановлены."
+
+msgid "Automatic recovery failed. Check the system log and save the backup before rebooting."
+msgstr "Автоматический откат не удался. Проверьте журнал и сохраните резервную копию до перезагрузки."

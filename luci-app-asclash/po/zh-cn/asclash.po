@@ -3605,3 +3605,39 @@ msgstr "集合内容已更改"
 
 msgid "Rules and sets match"
 msgstr "规则和集合一致"
+
+msgid "Saving ASClash settings…"
+msgstr "正在保存 ASClash 设置…"
+
+msgid "Validating the configuration…"
+msgstr "正在验证配置…"
+
+msgid "Preparing the previous package for recovery…"
+msgstr "正在准备用于回滚的旧版软件包…"
+
+msgid "Checking configuration and service state…"
+msgstr "正在检查配置和服务状态…"
+
+msgid "Restoring the previous ASClash version…"
+msgstr "正在恢复原来的 ASClash 版本…"
+
+msgid "Not enough free space for a safe update. No package was installed."
+msgstr "没有足够空间进行安全更新。未安装软件包。"
+
+msgid "Configuration check failed. Check YAML and the core before retrying."
+msgstr "配置验证失败。请检查 YAML 和内核后重试。"
+
+msgid "Cannot save the current settings or service state. Update cancelled."
+msgstr "无法保存设置或服务状态。已取消更新。"
+
+msgid "Settings or service state changed. Check them and retry."
+msgstr "设置或服务状态已变更。请检查后重试。"
+
+msgid "Cannot verify the previous package for recovery. Update cancelled."
+msgstr "无法验证用于回滚的软件包。已取消更新。"
+
+msgid "Update failed. The previous version and settings were restored."
+msgstr "更新失败。已恢复原来的版本和设置。"
+
+msgid "Automatic recovery failed. Check the system log and save the backup before rebooting."
+msgstr "自动回滚失败。请查看系统日志并在重启前保存备份。"
