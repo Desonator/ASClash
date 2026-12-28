@@ -3694,6 +3694,12 @@ msgstr "Статус восстановления устарел"
 msgid "Recovery monitoring active"
 msgstr "Контроль восстановления активен"
 
+msgid "DNS startup retry pending"
+msgstr "Повторный запуск отложен из-за DNS"
+
+msgid "Next startup attempt from %s"
+msgstr "Следующая попытка запуска с %s"
+
 msgid "Waiting for WAN"
 msgstr "Ожидание WAN"
 

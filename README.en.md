@@ -543,6 +543,8 @@ In **DNS listener checks**, select **Test DNS from the router**. ASClash queries
 
 After automatic failover to dnsmasq, ASClash checks external resolution. Diagnostics warns if verification fails. The watchdog retries and can restore forwarding to the core once it recovers.
 
+If boot or a manual start fails because upstream DNS is confirmed unavailable, ASClash waits for a WAN route after a safe shutdown. WAN events and the one-minute watchdog share one pending retry. The first automatic attempt is eligible as soon as a route is available. Repeated DNS failures delay the next attempt by 1, 2, 4 and then 5 minutes. A changed default route or WAN IPv4 address allows an earlier retry. **Diagnostics → Automatic recovery** shows when the next attempt becomes eligible. It runs on a WAN event or the next watchdog check. Manual start is immediate and stopping cancels retries. These delays do not affect live DNS recovery or emergency removal of interception.
+
 Open **Last configuration application** to see the recorded operation result, the latest firewall startup timings and the list status when it can be confirmed for that operation.
 
 <details>

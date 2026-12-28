@@ -1567,7 +1567,7 @@ return view.extend({
 			: null;
 		const recovery = data.recovery || { state: 'unknown' };
 		const recoveryTone = recovery.state === 'error' ? 'error'
-			: ['waiting-wan', 'dns-fallback'].includes(recovery.state) ? 'warning'
+			: ['waiting-wan', 'retry-delay', 'dns-fallback'].includes(recovery.state) ? 'warning'
 			: recovery.state === 'monitoring' ? 'ok' : 'unknown';
 		const recoveryEvent = {
 			'dns-fallback': _('Switched DNS to dnsmasq'),
@@ -1670,7 +1670,8 @@ return view.extend({
 				label: routingOk && !conflict && (growing || externalOnly) ? _('Needs attention') : routingLabel, detail: modeLabel },
 			{ target: 'lists', title: _('Rule lists'), tone: listsState, label: listsStatus, detail: cycleResult },
 			{ target: 'events', title: _('Automatic recovery'), tone: recoveryTone, label: recoveryLabel,
-				detail: recovery.checkedAt ? _('Last recovery check: %s').format(compactDate(recovery.checkedAt)) : '' }
+				detail: recovery.retryAt ? _('Next startup attempt from %s').format(compactDate(recovery.retryAt))
+					: recovery.checkedAt ? _('Last recovery check: %s').format(compactDate(recovery.checkedAt)) : '' }
 		];
 		const priorities = E('div', { class: 'asc-priorities' }, [
 			actionable.length ? E('ul', { class: 'asclash-diagnostics-attention' },

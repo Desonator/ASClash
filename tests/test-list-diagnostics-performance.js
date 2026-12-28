@@ -395,6 +395,15 @@ async function checkPolling() {
 	assert.equal(recovery.recoveryStatusLabel(staleRecovery, true), 'Recovery status is stale');
 	assert.match(String(item({ ...refreshed, recovery: staleRecovery }, 'events').detail), /^Last recovery check: .+/);
 	now = 3600;
+	recoveryReport = '3590|retry-delay|3210|wan-retry|300\n';
+	const waiting = await recovery.getRecoveryStatus();
+	assert.equal(waiting.retryAt, 3890);
+	assert.equal(recovery.recoveryStatusLabel(waiting, false), 'DNS startup retry pending');
+	assert.match(String(item({ ...refreshed, recovery: waiting }, 'events').detail), /^Next startup attempt from .+/);
+	for (const invalid of ['', 'NaN', '-1', '301', '1.5']) {
+		recoveryReport = '3590|retry-delay|||' + invalid;
+		assert.equal((await recovery.getRecoveryStatus()).state, 'unknown');
+	}
 	recoveryReport = '3661|waiting-wan||\n';
 	assert.deepStrictEqual(await recovery.getRecoveryStatus(), { state: 'unknown' });
 	recoveryReport = '';

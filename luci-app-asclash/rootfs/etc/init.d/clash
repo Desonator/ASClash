@@ -752,6 +752,10 @@ start_service() {
 		msg "Keeping the running Clash service during package upgrade"
 		exit 0
 	fi
+	# A manual start supersedes any previously advertised retry deadline.
+	if [ -f "${DNS_COLD_RETRY:?}" ]; then
+		rm -f "${RECOVERY_STATUS_FILE:?}" || return 1
+	fi
 	rm -f "${DNS_COLD_RETRY:?}" "${DNS_HEALTH_FILE:?}" || return 1
 	msg "Starting Clash service..."
 
@@ -1202,10 +1206,17 @@ complete_clash_start() {
 	       { [ "${keep_firewall:-false}" != true ] || "$CLASH_RULES" restart-reuse-tun-guard release; }; }; then
 		[ "${keep_firewall:-false}" != true ] || return 1
 		msg "ERROR: Clash startup checks failed, stopping Clash and restoring DNS"
-		case "${action:-}:$clash_dns_status" in boot:2|start:2) auto_retry=true ;; esac
+		case "${action:-}:$clash_dns_status" in
+			boot:2|start:2) auto_retry=true ;;
+			recover_core:2|recover_wan:2) [ -z "${cold_network:-}" ] || auto_retry=true ;;
+		esac
 		if stop && [ "$auto_retry" = true ]; then
-			(umask 077; : > "$DNS_COLD_RETRY") || return 1
-			msg "WARNING: Cold start could not reach upstream DNS; one retry is pending on WAN"
+			if [ -n "${cold_network:-}" ]; then
+				cold_retry_arm || return 1
+			else
+				(umask 077; : > "$DNS_COLD_RETRY") || return 1
+				msg "WARNING: Cold start could not reach upstream DNS; retry pending on WAN"
+			fi
 		fi
 		return 1
 	fi
@@ -1455,19 +1466,57 @@ clash_procd_has_no_instances() {
 }
 
 recover_wan() {
-	local status
 	[ -f "$DNS_COLD_RETRY" ] || return 0
-	procd_lock
-	[ -f "$DNS_COLD_RETRY" ] || return 0
-	status=$(ubus call service list '{"name":"clash"}') || return 1
-	# Respect procd respawn and explicit stop; only restart an absent instance.
-	clash_procd_has_no_instances "$status" || return 0
+	recover_watch_check wan
+}
+
+# Called only after a DNS-blocked automatic start has safely stopped.
+# Use uptime so NTP corrections during WAN recovery cannot extend the delay.
+cold_retry_arm() {
+	local tick tmp
+	tick=$(provider_wait_uptime) || return 1
+	tmp=$(mktemp "$DNS_COLD_RETRY.XXXXXX") || return 1
+	if ! printf '%s %s %s\n' "$((tick + cold_delay))" "$cold_delay" "$cold_network" > "$tmp" ||
+	   ! mv -f "$tmp" "$DNS_COLD_RETRY"; then
+		rm -f "$tmp"
+		return 1
+	fi
+	retry_remaining=$cold_delay
+	msg "WARNING: Upstream DNS still unavailable; retry in $cold_delay seconds on this uplink"
+}
+
+# Both callers hold the service lock and pass the current procd snapshot.
+cold_retry_start() {
+	local routes uplink addresses cold_network cold_delay=60 deadline previous network tick
+	clash_procd_has_no_instances "$1" || return 0
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
-	asclash_default_uplink >/dev/null || return 0
+	routes=$(ip -4 route show default) || return 1
+	uplink=$(asclash_default_uplink "" best "$routes") || return 0
+	addresses=$(ip -4 addr show dev "$uplink") || return 1
+	# Exclude changing DHCP lifetimes from the network identity.
+	cold_network=$({
+		printf '%s\n' "$uplink" "$routes"
+		printf '%s\n' "$addresses" | awk '{ for (i=1; i<NF; i++) if ($i=="inet") print $(i+1) }'
+	} | sha256sum) || return 1
+	cold_network=${cold_network%% *}
+	if read -r deadline previous network < "$DNS_COLD_RETRY" && [ "$network" = "$cold_network" ]; then
+		case "$previous" in 60) cold_delay=120 ;; 120) cold_delay=240 ;; 240|300) cold_delay=300 ;; esac
+		case "$deadline" in
+			''|*[!0-9]*|???????????*) ;;
+			*)
+				tick=$(provider_wait_uptime) || return 1
+				if [ "$deadline" -gt "$tick" ] && [ "$deadline" -le "$((tick + 300))" ]; then
+					retry_remaining=$((deadline - tick))
+					return 0
+				fi
+				;;
+		esac
+	fi
 	rm -f "$DNS_COLD_RETRY" || return 1
-	# Stay in this rc.common invocation and retain the procd lock.
+	cold_attempted=true
 	msg "WAN available; retrying Clash after a cold-start DNS failure"
-	start
+	start || return $?
+	[ -f "$DNS_COLD_RETRY" ] || recovery_event=wan-retry
 }
 
 dns_health_record() (
@@ -1621,9 +1670,21 @@ recover_watch_stop() {
 
 recover_watch_check() {
 	local recovery_event="" event_time="" ignored rc=0 watch_state=monitoring now tmp
-	# recover_core takes the service lock for the rest of this invocation.
-	recover_core || rc=$?
-	if [ "$rc" -ne 0 ]; then
+	local retry_remaining=0 suffix="" status cold_attempted=false
+	if [ "${1:-}" = wan ]; then
+		procd_lock
+		[ -f "$DNS_COLD_RETRY" ] || return 0
+		status=$(ubus call service list '{"name":"clash"}') || return 1
+		cold_retry_start "$status" || rc=$?
+		# An unrelated hotplug event is not a successful watchdog check.
+		[ "$cold_attempted" = true ] || return "$rc"
+	else
+		recover_core || rc=$?
+	fi
+	if [ "$retry_remaining" -gt 0 ]; then
+		watch_state=retry-delay
+		suffix="|$retry_remaining"
+	elif [ "$rc" -ne 0 ]; then
 		watch_state=error
 	elif [ -f "$DNS_COLD_RETRY" ]; then
 		watch_state=waiting-wan
@@ -1634,7 +1695,7 @@ recover_watch_check() {
 	if [ -n "$recovery_event" ]; then
 		event_time="$now"
 	elif [ -f "$RECOVERY_STATUS_FILE" ]; then
-		IFS='|' read -r ignored ignored event_time recovery_event < "$RECOVERY_STATUS_FILE" || :
+		IFS='|' read -r ignored ignored event_time recovery_event ignored < "$RECOVERY_STATUS_FILE" || :
 		case "$watch_state:$recovery_event" in
 			dns-fallback:dns-fallback-*)
 				recovery_event=dns-fallback
@@ -1643,7 +1704,7 @@ recover_watch_check() {
 		esac
 	fi
 	tmp=$(mktemp "${RECOVERY_STATUS_FILE}.XXXXXX") || return 1
-	if ! printf '%s|%s|%s|%s\n' "$now" "$watch_state" "$event_time" "$recovery_event" > "$tmp" ||
+	if ! printf '%s|%s|%s|%s%s\n' "$now" "$watch_state" "$event_time" "$recovery_event" "$suffix" > "$tmp" ||
 	   ! mv -f "$tmp" "$RECOVERY_STATUS_FILE"; then
 		rm -f "$tmp"
 		return 1
@@ -1776,9 +1837,8 @@ recover_core() {
 	if [ -z "$running" ]; then
 		if [ "${action:-}" = recover_core ] && [ -f "$DNS_COLD_RETRY" ] &&
 		   [ ! -f "$DNS_BACKUP_FILE" ]; then
-			recover_wan || return $?
-			[ -f "$DNS_COLD_RETRY" ] || recovery_event=wan-retry
-			return 0
+			cold_retry_start "$status"
+			return $?
 		fi
 		# An early startup failure can leave only the service triggers in
 		# procd. Make sure there is no instance before touching DNS.
