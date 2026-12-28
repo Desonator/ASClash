@@ -310,7 +310,7 @@ wait_for_status integrity-failed
 [ "$(wc -l < "$TEST_DIR/installs")" -eq 3 ]
 rm "$TEST_DIR/tamper"
 
-for phase in queued downloading verifying saving preflight installing checking; do
+for phase in queued downloading verifying saving preflight installing checking preparing-return rolling-back; do
     printf '%s|4.8.2.46\n' "$phase" > "$TEST_DIR/update.status"
     [ "$(sh "$TEST_DIR/worker" status)" = 'interrupted|4.8.2.46' ]
     grep -Fxq 'interrupted|4.8.2.46' "$TEST_DIR/update.status"
@@ -338,4 +338,28 @@ printf '%s\n' 'Updater locking, retry and package cleanup passed.'
     old_pid=stopped
     service_pid() { echo stopped; }
     verify_service
+)
+
+# A corrupt rollback package must never reach the package manager.
+(
+    eval "$(sed -n '/^restore_state() {/,/^run_update() {/p' "$HELPER" | sed '$d')"
+    package_dir=$TEST_DIR/recovery
+    CLASH_DIR=$TEST_DIR/clash
+    USER_FILES=config.yaml
+    mkdir -p "$package_dir/state"
+    cp "$CLASH_DIR/config.yaml" "$package_dir/state/"
+    echo broken > "$CLASH_DIR/config.yaml"
+    return_file=$TEST_DIR/original.apk
+    return_url=old
+    format=ipk
+    package_install_confirmed() { [ -f "$TEST_DIR/restored" ]; }
+    opkg() { [ "$*" = "--force-downgrade install $return_file" ] && touch "$TEST_DIR/restored"; }
+    state_matches() { cmp -s "$CLASH_DIR/config.yaml" "$package_dir/state/config.yaml"; }
+    confirm_runtime() { state_matches; }
+    return_digest=invalid
+    if rollback; then exit 1; fi
+    [ ! -f "$TEST_DIR/restored" ]
+    return_digest=$(sha256sum "$return_file" | cut -d' ' -f1)
+    rollback
+    state_matches
 )
