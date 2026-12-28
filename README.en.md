@@ -319,6 +319,8 @@ When applying unchanged settings again, ASClash keeps dnsmasq running if the `dh
 
 ASClash stages its edits in a private temporary directory, rechecks the committed DHCP file before writing and skips the commit if all values already match. These checks do not lock other programs. Avoid concurrent DHCP commits. If a previous dnsmasq restart failed, retrying restoration still checks the service even when settings match.
 
+Avoid adding a manual Mihomo `server=` entry to the main dnsmasq `conf-dir`. An existing general upstream can still receive queries. A duplicate `cache-size` can prevent startup. ASClash restores the saved settings through UCI on shutdown. Removing a configuration snippet and sending `SIGHUP` alone does not restore them.
+
 Forced DNS sends ordinary DNS requests from managed clients through the router, including requests from devices configured with another IPv4 resolver. A separate setting can block DoT, DoQ or both on port 853. Direct-access devices are exempt from this block.
 
 WAN DNS provides a local address for reaching WAN resolvers. The same DNS service handles direct-access devices. To use it from Mihomo, add the listener address to the relevant part of your YAML. Diagnostics shows listener status, upstream servers and the result of a test query.
