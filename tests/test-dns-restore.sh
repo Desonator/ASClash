@@ -193,6 +193,7 @@ if [ "${7:-false}" = true ]; then
       [ "$DNS_SERVERS" = '/lan/192.168.1.1 127.0.0.1#7874' ]
       writes=0 commits=0
       setup_dns '127.0.0.1#7874'
+      [ "$dns_unchanged_digest" = original ]
       [ "$writes" -eq 0 ] && [ "$commits" -eq 0 ] || exit 1
       [ "$DNS_SERVERS" = '/lan/192.168.1.1 127.0.0.1#7874' ]
       ;;
