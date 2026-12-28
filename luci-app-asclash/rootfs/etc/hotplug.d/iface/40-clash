@@ -32,7 +32,13 @@ if [ -f /var/run/asclash-dns-cold-retry ]; then
             ;;
     esac
 fi
-pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1 || exit 0
+core_at_event=$(pgrep -f '/opt/clash/bin/clash -d' 2>/dev/null) || exit 0
+
+provider_core_current() {
+    local current
+    current=$(pgrep -f '/opt/clash/bin/clash -d' 2>/dev/null) || return 1
+    [ -n "$current" ] && [ "$current" = "$core_at_event" ]
+}
 
 schedule_backup_refresh() {
     local device interface
@@ -172,14 +178,9 @@ fi
 # once the last child using its descriptor has exited.
 exec 8>>/var/run/asclash-wan-provider-update.flock || exit 1
 if [ "$ACTION" = ifupdate ]; then
-    # Join the in-flight ifup briefly if the route appeared at its deadline.
-    remaining=12
-    until flock -n 8; do
-        [ -f "$pending_wan" ] && [ "$remaining" -gt 0 ] || exit 0
-        sleep 1
-        remaining=$((remaining - 1))
-    done
-    [ -f "$pending_wan" ] || exit 0
+    # Only one waiter may join a late route. Do not block netifd on fd 8.
+    exec 6>>/var/run/asclash-wan-provider-late.flock || exit 1
+    flock -n 6 || exit 0
 else
     if [ "${ASCLASH_WAN_PROVIDER_WAIT:-0}" = 1 ]; then
         flock 8 || exit 1
@@ -207,7 +208,24 @@ else
     fi
     if [ "$INTERFACE" = wan ]; then
         : > "$pending_wan" || exit 1
+        # Consume the preceding disconnect before detaching. A new ifdown
+        # during the settling delay belongs to the next connection.
+        rm -f "$reconnect_wan" || exit 1
     fi
+fi
+
+# The child inherits the reservation. The hotplug caller must never wait for
+# the route, provider API or local list update. Keep all cleanup traps private.
+(
+if [ "$ACTION" = ifupdate ]; then
+    remaining=12
+    until flock -n 8; do
+        [ -f "$pending_wan" ] && [ "$remaining" -gt 0 ] || exit 0
+        sleep 1
+        remaining=$((remaining - 1))
+    done
+    [ -f "$pending_wan" ] || exit 0
+    exec 6>&-
 fi
 update_work=/var/run/asclash-wan-provider-update
 mkdir -p "$update_work" || exit 1
@@ -230,12 +248,13 @@ debug() {
 if [ "$ACTION" = ifup ]; then
     debug "WAN up (iface=$INTERFACE dev=$DEVICE), scheduling provider update"
     # Allow the uplink to settle before updating remote providers.
-    sleep 10
+    sleep 10 || exit 1
 fi
 has_uplink_route || exit 0
-pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1 || exit 0
+provider_core_current || exit 0
 if [ "$INTERFACE" = wan ]; then
-    rm -f "$pending_wan" "$reconnect_wan" || exit 1
+    [ ! -f "$reconnect_wan" ] || exit 0
+    rm -f "$pending_wan" || exit 1
     if [ -d "$pending_failover" ]; then rmdir "$pending_failover" || exit 1; fi
 elif [ "${ASCLASH_WAN_FAILOVER:-0}" = 1 ]; then
     # Claim the pending event only once the preferred route is confirmed.
@@ -305,9 +324,11 @@ prepare_provider_api() {
 
 stop_if_wan_changed() {
     if { [ "$INTERFACE" != wan ] || [ ! -f "$reconnect_wan" ]; } && has_uplink_route; then
-        return 0
+        provider_core_current && return 0
+        log info "WAN update cancelled: core changed (iface=$INTERFACE)"
+    else
+        log info "WAN update cancelled: uplink changed (iface=$INTERFACE)"
     fi
-    log info "WAN update cancelled: uplink changed (iface=$INTERFACE)"
     exit 0
 }
 
@@ -350,11 +371,9 @@ update_http_providers() {
             retry_available=0
             stop_if_wan_changed
             sleep 3
-            if pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1; then
-                debug "Retrying the proxy provider update after a temporary failure"
-                rc=0
-                api_request PUT "/providers/$kind/$name" /dev/null 15 || rc=$?
-            fi
+            debug "Retrying the proxy provider update after a temporary failure"
+            rc=0
+            api_request PUT "/providers/$kind/$name" /dev/null 15 || rc=$?
         fi
         if [ "$rc" -eq 0 ]; then
             ok=$((ok + 1))
@@ -391,11 +410,9 @@ if [ "$update_result" -eq 75 ]; then
     stop_if_wan_changed
     sleep 5
     stop_if_wan_changed
-    if pgrep -f '/opt/clash/bin/clash -d' >/dev/null 2>&1; then
-        debug "Retrying the deferred local WAN update"
-        update_result=0
-        /opt/clash/bin/clash-rules wan-update >/dev/null 2>&1 || update_result=$?
-    fi
+    debug "Retrying the deferred local WAN update"
+    update_result=0
+    /opt/clash/bin/clash-rules wan-update >/dev/null 2>&1 || update_result=$?
 fi
 priority=info
 [ "$provider_result" -eq 0 ] || priority=warn
@@ -405,3 +422,4 @@ case "$update_result" in
     *) priority=err; local_summary="failed (exit $update_result)" ;;
 esac
 log "$priority" "WAN update (iface=$INTERFACE): $remote_summary; local firewall and proxy cache: $local_summary"
+) </dev/null >/dev/null 2>&1 &

@@ -485,6 +485,12 @@ Under **Diagnostics → Rule lists → Processing performance** and in the last 
 
 Developers can run `sh tests/test-wan-provider-hotplug.sh --benchmark` on Linux with the branch toolchain. The fixture simulates an HTTP provider failure followed by ten `ifupdate` events. It uses real delays and mock API and network commands. It measures the return from `ifup` and the completion log separately. Two seconds after the burst it counts additional WAN exclusion checks, including those that leave nftables unchanged.
 
+#### When WAN connects
+
+OpenWrt can process subsequent network events while ASClash waits for the route to settle and updates providers in the background. On a normal `ifup`, the worker waits 10 seconds. If the route arrives later, an `ifupdate` event can resume the update. WAN exclusions and fallback DNS are checked independently of provider updates.
+
+Returning from `ifup` does not mean the lists are ready. Look for `clash-hotplug` in the system log. Before each new API request and local list update, the worker checks the uplink and core process and stops if its context is stale.
+
 #### Diagnostics and reliable rule refresh
 
 LuCI shows whether the service is running, whether the API responds, and whether the live firewall, routes and interfaces match the selected mode. The interception badge reflects observed LAN traffic. Diagnostics also reports DNS, bypass and the most recent rule-list cycle. The log provides details about failures and the last startup.
