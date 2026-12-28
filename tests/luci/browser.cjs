@@ -210,15 +210,28 @@ async function config(page) {
     }
     for (const width of [1280, 360]) {
         await layout(page, width);
-        for (const selector of ['button.asclash-source-title', '.asc-filter-tools > summary', '.asclash-hints-toggle']) {
+        for (const selector of ['button.asclash-source-title', '.asc-filter-toggle', '.asclash-hints-toggle']) {
             const toggle = page.locator(selector);
             const arrow = () => toggle.evaluate(el => {
                 const style = getComputedStyle(el, '::after');
                 return [style.width, style.height, Math.sign(new DOMMatrix(style.transform).b)];
             });
+            const header = page.locator('.asclash-editor-header');
+            const before = await header.boundingBox();
+            const left = (await toggle.boundingBox()).x;
             assert.deepEqual(await arrow(), ['7px', '7px', -1], selector);
             await toggle.click();
             assert.deepEqual(await arrow(), ['7px', '7px', 1], selector);
+            if (selector !== 'button.asclash-source-title') {
+                assert.equal((await header.boundingBox()).height, before.height);
+                assert.equal((await toggle.boundingBox()).x, left);
+                assert.equal(await toggle.evaluate(el => getComputedStyle(el).boxShadow), 'none');
+            }
+            if (selector === '.asc-filter-toggle') {
+                const panel = await page.locator('#asc-filter-panel').boundingBox();
+                const box = await header.boundingBox();
+                assert(panel.y >= box.y + box.height);
+            }
             await toggle.click();
         }
     }
@@ -232,6 +245,10 @@ async function config(page) {
     const area = page.locator('#editor.ace_editor');
     await area.waitFor();
     const tools = page.locator('.asc-yaml-panel');
+    assert(await tools.locator('summary').evaluate(el => {
+        const style = getComputedStyle(el);
+        return style.display === 'grid' && parseFloat(style.columnGap) >= 6;
+    }), 'Keep the disclosure arrow apart from the YAML tools label');
     await page.setViewportSize({width:390,height:844});
     await page.waitForFunction(() => !document.querySelector('.asc-yaml-panel').open);
     assert((await area.boundingBox()).y < 700);
@@ -266,7 +283,12 @@ async function config(page) {
     assert(await page.locator('.asclash-source-switch').isVisible());
     const switcher = page.locator('.asclash-source-switch button');
     const draft = await page.evaluate(() => ace.edit('editor').getValue());
-    const choose = key => page.locator('[data-yaml-view="' + key + '"]').click();
+    const choose = async key => {
+        const header = page.locator('.asclash-editor-header');
+        const height = (await header.boundingBox()).height;
+        await page.locator('[data-yaml-view="' + key + '"]').click();
+        assert.equal((await header.boundingBox()).height, height, 'Stable YAML header in ' + key);
+    };
     const prepared = page.locator('.asc-prepared');
     await choose('prepared');
     await prepared.waitFor();
@@ -344,7 +366,7 @@ async function config(page) {
     await page.evaluate(() => ace.edit('editor').undo());
     assert(!(await guarded()));
     const assistant = page.locator('.asc-filter-tools');
-    if (!await assistant.evaluate(el => el.open)) await assistant.locator('summary').click();
+    if (!await assistant.isVisible()) await page.locator('.asc-filter-toggle').click();
     await page.locator('.asclash-editor-actions button').first().click();
     const cancel = page.locator('.asclash-preview-buttons button:last-child');
     await cancel.waitFor();
