@@ -13,6 +13,8 @@ sed -n -e '/^restart_dnsmasq() {/,/^}/p' \
 . "$work/functions"
 
 DNS_BACKUP_FILE="$work/backup"
+DNS_RESTART_STATE="$work/confirmed"
+committed_dhcp_fingerprint() { echo original; }
 CLASH_DIR="$work"
 mkdir -p "$CLASH_DIR/lib"
 sed -n -e '/^dnsmasq_option_is_absent() {/,/^}/p' -e '/^dnsmasq_read_option() {/,/^}/p' \

@@ -315,6 +315,8 @@ Public GitHub file links include `blob`, `raw` and supported GitHub links throug
 
 Finish editing DHCP and DNS in OpenWrt before starting, restarting or stopping ASClash. If the shared UCI queue contains pending `dhcp` changes, ASClash stops the DNS handoff and logs a warning. Review the edits, apply or discard them in OpenWrt and retry the operation. Keep `/opt/clash/.dns_backup` for recovery.
 
+When applying unchanged settings again, ASClash keeps dnsmasq running if the `dhcp` checksum, port, PID and process start time match a previously confirmed restart. It repeats TCP and UDP DNS checks and verifies name resolution. During a normal core restart, switching to the original DNS and back still requires dnsmasq restarts when settings change.
+
 ASClash stages its edits in a private temporary directory, rechecks the committed DHCP file before writing and skips the commit if all values already match. These checks do not lock other programs. Avoid concurrent DHCP commits. If a previous dnsmasq restart failed, retrying restoration still checks the service even when settings match.
 
 Forced DNS sends ordinary DNS requests from managed clients through the router, including requests from devices configured with another IPv4 resolver. A separate setting can block DoT, DoQ or both on port 853. Direct-access devices are exempt from this block.

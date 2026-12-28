@@ -44,6 +44,7 @@ PROXY_PROVIDERS_LINK="${CLASH_DIR}/proxy_providers"
 DNS_BACKUP_FILE="/opt/clash/.dns_backup"
 DNS_COLD_RETRY="/var/run/asclash-dns-cold-retry"
 DNS_HEALTH_FILE="/var/run/asclash-dns-health"
+DNS_RESTART_STATE="/var/run/asclash-dnsmasq-confirmed"
 RECOVERY_STATUS_FILE="/tmp/asclash-recovery-status"
 CONFIG_UPGRADE_BACKUP="${CLASH_DIR}/.config.yaml.upgrade.bak"
 SETTINGS_FILE="${CLASH_DIR}/settings"
@@ -187,6 +188,7 @@ dns_uci_clean() {
 
 dns_uci_transaction() {
 	local operation="$1" dns_delta dns_before dns_dirty=0 rc=0
+	dns_unchanged_digest=""
 	shift
 	dns_before=$(committed_dhcp_fingerprint) && [ -n "$dns_before" ] || {
 		msg "ERROR: Cannot read committed DHCP configuration; DNS handoff cancelled"
@@ -199,6 +201,9 @@ dns_uci_transaction() {
 	}
 	"$operation" "$@" || rc=$?
 	rm -rf "$dns_delta"
+	if [ "$rc" = 0 ] && [ "$dns_dirty" = 0 ]; then
+		dns_unchanged_digest="$dns_before"
+	fi
 	return "$rc"
 }
 
@@ -512,6 +517,7 @@ remove_firewall_rules() {
 # Function to restart dnsmasq
 restart_dnsmasq() {
 	local output old_pids port rc=0
+	local digest="" saved_pid saved_start saved_port saved_digest verify ready_dns_pid="" started tmp
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
 	port=$(dnsmasq_read_option port 53) || {
 		msg "ERROR: Could not read the main dnsmasq port before restart"
@@ -527,7 +533,46 @@ restart_dnsmasq() {
 	if [ "$port" != 0 ]; then
 		old_pids=$(main_dnsmasq_listeners "" "" "$port") || return 1
 		old_pids=$(printf '%s' "$old_pids" | tr '\n' ' ')
+		digest=$(committed_dhcp_fingerprint) || digest=""
+		# Identical UCI alone cannot prove that dnsmasq loaded the settings.
+		# Only a previous successful restart can authorize a live recheck.
+		verify="${1:-}"
+		[ "$verify" != allow-disabled ] || verify=check-fallback
+		if [ -n "$verify" ] && [ -n "${dns_unchanged_digest:-}" ]; then
+			if [ "$digest" != "$dns_unchanged_digest" ] || ! dns_uci_clean; then
+				msg "WARNING: DHCP changed before dnsmasq verification; DNS handoff cancelled"
+				rm -f "$DNS_RESTART_STATE"
+				return 1
+			fi
+		else
+			verify=""
+		fi
+		if [ -n "$verify" ] &&
+			[ -f "$DNS_RESTART_STATE" ] &&
+			read -r saved_pid saved_start saved_port saved_digest < "$DNS_RESTART_STATE" &&
+			[ "$saved_port" = "$port" ] && [ "$saved_digest" = "$digest" ]; then
+			case " $old_pids " in
+				*" $saved_pid "*)
+					if started=$(asclash_process_start_time "$saved_pid") && [ "$started" = "$saved_start" ]; then
+						wait_for_main_dnsmasq " " "$verify" "${2:-}" "$port" || rc=$?
+						if ! dns_uci_clean || [ "$(committed_dhcp_fingerprint)" != "$digest" ]; then
+							rm -f "$DNS_RESTART_STATE"
+							return 1
+						fi
+						if [ "$rc" = 0 ] &&
+							[ "$ready_dns_pid" = "$saved_pid" ] &&
+							[ "$(asclash_process_start_time "$saved_pid")" = "$saved_start" ]; then
+							msg "DEBUG: Keeping verified dnsmasq instance with unchanged settings"
+							return 0
+						fi
+						rc=0
+					fi
+					;;
+			esac
+		fi
 	fi
+	rm -f "$DNS_RESTART_STATE" || return 1
+	ready_dns_pid=""
 	if ! output=$(/etc/init.d/dnsmasq restart 2>&1); then
 		msg "ERROR: Failed to restart dnsmasq${output:+: $output}"
 		return 1
@@ -535,7 +580,15 @@ restart_dnsmasq() {
 	if [ "$port" != 0 ]; then
 		wait_for_main_dnsmasq " $old_pids " "${1:-}" "${2:-}" "$port" || rc=$?
 		case "$rc" in
-			0) ;;
+			0)
+				if [ -n "$ready_dns_pid" ] && [ -n "$digest" ] &&
+					started=$(asclash_process_start_time "$ready_dns_pid") && [ -n "$started" ] &&
+					[ "$(committed_dhcp_fingerprint)" = "$digest" ] && dns_uci_clean &&
+					tmp=$(mktemp "$DNS_RESTART_STATE.XXXXXX"); then
+					printf '%s\n' "$ready_dns_pid $started $port $digest" > "$tmp" &&
+						mv -f "$tmp" "$DNS_RESTART_STATE" || rm -f "$tmp"
+				fi
+				;;
 			3)
 				msg "ERROR: External DNS verification was inconclusive after switching to Mihomo"
 				return 3
@@ -554,6 +607,7 @@ restart_dnsmasq() {
 }
 
 restore_dnsmasq() {
+	local dns_unchanged_digest=""
 	[ -f "$DNS_BACKUP_FILE" ] || return 0
 	restore_dns || return 1
 	restart_dnsmasq allow-disabled || return 1
@@ -1294,6 +1348,7 @@ wait_for_main_dnsmasq() {
 			if [ "$verify" = check-upstream ] || [ "$verify" = check-fallback ]; then
 				check_dnsmasq_upstream "$port" "$addresses" "$verified_core" "$verify" || return $?
 			fi
+			ready_dns_pid="$pid"
 			return 0
 		done
 		attempt=$((attempt + 1))
@@ -1307,6 +1362,7 @@ setup_dns_and_confirm_policy() {
 }
 
 apply_dns_and_confirm_policy() (
+	local dns_unchanged_digest=""
 	local operation="$1" target="$2" stage="" before after snapshot restart_rc=0
 	local expected_pid="${3:-}" current_pid verified_core=""
 	if [ -s /tmp/clash/grouped-refresh-policy.sources ] &&

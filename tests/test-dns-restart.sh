@@ -494,6 +494,8 @@ iifname \"wan\" meta nfproto ipv4 tcp dport 53 counter accept comment \"asclash-
     eval "$(sed -n -e '/^restart_dnsmasq() {/,/^}/p' -e '/^restore_dnsmasq() {/,/^}/p' "$script" |
         sed 's@/etc/init.d/dnsmasq@mock_dnsmasq_init@g')"
     DNS_BACKUP_FILE="$work/dns-ready-backup"
+    DNS_RESTART_STATE="$work/confirmed"
+    committed_dhcp_fingerprint() { echo original; }
     : > "$DNS_BACKUP_FILE"
     uci() {
         case "$2" in
