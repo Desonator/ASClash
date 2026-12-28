@@ -31,7 +31,9 @@ Your `config.yaml` determines what happens to connections that reach Mihomo. Dev
 
 Check `grep '^DISTRIB_ARCH=' /etc/openwrt_release`. No packages are built for other MIPS variants. The `legacy/go` installer on all architectures and the `main` installer on `mipsel_24kc` require release `v4.9.1.5`. If unavailable, installation stops without switching versions. Never substitute another architecture.
 
-If an older updater missed the final Go package, download it from the link above and install it manually. Back up your configuration before upgrading from Go to Rust. The built-in app updater keeps the installed Mihomo core. The script below installs both the application and the core.
+[Release notes for v4.9.1.5](docs/releases/v4.9.1.5.md) · [Final Go packages](https://github.com/Desonator/ASClash/releases/tag/v4.9.1.5)
+
+**Upgrading from Go.** The tested path starts at 4.9.1.5. This release does not become Latest. If you need it, install the matching package from its release page. On supported architectures, once 4.10.0.0 is Latest, use the Status page in LuCI to update the app and keep your installed core. On `mipsel_24kc`, stay on 4.9.1.5. The installer below also installs the core.
 
 ## Quick start
 
@@ -702,7 +704,8 @@ LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published package
 ### Sources and package releases
 
 - Rust lives in `main` (`luci-app-asclash/src/helper/`), Go in `legacy/go` (`luci-app-asclash/src/cidr-intersect/`). Check out a release tag to reproduce a build.
-- Publish `v4.9.1.5` from `legacy/go` with four IPKs and four APKs. This release leaves Latest unchanged. Verify both `mipsel_24kc` packages. Stable Rust releases from `main` provide three IPKs and three APKs and update Latest.
+- Publish `v4.9.1.5` from `legacy/go` with four IPKs and four APKs. This release leaves Latest unchanged. Verify both `mipsel_24kc` packages. Stable Rust releases from `main` provide three IPKs and three APKs and update Latest. Before publishing Rust, verify that GitHub lists all eight Go files with SHA-256 digests. The updater needs a matching recovery package.
+- Release descriptions live in `docs/releases/<tag>.md`. The first line must match `## ASClash <tag>`.
 - Checks and builds run without publishing by default. To publish, manually enable `publish` in GitHub Actions and set `release-tag` to `v<PKG_VERSION>`. The updater selects GitHub release assets independently of branch names.
 
 </details>
@@ -747,7 +750,7 @@ Operation history in RAM is cleared on reboot. When a reference digest is availa
 
 **App updates:** check for an update on the Status tab and install it there, or download the matching IPK/APK from Releases. **Core updates:** on the same tab, select a source and download the matching core. The auto-installer can update both components in one run.
 
-Before upgrading, refresh the package index with `opkg update` on 24.10 or `apk update` on 25.12. The built-in updater delegates installation of the package and its dependencies to the package manager. On 24.10, the service may briefly restart during installation.
+On 24.10, refresh the package index with `opkg update` and allow for a brief service restart. On 25.12, the installer and built-in updater first check whether APK can install the local file offline. If dependencies are missing, make sure your firmware repositories are available and refresh the index with `apk update`. The updater still needs GitHub access to download the new and recovery packages.
 
 Before upgrading, back up `/opt/clash/config.yaml`, `/opt/clash/settings` and custom lists in `/opt/clash/lst/`. If your configuration or dashboard uses symbolic links, back up their targets too. For a custom core, check that a build is available for your architecture and that it supports the APIs you use.
 

@@ -35,7 +35,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.release-tag }}
         run: |
           case "$GITHUB_REF" in refs/heads/legacy/go) ;; *) echo 'Publication blocked on this ref' >&2; exit 1 ;; esac
-          sh tools/check-release-version.sh "$RELEASE_TAG" luci-app-asclash/Makefile
+          sh tools/release-notes.sh "$RELEASE_TAG" > /dev/null
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -283,7 +283,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.release-tag }}
         run: |
           set -euo pipefail
-          sh tools/check-release-version.sh "$RELEASE_TAG" luci-app-asclash/Makefile
+          sh tools/release-notes.sh "$RELEASE_TAG" > release_notes.md
 
           mkdir -p release_files
           while IFS= read -r -d '' package; do
@@ -299,19 +299,6 @@ jobs:
             echo "Expected four IPK and four APK assets" >&2
             exit 1
           fi
-
-          previous_tag="$(git tag --list 'v[0-9]*' --sort=-creatordate | grep -v -F "$RELEASE_TAG" | head -n 1 || true)"
-          {
-            echo "## ASClash $RELEASE_TAG"
-            echo
-            echo "MIPS (mipsel_24kc): [final Go release v4.9.1.5](https://github.com/Desonator/ASClash/releases/tag/v4.9.1.5)"
-            echo
-            if [[ -n "$previous_tag" ]]; then
-              git log --no-merges --pretty='- %s' "$previous_tag..HEAD"
-            else
-              git log --no-merges --pretty='- %s' -n 30 HEAD
-            fi
-          } > release_notes.md
 
       - name: Pin release tag to the build commit
         shell: bash
