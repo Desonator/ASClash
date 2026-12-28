@@ -211,7 +211,12 @@ run_update() {
 	fi
 	write_status installing "$version" || return 1
 	if [ "$format" = "apk" ]; then
-		apk add --allow-untrusted "$package_file" >"$INSTALL_LOG_FILE" 2>&1 9>&-
+		# Only retry dependency resolution, never a transaction that may have run scripts.
+		set -- add --allow-untrusted "$package_file"
+		if apk "$@" --simulate --no-network --repositories-file /dev/null >/dev/null 2>&1 9>&-; then
+			set -- "$@" --no-network --repositories-file /dev/null
+		fi
+		apk "$@" >"$INSTALL_LOG_FILE" 2>&1 9>&-
 	else
 		opkg install "$package_file" >"$INSTALL_LOG_FILE" 2>&1 9>&-
 	fi

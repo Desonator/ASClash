@@ -171,6 +171,16 @@ case "$1" in
     add)
         [ ! -e "/proc/$$/fd/9" ] || exit 91
         [ -f "$3" ] || exit 92
+        case "${4:-}" in
+            --simulate)
+                [ "$5 $6 $7" = "--no-network --repositories-file /dev/null" ] || exit 93
+                [ ! -f "$TEST_DIR/need-deps" ]; exit $? ;;
+            --no-network)
+                [ "$5 $6" = "--repositories-file /dev/null" ] || exit 94
+                echo local >> "$TEST_DIR/paths" ;;
+            "") echo repo >> "$TEST_DIR/paths" ;;
+            *) exit 96 ;;
+        esac
         printf '%s\n' add >> "$TEST_DIR/installs"
         if [ -f "$TEST_DIR/fail" ]; then
             printf '%s\n' 'Package manager detail 1' 'Package manager detail 2'
@@ -259,9 +269,12 @@ grep -Fxq -- "-p daemon.err -t asclash-update ASClash 4.8.2.46 installation fail
 [ "$(grep -c '^Package manager detail' "$TEST_DIR/install.log")" -eq 2 ]
 if grep -q 'Package manager detail' "$TEST_DIR/journal"; then exit 1; fi
 rm "$TEST_DIR/fail"
+[ "$(cat "$TEST_DIR/paths")" = "$(printf 'local\nlocal')" ]
+touch "$TEST_DIR/need-deps"
 [ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
 wait_for_status done
 [ "$(wc -l < "$TEST_DIR/installs")" -eq 3 ]
+[ "$(tail -1 "$TEST_DIR/paths")" = repo ]
 for metadata in latest missing invalid ambiguous wrong_arch draft prerelease; do
     printf '%s\n' "$metadata" > "$TEST_DIR/tag-response"
     [ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
