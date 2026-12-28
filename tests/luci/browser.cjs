@@ -664,6 +664,14 @@ async function diagnostics(page) {
     assert(await maintenanceButtons.last().isDisabled());
     await maintenance.locator('.asc-history summary').click();
     assert.equal(await maintenance.locator('.asc-history .asc-operation').count(), 2);
+    for (const width of [320, 1280]) {
+        await layout(page, width);
+        assert(await maintenance.locator('.asc-history .asc-operation').first().evaluate(row => {
+            const box = row.closest('details').getBoundingClientRect();
+            const r = row.getBoundingClientRect();
+            return r.left >= box.left + 10 && r.right <= box.right - 10 && row.scrollWidth <= row.clientWidth;
+        }), 'Operation history needs gutters and wrapping');
+    }
     assert((await maintenance.locator('.asc-operations [data-operation=cleanup]').innerText()).includes('900 B'));
     assert.deepEqual(await page.evaluate(() => window.maintenanceCalls), ['scan', 'cleanup']);
     await layout(page, 320);
@@ -709,6 +717,11 @@ async function diagnostics(page) {
     await networkToggle.click();
     const info = page.locator('.asclash-route-sample [data-tone=info]');
     await info.waitFor();
+    for (const width of [320, 1280]) {
+        await layout(page, width);
+        assert(await info.evaluate(el => el.nextElementSibling.getBoundingClientRect().top >=
+            el.getBoundingClientRect().bottom + 4), 'Separate Fake-IP status and route hint');
+    }
     await page.evaluate(() => (window.lanBlocked = 5));
     await refresh.click();
     await info.waitFor({ state: 'detached' });

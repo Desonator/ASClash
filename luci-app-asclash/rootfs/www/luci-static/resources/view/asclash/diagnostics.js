@@ -916,7 +916,7 @@ function maintenanceCard(light, changed) {
 		nodes.push(storage(data.usage));
 		if (data.history.length) nodes.push(E('details', { class: 'asc-history asc-fold' }, [
 			E('summary', {}, _('Operation log') + ' · ' + data.history.length),
-			...data.history.map(item => activity(item.action, item))
+			E('div', { class: 'asc-fold-body' }, data.history.map(item => activity(item.action, item)))
 		]));
 		body.replaceChildren(...nodes);
 		changed(tone);
@@ -1944,6 +1944,27 @@ return view.extend({
 					#asclash-operations .asclash-diagnostics-row { display:grid;gap:4px;justify-items:start; }
 				}
 				.asc-diag-group[hidden] { display:none; }
+				.asclash-route-sample {
+					display:grid; grid-template-columns:minmax(0,1fr); gap:5px;
+					margin:12px 0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
+				}
+				.asclash-route-sample > [data-tone=info] {
+					justify-self:start; white-space:normal; max-width:100%; box-sizing:border-box;
+					padding:5px 9px; border-radius:5px; line-height:1.45;
+				}
+				.asclash-route-sample > small { color:var(--diag-muted); line-height:1.5; }
+				#asclash-diag-maintenance .asc-history > .asc-fold-body { padding:0 14px; }
+				#asclash-diag-maintenance .asc-history .asc-operation:first-child { border-top:0; }
+				#asclash-diag-maintenance .asc-history .asc-operation > * { min-width:0; overflow-wrap:anywhere; }
+				@container as-diag (min-width:601px) {
+					#asclash-diag-maintenance .asc-history .asc-operation {
+						grid-template-columns:minmax(0,1fr) auto; gap:4px 16px; align-items:baseline;
+					}
+					#asclash-diag-maintenance .asc-history .asc-operation > :nth-child(2) {
+						justify-self:end; font-variant-numeric:tabular-nums;
+					}
+					#asclash-diag-maintenance .asc-history .asc-operation > :nth-child(n+3) { grid-column:1/-1; }
+				}
 				#asclash-diag-maintenance .asc-operations {
 					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:12px;
 				}
