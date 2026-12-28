@@ -30,6 +30,22 @@ assert.equal(lastResult(parse(complete + 'fakeip|fallback|true\ntiming|firewall_
 assert.equal(lastResult(parse('cycle|deferred|123|update\nnft|unchanged|identical|1')), 'List refresh deferred');
 assert.equal(lastResult(parse('cycle|failed|123|update\ntiming|firewall_nft_commit|110|1|0')), 'List update failed');
 assert.equal(lastResult(parse('cycle|checking|123|update')), null);
+const plan = new Function('_', source.slice(start, end) + '\nreturn firewallPlan;')(key => key);
+const full = 'nft|full|live-shape-changed|2';
+assert.deepEqual(plan(parse(complete + full)), ['Full rebuild · Active rules changed × 2']);
+assert.deepEqual(plan(parse(complete + 'nft|sets|changed|1')), ['Sets only · Set contents changed']);
+assert.deepEqual(plan(parse(complete + 'nft|deferred|low-memory|1')), ['Deferred · Low available memory']);
+assert.deepEqual(plan(parse(complete + 'nft|full|secret.example|1')), ['Full rebuild · Unknown']);
+assert.deepEqual(plan(parse(complete + 'nft|constructor|constructor|1')), []);
+assert.deepEqual(plan(parse(complete + 'nft|full|no-live-table|-1')), []);
+assert.deepEqual(plan(parse(complete)), []);
+assert.equal(lastResult(parse(complete + full + '\ntiming|firewall_nft_commit|20|1|1')), 'Completed with warnings');
+assert.equal(lastResult(parse(complete + 'nft|unchanged|identical|1\ntiming|grouped_nft_atomic|20|1|1')), 'Completed with warnings');
+assert.equal(lastResult(parse('cycle|failed|123|update\n' + full)), 'List update failed');
+for (const tail of ['20|1', '20|1|bad', '20|-1|0', '20|0|0', '20|1|2'])
+    assert.equal(lastResult(parse(complete + 'timing|firewall_nft_commit|' + tail)), 'List check completed');
+assert.equal(lastResult(parse(complete + 'timing|grouped_nft_atomic|20|1|0')), 'Firewall update applied');
+assert.equal(lastResult(parse(complete + 'timing|firewall_nft_commit|20|2|1')), 'Completed with warnings');
 const parseManual = new Function(source.slice(start, end) + '\nreturn { parseDNSDiagnostics, parseApplyDiagnostics };')();
 const dnsProbe = parseManual.parseDNSDiagnostics('target|main|127.0.0.1:53\nprobe|main|udp|answer|3\nprobe|main|tcp|no-reply|1000\ntarget|core|unavailable\ntarget|wan|disabled');
 assert.deepStrictEqual(dnsProbe.get('main').probes, [

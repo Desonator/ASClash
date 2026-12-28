@@ -3554,3 +3554,51 @@ msgstr "如何选择接口？"
 
 msgid "Entries: %s"
 msgstr "条目 · %s"
+
+msgid "Firewall plan"
+msgstr "防火墙计划"
+
+msgid "Full rebuild"
+msgstr "完整重建"
+
+msgid "Sets only"
+msgstr "仅更新集合"
+
+msgid "No rewrite"
+msgstr "无需重写"
+
+msgid "No active ASClash table"
+msgstr "没有活动的 ASClash 表"
+
+msgid "No saved rule snapshot"
+msgstr "没有已保存的规则快照"
+
+msgid "New rule structure unavailable"
+msgstr "无法确定新规则结构"
+
+msgid "Invalid rule snapshot"
+msgstr "规则快照无效"
+
+msgid "Generated rule structure changed"
+msgstr "生成的规则结构已更改"
+
+msgid "Could not read active rules"
+msgstr "无法读取当前规则"
+
+msgid "Active rules changed"
+msgstr "当前规则已更改"
+
+msgid "Set-only update unavailable"
+msgstr "无法仅更新集合"
+
+msgid "Policy routing not confirmed"
+msgstr "无法确认策略路由"
+
+msgid "Low available memory"
+msgstr "可用内存不足"
+
+msgid "Set contents changed"
+msgstr "集合内容已更改"
+
+msgid "Rules and sets match"
+msgstr "规则和集合一致"

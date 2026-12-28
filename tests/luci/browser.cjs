@@ -636,6 +636,16 @@ async function diagnostics(page) {
     assert(await lists.locator('#asclash-diag-lists').evaluate(el => parseFloat(getComputedStyle(el).paddingLeft) >= 10),
         'Lists must have an inset inside the panel');
     assert.equal(await lists.locator('.asc-list-cycle > *').count(), 3);
+    const wasOpen = await lists.evaluate(el => el.open);
+    await lists.evaluate(el => el.open = true);
+    const performance = lists.locator('.asclash-diagnostics-detail-card').last();
+    await performance.locator(':scope > summary').click();
+    const plan = performance.locator('.asc-firewall-plan');
+    await plan.waitFor();
+    assert.match(await plan.innerText(), /(?:Active rules changed|Изменились действующие правила) × 2/);
+    assert(await plan.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await performance.locator(':scope > summary').click();
+    await lists.evaluate((el, open) => el.open = open, wasOpen);
     const maintenanceFold = page.locator('[data-check=maintenance]');
     if (!await maintenanceFold.evaluate(e => e.open)) await maintenanceFold.locator(':scope > summary').click();
     const maintenanceButtons = maintenance.locator('button.btn');
