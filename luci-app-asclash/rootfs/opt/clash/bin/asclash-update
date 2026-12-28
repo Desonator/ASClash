@@ -440,7 +440,11 @@ run_update() {
 	write_status installing "$version" || return 1
 	# Package hooks run init even for manually stopped services. This flag
 	# lives only in the update worker and its descendants, including rollback.
-	if [ "$old_pid" = stopped ]; then export ASCLASH_UPDATE_KEEP_STOPPED=1; fi
+	if [ "$old_pid" = stopped ]; then
+		export ASCLASH_UPDATE_KEEP_STOPPED=1
+		# apk clears the hook environment. Mark the already locked inode.
+		echo stopped >&9 || { write_status failed "$version"; return 1; }
+	fi
 	if [ "$format" = "apk" ]; then
 		# Only retry dependency resolution, never a transaction that may have run scripts.
 		set -- add --allow-untrusted "$package_file"
@@ -505,6 +509,8 @@ case "${1:-}" in
 			printf '%s\n' running
 			exit 0
 		fi
+		# Remove any marker from a previous worker only after taking its lock.
+		: > "$LOCK_FILE" || exit 1
 		write_status queued "$2" || exit 1
 		( trap '' HUP; run_update "$2" ) </dev/null >/dev/null 2>&1 &
 		printf '%s\n' started
