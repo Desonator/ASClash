@@ -804,3 +804,7 @@ Rust-помощник `asclash-helper` читает конфигурацию д�
 ASClash — форк [SSClash от ZeroChaos](https://github.com/zerolabnet/SSClash), поддерживаемый [Desonator](https://github.com/Desonator). Лицензия GNU GPL v2.
 
 [К началу ↑](#asclash-для-openwrt)
+
+## Обновление пакета ASClash через LuCI
+
+При установленном ядре перед установкой проверяются копия config.yaml и подготовка правил. Ошибка останавливает обновление до замены пакета.

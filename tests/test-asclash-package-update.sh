@@ -100,7 +100,10 @@ printf '%s\n' 'ASClash package release selection and installed version confirmat
 mkdir -p "$TEST_DIR/bin" "$TEST_DIR/legacy.lock"
 printf '%s\n' "DISTRIB_ARCH='aarch64_cortex-a53'" > "$TEST_DIR/release"
 printf '%s\n' aarch64_cortex-a53 > "$TEST_DIR/architectures"
-sed -e "s|/var/run/asclash-package-update.flock|$TEST_DIR/update.flock|g" \
+mkdir -p "$TEST_DIR/clash/bin"
+echo "mode: rule" > "$TEST_DIR/clash/config.yaml"
+sed -e "s|^CLASH_DIR=/opt/clash|CLASH_DIR=$TEST_DIR/clash|" \
+    -e "s|/var/run/asclash-package-update.flock|$TEST_DIR/update.flock|g" \
     -e "s|/tmp/asclash-update.lock|$TEST_DIR/legacy.lock|g" \
     -e "s|/tmp/asclash-update.status|$TEST_DIR/update.status|g" \
     -e "s|/tmp/asclash-update-install.log|$TEST_DIR/install.log|g" \
@@ -252,6 +255,22 @@ done
 [ ! -e "$TEST_DIR/installs" ]
 printf "%s\\n" "DISTRIB_ARCH='aarch64_cortex-a53'" > "$TEST_DIR/release"
 : > "$TEST_DIR/downloads"
+touch "$TEST_DIR/clash/bin/clash"
+chmod +x "$TEST_DIR/clash/bin/clash"
+cat > "$TEST_DIR/clash/bin/asclash-config-save" <<'CHECK'
+#!/bin/sh
+[ "$1" = validate-config ] && [ "$3" = full ] || exit 2
+echo changed > "$2"
+exit 1
+CHECK
+chmod +x "$TEST_DIR/clash/bin/asclash-config-save"
+sh "$TEST_DIR/worker" start 4.8.2.46 >/dev/null
+wait_for_status config-failed
+grep -qx 'mode: rule' "$TEST_DIR/clash/config.yaml"
+[ ! -e "$TEST_DIR/installs" ]
+rm "$TEST_DIR/clash/bin/clash"
+: > "$TEST_DIR/journal"
+: > "$TEST_DIR/downloads"
 : > "$TEST_DIR/hold"
 [ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
 [ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = running ]
@@ -288,7 +307,7 @@ wait_for_status integrity-failed
 [ "$(wc -l < "$TEST_DIR/installs")" -eq 3 ]
 rm "$TEST_DIR/tamper"
 
-for phase in queued downloading verifying installing; do
+for phase in queued downloading verifying preflight installing; do
     printf '%s|4.8.2.46\n' "$phase" > "$TEST_DIR/update.status"
     [ "$(sh "$TEST_DIR/worker" status)" = 'interrupted|4.8.2.46' ]
     grep -Fxq 'interrupted|4.8.2.46' "$TEST_DIR/update.status"

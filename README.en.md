@@ -792,3 +792,7 @@ To uninstall, use `opkg remove luci-app-asclash` or `apk del luci-app-asclash`. 
 ASClash is a fork of [SSClash by ZeroChaos](https://github.com/zerolabnet/SSClash), maintained by [Desonator](https://github.com/Desonator). Licensed under GNU GPL v2.
 
 [Back to top ↑](#asclash-for-openwrt)
+
+## ASClash package updates in LuCI
+
+With a core installed, ASClash validates a copy of config.yaml and checks firewall preparation before installation. A failure stops the upgrade before package replacement.
