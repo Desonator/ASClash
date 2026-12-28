@@ -856,7 +856,7 @@ for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
         get_lan_interface() { printf "%s\n" dnat-client; }
         command nft delete table inet clash
         if ip link show clash-tun >/dev/null 2>&1; then ip link del clash-tun; fi
-        unshare -n sleep 30 & peer=$!
+        unshare -n sleep 60 & peer=$!
         trap "kill $peer 2>/dev/null || :; wait $peer 2>/dev/null || :" EXIT
         ip link add dnat-client type veth peer name dnat-peer
         ip link set dnat-peer netns "$peer"
@@ -1020,7 +1020,7 @@ with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as
         PROXY_MODE=redirect_tun FORCE_DNS_REDIRECT=false
         get_included_interfaces() { printf "%s\n" dnat-client dnat-server; }
         ip link del dnat-server
-        unshare -n sleep 20 & server=$!
+        unshare -n sleep 45 & server=$!
         trap "kill $peer $server 2>/dev/null || :; wait 2>/dev/null || :" EXIT
         ip link add dnat-server type veth peer name responder
         ip link set responder netns "$server"
@@ -1153,6 +1153,77 @@ else:
         printf "%s\n" "$sample" | grep -Fxq "blocked|2"
         printf "%s\n" "$sample" | grep -Fxq "blocked-lan|1"
         printf "%s\n" "$sample" | grep -Fxq "blocked-router|1"
+
+        # Model dynamic port mapping on an already running firewall. A new
+        # five-tuple after deletion must go back through the normal TUN path.
+        command nft add chain inet fw4 fixture_upnp "{ type nat hook prerouting priority -101; policy accept; }"
+        command nft add rule inet fw4 fixture_upnp iifname dnat-client ip daddr 11.0.0.16 udp dport 8654 dnat ip to 10.17.0.2
+        command nft add rule inet fw4 fixture_egress ip daddr 10.17.0.2 udp dport 8654 counter comment dyn-forward
+        command nft add rule inet fw4 fixture_egress ip daddr 11.0.0.16 oifname clash-tun udp dport 8654 counter comment dyn-tun
+        for path in dyn-forward dyn-tun; do
+            if [ "$path" = dyn-tun ]; then
+                command nft flush chain inet fw4 fixture_upnp
+                sport=8656
+            else
+                sport=8655
+            fi
+            nsenter -t "$peer" -n python3 -c "
+import socket, sys
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.bind((\"192.0.2.2\", int(sys.argv[1])))
+    sock.sendto(b\"dynamic\", (\"11.0.0.16\", 8654))
+" "$sport"
+            for attempt in 1 2 3 4 5; do
+                command nft list chain inet fw4 fixture_egress > "$w/dynamic-egress"
+                if grep -Eq "counter packets 1 .*comment \"$path\"" "$w/dynamic-egress"; then break; fi
+                sleep 0.1
+            done
+            grep -Eq "counter packets 1 .*comment \"$path\"" "$w/dynamic-egress"
+        done
+        echo "Dynamic DNAT installation and removal passed"
+
+        # Optional kernel integration: wg, ping, WireGuard and 802.1Q required.
+        if [ "${ASCLASH_TEST_VPN:-0}" = 1 ]; then
+            remote() { nsenter -t "$server" -n "$@"; }
+            client() { nsenter -t "$peer" -n "$@"; }
+            router() { "$@"; }
+            umask 077
+            for side in client router; do
+                if [ "$side" = client ]; then k=1; else k=2; fi
+                wg genkey > "$w/server.key"
+                wg genkey > "$w/client.key"
+                remote ip link add s$k type wireguard
+                "$side" ip link add c$k type wireguard
+                remote wg set s$k private-key "$w/server.key" listen-port 5182$k \
+                    peer "$(wg pubkey < "$w/client.key")" allowed-ips 172.23.$k.2/32
+                "$side" wg set c$k private-key "$w/client.key" \
+                    peer "$(wg pubkey < "$w/server.key")" allowed-ips 172.23.$k.1/32 endpoint 10.17.0.2:5182$k
+                remote ip addr add 172.23.$k.1/30 dev s$k
+                remote ip link set s$k up
+                "$side" ip addr add 172.23.$k.2/30 dev c$k
+                "$side" ip link set c$k up
+                "$side" ping -c 2 -i 0.3 -W 1 172.23.$k.1 >/dev/null
+                remote ping -c 1 -W 1 172.23.$k.2 >/dev/null
+                echo "WireGuard $side passed in both directions"
+            done
+            for tag in 10 20; do
+                ip link add link dnat-client name v$tag type vlan id $tag
+                client ip link add link dnat-peer name v$tag type vlan id $tag
+                ip addr add 172.26.$tag.1/24 dev v$tag
+                ip link set v$tag up
+                client ip addr add 172.26.$tag.2/24 dev v$tag
+                client ip link set v$tag up
+                client ping -c 1 -W 1 172.26.$tag.1 >/dev/null
+            done
+            get_included_interfaces() { printf "%s\n" dnat-client dnat-server v10 v20; }
+            firewall_config_snapshot="$w/reply-policy" apply_nft_rules_impl "" 198.18.0.0/15 whitelist
+            for tag in 10 20; do
+                client ip route replace 10.17.0.2 via 172.26.$tag.1 dev v$tag
+                client ping -c 1 -W 1 10.17.0.2 >/dev/null
+                echo "VLAN $tag forwarding passed"
+            done
+            client ip route del 10.17.0.2
+        fi
 
         # The same CIDR contains an address on the router and a remote
         # destination. Verify which socket receives each real connection.
