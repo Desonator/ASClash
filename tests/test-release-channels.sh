@@ -15,6 +15,14 @@ if [ -f luci-app-asclash/src/helper/Cargo.toml ]; then
     ! grep -q 'package_arch: "mips' "$workflow" || exit 1
     grep -Fxq 'ASCLASH_CHANNEL=stable' install-asclash.sh
     branch=main
+    for doc in README.md README.en.md; do
+        first=$(grep -F 'wget -O /tmp/install-asclash.sh ' "$doc" | head -n 1)
+        case "$first" in
+            *githubusercontent.com/Desonator/ASClash/main/install-asclash.sh*) ;;
+            *) echo "Expected the stable installer first in $doc" >&2; exit 1 ;;
+        esac
+        grep -Fq 'githubusercontent.com/Desonator/ASClash/legacy/go/install-asclash.sh' "$doc"
+    done
     grep -Fq "make_latest: 'true'" "$workflow"
 else
     [ -f luci-app-asclash/src/cidr-intersect/go.mod ]
