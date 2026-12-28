@@ -15,7 +15,9 @@ CLASH_BIN="$work/missing"
 DNS_COLD_RETRY="$work/retry"
 DNS_HEALTH_FILE="$work/health"
 mark="$work/asclash-first-start.$PPID"
-unset pkgname PKG_UPGRADE
+unset pkgname PKG_UPGRADE ASCLASH_UPDATE_KEEP_STOPPED
+(ASCLASH_UPDATE_KEEP_STOPPED=1 start_service; exit 7)
+[ ! -e events ]
 (pkgname=luci-app-asclash start_service; exit 7)
 [ "$(cat events)" = disabled ]
 : >events

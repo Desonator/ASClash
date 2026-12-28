@@ -252,8 +252,13 @@ verify_service() {
 	pid=$(service_pid) || return 1
 	if [ "$old_pid" = stopped ]; then
 		[ "$pid" = stopped ] || "$INIT" stop || return 1
-		[ "$(service_pid)" = stopped ]
-		return
+		# procd may still be reaping an instance after the stop hook.
+		while [ "$attempt" -lt 10 ]; do
+			[ "$(service_pid)" != stopped ] || return 0
+			attempt=$((attempt + 1))
+			sleep 1
+		done
+		return 1
 	fi
 	[ "$pid" != stopped ] || "$INIT" start || return 1
 	while [ "$attempt" -lt 15 ]; do
@@ -433,6 +438,9 @@ run_update() {
 		return 1
 	fi
 	write_status installing "$version" || return 1
+	# Package hooks run init even for manually stopped services. This flag
+	# lives only in the update worker and its descendants, including rollback.
+	if [ "$old_pid" = stopped ]; then export ASCLASH_UPDATE_KEEP_STOPPED=1; fi
 	if [ "$format" = "apk" ]; then
 		# Only retry dependency resolution, never a transaction that may have run scripts.
 		set -- add --allow-untrusted "$package_file"
