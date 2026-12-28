@@ -56,6 +56,8 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     prepare_device_bypass() { return 0; }
     get_included_interfaces() { printf "br-lan\n"; }
     get_wan_interface() { printf "pppoe-wan\n"; }
+    # This fixture has no LAN reassignment. Isolate nft read failures from netifd.
+    wan_snapshot_lan() { return 0; }
     uci() {
         case "$*" in
             "-q get dhcp.@dnsmasq[0].port")
@@ -162,8 +164,10 @@ PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
         ip route del default dev wan-standby metric 200
         command nft -s list table inet clash > "$w/wan-active"
         for object in set chain; do
-            if FAIL_WAN_READ="$object" refresh_wan_exclusions_unlocked; then
-                echo "Reported a successful refresh with an unreadable WAN $object" >&2
+            read_rc=0
+            FAIL_WAN_READ="$object" refresh_wan_exclusions_unlocked || read_rc=$?
+            if [ "$read_rc" -ne 1 ]; then
+                echo "Expected a read failure for WAN $object, got $read_rc" >&2
                 exit 1
             fi
             if FAIL_WAN_READ="$object" apply_nft_rules_impl "" "" ""; then

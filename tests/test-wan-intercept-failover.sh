@@ -22,7 +22,8 @@ chmod +x "$work/helper"
 for function in get_wan_interface get_auto_wan_interfaces get_excluded_interfaces \
     apply_nft_interface_exclusion_mangle apply_nft_explicit_interface_mangle apply_nft_marking_mangle \
     read_live_wan_policy wan_intercept_elements wan_intercept_known_interfaces apply_nft_wan_intercept_exclusions refresh_wan_intercept_exclusions \
-    force_dns_confirmed_lan_device force_dns_wan_exclusions; do
+    force_dns_confirmed_lan_device force_dns_wan_exclusions force_dns_wan_devices force_dns_wan_rules \
+    refresh_force_dns_wan_unlocked refresh_wan_exclusions_unlocked wan_snapshot_lan wan_snapshot_current; do
     sed -n "/^$function() {/,/^}/p" "$runtime/bin/clash-rules"
 done | sed -e "s@/opt/clash/lib/asclash-dns-listener.sh@$runtime/lib/asclash-dns-listener.sh@" \
     -e "s@/opt/clash/lib/asclash-helper@$work/helper@" > "$work/functions"
@@ -98,8 +99,57 @@ unshare -Urn sh -eu -c '
     ip route del default via 10.249.0.2 dev wan-new metric 5
     refresh_wan_intercept_exclusions
     set_contents | grep -Fq "\"wan-new\""
-    force_dns_confirmed_lan_device() { printf "%s\n" wan-new; }
-    refresh_wan_intercept_exclusions
+    # Exercise both live policies against the same LAN transition.
+    nft add chain inet clash dns_wan_guard
+    force_dns_wan_rules wan-new | nft -f -
+    ubus() { [ "${offline:-0}" = 0 ] || return 1; printf "%s\n" fixture; }
+    jsonfilter() {
+        cat >/dev/null
+        case "$2" in
+            *.up) echo true ;;
+            *.l3_device) echo wan-new ;;
+            *.interface) echo lan ;;
+            *.address) echo "$lan_address" ;;
+            *) return 1 ;;
+        esac
+    }
+    # Even when netifd is unavailable, protect a newly visible uplink
+    # without retiring the previous guard.
+    ip link add wan-extra type dummy
+    ip link set wan-extra up
+    ip route add default dev wan-extra metric 400
+    rc=0
+    offline=1 refresh_wan_exclusions_unlocked || rc=$?
+    [ "$rc" -eq 75 ]
+    for dev in wan-new wan-extra; do
+        set_contents | grep -Fq "$dev"
+        nft list chain inet clash dns_wan_guard | grep -Fq "$dev"
+    done
+    lan_address=10.249.0.99
+    nft -s list table inet clash > "$1/before"
+    rc=0
+    refresh_wan_exclusions_unlocked || rc=$?
+    nft -s list table inet clash > "$1/after"
+    cmp "$1/before" "$1/after" || { echo "Removed protection before LAN address confirmation" >&2; exit 1; }
+    [ "$rc" -eq 75 ]
+    lan_address=10.249.0.1
+    # A metric change between capture and submission invalidates the plan.
+    marker=$1/read
+    ip() {
+        if [ "$*" = "-4 route show default" ]; then
+            if [ -f "$marker" ]; then echo "default dev wan-old metric 901"; return; fi
+            : > "$marker"
+        fi
+        command ip "$@"
+    }
+    rc=0
+    refresh_wan_exclusions_unlocked || rc=$?
+    [ "$rc" -eq 75 ]
+    nft -s list table inet clash > "$1/after"
+    cmp "$1/before" "$1/after"
+    unset -f ip
+    refresh_wan_exclusions_unlocked
+    if nft list chain inet clash dns_wan_guard | grep -q wan-new; then exit 1; fi
     if set_contents | grep -Fq "\"wan-new\""; then exit 1; fi
     set_contents | grep -Fq "\"wan-old\""
     if nft -s list chain inet clash CLASH_MARK | grep -Fq "iifname \"wan-old\""; then exit 1; fi

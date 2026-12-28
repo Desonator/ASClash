@@ -39,6 +39,11 @@ cat > "$work/bin/clash-rules" <<'EOF'
 #!/bin/sh
 if [ "$1" = refresh-wan-exclusions ]; then
     printf '%s\n' "$1" >> "$TEST_ROOT/forced-dns-refresh"
+    case "${SNAPSHOT_FIXTURE:-}" in
+        retry) [ -f "$TEST_ROOT/retry" ] || { : > "$TEST_ROOT/retry"; exit 75; } ;;
+        unstable) exit 75 ;;
+        stop) : > "$TEST_ROOT/stopped"; exit 75 ;;
+    esac
     if [ -f "$TEST_ROOT/state" ]; then
         cat "$TEST_ROOT/state" >> "$TEST_ROOT/seen"
         while [ -f "$TEST_ROOT/hold" ]; do /bin/sleep .02; done
@@ -288,6 +293,26 @@ rm "$work/state"
         rmdir "$work/$urgent"
     done
 ) 5>>"$work/exclusions.flock"
+
+# No second ifupdate is needed. A stopped core cancels the retry and
+# persistent disagreement cannot start an unbounded loop.
+for scenario in retry unstable stop; do
+    rm -f "$work/forced-dns-refresh" "$work/messages"
+    SNAPSHOT_FIXTURE=$scenario ACTION=ifupdate INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
+    for n in $(seq 1 100); do
+        [ ! -s "$work/forced-dns-refresh" ] || break
+        /bin/sleep .02
+    done
+    flock -w 4 "$work/exclusions.flock" true
+    expected=2
+    if [ "$scenario" = stop ]; then expected=1; rm "$work/stopped"; fi
+    [ "$(wc -l < "$work/forced-dns-refresh")" -eq "$expected" ]
+    if [ "$scenario" = unstable ]; then
+        grep -q "WAN state still unconfirmed" "$work/messages"
+    else
+        [ ! -s "$work/messages" ]
+    fi
+done
 
 rm -f "$work/forced-dns-refresh"
 ACTION=ifupdate INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"

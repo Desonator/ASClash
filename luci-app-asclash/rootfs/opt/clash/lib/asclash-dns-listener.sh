@@ -30,7 +30,11 @@ dnsmasq_read_option() {
 
 asclash_default_uplink() {
     local routes
-    routes=$(ip -4 route show default) || return 1
+    if [ "$#" -ge 3 ]; then
+        routes=$3
+    else
+        routes=$(ip -4 route show default) || return 1
+    fi
     printf '%s\n' "$routes" | awk -v wanted="${1:-}" -v selection="${2:-best}" '
         function consider(first, last,    i, device) {
             for (i = first; i <= last; i++) {
