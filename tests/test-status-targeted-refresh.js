@@ -513,6 +513,11 @@ async function checkDirectStatusPolling() {
     await interrupted.failAndRetry('interrupted', 'warning');
     const badChecksum = await simulatePackageUpdate('verifying|4.8.6.2');
     await badChecksum.failAndRetry('integrity-failed');
+    for (const phase of ['space-failed', 'config-failed', 'backup-failed', 'state-changed', 'return-unavailable', 'rolled-back', 'rollback-failed']) {
+        const recovery = await simulatePackageUpdate('rolling-back|4.8.6.2');
+        await recovery.failAndRetry(phase, phase === 'rolled-back' ? 'warning' : 'error');
+        assert.equal(recovery.flushReloads(), 0);
+    }
     assert.equal(retry.flushReloads(), 1);
     await checkCidrReadFailure();
     await checkConfigReadFailure(false);

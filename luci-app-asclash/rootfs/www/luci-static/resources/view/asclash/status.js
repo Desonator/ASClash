@@ -149,7 +149,24 @@ function compareASClashVersions(left, right) {
 function createASClashUpdateSection([serviceBadges, serviceActions], serviceAlert) {
     const currentVersion = view_asclash_utils.ASCLASH_VERSION;
     const updateHelper = '/opt/clash/bin/asclash-update';
-    const busyPhases = ['queued', 'downloading', 'verifying', 'installing'];
+    const pending = {
+        'saving': _('Saving ASClash settings…'),
+        'preflight': _('Validating the configuration…'),
+        'preparing-return': _('Preparing the previous package for recovery…'),
+        'checking': _('Checking configuration and service state…'),
+        'rolling-back': _('Restoring the previous ASClash version…'),
+    };
+    const problems = {
+        'space-failed': _('Not enough free space for a safe update. No package was installed.'),
+        'config-failed': _('Configuration check failed. Check YAML and the core before retrying.'),
+        'backup-failed': _('Cannot save the current settings or service state. Update cancelled.'),
+        'state-changed': _('Settings or service state changed. Check them and retry.'),
+        'return-unavailable': _('Cannot verify the previous package for recovery. Update cancelled.'),
+        'rolled-back': _('Update failed. The previous version and settings were restored.'),
+        'rollback-failed': _('Automatic recovery failed. Check the system log and save the backup before rebooting.'),
+    };
+    const busyPhases = ['queued', 'downloading', 'verifying', 'installing', ...Object.keys(pending)];
+    const failurePhases = ['failed', 'interrupted', 'integrity-failed', ...Object.keys(problems)];
     const section = E('div', { class: 'asclash-service' });
     const status = E('span', {
         class: 'asclash-version-status', role: 'status', tabindex: '0', 'aria-live': 'polite'
@@ -238,7 +255,8 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
             const version = state[1] || '';
             if (busyPhases.includes(phase)) {
                 updateObserved = true;
-                const [message, confirmed] = phase === 'installing' ? [_('Installing ASClash update…'), 3]
+                const [message, confirmed] = pending[phase] ? [pending[phase], 3]
+                    : phase === 'installing' ? [_('Installing ASClash update…'), 3]
                     : phase === 'verifying' ? [_('Verifying ASClash package checksum…'), 2]
                     : [_('Downloading ASClash package…'), 1];
                 setStatus('pending', message);
@@ -265,12 +283,12 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
                     setTimeout(() => window.location.reload(), 1800);
                 }
                 stopPolling();
-            } else if (['failed', 'interrupted', 'integrity-failed'].includes(phase)) {
+            } else if (failurePhases.includes(phase)) {
                 const message = phase === 'interrupted' ? _('ASClash update was interrupted. Check the system log and retry.')
                     : phase === 'integrity-failed' ? _('ASClash package checksum verification failed. The package was not installed.')
-                    : _('ASClash update failed. Check the system log.');
+                    : problems[phase] || _('ASClash update failed. Check the system log.');
                 setStatus('attention', message);
-                progress.showIncomplete(message, phase === 'interrupted' ? 'warning' : 'error');
+                progress.showIncomplete(message, ['interrupted', 'rolled-back'].includes(phase) ? 'warning' : 'error');
                 showAction(checkButton, true);
                 showAction(updateButton, false);
                 checkButton.disabled = false;
@@ -335,7 +353,7 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
             checkButton.disabled = true;
             updateButton.disabled = true;
             if (pollTimer === null) pollTimer = setInterval(pollUpdateStatus, 1500);
-        } else if (!['failed', 'interrupted', 'integrity-failed'].includes(phase)) {
+        } else if (!failurePhases.includes(phase)) {
             await checkForUpdate();
         }
     }, 0);
