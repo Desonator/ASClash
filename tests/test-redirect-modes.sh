@@ -203,7 +203,7 @@ unshare -Urn sh -eu -c '
         nft add rule inet clash observed ip daddr 198.18.0.11 udp dport 18443 meta mark 0x3 counter comment fake_udp
         nft add rule inet clash observed ip daddr 198.18.0.22 udp dport 18443 meta mark 0 counter comment direct
         nft add rule inet clash observed ip daddr 198.18.0.33 udp dport 18443 meta mark 0x2 counter comment loop_guard
-        nft add rule inet clash observed ip daddr 198.18.0.44 udp dport 18443 meta mark 0x8000 counter comment foreign_mark
+        nft add rule inet clash observed ip daddr 198.18.0.44 udp dport 18443 meta mark 0x3 counter comment foreign_mark
         nft add rule inet clash observed ip daddr 203.0.113.21 udp dport 18443 meta mark 0 counter comment ordinary
         real_mark=0
         [ "$scope" != explicit ] || real_mark=0x3
@@ -246,7 +246,7 @@ PYTHON
 printf '%s\n' 'Router-local Fake-IP OUTPUT and WAN exclusions passed nftables validation.'
 
 if [ -n "${DNSMASQ_BIN:-}" ]; then
-    "${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"
+    install -m 755 "$root/tests/helpers/device-bypass-dns-query.py" "$work/query"
     unshare -Urn sh -eu -c '
         work=$1
         nft_bin=$(command -v "$2")

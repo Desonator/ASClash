@@ -20,6 +20,19 @@ Your `config.yaml` determines what happens to connections that reach Mihomo. Dev
 
 **By task** · [Interception](#capture) · [Bypass](#bypass) · [DNS](#dns) · [Refresh lists](#refresh) · [Inside OpenWrt](#os)
 
+## Choosing a release
+
+**Branch `main` · Rust starting with 4.10.0.0.** The final Go source is available on [legacy/go](https://github.com/Desonator/ASClash/tree/legacy/go). The installer downloads a package from [Releases](https://github.com/Desonator/ASClash/releases). Branch source code may be newer than the published package.
+
+| OpenWrt architecture | ASClash version |
+| --- | --- |
+| `aarch64_cortex-a53`, `arm_cortex-a7_neon-vfpv4`, `x86_64` | Latest stable release. This may still be Go until the first stable Rust release is published. |
+| `mipsel_24kc` | [4.9.1.5, the final Go release](https://github.com/Desonator/ASClash/releases/tag/v4.9.1.5) |
+
+Check `grep '^DISTRIB_ARCH=' /etc/openwrt_release`. No packages are built for other MIPS variants. The `legacy/go` installer on all architectures and the `main` installer on `mipsel_24kc` require release `v4.9.1.5`. If unavailable, installation stops without switching versions. Never substitute another architecture.
+
+If an older updater missed the final Go package, download it from the link above and install it manually. Back up your configuration before upgrading from Go to Rust. The built-in app updater keeps the installed Mihomo core. The script below installs both the application and the core.
+
 ## Quick start
 
 > [!NOTE]
@@ -36,7 +49,14 @@ wget -O /tmp/install-asclash.sh https://raw.githubusercontent.com/Desonator/ASCl
 sh /tmp/install-asclash.sh
 ```
 
-The script checks the firmware architecture against the package manager and selects an exact asset from the latest stable ASClash release. Choose official Mihomo or Prizrak-Core. The script checks that the downloaded core runs before installing the package. For unattended source selection, run `ASCLASH_KERNEL_SOURCE=official sh /tmp/install-asclash.sh` or replace `official` with `prizrak`. The installer can also reuse a saved source.
+To install Go 4.9.1.5 on any of the four architectures, use the script from `legacy/go`.
+
+```sh
+wget -O /tmp/install-asclash.sh https://raw.githubusercontent.com/Desonator/ASClash/legacy/go/install-asclash.sh &&
+sh /tmp/install-asclash.sh
+```
+
+The script from `main` checks the architecture against the package manager, selects the release using the table above and validates package metadata. It uses `jsonfilter` to read the GitHub response. Choose official Mihomo or Prizrak-Core. The script checks that the downloaded core runs before installing the package. For unattended source selection, run `ASCLASH_KERNEL_SOURCE=official sh /tmp/install-asclash.sh` or replace `official` with `prizrak`. The installer can also reuse a saved source.
 
 > [!WARNING]
 > Plan for a brief interruption if the installer has to stop Clash to replace a running core.
@@ -64,7 +84,6 @@ The script checks the firmware architecture against the package manager and sele
 | --- | --- |
 | `aarch64_cortex-a53` | ARM64, including the Redmi AX6S |
 | `arm_cortex-a7_neon-vfpv4` | ARMv7 |
-| `mipsel_24kc` | Little-endian MIPS, soft-float |
 | `x86_64` | AMD64, compatible build |
 
 **Check your router**
@@ -227,7 +246,7 @@ nft list table inet clash
 ip -4 rule show
 ```
 
-[Set preparation and nftables transaction](luci-app-asclash/src/cidr-intersect/README.md#pipeline)
+[Set preparation and nftables transaction](luci-app-asclash/src/helper/README.md#pipeline)
 
 </details>
 
@@ -284,7 +303,7 @@ Under Settings → Traffic that bypasses the core, add **Subnets** manually or u
 <details>
 <summary>⚙️ OpenWrt · GitHub import and cache</summary>
 
-Public GitHub file links include `blob`, `raw` and supported GitHub links through jsDelivr. ASClash reads IP-CIDR MRS with its built-in Go decoder. Each source has its own cached copy. Status shows the imported source lists, while the built-in service subnets are edited in Settings.
+Public GitHub file links include `blob`, `raw` and supported GitHub links through jsDelivr. ASClash reads IP-CIDR MRS with its built-in Rust decoder. Each source has its own cached copy. Status shows the imported source lists, while the built-in service subnets are edited in Settings.
 
 </details>
 
@@ -294,7 +313,7 @@ Public GitHub file links include `blob`, `raw` and supported GitHub links throug
 
 #### Client DNS and WAN DNS
 
-Forced DNS sends ordinary DNS requests from managed clients through the router, including requests from devices configured with another IPv4 resolver. A separate switch blocks DoT and DoQ on the standard port. Direct-access devices are exempt from this block.
+Forced DNS sends ordinary DNS requests from managed clients through the router, including requests from devices configured with another IPv4 resolver. A separate setting can block DoT, DoQ or both on port 853. Direct-access devices are exempt from this block.
 
 WAN DNS provides a local address for reaching WAN resolvers. The same DNS service handles direct-access devices. To use it from Mihomo, add the listener address to the relevant part of your YAML. Diagnostics shows listener status, upstream servers and the result of a test query.
 
@@ -303,7 +322,9 @@ WAN DNS provides a local address for reaching WAN resolvers. The same DNS servic
 
 <br>
 
-When Mihomo DNS is active, the service points dnsmasq at its listener and restores the previous DNS settings on a full stop. **Forced DNS** redirects eligible client IPv4 TCP/UDP requests to router port 53. **Block DoT and DoQ** blocks TCP/UDP 853 for managed LAN clients except direct-access devices. This option leaves HTTPS-based DoH untouched. Android can report a connectivity failure if its Private DNS hostname is configured in strict mode.
+When Mihomo DNS is active, the service points dnsmasq at its listener and restores the previous DNS settings on a full stop. **Forced DNS** redirects eligible client IPv4 TCP/UDP requests to router port 53. **Encrypted DNS blocking (port 853)** is disabled by default. You can block DoT (TCP), DoQ (UDP) or both for IPv4 LAN clients. Upgrades preserve an existing block on both protocols. Direct-access devices are exempt. This setting leaves DoH untouched.
+
+If Private DNS or a VPN stops working while blocking is enabled, check the TCP/853 and UDP/853 counters in Diagnostics. They cover all clients since the rules were installed. Reserve the affected device's IPv4 address in DHCP and add it to the port 853 exceptions. The device can then use external DNS outside the router's DNS filtering. Other proxy rules still apply.
 
 **WAN DNS** exposes a shared local listener using WAN resolvers. The same DNS service is used for direct-access devices. To use it from Mihomo, explicitly add `udp://127.0.0.1:1053` to the appropriate DNS list in your YAML. Port `1053` is the default.
 
@@ -331,7 +352,7 @@ The YAML editor validates the configuration with the installed core. You can sav
 
 <br>
 
-- The app update check looks for a single compatible package in the latest stable release. It matches the release version, package extension and exact OpenWrt architecture. LuCI reports when there is no matching asset.
+- On `mipsel_24kc`, version 4.9.1.5 reports the end of support without contacting GitHub. On other supported devices the app update check looks for a single compatible package in the latest stable release. It matches the release version, package extension and exact OpenWrt architecture. LuCI reports when there is no matching asset.
 - ASClash checks the installed build’s origin separately from the selected update source. The installer checks that the downloaded binary runs and validates the YAML and firewall configuration. If the current YAML fails validation, the installed core stays in place and LuCI shows the new candidate. If activation fails, the installer attempts to restore the previous binary, YAML and service state. YAML and API compatibility depends on the core.
 - A candidate draft is saved with the original revision of the working YAML. LuCI keeps unsaved text if you switch sources and return to the same candidate. If the working YAML changes, download the draft, load the current configuration and reapply your edits.
 - The editor validates YAML with the installed binary. Saving checks the original revision, including the resolved destination when `config.yaml` is a symbolic link. A save updates the link target. API reload requires a running core and a local controller. Use save and restart for listener, interception mode or Tun changes.
@@ -369,6 +390,20 @@ The core handles downloads from `external-ui-url`. For an existing dashboard, se
 
 ASClash can run YAML you edit locally or a complete Mihomo configuration from an HTTPS subscription. Switching to a URL keeps the local configuration available. The Configuration source badge shows which profile is active, and the editor title shows which YAML is open.
 
+**Preview what the core will receive**
+
+Open a local YAML document or download a URL configuration. The editor offers three views.
+
+| View | What you see |
+|---|---|
+| **Source YAML** | The open document, including your edits. Copy a subscription to the local editor to edit it. |
+| **For the core** | The selected document prepared with current ASClash settings. For example, Redirect + TPROXY uses a TCP listener on port `17893` and `tproxy-port: 7894`. |
+| **What changes?** | Red minus signs indicate original lines and green plus signs indicate prepared lines. Each side uses its own line numbers. Formatting changes are included. |
+
+Previewing does not save edits, refresh the subscription or restart the service. The preview includes unsaved changes and may differ from the running configuration. Core and firewall checks take place separately when applying. Return to **Source YAML** and reopen **For the core** to refresh the preview after changing settings. **Compare with saved** still shows your own edits.
+
+Go shows the original download in new URL previews and stores the processed file after activation. Download the subscription again to inspect its current original text. Rust keeps the original YAML separate from the working configuration for Mihomo and Prizrak-Core. Hide keys and subscription URLs before sharing screenshots.
+
 When applying a profile, ASClash prepares geo databases and HTTP rule sets ahead of time. If a rule set is unreachable directly, Mihomo can fetch it after startup through the proxy configured for that provider. For required geo databases, ASClash can use the running Mihomo's local proxy or start a temporary Mihomo instance if a node or subscription is reachable. Before validating YAML that uses geo databases, ASClash checks available RAM and defers application if memory is insufficient.
 
 <details>
@@ -405,7 +440,7 @@ The assistant uses domain rules and references to providers. Supported IPv4 fire
 <details>
 <summary>⚙️ OpenWrt · Fake-IP</summary>
 
-The [preview helper](luci-app-asclash/src/cidr-intersect/fakeip-preview.go) prepares a proposal for the LuCI editor. Viewing it leaves live nftables rules unchanged.
+The [preview helper](luci-app-asclash/src/helper/src/rules.rs) prepares a proposal for the LuCI editor. Viewing it leaves live nftables rules unchanged.
 
 </details>
 
@@ -437,7 +472,7 @@ For a custom **AX6S** template in Remnawave, set the device model to `AX6S`, ena
 <details>
 <summary>⚙️ OpenWrt · HTTP</summary>
 
-The [downloader](luci-app-asclash/src/cidr-intersect/config-source.go) uses the profile in `/opt/clash/.subscription-profile.json`. Hiding the card preserves delivery settings. Redact HWID and subscription URLs from shared reports.
+The [downloader](luci-app-asclash/src/helper/src/source.rs) uses the profile in `/opt/clash/.subscription-profile.json`. Hiding the card preserves delivery settings. Redact HWID and subscription URLs from shared reports.
 
 </details>
 
@@ -478,6 +513,10 @@ Overall status lists the issues currently detected. Waiting for provider files a
 Rule-list status refers to the latest preparation and application cycle. Service status, LAN traffic observations and list results update independently. When the traffic check has yet to observe new connections, the service status alone cannot establish whether interception is working.
 
 In **DNS listener checks**, select **Test DNS from the router**. ASClash queries `example.com` through the main dnsmasq, Mihomo DNS and WAN / DIRECT DNS when their listeners are available. UDP and TCP have separate results and timings. A reply may be cached or contain a Fake-IP address. To verify DNS interception, repeat the query from a LAN client and compare the firewall counters.
+
+**External DNS** shows the result of fresh TXT and SOA queries with randomized names. A resolver policy that rejects these lookups can give an inconclusive result. Diagnostics does not query the servers in the dnsmasq backup directly.
+
+After automatic failover to dnsmasq, ASClash checks external resolution. Diagnostics warns if verification fails. The watchdog retries and can restore forwarding to the core once it recovers.
 
 Open **Last configuration application** to see the recorded operation result, the latest firewall startup timings and the list status when it can be confirmed for that operation.
 
@@ -593,6 +632,19 @@ Smart weights visibility, subscription profile visibility, diagnostics visibilit
 | **Diagnostics** | Inspect core, DNS, firewall and routing status, run DNS probes, and review configuration application and list processing reports. |
 | **Log** | Read service and core messages and copy the visible log. |
 
+### Reading status and applying changes
+
+Click a subsection heading or focus it with Tab and press Enter or Space. A right-pointing arrow means the subsection is collapsed. A downward arrow means it is open. The Interfaces heading shows the mode and selected interfaces even when collapsed. AUTO follows the name detected by the router. Opening a subsection or its help does not change settings.
+
+- **Status.** ASClash and the core have separate version checks. Expand the core source section to change sources or reinstall the core. A positive API indicator requires a confirmed reply.
+- **Configuration.** On phones, use “•••” for running service actions. Expand the tools for search, wrapping and font size. “Compare with saved” (⇄) shows your edits. “What changes?” shows how ASClash prepares the YAML for the core. Previewing does not apply changes. Reload rules and groups with “Apply YAML”. Use “Apply and restart” for listener or TUN changes. Restarting interrupts active connections.
+- **Settings.** The saved interception mode appears when selecting a different one. Expand devices, subnets, GitHub sources and client ports separately under Bypass. Each heading shows its entry count. Review pending changes before saving.
+  - Check exemptions for Private DNS and VPN clients before blocking port 853. If the saved QUIC policy differs from the firewall reading, both states are displayed.
+  - Under Resources, the Fake-IP hint is based on the available YAML. Hardware acceleration requires a separate support check and a forwarded client connection after applying changes.
+  - Advanced settings (“More” on phones) groups display, subscriptions and editor assistants. Switches take effect immediately. Activate the local configuration before disabling URL downloads.
+- **Diagnostics.** Totals count checks by state. One check can produce multiple messages. The issues filter includes core and URL configuration warnings. A new problem expands the affected group. Routine refresh preserves your selection. Refresh diagnostics manually for the latest operation results. Expand File maintenance to scan storage.
+- **Log.** On phones, additional filters sit next to search. Pause stops display updates. Turn off automatic scrolling to read older entries while updates continue. The jump button shows the new line count. Copy a single entry or the entire filtered result.
+
 <a id="os"></a>
 
 ## Technical reference
@@ -618,7 +670,13 @@ Use this section to find configuration files, understand when the firewall is re
 | `/opt/clash/bin/kernel-origin.json`, `/opt/clash/bin/.kernel-pending/` and `/opt/clash/.kernel-last-config.yaml` | Installed binary origin, pending candidate and draft, and a YAML backup from before the switch. |
 | `/tmp/clash/` | Generated sets, batches and reports for the running service. |
 
-LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published packages are built by the [GitHub Actions matrix](.github/workflows/build.yml). The [developer README](luci-app-asclash/src/cidr-intersect/README.md) describes the Go helper. Check scenarios are available in [`tests/`](tests/).
+LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published packages are built by the [GitHub Actions matrix](.github/workflows/build.yml). The [developer README](luci-app-asclash/src/helper/README.md) describes the Rust helper. Check scenarios are available in [`tests/`](tests/).
+
+### Sources and package releases
+
+- Rust lives in `main` (`luci-app-asclash/src/helper/`), Go in `legacy/go` (`luci-app-asclash/src/cidr-intersect/`). Check out a release tag to reproduce a build.
+- Publish `v4.9.1.5` from `legacy/go` with four IPKs and four APKs. This release leaves Latest unchanged. Verify both `mipsel_24kc` packages. Stable Rust releases from `main` provide three IPKs and three APKs and update Latest.
+- Checks and builds run without publishing by default. To publish, manually enable `publish` in GitHub Actions and set `release-tag` to `v<PKG_VERSION>`. The updater selects GitHub release assets independently of branch names.
 
 </details>
 
@@ -627,7 +685,7 @@ LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published package
 
 <br>
 
-The Go helper `cidr-intersect` reads the firewall projection of the configuration and prepares lists and nftables batches. It merges adjacent IPv4 intervals within each set in nft output and keeps the source CIDRs for reporting. Shell handles procd, locking and policy application. The router does not need a Go compiler.
+The Rust helper `asclash-helper` reads the firewall projection of the configuration and prepares lists and nftables batches. It merges adjacent IPv4 intervals within each set in nft output and keeps the source CIDRs for reporting. Shell handles procd, locking and policy application. The router does not need a Rust compiler.
 
 On a full start, the service validates the configuration, prepares the firewall and launches Mihomo through procd. It then verifies listeners and routes and points dnsmasq at the ready DNS listener. Providers that appear after the core launches are handled by a separate background cycle.
 
@@ -641,11 +699,39 @@ The parsed-provider cache uses file contents and parsing parameters as its key. 
 
 ## Updates, backups and removal
 
+### Core replacement and URL configuration
+
+On upgrades, the installer and LuCI check the candidate against the current YAML. If validation fails, the previous core stays in place. Open **Status**, review the pending core and test a draft before applying or discarding it. Switch to local configuration before activating a candidate with new YAML. On a fresh install without a core or YAML, the installer checks the executable and leaves configuration to LuCI.
+
+Startup at boot and the current service state are tracked separately. Replacing a running core may briefly interrupt traffic. ASClash checks the procd process and its executable after startup. An unknown service state blocks replacement. If replacement fails, ASClash attempts to restore the previous core, YAML and service state. Keep the system log and the staging directory named in it if rollback is incomplete. Core rollback does not undo the package upgrade.
+
+Downloading a URL configuration prepares a preview. Activation saves a local YAML backup and applies the validated configuration. If schedule synchronization or draft removal fails afterwards, LuCI warns that the configuration is already active. Check the active source and save the schedule again or review the retained draft. There is no need to activate again solely because of this warning.
+
+Expand **Core and URL configuration** in **Diagnostics** to review release sources, a pending core, backups, replacement and rollback times, URL downloads, activations, failures and cron consistency. Interval times are estimates. Daily checks use the router clock. A matching cron entry does not confirm server availability.
+
+Operation history in RAM is cleared on reboot. When a reference digest is available, the report compares the saved YAML with the last confirmed URL activation. It cannot verify the configuration in Mihomo memory. The report excludes subscription URLs, request headers and YAML text.
+
+
 **App updates:** check for an update on the Status tab and install it there, or download the matching IPK/APK from Releases. **Core updates:** on the same tab, select a source and download the matching core. The auto-installer can update both components in one run.
 
 Before upgrading, refresh the package index with `opkg update` on 24.10 or `apk update` on 25.12. The built-in updater delegates installation of the package and its dependencies to the package manager. On 24.10, the service may briefly restart during installation.
 
 Before upgrading, back up `/opt/clash/config.yaml`, `/opt/clash/settings` and custom lists in `/opt/clash/lst/`. If your configuration or dashboard uses symbolic links, back up their targets too. For a custom core, check that a build is available for your architecture and that it supports the APIs you use.
+
+### File maintenance
+
+Open **Diagnostics → File maintenance**. LuCI reads the cached report from `/tmp/asclash-maintenance.last`. Select **Scan files** to update it and expand a group to inspect files. **Remove safe files** is available only when eligible files exist. Each file is checked again before deletion.
+
+- **Current status** shows the latest check time, files retained for review and the estimated removable size.
+- **Automatic cleanup** during package installation and **Manual cleanup** each keep their own latest result, date, file count, total size and removal categories. Scanning preserves both results.
+- **Operation log** lists the last 12 scans and cleanups, newest first. If cleanup failed, only successful deletions count towards its totals. A busy lock leaves the previous report intact. The log and the latest results stay in RAM until the router reboots.
+- **Space used in /opt/clash** groups allocated disk blocks by category. When generating the report, `du` counts backup directories without reading file contents, following symlinks or crossing filesystem boundaries. The core and scripts contribute to total usage but are excluded from removable space. Compression and filesystem allocation can make changes in free space differ from the reported size of removed files. ASClash checks `/proc/self/mountinfo` before and after measuring usage. A nested mount (including a bind mount), an unverifiable mount table, a failed `du` or a zero total makes the breakdown unavailable. Scan again after unmounting. This affects only the storage report.
+
+Manual package installation and the built-in updater run the same maintenance step. It only removes verified package template copies, obsolete v1 MRS cache entries and conversion scratch files in `lst/mrs_cache`. If another operation is active, retry later. The first service start after reboot and successful core installations refresh the report without a background daemon.
+
+After an interrupted upgrade, compare the active `config.yaml` with `.config-upgrade-conflict.*` in `/opt/clash`. On retry, if the live configuration differs from the backup and cannot be verified as the package template, ASClash keeps it active and saves the earlier version separately. Back up important files before removing anything manually. A `bin/.kernel-install.*` directory may contain the only copy of your previous core.
+
+Over SSH run `/opt/clash/bin/asclash-maintenance scan` to inspect files or `/opt/clash/bin/asclash-maintenance cleanup` to recheck and remove eligible files. The package installer uses `migrate`. Exit code 75 indicates a busy operation.
 
 <details>
 <summary><strong>What the package preserves during upgrades and retries</strong></summary>

@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 package="$root/luci-app-asclash"
 rules="$package/rootfs/opt/clash/bin/clash-rules"
 
-"${GO_BIN:-go}" build -o "$work/helper" "$package/src/cidr-intersect/cidr-prepare.go"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/helper"
 for name in is_valid_ip is_valid_ipv4_cidr extract_fake_ip_config extract_rule_providers \
     extract_proxy_ip_cidr_rules extract_grouped_port_rules extract_proxy_rule_set_names \
     get_fakeip_whitelist_provider_names prepare_firewall_config_snapshot with_firewall_config_snapshot \
@@ -15,7 +15,7 @@ for name in is_valid_ip is_valid_ipv4_cidr extract_fake_ip_config extract_rule_p
     sed -n "/^$name() {/,/^}/p" "$rules"
 done | sed -e "s@/tmp/clash/.firewall-config@$work/.firewall-config@g" \
     -e "s@/tmp/clash/asclash-config-parser.txt@$work/config-parser.txt@g" \
-    -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/functions"
+    -e "s@/opt/clash/lib/asclash-helper@$work/helper@g" > "$work/functions"
 . "$work/functions"
 warn() { printf '%s\n' "$*" >&2; }
 
@@ -167,13 +167,13 @@ assert config["providers"][0]["path"] == "./alpha"
 assert config["plain_cidrs"] == config["grouped_rules"] == []
 assert config["rules"][0] == "IP-CIDR,192.0.2.0/24,PROXY,no-resolve"
 PY
-echo 'Go firewall JSON and snapshot agree for Fake-IP, providers, AUTO, plain CIDRs and grouped rules.'
+echo 'Rust firewall JSON and snapshot agree for Fake-IP, providers, AUTO, plain CIDRs and grouped rules.'
 
 CONFIG_FILE="$work/live.yaml"
 cp "$work/config.yaml" "$CONFIG_FILE"
 prepare_firewall_config_snapshot "$work/helper"
 [ -n "$firewall_config_snapshot" ]
-grep -Eq '^go\|\|[0-9]+$' "$work/config-parser.txt"
+grep -Eq '^helper\|\|[0-9]+$' "$work/config-parser.txt"
 first=$firewall_config_snapshot
 extract_grouped_port_rules "$work/snapshot-diagnostics" > "$work/snapshot-grouped"
 cmp "$firewall_config_snapshot/grouped-rules" "$work/snapshot-grouped"
@@ -281,7 +281,7 @@ rules:
   - AND,((RULE-SET,alpha),(NETWORK,tcp)),PROXY
 YAML
 prepare_firewall_config_snapshot "$work/helper"
-grep -Eq '^go\|\|[0-9]+$' "$work/config-parser.txt"
+grep -Eq '^helper\|\|[0-9]+$' "$work/config-parser.txt"
 [ "$(extract_rule_providers)" = 'alpha|ipcidr|http|./alpha.txt
 beta|classical|file|./default.yaml
 gamma|classical|http|./default.yaml' ]
@@ -314,7 +314,7 @@ rules: [
 ]
 YAML
 prepare_firewall_config_snapshot "$work/helper"
-grep -Eq '^go\|\|[0-9]+$' "$work/config-parser.txt"
+grep -Eq '^helper\|\|[0-9]+$' "$work/config-parser.txt"
 [ "$(extract_fake_ip_config)" = '198.18.0.0/15|whitelist' ]
 [ "$(extract_rule_providers)" = 'alpha|ipcidr|file|./alpha.txt' ]
 [ "$(extract_proxy_ip_cidr_rules)" = '192.0.2.0/24' ]
@@ -342,7 +342,7 @@ rule-providers: *shared_providers
 rules: *shared_rules
 YAML
 prepare_firewall_config_snapshot "$work/helper"
-grep -Eq '^go\|\|[0-9]+$' "$work/config-parser.txt"
+grep -Eq '^helper\|\|[0-9]+$' "$work/config-parser.txt"
 for artifact in fake-ip providers proxy-providers auto-providers plain-cidrs grouped-inputs grouped-rules grouped-diagnostics; do
     cmp "$work/multiline-snapshot/$artifact" "$firewall_config_snapshot/$artifact"
 done
@@ -365,7 +365,7 @@ if prepare_firewall_config_snapshot "$work/helper"; then
 fi
 grep -Eq '^blocked\|invalid-flow\|[0-9]+$' "$work/config-parser.txt"
 printf '%s\n' 'dns: null' > "$CONFIG_FILE"
-echo 'Go firewall config snapshot reuse, invalidation and error handling passed.'
+echo 'Rust firewall config snapshot reuse, invalidation and error handling passed.'
 
 apply_firewall_policy_with_capture() {
     [ "$1" = startup ] || return 1

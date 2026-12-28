@@ -44,8 +44,16 @@ function checkSourceStartsCollapsed() {
     ]) {
         const panel = makePanel(state, () => assert.fail('Expanding the source must not switch the editor'),
             () => '', () => false, () => false, () => {}, () => {}, () => false, [], () => false, []);
-        const [header, , body] = panel.source.children;
+        const [header] = panel.source.children;
+        const body = panel.source.children.at(-1);
         const [opener] = header.children;
+        const switcher = panel.source.children.find(child => child.attrs.class === 'asclash-source-switch');
+        assert.equal(Boolean(switcher), state.urlEnabled || state.mode === 'remote');
+        if (switcher) {
+            assert.deepEqual(switcher.children.map(button => button.attrs['aria-pressed']),
+                state.mode === 'remote' ? ['false', 'true'] : ['true', 'false']);
+        }
+        assert.match(panel.actions.attrs.class, /asclash-config-apply/);
         assert.equal(body.hidden, true, 'Source settings start collapsed for every source');
         assert.ok(JSON.stringify(header).includes(state.mode === 'remote' ? 'Source configuration is active' : 'Manual configuration is active'));
         assert.ok(panel.actions.children.some(action => action.style.display !== 'none'), 'Actions remain available while folded');
@@ -140,12 +148,13 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
 }
 
 async function checkRestartLoopAlert() {
+    let state = 'dns-loop';
     const start = config.indexOf('const dnsLoopWarning =');
     const end = config.indexOf('\n        const saveAndReloadConfig', start);
     const alerts = [];
     const action = new Function('view_asclash_utils', '_', 'sourcePanel', 'validateAndStageConfig', 'fakeIPBase', 'serviceActionInProgress', 'setServiceActionInProgress',
         config.slice(start, end) + '\nreturn saveAndRestartCore;')(
-        { createOperationProgress, applyStagedConfigWithRestart: async () => ({ state: 'dns-loop' }) },
+        { createOperationProgress, applyStagedConfigWithRestart: async () => ({ state }) },
         x => x,
         { showEditorStatus(message, tone) { alerts.push({ message, tone }); } },
         async () => ({ stagedPath: '/staged', previousRevision: 'old' }),
@@ -153,6 +162,9 @@ async function checkRestartLoopAlert() {
     await action();
     assert.equal(alerts.at(-1).tone, 'warning');
     assert.match(alerts.at(-1).message, /main dnsmasq.*dns\.nameserver.*1053/);
+    state = 'dns-port-conflict';
+    await action();
+    assert.match(alerts.at(-1).message, /another port for dns\.listen.*1053/);
 }
 
 async function checkRequestedListUpdate() {
@@ -191,11 +203,11 @@ async function checkRequestedListUpdate() {
 
 async function checkFastManualRestart() {
     const start = config.indexOf('async function runServiceAction(');
-    const end = config.indexOf('function loadScript(', start);
+    const end = config.indexOf('async function initializeAceEditor(', start);
     assert.ok(start >= 0 && end > start);
     const createRestart = new Function('view_asclash_utils', 'getServiceStatus', 'serviceAlert', '_',
         'startStopButton', 'restartButton', serviceActionGuard + config.slice(start, end) + '\nreturn restartService;');
-    const startStopButton = { disabled: false, textContent: 'Stop Service' };
+    const startStopButton = { setAttribute(k, v) { this[k] = v; }, disabled: false, textContent: 'Stop Service' };
     const restartButton = { disabled: false };
     const restart = createRestart({
         runClashServiceAction: async action => {
@@ -214,7 +226,7 @@ async function checkFastManualRestart() {
 
 async function checkManualActionsAreExclusive() {
     const start = config.indexOf('let serviceActionInProgress =');
-    const end = config.indexOf('function loadScript(', start);
+    const end = config.indexOf('async function initializeAceEditor(', start);
     const editorStart = config.indexOf('const dnsLoopWarning =');
     const editorEnd = config.indexOf("if (installed.kind !== 'meow') configApplyButtons.push", editorStart);
     const sourceStart = config.indexOf('const run = action => async () =>');
@@ -245,6 +257,10 @@ async function checkManualActionsAreExclusive() {
         { first: 'activateLocal', firstCommand: 'manual', running: true },
         { first: 'activateRemote', firstCommand: 'remote', running: true },
         { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'done' },
+        { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'lost' },
+        { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'active-schedule' },
+        { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'active-draft' },
+        { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'active-both' },
         { first: 'activateRemote', firstCommand: 'remote', running: true, slowResult: 'unknown' }
     ]) {
         const calls = [];
@@ -259,7 +275,7 @@ async function checkManualActionsAreExclusive() {
             await pending;
             throw new Error('Injected service action failure');
         };
-        const startStopButton = { disabled: false };
+        const startStopButton = { disabled: false, setAttribute(k, v) { this[k] = v; } };
         const restartButton = { disabled: false };
         const editorButtons = { disabled: false };
         let sourceWrites = 0;
@@ -285,6 +301,7 @@ async function checkManualActionsAreExclusive() {
                     if (jobStatusReads === 2) return { code: 0, stdout: sourceToken + '|queued' };
                     markDispatched();
                     await pending;
+                    if (slowResult === 'lost') return { code: 1 };
                     return { code: 0, stdout: sourceToken + '|' + slowResult };
                 }
                 await dispatch(args[3]).catch(error => assert.equal(error.message, 'Injected service action failure'));
@@ -301,7 +318,9 @@ async function checkManualActionsAreExclusive() {
         text => text.includes('%s') ? { format: value => text.replace('%s', value) } : text,
         startStopButton, restartButton, scope => dispatch(scope === 'restart-worker' ? 'stage-restart-worker' : 'stage-reload'), editorButtons,
         { resolveDefault: (promise, fallback) => promise.catch(() => fallback) }, resolve => resolve(),
-        { location: { reload() { reloads++; } } }, editorFeedback);
+        { location: { reload() { reloads++; } }, sessionStorage: {
+            setItem(key, value) { assert.equal(key, 'asclash-activation'); assert.equal(value, slowResult); }
+        } }, editorFeedback);
 
         const firstAction = actions[first]();
         await dispatched;
@@ -322,8 +341,9 @@ async function checkManualActionsAreExclusive() {
             assert.deepEqual(editorFeedback.map(event => event.tone), ['pending', 'pending', 'pending', 'success']);
         assert.equal(sourceWrites, first === 'activateLocal' || first === 'activateRemote' ? 1 : 0);
         assert.equal(statusReads, slowResult ? 90 : 0);
-        assert.equal(jobStatusReads, slowResult ? 3 : 0);
-        assert.equal(reloads, slowResult === 'done' ? 1 : 0);
+        assert.equal(jobStatusReads, slowResult === 'lost' ? 12 : slowResult ? 3 : 0);
+        if (slowResult?.startsWith('active-')) assert.equal(editorFeedback.at(-1).tone, 'warning');
+        assert.equal(reloads, slowResult === 'done' || slowResult?.startsWith('active-') ? 1 : 0);
         assert.equal(startStopButton.disabled, false);
         assert.equal(restartButton.disabled, false);
         assert.equal(editorButtons.disabled, false);
@@ -346,7 +366,8 @@ async function checkServiceStateTransaction() {
     ]) {
         const calls = [];
         const tones = [];
-        const button = { disabled: false, textContent: running ? 'Stop Service' : 'Start Service' };
+        const button = { setAttribute(k, v) { this[k] = v; }, 'data-action': running ? 'stop' : 'start',
+            disabled: false, textContent: running ? 'Stop Service' : 'Start Service' };
         let reads = 0;
         const toggle = createToggle({
             runClashServiceAction: async action => {
@@ -363,6 +384,7 @@ async function checkServiceStateTransaction() {
         assert.equal(tones.at(-1), tone);
         assert.equal(button.disabled, false);
         assert.equal(button.textContent, label);
+        assert.equal(button['data-action'], label === 'Stop Service' ? 'stop' : 'start');
     }
 }
 
@@ -718,6 +740,7 @@ function checkEditorStatus() {
     const end = config.indexOf('let fakeIPPreviewYAML', start);
     const renderStatus = new Function('_', 'editorMode', 'remoteActive', 'remoteDraft', 'editorBaseConfig',
         'initialManual', 'manualBuffer', 'editor', `
+        const selectedUrl = 'https://example.org/list';
         const editorTitle = {}, editStatus = {}, remoteNotice = {};
         ${config.slice(start, end)}
         updateEditorTitle();
@@ -730,7 +753,7 @@ function checkEditorStatus() {
     assert.deepEqual(describe('manual', false, null, 'saved YAML'), ['Local draft', 'Saved draft · not applied']);
     assert.deepEqual(describe('manual', true, null, 'active YAML'), ['Local draft', 'Saved draft · not applied']);
     assert.deepEqual(describe('remote', true, null, 'saved YAML'), ['Active URL configuration', null]);
-    assert.deepEqual(describe('remote', true, { yaml: 'new URL YAML' }, 'saved YAML'), ['URL configuration preview', null]);
+    assert.deepEqual(describe('remote', true, { url: 'https://example.org/list', yaml: 'new URL YAML' }, 'saved YAML'), ['URL configuration preview', null]);
 }
 
 async function checkRetargetedEditor() {
@@ -747,6 +770,20 @@ async function checkRetargetedEditor() {
         { configRevisions: async () => ({ config: 'new-target' }), stageValidatedConfig: () => assert.fail('Staged stale edit') },
         value => value.includes('%s') ? { format: message => value.replace('%s', message) } : value);
     await assert.rejects(validate(), /configuration changed after this page was opened/);
+    const text = '\r\n# user comment\r\nx-fork: |+\r\n  value  \r\n\r\n';
+    const exact = new Function('fs', 'view_asclash_utils', 'editor', `
+        const remoteActive = false, editorMode = 'manual';
+        const editorBaseConfig = 'old', editorBaseRevision = 'previous';
+        ${config.slice(start, end)}
+        return validateAndStageConfig;
+    `)({ read: async path => path === 'stage' ? text : 'old' }, {
+        configRevisions: async () => ({ config: 'previous' }),
+        stageValidatedConfig: async value => {
+            assert.equal(value, text);
+            return { ok: true, path: 'stage' };
+        }
+    }, { getValue: () => text });
+    assert.equal((await exact()).prepared, false);
 }
 
 async function checkSavePairReply(reply) {
@@ -768,20 +805,43 @@ async function checkSavePairReply(reply) {
     assert.equal(cleaned, false);
 }
 
-function createSettingsForm(read, helpers) {
+function createSettingsForm(read, helpers, separate = false) {
     const settings = fs.readFileSync(path.join(path.dirname(configPath), 'settings.js'), 'utf8');
     return new Function('fs', 'view_asclash_utils', '_',
-        'transformProxyMode', 'normalizeDhcpIPv4', 'removeLegacyDeviceDirectRules',
+        'transformProxyMode', 'normalizeDhcpIPv4', 'removeLegacyDeviceDirectRules', 'SEPARATE_RUNTIME',
         settings.slice(settings.indexOf('const DEFAULT_DIRECT_SUBNETS'), settings.indexOf('function normalizeDhcpIPv4(')) +
         settings.slice(settings.indexOf('async function saveSettings('), settings.indexOf('// SECTION: System detection')) +
         '\nreturn { loadSettingsForm, saveSettings };')(
         { read }, helpers,
         value => value.includes('%s') ? { format: text => value.replace('%s', text) } : value,
-        yaml => yaml, ip => ip, yaml => yaml);
+        yaml => separate ? assert.fail('rewrote source mode') : yaml,
+        new Function(settings.slice(settings.indexOf('function normalizeDhcpIPv4('),
+            settings.indexOf('async function getPermanentDhcpDevices(')) + '\nreturn normalizeDhcpIPv4;')(),
+        yaml => separate ? assert.fail('rewrote source DIRECT rules') : yaml, separate);
 }
 
 const settingsArgs = ['explicit', 'mixed', 'system', false, false, false, false, false,
     [], false, '', '', undefined, false, false, '', ''];
+
+async function checkSeparateRuntime() {
+    for (const mode of ['tun', 'mixed', 'tproxy', 'redirect_tun', 'redirect_tproxy']) {
+        let saved = false;
+        const { saveSettings } = createSettingsForm(async path =>
+            path.endsWith('config.yaml') ? '# retain\nrules: []\n' : '', {
+            configRevisions: async () => ({ settings: 'before', config: 'raw' }),
+            saveSettingsPair: async (text, staged) => {
+                assert.ok(text.includes('PROXY_MODE=' + mode + '\n'));
+                assert.equal(staged, null);
+                saved = true;
+            }
+        }, true);
+        const args = settingsArgs.slice();
+        args[1] = mode;
+        args[12] = [];
+        assert.equal((await saveSettings(...args, 'before')).needsRestart, true);
+        assert.ok(saved);
+    }
+}
 
 async function checkSettingsReadFailure() {
     let staged = false;
@@ -844,6 +904,20 @@ async function checkDirectSourcePortSettings() {
     assert.equal((await saveSettings(...settingsArgs, revision, ['both:6881', 'udp:7'])).changed, false);
     assert.equal((await saveSettings(...settingsArgs, revision, [])).needsRestart, true);
     assert.doesNotMatch(content, /^DIRECT_SOURCE_PORTS=/m);
+    const dnsArgs = [...settingsArgs];
+    const before = content;
+    assert.equal(await saveSettings(...dnsArgs, revision, [], null, '192.0.2.4/24'), false);
+    assert.equal(content, before);
+    for (const mode of ['true', 'tcp', 'udp', 'false']) {
+        dnsArgs[14] = mode;
+        assert.equal((await saveSettings(...dnsArgs, revision, [], null, '192.0.2.4, 192.0.2.4')).needsRestart, true);
+        const { settings } = await loadSettingsForm();
+        assert.equal(settings.blockEncryptedDns, mode);
+        assert.equal(settings.encryptedDnsExemptIps, '192.0.2.4');
+        assert.doesNotMatch(content, /^DEVICE_BYPASS_IPS=192/m);
+    }
+    assert.equal((await saveSettings(...dnsArgs, revision, [])).needsRestart, true);
+    assert.doesNotMatch(content, /^ENCRYPTED_DNS_EXEMPT_IPS=/m);
 }
 
 async function checkSettingsFormSnapshot() {
@@ -912,6 +986,7 @@ async function checkSettingsFormSnapshot() {
     await checkServiceActionAlerts();
     await checkSavePairReply(() => { throw new Error('RPC disconnected after dispatch'); });
     await checkSavePairReply(() => ({ code: 1, stdout: 'started\n' }));
+    await checkSeparateRuntime();
     await checkSettingsReadFailure();
     await checkSettingsKeepsCurrentReleaseSource();
     await checkSettingsFormSnapshot();

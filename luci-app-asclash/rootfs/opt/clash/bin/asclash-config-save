@@ -4,6 +4,10 @@ set -u
 umask 077
 
 CLASH_DIR=/opt/clash
+record_event() {
+    [ -x "$CLASH_DIR/bin/asclash-operations" ] &&
+        "$CLASH_DIR/bin/asclash-operations" record "$1" || :
+}
 CLASH_BIN="$CLASH_DIR/bin/clash"
 CONFIG_FILE="$CLASH_DIR/config.yaml"
 SETTINGS_FILE="$CLASH_DIR/settings"
@@ -21,7 +25,7 @@ content_revision() {
     printf '%s\n' "${digest%% *}"
 }
 
-# Keep the path-and-digest encoding in sync with sourceConfigRevision in Go.
+# Keep the path-and-digest encoding in sync with sourceConfigRevision in Rust.
 linked_revision() {
     local digest
     digest=$(printf '%s\000%s' "$1" "$2" | sha256sum) || return 1
@@ -80,7 +84,7 @@ validate_config() (
     local candidate_size
     candidate_size=$(wc -c < "$candidate") || exit 1
     if [ "$candidate_size" -ge 262144 ]; then
-        GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" config-memory-check "$candidate" || exit 23
+        "$CLASH_DIR/lib/asclash-helper" config-memory-check "$candidate" || exit 23
     fi
     case "$scope" in
         core|full) ;;
@@ -89,18 +93,18 @@ validate_config() (
     esac
     [ "${3:-}" != normalize ] || publish_geo=true
 
+    record_validation_phase dns-checks
+    local dns_spec
+    . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
+    dns_spec=$(asclash_dns_spec "$candidate") || exit $?
     if [ "$publish_geo" = true ]; then
-        record_validation_phase dns-checks
-        local dns_spec
-        . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
-        dns_spec=$(asclash_dns_spec "$candidate") || exit $?
         asclash_dns_preflight "$dns_spec" || exit $?
     fi
 
     snapshot=$(mktemp -d /tmp/asclash-config-check.XXXXXX) || exit 1
     trap 'if [ -n "${core_asset_stage:-}" ]; then core_assets_discard; fi; rm -rf "$snapshot"' EXIT
     trap 'exit 1' HUP INT TERM
-    config_kind=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-config-prepare \
+    config_kind=$("$CLASH_DIR/lib/asclash-helper" core-config-prepare \
         "$CLASH_DIR/bin/clash" "$candidate" "$snapshot/meow.yaml") || exit $?
     record_validation_phase core-checks
     case "$config_kind" in
@@ -116,8 +120,8 @@ validate_config() (
                 receiver="$ASCLASH_APPLY_ASSETS"
                 core_identity=$(core_assets_handoff_identity "$receiver") || exit 1
             fi
-            if [ "${3:-}" = normalize ]; then
-                GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" prepare-native-config \
+            if [ "${3:-}" = normalize ] && [ ! -f "$CLASH_DIR/lib/native-runtime" ]; then
+                "$CLASH_DIR/lib/asclash-helper" prepare-native-config \
                     "$candidate" "$SETTINGS_FILE" "$candidate" || exit $?
             fi
             core_assets_prepare "$candidate" check || exit $?
@@ -127,7 +131,7 @@ validate_config() (
     esac
     [ "$scope" = full ] || exit 0
     record_validation_phase firewall-checks
-    if ! GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" read-firewall-config \
+    if ! "$CLASH_DIR/lib/asclash-helper" read-firewall-config \
         "$snapshot" "$SETTINGS_FILE" "" /tmp/clash/direct-subnets.prepared < "$candidate"; then
         printf '%s\n' 'ASClash firewall could not prepare this configuration.' >&2
         exit 1
@@ -154,7 +158,7 @@ write_apply_report() {
     local tmp timestamp priority
     case "$3" in
         done) priority=info ;;
-        unknown|rolled-back) priority=warning ;;
+        active-schedule|active-draft|active-both|unknown|rolled-back) priority=warning ;;
         *) priority=err ;;
     esac
     logger -p "daemon.$priority" -t asclash-config-save "Configuration $1: $3 (stage=$2)" || :
@@ -183,10 +187,26 @@ queue_status() {
     write_status queued
 }
 
-validate_direct_source_ports() {
+validate_settings() {
+    # Accept legacy booleans and individual IPv4 addresses only. Check before
+    # either file is replaced, including saves from outside the LuCI form.
+    awk -F= '
+        /^BLOCK_ENCRYPTED_DNS=/ {
+            if (++mode > 1 || NF != 2 || $2 !~ /^(true|false|tcp|udp)$/) exit 1
+        }
+        /^ENCRYPTED_DNS_EXEMPT_IPS=/ {
+            if (++list > 1 || NF != 2) exit 1
+            n = split($2, ips, ",")
+            for (i = 1; i <= n; i++) {
+                if (split(ips[i], parts, "[.]") != 4) exit 1
+                for (j = 1; j <= 4; j++)
+                    if (parts[j] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || parts[j] + 0 > 255) exit 1
+            }
+        }
+    ' "$1" || return 1
     # Older installed configurations may not have this setting.
     ! grep -q '^DIRECT_SOURCE_PORTS=' "$1" ||
-        "$CLASH_DIR/lib/grouped-go/cidr-intersect" validate-direct-source-ports "$1"
+        "$CLASH_DIR/lib/asclash-helper" validate-direct-source-ports "$1"
 }
 
 save_pair() (
@@ -222,7 +242,12 @@ save_pair() (
         result=conflict
         exit 1
     fi
-    validate_direct_source_ports "$settings_stage" || exit 1
+    validate_settings "$settings_stage" || exit 1
+    # A cached settings page from a previous build may still submit a rewritten YAML.
+    if [ -f "$CLASH_DIR/lib/native-runtime" ] && [ "$config_stage" != '-' ]; then
+        result=conflict
+        exit 1
+    fi
     if [ "$config_stage" = '-' ]; then
         mv -f "$settings_stage" "$SETTINGS_FILE" || exit 1
         result=done
@@ -261,6 +286,28 @@ if [ "${1:-}" = config-revision ]; then
     revision "$CONFIG_FILE"
     exit $?
 fi
+# Convert only a dedicated editor scratch file. No validation downloads,
+# service calls, configuration commits or changes to the active runtime.
+if [ "${1:-}" = preview-yaml ]; then
+    [ "$#" -eq 3 ] && valid_stage "$2" "$CONFIG_FILE" || exit 2
+    case "$2" in "$CONFIG_FILE".tmp-view-?*) ;; *) exit 2 ;; esac
+    case "$3" in local|manual|remote) ;; *) exit 2 ;; esac
+    helper="$CLASH_DIR/lib/asclash-helper"
+    tmp=$(mktemp "$CONFIG_FILE.tmp-view-XXXXXX") || exit 1
+    trap 'rm -f "$tmp"' EXIT
+    trap 'exit 1' INT TERM HUP
+    kind=$("$helper" core-config-prepare "$CLASH_BIN" "$2" "$tmp") || exit 1
+    case "$kind" in
+        meow) ;;
+        native)
+            "$helper" preview-native "$CLASH_DIR" "$2" > "$tmp" || exit 1
+            ;;
+        *) exit 1 ;;
+    esac
+    [ -s "$tmp" ] && mv -f "$tmp" "$2"
+    exit $?
+fi
+
 if [ "${1:-}" = preview-fakeip-filter ]; then
     [ "$#" -eq 4 ] || exit 2
     [ "$(cat "$CLASH_DIR/.luci-fakeip-assistant" 2>/dev/null)" = true ] || exit 2
@@ -272,7 +319,7 @@ if [ "${1:-}" = preview-fakeip-filter ]; then
     esac
     candidate="$1"
     shift
-    GOMAXPROCS=1 "$CLASH_DIR/lib/grouped-go/cidr-intersect" preview-fakeip-filter "$@" < "$candidate"
+    "$CLASH_DIR/lib/asclash-helper" preview-fakeip-filter "$@" < "$candidate"
     exit $?
 fi
 
@@ -294,7 +341,7 @@ reload_policy_matches_live() {
 # Called by asclash-reload, which already holds the source and rules locks.
 if [ "${1:-}" = verify-live-reload-policy ]; then
     [ "$#" -eq 1 ] || exit 2
-    policy=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" fake-ip-policy < "$CONFIG_FILE") || exit 1
+    policy=$("$CLASH_DIR/lib/asclash-helper" fake-ip-policy < "$CONFIG_FILE") || exit 1
     reload_policy_matches_live "$policy"
     exit $?
 fi
@@ -690,7 +737,7 @@ if [ "${1:-}" = restart-service ] || [ "${1:-}" = service-job ]; then
 fi
 
 if [ "${1:-}" = source ]; then
-    helper="$CLASH_DIR/lib/grouped-go/cidr-intersect"
+    helper="$CLASH_DIR/lib/asclash-helper"
     case "${2:-}" in
         job-status)
             [ "$#" -eq 3 ] || exit 2
@@ -742,7 +789,7 @@ if [ "${1:-}" = source ]; then
             (
                 trap '' HUP
                 case "$action" in
-                    remote|remote-download) export ASCLASH_SOURCE_JOB_STATUS="$STATUS_FILE" ;;
+                    manual|remote|remote-download) export ASCLASH_SOURCE_JOB_STATUS="$STATUS_FILE" ;;
                 esac
                 result=$("$helper" config-source "$action" < "$5" 8>&- 2>&1) && result=done
                 rm -f "$5"
@@ -751,6 +798,11 @@ if [ "${1:-}" = source ]; then
                 case "$last" in
                     "$token|queued|"*) phase="${last#*|queued|}" ;;
                     *) phase= ;;
+                esac
+                case "$action:$result" in
+                    remote-download:done|check:done) record_event downloaded ;;
+                    remote:done|remote:active-*) record_event activated ;;
+                    remote:*|remote-download:*|check:*) record_event failed ;;
                 esac
                 case "$action" in
                     manual|remote)
@@ -761,6 +813,13 @@ if [ "${1:-}" = source ]; then
                             outcome=done
                             report_phase=activated
                         fi
+                        case "$result" in
+                            active-schedule|active-draft|active-both) outcome="$result"; report_phase=activated ;;
+                            *'previous configuration restored') outcome=rolled-back ;;
+                            *'previous YAML restored'*'restart'*) outcome=rollback-service-failed ;;
+                            *'configuration rollback could not be completed'|*'could not restore previous configuration'|*'first configuration could not be removed') outcome=rollback-failed ;;
+                            service-unknown) outcome=service-unknown ;;
+                        esac
                         write_apply_report source "$report_phase" "$outcome" || :
                         ;;
                 esac
@@ -779,6 +838,8 @@ if [ "${1:-}" = source ]; then
             case "$2" in
                 profile-prepare)
                     [ "$#" -eq 3 ] && valid_stage "$3" "$CONFIG_FILE" || exit 2
+                    # Rust adds subscription headers only to the validated runtime.
+                    [ ! -f "$CLASH_DIR/lib/native-runtime" ] || exit 0
                     prepared=$(mktemp "$CONFIG_FILE.tmp-profile-XXXXXX") || exit 1
                     trap 'rm -f "$prepared"' EXIT
                     "$helper" config-source profile-prepare < "$3" > "$prepared" && mv -f "$prepared" "$3"
@@ -793,7 +854,18 @@ if [ "${1:-}" = source ]; then
                 tick)
                     [ "$#" -eq 2 ] || exit 2
                     source_tick_due || exit 0
-                    exec "$helper" config-source "$2"
+                    attempt=/tmp/asclash-config-source-attempt.json
+                    before=$(cat "$attempt" 2>/dev/null) || before=
+                    "$helper" config-source "$2"
+                    rc=$?
+                    if [ "$rc" != 0 ]; then
+                        record_event failed
+                    elif [ -s "$attempt" ] && [ "$before" != "$(cat "$attempt")" ]; then
+                        case "$(jsonfilter -i "$attempt" -e '@.result')" in
+                            updated|unchanged) record_event downloaded; record_event activated ;;
+                        esac
+                    fi
+                    exit "$rc"
                     ;;
             esac
             ;;
@@ -872,11 +944,11 @@ case "${1:-}" in
         ;;
     check-reload-policy)
         [ "$#" -eq 2 ] && valid_stage "$2" "$CONFIG_FILE" || exit 2
-        helper="$CLASH_DIR/lib/grouped-go/cidr-intersect"
+        helper="$CLASH_DIR/lib/asclash-helper"
         . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
         asclash_dns_spec "$2" >/dev/null || exit $?
-        previous=$(GOMAXPROCS=1 GOGC=25 "$helper" fake-ip-policy < "$CONFIG_FILE") || exit 1
-        candidate=$(GOMAXPROCS=1 GOGC=25 "$helper" fake-ip-policy < "$2") || exit 1
+        previous=$("$helper" fake-ip-policy < "$CONFIG_FILE") || exit 1
+        candidate=$("$helper" fake-ip-policy < "$2") || exit 1
         [ "$previous" = "$candidate" ] || exit 3
         reload_policy_matches_live "$candidate" || exit $?
         ;;
@@ -889,7 +961,16 @@ case "${1:-}" in
             printf '%s\n' 'Configuration changed during source update' >&2
             exit 3
         fi
-        mv -f "$2" "$target"
+        mv -f "$2" "$target" || exit 1
+        # Optional, RAM-only evidence. Never fail an already committed operation.
+        marker=/tmp/asclash-operation-revision
+        rm -f "$marker"
+        if snapshot=$(mktemp "$marker.XXXXXX"); then
+            content_revision "$CONFIG_FILE" > "$snapshot" &&
+                [ "$(revision "$CONFIG_FILE")" = "$current" ] &&
+                mv -f "$snapshot" "$marker" || rm -f "$snapshot"
+        fi
+        exit 0
         ;;
     rollback-initial-source)
         [ "$#" -eq 2 ] || exit 2
@@ -912,7 +993,7 @@ case "${1:-}" in
             exit 3
         fi
         if [ "$target" = "$SETTINGS_FILE" ]; then
-            validate_direct_source_ports "$2" || exit 1
+            validate_settings "$2" || exit 1
         fi
         next=$(revision "$2") || exit 1
         if [ "$target" = "$CONFIG_FILE" ] && [ -L "$target" ]; then

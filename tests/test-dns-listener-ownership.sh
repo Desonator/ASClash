@@ -21,9 +21,13 @@ asclash_dns_socket_table ready 127.0.0.1 7874 42
     asclash_dns_preflight '0.0.0.0|127.0.0.1|1053' 2>"$CLASH_DIR/error" || rc=$?
     [ "$rc" -eq 21 ]
     grep -Fq 'reserved for WAN/DIRECT DNS' "$CLASH_DIR/error"
-    asclash_dns_preflight '192.0.2.1|192.0.2.1|1053'
+    rc=0
+    asclash_dns_preflight '192.0.2.1|192.0.2.1|1053' 2>/dev/null || rc=$?
+    [ "$rc" -eq 21 ]
     printf '%s\n' WAN_DNS_ENABLED=true DEVICE_BYPASS_DNS_PORT=1153 > "$CLASH_DIR/settings"
-    asclash_dns_preflight '127.0.0.1|127.0.0.1|1053'
+    rc=0
+    asclash_dns_preflight '127.0.0.1|127.0.0.1|1053' 2>/dev/null || rc=$?
+    [ "$rc" -eq 21 ]
     rc=0
     asclash_dns_preflight '127.0.0.1|127.0.0.1|1153' 2>/dev/null || rc=$?
     [ "$rc" -eq 21 ]
@@ -61,14 +65,14 @@ sleep() { :; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 CLASH_DIR="$work"
-mkdir -p "$work/lib/grouped-go"
-cat > "$work/lib/grouped-go/cidr-intersect" <<'PROBE'
+mkdir -p "$work/lib"
+cat > "$work/lib/asclash-helper" <<'PROBE'
 #!/bin/sh
 [ "$*" = 'dns-listener upstream 127.0.0.1 7874' ] || exit 2
-touch "${0%/lib/grouped-go/cidr-intersect}/probes"
+touch "${0%/lib/asclash-helper}/probes"
 [ "${TEST_UPSTREAM_DOWN:-0}" != 1 ]
 PROBE
-chmod +x "$work/lib/grouped-go/cidr-intersect"
+chmod +x "$work/lib/asclash-helper"
 fixture_sockets='tcp 0 0 127.0.0.1:7874 0.0.0.0:* LISTEN 80/dnsmasq
 udp 0 0 127.0.0.1:7874 0.0.0.0:* 80/dnsmasq'
 if wait_for_core_dns 127.0.0.1#7874 42; then exit 1; fi

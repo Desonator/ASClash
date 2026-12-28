@@ -143,14 +143,27 @@ sed -n '/^start_service() {/,/^}/p' "$init" > "$work/start"
 [ ! -e "$work/empty-service-published" ]
 
 api="$root/luci-app-asclash/rootfs/opt/clash/bin/asclash-api"
-mkdir -p "$work/api/bin" "$work/api/lib/grouped-go"
+mkdir -p "$work/api/bin" "$work/api/lib"
 sed '/^validate_encoded_segment()/,$d' "$api" | sed "s@/opt/clash@$work/api@g" > "$work/api/probe"
 printf '%s\n' 'WAN_DNS_ENABLED=true' > "$work/api/settings"
-cat > "$work/api/lib/grouped-go/cidr-intersect" <<'SH'
+cat > "$work/api/lib/asclash-helper" <<'SH'
 #!/bin/sh
 case "$2" in
     config) printf '%s\n' '0.0.0.0|127.0.0.1|7874' ;;
-    diagnostics) printf '%s\n' "$3" "$4" "$5" ;;
+    diagnostics)
+        if [ "${FULL_REPORT:-0}" = 1 ]; then
+            printf 'target|main|%s\ntarget|core|%s\ntarget|wan|%s\n' "$3" "$4" "$5"
+        else
+            printf '%s\n' "$3" "$4" "$5"
+        fi ;;
+    upstream-health)
+        echo "$3:$4" >> "$calls"
+        case "${TEST_HEALTH:-healthy}:$4" in
+            errors:5353) echo failed ;;
+            errors:7874) exit 1 ;;
+            errors:1053) echo junk ;;
+            *) echo healthy ;;
+        esac ;;
     *) exit 2 ;;
 esac
 SH
@@ -168,9 +181,30 @@ case "$3" in
     *) exit 2 ;;
 esac
 SH
-chmod +x "$work/api/lib/grouped-go/cidr-intersect" "$work/api/bin/clash-rules" "$work/api/bin/uci"
+chmod +x "$work/api/lib/asclash-helper" "$work/api/bin/clash-rules" "$work/api/bin/uci"
 export PATH="$work/api/bin:$PATH"
 [ "$(sh "$work/api/probe" dns-diagnostics)" = "$(printf '%s\n' '192.168.1.1:5353' '127.0.0.1:7874' '192.168.1.1:1053')" ]
 [ "$(TEST_MAIN_DISABLED=1 sh "$work/api/probe" dns-diagnostics | head -n 1)" = disabled ]
 if sh "$work/api/probe" dns-diagnostics 192.0.2.10; then exit 1; fi
+export calls="$work/api/probed"
+cat > "$work/api/.dns_backup" <<'DNS'
+DNS_SUPPRESSED_SERVER=127.0.0.1#5053
+DNS_SUPPRESSED_SERVER=127.0.0.1#5053
+DNS_SUPPRESSED_SERVER=192.0.2.10#53
+DNS_SUPPRESSED_SERVER=127.0.0.1#99999
+DNS_SUPPRESSED_SERVER=127.0.0.1#5054
+DNS_SUPPRESSED_SERVER=127.0.0.1#5055
+DNS_SUPPRESSED_SERVER=127.0.0.1#5056
+DNS_SUPPRESSED_SERVER=127.0.0.1#5057
+DNS
+FULL_REPORT=1 sh "$work/api/probe" dns-diagnostics > "$work/report"
+# A restored server is never a separate diagnostic target, even on loopback.
+printf '%s\n' 127.0.0.1:7874 192.168.1.1:1053 192.168.1.1:5353 > "$work/expected-probes"
+LC_ALL=C sort "$calls" | diff -u "$work/expected-probes" -
+if grep -Eq 'saved|505[3-7]' "$work/report"; then exit 1; fi
+for name in main core wan; do grep -Fxq "upstream|$name|healthy" "$work/report"; done
+FULL_REPORT=1 TEST_HEALTH=errors sh "$work/api/probe" dns-diagnostics > "$work/report"
+grep -Fxq 'upstream|main|failed' "$work/report"
+grep -Fxq 'upstream|core|unknown' "$work/report"
+grep -Fxq 'upstream|wan|unknown' "$work/report"
 echo 'WAN DNS listener ownership and preservation during WAN transition passed.'

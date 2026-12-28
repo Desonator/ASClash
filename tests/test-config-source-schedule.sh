@@ -5,7 +5,7 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export work
-mkdir -p "$work/crontabs" "$work/clash/lib/grouped-go" "$work/bin"
+mkdir -p "$work/crontabs" "$work/clash/lib" "$work/bin"
 export PATH="$work/bin:$PATH"
 
 sed -e "s|^CLASH_DIR=/opt/clash$|CLASH_DIR=$work/clash|" \
@@ -42,14 +42,15 @@ if [ -f "$work/fail-cron-once" ]; then
     exit 1
 fi
 EOF
-cat > "$work/clash/lib/grouped-go/cidr-intersect" <<'EOF'
+cat > "$work/clash/lib/asclash-helper" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$work/ticks"
 case "${ASCLASH_SOURCE_JOB_STATUS:-}" in
+    */source.status-partial) echo active-schedule >&2; exit 1 ;;
     */source.status-first) printf '%s\n' 'first|queued|validated' > "$ASCLASH_SOURCE_JOB_STATUS" ;;
 esac
 EOF
-chmod +x "$work/bin/"* "$work/clash/lib/grouped-go/cidr-intersect"
+chmod +x "$work/bin/"* "$work/clash/lib/asclash-helper"
 
 cron="$work/crontabs/root"
 state="$work/clash/.config-source.json"
@@ -125,6 +126,12 @@ before=$(wc -l < "$work/restarts")
 sh "$work/worker" source sync-cron
 [ "$(wc -l < "$work/restarts")" -eq "$((before + 1))" ]
 [ ! -e "$work/asclash-source-cron.retry" ]
+
+stage="$work/clash/settings.tmp-partial"
+echo '{}' > "$stage"
+sh "$work/worker" source start partial remote "$stage"
+flock "$work/asclash-config-source.flock" true
+grep -Fq '|source|activated|active-schedule|' "$work/apply-last"
 
 printf 'expired|done\n' > "$work/source.status-expired"
 touch -t 200001010000 "$work/source.status-expired"

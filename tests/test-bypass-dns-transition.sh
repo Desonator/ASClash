@@ -8,7 +8,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-"${GO_BIN:-go}" build -o "$work/query" "$root/tests/helpers/device-bypass-dns-query.go"
+install -m 755 "$root/tests/helpers/device-bypass-dns-query.py" "$work/query"
 cat > "$work/rules" <<'EOF'
 #!/bin/sh
 case "$*" in

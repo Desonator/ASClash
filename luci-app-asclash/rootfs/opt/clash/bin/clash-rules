@@ -7,6 +7,10 @@
 # 2. Explicit Mode: Proxies traffic ONLY from specified interfaces (e.g., LAN bridge).
 
 CONFIG_FILE="/opt/clash/config.yaml"
+if [ -f /opt/clash/lib/native-runtime ]; then
+    . /opt/clash/lib/asclash-core-paths.sh || exit 1
+    CONFIG_FILE=$(asclash_active_config /opt/clash) || exit 1
+fi
 firewall_config_snapshot=""
 DEVICE_BYPASS_DNS_PORT=1053
 SETTINGS_FILE="/opt/clash/settings"
@@ -38,6 +42,7 @@ AUTO_DETECT_WAN="true"
 BLOCK_QUIC="true"
 FORCE_DNS_REDIRECT="false"
 BLOCK_ENCRYPTED_DNS="false"
+ENCRYPTED_DNS_EXEMPT_IPS=""
 FORCE_DNS_REDIRECT_ACTIVE="false"
 TUN_STACK="system"
 DETECTED_LAN=""
@@ -156,7 +161,7 @@ prepare_nft_set_update() {
     nft_full_reason=live-shape-changed
     [ "${current%% *}" = "$live" ] || return 6
     nft_full_reason=set-plan-unsupported
-    GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-set-update "$shape" \
+    "$helper" plan-nft-set-update "$shape" \
         "$stage/delta" /proc/meminfo "$digests" "$generation" \
         < "$stage/transaction" > "$stage/digests" || rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
@@ -454,6 +459,7 @@ load_all_settings_once() {
             "BLOCK_QUIC") BLOCK_QUIC="$value" ;;
             "FORCE_DNS_REDIRECT") FORCE_DNS_REDIRECT="$value" ;;
             "BLOCK_ENCRYPTED_DNS") BLOCK_ENCRYPTED_DNS="$value" ;;
+            "ENCRYPTED_DNS_EXEMPT_IPS") ENCRYPTED_DNS_EXEMPT_IPS="$value" ;;
             "DEVICE_BYPASS_DNS_PORT") DEVICE_BYPASS_DNS_PORT="${value:-1053}" ;;
             "TUN_STACK") TUN_STACK="$value" ;;
             "DETECTED_LAN") DETECTED_LAN="$value" ;;
@@ -851,8 +857,8 @@ resolve_domain() {
     done
     [ "$ipv6_hint" = true ] || return 1
     # Buffer the bounded subprocess result so a timed-out lookup publishes no addresses.
-    resolved_ips=$(GOMAXPROCS=1 GOGC=25 run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" \
-        "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
+    resolved_ips=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" \
+        "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/asclash-helper}" \
         proxy-dns-ipv4 "$domain" "$fake_range") || return 1
     [ -z "$resolved_ips" ] || printf '%s\n' "$resolved_ips"
 }
@@ -871,6 +877,10 @@ extract_proxy_providers() {
 
 # Function to get base directory for proxy-providers paths
 get_providers_base_dir() {
+    if [ "$CONFIG_FILE" = /tmp/clash/.native-runtime.yaml ]; then
+        echo /opt/clash
+        return 0
+    fi
     local config_dir=$(dirname "$CONFIG_FILE")
     echo "$config_dir"
 }
@@ -884,7 +894,7 @@ extract_servers_from_subscription() {
         return $?
     fi
     shift 2
-    GOMAXPROCS=1 GOGC=25 profile_run config_parse "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
+    profile_run config_parse "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/asclash-helper}" \
         read-proxy-subscription-servers "$@" < "$file_path"
 }
 
@@ -1592,7 +1602,7 @@ EOF
 
     local rules_started rules_rc artifacts_started
     [ -z "$ASCLASH_PROFILE_FILE" ] || rules_started=$(profile_now_ms)
-    # The Go snapshot contains only grouped rules eligible for proxying.
+    # The Rust snapshot contains only grouped rules eligible for proxying.
     printf '%s\n' "$rules" | while IFS='|' read -r operand_spec network ports action; do
         [ -n "$operand_spec" ] || continue
         rule_hash=$(printf '%s|%s|%s|proxy' "$operand_spec" "$network" "$ports" | md5sum) || exit 1
@@ -1726,7 +1736,7 @@ EOF
 
     local finalized_dir finalized_summary finalized_set
     finalized_dir=$(mktemp -d /tmp/clash/.grouped-finalize.XXXXXX) || { [ -z "$auto_temp" ] || rm -f "$auto_temp"; return 1; }
-    if ! profile_run grouped_finalize_go /opt/clash/lib/grouped-go/cidr-intersect finalize-grouped /tmp/clash "$finalized_dir" "$auto_file"; then
+    if ! profile_run grouped_finalize_helper /opt/clash/lib/asclash-helper finalize-grouped /tmp/clash "$finalized_dir" "$auto_file"; then
         [ -z "$auto_temp" ] || rm -f "$auto_temp"
         rm -rf "$finalized_dir"
         warn "Could not finalize grouped CIDR artifacts"
@@ -1867,14 +1877,14 @@ prepare_grouped_text_ipcidr() {
     before=$("$hash" < "$1") || return 1
     case "$2:$1" in
         ipcidr:*.mrs)
-            extract_ipv4_cidr_from_rule_provider_file "$1" ipcidr uncached "$hash" "$before" grouped-go || return 1
+            extract_ipv4_cidr_from_rule_provider_file "$1" ipcidr uncached "$hash" "$before" grouped-helper || return 1
             ;;
         classical:*)
-            prepare_grouped_ipcidr_file "$1" grouped_provider_prepare_classical_go \
+            prepare_grouped_ipcidr_file "$1" grouped_provider_prepare_classical_helper \
                 prepare-verified-provider "$2" "$hash" "${before%% *}" || return 1
             ;;
         *)
-            prepare_grouped_ipcidr_file "$1" grouped_provider_prepare_go \
+            prepare_grouped_ipcidr_file "$1" grouped_provider_prepare_helper \
                 prepare-verified-provider "$2" "$hash" "${before%% *}" || return 1
             ;;
     esac
@@ -1883,10 +1893,10 @@ prepare_grouped_text_ipcidr() {
 }
 
 prepare_grouped_ipcidr_file() {
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect input="$1" stage="$2"
+    local helper=/opt/clash/lib/asclash-helper input="$1" stage="$2"
     shift 2
     [ -x "$helper" ] || return 1
-    GOMAXPROCS=1 profile_run "$stage" run_grouped_renderer_stage \
+    profile_run "$stage" run_grouped_renderer_stage \
         sh -c 'helper=$1; input=$2; shift 2; exec "$helper" "$@" < "$input"' sh "$helper" "$input" "$@"
 }
 
@@ -1912,11 +1922,11 @@ run_grouped_nft_batch() (
 )
 
 render_grouped_port_nft_batch() {
-    local batch="$1" udp_mark="$2" helper=/opt/clash/lib/grouped-go/cidr-intersect
+    local batch="$1" udp_mark="$2" helper=/opt/clash/lib/asclash-helper
     [ -x "$helper" ] || return 1
     (
         ulimit -f 8192 &&
-        GOMAXPROCS=1 profile_run grouped_nft_render_go run_grouped_renderer_stage \
+        profile_run grouped_nft_render_helper run_grouped_renderer_stage \
             "$helper" render-grouped /tmp/clash "$MARK_TPROXY" "$udp_mark"
     ) > "$batch" && [ -s "$batch" ]
 }
@@ -2185,16 +2195,16 @@ extract_ipv4_cidr_from_rule_provider_file() {
                 parse_file="$conversion_entry"
             else
                 cache_file=$(mktemp /tmp/clash/provider_mrs.XXXXXX) || return 2
-                if [ "${6:-}" = grouped-go ]; then
+                if [ "${6:-}" = grouped-helper ]; then
                     grouped_output=$(mktemp /tmp/clash/provider_mrs_grouped.XXXXXX) || { rm -f "$cache_file"; return 2; }
-                    if ! GOMAXPROCS=1 profile_run provider_mrs_fused_go \
-                        /opt/clash/lib/grouped-go/cidr-intersect prepare-grouped-mrs "$file" "$cache_file" \
+                    if ! profile_run provider_mrs_fused_helper \
+                        /opt/clash/lib/asclash-helper prepare-grouped-mrs "$file" "$cache_file" \
                         "$conversion_hash" "${conversion_digest%% *}" > "$grouped_output"; then
                         rm -f "$cache_file" "$grouped_output"
                         return 2
                     fi
-                elif ! GOMAXPROCS=1 profile_run provider_mrs_decode_go \
-                    /opt/clash/lib/grouped-go/cidr-intersect parse-list mrs ipcidr "$file" "$cache_file" \
+                elif ! profile_run provider_mrs_decode_helper \
+                    /opt/clash/lib/asclash-helper parse-list mrs ipcidr "$file" "$cache_file" \
                     "$conversion_hash" "${conversion_digest%% *}"; then
                     rm -f "$cache_file"
                     return 2
@@ -2239,16 +2249,16 @@ extract_ipv4_cidr_from_rule_provider_file() {
             ;;
     esac
 
-    if [ "${6:-}" = grouped-go ]; then
-        local go_rc=0
+    if [ "${6:-}" = grouped-helper ]; then
+        local helper_rc=0
         if [ -n "$grouped_output" ]; then
-            cat "$grouped_output" || go_rc=$?
+            cat "$grouped_output" || helper_rc=$?
             rm -f "$grouped_output"
         else
-            prepare_grouped_ipcidr_file "$parse_file" grouped_provider_prepare_mrs_go || go_rc=$?
+            prepare_grouped_ipcidr_file "$parse_file" grouped_provider_prepare_mrs_helper || helper_rc=$?
         fi
         [ -z "${cache_file:-}" ] || rm -f "$cache_file"
-        return "$go_rc"
+        return "$helper_rc"
     fi
 
     local parse_rc=0 subcommand=extract-ipcidr
@@ -2258,7 +2268,7 @@ extract_ipv4_cidr_from_rule_provider_file() {
     else
         set -- "$subcommand"
     fi
-    prepare_grouped_ipcidr_file "$parse_file" "provider_extract_${behavior}_go" "$@" || parse_rc=$?
+    prepare_grouped_ipcidr_file "$parse_file" "provider_extract_${behavior}_helper" "$@" || parse_rc=$?
     [ -z "${cache_file:-}" ] || rm -f "$cache_file"
     return "$parse_rc"
 }
@@ -2278,8 +2288,8 @@ extract_classical_and_ipcidr_entries() {
     else
         set -- prepare-classical-and
     fi
-    if ! prepare_grouped_ipcidr_file "$file" grouped_nested_parse_go "$@"; then
-        warn "Grouped classical AND Go helper missing or failed"
+    if ! prepare_grouped_ipcidr_file "$file" grouped_nested_parse_helper "$@"; then
+        warn "Grouped classical AND Rust helper missing or failed"
         return 3
     fi
 }
@@ -2314,13 +2324,13 @@ filter_valid_provider_entries() {
 # This correctly handles cases such as 10.0.0.0/24 AND 10.0.0.5/32, and keeps
 # work proportional to the number of intervals rather than their size.
 intersect_ipv4_cidr_files() {
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect
+    local helper=/opt/clash/lib/asclash-helper
     if [ -x "$helper" ] &&
-        GOMAXPROCS=1 profile_run grouped_cidr_intersect_go run_grouped_renderer_stage \
+        profile_run grouped_cidr_intersect_helper run_grouped_renderer_stage \
             "$helper" intersect-cidr "$1" "$2"; then
         return 0
     fi
-    warn "Grouped CIDR Go helper missing or failed"
+    warn "Grouped CIDR Rust helper missing or failed"
     return 3
 }
 
@@ -2586,24 +2596,27 @@ get_lan_interface() {
         return
     fi
 
-    # First, try to use saved result
-    if [ -n "$DETECTED_LAN" ] && [ -d "/sys/class/net/$DETECTED_LAN" ]; then
-        msg "DEBUG: Using saved LAN interface: $DETECTED_LAN"
-        echo "$DETECTED_LAN"
-        return 0
+    # A former LAN bridge can still exist after netifd moved the network.
+    local bridge="" status lan_device
+    if status=$(ubus call network.interface.lan status 2>/dev/null); then
+        lan_device=$(printf '%s\n' "$status" | jsonfilter -e '@.l3_device' 2>/dev/null) || lan_device=""
+        case "$lan_device" in
+            ''|lo|clash-tun|*[!a-zA-Z0-9_.-]*) ;;
+            *) [ ! -d "/sys/class/net/$lan_device" ] || { echo "$lan_device"; return 0; } ;;
+        esac
     fi
-
-    # Fallback to detection if saved result is invalid
-    msg "DEBUG: Saved LAN interface not found or invalid, detecting..."
-    local bridge=""
 
     # Check UCI configuration
     if command -v uci >/dev/null 2>&1; then
-        local lan_device=$(uci get network.lan.device 2>/dev/null || uci get network.lan.ifname 2>/dev/null)
+        lan_device=$(uci get network.lan.device 2>/dev/null || uci get network.lan.ifname 2>/dev/null) || lan_device=""
         if [ -n "$lan_device" ] && [ -d "/sys/class/net/$lan_device" ]; then
             bridge="$lan_device"
             msg "DEBUG: LAN interface detected via UCI: $bridge"
         fi
+    fi
+
+    if [ -z "$bridge" ] && [ -n "$DETECTED_LAN" ] && [ -d "/sys/class/net/$DETECTED_LAN" ]; then
+        bridge="$DETECTED_LAN"
     fi
 
     # Check all interfaces for bridge with LAN IP
@@ -2773,7 +2786,11 @@ apply_nft_explicit_interface_mangle() {
         fi
         msg "DEBUG: Processing traffic from interfaces: $(echo "$included_interfaces" | tr '\n' ' ')"
         echo "$included_interfaces" | while IFS= read -r iface; do
-            [ -n "$iface" ] && nft add rule inet clash mangle iifname "$iface" jump CLASH_MARK
+            [ -n "$iface" ] || continue
+            nft add rule inet clash mangle iifname "$iface" jump CLASH_MARK || exit 1
+            if [ -n "$1" ]; then
+                nft add rule inet clash fakeip_scope iifname "$iface" jump fakeip_guard || exit 1
+            fi
         done
     else
         return 1
@@ -2946,8 +2963,8 @@ apply_nft_wan_intercept_exclusions() {
 
 refresh_wan_intercept_exclusions() {
     local known routes desired generation read_rc=0
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect
-    generation=$(GOMAXPROCS=1 "$helper" nft-generation) || return 1
+    local helper=/opt/clash/lib/asclash-helper
+    generation=$("$helper" nft-generation) || return 1
     known=$(wan_intercept_known_interfaces typed) || read_rc=$?
     [ "$read_rc" -ne 2 ] || return 0
     [ "$read_rc" -eq 0 ] || return 1
@@ -2955,7 +2972,7 @@ refresh_wan_intercept_exclusions() {
     routes=$(asclash_default_uplink "" all) || return 1
     desired=$(force_dns_wan_exclusions "$routes" "$known") || return 1
     [ "$known" != "$desired" ] || return 0
-    printf '%s\n' "$desired" | GOMAXPROCS=1 "$helper" apply-nft-wan-exclusions "$generation"
+    printf '%s\n' "$desired" | "$helper" apply-nft-wan-exclusions "$generation"
 }
 
 refresh_wan_exclusions_unlocked() {
@@ -3056,8 +3073,12 @@ apply_nft_dhcp_mangle() {
 apply_nft_loop_prevention_mangle() {
     # Exclude packets already marked by Clash (routing-mark: 2 → 0x0002)
     nft add rule inet clash CLASH_MARK meta mark "$MARK_CLASH_ROUTING" return
-    # Exclude packets with any high-byte mark (e.g. connmark restored by other tools)
-    nft add rule inet clash CLASH_MARK meta mark and 0xff00 != 0 return
+    # Preserve external policy on real destinations. A synthetic address
+    # belongs to the local core even when a WAN classifier ran first.
+    if [ -n "${1:-}" ]; then
+        nft add rule inet clash CLASH_MARK ip daddr "$1" meta l4proto '{ tcp, udp }' meta mark '!=' 0 counter meta mark set 0 comment asclash-fakeip-restored || return 1
+    fi
+    nft add rule inet clash CLASH_MARK meta mark and 0xff00 != 0 counter return comment asclash-external-policy || return 1
     msg "DEBUG: Loop prevention rules applied in mangle"
 }
 
@@ -3126,8 +3147,18 @@ apply_nft_marking_mangle() {
 }
 
 apply_nft_encrypted_dns_block() {
-    [ "$BLOCK_ENCRYPTED_DNS" = "true" ] || return 0
-    local lan sources source proto
+    local lan sources source proto protocols exemptions
+    case "$BLOCK_ENCRYPTED_DNS" in
+        true) protocols="tcp udp" ;;
+        tcp|udp) protocols="$BLOCK_ENCRYPTED_DNS" ;;
+        *) return 0 ;;
+    esac
+    exemptions=${ENCRYPTED_DNS_EXEMPT_IPS:-}
+    case "$exemptions" in *[!0-9.,]*|,*|*,|*,,*) return 1 ;; esac
+    exemptions=$(printf '%s' "$exemptions" | tr ',' ' ') || return 1
+    for source in $exemptions; do
+        is_valid_ip "$source" || return 1
+    done
     lan=$(AUTO_DETECT_LAN=true device_bypass_lan) || {
         warn "DoT/DoQ block skipped: could not identify the LAN interface"
         return 0
@@ -3137,13 +3168,14 @@ apply_nft_encrypted_dns_block() {
     # Respect explicit DNAT, but do not let ASClash's own TCP REDIRECT
     # hide an external DoT connection behind the local listener port.
     nft add rule inet clash encrypted_dns_block ct status dnat ct mark and "$REDIRECT_CT_BIT" == 0 return || return 1
-    for source in $sources; do
+    for source in $sources $exemptions; do
         nft add rule inet clash encrypted_dns_block iifname "$lan" ip saddr "$source" return || return 1
     done
-    for proto in tcp udp; do
+    for proto in $protocols; do
         nft add rule inet clash encrypted_dns_block iifname "$lan" meta nfproto ipv4 \
             fib daddr type unicast "$proto" dport 853 counter drop || return 1
     done
+    [ "$protocols" != udp ] || return 0
     nft add rule inet clash encrypted_dns_block iifname "$lan" meta nfproto ipv4 meta l4proto tcp \
         ct mark and "$REDIRECT_CT_BIT" != 0 ct original proto-dst 853 counter drop
 }
@@ -3188,7 +3220,7 @@ device_bypass_local_zone_ready() {
     pids=$(main_dnsmasq_listeners "$host" "" "$port") || return 1
     for pid in $pids; do
         dnsmasq_is_instance_process "$pid" "$instance" || continue
-        GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener local-zone \
+        "$CLASH_DIR/lib/asclash-helper" dns-listener local-zone \
             "$host" "$port" "${route%%/*}" >/dev/null 2>&1 || return 1
         [ "$(main_dnsmasq_instance_pid)" = "$instance" ] || return 1
         pids=$(main_dnsmasq_listeners "$host" "" "$port") || return 1
@@ -3745,8 +3777,11 @@ apply_nft_output_rules() {
     nft add rule inet clash output fib daddr type local return || return 1
     # Exclude already marked packets
     nft add rule inet clash output meta mark "$MARK_CLASH_ROUTING" return
-    nft add rule inet clash output meta mark and 0xff00 != 0 return
     nft add rule inet clash output ip daddr @direct_subnets return || return 1
+    if [ -n "$fake_ip_range" ]; then
+        nft add rule inet clash output ip daddr "$fake_ip_range" meta l4proto '{ tcp, udp }' meta mark '!=' 0 meta mark set 0 || return 1
+    fi
+    nft add rule inet clash output meta mark and 0xff00 != 0 return || return 1
 
     # Skip exclusion rules in whitelist mode
     if [ "$fake_ip_filter_mode" != "whitelist" ]; then
@@ -4036,14 +4071,14 @@ apply_nft_rules() {
 
 snapshot_nft_rollback_table() (
     local output="$1"
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect
+    local helper=/opt/clash/lib/asclash-helper
     trap 'rm -f "$output.metadata" "$output.terse"' EXIT
     trap 'exit 1' HUP INT TERM
     # The rebuild checks one nft generation across staging, capture and submit.
     # Keep counters and anonymous rule operands while filling named sets.
     command nft -a -t list table inet clash > "$output.terse" &&
         command nft -a -j -s -t list table inet clash > "$output.metadata" &&
-        GOMAXPROCS=1 GOGC=25 "$helper" write-nft-rollback-table "$output.terse" \
+        "$helper" write-nft-rollback-table "$output.terse" \
             < "$output.metadata" > "$output" || exit 1
     [ -s "$output" ]
 )
@@ -4096,7 +4131,7 @@ apply_nft_rules_impl() {
     local fake_ip_range="$2"
     local fake_ip_filter_mode="$3"
     local nft_rebuild_dir nft_rebuild_batch file commit_rc=0 prepare_rc=0 stage_rc=0
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect
+    local helper=/opt/clash/lib/asclash-helper
     local device_bypass_sources="" device_bypass_interface=""
     local nft_rebuild_replace_table=false generation required tables classify="" delta=false expected_generation
     local nft_full_reason=no-live-table suspend_device_bypass=false nft_rebuild_table_handle="" set_flushes=""
@@ -4162,14 +4197,14 @@ apply_nft_rules_impl() {
                         : > "$nft_rebuild_dir/staged"
                     fi
                 } 3>&1 1>&4 |
-                    GOMAXPROCS=1 GOGC=25 "$helper" stage-nft-rebuild /proc/meminfo ${classify:+"$classify"} > "$nft_rebuild_batch"
+                    "$helper" stage-nft-rebuild /proc/meminfo ${classify:+"$classify"} > "$nft_rebuild_batch"
             } 4>&1 || stage_rc=$?
             # Commit fw4 hook changes with inet clash in one transaction.
             if [ "$stage_rc" -eq 0 ] && [ -e "$nft_rebuild_dir/staged" ] &&
                [ ! -e "$nft_failure_file" ] &&
                { [ ! -s "$nft_rebuild_dir/grouped-message" ] ||
                  stage_rebuild_bypass_sets "$nft_rebuild_dir" "$server_ips"; }; then
-                if ! GOMAXPROCS=1 GOGC=25 "$helper" nft-rebuild-shape < "$nft_rebuild_batch" > "$nft_rebuild_dir/shape" 2>/dev/null; then
+                if ! "$helper" nft-rebuild-shape < "$nft_rebuild_batch" > "$nft_rebuild_dir/shape" 2>/dev/null; then
                     rm -f "$nft_rebuild_dir/shape"
                 fi
                 if [ -n "$classify" ] && [ "$nft_rebuild_replace_table" = true ] && [ -s "$nft_rebuild_dir/shape" ] &&
@@ -4191,7 +4226,7 @@ apply_nft_rules_impl() {
                 if [ "$delta" = false ] && [ "$prepare_rc" -eq 0 ]; then
                     profile_nft_path full "$nft_full_reason"
                     if { [ -z "$set_flushes" ] || printf '%s\n' "$set_flushes"; } > "$nft_rebuild_dir/compact" &&
-                       GOMAXPROCS=1 GOGC=25 "$helper" compact-nft-rebuild \
+                       "$helper" compact-nft-rebuild \
                            < "$nft_rebuild_batch" >> "$nft_rebuild_dir/compact" &&
                        mv -f "$nft_rebuild_dir/compact" "$nft_rebuild_batch" &&
                        required=$(nft_rebuild_memory_required "$nft_rebuild_batch"); then
@@ -4214,7 +4249,7 @@ apply_nft_rules_impl() {
                         if [ "$delta" = true ]; then
                             profile_nft_path sets changed
                             profile_run firewall_nft_commit submit_requested_list_batch \
-                                env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+                                "$helper" apply-nft-set-update "$generation" \
                                 < "$nft_rebuild_batch" || commit_rc=$?
                         else
                             profile_run firewall_nft_commit submit_requested_list_batch command nft -f "$nft_rebuild_batch" || commit_rc=$?
@@ -4288,8 +4323,8 @@ stage_rebuild_bypass_sets() {
 
 verify_live_grouped_policy() {
     local dir="$1" batch="$2" parent="$3" expected_generation="${4:-}" text_snapshot=""
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect generation after rc=0
-    generation=$(GOMAXPROCS=1 "$helper" nft-generation) || return 1
+    local helper=/opt/clash/lib/asclash-helper generation after rc=0
+    generation=$("$helper" nft-generation) || return 1
     # For a rebuild the preceding bulk transaction must be the only writer.
     if [ -n "$expected_generation" ]; then
         [ "$generation" = "$expected_generation" ] || return 1
@@ -4301,14 +4336,14 @@ verify_live_grouped_policy() {
         text_snapshot="$dir/live-policy.text"
     fi
     if [ -n "$expected_generation" ]; then
-        GOMAXPROCS=1 GOGC=25 "$helper" confirm-grouped-rebuild "$batch" \
+        "$helper" confirm-grouped-rebuild "$batch" \
             "$FAKEIP_WHITELIST_IPS_FILE" "$text_snapshot" "$dir/expected-direct" "$dir/expected-proxy" \
             < "$dir/live-policy" > "$parent" || rc=$?
     else
-        GOMAXPROCS=1 GOGC=25 "$helper" verify-live-grouped-policy "$batch" \
+        "$helper" verify-live-grouped-policy "$batch" \
             "$FAKEIP_WHITELIST_IPS_FILE" "$parent" "$text_snapshot" < "$dir/live-policy" || rc=$?
     fi
-    after=$(GOMAXPROCS=1 "$helper" nft-generation) || return 1
+    after=$("$helper" nft-generation) || return 1
     [ "$after" = "$generation" ] || return 1
     return "$rc"
 }
@@ -4405,6 +4440,30 @@ build_nft_rules() {
         nft add rule inet clash mangle_prerouting meta nfproto ipv4 udp dport 443 return || return 1
         nft add rule inet clash dnat_prerouting meta nfproto ipv4 udp dport 443 jump mangle || return 1
     fi
+    if [ -n "$fake_ip_range" ]; then
+        # Run the same eligibility checks once, after normal mangle/mark
+        # restoration but before REDIRECT. Deferred QUIC stays post-DNAT.
+        nft add chain inet clash fakeip_prerouting '{ type filter hook prerouting priority -145; policy accept; }' || return 1
+        nft add rule inet clash mangle_prerouting ip daddr "$fake_ip_range" return || return 1
+        if [ "$BLOCK_QUIC" = true ]; then
+            nft add rule inet clash fakeip_prerouting udp dport 443 return || return 1
+        fi
+        nft add rule inet clash fakeip_prerouting ip daddr "$fake_ip_range" jump mangle || return 1
+        # A source-based policy can still select another table regardless
+        # of fwmark. Never forward synthetic destinations to that uplink.
+        nft add chain inet clash fakeip_forward '{ type filter hook forward priority -151; policy accept; }' || return 1
+        nft add chain inet clash fakeip_output '{ type filter hook output priority -95; policy accept; }' || return 1
+        nft add chain inet clash fakeip_scope || return 1
+        nft add chain inet clash fakeip_guard || return 1
+        nft add rule inet clash fakeip_forward ip daddr "$fake_ip_range" ct direction original jump fakeip_scope || return 1
+        nft add rule inet clash fakeip_output ip daddr "$fake_ip_range" ct direction original jump fakeip_guard || return 1
+        nft add rule inet clash fakeip_guard ct status dnat return || return 1
+        nft add rule inet clash fakeip_guard oifname lo return || return 1
+        nft add rule inet clash fakeip_guard oifname clash-tun return || return 1
+        # Forwarded packets have an ingress interface. Local OUTPUT has none.
+        nft add rule inet clash fakeip_guard meta iif != 0 counter drop comment asclash-fakeip-blocked-lan || return 1
+        nft add rule inet clash fakeip_guard counter drop comment asclash-fakeip-blocked-router || return 1
+    fi
     nft add rule inet clash mangle_prerouting jump mangle || return 1
     # Defer local classification until after DNAT so an unreachable TUN
     # route cannot interrupt a connection that fw4 would redirect.
@@ -4489,6 +4548,16 @@ build_nft_rules() {
                 apply_nft_wan_intercept_exclusions || return 1
             fi
             apply_nft_interface_exclusion_mangle "$excluded_interfaces" || return 1
+            if [ -n "$fake_ip_range" ]; then
+                if [ "${AUTO_DETECT_WAN:-false}" = true ]; then
+                    nft add rule inet clash fakeip_scope iifname @wan_intercept_exclusions return || return 1
+                fi
+                local excluded
+                for excluded in $excluded_interfaces; do
+                    nft add rule inet clash fakeip_scope iifname "$excluded" return || return 1
+                done
+                nft add rule inet clash fakeip_scope jump fakeip_guard || return 1
+            fi
             nft add rule inet clash mangle jump CLASH_MARK
 
             # In exclude mode, we also need to process locally generated traffic
@@ -4503,7 +4572,7 @@ build_nft_rules() {
     # CIDR matches must leave services on the router reachable on every port.
     nft add rule inet clash CLASH_MARK fib daddr type local return || return 1
     # Apply common exclusion and marking rules
-    apply_nft_loop_prevention_mangle
+    apply_nft_loop_prevention_mangle "$fake_ip_range" || return 1
     apply_nft_quic_blocking_mangle || return 1
 
     # Skip exclusion rules in whitelist mode
@@ -4517,7 +4586,7 @@ build_nft_rules() {
     fi
 
     # A previous routing decision takes precedence over every classifier.
-    nft add rule inet clash CLASH_MARK meta mark '!=' 0 return || return 1
+    nft add rule inet clash CLASH_MARK meta mark '!=' 0 counter return comment asclash-external-policy || return 1
 
     # Apply grouped provider/port rules after service, reserved-network and
     # proxy-server exclusions so those returns always take precedence.
@@ -4547,25 +4616,25 @@ live_nft_set_digest() (
     snapshot=$(mktemp /tmp/clash/.nft-set.XXXXXX) || exit 1
     trap 'rm -f "$snapshot" "$snapshot.text"' EXIT
     trap 'exit 1' HUP INT TERM
-    generation=$(GOMAXPROCS=1 "$helper" nft-generation) || exit 1
+    generation=$("$helper" nft-generation) || exit 1
     nft -j -a -s -t list set inet clash "$name" > "$snapshot" || exit 1
     if ! grep -Eq '"auto-merge"[[:space:]]*:' "$snapshot"; then
         text_snapshot="$snapshot.text"
         nft -a -s -t list set inet clash "$name" > "$text_snapshot" || exit 1
     fi
-    digest=$(GOMAXPROCS=1 GOGC=25 "$helper" live-nft-set-digest "$name" "$text_snapshot" "$expected" < "$snapshot") ||
+    digest=$("$helper" live-nft-set-digest "$name" "$text_snapshot" "$expected" < "$snapshot") ||
         exit 1
-    after=$(GOMAXPROCS=1 "$helper" nft-generation) || exit 1
+    after=$("$helper" nft-generation) || exit 1
     [ "$after" = "$generation" ] && printf '%s\n' "$digest"
 )
 
 proxy_servers_live_digest() {
-    live_nft_set_digest proxy_servers "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" "${1:-}"
+    live_nft_set_digest proxy_servers "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/asclash-helper}" "${1:-}"
 }
 
 replace_proxy_servers() (
     local work generation live_digest submit_rc=0
-    local helper="${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}"
+    local helper="${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/asclash-helper}"
     local live_digest_file="${PROXY_SERVERS_APPLIED_FILE}.nft-digest"
     work=$(mktemp -d "${PROXY_SERVERS_APPLIED_FILE}.XXXXXX") || exit 1
     trap 'rm -rf "$work"' EXIT
@@ -4594,7 +4663,7 @@ replace_proxy_servers() (
         exit 1
     fi
     if [ -s "$work/transaction" ]; then
-        profile_run proxy_nft_commit env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+        profile_run proxy_nft_commit "$helper" apply-nft-set-update "$generation" \
             < "$work/transaction" || submit_rc=$?
     fi
     if [ "$submit_rc" -ne 0 ]; then
@@ -5282,19 +5351,19 @@ fakeip_whitelist_digest() {
 
 verify_live_fakeip_whitelist() (
     local snapshot text_snapshot="" generation after
-    local helper="${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}"
+    local helper="${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/asclash-helper}"
     snapshot=$(mktemp /tmp/clash/.fakeip-readback.XXXXXX) || exit 1
     trap 'rm -f "$snapshot" "$snapshot.text"' EXIT
     trap 'exit 1' HUP INT TERM
-    generation=$(GOMAXPROCS=1 "$helper" nft-generation) || exit 1
+    generation=$("$helper" nft-generation) || exit 1
     nft -a -j -s -t list set inet clash fakeip_whitelist > "$snapshot" || exit 1
     if ! grep -Eq '"auto-merge"[[:space:]]*:' "$snapshot"; then
         text_snapshot="$snapshot.text"
         nft -a -s -t list set inet clash fakeip_whitelist > "$text_snapshot" || exit 1
     fi
-    GOMAXPROCS=1 GOGC=25 "$helper" verify-live-fakeip-whitelist \
+    "$helper" verify-live-fakeip-whitelist \
         "$FAKEIP_WHITELIST_IPS_FILE" "$text_snapshot" < "$snapshot" || exit 1
-    after=$(GOMAXPROCS=1 "$helper" nft-generation) || exit 1
+    after=$("$helper" nft-generation) || exit 1
     [ "$after" = "$generation" ]
 )
 
@@ -5305,13 +5374,13 @@ plan_nft_ipv4_set_update() {
         text_snapshot="$stage/set.text"
         nft -a -s -t list set inet clash "$name" > "$text_snapshot" || return 1
     fi
-    GOMAXPROCS=1 GOGC=25 "$helper" plan-nft-ipv4-set-update "$name" "$entries" "$text_snapshot" \
+    "$helper" plan-nft-ipv4-set-update "$name" "$entries" "$text_snapshot" \
         < "$stage/set.json" > "$stage/transaction"
 }
 
 apply_fakeip_whitelist_replacement() (
     local entries="$1" stage generation submit_rc=0
-    local helper="${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}"
+    local helper="${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/asclash-helper}"
     bypass_set_memory_available "$entries" || exit 75
     stage=$(mktemp -d /tmp/clash/.fakeip-whitelist.XXXXXX) || exit 1
     trap 'rm -rf "$stage"' EXIT
@@ -5324,7 +5393,7 @@ apply_fakeip_whitelist_replacement() (
        ! mv -f "$FAKEIP_WHITELIST_DIGEST_FILE" "$stage/previous-whitelist"; then
         exit 1
     fi
-    profile_run plain_nft env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+    profile_run plain_nft "$helper" apply-nft-set-update "$generation" \
         < "$stage/transaction" || submit_rc=$?
     if [ "$submit_rc" -gt 128 ]; then
         warn "Fake-IP whitelist nft submission was interrupted; active set contents are unconfirmed"
@@ -6292,7 +6361,7 @@ verify_live_empty_grouped_policy() (
     trap 'rm -f "$snapshot"' EXIT
     trap 'exit 1' HUP INT TERM
     nft -j -s -t list table inet clash > "$snapshot" || exit 1
-    GOMAXPROCS=1 GOGC=25 "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
+    "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/asclash-helper}" \
         verify-empty-grouped-policy < "$snapshot"
 )
 
@@ -6337,7 +6406,7 @@ finalize_grouped_list_diagnostics() {
 # operation before it applies a partial firewall configuration.
 # Use a single worker and earlier garbage collection for large DIRECT lists.
 prepare_firewall_config_snapshot() {
-    local helper="${1:-/opt/clash/lib/grouped-go/cidr-intersect}" stage="" parse_rc=0
+    local helper="${1:-/opt/clash/lib/asclash-helper}" stage="" parse_rc=0
     local report_mode="${2:-report}"
     local parser_state=blocked parser_reason="" parser_error="" timestamp
     local report="/tmp/clash/asclash-config-parser.txt" report_tmp="/tmp/clash/asclash-config-parser.txt.$$"
@@ -6355,10 +6424,10 @@ prepare_firewall_config_snapshot() {
         parser_reason=stage-unavailable
     elif ! cp "$CONFIG_FILE" "$stage/source"; then
         parser_reason=config-copy-failed
-    elif GOMAXPROCS=1 GOGC=25 profile_run firewall_config_go "$helper" read-firewall-config \
+    elif profile_run firewall_config_helper "$helper" read-firewall-config \
         "$stage" "${SETTINGS_FILE:-}" "" /tmp/clash/direct-subnets.prepared < "$stage/source" 2>"$stage/parser-error"; then
         if cmp -s "$CONFIG_FILE" "$stage/source"; then
-            parser_state=go
+            parser_state=helper
         else
             parser_state=blocked
             parser_reason=config-changed
@@ -6394,11 +6463,11 @@ prepare_firewall_config_snapshot() {
         fi
     fi
 
-    if [ "$parser_state" = go ]; then
+    if [ "$parser_state" = helper ]; then
         firewall_config_snapshot="$stage"
     else
         [ -z "$stage" ] || rm -rf "$stage"
-        warn "Go firewall config snapshot unavailable ($parser_reason); firewall update canceled"
+        warn "Rust firewall config snapshot unavailable ($parser_reason); firewall update canceled"
         return 1
     fi
 }
@@ -6407,7 +6476,7 @@ prepare_firewall_config_snapshot() {
 # Capture the live policy too: cached digests alone cannot detect an fw4
 # reload or changes made by another program.
 grouped_nft_generation() {
-    GOMAXPROCS=1 /opt/clash/lib/grouped-go/cidr-intersect "$1"
+    /opt/clash/lib/asclash-helper "$1"
 }
 
 capture_live_grouped_evidence() {
@@ -6415,7 +6484,7 @@ capture_live_grouped_evidence() {
     before=$(grouped_nft_generation nft-generation) || return 1
     [ -z "$expected" ] || [ "$before" = "$expected" ] || return 1
     nft -a -j -s -t list table inet clash > "$output.metadata" &&
-        GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect capture-live-nft-policy \
+        /opt/clash/lib/asclash-helper capture-live-nft-policy \
             < "$output.metadata" > "$output" || return 1
     rm -f "$output.metadata" || return 1
     after=$(grouped_nft_generation nft-generation) || return 1
@@ -6424,7 +6493,7 @@ capture_live_grouped_evidence() {
 
 verify_grouped_refresh_snapshot() {
     local stage="$1" text_snapshot="$2"
-    GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect verify-live-grouped-policy \
+    /opt/clash/lib/asclash-helper verify-live-grouped-policy \
         "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" "$stage/clash-before" "$text_snapshot" < "$stage/live-policy"
 }
 
@@ -6506,7 +6575,7 @@ capture_grouped_refresh_policy() (
 
 grouped_atomic_refresh_enabled() {
     [ "${ASCLASH_GROUPED_ATOMIC_REFRESH:-true}" = true ] &&
-        [ -x /opt/clash/lib/grouped-go/cidr-intersect ]
+        [ -x /opt/clash/lib/asclash-helper ]
 }
 
 changed_firewall_policy_components() {
@@ -6649,7 +6718,7 @@ core_listeners_ready() {
         }
     ' || return 1
     # netstat shows the local address but cannot confirm interface binding.
-    printf '%s\n' "$sockets" | GOMAXPROCS=1 GOGC=25 /opt/clash/lib/grouped-go/cidr-intersect core-ipv4-listeners \
+    printf '%s\n' "$sockets" | /opt/clash/lib/asclash-helper core-ipv4-listeners \
         "$core_pid" "${tcp_port:-0}" "${udp_port:-0}" "$transparent"
 }
 
@@ -6715,7 +6784,7 @@ confirm_start_dns_policy() (
 # a failure returns 1 so the previous policy stays active for a retry.
 try_grouped_refresh_transaction() (
     local whitelist_digest="$1" source_digest="$2"
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect
+    local helper=/opt/clash/lib/asclash-helper
     local batch=/tmp/clash/fakeip_port_groups.nft stage checksum udp_mark="$MARK_TPROXY" expected_generation
     local whitelist_entries=/dev/null generation set_only=false
     fallback() {
@@ -6774,7 +6843,7 @@ try_grouped_refresh_transaction() (
         fi
         [ -s "$stage/transaction" ] || expected_generation="$generation"
     else
-        if ! GOMAXPROCS=1 GOGC=25 "$helper" grouped-refresh-batch "$batch" "$stage/next" "$stage/clash-before" > "$stage/transaction"; then
+        if ! "$helper" grouped-refresh-batch "$batch" "$stage/next" "$stage/clash-before" > "$stage/transaction"; then
             warn "Could not prepare grouped refresh from live rules; keeping active nftables rules"
             exit 1
         fi
@@ -6805,7 +6874,7 @@ try_grouped_refresh_transaction() (
     local submit_rc=0
     if [ -s "$stage/transaction" ]; then
         if [ "$set_only" = true ]; then
-            profile_run grouped_nft_atomic env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+            profile_run grouped_nft_atomic "$helper" apply-nft-set-update "$generation" \
                 < "$stage/transaction" || submit_rc=$?
         else
             profile_run grouped_nft_atomic nft -f "$stage/transaction" || submit_rc=$?
@@ -7118,6 +7187,104 @@ run_requested_update() {
     [ "$phase" != failed ]
 }
 
+# Query the kernel FIB without sending packets or changing routes. Never
+# return a neighbour address or raw ip output to the diagnostics report.
+client_route_lookup() {
+    local result
+    result=$(ip -4 route get "$1" from "$2" iif "$3" mark "$4" 2>/dev/null) || {
+        echo unknown
+        return
+    }
+    case "$result " in
+        *" table local "*) echo unknown; return ;;
+        "local "*" dev lo "*) [ "$5" = lo ] && { echo ok; return; } ;;
+        *" dev clash-tun "*) [ "$5" = clash-tun ] && { echo ok; return; } ;;
+        *" dev "*) ;;
+        *) echo unknown; return ;;
+    esac
+    echo conflict
+}
+
+fakeip_block_status() {
+    local guard
+    guard=$(nft list chain inet clash fakeip_guard 2>/dev/null) || return 1
+    printf '%s\n' "$guard" | awk '
+        /asclash-fakeip-blocked/ {
+            for (i=1; i<NF; i++) if ($i=="packets" && $(i+1) ~ /^[0-9]+$/) {
+                if (/asclash-fakeip-blocked-lan"/) { lan=$(i+1); l++ }
+                else if (/asclash-fakeip-blocked-router"/) { router=$(i+1); r++ }
+                else if (/asclash-fakeip-blocked"/) { old=$(i+1); o++ }
+            }
+        }
+        END {
+            if (l==1 && r==1 && !o)
+                printf "blocked|%.0f\nblocked-lan|%s\nblocked-router|%s\n", lan+router, lan, router
+            else if (o==1 && !l && !r) print "blocked|" old
+            else exit 1
+        }'
+}
+
+client_route_status() {
+    local mode chain range dest lan source neighbours bypass="" tcp udp addresses
+    mode=$(active_nft_proxy_mode) || return 1
+    chain=$(nft -t list chain inet clash CLASH_MARK) || return 1
+    range=$(printf '%s\n' "$chain" | sed -n 's/.*comment "asclash-fake-ip:\([^|]*\)|.*/\1/p')
+    printf '%s\n' "$chain" | grep -Fq 'comment "asclash-fake-ip:' || return 1
+    dest=1.1.1.1
+    if [ -n "$range" ]; then
+        # Use a host inside the applied prefix, including non-canonical
+        # ranges such as 198.18.0.1/16. This is only a route lookup.
+        addresses=$(ip -o -4 addr show) || return 1
+        dest=$(printf '%s\n' "$addresses" | awk -v cidr="$range" '
+            $3=="inet" { split($4,ip,"/"); local_ip[ip[1]]=1 }
+            END {
+                if (split(cidr,p,/[.\/]/)!=5 || p[5]<0 || p[5]>32) exit 1
+                n=2^(32-p[5]); base=int((((p[1]*256+p[2])*256+p[3])*256+p[4])/n)*n
+                # The first usable address is often assigned to the TUN itself.
+                for (i=(n>2); i<n && i<64; i++) {
+                    a=base+i
+                    host=sprintf("%d.%d.%d.%d",int(a/16777216),int(a/65536)%256,int(a/256)%256,a%256)
+                    if (!(host in local_ip)) { print host; exit }
+                }
+            }') || return 1
+        [ -n "$dest" ] || return 1
+        fakeip_block_status || :
+    fi
+    lan=$(get_lan_interface) || return 1
+    chain=$(nft -t list chain inet clash mangle) || return 1
+    # Prefer the active LAN when included. Explicit mode also supports a
+    # manually chosen interface with automatic LAN detection disabled.
+    lan=$(printf '%s\n' "$chain" | awk -F'"' -v lan="$lan" '
+        /iifname "/ && / jump CLASH_MARK/ { if (!first) first=$2; if ($2==lan) selected=1 }
+        /iifname "/ && / return/ && $2==lan { excluded=1 }
+        END { if (first) print (selected ? lan : first); else if (!excluded) print lan }')
+    case "$lan" in ''|lo|clash-tun|*[!a-zA-Z0-9_.-]*) return 0 ;; esac
+    if printf '%s\n' "$chain" | grep -q 'jump device_bypass'; then
+        bypass=$(nft list chain inet clash device_bypass) || return 0
+    fi
+    neighbours=$(ip -4 neigh show dev "$lan" 2>/dev/null) || return 0
+    source=$(printf '%s\n%s\n' "$bypass" "$neighbours" | awk '
+        $1=="ip" && $2=="saddr" { skip[$3]=1 }
+        $1 ~ /^[0-9.]+$/ && /lladdr/ && !/FAILED|INCOMPLETE|NOARP/ && !skip[$1] {
+            if (/REACHABLE/) { best=$1; exit }
+            if (!best) best=$1
+        }
+        END { print best }')
+    [ -n "$source" ] || return 0
+    tcp=lo udp=clash-tun
+    case "$mode" in
+        tun) tcp=clash-tun ;;
+        redirect_tproxy) udp=lo ;;
+    esac
+    case "$mode" in
+        redirect_*) ;; # TCP is redirected by NAT, not policy routing.
+        *) printf 'mark1|%s\n' "$(client_route_lookup "$dest" "$source" "$lan" "$MARK_TPROXY" "$tcp")" ;;
+    esac
+    case "$mode" in
+        mixed|redirect_*) printf 'mark3|%s\n' "$(client_route_lookup "$dest" "$source" "$lan" "$MARK_TUN_UDP" "$udp")" ;;
+    esac
+}
+
 dns_upstream_status() {
     local target servers general noresolv
     target=$(sed -n 's/^DNS_SERVER=//p' /opt/clash/.dns_backup 2>/dev/null | head -n 1)
@@ -7246,13 +7413,13 @@ verify_live_direct_subnets() {
 
 publish_direct_subnets() {
     local source="$1" candidate="$2" work="$3" mode="${4:-}"
-    local cache="/opt/clash/direct-subnets-cache.json" helper="/opt/clash/lib/grouped-go/cidr-intersect"
+    local cache="/opt/clash/direct-subnets-cache.json" helper="/opt/clash/lib/asclash-helper"
     local active=false apply=false tables generation submit_rc=0 pending_saved=false
     [ "$(direct_subnet_source)" = "$source" ] || return 1
     [ ! -d "$cache" ] || { warn "DIRECT subnet cache path is a directory"; return 1; }
     if [ "$mode" != ready ]; then
         cp "$SETTINGS_FILE" "$work/settings" && cp "$CONFIG_FILE" "$work/config" || return 1
-        GOMAXPROCS=1 GOGC=25 "$helper" read-firewall-config "$work" "$work/settings" "$candidate" < "$work/config" || return 1
+        "$helper" read-firewall-config "$work" "$work/settings" "$candidate" < "$work/config" || return 1
     fi
     if ! tables=$(nft -t list tables 2>/dev/null); then
         warn "Could not read the active firewall; keeping the previous DIRECT subnet cache"
@@ -7293,7 +7460,7 @@ publish_direct_subnets() {
             pending_saved=true
         fi
         : > "$DIRECT_SUBNETS_PENDING_FILE" || return 1
-        profile_run direct_nft_commit env GOMAXPROCS=1 GOGC=25 "$helper" apply-nft-set-update "$generation" \
+        profile_run direct_nft_commit "$helper" apply-nft-set-update "$generation" \
             < "$work/transaction" || submit_rc=$?
         if [ "$submit_rc" -gt 128 ]; then
             warn "DIRECT subnet submission was interrupted; active set contents are unconfirmed"
@@ -7332,10 +7499,10 @@ publish_direct_subnets() {
 
 refresh_cached_direct_subnets() {
     local source="$1" digest="$2" work="$3"
-    local cache="/opt/clash/direct-subnets-cache.json" helper="/opt/clash/lib/grouped-go/cidr-intersect"
+    local cache="/opt/clash/direct-subnets-cache.json" helper="/opt/clash/lib/asclash-helper"
     [ "$(direct_subnet_source)" = "$source" ] || return 1
     cp "$SETTINGS_FILE" "$work/settings" && cp "$CONFIG_FILE" "$work/config" || return 1
-    GOMAXPROCS=1 "$helper" prepare-direct-cache-hit "$cache" "$source" "$digest" "$work/settings" "" "$work/direct-subnets" \
+    "$helper" prepare-direct-cache-hit "$cache" "$source" "$digest" "$work/settings" "" "$work/direct-subnets" \
         < "$work/config" > "$work/candidate" || return $?
     publish_direct_subnets "$source" "$work/candidate" "$work" ready
 }
@@ -7343,7 +7510,7 @@ refresh_cached_direct_subnets() {
 refresh_multiple_direct_subnets() (
     local source="$1" cache="$2" work="$3" target="${4:-}" link raw digest code index=0
     local stale=0 parser seen=" " target_raw=""
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect
+    local helper=/opt/clash/lib/asclash-helper
     set -f
     set -- $source
     [ "$#" -le 4 ] || exit 1
@@ -7377,7 +7544,7 @@ refresh_multiple_direct_subnets() (
                 *.[mM][rR][sS]) parser=prepare-direct-mrs-cache ;;
                 *) parser=prepare-direct-subnet-cache ;;
             esac
-            if GOMAXPROCS=1 "$helper" "$parser" "$raw" "$digest" < "$work/download" > "$work/cache.$index"; then
+            if "$helper" "$parser" "$raw" "$digest" < "$work/download" > "$work/cache.$index"; then
                 continue
             fi
         fi
@@ -7427,7 +7594,7 @@ direct_subnets_refresh_timestamp() {
 
 refresh_direct_subnets() (
     local source cache="/opt/clash/direct-subnets-cache.json" updated now raw code recovery_rc=0
-    local helper="/opt/clash/lib/grouped-go/cidr-intersect" work
+    local helper="/opt/clash/lib/asclash-helper" work
     source=$(direct_subnet_source) || exit 1
     [ -n "$source" ] || exit 0
     # Serialize cache writers without blocking firewall operations during HTTPS requests.
@@ -7480,7 +7647,7 @@ refresh_direct_subnets() (
     [ "$cache_rc" -eq 4 ] || exit "$cache_rc"
     case "$raw" in
         *.[mM][rR][sS])
-            GOMAXPROCS=1 "$helper" prepare-direct-mrs-cache "$source" "$digest" \
+            "$helper" prepare-direct-mrs-cache "$source" "$digest" \
                 < "$work/download" > "$work/candidate" || exit 1
             ;;
         *)
@@ -7497,22 +7664,22 @@ case "$1" in
         exec 7>>"$CLASH_RULES_UPDATE_LOCK" || exit 1
         flock -sn 7 || exit 75
         if [ "${2:-}" = page ] && [ "$#" -eq 4 ]; then
-            exec /opt/clash/lib/grouped-go/cidr-intersect direct-subnets-cache-status \
+            exec /opt/clash/lib/asclash-helper direct-subnets-cache-status \
                 /opt/clash/direct-subnets-cache.json "$3" page "$4"
         fi
         if [ "${2:-}" = sources ]; then
-            exec /opt/clash/lib/grouped-go/cidr-intersect direct-subnet-sources-status \
+            exec /opt/clash/lib/asclash-helper direct-subnet-sources-status \
                 /opt/clash/direct-subnets-cache.json "${3-$(direct_subnet_source)}"
         fi
         if [ "${2:-}" = source ] && [ "$#" -eq 3 ]; then
-            exec /opt/clash/lib/grouped-go/cidr-intersect direct-subnets-cache-status \
+            exec /opt/clash/lib/asclash-helper direct-subnets-cache-status \
                 /opt/clash/direct-subnets-cache.json "$3" show
         fi
         if [ "${2:-}" = summary ]; then
-            exec /opt/clash/lib/grouped-go/cidr-intersect direct-subnets-cache-status \
+            exec /opt/clash/lib/asclash-helper direct-subnets-cache-status \
                 /opt/clash/direct-subnets-cache.json "$(direct_subnet_source)"
         fi
-        exec /opt/clash/lib/grouped-go/cidr-intersect direct-subnets-cache-status \
+        exec /opt/clash/lib/asclash-helper direct-subnets-cache-status \
             /opt/clash/direct-subnets-cache.json "$(direct_subnet_source)" show
         ;;
     refresh-direct-subnets)
@@ -7526,6 +7693,16 @@ case "$1" in
             warn "DIRECT subnet refresh failed: status=$direct_refresh_rc"
         fi
         exit "$direct_refresh_rc"
+        ;;
+    fakeip-block-status)
+        fakeip_block_status
+        exit $?
+        ;;
+    client-route-status)
+        CLASH_RULES_QUIET=1
+        load_all_settings_once
+        client_route_status
+        exit $?
         ;;
     dns-upstream-status)
         dns_upstream_status
@@ -7598,7 +7775,7 @@ case "$1" in
         CLASH_RULES_QUIET=1
         load_all_settings_once
         wan_dns_listener_status >/dev/null || exit 1
-        exec /opt/clash/lib/grouped-go/cidr-intersect wan-dns-probe "$DEVICE_BYPASS_DNS_PORT"
+        exec /opt/clash/lib/asclash-helper wan-dns-probe "$DEVICE_BYPASS_DNS_PORT"
         ;;
     wan-dns-ready)
         load_all_settings_once

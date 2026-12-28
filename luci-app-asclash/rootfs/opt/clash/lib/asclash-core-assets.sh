@@ -4,7 +4,7 @@ core_assets_prepare() {
     local status=0 operation=prepare
     [ "${2:-}" != check ] || operation=prepare-check
     core_asset_stage=$(mktemp -d "$CLASH_DIR/.core-stage.XXXXXX") || return 1
-    if GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets "$operation" \
+    if "$CLASH_DIR/lib/asclash-helper" core-assets "$operation" \
         "$CLASH_DIR" "$1" "$SETTINGS_FILE" "$core_asset_stage" &&
        core_assets_validate &&
        { [ "${2:-}" = check ] || core_assets_publish_geo; }; then
@@ -18,7 +18,7 @@ core_assets_prepare() {
 
 core_assets_validate() (
     local profile
-    profile=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets validation-memory \
+    profile=$("$CLASH_DIR/lib/asclash-helper" core-assets validation-memory \
         "$core_asset_stage") || exit 23
     if [ "$profile" = geo ]; then
         export GOMAXPROCS=1 GOGC=25
@@ -27,7 +27,7 @@ core_assets_validate() (
 )
 
 core_assets_publish_geo() {
-    GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets cache-validated \
+    "$CLASH_DIR/lib/asclash-helper" core-assets cache-validated \
         "$CLASH_DIR" "$core_asset_stage"
 }
 
@@ -37,9 +37,46 @@ core_assets_discard() {
     core_asset_stage=""
 }
 
+# The user YAML stays in CLASH_DIR. Keep the effective file on tmpfs, and
+# publish it by rename only after the core has validated the complete stage.
+native_runtime=/tmp/clash/.native-runtime.yaml
+native_runtime_replace() (
+    umask 077
+    tmp=$(mktemp "${native_runtime}.XXXXXX") || exit 1
+    trap 'rm -f "$tmp"' EXIT
+    [ ! -d "$native_runtime" ] && cat "$1" > "$tmp" &&
+        mv -f "$tmp" "$native_runtime"
+)
+
+native_runtime_publish() {
+    local stage="$1"
+    if [ -e "$native_runtime" ]; then
+        [ -f "$native_runtime" ] && [ ! -L "$native_runtime" ] || return 1
+        cmp -s "$native_runtime" "$stage/config.yaml" && return 0
+        cp "$native_runtime" "$stage/previous.yaml" || return 1
+    else
+        : > "$stage/no-runtime" || return 1
+    fi
+    native_runtime_replace "$stage/config.yaml"
+}
+
+native_runtime_rollback() {
+    local stage="$1"
+    [ -f "$stage/previous.yaml" ] || [ -f "$stage/no-runtime" ] || return 0
+    cmp -s "$native_runtime" "$stage/config.yaml" || return 0
+    if [ -f "$stage/previous.yaml" ]; then
+        native_runtime_replace "$stage/previous.yaml"
+    else
+        rm -f "$native_runtime"
+    fi
+}
+
 core_assets_finish() {
     [ -n "${core_asset_stage:-}" ] || return 0
-    GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets "$1" \
+    if [ "$1" = rollback ] && [ -f "$CLASH_DIR/lib/native-runtime" ]; then
+        native_runtime_rollback "$core_asset_stage" || return 1
+    fi
+    "$CLASH_DIR/lib/asclash-helper" core-assets "$1" \
         "$CLASH_DIR" "$core_asset_stage" || return 1
     core_assets_discard
 }
@@ -50,7 +87,7 @@ core_assets_finish() {
 core_assets_handoff_identity() {
     local receiver="$1"
     shift
-    GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" core-assets handoff-id \
+    "$CLASH_DIR/lib/asclash-helper" core-assets handoff-id \
         "$CLASH_DIR" "$receiver" "$CLASH_BIN" "$@"
 }
 

@@ -97,8 +97,11 @@ asclash_dns_spec() {
                 awk '$3 == "inet" { split($4, address, "/"); print address[1] }')
         fi
     fi
-    spec=$(GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener config "$1" "$port" "$addresses" "$local_addresses") || return 1
+    spec=$("$CLASH_DIR/lib/asclash-helper" dns-listener config "$1" "$port" "$addresses" "$local_addresses") || return 1
     case "$spec" in
+        reserved\|1053)
+            printf '%s\n' 'Port 1053 is reserved for WAN/DIRECT DNS. Choose a different dns.listen port.' >&2
+            return 21 ;;
         loop\|*) ;;
         *) printf '%s' "$spec"; return 0 ;;
     esac
@@ -164,10 +167,10 @@ asclash_dns_preflight() {
     host=${spec%%|*}
     port=${spec##*|}
     reserved=$(sed -n 's/^DEVICE_BYPASS_DNS_PORT=//p' "$CLASH_DIR/settings" 2>/dev/null) || reserved=
-    if [ "$port" = "${reserved:-1053}" ] &&
+    if [ "$port" = 1053 ] || { [ "$port" = "${reserved:-1053}" ] &&
        { "$CLASH_DIR/bin/clash-rules" device-bypass-selected >/dev/null 2>&1 ||
          { grep -qx 'WAN_DNS_ENABLED=true' "$CLASH_DIR/settings" 2>/dev/null &&
-           { [ "$host" = 0.0.0.0 ] || [ "$host" = 127.0.0.1 ]; }; }; }; then
+           { [ "$host" = 0.0.0.0 ] || [ "$host" = 127.0.0.1 ]; }; }; }; }; then
         printf 'DNS listen address %s:%s conflicts with the port reserved for WAN/DIRECT DNS. Choose a different dns.listen port.\n' "$host" "$port" >&2
         return 21
     fi
@@ -178,7 +181,7 @@ asclash_dns_preflight() {
     probes=$(asclash_dns_socket_table preflight "$host" "$port" "$pid") || rc=$?
     if [ "$rc" -eq 0 ]; then
         for proto in $probes; do
-            if ! GOMAXPROCS=1 GOGC=25 "$CLASH_DIR/lib/grouped-go/cidr-intersect" dns-listener probe "$proto" "$host" "$port" 2>/dev/null; then
+            if ! "$CLASH_DIR/lib/asclash-helper" dns-listener probe "$proto" "$host" "$port" 2>/dev/null; then
                 rc=21
                 break
             fi

@@ -29,7 +29,7 @@ msgid "Status"
 msgstr "Статус"
 
 msgid "Log"
-msgstr "Журнал"
+msgstr "Системный журнал"
 
 msgid "Diagnostics"
 msgstr "Диагностика"
@@ -215,7 +215,7 @@ msgid "No parser or firewall warnings found in the current system log buffer."
 msgstr "В текущем буфере системного журнала предупреждений парсера или firewall не найдено."
 
 msgid "Clash service"
-msgstr "Служба Clash"
+msgstr "Служба ASClash"
 
 msgid "Running"
 msgstr "Запущена"
@@ -245,7 +245,7 @@ msgid "No recent Fake-IP parser errors in the log buffer."
 msgstr "В недавних сообщениях журнала ошибок парсера Fake-IP нет."
 
 msgid "Network mode consistency"
-msgstr "Согласованность сетевого режима"
+msgstr "Перехват и маршрутизация"
 
 msgid "Configured mode: "
 msgstr "Режим в настройках: "
@@ -433,7 +433,7 @@ msgid "Rules are active"
 msgstr "Правила активны"
 
 msgid "Not confirmed active"
-msgstr "Применение не подтверждено"
+msgstr "Не удалось подтвердить применение"
 
 msgid "Disabled"
 msgstr "Отключено"
@@ -594,7 +594,7 @@ msgid "Installed binary failed its version check"
 msgstr "Не удалось проверить версию установленного ядра."
 
 msgid "Kernel installed. The Clash service was stopped; restart it to activate the new version."
-msgstr "Ядро установлено. Служба Clash остановлена; перезапустите её, чтобы активировать новую версию."
+msgstr "Ядро установлено. Служба ASClash остановлена; перезапустите её, чтобы активировать новую версию."
 
 msgid "Checking kernel status..."
 msgstr "Проверка состояния ядра..."
@@ -603,10 +603,10 @@ msgid "Active URL configuration"
 msgstr "Активная конфигурация по URL"
 
 msgid "Clash Service"
-msgstr "Служба Clash"
+msgstr "Служба ASClash"
 
 msgid "Installed kernel"
-msgstr "Установленное ядро"
+msgstr "Ядро"
 
 msgid "Kernel installed. Start the Clash service to use it."
 msgstr "Ядро установлено. Запустите службу Clash, чтобы его использовать."
@@ -654,7 +654,7 @@ msgid "Your current Clash config. When applied, the changes will be saved and th
 msgstr "Ваша текущая конфигурация Clash. При применении изменения будут сохранены, а служба перезапущена."
 
 msgid "Save & Restart core"
-msgstr "Сохранить и перезапустить ядро"
+msgstr "Применить с перезапуском"
 
 msgid "Save & Reload config"
 msgstr "Сохранить и перезагрузить конфиг"
@@ -746,22 +746,22 @@ msgstr "Не удалось сохранить содержимое: %s"
 ### Модуль config.js — Reload config / Restart core ###
 
 msgid "Reload configuration via Mihomo API — active connections are preserved. Firewall rules are NOT rebuilt; use \"Save & Restart core\" when changing external-controller / tproxy-port / tun / fake-ip-filter-mode / proxy mode."
-msgstr "Перезагрузка конфигурации через API Mihomo — активные соединения сохраняются. Правила файрвола НЕ перестраиваются; используйте «Сохранить и перезапустить ядро» при изменении external-controller / tproxy-port / tun / fake-ip-filter-mode / режима проксирования."
+msgstr "Перезагрузка конфигурации через API Mihomo — активные соединения сохраняются. Правила файрвола НЕ перестраиваются; используйте «Применить с перезапуском» при изменении external-controller / tproxy-port / tun / fake-ip-filter-mode / режима проксирования."
 
 msgid "Full restart: stops and starts the Mihomo core, rebuilds firewall rules and refreshes subscription IPs. Active connections are dropped."
 msgstr "Полный перезапуск: останавливает и запускает ядро Mihomo, перестраивает правила файрвола и обновляет IP подписок. Активные соединения будут разорваны."
 
 msgid "Service is not running — config reload requires a running Mihomo instance. Use \"Save & Restart core\" instead."
-msgstr "Служба не запущена — для перезагрузки конфига нужен работающий Mihomo. Используйте «Сохранить и перезапустить ядро»."
+msgstr "Служба не запущена — для перезагрузки конфигурации нужен работающий Mihomo. Используйте «Применить с перезапуском»."
 
 msgid "Config reload failed (%s, HTTP %s). %s %s Try \"Save & Restart core\" for a full restart."
-msgstr "Перезагрузка конфига не удалась (%s, HTTP %s). %s %s Попробуйте «Сохранить и перезапустить ядро» для полного перезапуска."
+msgstr "Перезагрузка конфигурации не удалась (%s, HTTP %s). %s %s Попробуйте «Применить с перезапуском» для полного перезапуска."
 
 msgid "(Hint: the system curl has no HTTPS support. Install curl-ssl, or use plain external-controller for hot reload.)"
-msgstr "(Подсказка: системный curl не поддерживает HTTPS. Установите пакет curl-ssl или используйте обычный external-controller для перезагрузки конфига.)"
+msgstr "(Подсказка: системный curl не поддерживает HTTPS. Установите пакет curl-ssl или используйте обычный external-controller для перезагрузки конфигурации.)"
 
 msgid "Config reload failed (HTTP %s). %s %s Try \"Save & Restart core\" for a full restart."
-msgstr "Перезагрузка конфига не удалась (HTTP %s). %s %s Попробуйте «Сохранить и перезапустить ядро» для полного перезапуска."
+msgstr "Перезагрузка конфигурации не удалась (HTTP %s). %s %s Попробуйте «Применить с перезапуском» для полного перезапуска."
 
 msgid "(Hint: the system curl has no HTTPS support. Install curl-ssl.)"
 msgstr "(Подсказка: системный curl не поддерживает HTTPS. Установите curl-ssl.)"
@@ -776,7 +776,7 @@ msgid "Config reloaded via Mihomo API — active connections preserved."
 msgstr "Конфиг перезагружен через API Mihomo — активные соединения сохранены."
 
 msgid "Config reload error: %s. Try \"Save & Restart core\" for a full restart."
-msgstr "Ошибка перезагрузки конфига: %s. Попробуйте «Сохранить и перезапустить ядро» для полного перезапуска."
+msgstr "Ошибка перезагрузки конфигурации: %s. Попробуйте «Применить с перезапуском» для полного перезапуска."
 
 ### Модуль log.js ###
 
@@ -1082,7 +1082,7 @@ msgid "Version"
 msgstr "Версия"
 
 msgid "System Architecture"
-msgstr "Архитектура системы"
+msgstr "Архитектура"
 
 msgid "Latest Available"
 msgstr "Последняя доступная"
@@ -1091,7 +1091,7 @@ msgid "Update Available"
 msgstr "Доступно обновление"
 
 msgid "Kernel is up to date"
-msgstr "Ядро обновлено до последней версии"
+msgstr "Установлена последняя версия"
 
 msgid "Mihomo kernel binary not found"
 msgstr "Исполняемый файл ядра Mihomo не найден"
@@ -1178,7 +1178,7 @@ msgid "Failed to save settings: %s"
 msgstr "Не удалось сохранить настройки: %s"
 
 msgid "Clash service restarted successfully."
-msgstr "Служба Clash успешно перезапущена."
+msgstr "Служба ASClash успешно перезапущена."
 
 msgid "Failed to restart Clash service: %s"
 msgstr "Не удалось перезапустить службу Clash: %s"
@@ -1289,10 +1289,10 @@ msgid "AUTO"
 msgstr "АВТО"
 
 msgid "Store rules and proxy providers in RAM (tmpfs)"
-msgstr "Хранить правила и proxy-providers в RAM (tmpfs)"
+msgstr "Хранить списки и провайдеры в оперативной памяти"
 
 msgid "When enabled, rulesets and proxy-providers directories are placed on tmpfs to extend the lifespan of the NAND chip (at the cost of using RAM). Disable to keep them on persistent storage."
-msgstr "Если включено, каталоги rulesets и proxy-providers размещаются в tmpfs для сохранения ресурса NAND-чипа (за счёт использования оперативной памяти). Отключите, чтобы хранить их на постоянном носителе."
+msgstr "Снижает износ флеш-памяти за счёт использования RAM. После перезагрузки списки и данные провайдеров потребуется загрузить заново."
 
 ### HWID-заголовки ###
 
@@ -1354,13 +1354,13 @@ msgid "FIREWALL"
 msgstr "ФАЙРВОЛ"
 
 msgid "IP-CIDR list without conditions"
-msgstr "Список IP-CIDR без условий"
+msgstr "IP-CIDR без условий"
 
 msgid "This block is generated automatically from IP-CIDR entries in providers referenced by non-DIRECT rules. It is refreshed on service start and every clash-rules update (every 30 minutes) only when the configuration or provider data changes."
 msgstr "Этот блок автоматически формируется из записей IP-CIDR provider-ов, на которые ссылаются правила не DIRECT. Он обновляется при запуске службы и каждом обновлении clash-rules (раз в 30 минут), только если изменились конфигурация или данные provider-ов."
 
 msgid "Total IP-CIDR entries"
-msgstr "Всего записей IP-CIDR"
+msgstr "Всего записей"
 
 msgid "No data available."
 msgstr "Нет данных."
@@ -1372,7 +1372,7 @@ msgid "Destination ports"
 msgstr "Порты назначения"
 
 msgid "IP-CIDR list with AND conditions"
-msgstr "Список IP-CIDR с AND-условиями"
+msgstr "IP-CIDR с условиями AND"
 
 msgid "This list is used by nftables to mark traffic to subnets matching the conditions when fake-ip-filter-mode is set to \"whitelist\" or \"rule\". Saving applies changes immediately without restarting Mihomo."
 msgstr "Этот список используется nftables для маркировки трафика к подсетям, подходящим под условия, при fake-ip-filter-mode «whitelist» или «rule». Изменения применяются сразу без перезапуска Mihomo."
@@ -1793,19 +1793,19 @@ msgid "Choose how TCP and UDP are sent to Mihomo. The selected mode applies to t
 msgstr "Выберите, как передавать TCP и UDP в Mihomo. Режим действует для трафика, который совпал с правилами перехвата ASClash."
 
 msgid "Use Tproxy for both protocols when you want transparent interception without a virtual interface."
-msgstr "Tproxy для обоих протоколов. Подходит, когда нужен прозрачный перехват без виртуального интерфейса."
+msgstr "TPROXY для обоих протоколов. Подходит, когда нужен прозрачный перехват без виртуального интерфейса."
 
 msgid "Keep TCP on Tproxy and use the selected Tun stack for UDP. Useful when UDP works better through Tun on your setup."
-msgstr "TCP остаётся на Tproxy, UDP идёт через выбранный стек Tun. Подходит, если UDP на вашей системе стабильнее через Tun."
+msgstr "TCP остаётся на TPROXY, UDP идёт через выбранный стек Tun. Подходит, если UDP на вашей системе стабильнее через Tun."
 
 msgid "Redirect TCP to the router listener and use Tproxy for UDP. Useful when you prefer Redir for TCP and want to avoid a virtual interface."
-msgstr "TCP перенаправляется на слушатель роутера, UDP идёт через Tproxy. Подходит, если для TCP нужен Redir и можно обойтись без виртуального интерфейса."
+msgstr "TCP-трафик проходит через Redirect, UDP — через TPROXY. Виртуальный интерфейс TUN не используется."
 
 msgid "Redirect TCP to the router listener and use the selected Tun stack for UDP. Useful when Redir suits TCP and UDP works better through Tun."
 msgstr "TCP перенаправляется на слушатель роутера, UDP идёт через выбранный стек Tun. Подходит, если для TCP нужен Redir, а UDP стабильнее через Tun."
 
 msgid "Use the same Tun interface and stack for both protocols when you want to handle TCP and UDP without Tproxy."
-msgstr "Оба протокола идут через один интерфейс и стек Tun. Подходит, когда TCP и UDP нужно обрабатывать через Tun без Tproxy."
+msgstr "Оба протокола идут через один интерфейс и стек Tun. Подходит, когда TCP и UDP нужно обрабатывать через Tun без TPROXY."
 msgid "dnsmasq has another global DNS server. Some queries may bypass the core DNS and its Fake-IP policy."
 msgstr "В dnsmasq настроен ещё один глобальный DNS-сервер. Часть запросов может обойти DNS ядра и его политику Fake-IP."
 
@@ -1848,7 +1848,7 @@ msgid "The AND rule contains a condition that ASClash cannot represent in nftabl
 msgstr "Правило AND содержит условие, которое ASClash не может перенести в nftables."
 
 msgid "Tproxy keeps the original destination for Mihomo. Redir redirects TCP to a listener on the router. Tun sends the selected traffic through clash-tun and uses the configured Tun stack."
-msgstr "Tproxy сохраняет исходное назначение соединения для Mihomo. Redir перенаправляет TCP на слушатель роутера. Tun передаёт выбранный трафик через clash-tun и использует настроенный стек Tun."
+msgstr "TPROXY сохраняет исходное назначение соединения для Mihomo. Redir перенаправляет TCP на слушатель роутера. Tun передаёт выбранный трафик через clash-tun и использует настроенный стек Tun."
 
 msgid "How to read the network checks"
 msgstr "Как читать результаты сетевых проверок"
@@ -1893,7 +1893,7 @@ msgid "Forced DNS counts traffic affected by the TCP/UDP port 53 firewall rules.
 msgstr "Счётчики принудительного DNS показывают трафик, учтённый правилами firewall для TCP/UDP на порту 53. Счётчики обхода показывают, почему пакет миновал перенаправление. По ним нельзя оценить время ответа DNS или трафик DoH и DoT."
 
 msgid "The loopback address is the local WAN DNS listener. The upstream list shows where that listener forwards queries. Use the DNS listener checks to test the response."
-msgstr "Адрес loopback принадлежит локальному слушателю DNS через WAN. Список вышестоящих серверов показывает, куда слушатель передаёт запросы. Проверить ответ можно в блоке «Проверка DNS-слушателей»."
+msgstr "Адрес loopback принадлежит локальному слушателю DNS через WAN. Список вышестоящих серверов показывает, куда слушатель передаёт запросы. Проверить ответ можно в блоке «Проверка DNS»."
 
 msgid "Could not read the Clash service status."
 msgstr "Не удалось получить состояние службы Clash."
@@ -1905,7 +1905,7 @@ msgid "Could not confirm that Clash started. Check the system log."
 msgstr "Не удалось подтвердить запуск Clash. Проверьте системный журнал."
 
 msgid "Clash is starting…"
-msgstr "Служба Clash запускается…"
+msgstr "Служба ASClash запускается…"
 
 msgid "Service operation progress"
 msgstr "Ход операции со службой"
@@ -2031,34 +2031,34 @@ msgid "Waiting for the router to acknowledge the service command."
 msgstr "Ожидаем подтверждения, что роутер принял команду."
 
 msgid "Clash is stopping…"
-msgstr "Служба Clash останавливается…"
+msgstr "Служба ASClash останавливается…"
 
 msgid "Clash is running. Firewall lists were updated after startup."
-msgstr "Служба Clash работает. Списки firewall обновлены после запуска."
+msgstr "Служба ASClash работает. Списки firewall обновлены после запуска."
 
 msgid "Clash is running. Active firewall lists were already up to date."
-msgstr "Служба Clash работает. Действующие списки firewall уже актуальны."
+msgstr "Служба ASClash работает. Действующие списки firewall уже актуальны."
 
 msgid "Clash is running. Firewall lists are ready."
-msgstr "Служба Clash работает. Списки межсетевого экрана применены."
+msgstr "Служба ASClash работает. Списки межсетевого экрана применены."
 
 msgid "Clash is running. Firewall list application was deferred."
-msgstr "Служба Clash работает. Применение списков межсетевого экрана отложено."
+msgstr "Служба ASClash работает. Применение списков межсетевого экрана отложено."
 
 msgid "Clash is running, but firewall list application failed. Check Diagnostics and the system log."
-msgstr "Служба Clash запущена. Не удалось применить списки межсетевого экрана. Проверьте «Диагностику» и системный журнал."
+msgstr "Служба ASClash запущена. Не удалось применить списки межсетевого экрана. Проверьте «Диагностику» и системный журнал."
 
 msgid "Could not change the Clash service state: %s"
 msgstr "Не удалось изменить состояние службы Clash: %s"
 
 msgid "DIRECT device bypass"
-msgstr "Обход Mihomo для устройств DIRECT"
+msgstr "Прямое подключение устройств"
 
 msgid "Firewall configuration parser"
 msgstr "Парсер конфигурации firewall"
 
-msgid "Go snapshot ready"
-msgstr "Снимок Go готов"
+msgid "Rust snapshot ready"
+msgstr "Снимок Rust готов"
 
 msgid "Shell fallback"
 msgstr "Резервный парсер Shell"
@@ -2066,8 +2066,8 @@ msgstr "Резервный парсер Shell"
 msgid "Application blocked"
 msgstr "Применение заблокировано"
 
-msgid "Go helper unavailable"
-msgstr "Помощник Go недоступен"
+msgid "Rust helper unavailable"
+msgstr "Помощник Rust недоступен"
 
 msgid "Could not create the snapshot directory"
 msgstr "Не удалось создать каталог снимка"
@@ -2093,8 +2093,8 @@ msgstr "Неподдерживаемый формат провайдера пр�
 msgid "Invalid DNS configuration value"
 msgstr "Недопустимое значение в настройках DNS"
 
-msgid "Go helper could not prepare the snapshot"
-msgstr "Помощник Go не смог подготовить снимок"
+msgid "Rust helper could not prepare the snapshot"
+msgstr "Помощник Rust не смог подготовить снимок"
 
 msgid "All eligible traffic intercepted"
 msgstr "Перехват всего подходящего трафика"
@@ -2228,6 +2228,30 @@ msgstr "«Проверить поддержку» проверяет firewall и
 msgid "Use OpenWrt settings leaves the firewall unchanged. After testing a new mode, confirm it within 45 seconds to save it."
 msgstr "«Как в OpenWrt» оставляет настройки firewall без изменений. Чтобы сохранить новый режим, подтвердите его в течение 45 секунд после пробного применения."
 
+msgid "Invalid encrypted DNS policy."
+msgstr "Недопустимый режим блокировки зашифрованного DNS."
+
+msgid "Enter individual IPv4 addresses separated by commas."
+msgstr "Укажите отдельные IPv4-адреса через запятую."
+
+msgid "Encrypted DNS blocking (port 853)"
+msgstr "Блокировка зашифрованного DNS (порт 853)"
+
+msgid "Blocking port 853 can interrupt Private DNS and VPN connections."
+msgstr "Блокировка порта 853 может нарушить работу частного DNS и VPN."
+
+msgid "Exempt IPv4 addresses (port 853 only)"
+msgstr "Исключения по IPv4 (только для порта 853)"
+
+msgid "Separate addresses with commas. Reserve each IP in DHCP. Proxy rules still apply."
+msgstr "Разделяйте адреса запятыми. Закрепите каждый IP за устройством в DHCP. Правила прокси сохранятся."
+
+msgid "Packets blocked since rules were installed"
+msgstr "Пакеты, заблокированные с момента установки правил"
+
+msgid "If Private DNS or a VPN fails, check the device IP exceptions in DNS settings."
+msgstr "Если частный DNS или VPN не работает, проверьте IP устройства в исключениях настроек DNS."
+
 msgid "Block DoT and DoQ (TCP/UDP 853)"
 msgstr "Блокировать DoT и DoQ (TCP/UDP 853)"
 
@@ -2241,7 +2265,7 @@ msgid "Restore default subnets"
 msgstr "Восстановить подсети по умолчанию"
 
 msgid "Subnets that bypass the core"
-msgstr "Подсети мимо ядра"
+msgstr "Прямые подсети"
 
 msgid "Add IPv4 subnets in CIDR notation. These destinations bypass Mihomo before the CIDR and Fake-IP rules."
 msgstr "Добавьте подсети IPv4 в формате CIDR. Эти назначения обходят Mihomo до проверки правил CIDR и Fake-IP."
@@ -2349,7 +2373,7 @@ msgid "Resume log"
 msgstr "Возобновить журнал"
 
 msgid "Pause log"
-msgstr "Приостановить журнал"
+msgstr "Пауза"
 
 msgid "Log copied."
 msgstr "Журнал скопирован."
@@ -2358,7 +2382,7 @@ msgid "Could not copy the log."
 msgstr "Не удалось скопировать журнал."
 
 msgid "Copy visible log"
-msgstr "Скопировать видимые записи"
+msgstr "Копировать"
 
 msgid "Automatic refresh"
 msgstr "Автообновление"
@@ -2379,7 +2403,7 @@ msgid "Forced DNS counters show matches for the TCP and UDP port 53 rules. Bypas
 msgstr "Счётчики принудительного DNS показывают совпадения с правилами для порта 53 TCP и UDP. Счётчики обхода показывают, почему пакеты миновали перенаправление. Рост счётчика подтверждает совпадение с правилом. Ответ DNS и зашифрованные запросы здесь не измеряются."
 
 msgid "Both actions validate the YAML with the installed core before saving. Reloading uses the Mihomo API and keeps active connections. Restart the core after changing listeners, TUN or the interception mode; active connections will reconnect."
-msgstr "Оба действия проверяют YAML установленным ядром перед сохранением. Перезагрузка конфига использует API Mihomo и сохраняет активные соединения. После изменения слушателей, TUN или режима перехвата перезапустите ядро. Активным соединениям потребуется переподключение."
+msgstr "Оба действия проверяют YAML установленным ядром перед сохранением. Перезагрузка конфигурации использует API Mihomo и сохраняет активные соединения. После изменения слушателей, TUN или режима перехвата перезапустите ядро. Активным соединениям потребуется переподключение."
 
 msgid "How to read the rule-list checks"
 msgstr "Как читать проверки списков правил"
@@ -2481,7 +2505,7 @@ msgid "Source configuration is active"
 msgstr "Активна конфигурация из источника"
 
 msgid "Manual configuration is active"
-msgstr "Активна ручная конфигурация"
+msgstr "Активна локальная конфигурация"
 
 msgid "Send HWID with source requests"
 msgstr "Отправлять HWID при загрузке из источника"
@@ -2634,7 +2658,7 @@ msgid "Save local draft"
 msgstr "Сохранить черновик"
 
 msgid "Save and reload without restarting"
-msgstr "Сохранить и загрузить без перезапуска"
+msgstr "Применить без перезапуска"
 
 msgid "Activate the local configuration before disabling URL downloads."
 msgstr "Сделайте локальную конфигурацию активной перед отключением загрузки по URL."
@@ -2643,13 +2667,13 @@ msgid "Download configuration from a URL"
 msgstr "Скачивание профиля по URL"
 
 msgid "Use a trusted HTTPS subscription only if you intend to use its rules and proxy servers on this router. A downloaded configuration can change DNS, traffic routing and listeners. Review the YAML before activating it."
-msgstr "Включайте этот режим, если понимаете, зачем роутеру нужна удалённая конфигурация. Используйте доверенный HTTPS-источник. Загруженный YAML может изменить DNS, маршрутизацию и слушатели, поэтому просмотрите его перед активацией."
+msgstr "Используйте только доверенные HTTPS-источники. Перед активацией проверьте YAML. Подписка может изменить DNS, маршруты и порты роутера."
 
 msgid "Scheduled updates can replace the active URL configuration. Select Manual update to review each download before applying it. To disable downloads, first make the local configuration active."
-msgstr "Обновления по расписанию могут заменить активную конфигурацию из URL. Выберите «Вручную», чтобы проверять каждую загрузку перед применением. Перед отключением загрузки сделайте локальную конфигурацию активной."
+msgstr "Расписание может заменить активную конфигурацию. Выберите «Вручную» для проверки каждой загрузки. Чтобы отключить подписку, сначала активируйте локальную конфигурацию."
 
 msgid "Adds a URL source to the configuration tab. Enable it only if you need to use a remote subscription."
-msgstr "Добавляет источник по URL во вкладке «Конфигурация». Включайте только для работы с удалённой подпиской."
+msgstr "Включает источник «По URL» в редакторе конфигурации."
 
 msgid "URL configuration downloads are disabled."
 msgstr "Скачивание конфигурации по URL отключено."
@@ -2709,7 +2733,7 @@ msgid "Open Diagnostics"
 msgstr "Открыть диагностику"
 
 msgid "Shows checks for the core, firewall, DNS and device bypass. Applies immediately. The menu updates on the next page load without restarting Clash."
-msgstr "Показывает проверки ядра, firewall, DNS и обхода для устройств. Применяется сразу. Меню обновится при следующем открытии страницы, без перезапуска Clash."
+msgstr "Показывает проверки ядра, DNS, межсетевого экрана и обхода. Меню изменится при следующем открытии страницы."
 
 msgid "Could not save the URL download setting."
 msgstr "Не удалось сохранить настройку скачивания по URL."
@@ -2787,7 +2811,7 @@ msgid "Show the subscription device profile"
 msgstr "Показывать профиль устройства для подписок"
 
 msgid "Shows the device profile in Configuration. Hiding it keeps your saved profile and subscription headers. Applies immediately without restarting Clash."
-msgstr "Показывает профиль устройства во вкладке «Конфигурация». При скрытии сохранённый профиль и заголовки подписок сохраняются. Применяется сразу, без перезапуска Clash."
+msgstr "При скрытии профиля во вкладке «Конфигурация» его параметры и заголовки подписок сохраняются."
 
 msgid "Activate the local configuration before applying a kernel candidate."
 msgstr "Сделайте локальную конфигурацию активной перед переключением на скачанное ядро."
@@ -2880,7 +2904,7 @@ msgid "Enables preview of a proposed domain filter for whitelist or rule in the 
 msgstr "Включает предпросмотр предлагаемого доменного фильтра для whitelist или rule в локальном редакторе. Результат можно проверить перед добавлением в черновик. Включение помощника не меняет действующую конфигурацию."
 
 msgid "Preview Fake-IP filter"
-msgstr "Предпросмотр Fake-IP-фильтра"
+msgstr "Предпросмотр"
 
 msgid "Fake-IP filter mode"
 msgstr "Режим Fake-IP-фильтра"
@@ -3116,10 +3140,10 @@ msgid "%s (currently unavailable)"
 msgstr "%s (сейчас недоступен)"
 
 msgid "Changing the Fake-IP interception policy requires Save & Restart core."
-msgstr "Чтобы изменить политику перехвата Fake-IP, выберите «Сохранить и перезапустить ядро»."
+msgstr "Чтобы изменить политику перехвата Fake-IP, выберите «Применить с перезапуском»."
 
 msgid "In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence."
-msgstr "В режимах Fake-IP blacklist, whitelist и rule ASClash передаёт соединение в Mihomo, если адрес назначения совпал с действующим правилом перехвата по CIDR, даже когда DNS вернул реальный IP. Для сгруппированных правил AND должны также совпасть указанные условия по протоколу и порту назначения. Дальнейший маршрут выбирает Mihomo. Подсети мимо ядра имеют приоритет."
+msgstr "В режимах Fake-IP blacklist, whitelist и rule ASClash передаёт соединение в Mihomo, если адрес назначения совпал с действующим правилом перехвата по CIDR, даже когда DNS вернул реальный IP. Для сгруппированных правил AND должны также совпасть указанные условия по протоколу и порту назначения. Дальнейший маршрут выбирает Mihomo. Прямые подсети имеют приоритет."
 
 msgid "The configuration did not pass the final validation. The previous configuration was retained."
 msgstr "Конфигурация не прошла повторную проверку. Прежняя конфигурация сохранена."
@@ -3187,11 +3211,11 @@ msgstr "Исходный порт принадлежит устройству, �
 msgid "Torrent example: if the client sends DHT or µTP from UDP port 6881, add 6881 (UDP). Outgoing TCP connections can use other local ports, so this does not bypass all torrent traffic."
 msgstr "Пример с торрентом: если клиент отправляет DHT или µTP с UDP-порта 6881, добавьте 6881 (UDP). Исходящие TCP-соединения могут использовать другие локальные порты, поэтому это не обходит весь торрент-трафик."
 
-msgid "The DNS listen port conflicts with another service. Check the WAN/DIRECT DNS port (1053 by default). The previous configuration was retained."
-msgstr "Порт прослушивания DNS конфликтует с другой службой. Проверьте порт WAN/DIRECT DNS (по умолчанию 1053). Прежняя конфигурация сохранена."
+msgid "Choose another port for dns.listen. Port 1053 is reserved for WAN/DIRECT DNS. The previous configuration was retained."
+msgstr "Укажите другой порт в dns.listen. Порт 1053 зарезервирован для DNS через WAN и устройств DIRECT. Прежняя конфигурация сохранена."
 
 msgid "Not enough available RAM to validate this configuration safely. The previous configuration was retained."
-msgstr "Недостаточно свободной оперативной памяти для безопасной проверки конфига. Прежняя конфигурация сохранена."
+msgstr "Недостаточно свободной оперативной памяти для безопасной проверки конфигурации. Прежняя конфигурация сохранена."
 
 msgid "DNS loop: Mihomo uses the main dnsmasq (usually 127.0.0.1:53), which forwards queries back to Mihomo. No configuration changes were applied. Set an independent upstream in dns.nameserver. If DNS via WAN is enabled, use the address shown in Settings (default: udp://127.0.0.1:1053)."
 msgstr "DNS-петля: Mihomo обращается к основному dnsmasq (обычно 127.0.0.1:53), а тот отправляет запросы обратно в Mihomo. Изменения не применены. Укажите независимый DNS-сервер в dns.nameserver. Если включён «DNS через WAN», используйте адрес из настроек ASClash (по умолчанию udp://127.0.0.1:1053)."
@@ -3352,8 +3376,8 @@ msgstr "Не удалось применить или удалить перву�
 msgid "Application failed. Could not prepare the rollback. Check the system log."
 msgstr "Не удалось применить конфигурацию и подготовить откат. Проверьте системный журнал."
 
-msgid "Reading firewall settings with the Go helper"
-msgstr "Чтение настроек файрвола через Go"
+msgid "Reading firewall settings with the Rust helper"
+msgstr "Чтение настроек файрвола через Rust"
 
 msgid "Waiting for the firewall lock"
 msgstr "Ожидание блокировки файрвола"
@@ -3377,7 +3401,7 @@ msgid "Saving firewall state for rollback"
 msgstr "Сохранение состояния файрвола для отката"
 
 msgid "Tproxy rules"
-msgstr "Правила Tproxy"
+msgstr "Правила TPROXY"
 
 msgid "TUN forwarding rules"
 msgstr "Правила пересылки через TUN"
@@ -3400,11 +3424,11 @@ msgstr "Подготовка набора IP-CIDR"
 msgid "Intersecting CIDR lists"
 msgstr "Пересечение списков CIDR"
 
-msgid "Intersecting CIDR lists with the Go helper"
-msgstr "Пересечение списков CIDR через Go"
+msgid "Intersecting CIDR lists with the Rust helper"
+msgstr "Пересечение списков CIDR через Rust"
 
-msgid "Finalizing grouped rules with the Go helper"
-msgstr "Завершение сборки правил AND через Go"
+msgid "Finalizing grouped rules with the Rust helper"
+msgstr "Завершение сборки правил AND через Rust"
 
 msgid "Applying grouped rules to nftables"
 msgstr "Применение правил AND в nftables"
@@ -3418,8 +3442,8 @@ msgstr "Проверка правил AND для nftables"
 msgid "Generating grouped nftables rules"
 msgstr "Формирование правил AND для nftables"
 
-msgid "Generating grouped nftables rules with the Go helper"
-msgstr "Формирование правил AND для nftables через Go"
+msgid "Generating grouped nftables rules with the Rust helper"
+msgstr "Формирование правил AND для nftables через Rust"
 
 msgid "Filtering provider entries"
 msgstr "Фильтрация записей провайдера"
@@ -3556,8 +3580,35 @@ msgstr "Не удалось восстановить состояние служ
 msgid "DNS forwarding loop"
 msgstr "Петля перенаправления DNS"
 
+msgid "External DNS"
+msgstr "Внешний DNS"
+
+msgid "Fresh lookup succeeded"
+msgstr "Получен ответ на новый запрос"
+
+msgid "External lookup failed"
+msgstr "Внешний запрос не прошёл"
+
+msgid "Inconclusive DNS reply"
+msgstr "По ответу нельзя определить доступность DNS"
+
+msgid "External DNS failed on all tested active listeners"
+msgstr "Внешний DNS недоступен на всех проверенных активных портах"
+
+msgid "External DNS failed on some active listeners"
+msgstr "Внешний DNS недоступен на части активных портов"
+
+msgid "Restored dnsmasq could not resolve external names"
+msgstr "После восстановления dnsmasq не разрешает внешние имена"
+
+msgid "Could not verify restored DNS"
+msgstr "Не удалось проверить DNS после восстановления"
+
+msgid "UDP and TCP timings may include cached or Fake-IP answers. External DNS uses fresh TXT and SOA queries. Test interception from a LAN client."
+msgstr "Время ответа по UDP и TCP может учитывать кэш или Fake-IP. Для проверки внешнего DNS используются новые запросы TXT и SOA. Перехват проверяйте с устройства в локальной сети."
+
 msgid "DNS listener checks"
-msgstr "Проверка DNS-слушателей"
+msgstr "Проверка DNS"
 
 msgid "DNS port conflict"
 msgstr "Конфликт порта DNS"
@@ -3614,7 +3665,7 @@ msgid "Show application and startup details"
 msgstr "Показать детали применения и запуска"
 
 msgid "Test DNS from the router"
-msgstr "Проверить DNS с роутера"
+msgstr "Проверить DNS"
 
 msgid "Truncated reply"
 msgstr "Усечённый ответ"
@@ -3710,7 +3761,7 @@ msgid "Diagnostics report copied"
 msgstr "Отчёт диагностики скопирован"
 
 msgid "Installed core"
-msgstr "Установленное ядро"
+msgstr "Ядро"
 
 msgid "LAN traffic counters are unavailable."
 msgstr "Счётчики трафика LAN недоступны."
@@ -3858,3 +3909,660 @@ msgstr "Исходные порты: %d"
 
 msgid "Subnets: %d"
 msgstr "Подсети: %d"
+
+msgid "Traffic"
+msgstr "Перехват"
+
+msgid "Bypass"
+msgstr "Обход"
+
+msgid "Resources"
+msgstr "Ресурсы"
+
+msgid "Appearance"
+msgstr "Вид"
+
+msgid "Clients"
+msgstr "Клиенты"
+
+msgid "Discard draft"
+msgstr "Отменить правки"
+
+msgid "No pending changes"
+msgstr "Нет изменений"
+
+msgid "Saved mode: %s"
+msgstr "Сохранено · %s"
+
+msgid "Exclude"
+msgstr "Исключить"
+
+msgid "Explicit"
+msgstr "Только выбранные"
+
+msgid "Process traffic from all interfaces except the selected ones."
+msgstr "Перехватывать трафик всех интерфейсов, кроме выбранных."
+
+msgid "Process traffic only from the selected interfaces."
+msgstr "Перехватывать трафик только выбранных интерфейсов."
+
+msgid "Wait for the GitHub list operation to finish."
+msgstr "Дождитесь завершения операции со списком GitHub."
+
+msgid "Add the GitHub link or clear the field before saving."
+msgstr "Добавьте ссылку GitHub или очистите поле перед сохранением."
+
+msgid "Download a configuration from the URL to preview it here."
+msgstr "Загрузите конфигурацию по URL, чтобы увидеть её здесь."
+
+msgid "Copy the URL configuration to the local editor to start a draft."
+msgstr "Чтобы начать черновик, скопируйте конфигурацию из URL в локальный редактор."
+
+msgid "How should I apply changes?"
+msgstr "Как применить изменения?"
+
+msgid "Search loaded entries"
+msgstr "Поиск по журналу"
+
+msgid "Log paused"
+msgstr "На паузе"
+
+msgid "Live updates"
+msgstr "Обновляется"
+
+msgid "Log unavailable"
+msgstr "Журнал недоступен"
+
+msgid "Showing %d of %d entries"
+msgstr "Показано %d из %d"
+
+msgid "Find an interface"
+msgstr "Поиск интерфейса"
+
+msgid "How the rule preview works"
+msgstr "Как работает предпросмотр в режиме rule"
+
+msgid "Full screen"
+msgstr "На весь экран"
+
+msgid "Exit full screen"
+msgstr "Выйти из полноэкранного режима"
+
+msgid "Find in YAML"
+msgstr "Поиск в YAML"
+
+msgid "Wrap lines"
+msgstr "Перенос строк"
+
+msgid "Compare with saved"
+msgstr "Сравнить с сохранённым"
+
+msgid "Saved YAML"
+msgstr "Сохранённый YAML"
+
+msgid "Current YAML"
+msgstr "Текущий YAML"
+
+msgid "No differences"
+msgstr "Различий нет"
+
+msgid "Close comparison"
+msgstr "Закрыть сравнение"
+
+msgid "No matches"
+msgstr "Совпадений нет"
+
+msgid "Next match"
+msgstr "Следующее совпадение"
+
+msgid "Previous match"
+msgstr "Предыдущее совпадение"
+
+msgid "Line %d · Column %d"
+msgstr "Строка %d · Столбец %d"
+
+msgid "Search settings"
+msgstr "Поиск настроек"
+
+msgid "Selected only"
+msgstr "Только выбранные"
+
+msgid "Find a device"
+msgstr "Найти устройство"
+
+msgid "Undo change"
+msgstr "Отменить изменение"
+
+msgid "Pending input"
+msgstr "Введено, но не добавлено"
+
+msgid "Only problems"
+msgstr "Только проблемы"
+
+msgid "Healthy"
+msgstr "В норме"
+
+msgid "Warnings"
+msgstr "Предупреждения"
+
+msgid "Errors"
+msgstr "Ошибки"
+
+msgid "No problems found"
+msgstr "Проблем не обнаружено"
+
+msgid "All entries"
+msgstr "Все записи"
+
+msgid "Follow log"
+msgstr "Автопрокрутка"
+
+msgid "Jump to latest"
+msgstr "В конец"
+
+msgid "Copy entry"
+msgstr "Копировать запись"
+
+msgid "New entries"
+msgstr "Новые записи"
+
+msgid "Highest weight"
+msgstr "Наибольший вес"
+
+msgid "Updated at %s"
+msgstr "Проверено в %s"
+
+msgid "Show entries"
+msgstr "Показать записи"
+
+msgid "Hide entries"
+msgstr "Скрыть записи"
+
+msgid "Previous reading"
+msgstr "Предыдущие данные"
+
+msgid "In progress"
+msgstr "В процессе"
+
+msgid "No warnings or errors"
+msgstr "Нет предупреждений и ошибок"
+
+msgid "Check the DNS test and upstream servers below."
+msgstr "Проверьте результат теста DNS и вышестоящие серверы ниже."
+
+msgid "Check the service and interception rules below."
+msgstr "Проверьте состояние службы и правила перехвата ниже."
+
+msgid "Review the last list update below."
+msgstr "Проверьте результат последнего обновления списков ниже."
+
+msgid "Review recent recovery events below."
+msgstr "Проверьте последние события восстановления ниже."
+
+msgid "Devices"
+msgstr "Устройства"
+
+msgid "YAML tools"
+msgstr "Инструменты"
+
+msgid "All"
+msgstr "Все"
+
+msgid "What to check"
+msgstr "Что проверить"
+
+msgid "List data read at %s"
+msgstr "Данные списков получены в %s"
+
+msgid "Last successful results"
+msgstr "Последние успешные результаты"
+
+msgid "Routing conflict"
+msgstr "Конфликт маршрутизации"
+
+msgid "External marks detected, but full interception has recorded no TCP or UDP packets. Check VPN and Multi-WAN policies."
+msgstr "Обнаружены сторонние метки, но полный перехват не зарегистрировал ни одного пакета TCP или UDP. Проверьте правила VPN и Multi-WAN."
+
+msgid "Last LAN route check: %s"
+msgstr "Последняя проверка маршрута клиента LAN: %s"
+
+msgid "Fake-IP packets with corrected marks: %d"
+msgstr "Пакеты Fake-IP с исправленной меткой: %d"
+
+msgid "Packets left to external routing policies: %d"
+msgstr "Пакеты, переданные сторонним правилам маршрутизации: %d"
+
+msgid "Fake-IP packets blocked on an unexpected route: %d"
+msgstr "Пакеты Fake-IP, заблокированные из-за неверного маршрута: %d"
+
+msgid "Refresh diagnostics to check the marked route for one LAN neighbour. Counters cover the lifetime of the rules."
+msgstr "Обновите диагностику, чтобы проверить маршрут с меткой для одного клиента LAN. Счётчики ведутся с момента установки правил."
+
+msgid "Check the priority of VPN and Multi-WAN rules. A client route can bypass ASClash even when its routing tables are present."
+msgstr "Проверьте приоритет правил VPN и Multi-WAN. Трафик клиента может идти в обход ASClash даже при наличии его таблиц маршрутизации."
+
+msgid "New Fake-IP packets blocked since the previous check: %d"
+msgstr "Новых блокировок Fake-IP с прошлой проверки: %d"
+
+msgid "Blocked Fake-IP packets from LAN: %d, from router: %d"
+msgstr "Заблокировано пакетов Fake-IP от клиентов LAN: %d, от роутера: %d"
+
+msgid "First sample. Refresh to check for new blocks."
+msgstr "Первый замер. Обновите диагностику для проверки новых блокировок."
+
+msgid "No new Fake-IP blocks since the previous check."
+msgstr "С прошлой проверки новых блокировок Fake-IP нет."
+
+msgid "Repository or release not found."
+msgstr "Репозиторий или релиз не найден."
+
+msgid "GitHub request limit reached. Try again later."
+msgstr "Достигнут лимит запросов GitHub. Повторите позже."
+
+msgid "GitHub did not respond in time."
+msgstr "GitHub не ответил вовремя."
+
+msgid "Cannot reach GitHub from this browser."
+msgstr "Браузеру не удалось подключиться к GitHub."
+
+msgid "Cancel source change"
+msgstr "Отменить выбор"
+
+msgid "Source not saved. Save or cancel before installing."
+msgstr "Источник не сохранён. Сохраните или отмените выбор перед установкой."
+
+msgid "Cannot read the saved source. Check it before installing."
+msgstr "Не удалось прочитать источник. Проверьте его перед установкой."
+
+msgid "Install kernel?"
+msgstr "Установить ядро?"
+
+msgid "A running service will restart. Connections may be interrupted."
+msgstr "Работающая служба перезапустится. Возможен разрыв соединений."
+
+msgid "Active connections may be interrupted. Continue?"
+msgstr "Активные соединения могут прерваться. Продолжить?"
+
+msgid "Service actions"
+msgstr "Управление службой"
+
+msgid "Source and reinstallation"
+msgstr "Источник и переустановка"
+
+msgid "Applied lists"
+msgstr "Применённые списки"
+
+msgid "Could not load YAML editor. Reload the page."
+msgstr "Не удалось загрузить редактор YAML. Обновите страницу."
+
+msgid "Decrease font size"
+msgstr "Уменьшить шрифт"
+
+msgid "Increase font size"
+msgstr "Увеличить шрифт"
+
+msgid "Filters"
+msgstr "Фильтры"
+
+msgid "The log is empty."
+msgstr "Журнал пуст."
+
+msgid "LAN traffic"
+msgstr "Трафик LAN"
+
+msgid "Local file"
+msgstr "Локальная"
+
+msgid "From URL"
+msgstr "По URL"
+
+msgid "Check the proposed domain list before adding it to your draft."
+msgstr "Проверьте список доменов перед добавлением в черновик."
+
+msgid "Fake-IP filter"
+msgstr "Фильтр Fake-IP"
+
+msgid "How to apply?"
+msgstr "Как применить?"
+
+msgid "Choose how LAN devices resolve names and whether to restrict QUIC."
+msgstr "Выберите, как устройства в локальной сети получают DNS-ответы и нужно ли ограничить QUIC."
+
+msgid "Select devices, networks or source ports for direct connections."
+msgstr "Укажите устройства, сети или исходные порты для прямых подключений."
+
+msgid "Configure flow offloading and storage for core files."
+msgstr "Настройте ускорение трафика и место хранения файлов ядра."
+
+msgid "Compare the selected mode with active firewall rules and routes."
+msgstr "Сверьте выбранный режим с действующими правилами и маршрутами."
+
+msgid "Mihomo handles regular requests. Devices set to bypass it use WAN DNS on port 1053."
+msgstr "Обычные запросы обрабатывает Mihomo. Для устройств в обходе используется DNS через WAN на порту 1053."
+
+msgid "These checks compare the last generated lists with the active firewall sets."
+msgstr "Здесь последние сформированные списки сравниваются с активными наборами nftables."
+
+msgid "ASClash 4.9.1.5 is the final Go release for mipsel_24kc. Rust releases do not support this architecture."
+msgstr "ASClash 4.9.1.5 — последняя версия на Go для mipsel_24kc. Версии на Rust не поддерживают эту архитектуру."
+
+msgid "Another operation is running. Retry later."
+msgstr "Идёт другая операция. Повторите позже."
+
+msgid "Available for cleanup: %s"
+msgstr "Можно очистить: %s"
+
+msgid "Configuration recovery"
+msgstr "Восстановление конфигурации"
+
+msgid "Dashboard conflicts and backups"
+msgstr "Конфликты и резервные копии панели"
+
+msgid "Expand a group to inspect files. Backups and conflicts are kept for manual review."
+msgstr "Раскройте группу, чтобы увидеть файлы. Резервные копии и конфликтующие версии сохраняются для ручной проверки."
+
+msgid "File maintenance"
+msgstr "Обслуживание и очистка"
+
+msgid "Interrupted core installations"
+msgstr "Незавершённые установки ядра"
+
+msgid "Maintenance incomplete"
+msgstr "Обслуживание не завершено"
+
+msgid "Obsolete MRS cache"
+msgstr "Устаревший кэш MRS"
+
+msgid "Package configuration copies"
+msgstr "Копии конфигурации из пакета"
+
+msgid "Remove safe files"
+msgstr "Очистить безопасные файлы"
+
+msgid "Removed files totalling %s"
+msgstr "Удалено файлов на %s"
+
+msgid "Retained"
+msgstr "Сохранено"
+
+msgid "Review retained files"
+msgstr "Проверьте сохранённые файлы"
+
+msgid "Safe to remove"
+msgstr "Можно удалить"
+
+msgid "Scan complete"
+msgstr "Проверка завершена"
+
+msgid "Scan files"
+msgstr "Проверить файлы"
+
+msgid "Temporary cache files"
+msgstr "Временные файлы кэша"
+
+msgid "Automatic cleanup"
+msgstr "Автоматическая очистка"
+
+msgid "Configuration and settings"
+msgstr "Конфигурация и настройки"
+
+msgid "Core and scripts"
+msgstr "Ядро и скрипты"
+
+msgid "Dashboard files"
+msgstr "Файлы панели управления"
+
+msgid "Eligible: %s · Retained: %s"
+msgstr "Можно удалить: %s · Сохранено: %s"
+
+msgid "Estimated disk usage. Linked directories are excluded."
+msgstr "Оценка по занятым блокам. Каталоги по символическим ссылкам не учитываются."
+
+msgid "File scan"
+msgstr "Проверка файлов"
+
+msgid "Files removed: %s · %s"
+msgstr "Удалено файлов: %s · %s"
+
+msgid "Helper and libraries"
+msgstr "Помощник и библиотеки"
+
+msgid "Lists and MRS cache"
+msgstr "Списки и кэш MRS"
+
+msgid "Manual cleanup"
+msgstr "Ручная очистка"
+
+msgid "Mihomo cache"
+msgstr "Кэш Mihomo"
+
+msgid "No record since startup"
+msgstr "После загрузки записей нет"
+
+msgid "Operation log"
+msgstr "Журнал операций"
+
+msgid "Other files"
+msgstr "Прочие файлы"
+
+msgid "Preloaded resources"
+msgstr "Предзагруженные ресурсы"
+
+msgid "Provider files"
+msgstr "Файлы провайдеров"
+
+msgid "Space used in /opt/clash: %s"
+msgstr "Занято в /opt/clash: %s"
+
+msgid "Storage usage unavailable. Scan files to retry."
+msgstr "Нет данных о занятом месте. Повторите проверку файлов."
+
+msgid "Could not confirm service state. No changes were applied."
+msgstr "Не удалось подтвердить состояние службы. Изменения не применены."
+
+msgid "Configuration active. Check the update schedule."
+msgstr "Конфигурация активна. Проверьте расписание обновлений."
+
+msgid "Configuration active. The saved draft could not be removed."
+msgstr "Конфигурация активна. Не удалось удалить сохранённый черновик."
+
+msgid "Configuration active. Check the schedule and saved draft."
+msgstr "Конфигурация активна. Проверьте расписание и сохранённый черновик."
+
+msgid "Core and URL configuration"
+msgstr "Ядро и конфигурация по URL"
+
+msgid "Matches"
+msgstr "Соответствует"
+
+msgid "Absent"
+msgstr "Нет"
+
+msgid "URL configuration"
+msgstr "Конфигурация по URL"
+
+msgid "Check cron and the saved schedule"
+msgstr "Проверьте cron и сохранённое расписание"
+
+msgid "Running process matches installed core"
+msgstr "Соответствие процесса установленному ядру"
+
+msgid "Installed core source"
+msgstr "Источник установленного ядра"
+
+msgid "Selected release source"
+msgstr "Выбранный источник релизов"
+
+msgid "Pending core"
+msgstr "Ядро на проверке"
+
+msgid "Last core replacement"
+msgstr "Последняя замена ядра"
+
+msgid "Last core rollback"
+msgstr "Последний откат ядра"
+
+msgid "Incomplete core rollback"
+msgstr "Незавершённый откат ядра"
+
+msgid "YAML backup before core replacement"
+msgstr "Копия YAML перед заменой ядра"
+
+msgid "Local YAML backup"
+msgstr "Копия локального YAML"
+
+msgid "Last validated URL download"
+msgstr "Последняя проверенная загрузка по URL"
+
+msgid "Last URL activation or refresh"
+msgstr "Последняя активация или обновление по URL"
+
+msgid "Last failed URL attempt"
+msgstr "Последний сбой при работе с URL"
+
+msgid "Daily check (router time)"
+msgstr "Ежедневная проверка по времени роутера"
+
+msgid "Next scheduled check (estimate)"
+msgstr "Ближайшая проверка по расписанию (оценка)"
+
+msgid "Operation history is kept in RAM until reboot. A dash means no record."
+msgstr "История операций хранится в памяти до перезагрузки. Прочерк означает отсутствие записи."
+
+msgid "A different executable is running"
+msgstr "Запущен другой исполняемый файл"
+
+msgid "YAML changed after activation"
+msgstr "YAML изменился после активации"
+
+msgid "Saved YAML vs last URL activation"
+msgstr "Сохранённый YAML и последняя активация по URL"
+
+msgid "Source YAML"
+msgstr "Исходник"
+
+msgid "For the core"
+msgstr "Для ядра"
+
+msgid "What changes?"
+msgstr "Изменения"
+
+msgid "YAML view"
+msgstr "Вид конфигурации"
+
+msgid "Preparing preview…"
+msgstr "Готовим предпросмотр…"
+
+msgid "Changes to this document, including formatting. Nothing has been applied."
+msgstr "Красным отмечены исходные строки, зелёным — новые. Учитывается и форматирование. Это только предпросмотр."
+
+msgid "Read-only preview with current settings. Nothing has been applied."
+msgstr "Так будет выглядеть YAML с вашими настройками. Для правок вернитесь в «Исходник»."
+
+msgid "Preview unavailable. Check the source YAML and router connection."
+msgstr "Не удалось подготовить предпросмотр. Проверьте YAML и подключение к роутеру."
+
+msgid "Try again"
+msgstr "Повторить"
+
+msgid "Show more changes"
+msgstr "Показать ещё"
+
+msgid "Added"
+msgstr "Добавлено"
+
+msgid "Removed"
+msgstr "Удалено"
+
+msgid "Changed"
+msgstr "Изменено"
+
+msgid "− Original lines: %d · + Prepared lines: %d"
+msgstr "− Исходных строк: %d · + Новых строк: %d"
+
+msgid "Hide simple spacing changes"
+msgstr "Скрыть изменения пробелов в простых полях"
+
+msgid "Copy YAML"
+msgstr "Копировать YAML"
+
+msgid "Copied"
+msgstr "Скопировано"
+
+msgid "Text selected. Copy it manually."
+msgstr "Текст выделен. Скопируйте его вручную."
+
+msgid "Selected devices: %d"
+msgstr "Выбрано устройств: %d"
+
+msgid "Interface"
+msgstr "Интерфейс"
+
+msgid "Messages requiring attention: %d"
+msgstr "Сообщений, требующих внимания: %d"
+
+msgid "Checks with warnings"
+msgstr "С предупреждениями"
+
+msgid "Checks with errors"
+msgstr "С ошибками"
+
+msgid "More"
+msgstr "Ещё"
+
+msgid "Advanced settings"
+msgstr "Дополнительно"
+
+msgid "Display"
+msgstr "Отображение"
+
+msgid "Subscriptions"
+msgstr "Подписки"
+
+msgid "Editor assistants"
+msgstr "Помощники редактора"
+
+msgid "DNS handling"
+msgstr "Обработка DNS"
+
+msgid "Connection control"
+msgstr "Управление соединениями"
+
+msgid "Port 853 is open to Private DNS and VPN clients."
+msgstr "ASClash не блокирует порт 853 для Private DNS и VPN-клиентов."
+
+msgid "Saved and active: %s"
+msgstr "Сохранено и действует · %s"
+
+msgid "GitHub sources"
+msgstr "Источники GitHub"
+
+msgid "Client ports"
+msgstr "Порты клиента"
+
+msgid "The source port belongs to the client, not the destination server."
+msgstr "Укажите порт, с которого устройство отправляет трафик. Порт сервера назначения здесь не учитывается."
+
+msgid "Offload affects all devices. Check Fake-IP compatibility before enabling it."
+msgstr "Ускорение влияет на все устройства. Перед включением проверьте совместимость с Fake-IP в справке."
+
+msgid "Apply YAML"
+msgstr "Применить"
+
+msgid "Apply and restart"
+msgstr "С перезапуском"
+
+msgid "Fake-IP and an explicit filter mode detected. Check firewall support separately."
+msgstr "В YAML найден Fake-IP с явно заданным режимом фильтра. Поддержку firewall проверьте отдельно."
+
+msgid "Could not confirm the Fake-IP filter mode. Offload may bypass interception."
+msgstr "Режим фильтра Fake-IP не подтверждён. Ускорение может привести к обходу перехвата."
+
+msgid "Configuration unavailable. Offload compatibility was not checked."
+msgstr "Конфигурация недоступна. Совместимость ускорения не проверена."
+
+msgid "How to choose interfaces"
+msgstr "Как выбрать интерфейсы?"
+
+msgid "Entries: %s"
+msgstr "Записей · %s"

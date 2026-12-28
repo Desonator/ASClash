@@ -109,11 +109,11 @@ function formatClashTestError(stdout, stderr) {
 }
 
 const proxyModeLabels = Object.freeze({
-    tproxy: 'Tproxy (TCP + UDP)',
-    mixed: 'Tproxy (TCP) + Tun (UDP)',
-    redirect_tproxy: 'Redir (TCP) + Tproxy (UDP)',
-    redirect_tun: 'Redir (TCP) + Tun (UDP)',
-    tun: 'Tun (TCP + UDP)'
+    tproxy: 'TPROXY',
+    mixed: 'TPROXY + TUN',
+    redirect_tproxy: 'Redirect + TPROXY',
+    redirect_tun: 'Redirect + TUN',
+    tun: 'TUN'
 });
 
 function proxyModeLabel(mode) {
@@ -345,7 +345,9 @@ async function stageValidatedConfig(content, scope = 'core') {
         phase = _('Validating the configuration with the core');
         const result = await fs.exec(CONFIG_SAVE_HELPER, ['validate-config', tempPath, scope]);
         if (result.code !== 0) {
-            const detail = formatClashTestError(result.stdout, result.stderr);
+            const detail = result.code === 21
+                ? _('Choose another port for dns.listen. Port 1053 is reserved for WAN/DIRECT DNS. The previous configuration was retained.')
+                : formatClashTestError(result.stdout, result.stderr);
             await removeFile(tempPath);
             return { ok: false, detail: detail || _('unknown error') };
         }
@@ -534,15 +536,20 @@ function createInlineAlert(light) {
         warning: ['rgba(255,193,7,.13)', light ? '#856404' : '#fcd34d', '#ffc107'],
         error: ['rgba(220,53,69,.13)', light ? '#842029' : '#ffb5be', '#dc3545']
     };
+    let dismiss;
     return { element, show(message, tone = 'pending', { detail = '', completed, total } = {}) {
         const [background, color, borderInlineStartColor] = colors[tone];
         Object.assign(element.style, { background, color, borderInlineStartColor });
         element.dataset.tone = tone;
+        element.ariaLive = tone === 'error' ? 'assertive' : 'polite';
         label.textContent = message;
         label.style.fontWeight = detail || total ? '700' : 'inherit';
         explanation.textContent = detail;
         explanation.hidden = !detail;
         element.hidden = !message;
+        clearTimeout(dismiss);
+        if (tone === 'success' && message && !detail && !total && element.isConnected)
+            dismiss = setTimeout(() => { element.hidden = true; }, 6000);
         progressLine.style.display = message && total ? 'flex' : 'none';
         if (total) {
             const percent = Math.round(completed * 100 / total);
@@ -665,10 +672,6 @@ async function detectMihomoArchitecture() {
     if (/^arm_(?:cortex-a|armv7)/.test(arch)) return 'armv7';
     if (/^arm_(?:arm1176|armv6)/.test(arch)) return 'armv6';
     if (/^arm_(?:arm9|armv5|xscale|fa526)/.test(arch)) return 'armv5';
-    if (/^mips64el(?:_|$)/.test(arch)) return 'mips64le';
-    if (/^mips64(?:_|$)/.test(arch)) return 'mips64';
-    if (/^mips(?:el)?_/.test(arch))
-        return (arch.startsWith('mipsel_') ? 'mipsle-' : 'mips-') + (arch.includes('hardfloat') ? 'hardfloat' : 'softfloat');
     return null;
 }
 
@@ -707,17 +710,329 @@ function findMihomoReleaseAsset(release, arch) {
 async function checkASClashPackageUpdate() {
     const result = await fs.exec('/opt/clash/bin/asclash-update', ['check']);
     const version = String(result.stdout || '').trim();
+    if (result.code === 4) return 'legacy';
     if (result.code === 3) return null;
     if (result.code !== 0 || !/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(version))
         throw new Error(_('Could not check for ASClash updates.'));
     return version;
 }
 
+// Only static view selectors belong here. Keep LuCI controls outside ASClash untouched.
+function viewStyles(root, card, light) {
+    const toggle = root + ' input[type=checkbox]:is(.asclash-settings-fields input,.asclash-switch):not(:where([id^="iface_"]))';
+    return `
+        ${root} {
+            --asc-font:system-ui,"Segoe UI",sans-serif;
+            --asc-caption-size:13px;
+            --asc-control-size:14px;
+            --asc-control:500 var(--asc-control-size)/1.4 var(--asc-font);
+            --asc-title:600 clamp(20px,2vw,24px)/1.35 var(--asc-font);
+            --asc-heading:600 16px/1.4 var(--asc-font);
+            --asc-heading-ink:${light ? '#185984' : '#b0d9fa'};
+            --asc-heading-rgb:${light ? '33,119,187' : '127,193,246'};
+            --asc-band:linear-gradient(90deg,rgba(var(--asc-heading-rgb),.12),rgba(var(--asc-heading-rgb),.045) 55%,transparent);
+            --asc-edge:3px solid rgba(var(--asc-heading-rgb),.83);
+            --asc-rule:linear-gradient(90deg,rgba(var(--asc-heading-rgb),.62),rgba(var(--asc-heading-rgb),.07));
+            --asc-section:600 15px/1.35 var(--asc-font);
+            --asc-label:600 var(--asc-caption-size)/1.4 var(--asc-font);
+            --asc-body:400 14px/1.5 var(--asc-font);
+            --asc-surface:${light ? '#fff' : '#27292b'};
+            --asc-border:${light ? '#e0e7ed' : '#414549'};
+            --asc-text:${light ? '#1d3043' : '#eff5ff'};
+            --asc-muted:${light ? '#536779' : '#b1c2d7'};
+            --asc-bg:${light ? '#f3f6f9' : '#1e2022'};
+            --asc-accent:${light ? '#17669e' : '#8dcbff'};
+            --asc-selected:${light ? '#e8f3fa' : '#263a46'};
+            --asc-primary:#18688e;
+            --asc-radius:8px;
+            --asc-gap:8px;
+            --asc-ok:${light ? '#087251' : '#5ee1ba'};
+            --asc-warn:${light ? '#864b00' : '#ffca78'};
+            --asc-error:${light ? '#b3263c' : '#ff929d'};
+            --asc-purple:${light ? '#6844ac' : '#c3aaff'};
+            box-sizing:border-box;padding:clamp(12px,2vw,24px);
+            position:relative;isolation:isolate;background:transparent;color:var(--asc-text);
+            font:var(--asc-body);min-width:0;overflow-wrap:anywhere;
+        }
+        @media (max-width:600px) {
+            ${root} { --asc-section:600 14px/1.4 var(--asc-font); }
+        }
+        ${root} .ace_editor:not(.ace_dark) .ace_comment { color:#446659; }
+        /* Only the backing layer fades. Sticky controls and dialogs stay opaque. */
+        ${root}::before {
+            content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;
+            background:linear-gradient(155deg,${light ? '#fff,#f9fafb' : '#292c2e,#252627'});
+            --fade:clamp(12px,2vw,24px);
+            mask-image:linear-gradient(90deg,transparent,black var(--fade),black calc(100% - var(--fade)),transparent),
+                linear-gradient(transparent,black var(--fade),black calc(100% - var(--fade)),transparent);
+            mask-composite:intersect;
+        }
+        ${root} footer { color:var(--asc-muted);container:asc-footer / inline-size; }
+        @container asc-footer (max-width:390px) {
+            ${root} footer > span:first-child { flex-basis:100%; }
+            ${root} footer > span:nth-child(2) { display:none; }
+        }
+        ${root} footer a { color:var(--asc-accent);text-underline-offset:2px; }
+        ${root} ${card} {
+            box-sizing:border-box;min-width:0;margin:0 0 20px;padding:0;
+            border:0;border-radius:0;box-shadow:none;
+            background:transparent;color:var(--asc-text);text-align:start;
+        }
+        ${root} :is(.asclash-config-apply,#asclash-settings-apply) {
+            background:var(--asc-surface);
+        }
+        ${root} :is(.asclash-service-actions,.asclash-kernel-actions,.asclash-log-actions,
+            .asclash-diagnostics-actions,.asclash-config-service,.asclash-config-buttons,.asclash-settings-actions) > button.btn {
+            align-self:stretch;
+        }
+        ${root} button.btn.asc-expand {
+            display:inline-grid;place-items:center;padding:0;flex:none;width:34px;min-height:34px;
+            color:var(--asc-accent);background:transparent;border-color:transparent;
+        }
+        ${root} :is(button,a,summary,input,select,textarea,[tabindex]):focus-visible {
+            outline:2px solid var(--asc-accent);outline-offset:2px;
+        }
+        @media(max-width:700px) {
+            ${root} ${card} { margin-bottom:14px; }
+            ${root} button.btn.asc-expand { width:44px;min-height:44px; }
+            ${root} :is(input:not([type=checkbox],[type=radio],.ace_text-input),select,textarea:not(.ace_text-input)) {
+                font-size:16px !important;
+            }
+        }
+        ${root} button.asc-expand:hover { border-color:var(--asc-accent); }
+        ${root} .asc-expand::before {
+            content:'';width:19px;height:19px;background:currentColor;
+            mask:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' stroke-linecap='round' fill='none'%3E%3Cpath d='M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5'/%3E%3C/svg%3E");
+        }
+        ${root} .asc-collapse::before {
+            mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' stroke-linecap='round' fill='none'%3E%3Cpath d='M4 4l16 16M4 20L20 4'/%3E%3C/svg%3E");
+        }
+        ${root} dialog.asc-screen[open] {
+            position:fixed;inset:0;box-sizing:border-box;display:flex;flex-direction:column;
+            width:100%;max-width:none;height:100vh;height:100dvh;max-height:none;margin:0;
+            background:var(--asc-surface);color:var(--asc-text);border:0;overflow:auto;
+            padding:max(4px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right))
+                max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
+        }
+        body:has(dialog.asc-screen[open]) { overflow:hidden; }
+        ${root} .asc-screen-toolbar { display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-bottom:4px; }
+        ${root} .asc-screen-toolbar strong { margin-inline-end:auto;font:var(--asc-section); }
+        ${root} .asc-screen-actions { display:flex;gap:var(--asc-gap); }
+        ${root} .asc-screen-toolbar .asc-collapse { order:1; }
+        ${root} .asc-screen :is(pre,#editor) { flex:1 1 0;min-height:70px;height:auto;max-height:none;resize:none; }
+        @container (max-width:800px) {
+            ${root} button.btn.asc-expand { width:44px;min-height:44px; }
+            ${root} .asc-screen-actions { flex-basis:100%;order:2; }
+            ${root} .asc-screen-actions .btn { flex:1; }
+        }
+        ${root} .asc-help {
+            display:inline-grid;place-items:center;flex:none;box-sizing:border-box;
+            height:32px;width:32px;padding:0;margin:0;border:0;border-radius:50%;
+            background:transparent;color:var(--asc-accent);cursor:pointer;box-shadow:none;
+        }
+        ${root} .asc-help::before {
+            content:'';width:19px;height:19px;background:currentColor;
+            mask:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M9 9a3 3 0 1 1 4.5 2.6Q12 12.4 12 14M12 17h.01'/%3E%3C/svg%3E");
+        }
+        ${root} :is(.asc-help:hover,.asc-help[aria-expanded=true],details[open] > summary > .asc-help) {
+            background:color-mix(in srgb,var(--asc-accent) 13%,transparent);
+        }
+        ${root} .asc-help:focus-visible { outline:2px solid var(--asc-accent); }
+        ${root} [role=status][data-tone]::before { font-weight:700;margin-inline-end:7px; }
+        ${root} [role=status][data-tone=error]::before { content:'⊗'; }
+        ${root} [role=status][data-tone=warning]::before { content:'⚠︎'; }
+        ${root} [role=status][data-tone=success]::before { content:'✓'; }
+        ${root} [role=status][data-tone] { font:var(--asc-body);border-radius:7px; }
+        ${root} .btn {
+            box-sizing:border-box;min-width:0;max-width:100%;min-height:34px;height:auto;padding:5px 10px;
+            border:1px solid var(--asc-border);border-radius:var(--asc-radius);background:var(--asc-surface);color:var(--asc-text);
+            font:var(--asc-control);white-space:normal;word-break:normal;overflow-wrap:normal;hyphens:manual;
+            text-align:center;text-shadow:none;box-shadow:none;cursor:pointer;
+        }
+        ${root} :is(button,summary,select,a):focus-visible { outline:2px solid var(--asc-accent);outline-offset:2px; }
+        ${root} select { min-width:0;max-width:100%;font:var(--asc-control); }
+        ${root} .asc-subhead {
+            display:flex;align-items:center;gap:8px;font:var(--asc-section);color:var(--asc-heading-ink);
+            margin:16px 0 6px;padding:7px 10px;background:var(--asc-band);border-inline-start:var(--asc-edge);
+        }
+        ${root} .asc-fold {
+            min-width:0;margin:8px 0;border:1px solid var(--asc-border);border-radius:var(--asc-radius);
+            background:var(--asc-surface);
+        }
+        ${root} .asc-fold[open] { border-color:var(--asc-border);border-color:color-mix(in srgb,var(--asc-accent) 25%,var(--asc-border)); }
+        ${root} .asc-fold > summary > .asc-fold-info {
+            margin-inline-start:auto;color:var(--asc-muted);text-align:end;min-width:0;
+            font:400 var(--asc-caption-size)/1.45 var(--asc-font);
+        }
+        ${root} .asc-fold > summary:has(.asc-fold-info)::after { margin-inline-start:5px; }
+        ${root} .asc-fold > .asc-fold-body { min-width:0;padding:12px 16px; }
+        ${root} .asc-fold > summary > svg { flex:none;width:18px;height:18px;color:var(--asc-accent); }
+        @media(max-width:640px) {
+            ${root} .asc-fold > summary:has(.asc-fold-info) {
+                display:grid;grid-template-columns:18px minmax(0,1fr) 12px;gap:3px 9px;
+            }
+            ${root} .asc-fold > summary > .asc-fold-info { grid-area:2/2;margin:0;text-align:start; }
+            ${root} .asc-fold > summary:has(.asc-fold-info)::after { grid-area:1/3/3/4;margin:0; }
+        }
+        ${root} .asc-fold-trigger {
+            width:100%;min-width:0;height:auto;text-align:start;white-space:normal;text-shadow:none;
+            border:1px solid var(--asc-border);border-radius:var(--asc-radius);background:var(--asc-surface);box-shadow:none;
+        }
+        ${root} .asc-fold-trigger, ${root} .asc-fold > summary {
+            display:flex;align-items:center;gap:10px;min-height:52px;box-sizing:border-box;
+            padding:10px 14px;cursor:pointer;list-style:none;color:var(--asc-heading-ink);font:var(--asc-section);
+        }
+        ${root} .asc-fold > summary { border-radius:inherit; }
+        ${root} .asc-fold > summary::-webkit-details-marker { display:none; }
+        ${root} .asc-fold-trigger::after, ${root} .asc-fold > summary::after {
+            content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+            margin-inline-start:auto;transform:rotate(-45deg);
+        }
+        ${root} .asc-fold-trigger[aria-expanded=true]::after, ${root} .asc-fold[open] > summary::after { transform:rotate(45deg); }
+        ${root} .asc-fold-trigger[aria-expanded=true], ${root} .asc-fold[open] > summary {
+            color:var(--asc-accent);background:var(--asc-band);box-shadow:inset 3px 0 var(--asc-accent);
+        }
+        ${root} .asc-fold[open] > summary {
+            border-radius:var(--asc-radius) var(--asc-radius) 0 0;border-bottom:1px solid var(--asc-border);
+        }
+        ${root} .asc-fold-trigger:hover, ${root} .asc-fold > summary:hover { color:var(--asc-accent); }
+        ${root} .btn:enabled:hover { border-color:var(--asc-accent); }
+        ${root} .btn:is([data-action=stop],[data-action=clear],[data-action=remove]) {
+            --asc-action:var(--asc-error);
+        }
+        ${root} .btn:is([data-action=start],[data-action=add],[data-action=resume]) {
+            --asc-action:var(--asc-ok);
+        }
+        ${root} .btn:is([data-action=restart],[data-action=pause]) {
+            --asc-action:var(--asc-warn);
+        }
+        ${root} .btn:is([data-action=refresh],[data-action=save]) { --asc-action:var(--asc-accent); }
+        ${root} button.btn[data-action] {
+            color:var(--asc-action);background-color:var(--asc-surface);
+            background-color:color-mix(in srgb,var(--asc-action) 7%,var(--asc-surface));
+            border-color:color-mix(in srgb,var(--asc-action) 25%,var(--asc-surface));
+        }
+        ${root} button.btn[data-action]:enabled:hover {
+            background-color:color-mix(in srgb,var(--asc-action) 14%,var(--asc-surface));
+            border-color:var(--asc-action);
+        }
+        ${root} button.btn:is(.asc-primary,[data-action=activate-remote],[data-action=activate-local]) {
+            color:white;background:var(--asc-primary);border-color:transparent;
+        }
+        ${root} :is(button,summary,a):focus-visible { outline:2px solid var(--asc-accent);outline-offset:2px; }
+        ${root} .btn:disabled, ${toggle}:disabled { opacity:.55;cursor:default; }
+        ${root} .btn:focus-visible, ${toggle}:focus-visible { outline:2px solid var(--asc-accent);outline-offset:2px; }
+        ${toggle} {
+            appearance:none;cursor:pointer;flex:none;box-sizing:border-box;vertical-align:middle;
+            width:34px;height:20px;margin:0;padding:0;border:none;border-radius:20px;box-shadow:none;
+            background:#76879e;--asc-knob:10px;
+            background-image:radial-gradient(circle at var(--asc-knob) 50%,white 6.5px,transparent 7.5px)!important;
+        }
+        ${toggle}:checked { background-color:#2865e5;--asc-knob:24px; }
+        ${toggle}::before, ${toggle}::after { content:none!important; }
+        @media (prefers-reduced-motion:no-preference) {
+            ${root} :is(.btn,.asc-help) { transition:background-color .15s,border-color .15s; }
+            ${root} :is(details[open] > summary + *,[role=status][data-tone]:not([hidden])) { animation:asc-reveal .15s ease-out; }
+            @keyframes asc-reveal { from { opacity:.45; } to { opacity:1; } }
+            ${toggle} { transition:background-color .15s; }
+        }
+        @container (max-width:800px) {
+            ${root} .asc-help { width:44px;height:44px; }
+            ${root} .btn { min-height:44px;padding:8px; }
+        }
+    `;
+}
+
+function createExpandButton(title, getArea, resize, actions = [], tools = null) {
+    const button = E('button', {
+        type: 'button', class: 'btn asc-expand', title: _('Full screen'),
+        'aria-label': _('Full screen'), 'aria-haspopup': 'dialog', click: expand
+    });
+
+    function expand() {
+        const area = getArea();
+        const root = area.closest('.asclash-config, .asclash-log');
+        const exit = E('button', {
+            type: 'button', class: 'btn asc-expand asc-collapse',
+            title: _('Exit full screen'), 'aria-label': _('Exit full screen'),
+            click: closeScreen
+        });
+        const toolbar = E('div', { class: 'asc-screen-toolbar' }, [
+            E('strong', {}, title), exit
+        ]);
+        const controls = E('div', { class: 'asc-screen-actions' });
+        if (actions.length) toolbar.appendChild(controls);
+        const dialog = E('dialog', { class: 'asc-screen', 'aria-label': title }, [toolbar]);
+        root.appendChild(dialog);
+        const viewport = window.visualViewport;
+        const fit = () => {
+            if (viewport) {
+                dialog.style.height = viewport.height + 'px';
+                dialog.style.top = viewport.offsetTop + 'px';
+            }
+            resize?.();
+        };
+        const atEnd = () => area.tagName === 'PRE' && area.scrollHeight - area.clientHeight - area.scrollTop <= 2;
+        const follow = atEnd();
+        const move = (node, parent) => {
+            const marker = document.createComment('asclash');
+            node.before(marker);
+            const top = node.scrollTop;
+            parent.appendChild(node);
+            node.scrollTop = top;
+            return () => {
+                const current = node.scrollTop;
+                marker.replaceWith(node);
+                node.scrollTop = current;
+            };
+        };
+        dialog.showModal();
+        const restore = actions.map(action => move(action, controls));
+        if (tools) restore.push(move(tools, dialog));
+        restore.push(move(area, dialog));
+        viewport?.addEventListener('resize', fit);
+        viewport?.addEventListener('scroll', fit);
+        window.addEventListener('resize', fit);
+        fit();
+        if (follow) area.scrollTop = area.scrollHeight;
+        const observer = new MutationObserver(() => {
+            if (!dialog.isConnected) cleanup();
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        function closeScreen() {
+            const bottom = atEnd();
+            cleanup();
+            if (bottom) area.scrollTop = area.scrollHeight;
+        }
+        function cleanup() {
+            observer.disconnect();
+            viewport?.removeEventListener('resize', fit);
+            viewport?.removeEventListener('scroll', fit);
+            window.removeEventListener('resize', fit);
+            restore.forEach(fn => fn());
+            if (dialog.open) dialog.close();
+            dialog.remove();
+            if (button.isConnected) {
+                resize?.();
+                button.focus({ preventScroll: true });
+            }
+        }
+        dialog.addEventListener('cancel', event => { event.preventDefault(); closeScreen(); });
+        dialog.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !event.isComposing && !dialog.querySelector('dialog[open]')) {
+                event.preventDefault();
+                closeScreen();
+            }
+        }, true);
+    }
+    return button;
+}
+
 function createVersionFooter() {
     const separator = () => E('span', { 'aria-hidden': 'true' }, '·');
     const author = (url, label) => E('a', { href: url, target: '_blank', rel: 'noopener' }, label);
     return E('footer', {
-        style: 'margin-top:20px;padding:10px 0;border-top:1px solid rgba(127,127,127,.22);font-size:12px;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px;'
+        style: 'margin-top:12px;padding:8px 0;border-top:1px solid rgba(127,127,127,.22);font-size:var(--asc-caption-size);display:flex;flex-wrap:wrap;justify-content:center;text-align:center;gap:4px 8px;'
     }, [
         E('span', {}, 'ASClash v' + ASCLASH_VERSION),
         separator(),
@@ -727,12 +1042,12 @@ function createVersionFooter() {
     ]);
 }
 
-function createFaq(id, content) {
+function createFaq(id, content, topic) {
+    const hint = topic ? _('FAQ') + ' · ' + topic : _('FAQ');
     const light = this.isLightTheme();
     const accent = light ? '#5b368f' : '#d8baff';
     const border = light ? '#8b63bb' : '#a57cd4';
     const tint = light ? 'rgba(91,54,143,.07)' : 'rgba(203,166,255,.08)';
-    const marker = E('span', { 'aria-hidden': 'true' }, '▸');
     const panel = E('div', {
         id,
         style: 'font-size:13px;line-height:1.4;margin:8px 0;padding:10px 12px;border:1px solid rgba(127,127,127,.35);' +
@@ -742,14 +1057,12 @@ function createFaq(id, content) {
     panel.hidden = true;
     const button = E('button', {
         type: 'button', 'aria-expanded': 'false', 'aria-controls': id,
-        style: 'font-size:13px;line-height:1.4;display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid ' +
-            border + ';border-radius:4px;background:' + tint + ';color:' + accent + ';font-weight:600;white-space:nowrap;cursor:pointer;',
+        class: 'asc-help', title: hint, 'aria-label': hint,
         click: () => {
             panel.hidden = !panel.hidden;
             button.setAttribute('aria-expanded', String(!panel.hidden));
-            marker.textContent = panel.hidden ? '▸' : '▾';
         }
-    }, [marker, E('span', {}, _('FAQ'))]);
+    });
     return { button, panel };
 }
 
@@ -780,6 +1093,31 @@ function yamlScalar(value) {
     if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))
         return text.slice(1, -1);
     return text;
+}
+
+function detectFakeIpWhitelistMode(configContent) {
+    let inDns = false;
+    let propertyIndent = null;
+    const dns = {};
+
+    for (const line of configContent.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        if (!/^\s/.test(line)) {
+            if (inDns) break;
+            inDns = /^dns:\s*(?:#.*)?$/.test(line);
+            continue;
+        }
+        if (!inDns) continue;
+        const indent = line.length - line.trimStart().length;
+        if (propertyIndent === null) propertyIndent = indent;
+        if (indent !== propertyIndent) continue;
+        const property = trimmed.match(/^(enable|enhanced-mode|fake-ip-filter-mode):\s*(.*)$/);
+        if (property) dns[property[1]] = yamlScalar(property[2]).toLowerCase();
+    }
+
+    return dns.enable === 'true' && dns['enhanced-mode'] === 'fake-ip' &&
+        ['blacklist', 'whitelist', 'rule'].includes(dns['fake-ip-filter-mode']);
 }
 
 function extractSmartGroupNames(configContent) {
@@ -857,10 +1195,38 @@ function extractSmartGroupNames(configContent) {
     return Array.from(names);
 }
 
+let aceLoading;
+async function yamlEditor(node, content, readOnly) {
+    const base = '/luci-static/resources/view/asclash/ace/';
+    if (!window.ace) {
+        if (!aceLoading) aceLoading = new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = base + 'ace.js';
+            script.onload = resolve;
+            script.onerror = () => { aceLoading = null; reject(new Error(_('Could not load YAML editor. Reload the page.'))); };
+            document.head.appendChild(script);
+        });
+        await aceLoading;
+    }
+    ace.config.set('basePath', base);
+    const instance = ace.edit(node);
+    instance.setTheme(this.isLightTheme() ? 'ace/theme/textmate' : 'ace/theme/tomorrow_night_bright');
+    instance.session.setMode('ace/mode/yaml');
+    instance.setValue(content, -1);
+    instance.session.getUndoManager().reset();
+    instance.setReadOnly(readOnly);
+    instance.setOptions({ fontSize: '14px', showPrintMargin: false, wrap: true });
+    return instance;
+}
+
 return L.Class.extend({
+    yamlEditor,
     yamlScalar,
+    detectFakeIpWhitelistMode,
     extractSmartGroupNames,
     githubSubnetListKey,
+    viewStyles,
+    createExpandButton,
     createVersionFooter: createVersionFooter,
     createFaq,
     proxyModeLabel,

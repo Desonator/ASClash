@@ -5,14 +5,15 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fixture="$work"
 export fixture
-mkdir -p "$work/clash/bin" "$work/clash/lib/grouped-go" "$work/bin"
+mkdir -p "$work/clash/bin" "$work/clash/lib" "$work/bin"
 printf 'current YAML\n' > "$work/clash/custom.yaml"
 ln -s custom.yaml "$work/clash/config.yaml"
-cat > "$work/clash/lib/grouped-go/cidr-intersect" <<'EOF'
+printf '%s\n' 'asclash_dns_spec() { :; }' > "$work/clash/lib/asclash-dns-listener.sh"
+cat > "$work/clash/lib/asclash-helper" <<'EOF'
 #!/bin/sh
 [ "$1" = read-firewall-config ] && [ ! -e "$fixture/fail-firewall-validation" ]
 EOF
-chmod +x "$work/clash/lib/grouped-go/cidr-intersect"
+chmod +x "$work/clash/lib/asclash-helper"
 sed -e "s@/opt/clash@$work/clash@g" \
     -e "s@/etc/init.d/clash@$work/init@g" \
     -e "s@/tmp/asclash-kernel-install@$work/install@g" \
@@ -24,7 +25,7 @@ sed -e "s@/opt/clash@$work/clash@g" \
 cat > "$work/init" <<'EOF'
 #!/bin/sh
 case "$1" in
-    running) [ -e "$fixture/running" ] ;;
+    transaction_state) [ ! -e "$fixture/unknown" ] || exit 2; [ -e "$fixture/running" ] || exit 3 ;;
     stop)
         echo stop >> "$fixture/calls"
         for backup in "$fixture"/clash/bin/.kernel-install.*/previous; do
@@ -108,7 +109,19 @@ wait_job() {
     flock "$work/install.flock" true
 }
 
+echo 'activating|stale|' > "$work/install.status-stale"
+[ "$(sh "$work/worker" job-status stale)" = 'unknown|stale|' ]
+if sh "$work/worker" job-status ../bad; then exit 1; fi
+touch "$work/unknown"
+run_job badstate failed service-unknown
+cmp "$work/old" "$target"
+[ ! -e "$work/calls" ]
+rm "$work/unknown"
+
 touch "$work/fail-download"
+ASCLASH_INSTALL_BINARY="$work/absent" sh "$work/worker" start prepared MetaCubeX/mihomo \
+    'https://github.com/MetaCubeX/mihomo/releases/download/v1/mihomo.gz' && exit 1
+grep -q '^failed|prepared|' "$work/install.status-prepared"
 run_job bad-download failed download
 cmp "$work/old" "$target"
 [ -e "$work/running" ] && [ ! -e "$work/calls" ]
@@ -214,6 +227,7 @@ wait_job retargeted failed config-changed
 [ "$(cat "$work/clash/other.yaml")" = 'current YAML' ]
 ln -sfn custom.yaml "$work/clash/config.yaml"
 
+echo saved > "$work/clash/.kernel-last-config.yaml"
 touch "$work/fail-start"
 mv "$draft" "$work/clash/config.yaml.tmp-kernel-bad-launch"
 sh "$work/worker" activate bad-launch bad-config "$work/clash/config.yaml.tmp-kernel-bad-launch" "$revision"
@@ -228,6 +242,7 @@ cmp "$work/old" "$target"
 [ -e "$work/backup-linked" ]
 printf '%s\n' stop start stop start | cmp - "$work/calls"
 [ ! -e "$work/clash/bin/kernel-origin.json" ]
+grep -qx saved "$work/clash/.kernel-last-config.yaml"
 rm "$work/fail-start"
 
 : > "$work/calls"
@@ -302,10 +317,19 @@ case "$*" in *"/origin "*"/kernel-origin.json") exit 1 ;; esac
 exec "$REAL_MV" "$@"
 EOF
 chmod +x "$work/bin/mv"
+echo last-good > "$work/clash/.kernel-last-config.yaml"
 run_job failed-origin failed metadata
+grep -qx last-good "$work/clash/.kernel-last-config.yaml"
 cmp "$work/old" "$target"
 cmp "$work/origin-before" "$work/clash/bin/kernel-origin.json"
 [ -e "$work/running" ]
 printf '%s\n' stop start stop start | cmp - "$work/calls"
 rm "$work/bin/mv"
+# The installer uses the prepared executable synchronously, without another fetch.
+touch "$work/fail-download"
+ASCLASH_INSTALL_BINARY="$work/new" sh "$work/worker" start local MetaCubeX/mihomo \
+    'https://github.com/MetaCubeX/mihomo/releases/download/v1/mihomo.gz'
+grep -qx 'done|local|' "$work/install.status-local"
+cmp "$work/new" "$target"
+[ -e "$work/running" ]
 printf '%s\n' 'Kernel worker validates before stop and rolls back failed startup or metadata publication.'

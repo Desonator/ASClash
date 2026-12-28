@@ -33,7 +33,7 @@ awk '
     active { sub(/\r$/, ""); print }
 ' "$rules" > "$work/filter.sh" || fail 'cannot extract filter'
 [ -s "$work/filter.sh" ] || fail 'provider filter missing'
-helper=${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}
+helper=${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/asclash-helper}
 [ -x "$helper" ] || fail 'Go provider parser missing'
 . "$work/filter.sh"
 parsed_before=$("$hash" "$parsed") || fail 'cannot hash parsed cache'; parsed_before=${parsed_before%% *}

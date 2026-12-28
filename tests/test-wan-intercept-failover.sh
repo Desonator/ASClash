@@ -4,9 +4,7 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 runtime="$root/luci-app-asclash/rootfs/opt/clash"
-go_source="$root/luci-app-asclash/src/cidr-intersect"
-"${GO_BIN:-go}" build -o "$work/helper-go" "$go_source/cidr-prepare.go" \
-    "$go_source/nft-generation_linux.go" "$go_source/nft-set-elements_linux.go"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/helper-go"
 cat > "$work/helper" <<'EOF'
 #!/bin/sh
 if [ "$1" = apply-nft-wan-exclusions ]; then
@@ -27,7 +25,7 @@ for function in get_wan_interface get_auto_wan_interfaces get_excluded_interface
     force_dns_confirmed_lan_device force_dns_wan_exclusions; do
     sed -n "/^$function() {/,/^}/p" "$runtime/bin/clash-rules"
 done | sed -e "s@/opt/clash/lib/asclash-dns-listener.sh@$runtime/lib/asclash-dns-listener.sh@" \
-    -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@" > "$work/functions"
+    -e "s@/opt/clash/lib/asclash-helper@$work/helper@" > "$work/functions"
 
 unshare -Urn sh -eu -c '
     . "$1/functions"

@@ -252,6 +252,10 @@ fi
 # ---------------------------------------------------------------------------
 
 CONFIG_FILE="/opt/clash/config.yaml"
+if [ -f /opt/clash/lib/native-runtime ]; then
+    . /opt/clash/lib/asclash-core-paths.sh || exit 1
+    CONFIG_FILE=$(asclash_active_config /opt/clash) || exit 1
+fi
 
 prepare_provider_api() {
     [ -r /opt/clash/lib/yaml-scalar.sh ] || return 1
@@ -328,7 +332,7 @@ api_request() {
 
 update_http_providers() {
     local kind="$1" names name ok=0 failed=0 rc retry_available=1 first_error=""
-    local helper=/opt/clash/lib/grouped-go/cidr-intersect
+    local helper=/opt/clash/lib/asclash-helper
     local response="$update_work/response"
     if ! api_request GET "/providers/$kind" "$response" 10; then
         provider_summary="list unavailable ($api_error)"

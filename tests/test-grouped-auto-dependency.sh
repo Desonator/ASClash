@@ -10,9 +10,9 @@ for name in fakeip_whitelist_header fakeip_whitelist_managed legacy_fakeip_white
         active && /^[A-Za-z_][A-Za-z0-9_]*\(\) [({]/ && $0 !~ ("^" name "\\(\\) [({]") { exit }
         active { print }
     ' "$RULES_SCRIPT"
-done | sed "s@/tmp/clash@$TEST_DIR/runtime@g; s@/opt/clash/lib/grouped-go@$TEST_DIR@g" > "$TEST_DIR/functions"
-"${GO_BIN:-go}" build -o "$TEST_DIR/cidr-intersect" "$SCRIPT_DIR/../luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
-ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/cidr-intersect"
+done | sed "s@/tmp/clash@$TEST_DIR/runtime@g; s@/opt/clash/lib@$TEST_DIR@g" > "$TEST_DIR/functions"
+sh "$SCRIPT_DIR/helpers/build-rust-helper.sh" "$TEST_DIR/asclash-helper"
+ASCLASH_PROVIDER_GO_HELPER="$TEST_DIR/asclash-helper"
 export ASCLASH_PROVIDER_GO_HELPER
 . "$TEST_DIR/functions"
 mkdir -p "$TEST_DIR/runtime"
@@ -80,7 +80,7 @@ recomputed=$(sh "$digest_helper" "$RULES_SCRIPT" "$CONFIG_FILE" "$FAKEIP_WHITELI
     printf '%s\n' '10.0.0.0/24' | cmp - "$FAKEIP_WHITELIST_IPS_FILE"
     rm -f "$GROUPED_FAKEIP_DIGEST_FILE"
     profile_run() {
-        [ "$1" != grouped_finalize_go ] || return 92
+        [ "$1" != grouped_finalize_helper ] || return 92
         shift
         "$@"
     }
@@ -106,7 +106,7 @@ nft() {
 }
 ASCLASH_PROFILE_FILE="$TEST_DIR/profile"
 apply_grouped_port_nft_rules_impl
-printf "%s\n" grouped_nft_render_go grouped_nft_render grouped_nft_check > "$TEST_DIR/expected-stages"
+printf "%s\n" grouped_nft_render_helper grouped_nft_render grouped_nft_check > "$TEST_DIR/expected-stages"
 cut -d "|" -f 2 "$ASCLASH_PROFILE_FILE" | diff - "$TEST_DIR/expected-stages"
 
 # A verified cached batch only needs submission on the next application.
@@ -129,6 +129,6 @@ printf '%s|%s|%s|%s' "$(cat "$GROUPED_FAKEIP_DIGEST_FILE")" "$PROXY_MODE" "$MARK
     md5sum | awk '{print $1}' > "$GROUPED_FAKEIP_BATCH_DIGEST_FILE"
 : > "$ASCLASH_PROFILE_FILE"
 apply_grouped_port_nft_rules_impl
-grep -Eq '^timing\|grouped_nft_render_go\|[0-9]+\|0$' "$ASCLASH_PROFILE_FILE"
+grep -Eq '^timing\|grouped_nft_render_helper\|[0-9]+\|0$' "$ASCLASH_PROFILE_FILE"
 grep -Fqx "add element inet clash fp_${set_short} { 10.0.0.0-10.0.0.255 }" "$batch"
 printf '%s\n' 'Grouped cache regenerates batches from the old renderer.'

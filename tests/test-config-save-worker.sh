@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export work
 mkdir -p "$work/bin"
-mkdir -p "$work/lib/grouped-go"
+mkdir -p "$work/lib"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-core-assets.sh" "$work/lib/"
 cat >"$work/lib/asclash-dns-listener.sh" <<'SH'
 asclash_dns_spec() { :; }
@@ -48,7 +48,7 @@ printf '%s\n' core >> "$work/validation"
 grep -Fq 'reject-core' "$4" && exit 7
 exit 0
 EOF
-cat > "$work/lib/grouped-go/cidr-intersect" <<'EOF'
+cat > "$work/lib/asclash-helper" <<'EOF'
 #!/bin/sh
 if [ "$1" = config-memory-check ]; then
     [ "${TEST_BIG_CONFIG_OOM:-false}" != true ]
@@ -102,7 +102,7 @@ printf '%s\n' firewall >> "$work/validation"
 grep -Fq 'reject-firewall' && exit 9
 exit 0
 EOF
-chmod +x "$work/bin/clash" "$work/lib/grouped-go/cidr-intersect"
+chmod +x "$work/bin/clash" "$work/lib/asclash-helper"
 
 preview="$work/config.yaml.tmp-fakeip-test"
 printf '%s\n' 'rules: [MATCH,DIRECT]' > "$preview"
@@ -182,6 +182,15 @@ grep -Fxq 'first-save|done' "$work/status-first-save"
 grep -Fxq 'second-save|done' "$work/status-second-save"
 grep -Fxq 'second mode' "$work/settings"
 [ ! -e "$work/status-expired" ]
+
+snapshot
+run_job bad-exemption failed 'ENCRYPTED_DNS_EXEMPT_IPS=192.0.2.300'
+grep -Fxq 'second mode' "$work/settings"
+run_job bad-policy failed 'BLOCK_ENCRYPTED_DNS=invalid'
+grep -Fxq 'second mode' "$work/settings"
+run_job dns-allowed done 'BLOCK_ENCRYPTED_DNS=udp
+ENCRYPTED_DNS_EXEMPT_IPS=192.0.2.4,192.0.2.5'
+grep -Fxq 'BLOCK_ENCRYPTED_DNS=udp' "$work/settings"
 
 printf 'old mode\n' > "$work/settings"
 printf 'old config\n' > "$work/config.yaml"
@@ -380,6 +389,9 @@ grep -Fxq false "$work/.luci-smart-weights"
 if sh "$work/worker" smart-weights invalid; then exit 1; fi
 [ "$(sh "$work/worker" snapshot)" = "$settings_revision|$config_revision" ]
 
+touch "$work/lib/native-runtime"
+run_job cached-settings conflict
+[ "$(sh "$work/worker" snapshot)" = "$settings_revision|$config_revision" ]
 printf 'settings only\n' > "$work/settings.tmp-settings-only"
 sh "$work/worker" save-pair settings-only "$work/settings.tmp-settings-only" - "$settings_revision" "$config_revision" > /dev/null
 i=0
@@ -391,6 +403,7 @@ done
 grep -Fxq 'settings only' "$work/settings"
 [ "$(sha256sum < "$work/config.yaml" | cut -d ' ' -f 1)" = "$config_revision" ]
 [ ! -e "$work/settings.tmp-settings-only" ]
+rm -f "$work/lib/native-runtime"
 
 snapshot
 [ "$(sh "$work/worker" source-url-enabled true)" = true ]

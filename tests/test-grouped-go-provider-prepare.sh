@@ -21,8 +21,8 @@ printf '%s\n' 'plain|ipcidr|file|plain.txt' 'classic|classical|file|classical.ya
 run() {
     TEST_PROXY_RULE_SET_NAMES=classic TEST_APPLY_GROUPED=1 sh "$harness" "$1" "$w/providers" "$w/rules" "$w/manifest" "$w/$2"
 }
-helper="$w/go/go/cidr-intersect"
-"${GO_BIN:-go}" build -o "$helper.base" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
+helper="$w/go/go/asclash-helper"
+sh "$root/tests/helpers/build-rust-helper.sh" "$helper.base"
 cat > "$helper" <<EOF
 #!/bin/sh
 set -eu
@@ -55,14 +55,12 @@ if run "$rules" go > "$w/log" 2>&1; then exit 1; fi
 grep -Fq 'Grouped IP-CIDR preparation failed' "$w/log"
 cmp "$w/baseline" "$w/go/runtime/fakeip_port_groups.nft"
 [ "$(wc -l < "$w/go/nft-apply-paths")" -eq 1 ]
-echo 'Grouped Go provider integration and failure tests passed.'
+echo 'Grouped Rust provider integration and failure tests passed.'
 
 # Exercise the real native conversion and persistent cache lifecycle.
 mkdir "$w/mrs-cache"
-(
-    cd "$root/luci-app-asclash/src/cidr-intersect"
-    GO111MODULE=on "${GO_BIN:-go}" build -mod=readonly -tags listparser -o "$helper.real" .
-)
+
+sh "$root/tests/helpers/build-rust-helper.sh" "$helper.real"
 cat > "$helper" <<'EOF'
 #!/bin/sh
 if [ "${1:-}" = prepare-grouped-mrs ]; then
@@ -77,7 +75,7 @@ chmod +x "$helper"
 {
     sed -n '/^extract_ipv4_cidr_from_rule_provider_file() {/,/^}/p' "$rules"
     sed -n -e '/^prepare_grouped_text_ipcidr() {/,/^}/p' -e '/^prepare_grouped_ipcidr_file() {/,/^}/p' "$rules"
-} | sed "s@/opt/clash/lst/mrs_cache@$w/mrs-cache@g; s@/opt/clash/lib/grouped-go@$w/go/go@g; s@/tmp/clash@$w@g" > "$w/provider-functions"
+} | sed "s@/opt/clash/lst/mrs_cache@$w/mrs-cache@g; s@/opt/clash/lib@$w/go/go@g; s@/tmp/clash@$w@g" > "$w/provider-functions"
 . "$w/provider-functions"
 profile_run() { shift; "$@"; }
 run_grouped_renderer_stage() { "$@"; }
@@ -125,7 +123,7 @@ printf '%s' 'KLUv/SA+BQEAeE1SUwEBAAAAAP//wAAC/wYAMwkYijAgwVJghYABFAE=' | base64 
 printf '%s' 'KLUv/SA+8QEATVJTAQEAAAAAAAAAAQAAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAAAAP//ywBxAAAAAAAAAAAAAAD//8sAcf8=' |
     base64 -d > "$w/replacement.mrs"
 cp "$w/provider.mrs" "$w/racing.mrs"
-for stage in provider_mrs_decode_go provider_mrs_fused_go; do
+for stage in provider_mrs_decode_helper provider_mrs_fused_helper; do
     (
         profile_run() {
             local current_stage="$1" status=0
@@ -142,8 +140,8 @@ for stage in provider_mrs_decode_go provider_mrs_fused_go; do
         }
         parse_racing_mrs() {
             case "$stage" in
-                provider_mrs_decode_go) extract_ipv4_cidr_from_rule_provider_file "$w/racing.mrs" ipcidr uncached ;;
-                provider_mrs_fused_go) prepare_grouped_text_ipcidr "$w/racing.mrs" ipcidr ;;
+                provider_mrs_decode_helper) extract_ipv4_cidr_from_rule_provider_file "$w/racing.mrs" ipcidr uncached ;;
+                provider_mrs_fused_helper) prepare_grouped_text_ipcidr "$w/racing.mrs" ipcidr ;;
             esac
         }
         if parse_racing_mrs > "$w/out"; then
@@ -166,4 +164,4 @@ FAIL_PREPARE=1
 export FAIL_PREPARE
 if prepare_grouped_text_ipcidr "$w/provider.mrs" ipcidr > "$w/out"; then exit 1; fi
 [ "$(wc -l < "$w/provider.mrs.calls")" -eq 1 ]
-echo 'Grouped Go MRS conversion, cache reuse and failure checks passed.'
+echo 'Grouped Rust MRS conversion, cache reuse and failure checks passed.'

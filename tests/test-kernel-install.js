@@ -101,6 +101,7 @@ async function checkRestartButton() {
 	const toggle = elements.get('Start Service');
 	const restart = elements.get('Restart Service');
 	assert.equal(toggle.textContent, 'Stop Service');
+	assert.equal(toggle.attributes['data-action'], 'stop');
 	const stopping = toggle.click();
 	assert.equal(toggle.disabled, true);
 	assert.equal(restart.disabled, true);
@@ -110,6 +111,7 @@ async function checkRestartButton() {
 	finish();
 	await stopping;
 	assert.equal(toggle.textContent, 'Start Service');
+	assert.equal(toggle.attributes['data-action'], 'start');
 	await toggle.click();
 	assert.equal(toggle.textContent, 'Stop Service');
 	await restart.click();
@@ -182,6 +184,7 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 	const elements = new Map();
 	const createElement = (tag, attributes = {}, children) => {
 		const element = {
+			setAttribute(name, value) { attributes[name] = value; },
 			tag, attributes, style: {}, isConnected: !!getServiceState, value: '', textContent: children,
 			children: Array.isArray(children) ? children : children === undefined ? [] : [children],
 			append(...items) { this.children.push(...items); },
@@ -221,6 +224,7 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 			return { panel: {}, refresh: async () => {} };
 		},
 		document: { hidden: false },
+		window: { confirm: () => true },
 		updateRuntimeBadges: async () => ({ serviceRunning: getServiceState() }),
 		setTimeout: () => {}, setInterval: () => {},
 		OFFICIAL_REPO: officialRepo, PRIZRAK_REPO: alternativeRepo, PAUSED_REPO: 'paused/repo', REPO_PATTERN: /\//,
@@ -232,6 +236,7 @@ async function openKernelSection({ latestRelease, detectArchitecture = async () 
 		ui: { addNotification() {} }
 	};
 	const makeSection = new Function(...Object.keys(dependencies),
+		"'use strict';\n" +
 		source.slice(source.indexOf('function normalizeVersion('), source.indexOf('const { interceptionCounters,')) +
 		source.slice(end, source.lastIndexOf('return L.Class.extend(')) + '\nreturn createKernelManagementSection;');
 	elements.set('kernel layout', makeSection(...Object.values(dependencies))());
@@ -266,7 +271,7 @@ async function checkServiceAndKernelLayout() {
 	assert.equal(heading.textContent, 'Installed kernel');
 	assert.equal(kernelBadge.tag, 'span');
 	assert.equal(trafficBadge.textContent, 'Checking traffic interception…');
-	assert.match(trafficBadge.attributes.style, /background-color:#777;/);
+	assert.match(trafficBadge.attributes.style, /color:var\(--asc-muted\);/);
 	assert.equal(trafficBadge.attributes.style, serviceBadge.attributes.style);
 	assert.equal(trafficBadge.attributes.style, kernelBadge.attributes.style);
 	assert.deepEqual(actions.children, [elements.get('Restart Service'), elements.get('Start Service')]);
@@ -274,15 +279,16 @@ async function checkServiceAndKernelLayout() {
 	assert.equal(kernel.children[1], elements.get('Checking kernel status...'));
 	const updates = kernel.children[2];
 	assert.equal(updates.children[0], elements.get('Checking latest version…'));
-	const disclosure = updates.children[1];
+	const disclosure = updates.children[2];
 	assert.equal(disclosure.tag, 'details');
 	assert.equal(Object.hasOwn(disclosure.attributes, 'open'), false);
 	assert.equal(disclosure.children[0].textContent, 'Source for the next download');
-	assert.equal(disclosure.children[1].children[0].textContent, officialRepo);
+	assert.equal(disclosure.children[1].children[0].children[0].textContent, officialRepo);
 	assert.equal(disclosure.children[1].children[1].children[0], elements.get('source'));
 	const download = elements.get('Download Latest Kernel');
-	assert.deepEqual(kernelActions, [download, elements.get('Refresh Status')]);
-	assert.equal(updates.children[2], elements.get('kernel install alert'));
+	assert.deepEqual(kernelActions, [elements.get('Refresh Status')]);
+	assert.equal(updates.children[1].children[0], download);
+	assert.equal(updates.children[3], elements.get('kernel install alert'));
 	await download.click();
 	assert.equal(elements.get('kernel install alert').text, '');
 	installResult = 'error';
@@ -333,7 +339,7 @@ async function checkUnavailableKernelStatus() {
 		assert.equal((await update(service, kernel, traffic, { checkedAt: Date.now() })).kernelRunning, expected);
 		assert.equal(service.textContent, 'Service status unavailable');
 		assert.equal(kernel.textContent, message);
-		assert.equal(traffic.style.backgroundColor, code === 1 ? '#a33140' : '#626a74');
+		assert.equal(traffic.style.color, code === 1 ? 'var(--asc-error)' : 'var(--asc-muted)');
 	}
 }
 
@@ -363,7 +369,8 @@ async function checkInstalledKernelIndependentOfUpdates() {
 	assert.equal(remote.textContent, 'Checking latest version…');
 	finishRelease({ repo: alternativeRepo, version: 'v1.19.35-r1', compatible: true, url: 'https://example.test/core.gz' });
 	await new Promise(setImmediate);
-	assert.match(JSON.stringify(remote.children), /Latest Available.*v1\.19\.35-r1.*Kernel is up to date/);
+	assert.match(JSON.stringify(remote.children), /Kernel is up to date/);
+	assert.doesNotMatch(JSON.stringify(remote.children), /Latest Available/);
 	assert.equal(local.children, localRows);
 
 	await elements.get('Refresh Status').click();
@@ -384,7 +391,7 @@ async function checkStaleReleaseRefresh() {
 			installedChecks++;
 			return { installed: true, kind: 'Prizrak-Core', version: 'v1.19.34-r4' };
 		},
-		latestRelease: repo => repo === officialRepo ? oldRelease : Promise.resolve({ repo, compatible: false })
+		latestRelease: repo => repo === officialRepo ? oldRelease : Promise.resolve({ repo, compatible: true, version: 'v2' })
 	});
 	const status = elements.get('Checking kernel status...');
 	const release = elements.get('Checking latest version…');
@@ -393,17 +400,17 @@ async function checkStaleReleaseRefresh() {
 	elements.get('source').value = 'prizrak';
 	await elements.get('Save release source').click();
 	const kernel = elements.get('kernel layout').kernelSection;
-	assert.equal(kernel.children[2].children[1].children[1].children[0].textContent, alternativeRepo);
+	assert.equal(kernel.children[2].children[2].children[1].children[0].children[0].textContent, alternativeRepo);
 	const download = elements.get('Download Latest Kernel');
-	assert.match(JSON.stringify(release.children), /No compatible kernel binary/);
+	assert.match(JSON.stringify(release.children), /Latest Available: v2/);
 	assert.equal(installedChecks, 1);
-	assert.equal(download.disabled, true);
+	assert.equal(download.disabled, false);
 
 	finishOld({ repo: officialRepo, version: 'old-version', compatible: true });
 	await new Promise(setImmediate);
-	assert.match(JSON.stringify(release.children), /No compatible kernel binary/);
+	assert.match(JSON.stringify(release.children), /Latest Available: v2/);
 	assert.doesNotMatch(JSON.stringify(release.children), /old-version/);
-	assert.equal(download.disabled, true);
+	assert.equal(download.disabled, false);
 }
 
 async function checkDownloadOnSourceSwitch() {
@@ -422,12 +429,21 @@ async function checkDownloadOnSourceSwitch() {
 	});
 	const download = elements.get('Download Latest Kernel');
 	assert.equal(download.disabled, false);
+	elements.get('source').value = 'prizrak';
+	elements.get('source').change();
+	assert.equal(download.disabled, true, 'unsaved repo must block installation');
+	await download.click();
+	assert.deepEqual(installed, []);
+	elements.get('Cancel source change').click();
+	assert.equal(download.disabled, false);
 	delayDetection = true;
 	const job = download.click();
 	elements.get('source').value = 'prizrak';
 	await elements.get('Save release source').click();
 	assert.equal(download.disabled, true);
 	assert.equal(download.textContent, 'Downloading...');
+	assert.equal(elements.get('source').disabled, true);
+	elements.get('source').value = 'official';
 	await download.click();
 	finishArchitecture('arm64');
 	await job;
@@ -472,7 +488,9 @@ async function checkRepositorySave() {
 	arch = 'x86_64';
 	assert.equal(await detectMihomoArchitecture(), 'amd64-v1');
 	arch = 'mipsel_24kc';
-	assert.equal(await detectMihomoArchitecture(), 'mipsle-softfloat');
+	assert.equal(await detectMihomoArchitecture(), null);
+	arch = 'mips_24kc';
+	assert.equal(await detectMihomoArchitecture(), null);
 	arch = 'arm_cortex-a7_neon-vfpv4';
 	assert.equal(await detectMihomoArchitecture(), 'armv7');
 	arch = 'unknown_board';

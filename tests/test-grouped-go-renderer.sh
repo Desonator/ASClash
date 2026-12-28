@@ -27,15 +27,15 @@ grep -Fq '198.51.100.0/24|tcp||1|' "$run/runtime/fakeip_port_summary.txt"
 grep -Fq '203.0.113.0/24|*|8443|1|' "$run/runtime/fakeip_port_summary.txt"
 grep -Fq 'tcp dport 8443' "$work/baseline"
 grep -Fq 'udp dport 8443' "$work/baseline"
-mv "$run/go/cidr-intersect" "$work/helper"
+mv "$run/go/asclash-helper" "$work/helper"
 
 stub_render() {
     mkdir -p "$run/go"
     {
         printf '%s\n' '#!/bin/sh' 'if [ "$1" = render-grouped ]; then' "$@" 'fi'
         printf 'exec "%s" "$@"\n' "$work/helper"
-    } > "$run/go/cidr-intersect"
-    chmod +x "$run/go/cidr-intersect"
+    } > "$run/go/asclash-helper"
+    chmod +x "$run/go/asclash-helper"
 }
 
 printf '%s\n' '192.0.2.128/25' > "$work/providers/test.txt"
@@ -54,4 +54,4 @@ for mode in warm reject empty; do
         [ ! -e "$run/nft-apply-called" ]
     fi
 done
-echo 'Grouped Go renderer and failure tests passed.'
+echo 'Grouped Rust renderer and failure tests passed.'

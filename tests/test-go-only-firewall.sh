@@ -5,8 +5,8 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-helper="$work/cidr-intersect"
-"${GO_BIN:-go}" build -o "$helper" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
+helper="$work/asclash-helper"
+sh "$root/tests/helpers/build-rust-helper.sh" "$helper"
 
 mkdir "$work/providers" "$work/runtime"
 printf '%s\n' 198.51.100.0/24 > "$work/providers/alpha.txt"
@@ -41,7 +41,7 @@ for fn in prepare_firewall_config_snapshot with_firewall_config_snapshot start_u
     extract_proxy_ip_cidr_rules capture_restart_reuse_sources capture_restart_reuse_provider_rows \
     firewall_provider_content_rows grouped_provider_hashes attach_grouped_provider_hashes update_fakeip_whitelist_sets; do
     sed -n "/^$fn() {/,/^}/p" "$rules"
-done | sed "s@/tmp/clash@$work/runtime@g; s@/opt/clash/lib/grouped-go/cidr-intersect@$helper@g" > "$work/functions"
+done | sed "s@/tmp/clash@$work/runtime@g; s@/opt/clash/lib/asclash-helper@$helper@g" > "$work/functions"
 sed -n -e '/^apply_fakeip_whitelist_replacement() (/,/^)/p' \
     -e '/^plan_nft_ipv4_set_update() {/,/^}/p' "$rules" |
     sed "s@/tmp/clash@$work/runtime@g" >> "$work/functions"
@@ -59,7 +59,7 @@ case "$1" in
         [ "$2" = 1 ] || exit 1
         cat > "${0%/*}/plain-applied"
         ;;
-    *) exec "${0%/*}/cidr-intersect" "$@" ;;
+    *) exec "${0%/*}/asclash-helper" "$@" ;;
 esac
 EOF
 chmod +x "$ASCLASH_PROVIDER_GO_HELPER"
@@ -150,7 +150,7 @@ fi
 [ ! -s "$work/reuse-changed" ]
 printf '%s\n' 198.51.100.0/24 > "$work/providers/alpha.txt"
 
-# Run the real grouped generator and capture path using the production Go snapshot.
+# Run the real grouped generator and capture path using the production Rust snapshot.
 TEST_USE_GO_SNAPSHOT=1 TEST_GROUPED_CONFIG="$work/config" TEST_CAPTURE_SOURCES=1 \
     TEST_APPLY_GROUPED=1 ASCLASH_TEST_GO_HELPER="$helper" \
     sh "$root/tests/helpers/run-grouped-generator-fixture.sh" "$rules" \
@@ -177,4 +177,4 @@ if restart_unlocked || run_update_cycle update ready; then exit 1; fi
 grep -q '^blocked|config-changed|' "$work/runtime/asclash-config-parser.txt"
 cmp "$work/before" "$work/applied"
 cmp "$work/plain-before" "$work/plain-applied"
-echo 'Go-only startup, restart, update, provider readiness, rebuild and failure checks passed.'
+echo 'Rust-only startup, restart, update, provider readiness, rebuild and failure checks passed.'

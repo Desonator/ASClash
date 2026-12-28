@@ -2040,8 +2040,8 @@ msgstr "DIRECT 设备绕过 Mihomo"
 msgid "Firewall configuration parser"
 msgstr "防火墙配置解析器"
 
-msgid "Go snapshot ready"
-msgstr "Go 快照已就绪"
+msgid "Rust snapshot ready"
+msgstr "Rust 快照已就绪"
 
 msgid "Shell fallback"
 msgstr "已回退到 Shell 解析器"
@@ -2049,8 +2049,8 @@ msgstr "已回退到 Shell 解析器"
 msgid "Application blocked"
 msgstr "已阻止应用"
 
-msgid "Go helper unavailable"
-msgstr "Go 辅助程序不可用"
+msgid "Rust helper unavailable"
+msgstr "Rust 辅助程序不可用"
 
 msgid "Could not create the snapshot directory"
 msgstr "无法创建快照目录"
@@ -2076,8 +2076,8 @@ msgstr "不受支持的规则提供者格式"
 msgid "Invalid DNS configuration value"
 msgstr "DNS 配置值无效"
 
-msgid "Go helper could not prepare the snapshot"
-msgstr "Go 辅助程序无法准备快照"
+msgid "Rust helper could not prepare the snapshot"
+msgstr "Rust 辅助程序无法准备快照"
 
 msgid "All eligible traffic intercepted"
 msgstr "接管所有符合条件的流量"
@@ -2207,6 +2207,30 @@ msgstr "“检查支持”会验证防火墙并试验流表，不会应用配置
 
 msgid "Use OpenWrt settings leaves the firewall unchanged. After testing a new mode, confirm it within 45 seconds to save it."
 msgstr "“沿用 OpenWrt 设置”不会更改防火墙。试用新模式后，请在 45 秒内确认以保存。"
+
+msgid "Invalid encrypted DNS policy."
+msgstr "加密 DNS 策略无效。"
+
+msgid "Enter individual IPv4 addresses separated by commas."
+msgstr "请输入以逗号分隔的 IPv4 地址。"
+
+msgid "Encrypted DNS blocking (port 853)"
+msgstr "阻止加密 DNS（端口 853）"
+
+msgid "Blocking port 853 can interrupt Private DNS and VPN connections."
+msgstr "阻止端口 853 可能会中断私人 DNS 和 VPN 连接。"
+
+msgid "Exempt IPv4 addresses (port 853 only)"
+msgstr "豁免的 IPv4 地址（仅端口 853）"
+
+msgid "Separate addresses with commas. Reserve each IP in DHCP. Proxy rules still apply."
+msgstr "用逗号分隔地址。请在 DHCP 中保留每个 IP。代理规则仍然有效。"
+
+msgid "Packets blocked since rules were installed"
+msgstr "自应用规则以来已阻止的数据包"
+
+msgid "If Private DNS or a VPN fails, check the device IP exceptions in DNS settings."
+msgstr "如果私人 DNS 或 VPN 无法连接，请检查 DNS 设置中的设备 IP 豁免列表。"
 
 msgid "Block DoT and DoQ (TCP/UDP 853)"
 msgstr "阻止 DoT 和 DoQ（TCP/UDP 853）"
@@ -2373,8 +2397,8 @@ msgstr "在本地编辑器中预览 whitelist 和 rule 的域名过滤器。CIDR
 msgid "In Fake-IP blacklist, whitelist and rule modes, ASClash sends a connection to Mihomo if its destination matches an active CIDR interception rule, even if DNS returned a real IP. For grouped AND rules, the transport and destination port conditions must also match when specified. Mihomo then decides how to route the connection. Subnets that bypass the core take precedence."
 msgstr "在 Fake-IP 的 blacklist、whitelist 和 rule 模式下，即使 DNS 返回真实 IP，只要目标地址命中生效的 CIDR 拦截规则，ASClash 就会将连接交给 Mihomo。对于分组 AND 规则，还需匹配已指定的传输协议和目标端口。之后由 Mihomo 决定如何路由该连接。绕过内核的子网优先。"
 
-msgid "The DNS listen port conflicts with another service. Check the WAN/DIRECT DNS port (1053 by default). The previous configuration was retained."
-msgstr "DNS 监听端口与其他服务冲突。请检查 WAN/DIRECT DNS 端口（默认为 1053）。已保留原配置。"
+msgid "Choose another port for dns.listen. Port 1053 is reserved for WAN/DIRECT DNS. The previous configuration was retained."
+msgstr "请为 dns.listen 选择其他端口。端口 1053 已预留给 WAN/DIRECT DNS。已保留原配置。"
 
 msgid "Not enough available RAM to validate this configuration safely. The previous configuration was retained."
 msgstr "可用内存不足，无法安全验证此配置，已保留原配置。"
@@ -2538,8 +2562,8 @@ msgstr "应用失败，无法删除首个配置。请查看系统日志。"
 msgid "Application failed. Could not prepare the rollback. Check the system log."
 msgstr "应用失败，无法准备回滚。请查看系统日志。"
 
-msgid "Reading firewall settings with the Go helper"
-msgstr "通过 Go 读取防火墙设置"
+msgid "Reading firewall settings with the Rust helper"
+msgstr "通过 Rust 读取防火墙设置"
 
 msgid "Waiting for the firewall lock"
 msgstr "等待防火墙锁"
@@ -2586,11 +2610,11 @@ msgstr "准备 IP-CIDR 集合"
 msgid "Intersecting CIDR lists"
 msgstr "计算 CIDR 列表交集"
 
-msgid "Intersecting CIDR lists with the Go helper"
-msgstr "通过 Go 计算 CIDR 列表交集"
+msgid "Intersecting CIDR lists with the Rust helper"
+msgstr "通过 Rust 计算 CIDR 列表交集"
 
-msgid "Finalizing grouped rules with the Go helper"
-msgstr "通过 Go 完成 AND 规则构建"
+msgid "Finalizing grouped rules with the Rust helper"
+msgstr "通过 Rust 完成 AND 规则构建"
 
 msgid "Applying grouped rules to nftables"
 msgstr "将 AND 规则应用到 nftables"
@@ -2604,8 +2628,8 @@ msgstr "检查 nftables 中的 AND 规则"
 msgid "Generating grouped nftables rules"
 msgstr "生成 nftables 的 AND 规则"
 
-msgid "Generating grouped nftables rules with the Go helper"
-msgstr "通过 Go 生成 nftables 的 AND 规则"
+msgid "Generating grouped nftables rules with the Rust helper"
+msgstr "通过 Rust 生成 nftables 的 AND 规则"
 
 msgid "Filtering provider entries"
 msgstr "筛选规则提供者的条目"
@@ -2780,6 +2804,33 @@ msgstr "无法恢复服务状态"
 
 msgid "DNS forwarding loop"
 msgstr "DNS 转发环路"
+
+msgid "External DNS"
+msgstr "外部 DNS"
+
+msgid "Fresh lookup succeeded"
+msgstr "新查询成功"
+
+msgid "External lookup failed"
+msgstr "外部查询失败"
+
+msgid "Inconclusive DNS reply"
+msgstr "无法根据响应确认 DNS 可用性"
+
+msgid "External DNS failed on all tested active listeners"
+msgstr "所有已测试的活动监听端口均无法解析外部域名"
+
+msgid "External DNS failed on some active listeners"
+msgstr "部分活动监听端口无法解析外部域名"
+
+msgid "Restored dnsmasq could not resolve external names"
+msgstr "恢复后的 dnsmasq 无法解析外部域名"
+
+msgid "Could not verify restored DNS"
+msgstr "无法验证恢复后的 DNS"
+
+msgid "UDP and TCP timings may include cached or Fake-IP answers. External DNS uses fresh TXT and SOA queries. Test interception from a LAN client."
+msgstr "UDP 和 TCP 响应时间可能包含缓存或 Fake-IP 响应。使用新的 TXT 和 SOA 查询检查外部 DNS。请从局域网客户端测试拦截。"
 
 msgid "DNS listener checks"
 msgstr "DNS 监听器检查"
@@ -3038,3 +3089,468 @@ msgstr "只读。复制到本地编辑器后即可修改。"
 
 msgid "Read-only. Select Local configuration to edit your YAML."
 msgstr "只读。选择“本地配置”即可编辑 YAML。"
+
+msgid "Routing conflict"
+msgstr "路由冲突"
+
+msgid "External marks detected, but full interception has recorded no TCP or UDP packets. Check VPN and Multi-WAN policies."
+msgstr "检测到外部标记，但全量拦截未记录任何 TCP 或 UDP 数据包。请检查 VPN 和多 WAN 策略。"
+
+msgid "Last LAN route check: %s"
+msgstr "上次 LAN 客户端路由检查：%s"
+
+msgid "Fake-IP packets with corrected marks: %d"
+msgstr "已修正标记的 Fake-IP 数据包：%d"
+
+msgid "Packets left to external routing policies: %d"
+msgstr "交由外部路由策略处理的数据包：%d"
+
+msgid "Fake-IP packets blocked on an unexpected route: %d"
+msgstr "因路由异常而被拦截的 Fake-IP 数据包：%d"
+
+msgid "Refresh diagnostics to check the marked route for one LAN neighbour. Counters cover the lifetime of the rules."
+msgstr "刷新诊断以检查一台 LAN 客户端的标记路由。计数从规则安装时开始。"
+
+msgid "Check the priority of VPN and Multi-WAN rules. A client route can bypass ASClash even when its routing tables are present."
+msgstr "请检查 VPN 和多 WAN 规则的优先级。即使存在 ASClash 路由表，客户端流量也可能绕过 ASClash。"
+
+msgid "New Fake-IP packets blocked since the previous check: %d"
+msgstr "自上次检查以来新拦截的 Fake-IP 数据包：%d"
+
+msgid "Blocked Fake-IP packets from LAN: %d, from router: %d"
+msgstr "已拦截的 Fake-IP 数据包，来自局域网：%d，来自路由器：%d"
+
+msgid "First sample. Refresh to check for new blocks."
+msgstr "首次采样。请刷新以检查新增拦截。"
+
+msgid "No new Fake-IP blocks since the previous check."
+msgstr "自上次检查以来没有新增 Fake-IP 拦截。"
+
+msgid "Repository or release not found."
+msgstr "未找到仓库或版本。"
+
+msgid "GitHub request limit reached. Try again later."
+msgstr "已达到 GitHub 请求限制，请稍后重试。"
+
+msgid "GitHub did not respond in time."
+msgstr "GitHub 响应超时。"
+
+msgid "Cannot reach GitHub from this browser."
+msgstr "浏览器无法连接 GitHub。"
+
+msgid "Cancel source change"
+msgstr "取消更改来源"
+
+msgid "Source not saved. Save or cancel before installing."
+msgstr "来源未保存。安装前请保存或取消。"
+
+msgid "Cannot read the saved source. Check it before installing."
+msgstr "无法读取来源，请先检查。"
+
+msgid "Install kernel?"
+msgstr "安装内核？"
+
+msgid "A running service will restart. Connections may be interrupted."
+msgstr "运行中的服务将重启，连接可能中断。"
+
+msgid "Active connections may be interrupted. Continue?"
+msgstr "连接可能中断，是否继续？"
+
+msgid "Service actions"
+msgstr "管理服务"
+
+msgid "Source and reinstallation"
+msgstr "来源和重新安装"
+
+msgid "Applied lists"
+msgstr "已应用列表"
+
+msgid "Could not load YAML editor. Reload the page."
+msgstr "无法加载 YAML 编辑器。请刷新页面。"
+
+msgid "Decrease font size"
+msgstr "缩小字号"
+
+msgid "Increase font size"
+msgstr "增大字号"
+
+msgid "Filters"
+msgstr "筛选"
+
+msgid "The log is empty."
+msgstr "日志为空。"
+
+msgid "LAN traffic"
+msgstr "局域网流量"
+
+msgid "Local file"
+msgstr "本地文件"
+
+msgid "From URL"
+msgstr "从 URL"
+
+msgid "Check the proposed domain list before adding it to your draft."
+msgstr "添加到草稿之前，请检查域名列表。"
+
+msgid "Fake-IP filter"
+msgstr "Fake-IP 过滤器"
+
+msgid "How to apply?"
+msgstr "怎样应用？"
+
+msgid "Choose how LAN devices resolve names and whether to restrict QUIC."
+msgstr "选择局域网设备如何解析域名以及是否限制 QUIC。"
+
+msgid "Select devices, networks or source ports for direct connections."
+msgstr "选择直连的设备、网络或源端口。"
+
+msgid "Configure flow offloading and storage for core files."
+msgstr "配置流量分载和内核文件存储位置。"
+
+msgid "Compare the selected mode with active firewall rules and routes."
+msgstr "将所选模式与当前防火墙规则和路由进行比较。"
+
+msgid "Mihomo handles regular requests. Devices set to bypass it use WAN DNS on port 1053."
+msgstr "普通请求由 Mihomo 处理。绕过内核的设备使用端口 1053 上的 WAN DNS。"
+
+msgid "These checks compare the last generated lists with the active firewall sets."
+msgstr "此处将最近生成的列表与活动防火墙集合进行比较。"
+
+msgid "ASClash 4.9.1.5 is the final Go release for mipsel_24kc. Rust releases do not support this architecture."
+msgstr "ASClash 4.9.1.5 是 mipsel_24kc 的最后一个 Go 版本。Rust 版本不支持此架构。"
+
+msgid "Another operation is running. Retry later."
+msgstr "其他操作正在进行，请稍后重试。"
+
+msgid "Available for cleanup: %s"
+msgstr "可清理：%s"
+
+msgid "Configuration recovery"
+msgstr "配置恢复"
+
+msgid "Dashboard conflicts and backups"
+msgstr "面板冲突和备份"
+
+msgid "Expand a group to inspect files. Backups and conflicts are kept for manual review."
+msgstr "展开分组以查看文件。保留备份和冲突版本供手动检查。"
+
+msgid "File maintenance"
+msgstr "文件维护"
+
+msgid "Interrupted core installations"
+msgstr "中断的内核安装"
+
+msgid "Maintenance incomplete"
+msgstr "维护未完成"
+
+msgid "Obsolete MRS cache"
+msgstr "旧版 MRS 缓存"
+
+msgid "Package configuration copies"
+msgstr "软件包配置副本"
+
+msgid "Remove safe files"
+msgstr "清理可安全删除的文件"
+
+msgid "Removed files totalling %s"
+msgstr "已删除文件，共 %s"
+
+msgid "Retained"
+msgstr "已保留"
+
+msgid "Review retained files"
+msgstr "请检查保留的文件"
+
+msgid "Safe to remove"
+msgstr "可安全删除"
+
+msgid "Scan complete"
+msgstr "扫描完成"
+
+msgid "Scan files"
+msgstr "扫描文件"
+
+msgid "Temporary cache files"
+msgstr "临时缓存文件"
+
+msgid "Automatic cleanup"
+msgstr "自动清理"
+
+msgid "Configuration and settings"
+msgstr "配置与设置"
+
+msgid "Core and scripts"
+msgstr "内核和脚本"
+
+msgid "Dashboard files"
+msgstr "面板文件"
+
+msgid "Eligible: %s · Retained: %s"
+msgstr "可删除：%s · 保留：%s"
+
+msgid "Estimated disk usage. Linked directories are excluded."
+msgstr "按已使用的磁盘块估算，不包括符号链接指向的目录。"
+
+msgid "File scan"
+msgstr "文件扫描"
+
+msgid "Files removed: %s · %s"
+msgstr "删除文件：%s · %s"
+
+msgid "Helper and libraries"
+msgstr "助手和库"
+
+msgid "Lists and MRS cache"
+msgstr "列表和 MRS 缓存"
+
+msgid "Manual cleanup"
+msgstr "手动清理"
+
+msgid "Mihomo cache"
+msgstr "Mihomo 缓存"
+
+msgid "No record since startup"
+msgstr "启动后暂无记录"
+
+msgid "Operation log"
+msgstr "操作日志"
+
+msgid "Other files"
+msgstr "其他文件"
+
+msgid "Preloaded resources"
+msgstr "预加载资源"
+
+msgid "Provider files"
+msgstr "提供商文件"
+
+msgid "Space used in /opt/clash: %s"
+msgstr "/opt/clash 已用空间：%s"
+
+msgid "Storage usage unavailable. Scan files to retry."
+msgstr "无法获取空间使用情况，请重新扫描文件。"
+
+msgid "Could not confirm service state. No changes were applied."
+msgstr "无法确认服务状态。未应用更改。"
+
+msgid "Configuration active. Check the update schedule."
+msgstr "配置已生效，请检查更新计划。"
+
+msgid "Configuration active. The saved draft could not be removed."
+msgstr "配置已生效，无法删除已保存的草稿。"
+
+msgid "Configuration active. Check the schedule and saved draft."
+msgstr "配置已生效，请检查计划和草稿。"
+
+msgid "Core and URL configuration"
+msgstr "内核和 URL 配置"
+
+msgid "Matches"
+msgstr "匹配"
+
+msgid "Absent"
+msgstr "不存在"
+
+msgid "URL configuration"
+msgstr "URL 配置"
+
+msgid "Local configuration"
+msgstr "本地配置"
+
+msgid "Check cron and the saved schedule"
+msgstr "请检查 cron 和已保存的计划"
+
+msgid "Running process matches installed core"
+msgstr "进程与已安装内核一致"
+
+msgid "Installed core source"
+msgstr "已安装内核来源"
+
+msgid "Selected release source"
+msgstr "所选发布源"
+
+msgid "Pending core"
+msgstr "待验证内核"
+
+msgid "Last core replacement"
+msgstr "上次内核更换"
+
+msgid "Last core rollback"
+msgstr "上次内核回滚"
+
+msgid "Incomplete core rollback"
+msgstr "内核回滚未完成"
+
+msgid "YAML backup before core replacement"
+msgstr "内核更换前的 YAML 备份"
+
+msgid "Configuration source"
+msgstr "配置来源"
+
+msgid "Local YAML backup"
+msgstr "本地 YAML 备份"
+
+msgid "Last validated URL download"
+msgstr "上次验证通过的 URL 下载"
+
+msgid "Last URL activation or refresh"
+msgstr "上次 URL 激活或更新"
+
+msgid "Last failed URL attempt"
+msgstr "上次 URL 操作失败"
+
+msgid "Update schedule"
+msgstr "更新计划"
+
+msgid "Daily check (router time)"
+msgstr "每日检查（路由器时间）"
+
+msgid "Next scheduled check (estimate)"
+msgstr "预计下次检查"
+
+msgid "Operation history is kept in RAM until reboot. A dash means no record."
+msgstr "操作历史保存在内存中，重启后清除。横线表示无记录。"
+
+msgid "A different executable is running"
+msgstr "正在运行其他可执行文件"
+
+msgid "YAML changed after activation"
+msgstr "激活后 YAML 已变更"
+
+msgid "Saved YAML vs last URL activation"
+msgstr "已保存的 YAML 与上次 URL 激活比较"
+
+msgid "Source YAML"
+msgstr "原文"
+
+msgid "For the core"
+msgstr "内核配置"
+
+msgid "What changes?"
+msgstr "更改内容"
+
+msgid "YAML view"
+msgstr "配置视图"
+
+msgid "Preparing preview…"
+msgstr "正在准备预览…"
+
+msgid "Changes to this document, including formatting. Nothing has been applied."
+msgstr "红色为原文，绿色为新内容。包括格式变化，仅供预览。"
+
+msgid "Read-only preview with current settings. Nothing has been applied."
+msgstr "当前设置下的配置预览。请返回原文编辑。"
+
+msgid "Preview unavailable. Check the source YAML and router connection."
+msgstr "无法预览，请检查 YAML 和路由器连接。"
+
+msgid "Try again"
+msgstr "重试"
+
+msgid "Show more changes"
+msgstr "显示更多更改"
+
+msgid "Added"
+msgstr "新增"
+
+msgid "Removed"
+msgstr "删除"
+
+msgid "Changed"
+msgstr "变更"
+
+msgid "− Original lines: %d · + Prepared lines: %d"
+msgstr "− 原始行数：%d · + 新行数：%d"
+
+msgid "No differences"
+msgstr "没有差异"
+
+msgid "Hide simple spacing changes"
+msgstr "隐藏简单字段的空格变化"
+
+msgid "Copy YAML"
+msgstr "复制 YAML"
+
+msgid "Copied"
+msgstr "已复制"
+
+msgid "Text selected. Copy it manually."
+msgstr "文本已选中，请手动复制。"
+
+msgid "Selected devices: %d"
+msgstr "已选设备：%d"
+
+msgid "Interface"
+msgstr "界面"
+
+msgid "Messages requiring attention: %d"
+msgstr "需注意的消息：%d"
+
+msgid "Checks with warnings"
+msgstr "有警告的检查"
+
+msgid "Checks with errors"
+msgstr "有错误的检查"
+
+msgid "More"
+msgstr "更多"
+
+msgid "Advanced settings"
+msgstr "高级设置"
+
+msgid "Display"
+msgstr "显示"
+
+msgid "Subscriptions"
+msgstr "订阅"
+
+msgid "Editor assistants"
+msgstr "编辑器助手"
+
+msgid "DNS handling"
+msgstr "DNS 处理"
+
+msgid "Connection control"
+msgstr "连接控制"
+
+msgid "Port 853 is open to Private DNS and VPN clients."
+msgstr "ASClash 不阻止私人 DNS 和 VPN 客户端使用端口 853。"
+
+msgid "Saved and active: %s"
+msgstr "已保存且生效 · %s"
+
+msgid "Devices"
+msgstr "设备"
+
+msgid "GitHub sources"
+msgstr "GitHub 来源"
+
+msgid "Client ports"
+msgstr "客户端端口"
+
+msgid "The source port belongs to the client, not the destination server."
+msgstr "请指定设备发送流量的源端口，目标服务器端口不适用。"
+
+msgid "Offload affects all devices. Check Fake-IP compatibility before enabling it."
+msgstr "加速影响所有设备。启用前请查看帮助中的 Fake-IP 兼容性。"
+
+msgid "Apply YAML"
+msgstr "应用"
+
+msgid "Apply and restart"
+msgstr "应用并重启"
+
+msgid "Fake-IP and an explicit filter mode detected. Check firewall support separately."
+msgstr "已检测到 Fake-IP 和明确的过滤模式。请单独检查防火墙支持。"
+
+msgid "Could not confirm the Fake-IP filter mode. Offload may bypass interception."
+msgstr "无法确认 Fake-IP 过滤模式。加速可能绕过拦截。"
+
+msgid "Configuration unavailable. Offload compatibility was not checked."
+msgstr "配置不可用。未检查加速兼容性。"
+
+msgid "How to choose interfaces"
+msgstr "如何选择接口？"
+
+msgid "Entries: %s"
+msgstr "条目 · %s"

@@ -3,6 +3,7 @@
 'require fs';
 'require view.asclash.utils';
 'require view.asclash.kernel';
+'require view.asclash.dashboard as dashboard';
 
 view_asclash_utils.bumpRpcTimeout();
 
@@ -10,7 +11,7 @@ const rulesetPath = '/opt/clash/lst/';
 const FAKEIP_WHITELIST_SUMMARY_FILENAME = 'fakeip-whitelist-summary.txt';
 const GROUPED_FAKEIP_SUMMARY_FILENAME = 'fakeip-port-summary.txt';
 
-const { yamlScalar, extractSmartGroupNames } = view_asclash_utils;
+const { detectFakeIpWhitelistMode, extractSmartGroupNames } = view_asclash_utils;
 
 function encodeApiPathSegment(value) {
 	return encodeURIComponent(value).replace(/[!'()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
@@ -149,9 +150,9 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
     const currentVersion = view_asclash_utils.ASCLASH_VERSION;
     const updateHelper = '/opt/clash/bin/asclash-update';
     const busyPhases = ['queued', 'downloading', 'verifying', 'installing'];
-    const section = E('div', { 'class': 'cbi-section', 'style': 'margin:8px 0 12px;padding:0;' });
+    const section = E('div', { class: 'asclash-service' });
     const status = E('span', {
-        'role': 'img', 'aria-live': 'polite', 'style': 'display:inline-block;font-size:16px;line-height:1;'
+        class: 'asclash-version-status', role: 'status', tabindex: '0', 'aria-live': 'polite'
     });
     const checkButton = E('button', { 'class': 'btn cbi-button-action', 'style': 'margin:0;display:none;max-width:100%;white-space:normal;' }, _('Check for updates'));
     const updateButton = E('button', { 'class': 'btn cbi-button-action', 'style': 'margin:0;display:none;' }, _('Update ASClash'));
@@ -171,12 +172,16 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
     let reloadScheduled = false;
     let updateObserved = false;
 
-    const setStatus = (icon, message) => {
-        status.textContent = icon;
-        status.title = message;
+    const help = E('span', { class: 'asclash-version-help', 'aria-hidden': 'true' });
+    const symbols = { legacy: 'ⓘ', ok: '✓', attention: '!', available: '↑', pending: '…' };
+    const setStatus = (tone, message) => {
+        status.setAttribute('data-tone', tone);
+        status.textContent = symbols[tone];
+        help.textContent = message;
+        status.title = 'ASClash · ' + message;
         status.setAttribute('aria-label', message);
     };
-    setStatus('🔎', _('Checking for ASClash updates…'));
+    setStatus('pending', _('Checking for ASClash updates…'));
 
     const showAction = (button, visible) => { button.style.display = visible ? '' : 'none'; };
 
@@ -186,24 +191,28 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
         updateButton.disabled = true;
         showAction(checkButton, false);
         showAction(updateButton, false);
-        setStatus('🔎', _('Checking for ASClash updates…'));
+        setStatus('pending', _('Checking for ASClash updates…'));
         try {
             const latest = await view_asclash_utils.checkASClashPackageUpdate();
+            if (latest === 'legacy') {
+                setStatus('legacy', _('ASClash 4.9.1.5 is the final Go release for mipsel_24kc. Rust releases do not support this architecture.'));
+                return;
+            }
             if (!latest) {
-                setStatus('🚫', _('No compatible ASClash package in the latest release.'));
+                setStatus('attention', _('No compatible ASClash package in the latest release.'));
                 showAction(checkButton, true);
                 return;
             }
             if (compareASClashVersions(latest, currentVersion) > 0) {
                 availableVersion = latest;
-                setStatus('⬆️', _('ASClash update available: v%s').format(latest));
+                setStatus('available', _('ASClash update available: v%s').format(latest));
                 showAction(updateButton, true);
                 updateButton.disabled = false;
             } else {
-                setStatus('✅', _('ASClash is up to date.'));
+                setStatus('ok', _('ASClash is up to date.'));
             }
         } catch (_error) {
-            setStatus('⚠️', _('Could not check for ASClash updates.'));
+            setStatus('attention', _('Could not check for ASClash updates.'));
             showAction(checkButton, true);
         } finally {
             checkButton.disabled = false;
@@ -229,10 +238,10 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
             const version = state[1] || '';
             if (busyPhases.includes(phase)) {
                 updateObserved = true;
-                const [icon, message, confirmed] = phase === 'installing' ? ['🛠️', _('Installing ASClash update…'), 3]
-                    : phase === 'verifying' ? ['🔎', _('Verifying ASClash package checksum…'), 2]
-                    : ['📥', _('Downloading ASClash package…'), 1];
-                setStatus(icon, message);
+                const [message, confirmed] = phase === 'installing' ? [_('Installing ASClash update…'), 3]
+                    : phase === 'verifying' ? [_('Verifying ASClash package checksum…'), 2]
+                    : [_('Downloading ASClash package…'), 1];
+                setStatus('pending', message);
                 progress.report(message, '', confirmed);
                 showAction(checkButton, false);
                 showAction(updateButton, false);
@@ -243,9 +252,9 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
                 if (!updateObserved) return phase;
                 const needsReload = compareASClashVersions(version, currentVersion) > 0;
                 if (needsReload)
-                    setStatus('🎉', _('ASClash updated to v%s. Reloading page…').format(version));
+                    setStatus('ok', _('ASClash updated to v%s. Reloading page…').format(version));
                 else
-                    setStatus('✅', _('ASClash is up to date.'));
+                    setStatus('ok', _('ASClash is up to date.'));
                 progress.showSuccess(needsReload ? _('ASClash updated to v%s. Reloading page…').format(version) : _('ASClash is up to date.'));
                 showAction(checkButton, false);
                 showAction(updateButton, false);
@@ -260,14 +269,14 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
                 const message = phase === 'interrupted' ? _('ASClash update was interrupted. Check the system log and retry.')
                     : phase === 'integrity-failed' ? _('ASClash package checksum verification failed. The package was not installed.')
                     : _('ASClash update failed. Check the system log.');
-                setStatus(phase === 'interrupted' ? '⚠️' : '❌', message);
+                setStatus('attention', message);
                 progress.showIncomplete(message, phase === 'interrupted' ? 'warning' : 'error');
                 showAction(checkButton, true);
                 showAction(updateButton, false);
                 checkButton.disabled = false;
                 stopPolling();
             } else if (phase !== 'idle' && phase !== '') {
-                setStatus('⏳', _('Another ASClash update is already in progress.'));
+                setStatus('pending', _('Another ASClash update is already in progress.'));
                 showAction(checkButton, false);
                 showAction(updateButton, false);
             }
@@ -287,7 +296,7 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
         progress.report(_('Starting ASClash update…'));
         checkButton.disabled = true;
         updateButton.disabled = true;
-        setStatus('⏳', _('Starting ASClash update…'));
+        setStatus('pending', _('Starting ASClash update…'));
         showAction(checkButton, false);
         showAction(updateButton, false);
         try {
@@ -298,7 +307,7 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
             if (pollTimer === null) pollTimer = setInterval(pollUpdateStatus, 1500);
             await pollUpdateStatus();
         } catch (_error) {
-            setStatus('❌', _('ASClash update failed. Check the system log.'));
+            setStatus('attention', _('ASClash update failed. Check the system log.'));
             progress.showIncomplete(_('ASClash update failed. Check the system log.'), 'error');
             checkButton.disabled = false;
             showAction(checkButton, true);
@@ -309,12 +318,13 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
     checkButton.addEventListener('click', checkForUpdate);
     updateButton.addEventListener('click', startUpdate);
     serviceActions.prepend(checkButton);
-    section.appendChild(E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
+    section.appendChild(E('div', { class: 'asclash-service-head' }, [
         E('h2', { 'style': 'margin:0;' }, 'ASClash v' + currentVersion),
         status,
         updateButton,
         serviceBadges,
-        serviceActions
+        serviceActions,
+        help
     ]));
     section.appendChild(updateAlert.element);
     section.appendChild(serviceAlert);
@@ -326,7 +336,7 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
             updateButton.disabled = true;
             if (pollTimer === null) pollTimer = setInterval(pollUpdateStatus, 1500);
         } else if (!['failed', 'interrupted', 'integrity-failed'].includes(phase)) {
-            checkForUpdate();
+            await checkForUpdate();
         }
     }, 0);
 
@@ -334,23 +344,16 @@ function createASClashUpdateSection([serviceBadges, serviceActions], serviceAler
 }
 
 function createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights = false) {
-    const isLight = view_asclash_utils.isLightTheme();
-    const sectionStyle = isLight
-        ? 'padding:10px 15px;border:1px solid #cbd5e1;border-radius:5px;background:#f5f7fa;margin:15px 0;'
-        : 'padding:10px 15px;border:1px solid rgba(148,163,184,.34);border-radius:5px;background:rgba(148,163,184,.055);margin:15px 0;';
-    const neutralAccent = isLight ? '#64748b' : '#aab6c5';
-    const section = E('div', { 'style': sectionStyle });
+    const section = E('div', { class: 'asclash-smart' });
     const body = E('div', { 'style': 'margin-top: 4px;' });
     const refreshButton = E('button', {
+        'data-action': 'refresh',
         'class': 'btn',
         'style': 'margin-left: auto;'
     }, _('Refresh Smart weights'));
 
-    section.appendChild(E('div', { 'style': 'display: flex; align-items: center; gap: 6px; flex-wrap: wrap;' }, [
-        E('span', {
-            'style': 'display: inline-block; background: #64748b; color: white; padding: 2px 8px; border-radius: 3px; font-size: 14px; line-height: 18px; font-weight: bold; white-space: nowrap;'
-        }, 'SMART'),
-        E('h3', { 'style': `margin:0;color:${neutralAccent};font-size:14px;line-height:18px;` }, _('Smart group weights')),
+    section.appendChild(E('div', { class: 'asclash-smart-head' }, [
+        E('h3', {}, _('Smart group weights')),
         refreshButton
     ]));
     section.appendChild(body);
@@ -380,30 +383,29 @@ function createSmartWeightsSection(smartGroupNames, configContent, showSmartWeig
     let hasLoaded = false;
     let lastResults = [];
     let pollTimer = null;
-    const groupPanelStyle = isLight
-        ? 'margin:10px 0;padding:10px 12px;background:rgba(255,255,255,.72);border:1px solid rgba(80,100,125,.22);border-left:3px solid #94a3b8;border-radius:5px;'
-        : 'margin:10px 0;padding:10px 12px;background:rgba(10,14,20,.22);border:1px solid rgba(160,180,205,.18);border-left:3px solid #94a3b8;border-radius:5px;';
 
     function renderResults(results) {
         body.replaceChildren();
         for (const result of results) {
-            const groupBlock = E('div', { 'style': groupPanelStyle });
-            groupBlock.appendChild(E('h4', {
-                'style': 'margin:0 0 8px;padding:0 0 7px;color:inherit;font-size:14px;line-height:18px;border-bottom:1px solid rgba(127,127,127,.22);'
-            }, _('Smart group: %s').format(result.groupName)));
+            const groupBlock = E('div', { class: 'asclash-smart-group' });
+            groupBlock.appendChild(E('h4', {}, _('Smart group: %s').format(result.groupName)));
 
+            if (result.stale) groupBlock.appendChild(E('small', {}, _('Previous reading')));
             if (result.error) {
                 groupBlock.appendChild(E('p', { 'class': 'cbi-section-descr' }, _('Could not load Smart weights: %s').format(result.error)));
             } else if (result.rows.length === 0) {
                 groupBlock.appendChild(E('p', { 'class': 'cbi-section-descr' }, _('No Smart weight data is available for this group yet.')));
             } else {
                 const rows = result.rows.map(row => {
-                    const color = getSmartWeightColor(row.weight);
+                    const weight = Number.isFinite(Number(row.weight)) ? Math.max(0, Math.min(100, Number(row.weight))) : 0;
                     return E('div', {
-                        'style': `display:flex;align-items:center;justify-content:space-between;gap:8px;margin:1px 0;padding:7px 10px;min-height:36px;font-size:12px;line-height:16px;background:rgba(255,255,255,0.045);border:1px solid ${color};border-left:4px solid ${color};border-radius:4px;`
+                        class: 'asclash-smart-node',
+                        ...(row.weight !== '' && Number.isFinite(Number(row.weight)) && Number(row.weight) === Number(result.rows[0].weight)
+                            ? { 'data-leading': 'true', title: _('Highest weight') } : {}),
+                        style: '--weight:' + weight + '%;--weight-color:' + getSmartWeightColor(row.weight)
                     }, [
                         E('span', { 'style': 'font-weight:600;min-width:0;overflow-wrap:anywhere;font-family:system-ui, -apple-system, "Segoe UI", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;font-variant-emoji:emoji;' }, formatSmartServerName(row.name)),
-                        E('strong', { 'style': `flex:none;color:${color};font-size:12px;font-variant-numeric:tabular-nums;` }, formatSmartWeight(row.weight))
+                        E('strong', {}, formatSmartWeight(row.weight))
                     ]);
                 });
                 groupBlock.appendChild(E('div', { 'class': 'asclash-smart-nodes' }, rows));
@@ -429,7 +431,7 @@ function createSmartWeightsSection(smartGroupNames, configContent, showSmartWeig
             } catch (e) {
                 const previous = lastResults.find(result => result.groupName === groupName);
                 results.push(previous && !previous.error
-                    ? previous
+                    ? { ...previous, stale: true }
                     : { groupName, rows: [], error: e.message || _('Smart weights API request failed.'), unsupported: !!e.unsupported });
             }
         }
@@ -443,6 +445,8 @@ function createSmartWeightsSection(smartGroupNames, configContent, showSmartWeig
 
         lastResults = results;
         renderResults(results);
+        if (results.some(result => !result.error && !result.stale))
+            body.appendChild(E('small', { class: 'asc-weight-time' }, _('Updated at %s').format(new Date().toLocaleTimeString())));
         hasLoaded = true;
 
         if (manual) {
@@ -462,31 +466,6 @@ function createSmartWeightsSection(smartGroupNames, configContent, showSmartWeig
         if (!document.hidden) refresh();
     }, 30000);
     return section;
-}
-
-function detectFakeIpWhitelistMode(configContent) {
-    let inDns = false;
-    let propertyIndent = null;
-    const dns = {};
-
-    for (const line of configContent.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        if (!/^\s/.test(line)) {
-            if (inDns) break;
-            inDns = /^dns:\s*(?:#.*)?$/.test(line);
-            continue;
-        }
-        if (!inDns) continue;
-        const indent = line.length - line.trimStart().length;
-        if (propertyIndent === null) propertyIndent = indent;
-        if (indent !== propertyIndent) continue;
-        const property = trimmed.match(/^(enable|enhanced-mode|fake-ip-filter-mode):\s*(.*)$/);
-        if (property) dns[property[1]] = yamlScalar(property[2]).toLowerCase();
-    }
-
-    return dns.enable === 'true' && dns['enhanced-mode'] === 'fake-ip' &&
-        ['blacklist', 'whitelist', 'rule'].includes(dns['fake-ip-filter-mode']);
 }
 
 function readStatusCidrFile(path, fallback) {
@@ -524,6 +503,10 @@ async function readDirectStatus(settingsContent, previous = null) {
     return { sources, revision, total: summary[1], rows };
 }
 
+function formatEntryCount(value) {
+    return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f');
+}
+
 return view.extend({
     load: async function() {
         const config = L.resolveDefault(fs.read('/opt/clash/config.yaml'), '');
@@ -541,6 +524,7 @@ return view.extend({
         const [whitelistSummary = '', groupedSummary = ''] = cidrData;
         return {
             isWhitelistMode,
+            proxyMode: settingsContent.match(/^PROXY_MODE=(\S+)/m)?.[1],
             directStatus: await readDirectStatus(settingsContent),
             whitelistSummary,
             groupedSummary,
@@ -559,73 +543,244 @@ return view.extend({
         };
 
         const _light = view_asclash_utils.isLightTheme();
-        const whitelistCardStyle = _light
-            ? 'padding: 10px 15px; border: 2px solid #0066cc; border-radius: 5px; background-color: #f0f8ff; margin: 15px 0;'
-            : 'padding: 10px 15px; border: 2px solid #0066cc; border-radius: 5px; background-color: rgba(0,102,204,0.1); margin: 15px 0;';
+        const style = E('style', {}, view_asclash_utils.viewStyles('.asclash-status', ':is(.asclash-service,.asclash-kernel,.asclash-smart,.asclash-firewall-card)', _light) + `
+            .asclash-status {
+                --st-card:var(--asc-surface);
+                --st-ink:var(--asc-text);
+                --st-sub:var(--asc-muted);
+                --st-edge:var(--asc-border);
+                --st-bg:var(--asc-bg);
+                --st-blue:var(--asc-accent);
+                --st-green:var(--asc-ok);
+                --st-purple:var(--asc-purple);
+                --st-red:var(--asc-error);
+                color:var(--st-ink);
+                min-width:0;container:as-status / inline-size;
+            }
+            .asclash-status :is(h2,h3,h4) {
+                color:inherit;font:var(--asc-section);letter-spacing:normal;
+                margin:0;border:0;padding:0;background:none;
+            }
+            .asclash-status h2 { font:var(--asc-title); }
+            .asclash-status :is(select,input[type=text]) {
+                min-height:36px;min-width:0;max-width:100%;box-sizing:border-box;
+                border:1px solid var(--st-edge);border-radius:9px;padding:5px 10px;
+                color:var(--st-ink);background:var(--st-card);text-shadow:none;box-shadow:none;
+                font:var(--asc-control);white-space:normal;overflow-wrap:anywhere;
+            }
+            .asclash-status :focus-visible { outline:2px solid var(--st-blue);outline-offset:2px; }
+            .asclash-status .asc-kernel-download .btn,
+            .asclash-status .asclash-service-head > .btn {
+                background:var(--asc-primary);color:white;border-color:transparent;
+            }
+            .asclash-status .asclash-service-head,.asclash-status .asclash-smart-head,
+            .asclash-status .asclash-card-heading { display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0; }
+            .asclash-status .asclash-service-head h2,
+            .asclash-status .asclash-kernel h3,.asclash-status .asclash-smart-head h3,
+            .asclash-status .asclash-card-heading h3 { display:flex;align-items:center;gap:8px; }
+            .asclash-status .asclash-symbol {
+                width:18px;height:18px;flex:none;display:grid;place-items:center;color:var(--asc-muted);
+            }
+            .asclash-status .asclash-symbol svg {
+                width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;
+            }
+            .asclash-status .asclash-smart .asclash-symbol,
+            #asclash-grouped-status .asclash-symbol { color:var(--st-purple); }
+            #asclash-direct-status .asclash-symbol { color:var(--st-green); }
+            .asclash-status .asclash-version-status {
+                display:inline-grid;place-items:center;min-width:27px;height:27px;cursor:help;
+                border-radius:50%;font-size:13px;font-weight:700;background:var(--st-bg);color:var(--st-sub);
+            }
+            .asclash-status .asclash-version-status[data-tone=available] { color:var(--st-blue); }
+            .asclash-status .asclash-version-status[data-tone=ok] { color:var(--st-green); }
+            .asclash-status .asclash-version-status[data-tone=attention] { color:var(--st-red); }
+            .asclash-status .asclash-service-head:has(.asclash-version-status:is(:focus,:hover)) .asclash-version-help { display:block; }
+            .asclash-status .asclash-version-help { display:none;flex-basis:100%;color:var(--st-sub); }
+            .asclash-status .asclash-service-actions,.asclash-status .asclash-smart-head .btn { margin-inline-start:auto; }
+            .asclash-status .asclash-badges { margin-inline-start:6px; }
+            .asclash-status .asclash-badge {
+                display:inline-flex;align-items:center;gap:6px;font-size:var(--asc-caption-size);font-weight:600;
+                border-radius:20px;padding:4px 9px;line-height:1.4;
+                background:var(--asc-bg);background:color-mix(in srgb,currentColor 11%,var(--asc-surface));
+            }
+            .asclash-status .asclash-badge::before { content:'';width:6px;height:6px;border-radius:50%;background:currentColor;flex:none; }
+            .asclash-status .asclash-smart-group {
+                padding:6px 10px;border-radius:9px;background:var(--st-bg);margin-top:9px;
+            }
+            .asclash-status .asc-runtime-row {
+                display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;
+                min-height:44px;padding:8px 0;box-sizing:border-box;border-bottom:1px solid var(--asc-border);
+            }
+            .asc-runtime-row > span:first-child { color:var(--asc-muted); }
+            .asc-runtime-row > span:last-child { font-weight:500;margin-inline-start:auto; }
+            .asc-summary { margin-bottom:20px;min-width:0; }
+            .asclash-status .asc-summary h3 {
+                display:flex;gap:8px;align-items:center;min-height:48px;
+            }
+            .asclash-status .asclash-kernel > div:first-child { margin-bottom:0!important; }
+            .asclash-status .asclash-kernel > div:has(> .asclash-release) { margin-top:0!important; }
+            .asclash-status .asclash-service-actions .asc-open-panel { background:var(--asc-primary);color:white; }
+            .asclash-status .asclash-service-actions { gap:var(--asc-gap); }
+            .asclash-status .asclash-source { margin-top:8px;border-radius:10px;border:1px solid var(--st-edge);min-width:0; }
+            .asclash-status .asclash-source code { color:var(--st-sub);background:none; }
+            .asclash-status .asclash-smart-group h4 { margin-bottom:6px;font-size:13px; }
+            .asclash-status .asclash-smart-nodes { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,246px),1fr));gap:8px; }
+            .asclash-status .asclash-smart-node {
+                display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--st-card);
+                padding:8px 10px 10px;position:relative;overflow:hidden;border-radius:8px;font-size:var(--asc-caption-size);
+            }
+            .asclash-status .asclash-smart-node[data-leading=true] { box-shadow:inset 0 0 0 1px var(--weight-color); }
+            .asclash-status .asc-weight-time { color:var(--st-sub);font-size:var(--asc-caption-size); }
+            .asclash-status .asc-folded :is(.asclash-table-wrap,.asclash-grouped-mobile) { display:none!important; }
+            .asclash-status .asclash-smart-node strong { font-variant-numeric:tabular-nums;flex:none; }
+            .asclash-status .asclash-smart-node::after {
+                content:'';position:absolute;bottom:0;left:0;height:3px;width:var(--weight);background:var(--weight-color);
+            }
+            .asclash-status .asclash-card-heading { flex:1 1 0; }
+            .asclash-status .asclash-faq { margin:0 0 8px; }
+            .asclash-status .asclash-faq summary { display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none; }
+            .asclash-status .asclash-faq summary::-webkit-details-marker,
+            .asclash-status .asclash-faq summary::before { display:none; }
+            .asclash-status .asclash-faq-label { margin-inline-start:auto; }
+            .asclash-status .asclash-faq-content { margin-top:10px;padding:6px 10px;border-radius:10px;background:var(--st-bg); }
+            .asclash-status .asclash-metric { margin:0 0 6px; }
+            .asclash-status .asclash-metric[aria-expanded=false] { margin-bottom:0; }
+            .asclash-status .asclash-metric:hover { box-shadow:inset 0 0 0 1px var(--st-blue); }
+            .asclash-status .asclash-metric > strong { margin-inline-end:auto; }
+            @container (max-width:800px) {
+                .asclash-status .asclash-metric { min-height:44px;gap:9px; }
+            }
+            .asclash-status .asclash-metric > span:last-child { flex:none;white-space:nowrap;font-size:21px;color:var(--asc-text);font-weight:600;font-variant-numeric:tabular-nums; }
+            .asclash-status .asclash-table-wrap { overflow:visible; border-radius:4px; }
+            .asclash-status .asclash-data-table { width:100%;table-layout:fixed;margin:0;border-collapse:collapse; }
+            .asclash-status .asclash-data-table :is(th,td) {
+                background:transparent;color:var(--st-ink);padding:5px 10px;border-bottom:1px solid var(--st-edge);
+                overflow-wrap:anywhere;font-variant-numeric:tabular-nums;white-space:normal;
+            }
+            .asclash-status .asclash-data-table th { color:var(--st-sub);font-weight:600;font-size:var(--asc-caption-size); }
+            .asclash-status .asclash-data-table tbody tr:last-child td { border-bottom:0; }
+            .asclash-status .asclash-grouped-mobile { display:none; }
+            .asclash-status .asc-service-menu { display:none; }
+            .asclash-status .asc-kernel-download:not(:empty) { margin-top:8px;text-align:center; }
+            .asclash-status .asc-reinstall { margin-inline-start:auto; }
+            .asclash-status .asclash-source code { color:var(--asc-muted); }
+            .asclash-status .asclash-source select { color:var(--asc-text);background:var(--asc-bg); }
+            .asclash-status .asclash-smart-node[data-leading=true] strong::before {content:'★ ';color:var(--asc-ok);}
+            .asclash-status .asc-applied { margin-bottom:20px; }
+            .asclash-status .asc-applied > h3 { display:flex;align-items:center;gap:8px; }
+            .asclash-status .asc-api-result { font:var(--asc-label);padding:3px 9px;border-radius:20px;color:var(--asc-muted);background:var(--st-bg); }
+            .asclash-status .asc-api-result[data-ok=true] { color:var(--asc-ok);background:rgba(24,163,123,.13); }
+            .asclash-status .asclash-version-status[data-tone=ok] { background:rgba(24,163,123,.13); }
+            .asclash-status .asclash-source.asc-fold { margin:8px 0 0; }
+            .asclash-status .asclash-service-head {
+                padding-bottom:10px;border-bottom:1px solid;border-image:var(--asc-rule) 1;margin-bottom:10px;
+            }
+            .asclash-status :is(.asc-summary h3,.asc-applied > h3,.asclash-smart-head,.asclash-kernel > div:first-child) {
+                box-sizing:border-box;background:var(--asc-band);border-inline-start:var(--asc-edge);
+                padding:7px 5px 7px 11px;border-radius:2px;margin:0;
+            }
+            .asclash-status :is(.asc-applied > h3,.asclash-smart-head) { margin-bottom:10px; }
+            .asclash-status :is(.asc-summary h3,.asc-applied > h3,.asclash-smart-head h3,.asclash-kernel h3) {
+                font:var(--asc-heading);color:var(--asc-heading-ink);text-transform:none;letter-spacing:normal;
+            }
+            .asclash-status .asclash-card-heading h3 { font:var(--asc-section); }
+            .asclash-status .asclash-smart-group h4 {
+                font:var(--asc-section);padding-bottom:5px;border-bottom:1px solid;border-image:var(--asc-rule) 1;
+            }
+            @container as-status (min-width:920px) {
+                .asc-runtime:not(:has(.asc-candidate:not([hidden]))) {
+                    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px;
+                }
 
-        const innerPanelStyle = _light
-            ? 'background:#fff;border:1px solid #d6dce5;border-radius:5px;padding:8px 12px;margin-top:8px;'
-            : 'background:rgba(15,18,23,0.42);border:1px solid rgba(190,205,225,0.16);border-radius:5px;padding:8px 12px;margin-top:8px;';
+            }
+            @container as-status (min-width:760px) {
+                .asc-applied { display:flex;flex-wrap:wrap;gap:12px; }
+                .asc-applied > div { display:contents; }
+                .asc-applied .asclash-firewall-card { flex:1 1 230px;display:flex;flex-direction:column; }
+                .asc-applied .asc-folded .asclash-metric { margin-top:auto; }
+                .asc-applied > h3,.asc-applied .asclash-firewall-card:not(.asc-folded),
+                .asc-applied .asclash-firewall-card:has(details[open]) { flex-basis:100%; }
+            }
+            .asclash-status .asc-applied:not(:has(.asclash-firewall-card)) { display:none; }
+            .asclash-status .asc-applied .asclash-firewall-card { margin:0 0 10px;padding:12px 14px;border:0;border-radius:8px;background:var(--asc-bg); }
+            @container as-status (max-width:800px) {
+                .asclash-status .asclash-service-head { gap:5px 8px; }
+                .asclash-status .asclash-service-head h2 { font-size:20px; }
+                .asclash-status button.asc-service-menu { display:inline-flex;justify-content:center;align-items:center;flex:1 0 100%;min-height:44px; }
+                .asclash-status .asc-service-menu[aria-expanded=false] + .asclash-service-actions:has([data-action=stop]) { display:none !important; }
+                .asclash-status .asclash-badges,.asclash-status .asclash-service-actions,
+                .asclash-status .asclash-kernel-actions { flex-basis:100%;margin-inline-start:0; }
+                .asclash-status :is(.asclash-service-actions,.asclash-kernel-actions) .btn { flex:1 1 110px; }
+                .asclash-status .asclash-faq-label { min-height:44px;box-sizing:border-box; }
+                .asclash-status :is(select,input[type=text]) { min-height:44px;font-size:16px; }
 
-        const style = E('style', {}, `
-            .asclash-service-actions { margin-inline-start:auto; }
-            @media (max-width:760px) { .asclash-service-actions { margin-inline-start:0; } }
-            .asclash-smart-nodes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px; }
-            @media (max-width:640px) { .asclash-smart-nodes { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-            @media (max-width:340px) { .asclash-smart-nodes { grid-template-columns:minmax(0,1fr); } }
-            .cbi-section-title::before { content: '▶'; display: inline-block; margin-right: 10px; font-size: 0.8em; transition: transform 0.2s ease-in-out; }
-            .cbi-section-title.active::before { transform: rotate(90deg); }
-            .asclash-firewall-card { display:block; }
-            .asclash-card-heading { display:flex; align-items:center; gap:6px; flex:1 1 auto; min-width:0; margin:0 !important; }
-            .asclash-faq { margin:0 0 8px; }
-            .asclash-faq summary { display:flex; align-items:center; gap:8px; cursor:pointer; list-style:none; }
-            .asclash-faq summary::-webkit-details-marker { display:none; }
-            .asclash-faq summary::before { display:none; }
-            .asclash-faq-label { display:inline-flex; align-items:center; gap:6px; margin-left:auto; padding:4px 8px; border:1px solid rgba(127,127,127,.35); border-radius:4px; background:rgba(127,127,127,.08); color:inherit; font-weight:600; white-space:nowrap; }
-            .asclash-faq-label::before { content:'▸'; }
-            .asclash-faq[open] .asclash-faq-label::before { content:'▾'; }
-            .asclash-faq-content { margin-top:8px; padding:10px 12px; border:1px solid rgba(127,127,127,.35); border-radius:4px; background:rgba(127,127,127,.08); }
-            .asclash-metric { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 10px; border-radius:4px; background:rgba(127,127,127,.10); }
-            .asclash-metric > span:last-child { margin-left:auto; font-size:1.1em; font-weight:700; font-variant-numeric:tabular-nums; }
-            .asclash-table-wrap { overflow:visible; border-radius:4px; }
-            .asclash-data-table { width:100%; table-layout:fixed; margin:0; }
-            .asclash-data-table thead th { background:var(--background-color, #252a31); }
-            .asclash-data-table th, .asclash-data-table td { padding:4px 7px; border-bottom:1px solid rgba(127,127,127,.18); }
-            .asclash-data-table tbody tr:last-child td { border-bottom:0; }
-            .asclash-grouped-mobile { display:none; }
-            @media (max-width:640px) {
-                .asclash-card-heading h3 { font-size:1em; }
-                .asclash-table-wrap { max-height:none; overflow:visible; padding:6px !important; }
-                table.asclash-data-table { display:block !important; width:100% !important; min-width:0 !important; table-layout:auto !important; }
+                .asclash-status .asclash-smart-head .btn { margin:0;flex:1 1 150px; }
+
+                .asclash-status :is(.asc-reinstall,.asc-kernel-download .btn) { width:100%; }
+            }
+            @container as-status (max-width:640px) {
+                .asclash-status .asclash-data-table { display:block !important; width:100% !important; min-width:0 !important; table-layout:auto !important; }
                 table.asclash-data-table thead { display:none !important; }
                 table.asclash-data-table tbody { display:grid !important; gap:6px; }
-                table.asclash-data-table tbody tr { display:grid !important; grid-template-columns:minmax(0,1fr) auto; gap:5px 10px; padding:8px; border:1px solid rgba(127,127,127,.25); border-radius:4px; background:rgba(127,127,127,.08); }
+                table.asclash-data-table tbody tr { display:grid !important; grid-template-columns:minmax(0,1fr) auto; gap:4px 8px; padding:8px; border:1px solid var(--st-edge); border-radius:9px; }
                 table.asclash-data-table tbody td { display:block !important; min-width:0; padding:0 !important; border:0 !important; text-align:left !important; overflow-wrap:anywhere; }
-                table.asclash-data-table tbody td::before { content:attr(data-label); display:block; margin-bottom:2px; font-size:10px; line-height:12px; opacity:.7; }
+                table.asclash-data-table tbody td::before { content:attr(data-label); display:block; margin-bottom:2px; font-size:var(--asc-caption-size); line-height:1.4; opacity:.7; }
                 table.asclash-data-table:not(.asclash-grouped-table) tbody td:nth-child(1) { grid-column:1; grid-row:1; }
                 table.asclash-data-table:not(.asclash-grouped-table) tbody td:nth-child(2) { grid-column:2; grid-row:1; text-align:right !important; }
-                table.asclash-data-table.asclash-grouped-table tbody td:nth-child(1) { grid-column:1; grid-row:1; }
-                table.asclash-data-table.asclash-grouped-table tbody td:nth-child(4) { grid-column:2; grid-row:1; text-align:right !important; }
-                table.asclash-data-table.asclash-grouped-table tbody td:nth-child(2) { grid-column:1 / -1; grid-row:2; }
-                table.asclash-data-table.asclash-grouped-table tbody td:nth-child(3) { grid-column:1 / -1; grid-row:3; }
-                table.asclash-grouped-table { display:none !important; }
-                .asclash-grouped-mobile { display:grid; gap:6px; }
-                .asclash-grouped-provider { padding:8px; border:1px solid rgba(127,127,127,.25); border-radius:4px; background:rgba(127,127,127,.08); }
+                .asclash-status table.asclash-grouped-table { display:none !important; }
+                .asclash-status .asclash-grouped-mobile { display:grid;gap:8px; }
+                .asclash-grouped-provider { padding:8px; border:1px solid var(--st-edge); border-radius:9px; }
                 .asclash-grouped-provider-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:5px; font-weight:600; }
-                .asclash-grouped-condition { display:grid; grid-template-columns:54px minmax(0,1fr); gap:8px; padding:3px 0; border-top:1px solid rgba(127,127,127,.14); }
+                .asclash-grouped-condition { display:grid; grid-template-columns:6em minmax(0,1fr); gap:8px; padding:3px 0; border-top:1px solid rgba(127,127,127,.14); }
                 .asclash-grouped-condition-network { font-weight:600; text-transform:uppercase; }
                 .asclash-grouped-condition-ports { overflow-wrap:anywhere; }
-                .asclash-faq summary { flex-wrap:wrap; }
+
             }
         `);
 
+        function addSymbol(heading, pathData) {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            const path = document.createElementNS(svg.namespaceURI, 'path');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            path.setAttribute('d', pathData);
+            svg.appendChild(path);
+            heading.prepend(E('span', { class: 'asclash-symbol', 'aria-hidden': 'true' }, svg));
+        }
+
+        const listSymbols = {
+            'asclash-direct-status': 'M4 21V4L1 7m3-3 3 3M4 16Q17 16 17 4m-3 3 3-3 3 3M4 20h17',
+            'asclash-whitelist-status': 'M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1',
+            'asclash-grouped-status': 'M3 3h6v6H3zM15 15h6v6h-6zM3 15h6v6H3zM6 9v6m0-3h12v3'
+        };
+
+        const expandedLists = new Set();
         function combineFaqWithHeading(card) {
+            const toggle = card.querySelector('.asclash-metric');
+            const targets = card.querySelectorAll('.asclash-table-wrap, .asclash-grouped-mobile');
+            toggle.setAttribute('aria-controls', Array.from(targets, (node, i) => {
+                node.id = card.id + '-entries-' + i;
+                return node.id;
+            }).join(' '));
+            function sync() {
+                const open = expandedLists.has(card.id);
+                card.classList.toggle('asc-folded', !open);
+                toggle.setAttribute('aria-expanded', String(open));
+                toggle.title = open ? _('Hide entries') : _('Show entries');
+            }
+            toggle.addEventListener('click', () => {
+                if (expandedLists.has(card.id)) expandedLists.delete(card.id);
+                else expandedLists.add(card.id);
+                sync();
+            });
+            sync();
             const heading = card.querySelector('.asclash-card-heading');
             const faq = card.querySelector('.asclash-faq');
             const summary = faq && faq.querySelector('summary');
             if (!heading || !faq || !summary) return;
 
-            summary.replaceChildren(heading, E('span', { 'class': 'asclash-faq-label' }, _('FAQ')));
+            addSymbol(heading.querySelector('h3'), listSymbols[card.id]);
+            const hint = _('FAQ') + ' · ' + heading.querySelector('h3').textContent;
+            summary.replaceChildren(heading, E('span', { 'class': 'asclash-faq-label asc-help', role: 'img', title: hint, 'aria-label': hint }));
             card.insertBefore(faq, card.firstChild);
         }
 
@@ -641,15 +796,10 @@ return view.extend({
             });
 
             const whitelistBlock = E('div', {
-                id: 'asclash-whitelist-status', 'class': 'asclash-firewall-card',
-                'style': whitelistCardStyle
+                id: 'asclash-whitelist-status', 'class': 'asclash-firewall-card'
             }, [
-                E('div', { 'class': 'asclash-card-heading', 'style': 'display: flex; align-items: center; margin-bottom: 8px;' }, [
-                    E('span', {
-                        'style': 'display: inline-block; background: #0066cc; color: white; padding: 2px 8px; border-radius: 3px; font-size: 11px; font-weight: bold; margin-right: 10px; white-space: nowrap;'
-                    }, _('FIREWALL')),
-                    E('h3', { 'style': 'margin: 0; color: #0066cc;' },
-                        _('IP-CIDR list without conditions'))
+                E('div', { class: 'asclash-card-heading' }, [
+                    E('h3', {}, _('IP-CIDR list without conditions'))
                 ]),
                 E('details', { 'class': 'asclash-faq' }, [
                     E('summary', {}, _('FAQ')),
@@ -663,11 +813,11 @@ return view.extend({
                         )
                     ])
                 ]),
-                E('div', { 'class': 'asclash-metric', 'style': innerPanelStyle }, [
+                E('button', { type: 'button', class: 'asclash-metric asc-fold-trigger' }, [
                     E('strong', {}, _('Total IP-CIDR entries')),
-                    E('span', {}, String(whitelistStats.total))
+                    E('span', {}, formatEntryCount(String(whitelistStats.total)))
                 ]),
-                E('div', { 'class': 'asclash-table-wrap', 'style': innerPanelStyle }, [E('table', { 'class': 'table asclash-data-table' }, [
+                E('div', { 'class': 'asclash-table-wrap' }, [E('table', { 'class': 'table asclash-data-table' }, [
                     E('colgroup', {}, [E('col', { 'style': 'width: 70%;' }), E('col', { 'style': 'width: 30%;' })]),
                     E('thead', {}, [E('tr', {}, [E('th', { 'style': 'text-align: left;' }, _('Provider')), E('th', { 'style': 'text-align: right;' }, _('CIDR entries'))])]),
                     E('tbody', {}, whitelistRows.length ? whitelistRows : [E('tr', {}, [E('td', { 'colspan': 2 }, whitelistStats.total > 0
@@ -738,10 +888,9 @@ return view.extend({
                 ]))
             ])) : [E('div', {}, _('No grouped rules found.'))];
             const groupedTotal = Array.from(groupedSummaryData.setTotals.values()).reduce((sum, value) => sum + value, 0);
-            const groupedBlock = E('div', { id: 'asclash-grouped-status', 'class': 'asclash-firewall-card', 'style': whitelistCardStyle }, [
-                E('div', { 'class': 'asclash-card-heading', 'style': 'display: flex; align-items: center; margin-bottom: 8px;' }, [
-                    E('span', { 'style': 'display: inline-block; background: #0066cc; color: white; padding: 2px 8px; border-radius: 3px; font-size: 11px; font-weight: bold; margin-right: 10px;' }, _('FIREWALL')),
-                    E('h3', { 'style': 'margin: 0; color: #0066cc;' }, _('IP-CIDR list with AND conditions'))
+            const groupedBlock = E('div', { id: 'asclash-grouped-status', 'class': 'asclash-firewall-card' }, [
+                E('div', { class: 'asclash-card-heading' }, [
+                    E('h3', {}, _('IP-CIDR list with AND conditions'))
                 ]),
                 E('details', { 'class': 'asclash-faq' }, [
                     E('summary', {}, _('FAQ')),
@@ -752,11 +901,11 @@ return view.extend({
                         E('p', { 'class': 'cbi-section-descr' }, _('This block is generated from IP-CIDR entries in AND rules, specified directly or through providers referenced by non-DIRECT rules. Entries are loaded into separate nftables IPv4 sets; port ranges and transport are preserved instead of expanding into IP/port pairs. It is refreshed on service start and every clash-rules update (every 30 minutes) only when the configuration, rules or provider data changes.'))
                     ])
                 ]),
-                E('div', { 'class': 'asclash-metric', 'style': innerPanelStyle }, [
+                E('button', { type: 'button', class: 'asclash-metric asc-fold-trigger' }, [
                     E('strong', {}, _('Total IP-CIDR entries')),
-                    E('span', {}, String(groupedTotal))
+                    E('span', {}, formatEntryCount(String(groupedTotal)))
                 ]),
-                E('div', { 'class': 'asclash-table-wrap', 'style': innerPanelStyle }, [E('table', { 'class': 'table asclash-data-table asclash-grouped-table' }, [
+                E('div', { 'class': 'asclash-table-wrap' }, [E('table', { 'class': 'table asclash-data-table asclash-grouped-table' }, [
                     E('colgroup', {}, [E('col', { 'style': 'width: 24%;' }), E('col', { 'style': 'width: 12%;' }), E('col', { 'style': 'width: 44%;' }), E('col', { 'style': 'width: 20%;' })]),
                     E('thead', {}, [E('tr', {}, [E('th', { 'style': 'text-align: left;' }, _('Provider')), E('th', { 'style': 'text-align: left;' }, _('Network')), E('th', { 'style': 'text-align: left;' }, _('Destination ports')), E('th', { 'style': 'text-align: right;' }, _('CIDR entries'))])]),
                     E('tbody', {}, groupedRows.length ? groupedRows : [E('tr', {}, [E('td', { 'colspan': 4 }, _('No grouped rules found.'))])])
@@ -783,10 +932,9 @@ return view.extend({
 
         function buildDirectStatusCard() {
             if (!directStatus?.rows.length) return null;
-            const githubBlock = E('div', { id: 'asclash-direct-status', class: 'asclash-firewall-card', style: whitelistCardStyle }, [
-                E('div', { class: 'asclash-card-heading', style: 'display:flex;align-items:center;margin-bottom:8px;' }, [
-                    E('span', { style: 'display:inline-block;background:#0066cc;color:white;padding:2px 8px;border-radius:3px;font-size:11px;font-weight:bold;margin-right:10px;white-space:nowrap;' }, _('FIREWALL')),
-                    E('h3', { style: 'margin:0;color:#0066cc;' }, _('Subnets that bypass the core'))
+            const githubBlock = E('div', { id: 'asclash-direct-status', class: 'asclash-firewall-card' }, [
+                E('div', { class: 'asclash-card-heading' }, [
+                    E('h3', {}, _('Subnets that bypass the core'))
                 ]),
                 E('details', { class: 'asclash-faq' }, [
                     E('summary', {}, _('FAQ')),
@@ -794,11 +942,11 @@ return view.extend({
                         E('p', {}, _('Imported subnets also bypass Mihomo when they overlap interception lists. A subnet that overlaps the Fake-IP range rejects the update and keeps the previous list.'))
                     ])
                 ]),
-                E('div', { class: 'asclash-metric', style: innerPanelStyle }, [
+                E('button', { type: 'button', class: 'asclash-metric asc-fold-trigger' }, [
                     E('strong', {}, _('Unique CIDR entries')),
-                    E('span', { class: 'asclash-direct-total' }, directStatus.total)
+                    E('span', { class: 'asclash-direct-total' }, formatEntryCount(directStatus.total))
                 ]),
-                E('div', { class: 'asclash-table-wrap', style: innerPanelStyle }, [
+                E('div', { class: 'asclash-table-wrap' }, [
                     E('table', { class: 'table asclash-data-table' }, [
                         E('thead', {}, [E('tr', {}, [
                             E('th', { style: 'text-align:left;' }, _('Provider')),
@@ -815,16 +963,64 @@ return view.extend({
         const directCard = buildDirectStatusCard();
         const directContainer = E('div', {}, directCard ? [directCard] : []);
         const firewallContainer = E('div', {}, buildFirewallSections());
-        const { kernelSection, serviceControls, serviceAlert } = view_asclash_kernel.createKernelManagementSection();
-        const root = E('div', {}, [
+        const sourceLabel = E('span', { class: 'asc-source-mode' }, _('Checking...'));
+        const apiLabel = E('span', { class: 'asc-api-result' }, _('Not checked'));
+        let apiRequest = 0;
+        async function updateApi(running) {
+            const ticket = ++apiRequest;
+            apiLabel.dataset.ok = 'false';
+            apiLabel.textContent = _('Not checked');
+            if (!running) return;
+            try {
+                const result = await fs.exec('/opt/clash/bin/asclash-api', ['version']);
+                if (ticket !== apiRequest || result.code !== 0) return;
+                const reply = result.stdout.match(/^([\s\S]+)\n2\d\d\s*$/);
+                if (reply && JSON.parse(reply[1])) {
+                    apiLabel.dataset.ok = 'true';
+                    apiLabel.textContent = _('API reachable');
+                }
+            } catch (_) { /* Failed or incomplete probes remain unconfirmed. */ }
+        }
+        fs.exec('/opt/clash/bin/asclash-config-save', ['source', 'status']).then(result => {
+            const mode = result.code === 0 ? JSON.parse(result.stdout).mode : null;
+            sourceLabel.textContent = mode === 'remote' ? _('Configuration from URL') :
+                mode === 'manual' ? _('Local configuration') : _('Unknown');
+        }).catch(() => { sourceLabel.textContent = _('Unknown'); });
+
+        const { kernelSection, serviceControls, serviceAlert } = view_asclash_kernel.createKernelManagementSection(updateApi);
+        const traffic = serviceControls[0].lastElementChild;
+        const service = createASClashUpdateSection(serviceControls, serviceAlert);
+        const field = (label, value) => E('div', { class: 'asc-runtime-row' }, [E('span', {}, label), value]);
+        const summary = E('section', { class: 'asc-summary' }, [
+            E('h3', {}, _('Clash Service')),
+            field(_('LAN traffic'), traffic),
+            field(_('Traffic interception'), E('span', {}, view_asclash_utils.proxyModeLabel(data?.proxyMode))),
+            field(_('Configuration source'), sourceLabel), field(_('Mihomo API'), apiLabel)
+        ]);
+        const root = E('div', { class: 'asclash-status' }, [
             style,
-            createASClashUpdateSection(serviceControls, serviceAlert),
-            kernelSection,
+            service,
+            E('div', { class: 'asc-runtime' }, [summary, kernelSection]),
+            E('div', { class: 'asc-applied' }, [
+                E('h3', {}, _('Applied lists')), directContainer, firewallContainer
+            ]),
             createSmartWeightsSection(smartGroupNames, configContent, showSmartWeights),
-            directContainer,
-            firewallContainer,
             view_asclash_utils.createVersionFooter()
         ]);
+
+        const actions = root.querySelector('.asclash-service-actions');
+        const menu = E('button', { class: 'btn asc-service-menu', type: 'button', 'aria-expanded': 'false',
+            click: () => menu.setAttribute('aria-expanded', String(menu.getAttribute('aria-expanded') !== 'true'))
+        }, _('Service actions'));
+        actions.id = 'asc-service-controls';
+        menu.setAttribute('aria-controls', actions.id);
+        actions.before(menu);
+        actions.prepend(E('button', { type: 'button', class: 'btn asc-open-panel', click: dashboard.openDashboard }, _('Open Dashboard')));
+        addSymbol(root.querySelector('.asc-applied > h3'), 'M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1');
+        addSymbol(summary.querySelector('h3'), 'M2 12h5l3-8 4 16 3-8h5');
+        addSymbol(root.querySelector('.asclash-service-head h2'), 'M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5');
+        addSymbol(kernelSection.querySelector('h3'), 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3');
+        addSymbol(root.querySelector('.asclash-smart-head h3'), 'M3 18v-5m6 5V6m6 12V9m6 9V3M2 21h20');
 
         // Provider-derived summaries can be regenerated shortly after Mihomo
         // starts because rule-provider files live in tmpfs. Refresh this view
@@ -875,7 +1071,7 @@ return view.extend({
                     if (!directStatus?.rows.length) {
                         directContainer.replaceChildren();
                     } else if (card) {
-                        card.querySelector('.asclash-direct-total').textContent = directStatus.total;
+                        card.querySelector('.asclash-direct-total').textContent = formatEntryCount(directStatus.total);
                         card.querySelector('tbody').replaceChildren(...buildDirectStatusRows());
                     } else {
                         directContainer.appendChild(buildDirectStatusCard());

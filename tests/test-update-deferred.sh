@@ -191,7 +191,7 @@ EOF
             "$@"
             return $?
         fi
-        [ "$5:$6:$7" = "$ASCLASH_PROVIDER_GO_HELPER:apply-nft-set-update:1" ] || exit 2
+        [ "$2:$3:$4" = "$ASCLASH_PROVIDER_GO_HELPER:apply-nft-set-update:1" ] || exit 2
         [ ! -e "$FAKEIP_WHITELIST_DIGEST_FILE" ] || exit 2
         grep -Fxq 'set fakeip_whitelist' || exit 2
         printf 'submit\n' >> "$TEST_DIR/plain-submissions"

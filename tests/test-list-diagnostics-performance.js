@@ -5,6 +5,13 @@ const assert = require('assert');
 const source = fs.readFileSync(path.join(__dirname, '../luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/diagnostics.js'), 'utf8');
 const utils = fs.readFileSync(path.join(__dirname, '../luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/utils.js'), 'utf8');
 const proxyModeLabel = new Function('_', utils.slice(utils.indexOf('const proxyModeLabels'), utils.indexOf('function formatClashLogMessage')) + '\nreturn proxyModeLabel;')(key => key);
+const encrypted = new Function('_', source.slice(source.indexOf('function encryptedDnsStatus('),
+    source.indexOf('async function readForcedDnsRules(')) + '\nreturn encryptedDnsStatus;')(key => key);
+const dot = { ok: true, output: 'tcp dport 853 counter packets 0 bytes 0 drop' };
+assert.equal(encrypted('tcp', dot).warning, false);
+assert.equal(encrypted('true', dot).warning, true);
+assert.equal(encrypted('udp', { ok: false }).text, 'Not checked');
+assert.equal(encrypted('udp', { ok: true, output: 'udp dport 853 counter packets 1 bytes 64 drop' }).warning, true);
 const start = source.indexOf('function parseListDiagnostics(');
 const end = source.indexOf('\nfunction providerIssueNote(', start);
 const parse = new Function(source.slice(start, end) + '\nreturn parseListDiagnostics;')();
@@ -50,7 +57,7 @@ async function checkManualDiagnostics() {
 	const command = async (path, args) => {
 		requests.push([path, ...args]);
 		return { ok: true, output: malformed ? '' :
-			'target|wan|127.0.0.1:1053\nprobe|wan|tcp|answer|4\nprobe|wan|udp|truncated|1\ntarget|main|unavailable\ntarget|core|disabled' };
+			'target|wan|127.0.0.1:1053\nprobe|wan|tcp|answer|4\nprobe|wan|udp|truncated|1\nupstream|wan|healthy\ntarget|main|unavailable\ntarget|core|disabled' };
 	};
 	const read = async path => {
 		requests.push(path);
@@ -87,8 +94,16 @@ async function checkManualDiagnostics() {
 	const available = new Map(reportTargets);
 	available.set('main', { address: 'disabled', probes: [] });
 	assert.equal(blocks.dnsProbeStatus(available)[0], 'ok', 'A matching TCP answer completes the check');
+	const cached = 'target|main|127.0.0.1:53\nprobe|main|udp|answer|1\nprobe|main|tcp|answer|1\ntarget|wan|disabled\ntarget|core|disabled';
+	const tone = extra => blocks.dnsProbeStatus(parseManual.parseDNSDiagnostics(cached + '\n' + extra))[0];
+	assert.equal(tone(''), 'warning');
+	assert.equal(tone('upstream|main|inconclusive'), 'warning');
+	assert.equal(tone('upstream|main|failed'), 'error');
+	assert.equal(tone('upstream|main|healthy\nsaved|saved-5054|127.0.0.1:5054\nupstream|saved-5054|failed'), 'ok');
+	assert.equal(tone('upstream|main|healthy\nsaved-limit|4'), 'ok');
+	assert.equal(tone('upstream|main|healthy\ntarget|core|127.0.0.1:7874\nupstream|core|failed'), 'warning');
 	for (const [udp, tcp] of [['truncated', 'no-reply'], ['truncated', 'rcode-2'], ['no-reply', 'answer'], ['answer', 'truncated']]) {
-		available.set('wan', { address: '127.0.0.1:1053', probes: [
+		available.set('wan', { address: '127.0.0.1:1053', health: 'healthy', probes: [
 			{ transport: 'UDP', outcome: udp, ms: 1 }, { transport: 'TCP', outcome: tcp, ms: 4 }
 		] });
 		assert.equal(blocks.dnsProbeStatus(available)[0], 'warning', `UDP ${udp} / TCP ${tcp} must warn`);
@@ -135,6 +150,7 @@ let forcedDnsRules = 'iifname "br-guest" udp dport 53 redirect to :53 comment "a
 let wanGuardRules = null;
 let fw4DnsRules = '';
 let dnsUpstreamStatus = '';
+let clientRouteStatus = '', blockStatus = null;
 let settings = 'PROXY_MODE=mixed\nDEVICE_BYPASS_IPS=192.168.1.111,192.168.1.112\nWAN_DNS_ENABLED=true';
 const mockFs = {
 	async read(file) {
@@ -163,6 +179,8 @@ const mockFs = {
 		}
 		if (args.join(' ') === '-s -t list table inet fw4') return { code: 0, stdout: fw4DnsRules };
 		if (args[0] === 'dns-upstream-status') return { code: 0, stdout: dnsUpstreamStatus };
+		if (args[0] === 'fakeip-block-status') return { code: 0, stdout: blockStatus };
+		if (args[0] === 'client-route-status') return { code: 0, stdout: clientRouteStatus };
 		if (routingMode && file === '/sbin/ip') {
 			if (args[0] === 'rule') return { code: 0, stdout: '1000: from all fwmark 0x1 lookup 100\n1001: from all fwmark 0x3 lookup 101' };
 			if (args[0] === 'route') {
@@ -171,7 +189,7 @@ const mockFs = {
 			}
 		}
 		if (routingMode && args.join(' ') === 'list chains inet')
-			return { code: 0, stdout: 'table inet clash {\nchain mangle {}\nchain proxy {}\nchain CLASH_MARK {}\nchain tcp_redirect_prerouting {}\nchain tcp_redirect_output {}\n}' };
+			return { code: 0, stdout: 'table inet clash {\nchain mangle {}\nchain proxy {}\nchain CLASH_MARK {}\n' + (blockStatus == null ? '' : 'chain fakeip_guard {}\n') + 'chain tcp_redirect_prerouting {}\nchain tcp_redirect_output {}\n}' };
 		if (args.join(' ') === 'list flowtables') return { code: 0, stdout: 'mock flowtables' };
 		if (args.includes('CLASH_MARK')) return { code: 0, stdout: groupedJump ? 'jump CLASH_GROUPED' : grouped.output };
 		if (args[0] === 'version') return { code: 0, stdout: '{}\n200' };
@@ -203,7 +221,26 @@ function assertNoNullChildren(node) {
 		assertNoNullChildren(child);
 	}
 }
+function checkLastSuccessfulRefresh() {
+	const update = new Function('_', 'FILES', source.slice(source.indexOf('function updateLastCheck('),
+		source.indexOf('function patchDiagnosticsSection(')) + '\nreturn updateLastCheck;')(
+		message => Object.assign(new String(message), { format: time => message.replace('%s', time) }), { settings: 'settings' });
+	const element = { dataset: {} };
+	const data = { files: { settings: null }, checkedAt: '12:34' };
+	update(element, data, true);
+	assert.equal(String(element.textContent), 'Not checked');
+	assert.equal(element.dataset.state, 'warning');
+	data.files.settings = '';
+	update(element, data, true);
+	assert.equal(element.textContent, 'Diagnostics refresh failed. Last successful check: 12:34');
+	assert.equal(element.dataset.state, 'warning');
+	update(element, { ...data, checkedAt: '12:35' }, false);
+	assert.equal(element.textContent, 'Last successful check: 12:35');
+	assert.equal(element.dataset.state, '');
+}
+
 async function checkPolling() {
+	checkLastSuccessfulRefresh();
 	failSettings = true;
 	const incomplete = await diagnostics.load();
 	assert.strictEqual(incomplete.files['/opt/clash/settings'], null);
@@ -275,6 +312,7 @@ async function checkPolling() {
 	const stoppedSummary = summary(stopped);
 	assert.strictEqual(String(stoppedSummary.service), 'Service stopped');
 	assert.strictEqual(String(stoppedSummary.api), 'Not checked');
+	assert(stoppedSummary.issues.includes('network'), 'A stopped service must be visible in the problem filter');
 	assert(stoppedSummary.items.every(entry => entry.tone !== 'ok' || entry.target === 'events'));
 	assert.strictEqual(String(summary({ ...stopped, serviceRunning: null }).service), 'Not checked');
 	const running = { ...stopped, serviceRunning: true };
@@ -389,10 +427,52 @@ async function checkPolling() {
 
 	routingMode = 'redirect_tproxy';
 	settings = 'PROXY_MODE=redirect_tproxy\nWAN_DNS_ENABLED=true';
+	clientRouteStatus = 'mark3|conflict\nblocked|7\n192.168.8.123';
+	const conflicted = await diagnostics.load(previous);
+	assert.strictEqual(item(conflicted, 'network').tone, 'error');
+	assert.strictEqual(String(item(conflicted, 'network').label), 'Routing conflict');
+	assert(summary(conflicted).issues.includes('network'));
+	clientRouteStatus = 'mark3|ok\nblocked|7';
+	const guarded = await diagnostics.load(conflicted, true);
+	assert.strictEqual(item(guarded, 'network').tone, 'ok');
+	assert(!summary(guarded).issues.includes('network'));
+	blockStatus = 'blocked|10\nblocked-lan|3\nblocked-router|7';
+	const baseline = await diagnostics.load(guarded);
+	assert.strictEqual(item(baseline, 'network').tone, 'ok');
+	assert(summary(baseline).routeDetails.join().includes('from LAN: 3, from router: 7'));
+	blockStatus = 'blocked|12\nblocked-lan|5\nblocked-router|7';
+	const increased = await diagnostics.load(baseline);
+	assert.strictEqual(item(increased, 'network').tone, 'warning');
+	assert(summary(increased).routeDetails.join().includes('previous check: 2'));
+	const stable = await diagnostics.load(increased);
+	assert.strictEqual(item(stable, 'network').tone, 'ok');
+	blockStatus = 'blocked|14\nblocked-lan|1\nblocked-router|13';
+	const reset = await diagnostics.load(stable);
+	assert.strictEqual(reset.blocks.delta, null);
+	assert.strictEqual(item(reset, 'network').tone, 'ok');
+	blockStatus = 'blocked|15\nblocked-lan|1';
+	assert.strictEqual((await diagnostics.load(reset)).blocks, null);
+	blockStatus = null;
+	clientRouteStatus = 'mark3|ok\nblocked|0';
+	previous = await diagnostics.load(guarded, true);
+	assert.strictEqual(item(previous, 'network').tone, 'ok');
+	const markData = { ...previous, markChain: { ok: true, output: [
+		'counter packets 4 bytes 280 return comment "asclash-external-policy"',
+		'counter packets 8 bytes 560 return comment "asclash-external-policy"',
+		'counter packets 0 bytes 0 meta mark set 1 comment "asclash-full-tcp"',
+		'counter packets 0 bytes 0 meta mark set 3 comment "asclash-full-udp"'
+	].join('\n') } };
+	assert.strictEqual(item(markData, 'network').tone, 'warning');
+	assert(summary(markData).routeDetails.join().includes('external routing policies: 12'));
+	markData.markChain.output = markData.markChain.output.replace('packets 0', 'packets 1');
+	assert.strictEqual(item(markData, 'network').tone, 'ok');
+	assert(summary({ ...previous, clientRoute: null }).routeDetails.join().includes('Not checked'));
+	assert.strictEqual(summary({ ...conflicted, serviceRunning: false }).routeDetails.length, 0);
 	calls.length = 0;
 	previous = await diagnostics.load(previous);
 	previous = await diagnostics.load(previous);
 	const execCalls = calls.filter(call => call.includes(' '));
+	assert(!execCalls.some(call => call.endsWith('client-route-status')));
 	assert.strictEqual(execCalls.length, 18); // Previously 20 for this fixture with forced DNS disabled.
 	assert(!execCalls.some(call => /list flowtables|table 100|link show clash-tun|dns_redirect/.test(call)));
 	assert.strictEqual(String(summary(previous).forceDns), 'Disabled');
@@ -473,6 +553,9 @@ async function checkPolling() {
 		message => Object.assign(new String(message), { format: (...args) => message.replace(/%[ds]/g, () => args.shift()) }),
 		time => time ? String(time) : '');
 	const privateValue = 'https://private.example/subscription?token=private-token';
+	const routeReport = format(summary(conflicted), '4.9.1.2');
+	assert(routeReport.includes('Routing conflict') && routeReport.includes('unexpected route: 7'));
+	assert(!routeReport.includes('192.168.8.123'));
 	const safeReport = format(summary({ ...recoveryData, api: { state: 'error', detail: privateValue } }), '4.9.1.1',
 		{ kind: 'Mihomo', version: privateValue }, { result: 'done', operation: 'reload', time: 1700000000, token: privateValue },
 		new Map([['main', { address: '192.168.1.100', probes: [{ transport: 'UDP', outcome: 'answer', ms: 7 }] }],
@@ -542,3 +625,36 @@ checkManualDiagnostics().then(checkPolling).then(checkTrafficAndClipboard).catch
 	console.error(error);
 	process.exitCode = 1;
 });
+
+function extractFunction(name, ...args) {
+    const pos = source.indexOf('function ' + name + '(');
+    return new Function(...args, source.slice(pos, source.indexOf('\n}', pos) + 2) + '\nreturn ' + name);
+}
+const stageLabel = extractFunction('performanceStageLabel', '_')(key => key);
+for (const stage of ['grouped_cidr_intersect', 'grouped_nft_render', 'firewall_config', 'provider_extract_ipcidr'])
+    assert.equal(stageLabel(stage + '_go'), stageLabel(stage + '_helper'));
+const parserStatus = extractFunction('configParserStatus', '_', 'E', 'statePill')(key => key, (_, attrs, children) => children, tone => tone);
+assert.equal(parserStatus('helper||')[0][1], 'ok');
+assert.deepStrictEqual(parserStatus('go||'), parserStatus('helper||'));
+
+const maintenanceParser = new Function(source.slice(source.indexOf('function parseMaintenance('),
+    source.indexOf('function maintenanceCard(')) + 'return parseMaintenance;')();
+assert.equal(maintenanceParser('safe|temporary|1|cache'), null);
+assert.equal(maintenanceParser('bad|config|0|name\nresult|123|0|0'), null);
+const maintenanceData = maintenanceParser('review|kernel|0|bin/.kernel-install.ABC123\nsafe|template|90|config.yaml.apk-new\nresult|123|18|1');
+assert.deepEqual(maintenanceData.files.map(file => file.safe), [false, true]);
+assert.equal(maintenanceData.failed, true);
+assert.equal(maintenanceData.removed, 18);
+
+assert.deepEqual(maintenanceData.history, []); // Report from before the upgrade.
+const event = 'migrate|1730000000|2048|0|1|0|0|0|1';
+const snapshot = maintenanceParser(['usage|core|128', 'last|' + event,
+    'event|scan|1730000001|0|0|0|0|0|0|1', 'event|' + event, 'result|1730000001|0|0'].join('\n'));
+assert.equal(snapshot.latest.migrate.removed, 2048);
+assert.equal(snapshot.removed, 0);
+assert.equal(snapshot.usage.core, 131072);
+assert.equal(snapshot.history[0].action, 'scan');
+assert.equal(snapshot.history[1].templates, 1);
+for (const bad of ['usage|core|-1', 'usage|__proto__|1', 'event|unknown|1|0|0|0|0|0|0|0',
+    'usage|ui|0\nusage|ui|1', Array(13).fill('event|' + event).join('\n')])
+    assert.equal(maintenanceParser(bad + '\nresult|123|0|0'), null);

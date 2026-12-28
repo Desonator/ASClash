@@ -18,7 +18,7 @@ run intact 0
 printf '%s\n' 'cache|grouped_list|miss' 'cache|grouped_list|hit' > "$work/expected"
 grep '^cache|grouped_list|' "$work/intact/profile" > "$work/actual"
 cmp "$work/expected" "$work/actual"
-for stage in grouped_rule_loop grouped_provider_prepare_go grouped_cidr_intersect_go grouped_cidr_intersect grouped_finalize_go grouped_artifacts; do
+for stage in grouped_rule_loop grouped_provider_prepare_helper grouped_cidr_intersect_helper grouped_cidr_intersect grouped_finalize_helper grouped_artifacts; do
     grep -Eq "^timing\|$stage\|[0-9]+\|0$" "$work/intact/profile"
     [ "$(grep -c "^timing|$stage|" "$work/intact/profile")" -eq 1 ]
 done
@@ -35,7 +35,7 @@ echo 'Grouped rebuild reuse tests passed.'
 
 # A failed application must be retried even when the generation digest is unchanged.
 sed -n -e '/^grouped_atomic_refresh_enabled() {/,/^}/p' -e '/^grouped_policy_drift_confirmed() {/,/^}/p' -e '/^run_update_cycle() {/,/^}/p' "$rules" |
-    sed "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/update"
+    sed "s@/opt/clash/lib/asclash-helper@$work/helper@g" > "$work/update"
 . "$work/update"
 GROUPED_FAKEIP_DIGEST_FILE="$work/generated"
 GROUPED_FAKEIP_APPLIED_DIGEST_FILE="$work/applied"

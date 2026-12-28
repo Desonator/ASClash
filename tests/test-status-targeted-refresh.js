@@ -8,6 +8,92 @@ const kernel = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www/luci
 const status = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/status.js'), 'utf8');
 const utilsSource = fs.readFileSync(path.join(root, 'luci-app-asclash/rootfs/www/luci-static/resources/view/asclash/utils.js'), 'utf8');
 
+// A previous confirmation must never dismiss a later failure.
+{
+    let timer;
+    const alert = vm.runInNewContext(
+        utilsSource.slice(utilsSource.indexOf('function createInlineAlert('), utilsSource.indexOf('function createOperationProgress(')) +
+        '\ncreateInlineAlert(true)', {
+            E: () => ({ style: {}, dataset: {}, isConnected: true }),
+            _: text => text,
+            setTimeout(fn) { timer = fn; return fn; },
+            clearTimeout(id) { if (timer === id) timer = undefined; }
+        });
+    alert.show('Copied', 'success');
+    timer();
+    assert.strictEqual(alert.element.hidden, true);
+    alert.show('Saved', 'success');
+    assert.strictEqual(alert.element.ariaLive, 'polite');
+    alert.show('Failed', 'error');
+    assert.strictEqual(alert.element.ariaLive, 'assertive');
+    assert.strictEqual(timer, undefined);
+    assert.strictEqual(alert.element.hidden, false);
+    alert.show('Completed', 'success', { detail: 'Review the result' });
+    assert.strictEqual(timer, undefined);
+}
+
+// Simulate rebuilding the two provider cards while the DIRECT card updates in place.
+function checkListDisclosureState() {
+    const start = status.indexOf('const expandedLists =');
+    const end = status.indexOf('let whitelistStats =', start);
+    assert(start >= 0 && end > start);
+    const bind = vm.runInNewContext(status.slice(start, end) + '\ncombineFaqWithHeading', {
+        _: text => text
+    });
+
+    function renderCard(id, grouped = false) {
+        const targets = grouped ? [{}, {}] : [{}];
+        const attrs = {};
+        let click, collapsed;
+        const metric = {
+            setAttribute(key, value) { attrs[key] = value; },
+            addEventListener(type, handler) {
+                assert.equal(type, 'click');
+                click = handler;
+            }
+        };
+        bind({
+            id,
+            classList: { toggle(key, state) {
+                assert.equal(key, 'asc-folded');
+                collapsed = state;
+            } },
+            querySelector: selector => selector === '.asclash-metric' ? metric : null,
+            querySelectorAll: selector => selector.includes('.asclash-table-wrap') ? targets : []
+        });
+        return {
+            toggle() { click(); },
+            check(open) {
+                assert.equal(collapsed, !open);
+                assert.equal(attrs['aria-expanded'], String(open));
+                assert.equal(metric.title, open ? 'Hide entries' : 'Show entries');
+                assert.equal(attrs['aria-controls'], targets.map(node => node.id).join(' '));
+                assert(targets.every(node => node.id.startsWith(id + '-')));
+                assert.equal(new Set(targets.map(node => node.id)).size, targets.length);
+            }
+        };
+    }
+
+    const direct = renderCard('direct');
+    let plain = renderCard('plain');
+    let grouped = renderCard('grouped', true);
+    for (const card of [direct, plain, grouped]) card.check(false);
+    direct.toggle();
+    grouped.toggle();
+    plain.check(false);
+    plain = renderCard('plain');
+    grouped = renderCard('grouped', true);
+    direct.check(true);
+    grouped.check(true);
+    plain.check(false);
+    plain.toggle();
+    grouped.toggle();
+    renderCard('plain').check(true);
+    renderCard('grouped', true).check(false);
+    direct.check(true);
+}
+checkListDisclosureState();
+
 const compareVersions = vm.runInNewContext(
     status.slice(status.indexOf('function compareASClashVersions('), status.indexOf('function createASClashUpdateSection(')) +
     '\ncompareASClashVersions'
@@ -19,7 +105,7 @@ assert.equal(compareVersions('4.8.6.3', '4.8.6.4~rc1'), -1);
 assert.equal(compareVersions('4.8.6.4-rc-2', '4.8.6.4~rc1'), 1);
 assert.equal(compareVersions('4.8.6.4', 'v4.8.6.4'), 0);
 
-const kernelSection = kernel.slice(kernel.indexOf('function createKernelManagementSection()'));
+const kernelSection = kernel.slice(kernel.indexOf('function createKernelManagementSection('));
 assert(!kernelSection.includes('window.location.reload()'), 'Kernel runtime badge polling must not reload the page');
 assert(kernelSection.includes('updateRuntimeBadges(serviceBadge, kernelBadge, trafficBadge, observation)'), 'Kernel runtime badges must refresh independently');
 assert(!kernelSection.includes('getRecoveryStatus('), 'Recovery monitoring is shown and polled on Diagnostics');
@@ -27,12 +113,13 @@ assert(!kernelSection.includes('getRecoveryStatus('), 'Recovery monitoring is sh
 assert(status.includes('firewallContainer.replaceChildren(...buildFirewallSections())'), 'Firewall summaries must refresh their cards in place');
 assert(status.includes('}, 30000);'), 'Firewall status polling should use a modest 30-second interval');
 assert(status.includes('.asclash-table-wrap { overflow:visible; border-radius:4px; }'), 'Firewall tables must expand to fit all entries');
+assert.match(status, /@container as-status \(max-width:640px\)[\s\S]*?\.asclash-status \.asclash-grouped-mobile \{ display:grid/,
+    'Narrow cards must override the desktop rule hiding grouped providers');
 assert(!status.includes('max-height:280px'), 'Firewall tables must not be clipped to a fixed height');
 assert(!status.includes('position:sticky; top:0; z-index:1'), 'Table headers must not stick while the full page scrolls');
 
 const mode = vm.runInNewContext(`
     ${utilsSource.slice(utilsSource.indexOf('function yamlScalar('), utilsSource.indexOf('function extractSmartGroupNames('))}
-    ${status.slice(status.indexOf('function detectFakeIpWhitelistMode('), status.indexOf('return view.extend('))}
     detectFakeIpWhitelistMode;
 `);
 assert(mode(`dns:
@@ -62,7 +149,7 @@ other:
   fake-ip-filter-mode: whitelist`));
 assert(!mode(''));
 
-async function simulatePackageUpdate(initialPhase, initialCheckFailure = false) {
+async function simulatePackageUpdate(initialPhase, initialCheckFailure = false, legacy = false) {
     let phase = initialPhase;
     let redraws = 0;
     const timers = [];
@@ -102,6 +189,7 @@ async function simulatePackageUpdate(initialPhase, initialCheckFailure = false) 
             createInlineAlert: () => ({ element: {}, show: (message, tone, data) => progressEvents.push({ message, tone, ...data }) }),
             createOperationProgress,
             async checkASClashPackageUpdate() {
+                if (legacy) return 'legacy';
                 if (checkFailure) throw Error('Release check unavailable');
                 return '4.8.6.2';
             }
@@ -124,12 +212,20 @@ async function simulatePackageUpdate(initialPhase, initialCheckFailure = false) 
     assert.equal(header.children[0].children, 'ASClash v4.8.6.1');
     assert.equal(header.children[1].tag, 'span');
     const [, , updateButton] = header.children;
-    assert.deepEqual(Array.from(header.children.slice(3)), [badges, actions]);
+    assert.deepEqual(Array.from(header.children.slice(3, 5)), [badges, actions]);
+    assert.equal(header.children[5].attrs.class, 'asclash-version-help');
+    assert.equal(header.children[1].attrs.tabindex, '0');
     const [checkButton] = actions.children;
     assert.deepEqual(actions.children, [checkButton, restartButton, toggleButton]);
     assert.match(checkButton.attrs.class, /\bcbi-button-action\b/);
     assert.equal(alert, serviceAlert);
     await timers.shift()();
+    if (legacy) {
+        assert.equal(header.children[1].textContent, 'ⓘ');
+        assert.equal(updateButton.style.display, 'none');
+        assert.equal(checkButton.style.display, 'none');
+        assert.deepEqual(starts, []);
+    }
     return {
         async retryFailedCheck() {
             assert.equal(checkButton.style.display, '');
@@ -186,6 +282,7 @@ async function simulatePackageUpdate(initialPhase, initialCheckFailure = false) 
 }
 
 const cidrReadHelper = status.slice(status.indexOf('function readStatusCidrFile('), status.indexOf('return view.extend('));
+assert.strictEqual(vm.runInNewContext(cidrReadHelper + '\nformatEntryCount("21217")'), '21\u202f217');
 
 async function checkCidrReadFailure() {
     let result = 'updated';
@@ -400,6 +497,7 @@ async function checkDirectStatusPolling() {
 }
 
 (async () => {
+    await simulatePackageUpdate('idle|', false, true);
     const checkError = await simulatePackageUpdate('idle|', true);
     await checkError.retryFailedCheck();
     const stale = await simulatePackageUpdate('done|4.8.6.2');

@@ -4,8 +4,7 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
-go_bin=${GO_BIN:-go}
-"$go_bin" build -o "$work/helper-go" "$root/luci-app-asclash/src/cidr-intersect/cidr-prepare.go"
+sh "$root/tests/helpers/build-rust-helper.sh" "$work/helper-go"
 cat > "$work/helper" <<'EOF'
 #!/bin/sh
 case "$1" in
@@ -40,7 +39,7 @@ sed -n -e '/^changed_firewall_policy_components() {/,/^}/p' \
     -e '/^render_bypass_set_replacement() {/,/^}/p' \
     -e '/^grouped_policy_drift_confirmed() {/,/^}/p' \
     -e '/^run_update_cycle() {/,/^}/p' "$rules" |
-    sed -e "s@/tmp/clash@$work@g" -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/helper@g" > "$work/functions"
+    sed -e "s@/tmp/clash@$work@g" -e "s@/opt/clash/lib/asclash-helper@$work/helper@g" > "$work/functions"
 . "$work/functions"
 
 GROUPED_REFRESH_POLICY_FILE="$work/policy"

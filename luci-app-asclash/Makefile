@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-asclash
-PKG_VERSION:=4.9.1.2
+PKG_VERSION:=4.10.0.0
 PKG_RELEASE:=1
 PKG_MAINTAINER:=Desonator <https://github.com/Desonator>
 
@@ -19,16 +19,18 @@ LUCI_PKGARCH:=$(ARCH_PACKAGES)
 
 PKG_BUILD_DEPENDS:=luci-base/host
 
-ASCLASH_GO ?= go
-ASCLASH_GOARCH_aarch64_cortex-a53:=arm64
-ASCLASH_GOARCH_x86_64:=amd64
-ASCLASH_GOARCH_arm_cortex-a7_neon-vfpv4:=arm
-ASCLASH_GOARCH_mipsel_24kc:=mipsle
-ASCLASH_GOARCH:=$(ASCLASH_GOARCH_$(ARCH_PACKAGES))
+ASCLASH_CARGO ?= cargo
+ASCLASH_TARGET_aarch64_cortex-a53:=aarch64-unknown-linux-musl
+ASCLASH_TARGET_x86_64:=x86_64-unknown-linux-musl
+ASCLASH_TARGET_arm_cortex-a7_neon-vfpv4:=armv7-unknown-linux-musleabihf
+ASCLASH_TARGET:=$(ASCLASH_TARGET_$(ARCH_PACKAGES))
+ASCLASH_MACHINE_aarch64_cortex-a53:=AArch64
+ASCLASH_MACHINE_x86_64:=Advanced Micro Devices X86-64
+ASCLASH_MACHINE_arm_cortex-a7_neon-vfpv4:=ARM
 
 include $(INCLUDE_DIR)/package.mk
 
-# Go already strips cidr-intersect with -s -w. Preserve its ELF section table.
+# Rust release binaries are already stripped. Preserve the ELF section table.
 RSTRIP:=:
 
 define Package/$(PKG_NAME)
@@ -49,18 +51,29 @@ define Build/Prepare
 	# No preparation steps required
 endef
 
-define Build/Compile/GoIntersect
-	@test -n "$(ASCLASH_GOARCH)" || { echo "Unsupported ASClash architecture: $(ARCH_PACKAGES)" >&2; exit 1; }
+# Use the SDK linker and archiver for Rust and the bundled zstd native code.
+define Build/Compile/Helper
+	@test -n "$(ASCLASH_TARGET)" || { echo "Unsupported ASClash architecture: $(ARCH_PACKAGES)" >&2; exit 1; }
 	mkdir -p $(PKG_BUILD_DIR)
-	cd src/cidr-intersect && GO111MODULE=on GOOS=linux GOARCH=$(ASCLASH_GOARCH) GOARM64=v8.0 GOAMD64=v1 GOARM=7 GOMIPS=softfloat CGO_ENABLED=0 GOTOOLCHAIN=local \
-		"$(ASCLASH_GO)" build -mod=readonly -tags listparser -trimpath -ldflags="-s -w" -o "$(PKG_BUILD_DIR)/cidr-intersect" .
+	$(if $(ASCLASH_RUST_HELPER),$(Build/Compile/Prebuilt),$(Build/Compile/Cargo))
+	@cd "$(PKG_BUILD_DIR)" && LC_ALL=C $(TARGET_CROSS)readelf -h -l -d asclash-helper > helper.elf && \
+		grep -Exq ' +Machine: +$(ASCLASH_MACHINE_$(ARCH_PACKAGES))' helper.elf && ! grep -Eq 'INTERP|NEEDED' helper.elf
+endef
+
+define Build/Compile/Cargo
+	ASCLASH_CARGO="$(ASCLASH_CARGO)" sh ./src/helper/build.sh "$(ASCLASH_TARGET)" "$(TARGET_CROSS)gcc" "$(PKG_BUILD_DIR)/cargo" "$(PKG_BUILD_DIR)/asclash-helper"
+endef
+
+define Build/Compile/Prebuilt
+	$(INSTALL_BIN) "$(ASCLASH_RUST_HELPER)" "$(PKG_BUILD_DIR)/asclash-helper"
+	@cd "$(PKG_BUILD_DIR)" && printf '%s  asclash-helper\n' "$(ASCLASH_RUST_SHA256)" | sha256sum -c -
 endef
 
 define Build/Compile
 	@if LC_ALL=C grep -IlP '\r' ./rootfs/etc/init.d/* ./rootfs/etc/hotplug.d/*/* ./rootfs/opt/clash/bin/*; then \
 		echo "Packaged shell scripts must use LF line endings" >&2; exit 1; \
 	fi
-	$(Build/Compile/GoIntersect)
+	$(Build/Compile/Helper)
 	@mkdir -p $(PKG_BUILD_DIR)/po/ru
 	@if [ -f "./po/ru/asclash.po" ]; then \
 		$(STAGING_DIR_HOSTPKG)/bin/po2lmo \
@@ -73,9 +86,10 @@ define Package/$(PKG_NAME)/conffiles
 /opt/clash/config.yaml
 endef
 
-define Package/Install/GoIntersect
+define Package/Install/Helper
 	$(INSTALL_DIR) $(1)/opt/clash/lib/grouped-go
-	$(INSTALL_BIN) "$(PKG_BUILD_DIR)/cidr-intersect" $(1)/opt/clash/lib/grouped-go/
+	$(INSTALL_BIN) "$(PKG_BUILD_DIR)/asclash-helper" $(1)/opt/clash/lib/asclash-helper
+	ln -sf ../asclash-helper $(1)/opt/clash/lib/grouped-go/cidr-intersect
 endef
 
 define Package/$(PKG_NAME)/install
@@ -92,22 +106,27 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-bypass-dns $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-bypass-dns-watch $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-recovery-watch $(1)/opt/clash/bin/
-	$(Package/Install/GoIntersect)
+	$(Package/Install/Helper)
 	$(INSTALL_DIR) $(1)/opt/clash/lib
 	$(INSTALL_DATA) ./rootfs/opt/clash/lib/yaml-scalar.sh $(1)/opt/clash/lib/
 	$(INSTALL_DATA) ./rootfs/opt/clash/lib/asclash-core-paths.sh $(1)/opt/clash/lib/
 	$(INSTALL_DATA) ./rootfs/opt/clash/lib/asclash-core-assets.sh $(1)/opt/clash/lib/
 	$(INSTALL_DATA) ./rootfs/opt/clash/lib/asclash-dns-listener.sh $(1)/opt/clash/lib/
+	touch $(1)/opt/clash/lib/native-runtime
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-api $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-offload $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-reload $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-update $(1)/opt/clash/bin/
+	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-maintenance $(1)/opt/clash/bin/
+	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-operations $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-kernel-install $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-config-save $(1)/opt/clash/bin/
 	$(INSTALL_BIN) ./rootfs/opt/clash/bin/asclash-dashboard $(1)/opt/clash/bin/
 
 	$(INSTALL_DIR) $(1)/opt/clash
 	$(INSTALL_DATA) ./rootfs/opt/clash/config.yaml $(1)/opt/clash/
+	sha256sum ./rootfs/opt/clash/config.yaml | cut -d ' ' -f1 > $(1)/opt/clash/lib/config-default.sha256
+	test -s $(1)/opt/clash/lib/config-default.sha256
 
 	$(INSTALL_DIR) $(1)/usr/share/nftables.d/ruleset-post
 	$(INSTALL_DATA) ./rootfs/usr/share/nftables.d/ruleset-post/90-asclash-tun.nft $(1)/usr/share/nftables.d/ruleset-post/
@@ -143,7 +162,30 @@ define Package/$(PKG_NAME)/preinst
 CLASH_DIR="$${IPKG_INSTROOT:-}/opt/clash"
 mkdir -p "$$CLASH_DIR" || exit 1
 CONFIG_BACKUP="$$CLASH_DIR/.config.yaml.upgrade.bak"
-if { [ -f "$$CLASH_DIR/config.yaml" ] || [ -L "$$CLASH_DIR/config.yaml" ]; } &&
+LIVE="$$CLASH_DIR/config.yaml"
+DEFAULT_HASH="$$CLASH_DIR/lib/config-default.sha256"
+# An interrupted unpack can leave either the template or a newer user edit.
+# Only a verified template can be discarded in favour of the saved file.
+if [ -e "$$CONFIG_BACKUP" ] || [ -L "$$CONFIG_BACKUP" ]; then
+	[ ! -d "$$CONFIG_BACKUP" ] || exit 1
+	if [ -L "$$LIVE" ] || [ -f "$$LIVE" ]; then
+		if [ ! -L "$$LIVE" ] && [ ! -L "$$CONFIG_BACKUP" ] &&
+		   cmp -s "$$LIVE" "$$CONFIG_BACKUP"; then
+			:
+		elif [ -L "$$LIVE" ] && [ -L "$$CONFIG_BACKUP" ] &&
+		     a="$$(readlink "$$LIVE" && printf .)" && b="$$(readlink "$$CONFIG_BACKUP" && printf .)" && [ "$$a" = "$$b" ]; then
+			:
+		elif [ ! -L "$$LIVE" ] && [ -f "$$DEFAULT_HASH" ] &&
+		     digest="$$(sha256sum "$$LIVE")" && [ "$${digest%% *}" = "$$(cat "$$DEFAULT_HASH")" ]; then
+			:
+		else
+			conflict="$$(mktemp "$$CLASH_DIR/.config-upgrade-conflict.XXXXXX")" || exit 1
+			mv -f "$$CONFIG_BACKUP" "$$conflict" || exit 1
+			printf 'ASClash: previous configuration saved at %s\n' "$$conflict" >&2
+		fi
+	fi
+fi
+if { [ -f "$$LIVE" ] || [ -L "$$LIVE" ]; } &&
    [ ! -e "$$CONFIG_BACKUP" ] && [ ! -L "$$CONFIG_BACKUP" ]; then
 	CONFIG_STAGE="$$(mktemp -d "$$CLASH_DIR/.config.yaml.upgrade.XXXXXX")" || exit 1
 	if ! cp -a "$$CLASH_DIR/config.yaml" "$$CONFIG_STAGE/config.yaml" ||
@@ -232,7 +274,23 @@ fi
 CLASH_DIR="$${IPKG_INSTROOT:-}/opt/clash"
 if [ -f "$$CLASH_DIR/.config.yaml.upgrade.bak" ] || [ -L "$$CLASH_DIR/.config.yaml.upgrade.bak" ]; then
 	[ ! -d "$$CLASH_DIR/config.yaml" ] || exit 1
-	mv "$$CLASH_DIR/.config.yaml.upgrade.bak" "$$CLASH_DIR/config.yaml" || exit 1
+	# Package managers may retry configuration without re-running preinst.
+	live="$$CLASH_DIR/config.yaml"
+	saved="$$CLASH_DIR/.config.yaml.upgrade.bak"
+	hash="$$CLASH_DIR/lib/config-default.sha256"
+	if { [ ! -e "$$live" ] && [ ! -L "$$live" ]; } ||
+	   { [ -f "$$live" ] && [ ! -L "$$live" ] && [ -f "$$hash" ] &&
+	     digest="$$(sha256sum "$$live")" && [ "$${digest%% *}" = "$$(cat "$$hash")" ]; }; then
+		mv "$$saved" "$$live" || exit 1
+	elif { [ -f "$$live" ] && [ ! -L "$$live" ] && [ ! -L "$$saved" ] && cmp -s "$$live" "$$saved"; } ||
+	     { [ -L "$$live" ] && [ -L "$$saved" ] &&
+	       a="$$(readlink "$$live" && printf .)" && b="$$(readlink "$$saved" && printf .)" && [ "$$a" = "$$b" ]; }; then
+		rm -f "$$saved" || exit 1
+	else
+		conflict="$$(mktemp "$$CLASH_DIR/.config-upgrade-conflict.XXXXXX")" || exit 1
+		mv -f "$$saved" "$$conflict" || exit 1
+		printf 'ASClash: previous configuration saved at %s\n' "$$conflict" >&2
+	fi
 	FIRST_INSTALL=0
 elif [ "$${PKG_UPGRADE:-}" = "1" ]; then
 	FIRST_INSTALL=0
@@ -351,6 +409,8 @@ fi
 		fi
 	) || exit 1
 	/opt/clash/bin/asclash-config-save source sync-cron || exit 1
+	/opt/clash/bin/asclash-maintenance migrate >/dev/null ||
+		echo "ASClash: maintenance deferred, check Diagnostics" >&2
 }
 exit 0
 endef

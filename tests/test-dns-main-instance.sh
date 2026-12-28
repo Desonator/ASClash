@@ -14,12 +14,12 @@ trap 'rm -rf "$work"' EXIT
     sed "s@/proc/\$pid/status@$work/proc/\$pid/status@g" > "$work/functions"
 . "$work/functions"
 CLASH_DIR="$work"
-mkdir -p "$work/proc/42" "$work/proc/80" "$work/lib/grouped-go"
+mkdir -p "$work/proc/42" "$work/proc/80" "$work/lib"
 printf 'PPid:\t41\n' > "$work/proc/42/status"
 printf 'PPid:\t79\n' > "$work/proc/80/status"
-cat > "$work/lib/grouped-go/cidr-intersect" <<'EOF'
+cat > "$work/lib/asclash-helper" <<'EOF'
 #!/bin/sh
-printf '%s\n' "$*" >> "${0%/lib/grouped-go/cidr-intersect}/queries"
+printf '%s\n' "$*" >> "${0%/lib/asclash-helper}/queries"
 case "$*" in
     'dns-listener ready 53 192.0.2.1')
         [ "${LOCAL_PROBES_DOWN:-false}" = false ] ;;
@@ -32,7 +32,7 @@ case "$*" in
         printf '%s\n' healthy ;;
 esac
 EOF
-chmod +x "$work/lib/grouped-go/cidr-intersect"
+chmod +x "$work/lib/asclash-helper"
 
 uci() {
     case "$*" in
@@ -58,7 +58,7 @@ jsonfilter() {
 forced_dns_lan_addresses() { :; }
 sleep() { :; }
 netstat() {
-    printf '%s\n' "$sockets"
+    printf '%s\n' "$fixture_sockets"
     [ "${NETSTAT_FAILED:-false}" = false ]
 }
 listener() {
@@ -68,13 +68,13 @@ listener() {
 
 TEST_PRIMARY_SECTION=cfg01411c
 TEST_OWNER=41
-sockets=$(listener 192.0.2.2 80)
+fixture_sockets=$(listener 192.0.2.2 80)
 if wait_for_main_dnsmasq " " check-upstream; then
     echo 'The secondary dnsmasq was accepted in place of the missing main instance' >&2
     exit 1
 fi
 [ ! -e "$work/queries" ]
-sockets="$sockets
+fixture_sockets="$fixture_sockets
 $(listener 192.0.2.1 42)"
 if pid=$(NETSTAT_FAILED=true main_dnsmasq_listeners 192.0.2.1 "" 53) || [ -n "$pid" ]; then
     echo 'A failed socket snapshot reported a dnsmasq owner' >&2
@@ -119,10 +119,15 @@ fi
 
 # Both LAN addresses belong to the managed instance. A working first address
 # must not hide a failed second address, even if the first probe was unavailable.
-sockets="$(listener 192.0.2.1 42)
+fixture_sockets="$(listener 192.0.2.1 42)
 $(listener 192.0.2.2 42)"
 forced_dns_lan_addresses() { printf '%s\n' 192.0.2.1 192.0.2.2; }
 msg() { :; }
+for first in unavailable nonsense; do
+    rc=0
+    FIRST_HEALTH="$first" wait_for_main_dnsmasq " " check-upstream || rc=$?
+    [ "$rc" = 3 ]
+done
 for first in healthy unavailable inconclusive; do
     : > "$work/queries"
     rc=0

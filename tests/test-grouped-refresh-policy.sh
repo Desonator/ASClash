@@ -13,7 +13,7 @@ sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
     -e '/^confirm_start_dns_policy() (/,/^)/p' \
     -e '/^check_restart_reuse_shadow() (/,/^)/p' "$rules" |
     sed -e "s@/tmp/clash/.grouped-policy@$work/.grouped-policy@g" \
-        -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/core-listener-probe@g" \
+        -e "s@/opt/clash/lib/asclash-helper@$work/core-listener-probe@g" \
         -e "s@/tmp/clash/.restart-shadow@$work/.restart-shadow@g" > "$work/functions"
 . "$work/functions"
 capture_restart_reuse_sources() { printf '%s\n' "${TEST_REUSE_SOURCES:-whitelist|fixture}"; }

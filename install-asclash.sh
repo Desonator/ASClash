@@ -6,7 +6,9 @@
 #  https://github.com/Desonator/ASClash
 # ================================================================
 
-ASCLASH_API="https://api.github.com/repos/Desonator/ASClash/releases/latest"
+ASCLASH_API="https://api.github.com/repos/Desonator/ASClash/releases"
+ASCLASH_LAST_GO=4.9.1.5
+ASCLASH_CHANNEL=stable
 OFFICIAL_MIHOMO_REPO="MetaCubeX/mihomo"
 PRIZRAK_MIHOMO_REPO="legiz-ru/Prizrak-Core"
 MIHOMO_REPO=""
@@ -239,21 +241,27 @@ release_package_url() {
 }
 
 fetch_asclash_release() {
-    log "Определяю последнюю версию ASClash..."
-
-    # GitHub API возвращает JSON; парсим grep+sed — без jq (его нет в OpenWrt по умолчанию)
-    RELEASE_JSON=$(curl -fsSL --connect-timeout 15 --max-time 30 "$ASCLASH_API") \
-        || die "Не удалось получить данные релиза ASClash"
-
-    [ -z "$RELEASE_JSON" ] && die "GitHub API вернул пустой ответ"
-
-    # Тег вида "v4.5.1"
-    ASCLASH_VER=$(printf '%s' "$RELEASE_JSON" \
-        | grep '"tag_name"' | head -1 \
-        | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\([^"]*\)".*/\1/')
-
-    [ -z "$ASCLASH_VER" ] && die "Не удалось распарсить tag_name из ответа GitHub API"
-    info "Последняя версия ASClash: ${B}v${ASCLASH_VER}${N}"
+    local endpoint="$ASCLASH_API/latest" tag pinned=
+    if [ "$ASCLASH_CHANNEL" = legacy ] || [ "$ARCH_PKG" = mipsel_24kc ]; then
+        pinned=$ASCLASH_LAST_GO
+        endpoint="$ASCLASH_API/tags/v$ASCLASH_LAST_GO"
+        info "Для $ARCH_PKG выбрана последняя версия на Go — v$ASCLASH_LAST_GO."
+    fi
+    command -v jsonfilter >/dev/null 2>&1 || die "Для проверки релиза нужен jsonfilter."
+    RELEASE_JSON=$(curl -fsSL --connect-timeout 15 --max-time 30 "$endpoint") || {
+        [ -z "$pinned" ] || die "Релиз Go v$pinned недоступен. Проверьте, опубликован ли релиз, и есть ли доступ к GitHub. Другую версию установщик не выберет."
+        die "Не удалось получить релиз ASClash: $endpoint"
+    }
+    [ "$(printf '%s' "$RELEASE_JSON" | jsonfilter -e '@.draft')" = false ] &&
+        [ "$(printf '%s' "$RELEASE_JSON" | jsonfilter -e '@.prerelease')" = false ] ||
+        die "Не найден стабильный релиз ASClash"
+    tag=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e '@.tag_name') || die "Не удалось прочитать тег ASClash"
+    printf '%s\n' "$tag" | grep -Eq '^v[0-9]+([.][0-9]+){2,3}$' || die "Некорректный тег ASClash"
+    ASCLASH_VER=${tag#v}
+    if [ -n "$pinned" ] && [ "$ASCLASH_VER" != "$pinned" ]; then
+        die "Ожидался релиз ASClash v$ASCLASH_LAST_GO"
+    fi
+    info "Выбранная версия ASClash: ${B}v${ASCLASH_VER}${N}"
 
     ASCLASH_APK_URL=$(release_package_url "$RELEASE_JSON" apk "$ARCH_PKG" "$ASCLASH_VER")
     ASCLASH_IPK_URL=$(release_package_url "$RELEASE_JSON" ipk "$ARCH_PKG" "$ASCLASH_VER")
@@ -461,7 +469,34 @@ prepare_mihomo() {
 }
 
 install_mihomo() {
-    local staged
+    local staged token worker result
+    if [ "$CLASH_UPGRADE" = 1 ]; then
+        worker=/opt/clash/bin/asclash-kernel-install
+        [ -x "$worker" ] && grep -q ASCLASH_INSTALL_BINARY "$worker" ||
+            die "Пакет не поддерживает безопасную замену ядра. Обновите пакет ASClash."
+        local observed=0
+        /etc/init.d/clash transaction_state || observed=$?
+        case "$CLASH_WAS_RUNNING:$observed" in
+            1:3) /etc/init.d/clash start && /etc/init.d/clash transaction_state ready ||
+                die "Не удалось восстановить службу после обновления пакета" ;;
+            0:0) stop_clash_for_kernel_install ;;
+            0:3|1:0) ;;
+            *) die "Не удалось подтвердить состояние службы" ;;
+        esac
+        token="install-$-$(date +%s)"
+        ASCLASH_INSTALL_BINARY="$INSTALL_WORK/clash" "$worker" start "$token" "$MIHOMO_REPO" "$MIHOMO_URL" ||
+            die "Замена ядра не завершена. Проверьте диагностику и журнал ASClash."
+        result=$(cat "/tmp/asclash-kernel-install.status-$token")
+        case "$result" in
+            "done|$token|") ;;
+            "pending|$token|configuration") CLASH_PENDING=1; warn "Ядро подготовлено. Проверьте конфигурацию и завершите активацию в LuCI."; return 0 ;;
+            *) die "Результат замены ядра не подтверждён" ;;
+        esac
+        "$worker" set-repository "$MIHOMO_REPO" || die "Ядро заменено, но источник не сохранён"
+        log "Ядро установлено: $MIHOMO_BINARY_VERSION"
+        return 0
+    fi
+    stop_clash_for_kernel_install
     mkdir -p "$(dirname "$CLASH_BIN")" || die "Не удалось создать каталог ядра"
     staged=$(mktemp "$CLASH_BIN.XXXXXX") || die "Не удалось подготовить файл ядра"
     if ! cp "$INSTALL_WORK/clash" "$staged" || ! chmod 0755 "$staged" || ! mv -f "$staged" "$CLASH_BIN"; then
@@ -504,6 +539,21 @@ pkg_update
 sep
 
 # Запоминаем, был ли сервис включён до установки/обновления пакета
+CLASH_UPGRADE=0
+CLASH_WAS_RUNNING=0
+if [ -x "$CLASH_BIN" ] || [ -f /opt/clash/config.yaml ]; then
+    CLASH_UPGRADE=1
+    if [ -x /etc/init.d/clash ] && grep -q transaction_state /etc/init.d/clash; then
+        /etc/init.d/clash transaction_state
+        case $? in
+            0) CLASH_WAS_RUNNING=1 ;;
+            3) ;;
+            *) die "Не удалось определить состояние службы до обновления" ;;
+        esac
+    elif pidof clash >/dev/null 2>&1; then
+        CLASH_WAS_RUNNING=1
+    fi
+fi
 CLASH_WAS_ENABLED=0
 if [ -x /etc/init.d/clash ] && /etc/init.d/clash enabled 2>/dev/null; then
     CLASH_WAS_ENABLED=1
@@ -522,9 +572,14 @@ if [ "$CLASH_WAS_ENABLED" = "1" ] && [ -x /etc/init.d/clash ]; then
 fi
 sep
 
-stop_clash_for_kernel_install
+CLASH_PENDING=0
 install_mihomo
 sep
+[ "$CLASH_PENDING" = 0 ] || exit 0
+if [ "$CLASH_UPGRADE" = 1 ]; then
+    log "Обновление завершено. Состояние службы сохранено."
+    exit 0
+fi
 
 log "${G}Установка завершена!${N}"
 echo ""
