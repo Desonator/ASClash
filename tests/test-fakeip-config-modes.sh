@@ -103,7 +103,9 @@ rules:
   - IP-CIDR,203.0.113.0/24,PROXY
   - AND,((IP-CIDR,192.0.2.0/24),(NETWORK,tcp),(DST-PORT,443)),PROXY
 EOF
-[ -z "$(check_fake_ip "$TEST_DIR/config.yaml")" ]
+[ "$(check_fake_ip "$TEST_DIR/config.yaml")" = '198.18.0.0/15|' ]
+sed -i '/^  enhanced-mode:/a\  fake-ip-range: 198.18.0.1/16' "$TEST_DIR/config.yaml"
+[ "$(check_fake_ip "$TEST_DIR/config.yaml")" = '198.18.0.1/16|' ]
 [ ! -s "$TEST_DIR/plain-cidrs" ]
 [ ! -s "$TEST_DIR/grouped-rules" ]
 [ ! -s "$TEST_DIR/grouped-inputs" ]

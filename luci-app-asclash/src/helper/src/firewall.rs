@@ -305,7 +305,8 @@ pub fn file(dir: &Path, name: &str) -> Result<BufWriter<std::fs::File>> {
 
 impl Config {
     fn policy(&self) -> String {
-        if self.fake_ip_filter_mode.is_empty() {
+        // An empty filter selects full interception, not an empty DNS range.
+        if self.fake_ip_range.is_empty() {
             String::new()
         } else {
             format!("{}|{}", self.fake_ip_range, self.fake_ip_filter_mode)
@@ -330,7 +331,7 @@ impl Config {
         let and = || {
             self.rules
                 .iter()
-                .filter(|r| !policy.is_empty() && r.starts_with("AND,"))
+                .filter(|r| !self.fake_ip_filter_mode.is_empty() && r.starts_with("AND,"))
         };
         if and().map(|s| s.len() + 1).sum::<usize>() <= 16 << 20 {
             let mut f = file(dir, "grouped-inputs")?;
