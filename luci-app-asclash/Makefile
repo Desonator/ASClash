@@ -316,6 +316,12 @@ fi
 	# re-enables it via `/etc/init.d/clash enable`.
 	if [ "$$FIRST_INSTALL" = "1" ]; then
 		/etc/init.d/clash disable 2>/dev/null || true
+		# opkg sources this hook before the automatic start. APK has already
+		# called start with pkgname exported and needs no marker.
+		if [ "$(CONFIG_USE_APK)" != y ] &&
+		   [ ! -e "$$CLASH_DIR/bin/clash" ] && [ ! -L "$$CLASH_DIR/bin/clash" ]; then
+			mkdir "/var/run/asclash-first-start.$$$$" || exit 1
+		fi
 	fi
 
 	# Arm the procd timer on upgrades even if the running core is kept.
