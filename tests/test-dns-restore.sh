@@ -184,7 +184,9 @@ if [ "${7:-false}" = true ]; then
     [ "$committed" = false ]
   fi
   setup_dns '127.0.0.1#7874'
-  grep -Fxq 'DNS_SERVER_OWNED=0' "$DNS_BACKUP_FILE"
+  grep -Fxq "DNS_SERVER_OWNED=${EXPECT_OWNED:-0}" "$DNS_BACKUP_FILE"
+  [ "$DNS_CACHESIZE" = 0 ]
+  [ "$DNS_NORESOLV" = 1 ]
   grep -Fxq "CACHESIZE=$expected_cachesize" "$DNS_BACKUP_FILE"
   grep -Fxq "NORESOLV=$expected_noresolv" "$DNS_BACKUP_FILE"
   dns_settings_match '127.0.0.1#7874'
@@ -284,6 +286,11 @@ for option in cachesize noresolv; do
 done
 TEST_UNSET_OPTIONS=true sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/setup-unset-options" \
 	'127.0.0.1#7874' false '127.0.0.1#7874' false true
+# Adding a conf-dir server would leave both old upstreams active. Check the
+# first takeover, an unchanged retry, failed restore restart and final retry.
+original='/lan/192.168.1.1 192.0.2.53 192.0.2.54'
+EXPECT_OWNED=1 sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/first-takeover" \
+    "$original" false "$original" true true
 sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/shared-wan" \
 	'/lan/192.168.1.1 127.0.0.1#1053 127.0.0.1#7874 /#/9.9.9.9 /*/9.9.9.10 /./9.9.9.11' false \
 	'/lan/192.168.1.1 127.0.0.1#1053 127.0.0.1#7874 /#/9.9.9.9 /*/9.9.9.10 /./9.9.9.11' true true
@@ -297,23 +304,23 @@ sed -n '/^dns_upstream_status() {/,/^}/p' "$CLASH_DIR/bin/clash-rules" |
 printf '%s\n' 'DNS_SERVER=127.0.0.1#7874' > "$TEST_DIR/status-backup"
 uci() {
     case "$3" in
-        *.server) printf '%s\n' "$servers" ;;
-        *.noresolv) [ -n "$noresolv" ] && printf '%s\n' "$noresolv" ;;
+        *.server) printf '%s\n' "$mock_servers" ;;
+        *.noresolv) [ -n "$mock_noresolv" ] && printf '%s\n' "$mock_noresolv" ;;
     esac
 }
-noresolv=1
+mock_noresolv=1
 for selector in /#/ '/*/' /./; do
-    servers="127.0.0.1#7874 ${selector}127.0.0.1#1053"
+    mock_servers="127.0.0.1#7874 ${selector}127.0.0.1#1053"
     [ "$(dns_upstream_status)" = competing-upstream ]
 done
-servers='127.0.0.1#7874 /lan/192.168.1.1'
+mock_servers='127.0.0.1#7874 /lan/192.168.1.1'
 [ -z "$(dns_upstream_status)" ]
-noresolv=
+mock_noresolv=
 [ "$(dns_upstream_status)" = system-resolver-enabled ]
-noresolv=0
-servers="$servers 9.9.9.9"
+mock_noresolv=0
+mock_servers="$mock_servers 9.9.9.9"
 [ "$(dns_upstream_status)" = 'competing-upstream
 system-resolver-enabled' ]
-noresolv=1
-servers='9.9.9.9'
+mock_noresolv=1
+mock_servers='9.9.9.9'
 [ "$(dns_upstream_status)" = managed-upstream-missing ]
