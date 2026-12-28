@@ -38,7 +38,7 @@ if [ "$#" -eq 1 ]; then
 fi
 
 if ! /opt/clash/bin/asclash-config-save verify-live-reload-policy; then
-    printf '%s\n' 'Could not confirm that the active Fake-IP policy matches the configuration. Restart the service to apply it.' >&2
+    printf '%s\n' 'Could not confirm the active DNS listener or Fake-IP policy. Restart the service to apply the configuration.' >&2
     exit 13
 fi
 helper=/opt/clash/lib/asclash-helper

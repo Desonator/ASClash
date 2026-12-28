@@ -980,12 +980,17 @@ return view.extend({
                 progress.report(phase, '', 1);
                 staged = await validateAndStageConfig();
                 if (staged === null) return;
-                phase = _('Checking the Fake-IP policy');
+                phase = _('Checking DNS and Fake-IP settings');
                 progress.report(phase, '', 2);
                 const policy = await fs.exec('/opt/clash/bin/asclash-config-save', ['check-reload-policy', staged.stagedPath]);
                 if (policy.code === 24) {
                     await view_asclash_utils.discardStagedConfig(staged.stagedPath);
                     progress.showIncomplete(dnsLoopWarning());
+                    return;
+                }
+                if (policy.code === 25) {
+                    await view_asclash_utils.discardStagedConfig(staged.stagedPath);
+                    progress.showIncomplete(_('DNS listener settings changed. Use Save & Restart core to apply them. Your draft is still in the editor.'));
                     return;
                 }
                 if (policy.code === 3) {

@@ -338,9 +338,25 @@ reload_policy_matches_live() {
     [ "$active" = "${1:-|}" ] || return 3
 }
 
+check_reload_dns() {
+    local previous candidate target
+    . "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
+    candidate=$(asclash_dns_spec "$1") || return $?
+    if [ "$1" != "$CONFIG_FILE" ]; then
+        previous=$(asclash_dns_spec "$CONFIG_FILE") || return $?
+        [ "$candidate" = "$previous" ] || return 25
+    fi
+    # A disk-only edit can already disagree with the active dnsmasq handoff.
+    if [ -f "$CLASH_DIR/.dns_backup" ]; then
+        target=$(asclash_dns_target "$candidate") || return 1
+        grep -Fxq "DNS_SERVER=$target" "$CLASH_DIR/.dns_backup" || return 25
+    fi
+}
+
 # Called by asclash-reload, which already holds the source and rules locks.
 if [ "${1:-}" = verify-live-reload-policy ]; then
     [ "$#" -eq 1 ] || exit 2
+    check_reload_dns "$CONFIG_FILE" || exit $?
     policy=$("$CLASH_DIR/lib/asclash-helper" fake-ip-policy < "$CONFIG_FILE") || exit 1
     reload_policy_matches_live "$policy"
     exit $?
@@ -945,8 +961,7 @@ case "${1:-}" in
     check-reload-policy)
         [ "$#" -eq 2 ] && valid_stage "$2" "$CONFIG_FILE" || exit 2
         helper="$CLASH_DIR/lib/asclash-helper"
-        . "$CLASH_DIR/lib/asclash-dns-listener.sh" || exit 1
-        asclash_dns_spec "$2" >/dev/null || exit $?
+        check_reload_dns "$2" || exit $?
         previous=$("$helper" fake-ip-policy < "$CONFIG_FILE") || exit 1
         candidate=$("$helper" fake-ip-policy < "$2") || exit 1
         [ "$previous" = "$candidate" ] || exit 3

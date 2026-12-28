@@ -2418,8 +2418,11 @@ msgstr "应用配置并重启服务"
 msgid "Checking service status"
 msgstr "检查服务状态"
 
-msgid "Checking the Fake-IP policy"
-msgstr "检查 Fake-IP 策略"
+msgid "Checking DNS and Fake-IP settings"
+msgstr "检查 DNS 和 Fake-IP 设置"
+
+msgid "DNS listener settings changed. Use Save & Restart core to apply them. Your draft is still in the editor."
+msgstr "DNS 监听设置已更改。请选择“保存并重启内核”以应用更改。草稿仍保留在编辑器中。"
 
 msgid "Saving the configuration"
 msgstr "保存配置"

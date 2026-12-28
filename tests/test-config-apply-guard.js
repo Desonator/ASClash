@@ -141,6 +141,7 @@ async function checkReload(reply, expectedDisk, firewallPhase = 'applied', expec
         assert.match(final.detail, /Last confirmed stage/);
     }
     assert.equal(disk, expectedDisk);
+    if (policyCode === 25) assert.match(final.message, /DNS listener.*Restart core.*draft/);
     const expectedRevisions = expectedDisk === 'old' ? ['old-revision', 'new-revision'] : ['old-revision'];
     assert.deepEqual(revisions, policyCode === 0 ? expectedRevisions : []);
     if (policyCode !== 0)
@@ -974,6 +975,7 @@ async function checkSettingsFormSnapshot() {
     await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'applied', 'success');
     await checkReload(async () => ({ code: 0, stdout: '\n204' }), 'new', 'failed', 'warning');
     await checkReload(async () => assert.fail('Reloaded a changed Fake-IP policy'), 'old', 'applied', 'warning', 3);
+    await checkReload(async () => assert.fail('Reloaded a changed DNS listener'), 'old', 'applied', 'warning', 25);
     await checkReload(async () => assert.fail('Reloaded a DNS loop'), 'old', 'applied', 'warning', 24);
     await checkRestartLoopAlert();
     await checkRequestedListUpdate();
