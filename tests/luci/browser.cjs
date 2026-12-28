@@ -575,6 +575,8 @@ async function log(page) {
     for (const width of widths) {
         await layout(page, width);
         const line = output.locator('.asc-log-line').first();
+        assert.equal(await line.locator('.message').evaluate(el => getComputedStyle(el).fontSize), '12px');
+        assert(await line.evaluate(el => el.scrollWidth <= el.clientWidth), 'Log entry wraps inside the column');
         assert.equal(await line.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length),
             width >= 1280 ? 4 : 3);
         await fullscreen(page, output, async () => {
