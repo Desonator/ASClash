@@ -726,6 +726,16 @@ async function diagnostics(page) {
     await page.evaluate(() => (window.routeConflict = false));
     await refresh.click();
     await warning.waitFor({ state: 'detached' });
+    await page.evaluate(() => (window.listReport = 'cycle|deferred|1730000001|update\nsubscription|dns|5|3'));
+    await refresh.click();
+    const reason = lists.locator('.asc-list-cycle span').filter({ hasText: '3 / 5' });
+    await reason.waitFor({ state: 'attached' });
+    await lists.evaluate(el => el.open = true);
+    assert.match(await reason.innerText(), /Proxy IPs unchanged|IP-адреса прокси не изменились/);
+    for (const width of [320, 1280]) await layout(page, width);
+    await page.evaluate(() => (window.listReport = ''));
+    await refresh.click();
+    await reason.waitFor({ state: 'detached' });
 }
 
 const checks = { status, config, settings, diagnostics, log };

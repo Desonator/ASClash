@@ -3733,6 +3733,15 @@ msgstr "Обновление списка IP-CIDR"
 msgid "WAN event"
 msgstr "Событие WAN"
 
+msgid "Subscription DNS failures"
+msgstr "Ошибки DNS для доменов подписки"
+
+msgid "Unreadable subscription files"
+msgstr "Ошибки чтения файлов подписки"
+
+msgid "Proxy IPs unchanged"
+msgstr "IP-адреса прокси не изменились"
+
 msgid "List refresh deferred"
 msgstr "Обновление списков отложено"
 

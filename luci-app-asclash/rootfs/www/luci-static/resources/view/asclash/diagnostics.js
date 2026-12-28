@@ -489,7 +489,15 @@ function firewallPlanRows(report) {
 function lastListCycleResult(report) {
 	const { phase } = report.cycle;
 	if (phase === 'failed') return _('List update failed');
-	if (phase === 'deferred') return _('List refresh deferred');
+	if (phase === 'deferred') {
+		const { dns, provider_errors: files } = report.performance.subscription;
+		if (files && Number.isSafeInteger(files.total) && files.total > 0)
+			return _('Unreadable subscription files') + ': ' + files.total + ' · ' + _('Proxy IPs unchanged');
+		if (dns && Number.isSafeInteger(dns.total) && Number.isSafeInteger(dns.unique) &&
+			dns.unique > 0 && dns.unique <= dns.total)
+			return _('Subscription DNS failures') + ': ' + dns.unique + ' / ' + dns.total + ' · ' + _('Proxy IPs unchanged');
+		return _('List refresh deferred');
+	}
 	if (phase === 'timeout') return _('Provider wait timed out');
 	if (phase !== 'complete') return null;
 	const states = [report.fakeip.state, report.grouped.state];

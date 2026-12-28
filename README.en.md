@@ -321,6 +321,8 @@ ASClash stages its edits in a private temporary directory, rechecks the committe
 
 Avoid adding a manual Mihomo `server=` entry to the main dnsmasq `conf-dir`. An existing general upstream can still receive queries. A duplicate `cache-size` can prevent startup. ASClash restores the saved settings through UCI on shutdown. Removing a configuration snippet and sending `SIGHUP` alone does not restore them.
 
+During a proxy IP refresh, `nslookup` can exit successfully without addresses, for example after a truncated DNS reply. In that case, if system tools find no IPv4 address, ASClash retries through its built-in helper using the system resolver with a timeout. Fake-IP addresses are excluded. Incomplete results leave the previous cache and active proxy IPs intact. **Diagnostics → Rule lists** shows the number of DNS failures out of all domains checked or the number of subscription files that could not be read.
+
 Forced DNS sends ordinary DNS requests from managed clients through the router, including requests from devices configured with another IPv4 resolver. A separate setting can block DoT, DoQ or both on port 853. Direct-access devices are exempt from this block.
 
 WAN DNS provides a local address for reaching WAN resolvers. The same DNS service handles direct-access devices. To use it from Mihomo, add the listener address to the relevant part of your YAML. Diagnostics shows listener status, upstream servers and the result of a test query.

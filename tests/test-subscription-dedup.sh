@@ -155,6 +155,34 @@ if extract_subscription_ips > "$TEST_DIR/result"; then exit 1; fi
 [ "$(grep -c '^192.0.2.50$' "$TEST_DIR/result")" -eq 2 ]
 grep -q '^subscription|dns|3|1$' "$TEST_DIR/profile"
 grep -q '^timing|subscription_dns|0|1$' "$TEST_DIR/profile"
+# A failed staged lookup must publish one actionable warning and preserve
+# both the public cache and the live set. No provider hostnames in the warning.
+(
+    sed -n '/^apply_prepared_proxy_dns() {/,/^}/p' "$RULES_SCRIPT" > "$TEST_DIR/apply"
+    . "$TEST_DIR/apply"
+    stage="$TEST_DIR/staged"
+    mkdir "$stage"
+    ASCLASH_PROFILE_FILE="$stage/profile"
+    ASCLASH_UPDATE_DEFERRED=false
+    prepared_proxy_dns_current=false
+    SUBSCRIPTION_CACHE_FILE="$TEST_DIR/public"
+    printf '192.0.2.77\n' > "$SUBSCRIPTION_CACHE_FILE"
+    msg() { case "$*" in WARNING:*) warn "$*" ;; esac; }
+    warn() { printf '%s\n' "$*" >> "$TEST_DIR/warnings"; }
+    replace_proxy_servers() { exit 1; }
+    cache_subscription_ips "$stage/subscriptions" staged
+    [ "$ASCLASH_UPDATE_DEFERRED" = true ]
+    [ ! -e "$stage/subscriptions" ]
+    ASCLASH_UPDATE_DEFERRED=false
+    ASCLASH_PROFILE_FILE="$TEST_DIR/report"
+    apply_prepared_proxy_dns "$stage"
+    [ "$ASCLASH_UPDATE_DEFERRED" = true ]
+    [ "$(cat "$SUBSCRIPTION_CACHE_FILE")" = 192.0.2.77 ]
+    [ "$(wc -l < "$TEST_DIR/warnings")" -eq 1 ]
+    grep -Fq '1 of 3' "$TEST_DIR/warnings"
+    if grep -Fq 'example' "$TEST_DIR/warnings"; then exit 1; fi
+    grep -Fxq 'subscription|dns|3|1' "$TEST_DIR/report"
+)
 sort() { [ "${FAIL_SORT:-false}" = false ] || return 1; command sort "$@"; }
 : > "$TEST_DIR/profile"
 : > "$TEST_DIR/lookups"

@@ -28,6 +28,11 @@ assert.equal(lastResult(parse(complete + 'timing|firewall_nft_commit|110|1|0')),
 assert.equal(lastResult(parse(complete + 'nft|full|manual|1')), 'List check completed');
 assert.equal(lastResult(parse(complete + 'fakeip|fallback|true\ntiming|firewall_nft_commit|110|1|0')), 'Previous list retained');
 assert.equal(lastResult(parse('cycle|deferred|123|update\nnft|unchanged|identical|1')), 'List refresh deferred');
+const deferred = 'cycle|deferred|123|update\n';
+assert.equal(lastResult(parse(deferred + 'subscription|dns|5|3')), 'Subscription DNS failures: 3 / 5 · Proxy IPs unchanged');
+assert.equal(lastResult(parse(deferred + 'subscription|provider_errors|2|0')), 'Unreadable subscription files: 2 · Proxy IPs unchanged');
+for (const counts of ['5|0', '5|6', '5|-1', '0|0', 'NaN|2'])
+    assert.equal(lastResult(parse(deferred + 'subscription|dns|' + counts)), 'List refresh deferred');
 assert.equal(lastResult(parse('cycle|failed|123|update\ntiming|firewall_nft_commit|110|1|0')), 'List update failed');
 assert.equal(lastResult(parse('cycle|checking|123|update')), null);
 const plan = new Function('_', source.slice(start, end) + '\nreturn firewallPlan;')(key => key);
