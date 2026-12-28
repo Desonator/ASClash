@@ -23,6 +23,7 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/var/run/asclash-wan-provider-update.flock@$work/lockfile@g" \
     -e "s@/var/run/asclash-wan-provider-update@$work/lock@g" \
     -e "s@/var/run/asclash-wan-provider-pending@$work/pending@g" \
+    -e "s@/var/run/asclash-wan-provider-late.flock@$work/late-lock@g" \
     -e "s@/var/run/asclash-wan-provider-reconnect@$work/reconnect@g" \
     -e "s@/var/run/asclash-wan-backup-pending@$work/pending-failover@g" \
     -e "s@/var/run/asclash-uplink-provider-@$work/uplink-@g" \
@@ -127,7 +128,11 @@ for n in 1 2 3 4 5; do
     /bin/sleep 1
 done
 EOF
-printf '%s\n' '#!/bin/sh' 'exit 0' > "$work/bin/pgrep"
+cat > "$work/bin/pgrep" <<'EOF'
+#!/bin/sh
+[ ! -f "$TEST_ROOT/stopped" ] || exit 1
+if [ -f "$TEST_ROOT/replaced" ]; then echo 222; else echo 111; fi
+EOF
 printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$TEST_ROOT/messages"' > "$work/bin/logger"
 chmod +x "$work/bin/"*
 PATH="$work/bin:$PATH"
@@ -171,6 +176,62 @@ EOF
     exit 0
 fi
 
+# The real hook must return before the settling delay ends. Test the sourced
+# form used by hotplug-call. No provider request may reach a replacement core.
+cp "$work/bin/sleep" "$work/normal-sleep"
+replace_sleep <<'EOF'
+#!/bin/sh
+: > "$TEST_ROOT/sleeping"
+for n in $(seq 1 80); do
+    [ ! -e "$TEST_ROOT/sleeping" ] && exit 0
+    /bin/sleep .1
+done
+exit 1
+EOF
+for state in stopped replaced disconnected; do
+    (
+        ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh -c '. "$TEST_ROOT/hotplug"'
+        : > "$work/returned"
+    ) &
+    caller=$!
+    for n in $(seq 1 40); do
+        if [ -f "$work/returned" ] && [ -f "$work/sleeping" ]; then break; fi
+        /bin/sleep .05
+    done
+    [ -f "$work/returned" ] && [ -f "$work/sleeping" ] || {
+        echo "WAN hotplug did not return during the settling delay" >&2
+        : > "$work/stopped"
+        rm -f "$work/sleeping"
+        wait "$caller" || :
+        exit 1
+    }
+    wait "$caller"
+    if flock -n "$work/lockfile" true; then exit 1; fi
+    if [ "$state" = disconnected ]; then
+        # A delayed ifdown can still see the old route.
+        ACTION=ifdown INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+    else
+        : > "$work/$state"
+    fi
+    rm -f "$work/sleeping"
+    flock -w 3 "$work/lockfile" true
+    [ ! -e "$work/http" ] && [ ! -e "$work/local" ] || exit 1
+    if [ "$state" = disconnected ]; then
+        [ -f "$work/reconnect" ]
+        rm -f "$work/reconnect"
+        rmdir "$work/pending-failover"
+    fi
+    rm -f "$work/$state" "$work/returned" "$work/pending"
+done
+replace_sleep < "$work/normal-sleep"
+cp "$work/hotplug" "$work/async-hook"
+
+# Subsequent assertions inspect completed work. Only the test copy waits for
+# the provider child. Early exits (DNS only, duplicate, queued) stay immediate.
+cat >> "$work/hotplug" <<'EOF'
+if [ "${INTERRUPT_UPDATE:-0}" = 1 ]; then echo "$!" > "$TEST_ROOT/worker-pid"; fi
+wait "$!"
+EOF
 ACTION=ifup INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
 [ ! -e "$work/http" ]
 # Firewall WAN exclusions refresh even with the optional resolver disabled
@@ -294,7 +355,7 @@ for n in 1 2 3 4 5; do
 done
 [ -e "$work/interrupted-delay" ]
 replace_sleep < "$work/bin/sleep"
-kill -KILL "$interrupted"
+kill -KILL "$(cat "$work/worker-pid")"
 wait "$interrupted" 2>/dev/null || :
 rm -f "$work/interrupted-delay"
 for n in 1 2 3 4 5; do
@@ -329,17 +390,25 @@ fi
 EOF
 (
     flock -n 8
-    ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" 8>&- &
+    (
+        ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/async-hook"
+        : > "$work/late-returned"
+    ) 8>&- &
     late_update=$!
     for n in 1 2 3 4 5; do
-        [ -e "$work/late-update-waiting" ] && break
+        if [ -e "$work/late-update-waiting" ] && [ -e "$work/late-returned" ]; then break; fi
         /bin/sleep 1
     done
     [ -e "$work/late-update-waiting" ]
+    [ -e "$work/late-returned" ]
+    if flock -n "$work/late-lock" true; then exit 1; fi
+    ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/async-hook" 8>&-
     [ ! -e "$work/http" ]
     flock -u 8
     wait "$late_update"
 ) 8>>"$work/lockfile"
+flock -w 4 "$work/late-lock" true
+flock -w 4 "$work/lockfile" true
 cmp "$work/expected" "$work/http"
 [ "$(cat "$work/local")" = wan-update ]
 [ ! -e "$work/pending" ]
