@@ -28,6 +28,7 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/var/run/asclash-wan-backup-pending@$work/pending-failover@g" \
     -e "s@/var/run/asclash-uplink-provider-@$work/uplink-@g" \
     -e "s@/var/run/asclash-wan-dns-@$work/wan-dns-@g" \
+    -e "s@/var/run/asclash-wan-exclusions@$work/exclusions@g" \
     -e "s@/etc/hotplug.d/iface/40-clash@$work/hotplug@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scalar.sh"
@@ -38,6 +39,10 @@ cat > "$work/bin/clash-rules" <<'EOF'
 #!/bin/sh
 if [ "$1" = refresh-wan-exclusions ]; then
     printf '%s\n' "$1" >> "$TEST_ROOT/forced-dns-refresh"
+    if [ -f "$TEST_ROOT/state" ]; then
+        cat "$TEST_ROOT/state" >> "$TEST_ROOT/seen"
+        while [ -f "$TEST_ROOT/hold" ]; do /bin/sleep .02; done
+    fi
     exit 0
 fi
 [ "$1" = wan-update ] || exit 1
@@ -248,6 +253,41 @@ printf '%s\n' FORCE_DNS_REDIRECT=false INTERFACE_MODE=exclude AUTO_DETECT_WAN=tr
     [ ! -e "$work/http" ] && [ ! -e "$work/dns-calls" ]
     flock -u 8
 ) 8>>"$work/lockfile"
+
+# Hold the leading refresh while mixed updates arrive. The follow-up must
+# use the latest live state, including changes made after the last event.
+printf 'first\n' > "$work/state"
+: > "$work/hold"
+ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+for n in $(seq 1 100); do [ ! -s "$work/seen" ] || break; /bin/sleep .02; done
+[ "$(cat "$work/seen")" = first ]
+for n in 1 2 3 4 5; do
+    ACTION=ifupdate INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
+    ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+done
+printf 'latest\n' > "$work/state"
+rm "$work/hold"
+for n in $(seq 1 150); do grep -qx latest "$work/seen" && break; /bin/sleep .02; done
+flock -w 4 "$work/exclusions.flock" true
+printf 'first\nlatest\n' > "$work/expected"
+cmp "$work/expected" "$work/seen" || { echo 'Repeated WAN/LAN updates did not converge' >&2; exit 1; }
+rm "$work/state"
+
+# Route loss and a pending failover cannot wait behind ordinary updates.
+(
+    flock -n 5
+    for urgent in route-missing pending-failover; do
+        rm -f "$work/forced-dns-refresh"
+        mkdir "$work/$urgent"
+        ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" 5>&-
+        for n in $(seq 1 100); do
+            [ ! -s "$work/forced-dns-refresh" ] || break
+            /bin/sleep .02
+        done
+        [ -s "$work/forced-dns-refresh" ] && [ ! -e "$work/exclusions.pending" ] || exit 1
+        rmdir "$work/$urgent"
+    done
+) 5>>"$work/exclusions.flock"
 
 rm -f "$work/forced-dns-refresh"
 ACTION=ifupdate INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"

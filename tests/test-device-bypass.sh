@@ -142,6 +142,7 @@ sed '/^# WAN ifup can arrive/,$d' "$hotplug" |
         -e "s@/tmp/clash/device-bypass.suspended@$work/hotplug-suspended@" \
         -e 's@^    ) </dev/null >/dev/null 2>\&1 \&$@    )@' \
         -e 's@/opt/clash/bin/asclash-bypass-dns@bypass_dns@' \
+        -e 's@/opt/clash/bin/clash-rules refresh-wan-exclusions@true@' \
         -e 's@/opt/clash/bin/clash-rules device-bypass-selected@selected@' \
         -e 's@/opt/clash/bin/clash-rules device-bypass-interface@lan_device@' > "$work/hotplug"
 (
