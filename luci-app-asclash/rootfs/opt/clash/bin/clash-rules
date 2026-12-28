@@ -799,6 +799,7 @@ parse_proxy_dns_ipv4() {
                 if (address ~ /:/ && address ~ /^[[:xdigit:].:]+$/) ipv6_hint = 1
                 return
             }
+            has_ipv4 = 1
             if (seen[address]++) return
             if (block_size && int(address_number(address)/block_size) == subnet) return
             print address
@@ -819,14 +820,19 @@ parse_proxy_dns_ipv4() {
             sub(/^Address([[:space:]]+[0-9]+)?:[[:space:]]+/, "")
             emit($1)
         }
-        END { if (!emitted && ipv6_hint) exit 2 }
+        END {
+            if (!emitted && ipv6_hint) exit 2
+            # BusyBox may exit successfully with only resolver metadata on TC.
+            # Never retry an answer discarded solely by the Fake-IP filter.
+            if (format == "nslookup" && !has_ipv4) exit 3
+        }
     '
 }
 
 # Resolve proxy endpoints without treating a synthetic DNS address as a server IP.
 resolve_domain() {
     local domain="$1" response resolved_ips fake_range="" filter_mode
-    local lookup parsed_rc ipv6_hint=false
+    local lookup parsed_rc retry_lookup=false
     # WAN hotplug refreshes the cache when a default route becomes available.
     if ! has_network_route; then
         msg "DEBUG: Skipping DNS resolve for '$domain' (no default route, WAN down)"
@@ -846,8 +852,8 @@ resolve_domain() {
         response=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" "$@") || continue
         parsed_rc=0
         resolved_ips=$(printf '%s\n' "$response" | parse_proxy_dns_ipv4 "$lookup" "$fake_range") || parsed_rc=$?
-        if [ "$parsed_rc" -eq 2 ]; then
-            ipv6_hint=true
+        if [ "$parsed_rc" -eq 2 ] || [ "$parsed_rc" -eq 3 ]; then
+            retry_lookup=true
         elif [ "$parsed_rc" -ne 0 ]; then
             return 1
         elif [ -n "$resolved_ips" ]; then
@@ -855,7 +861,7 @@ resolve_domain() {
             return $?
         fi
     done
-    [ "$ipv6_hint" = true ] || return 1
+    [ "$retry_lookup" = true ] || return 1
     # Buffer the bounded subprocess result so a timed-out lookup publishes no addresses.
     resolved_ips=$(GOMAXPROCS=1 GOGC=25 run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" \
         "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/grouped-go/cidr-intersect}" \
@@ -1024,7 +1030,8 @@ cache_subscription_ips() {
     raw_ips="${cache_path}.raw.$$"
     cached_ips="${cache_path}.tmp.$$"
     if ! extract_subscription_ips "$providers_info" > "$raw_ips"; then
-        msg "WARNING: Subscription refresh incomplete; preserving previous IP cache"
+        # The staged path reports the cause once when applying the cycle.
+        [ "${2:-}" = staged ] || msg "WARNING: Subscription refresh incomplete; preserving previous IP cache"
         ASCLASH_UPDATE_DEFERRED="true"
     elif ! LC_ALL=C sort -u "$raw_ips" > "$cached_ips"; then
         cache_rc=1
@@ -4807,7 +4814,7 @@ prepare_proxy_dns_refresh() (
         proxy_dns_static=$(cat "$firewall_config_snapshot/proxy-servers") || exit 1
         proxy_dns_static="$newline$proxy_dns_static$newline"
     fi
-    cache_subscription_ips "$work/subscriptions" || exit 1
+    cache_subscription_ips "$work/subscriptions" staged || exit 1
     [ "$ASCLASH_UPDATE_DEFERRED" != true ] || exit 1
     extract_server_ips strict "$work/subscriptions" > "$work/raw" || exit 1
     LC_ALL=C sort -u "$work/raw" > "$work/proxy-servers" || exit 1
@@ -4824,14 +4831,23 @@ prepared_proxy_dns_is_current() {
 }
 
 apply_prepared_proxy_dns() {
-    local work="$1" proxy_rc=0
+    local work="$1" proxy_rc=0 failed_dns=""
     if [ -n "${ASCLASH_PROFILE_FILE:-}" ] && [ -f "$work/profile" ]; then
         cat "$work/profile" >> "$ASCLASH_PROFILE_FILE" || :
     fi
     if [ "${prepared_proxy_dns_current:-false}" != true ] ||
        ! proxy_dns_refresh_inputs > "$work/after" ||
        ! cmp -s "$work/inputs" "$work/after"; then
-        warn "Proxy DNS inputs changed or were incomplete; keeping active proxy server IPs"
+        if [ -f "$work/profile" ]; then
+            failed_dns=$(awk -F'|' '$1 == "subscription" && $2 == "dns" && $4 > 0 {
+                print $4 " of " $3; exit
+            }' "$work/profile")
+        fi
+        if [ -n "$failed_dns" ]; then
+            warn "Subscription DNS failed for $failed_dns domains; keeping previous IP cache and active proxy server IPs"
+        else
+            warn "Proxy DNS inputs changed or were incomplete; keeping active proxy server IPs"
+        fi
         ASCLASH_UPDATE_DEFERRED=true
         return 0
     fi

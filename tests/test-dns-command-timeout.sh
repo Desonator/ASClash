@@ -116,6 +116,14 @@ getent() { :; }
 run_with_timeout() {
     shift
     case "$1:${LOOKUP_MODE:-}" in
+        nslookup:empty|nslookup:retry-timeout|nslookup:retry-fails)
+            printf '%s\n' 'Server: 127.0.0.1' 'Address: 127.0.0.1:53' '' ;;
+        proxy-dns-test:empty|proxy-dns-test:retry-timeout|proxy-dns-test:retry-fails)
+            [ "$2:$3:$4" = 'proxy-dns-ipv4:example.test:198.19.1.64/26' ] || return 1
+            printf '%s\n' '192.0.2.4'
+            case "$LOOKUP_MODE" in retry-timeout) return 124 ;; retry-fails) return 1 ;; esac ;;
+        proxy-dns-test:timeout|proxy-dns-test:only-synthetic)
+            printf '%s\n' '192.0.2.5' ;;
         nslookup:ok)
             printf '%s\n' 'Server: resolver' 'Address: 192.0.2.53' 'Name: example.test' \
                 'Address: 192.0.2.1' 'Address: 2001:db8::1' 'Address: 192.0.2.1' 'Address: 999.0.2.1'
@@ -148,6 +156,11 @@ if LOOKUP_MODE=timeout resolve_domain example.test > "$work/timeout-lookup"; the
 firewall_config_snapshot="$work/snapshot"
 mkdir "$firewall_config_snapshot"
 printf '%s\n' '198.19.1.64/26|blacklist' > "$firewall_config_snapshot/fake-ip"
+[ "$(LOOKUP_MODE=empty resolve_domain example.test)" = '192.0.2.4' ]
+for mode in retry-timeout retry-fails; do
+    if LOOKUP_MODE="$mode" resolve_domain example.test > "$work/retry"; then exit 1; fi
+    [ ! -s "$work/retry" ]
+done
 [ "$(LOOKUP_MODE=synthetic resolve_domain example.test)" = '198.19.1.130' ]
 if LOOKUP_MODE=only-synthetic resolve_domain example.test > "$work/fake-lookup"; then exit 1; fi
 [ ! -s "$work/fake-lookup" ]

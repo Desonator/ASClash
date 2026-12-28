@@ -33,7 +33,7 @@ uci() { printf 'stable-dhcp\n'; }
 get_providers_base_dir() { printf '%s\n' "$tmp"; }
 grouped_nft_generation() { [ "$1" = nft-generation ] || return 2; cat "$tmp/generation"; }
 msg() { :; }
-warn() { :; }
+warn() { printf '%s\n' "$*" >> "$tmp/warnings"; }
 (
     firewall_config_snapshot="$tmp/projection"
     cp "$CONFIG_FILE" "$firewall_config_snapshot/source"
@@ -79,6 +79,7 @@ cache_subscription_ips() {
     # Another firewall operation can acquire the real lock while DNS runs.
     flock -n "$tmp/firewall.lock" touch "$tmp/acquired-during-dns" || return 1
     if [ "$scenario" = partial ]; then
+        printf 'subscription|dns|5|3\n' >> "$ASCLASH_PROFILE_FILE"
         ASCLASH_UPDATE_DEFERRED=true
         return 0
     fi
@@ -141,7 +142,13 @@ for scenario in partial staticfail during configduring generation config provide
     printf generation-1 > "$tmp/generation"
     printf route1 > "$tmp/routes"
     rc=0
+    : > "$tmp/warnings"
     run_prepared_update update ready || rc=$?
+    if [ "$scenario" = partial ]; then
+        [ "$(wc -l < "$tmp/warnings")" -eq 1 ]
+        grep -Fq '3 of 5' "$tmp/warnings"
+        grep -Fxq 'subscription|dns|5|3' "$ASCLASH_PROFILE_FILE"
+    fi
     [ -f "$tmp/acquired-during-dns" ]
     case "$scenario" in
         ok)
