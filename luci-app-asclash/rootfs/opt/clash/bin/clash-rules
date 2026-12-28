@@ -2801,7 +2801,11 @@ apply_nft_explicit_interface_mangle() {
 # A standby (or temporarily inactive) WAN must not be treated as a LAN.
 force_dns_wan_devices() {
     local routes
-    routes=$(ip -4 route show default 2>/dev/null) || return 1
+    if [ "$#" -gt 0 ]; then
+        routes=$1
+    else
+        routes=$(ip -4 route show default 2>/dev/null) || return 1
+    fi
     printf '%s\n' "$routes" | awk '
         $1 == "default" || $1 == "nexthop" {
             for (i=2; i<NF; i++) {
@@ -2838,7 +2842,11 @@ force_dns_known_wan_devices() {
 
 force_dns_confirmed_lan_device() {
     local status up device roles
-    status=$(ubus call network.interface dump) || return 1
+    if [ "$#" -gt 0 ]; then
+        status=$1
+    else
+        status=$(ubus call network.interface dump) || return 1
+    fi
     up=$(printf '%s\n' "$status" | jsonfilter -e "@.interface[@.interface='lan'].up") || return 1
     [ "$up" = true ] || return 1
     device=$(printf '%s\n' "$status" | jsonfilter -e "@.interface[@.interface='lan'].l3_device") || return 1
@@ -2856,7 +2864,11 @@ force_dns_wan_exclusions() {
     # A confirmed active LAN is only enough to retire a historical guard
     # when we also have live uplink routes to compare against it.
     if [ -n "$routes" ] && [ -n "$known" ]; then
-        lan=$(force_dns_confirmed_lan_device) || lan=""
+        if [ "$#" -ge 3 ]; then
+            lan=$3
+        else
+            lan=$(force_dns_confirmed_lan_device) || lan=""
+        fi
     fi
     printf '%s\n%s\n' "$routes" "$(printf '%s\n' "$known" | awk -v lan="$lan" '$0 != lan')" |
         LC_ALL=C sort -u | sed '/^$/d'
@@ -2887,8 +2899,8 @@ refresh_force_dns_wan_unlocked() {
         }
     ') || return 1
     known=$(printf '%s\n' "$guards" | awk 'NF && !seen[$1]++ { print $1 }') || return 1
-    routes=$(force_dns_wan_devices) || return 1
-    desired=$(force_dns_wan_exclusions "$routes" "$known") || return 1
+    routes=$(force_dns_wan_devices ${1+"$1"}) || return 1
+    desired=$(force_dns_wan_exclusions "$routes" "$known" ${2+"$2"}) || return 1
     changes=$(printf '%s\n' "$guards" | awk -v desired="$desired" '
         BEGIN {
             count = split(desired, ordered, "\n")
@@ -2907,6 +2919,7 @@ refresh_force_dns_wan_unlocked() {
         }
     ') || return 1
     [ -n "$changes" ] || return 0
+    if [ "$#" -gt 0 ]; then wan_snapshot_current "$@" || return 75; fi
     {
         while read -r action iface proto; do
             case "$action" in
@@ -2969,17 +2982,58 @@ refresh_wan_intercept_exclusions() {
     [ "$read_rc" -ne 2 ] || return 0
     [ "$read_rc" -eq 0 ] || return 1
     . /opt/clash/lib/asclash-dns-listener.sh || return 1
-    routes=$(asclash_default_uplink "" all) || return 1
-    desired=$(force_dns_wan_exclusions "$routes" "$known") || return 1
+    routes=$(asclash_default_uplink "" all ${1+"$1"}) || return 1
+    desired=$(force_dns_wan_exclusions "$routes" "$known" ${2+"$2"}) || return 1
     [ "$known" != "$desired" ] || return 0
+    if [ "$#" -gt 0 ]; then wan_snapshot_current "$@" || return 75; fi
     printf '%s\n' "$desired" | GOMAXPROCS=1 "$helper" apply-nft-wan-exclusions "$generation"
 }
 
+wan_snapshot_lan() {
+    local status device reported live
+    status=$(ubus call network.interface dump) || return 1
+    # No unique active LAN means no permission to remove a historical guard.
+    device=$(force_dns_confirmed_lan_device "$status") || return 0
+    reported=$(printf '%s\n' "$status" |
+        jsonfilter -e "@.interface[@.interface='lan']['ipv4-address'][*].address") || return 1
+    live=$(ip -o -4 addr show dev "$device") || return 1
+    printf '%s\n' "$live" | awk -v expected="$reported" '
+        BEGIN { n = split(expected, addresses, "\n") }
+        $3 == "inet" {
+            split($4, ip, "/")
+            for (i = 1; i <= n; i++) if (addresses[i] == ip[1]) found = 1
+        }
+        END { exit !found }
+    ' || return 1
+    printf '%s\n' "$device"
+}
+
+wan_snapshot_current() {
+    local routes lan
+    if [ -n "$2" ]; then
+        lan=$(wan_snapshot_lan) || return 1
+        [ "$lan" = "$2" ] || return 1
+    fi
+    routes=$(ip -4 route show default) || return 1
+    [ "$routes" = "$1" ]
+}
+
 refresh_wan_exclusions_unlocked() {
-    local rc=0
-    refresh_wan_intercept_exclusions || rc=1
-    refresh_force_dns_wan_unlocked || rc=1
-    return "$rc"
+    local rc=0 routes lan dns_rc=0 retry=0 current
+    # Keep different linkdown policies but derive both from the same routes.
+    routes=$(ip -4 route show default) || return 75
+    # Unavailable LAN evidence permits additions only. Never suppress a
+    # new kernel uplink merely because netifd is still catching up.
+    lan=$(wan_snapshot_lan) || { lan=""; retry=75; }
+    refresh_wan_intercept_exclusions "$routes" "$lan" || rc=$?
+    [ "$rc" -ne 75 ] || return 75
+    refresh_force_dns_wan_unlocked "$routes" "$lan" || dns_rc=$?
+    [ "$dns_rc" -eq 0 ] || return "$dns_rc"
+    [ "$rc" -eq 0 ] || return "$rc"
+    # Catch a change during submission or a no-op, even without ifupdate.
+    current=$(ip -4 route show default) || return 75
+    [ "$current" = "$routes" ] || return 75
+    return "$retry"
 }
 
 refresh_wan_exclusions() {

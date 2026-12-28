@@ -69,8 +69,19 @@ wan_exclusions_needed() {
 }
 
 apply_wan_exclusions() {
-    /opt/clash/bin/clash-rules refresh-wan-exclusions ||
-        logger -p daemon.warn -t clash-hotplug "Could not update WAN exclusions"
+    local rc=0
+    /opt/clash/bin/clash-rules refresh-wan-exclusions || rc=$?
+    if [ "$rc" -eq 75 ]; then
+        # Retry once outside the firewall lock even if netifd sends no update.
+        sleep 1 && provider_core_current || return 0
+        rc=0
+        /opt/clash/bin/clash-rules refresh-wan-exclusions || rc=$?
+    fi
+    case "$rc" in
+        0) ;;
+        75) logger -p daemon.warn -t clash-hotplug "WAN state still unconfirmed after retry, retaining existing exclusions" ;;
+        *) logger -p daemon.warn -t clash-hotplug "Could not update WAN exclusions" ;;
+    esac
 }
 
 drain_wan_exclusions() {

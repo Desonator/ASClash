@@ -491,6 +491,8 @@ OpenWrt can process subsequent network events while ASClash waits for the route 
 
 For ordinary WAN and LAN `ifupdate` bursts, ASClash checks WAN exclusions immediately. If more events arrive during the check or within one second afterwards, it checks again using the current state of all interfaces. Interface shutdown, WAN route loss and failover bypass this queue. DNS and TUN recovery remain independent.
 
+When refreshing interception and DNS exclusions, ASClash uses one snapshot of the IPv4 default routes. Before retiring an old WAN exclusion for a device reassigned to LAN, it checks the OpenWrt interface role and verifies the IPv4 address in Linux. If LAN data is unavailable or the address is missing, existing exclusions remain in place. A new WAN can still receive protection based on its live route. If routes change during the check or confirmation is pending, the event handler retries once after one second while the same core is running.
+
 Returning from `ifup` does not mean the lists are ready. Look for `clash-hotplug` in the system log. Before each new API request and local list update, the worker checks the uplink and core process and stops if its context is stale.
 
 #### Diagnostics and reliable rule refresh
