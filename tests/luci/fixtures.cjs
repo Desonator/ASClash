@@ -302,7 +302,7 @@ return view.extend({`
         window.fail = false;
         const mockFs = {
             async read(file) {
-                if (file.endsWith('/asclash-list-diagnostics.txt')) return 'cycle|complete|1730000000|update';
+                if (file.endsWith('/asclash-list-diagnostics.txt')) return 'cycle|complete|1730000000|update\nnft|full|live-shape-changed|2\ntiming|firewall_nft_commit|30|2|0';
                 if (file === '/tmp/asclash-maintenance.last')
                     return history + 'review|config|901|.config-upgrade-conflict.ABC123\nresult|1730000000|0|0';
                 if (file.endsWith('/settings')) {

@@ -481,6 +481,10 @@ The [downloader](luci-app-asclash/src/cidr-intersect/config-source.go) uses the 
 
 ### Diagnostics and performance
 
+Under **Diagnostics → Rule lists → Processing performance** and in the last startup profile, **Firewall plan** explains the choice of a full rebuild, a set update or no rewrite. A multiplier counts identical decisions in this cycle. Check the cycle status and submission errors for the actual outcome. The panel stays hidden when the report has no plan.
+
+Developers can run `sh tests/test-wan-provider-hotplug.sh --benchmark` on Linux with the branch toolchain. The fixture simulates an HTTP provider failure followed by ten `ifupdate` events. It uses real delays and mock API and network commands. It measures the return from `ifup` and the completion log separately. Two seconds after the burst it counts additional WAN exclusion checks, including those that leave nftables unchanged.
+
 #### Diagnostics and reliable rule refresh
 
 LuCI shows whether the service is running, whether the API responds, and whether the live firewall, routes and interfaces match the selected mode. The interception badge reflects observed LAN traffic. Diagnostics also reports DNS, bypass and the most recent rule-list cycle. The log provides details about failures and the last startup.

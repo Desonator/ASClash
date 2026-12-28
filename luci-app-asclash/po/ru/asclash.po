@@ -4566,3 +4566,51 @@ msgstr "Как выбрать интерфейсы?"
 
 msgid "Entries: %s"
 msgstr "Записей · %s"
+
+msgid "Firewall plan"
+msgstr "План firewall"
+
+msgid "Full rebuild"
+msgstr "Полное перестроение"
+
+msgid "Sets only"
+msgstr "Только наборы"
+
+msgid "No rewrite"
+msgstr "Без перезаписи"
+
+msgid "No active ASClash table"
+msgstr "Нет активной таблицы ASClash"
+
+msgid "No saved rule snapshot"
+msgstr "Нет сохранённого снимка правил"
+
+msgid "New rule structure unavailable"
+msgstr "Не удалось определить структуру новых правил"
+
+msgid "Invalid rule snapshot"
+msgstr "Снимок правил не подходит"
+
+msgid "Generated rule structure changed"
+msgstr "Изменилась структура подготовленных правил"
+
+msgid "Could not read active rules"
+msgstr "Не удалось прочитать действующие правила"
+
+msgid "Active rules changed"
+msgstr "Изменились действующие правила"
+
+msgid "Set-only update unavailable"
+msgstr "Нельзя обновить только наборы"
+
+msgid "Policy routing not confirmed"
+msgstr "Не удалось подтвердить маршрутизацию по меткам"
+
+msgid "Low available memory"
+msgstr "Недостаточно свободной памяти"
+
+msgid "Set contents changed"
+msgstr "Изменился состав наборов"
+
+msgid "Rules and sets match"
+msgstr "Правила и наборы совпадают"
