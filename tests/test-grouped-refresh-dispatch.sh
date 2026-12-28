@@ -34,6 +34,7 @@ rc=0
 printf '%s\n' '{"nftables":[]}' | "$work/helper" verify-empty-grouped-policy 2>"$work/readback-error" || rc=$?
 [ "$rc" -eq 5 ]
 sed -n -e '/^changed_firewall_policy_components() {/,/^}/p' \
+    -e '/^address_timer_shadow_matches() (/,/^)/p' \
     -e '/^try_grouped_refresh_transaction() (/,/^)/p' \
     -e '/^plan_nft_ipv4_set_update() {/,/^}/p' \
     -e '/^read_bypass_set_references() {/,/^}/p' \
@@ -74,6 +75,10 @@ capture_grouped_refresh_policy() {
     if [ -n "${3:-}" ]; then
         TEST_MOVED_JUMP=false TEST_MISSING_JUMP=false TEST_PORT_DRIFT=false TEST_ACTION_DRIFT=false nft -j -s list table inet clash > "$3" || return 1
         [ "${TEST_PRECOMMIT_DRIFT:-false}" != true ] || : > "$work/generation-drift"
+    fi
+    if [ -n "${TIMER_RAW:-}" ]; then
+        printf '%s  ./addresses\n' "$TIMER_RAW"
+        printf '%s %s ./addresses\n' "$TIMER_RAW" "$timer_view" > "$4"
     fi
     printf '%s  ./routes\n' "${TEST_POLICY:-before}"
 }
@@ -181,6 +186,17 @@ TEST_POLICY=changed try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 2 ]
 [ ! -e "$work/submitted" ]
 grep -Fxq 'DEBUG: Grouped atomic refresh skipped: policy-changed (routes)' "$work/messages"
+timer_view=$(printf '%064d' 1)
+old_raw=$(printf '%064d' 2)
+printf '%s  ./addresses\nbefore  ./routes\n' "$old_raw" > "$GROUPED_REFRESH_POLICY_FILE"
+printf '%s %s ./addresses\n' "$old_raw" "$timer_view" > "$GROUPED_REFRESH_POLICY_FILE.timers"
+rc=0
+ASCLASH_LOG_LEVEL=debug TIMER_RAW=$(printf '%064d' 3) try_grouped_refresh_transaction new-plain new || rc=$?
+[ "$rc" -eq 2 ] && [ ! -e "$work/submitted" ] || exit 1
+grep -Fxq 'DEBUG: Grouped refresh shadow: address timers only' "$work/messages"
+grep -Fxq 'DEBUG: Grouped atomic refresh skipped: policy-changed (addresses)' "$work/messages"
+printf 'before  ./routes\n' > "$GROUPED_REFRESH_POLICY_FILE"
+rm "$GROUPED_REFRESH_POLICY_FILE.timers"
 rc=0
 TEST_PRECOMMIT_DRIFT=true try_grouped_refresh_transaction new-plain new || rc=$?
 [ "$rc" -eq 1 ]

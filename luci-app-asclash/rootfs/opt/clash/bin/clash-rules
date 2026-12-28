@@ -6551,6 +6551,47 @@ verify_grouped_refresh_snapshot() {
         "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" "$stage/clash-before" "$text_snapshot" < "$stage/live-policy"
 }
 
+# Diagnostic evidence only. Bind each normalized digest to its exact input,
+# leaving the policy used for reuse, submission and rollback byte-for-byte intact.
+capture_address_timer_shadow() (
+    cd "$1" || exit 1
+    for name in addresses restart-addresses; do
+        [ -f "$name" ] || continue
+        LC_ALL=C awk '
+            $3 == "inet" && / valid_lft [1-9][0-9]*sec preferred_lft [1-9][0-9]*sec$/ {
+                sub(/ valid_lft [1-9][0-9]*sec preferred_lft [1-9][0-9]*sec$/, " valid_lft positive preferred_lft positive")
+            }
+            { print }
+        ' "$name" > timer-view || exit 1
+        cmp -s "$name" timer-view && continue
+        raw=$(sha256sum < "$name") && view=$(sha256sum < timer-view) || exit 1
+        printf '%s %s ./%s\n' "${raw%% *}" "${view%% *}" "$name"
+    done
+)
+
+address_timer_shadow_matches() (
+    case "$1" in addresses|restart-addresses|addresses,restart-addresses) ;; *) exit 1 ;; esac
+    local saved="$2" live="$3" stage="$4" evidence="$GROUPED_REFRESH_POLICY_FILE.timers"
+    [ -s "$evidence" ] && [ -s "$stage/timers" ] || exit 1
+    for side in saved live; do
+        awk '
+            FILENAME == ARGV[1] {
+                if (NF != 3 || $3 !~ /^\.\/(restart-)?addresses$/ || seen[$3]++ ||
+                    length($1) != 64 || length($2) != 64 || ($1 $2) ~ /[^a-f0-9]/) exit 1
+                raw[$3]=$1; view[$3]=$2; next
+            }
+            $2 in raw {
+                if (NF != 2 || $1 != raw[$2]) exit 1
+                print view[$2], $2; next
+            }
+            { print }
+        ' "$evidence" "$saved" > "$stage/timer-$side" || exit 1
+        evidence="$stage/timers"
+        saved="$live"
+    done
+    cmp -s "$stage/timer-saved" "$stage/timer-live"
+)
+
 capture_grouped_refresh_policy() (
     [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = true ] || exit 1
     local verified_clash="${1:-}" previous_policy="${2:-}" clash_snapshot="${3:-}" stage
@@ -6622,6 +6663,9 @@ capture_grouped_refresh_policy() (
         cd "$stage" || exit 1
         LC_ALL=C sha256sum ./*
     ) || exit 1
+    if [ "${ASCLASH_LOG_LEVEL:-}" = debug ] && [ -n "${4:-}" ]; then
+        capture_address_timer_shadow "$stage" > "$4" || rm -f "$4" || :
+    fi
     if [ -n "$clash_snapshot" ]; then
         mv -f "$stage/clash" "$clash_snapshot" || exit 1
     fi
@@ -6691,10 +6735,20 @@ remember_grouped_refresh_policy() {
     local stage sources="${GROUPED_REFRESH_POLICY_FILE}.sources"
     stage=$(mktemp /tmp/clash/.grouped-policy-record.XXXXXX) || return 0
     rm -f "$sources"
-    if ! capture_grouped_refresh_policy "$@" > "$stage" ||
+    if ! capture_grouped_refresh_policy "${1:-}" "${2:-}" "${3:-}" "$stage.timers" > "$stage" ||
        ! mv -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"; then
-        rm -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"
-    elif capture_restart_reuse_sources "${restart_reuse_provider_evidence:-}" > "$stage"; then
+        rm -f "$stage" "$stage.timers" "$GROUPED_REFRESH_POLICY_FILE" "$GROUPED_REFRESH_POLICY_FILE.timers"
+        return 0
+    fi
+    # A verified grouped-only transaction keeps the previous address evidence.
+    if [ -z "${1:-}" ]; then
+        if [ -s "$stage.timers" ]; then
+            mv -f "$stage.timers" "$GROUPED_REFRESH_POLICY_FILE.timers" || rm -f "$stage.timers"
+        elif [ -e "$stage.timers" ] || [ -e "$GROUPED_REFRESH_POLICY_FILE.timers" ]; then
+            rm -f "$stage.timers" "$GROUPED_REFRESH_POLICY_FILE.timers"
+        fi
+    fi
+    if capture_restart_reuse_sources "${restart_reuse_provider_evidence:-}" > "$stage"; then
         mv -f "$stage" "$sources" || rm -f "$stage"
     else
         rm -f "$stage"
@@ -6721,7 +6775,7 @@ check_restart_reuse_shadow() (
     with_firewall_config_snapshot quiet capture_restart_reuse_sources > "$stage/sources" ||
         report 1 "full apply (sources unavailable or mode unsupported)"
     cmp -s "$stage/sources" "$sources" || report 1 "full apply (provider or whitelist contents changed)"
-    capture_grouped_refresh_policy > "$stage/policy" || report 1 "full apply (live policy unavailable)"
+    capture_grouped_refresh_policy "" "" "" "$stage/timers" > "$stage/policy" || report 1 "full apply (live policy unavailable)"
     mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") || report 1 "full apply (mode unavailable)"
     case "$mode" in
         tun|mixed|redirect_tun)
@@ -6734,6 +6788,10 @@ check_restart_reuse_shadow() (
         report 1 "full apply (live policy unavailable)"
     if ! cmp -s "$stage/live" "$stage/saved"; then
         components=$(changed_firewall_policy_components "$stage/saved" "$stage/live")
+        if [ "${ASCLASH_LOG_LEVEL:-}" = debug ] &&
+           address_timer_shadow_matches "$components" "$stage/saved" "$stage/live" "$stage"; then
+            report 1 "full apply (live policy changed: $components) (shadow: address timers only)"
+        fi
         report 1 "full apply (live policy changed: ${components:-unknown})"
     fi
     report 0 "candidate (sources and live policy match)"
@@ -6874,13 +6932,17 @@ try_grouped_refresh_transaction() (
     # Keep the same snapshot that is hashed for the pre-commit policy comparison.
     if ! generation=$(grouped_nft_generation nft-generation) ||
        ! expected_generation=$(grouped_nft_generation nft-next-generation) ||
-       ! capture_grouped_refresh_policy "" "" "$stage/clash-before" > "$stage/current"; then
+       ! capture_grouped_refresh_policy "" "" "$stage/clash-before" "$stage/timers" > "$stage/current"; then
         warn "Could not read live Fake-IP policy before refresh; keeping active nftables rules"
         exit 1
     fi
     if ! cmp -s "$stage/current" "$GROUPED_REFRESH_POLICY_FILE"; then
         local components
         components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
+        if [ "${ASCLASH_LOG_LEVEL:-}" = debug ] &&
+           address_timer_shadow_matches "$components" "$GROUPED_REFRESH_POLICY_FILE" "$stage/current" "$stage"; then
+            msg "DEBUG: Grouped refresh shadow: address timers only"
+        fi
         fallback "policy-changed (${components:-unknown})"
     fi
     local plan_rc=0

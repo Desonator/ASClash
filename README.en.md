@@ -706,6 +706,8 @@ On a full start, the service validates the configuration, prepares the firewall 
 
 The complete `inet clash` policy and required `fw4` hooks are submitted in a single transaction. ASClash can update just the sets when safe and rebuilds the complete policy when necessary. A parse, generation or transaction error stops the update. If a provider is unavailable, ASClash retains the last complete set when present. Diagnostics shows the latest cycle, including cache hits and nested timings. Nested timings should not be added together.
 
+With `ASCLASH_LOG_LEVEL=debug`, the system log entry `shadow: address timers only` means that a restart or grouped refresh comparison differed only in positive IPv4 `valid_lft` and `preferred_lft` values in seconds. This requires a previous snapshot captured in debug mode. The temporary file `/tmp/clash/grouped-refresh-policy.timers` stores checksums without IP addresses. Zero lifetimes, `forever` and flag changes remain significant. Strict comparison still determines whether to apply the rules.
+
 A regular restart can keep the current firewall policy and dnsmasq when the configuration and live state pass reuse checks. A full `stop` restores DNS and removes ASClash rules.
 
 The parsed-provider cache uses file contents and parsing parameters as its key. It holds up to 64 entries and 16 MiB. A valid empty result is distinct from a read or parse failure. Large lists and intermediate batches live in `/tmp/clash`. Temporary sets and live state are separate from user files under `/opt/clash`.
