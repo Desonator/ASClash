@@ -980,12 +980,17 @@ return view.extend({
                 progress.report(phase, '', 1);
                 staged = await validateAndStageConfig();
                 if (staged === null) return;
-                phase = _('Checking the Fake-IP policy');
+                phase = _('Checking DNS and Fake-IP settings');
                 progress.report(phase, '', 2);
                 const policy = await fs.exec('/opt/clash/bin/asclash-config-save', ['check-reload-policy', staged.stagedPath]);
                 if (policy.code === 24) {
                     await view_asclash_utils.discardStagedConfig(staged.stagedPath);
                     progress.showIncomplete(dnsLoopWarning());
+                    return;
+                }
+                if (policy.code === 25) {
+                    await view_asclash_utils.discardStagedConfig(staged.stagedPath);
+                    progress.showIncomplete(_('DNS listener settings changed. Use Save & Restart core to apply them. Your draft is still in the editor.'));
                     return;
                 }
                 if (policy.code === 3) {
@@ -1311,13 +1316,18 @@ return view.extend({
             }
         }
         fakeIPMode.addEventListener('change', () => { if (fakeIPBase !== null) showFakeIPPreview(); });
-        const fakeIPActions = E('details', { class: 'asc-filter-tools' }, [
-            E('summary', {}, _('Fake-IP filter')),
+        const fakeIPToggle = E('button', {
+            type: 'button', class: 'asc-filter-toggle', 'aria-expanded': 'false', 'aria-controls': 'asc-filter-panel',
+            click: () => {
+                fakeIPActions.hidden = !fakeIPActions.hidden;
+                fakeIPToggle.setAttribute('aria-expanded', String(!fakeIPActions.hidden));
+            }
+        }, [symbol('M3 5h18l-7 8v6l-4 2v-8z'), _('Fake-IP filter')]);
+        const fakeIPActions = E('div', { class: 'asc-filter-tools', id: 'asc-filter-panel', hidden: '' }, [
             E('small', {}, _('Check the proposed domain list before adding it to your draft.')),
             E('div', { class: 'asclash-editor-actions' }, [fakeIPPreview, fakeIPMode])
         ]);
-        fakeIPActions.querySelector('summary').prepend(symbol('M3 5h18l-7 8v6l-4 2v-8z'));
-        fakeIPActions.hidden = !sourceState.fakeIPAssistant || editorMode !== 'manual';
+        fakeIPToggle.hidden = !sourceState.fakeIPAssistant || editorMode !== 'manual';
         function symbol(pathData) {
             const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
             const path = document.createElementNS(svg.namespaceURI, 'path');
@@ -1384,13 +1394,13 @@ return view.extend({
                 .asc-source-layout:not(:has(.asclash-source-switch)) > div:first-child { grid-column:1/-1; }
                 .asc-source-layout .asclash-source-switch { grid-column:2;grid-row:1;margin:0; }
                 .asclash-config .asclash-config-hints[hidden],.asclash-config .asclash-hints-toggle[hidden] { display:none; }
-                .asc-filter-tools summary .asclash-config-symbol { display:inline-grid;vertical-align:middle;margin-inline:5px; }
-                .asclash-config .asc-filter-tools summary { font-weight:500; }
-                .asclash-config .asclash-editor-header { gap:10px 15px; }
-                .asclash-config .asclash-editor-header:has(.asc-filter-tools[open]) .asc-filter-tools {
-                    order:5;flex-basis:100%;margin:0;padding-block:6px;border-top:1px solid var(--cfg-edge);
+                .asclash-config .asclash-editor-header { gap:8px; }
+                .asclash-config .asc-filter-toggle { margin-inline-start:auto; }
+                .asclash-config .asc-filter-tools:not([hidden]) {
+                    display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;
+                    padding:10px 12px;margin:0 0 10px;border:1px solid var(--cfg-edge);border-radius:8px;
                 }
-                .asc-filter-tools small { display:block;margin-bottom:8px;color:var(--asc-muted); }
+                .asc-filter-tools small { flex:1 1 260px;color:var(--asc-muted); }
                 .asclash-config .asc-yaml-panel summary {
                     font:var(--asc-section);color:var(--asc-text);
                     border-bottom:1px solid;border-image:var(--asc-rule) 1;
@@ -1402,7 +1412,7 @@ return view.extend({
                     .asclash-config .asc-source-layout { display:flex;flex-direction:column;align-items:stretch; }
                 }
                 @container as-config (max-width:660px) {
-                    .asclash-config .asc-filter-tools:not([open]) { flex:0 1 auto;margin-inline-start:0; }
+                    .asclash-config .asc-filter-toggle { margin-inline-start:0; }
                     .asclash-config .asclash-editor-header { gap:4px 10px; }
                 }
                 .asclash-config button.asclash-source-title { cursor:pointer; }
@@ -1431,7 +1441,7 @@ return view.extend({
                 .asclash-config .asc-view-switch [aria-pressed=true] { background:var(--cfg-card);color:var(--cfg-blue);border-color:var(--cfg-edge); }
                 .asc-view-hint { color:var(--cfg-sub);font-size:13px;flex:1 1 260px; }
                 .asc-view-switch button svg { vertical-align:middle;margin-right:5px; }
-                @media(max-width:560px) { .asc-view-switch button svg { display:none; } }
+                @media(max-width:560px) { .asc-view-switch button .asclash-config-symbol { display:none; } }
                 .asclash-config .asc-mobile-label, .asclash-config [data-preview] .asc-compare { display:none; }
                 .asclash-config .asc-view-switch button { display:flex;align-items:center;justify-content:center; }
                 @container as-config (max-width:800px) {
@@ -1446,7 +1456,7 @@ return view.extend({
                     .asclash-config .asc-yaml-panel summary { padding:6px 0; }
                     .asclash-config .asclash-config-buttons .btn { flex:1 1 auto; }
                     .asclash-config .asclash-config-buttons .btn[data-action=restart] { flex-grow:2; }
-                    .asclash-config .asc-view-switch button { padding-inline:2px;flex-basis:min-content; }
+                    .asclash-config .asc-view-switch button { padding-inline:2px;flex-basis:max-content; }
                 }
                 @container as-config (max-width:319px) {
                     .asclash-config .asc-compare { flex-basis:100%; }
@@ -1456,8 +1466,9 @@ return view.extend({
                 .asc-view-hint:empty { display:none; }
                 .asclash-config .asc-view-switch[hidden], .asclash-config .asc-yaml-output[hidden],
                 .asclash-config [data-preview] > .asc-yaml-output ~ *,
-                .asclash-config [data-preview] .asclash-editor-header > :nth-child(n+3),
+                .asclash-config [data-preview] > .asc-filter-tools,
                 .asclash-config [data-preview] ~ .asclash-config-apply { display:none !important; }
+                .asclash-config [data-preview] .asclash-editor-header > :nth-child(n+3) { visibility:hidden; }
                 .asc-yaml-output { min-width:0; }
                 .asclash-config .asc-yaml-output pre { margin:0;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2;font:13px/1.55 monospace;color:var(--cfg-ink);background:var(--cfg-bg);border:0;border-radius:5px; }
                 .asc-change { margin:12px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:4px; }
@@ -1494,22 +1505,31 @@ return view.extend({
                 }
                 .asclash-editor-title { min-width:0;overflow-wrap:anywhere; }
                 .asclash-config .asclash-edit-state { color:var(--cfg-warn);font-size:var(--asc-caption-size);font-weight:600; }
-                .asclash-config .asclash-hints-toggle {
+                .asclash-config .asclash-editor-header button:is(.asclash-hints-toggle,.asc-filter-toggle):not([hidden]) {
                     display:inline-flex;align-items:center;gap:6px;color:var(--cfg-blue);font:var(--asc-control);
-                    border:0;background:transparent;cursor:pointer;min-height:42px;padding:0;text-align:start;
+                    border:0;background:transparent;box-shadow:none;text-shadow:none;cursor:pointer;
+                    min-height:42px;padding:0 6px;text-align:start;border-radius:7px;
+                }
+                .asclash-config .asclash-editor-header button:is(.asclash-hints-toggle,.asc-filter-toggle):not([hidden]):hover {
+                    background:transparent;color:var(--asc-heading-ink);
+                }
+                .asclash-config .asclash-editor-header button:is(.asclash-hints-toggle,.asc-filter-toggle)[aria-expanded=true] {
+                    background:var(--asc-band);color:var(--asc-heading-ink);
+                }
+                .asclash-config .asclash-editor-header button:is(.asclash-hints-toggle,.asc-filter-toggle):focus:not(:focus-visible) {
+                    outline:none;
                 }
                 .asclash-config details > summary { list-style:none; }
                 .asclash-config details > summary::-webkit-details-marker { display:none; }
-                .asclash-config :is(button.asclash-source-title, .asclash-hints-toggle, .asc-filter-tools > summary)::after,
-                .asclash-config details:not(.asc-filter-tools):not(.asc-fold) > summary::before {
+                .asclash-config :is(button.asclash-source-title, .asclash-hints-toggle, .asc-filter-toggle)::after,
+                .asclash-config details:not(.asc-fold) > summary::before {
                     content:'';display:inline-block;flex:none;box-sizing:content-box;width:7px;height:7px;
                     border:solid var(--asc-accent);border-width:0 1.5px 1.5px 0;
                     margin-inline:4px;vertical-align:middle;transform:rotate(-45deg);
                 }
                 .asclash-config button.asclash-source-title::after { margin-inline-start:auto; }
-                .asclash-config :is(button.asclash-source-title, .asclash-hints-toggle)[aria-expanded=true]::after,
-                .asclash-config .asc-filter-tools[open] > summary::after,
-                .asclash-config details[open]:not(.asc-filter-tools):not(.asc-fold) > summary::before { transform:rotate(45deg); }
+                .asclash-config :is(button.asclash-source-title, .asclash-hints-toggle, .asc-filter-toggle)[aria-expanded=true]::after,
+                .asclash-config details[open]:not(.asc-fold) > summary::before { transform:rotate(45deg); }
                 .asclash-config .asclash-config-hints {
                     display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));
                     gap:8px;margin-bottom:8px;color:var(--cfg-sub);font-size:var(--asc-caption-size);
@@ -1520,9 +1540,11 @@ return view.extend({
                 .asclash-config-hints strong { display:block;color:var(--cfg-ink);margin-bottom:3px; }
                 .asclash-config .asclash-remote-note { margin:0 0 12px;color:var(--cfg-sub); }
                 .asc-yaml-panel { margin:4px 0; }
-                .asc-yaml-panel summary { cursor:pointer;color:var(--asc-accent);font:var(--asc-label);padding:5px 0; }
-                .asc-yaml-panel summary::after { content:'';display:block;clear:both; }
-                .asc-yaml-panel summary small { float:right;color:var(--cfg-sub);font:400 var(--asc-caption-size)/1.5 var(--asc-font); }
+                .asc-yaml-panel summary {
+                    display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px 9px;
+                    cursor:pointer;padding:8px 4px;
+                }
+                .asc-yaml-panel summary small { color:var(--cfg-sub);font:400 var(--asc-caption-size)/1.5 var(--asc-font); }
                 .asc-yaml-tools { display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;margin:5px 0; }
                 .asc-yaml-tools input { flex:1 1 140px;min-width:0;border-radius:7px;padding:5px 8px;border:1px solid var(--asc-border);background:var(--asc-surface);color:var(--asc-text); }
                 .asc-yaml-tools .btn[aria-pressed=true] { color:white;background:var(--asc-primary); }
@@ -1577,28 +1599,21 @@ return view.extend({
                     .asclash-config .asclash-config-buttons .btn { padding:5px 6px; }
                 }
                 @container as-config (max-width:480px) {
-                    .asc-yaml-panel summary small { float:none;display:block;margin-top:3px; }
+                    .asc-yaml-panel summary small { grid-column:2/-1;overflow-wrap:anywhere; }
                     .asclash-config .asclash-config-service .btn:first-child { flex-basis:100%; }
                     .asclash-config .asclash-config-hints { gap:5px; }
                     .asclash-config .asclash-editor-header { margin-bottom:3px;gap:2px 8px; }
-                    .asclash-config .asc-filter-tools:not([open]) > :not(summary) { display:none; }
-                    .asclash-config .asc-filter-tools[open] .btn { min-width:min(100%,140px); }
-                    .asclash-config .asclash-editor-header :is(.asclash-hints-toggle,.asc-filter-tools summary) { font-size:13px; }
-                    .asclash-config .asclash-editor-header :is(.asclash-hints-toggle,.asc-filter-tools summary) .asclash-config-symbol { display:none; }
+                    .asclash-config .asclash-editor-header button:is(.asclash-hints-toggle,.asc-filter-toggle):not([hidden]) {
+                        font-size:13px;gap:4px;padding:0 2px;
+                    }
+                    .asclash-config .asclash-editor-header :is(.asclash-hints-toggle,.asc-filter-toggle) .asclash-config-symbol { display:none; }
                     .asclash-config .asc-source-layout { padding-block:4px; }
-                    .asclash-config .asclash-editor-header .asclash-hints-toggle { gap:2px; }
                     .asclash-config #editor { height:clamp(230px,48dvh,600px); }
                     .asclash-config-hints > div { padding:7px 10px; }
                     .asclash-config .asclash-editor-actions > * { flex-basis:100%; }
                     .asclash-config :is(.cbi-input-text,select) { font-size:16px; }
                     .asclash-config .asclash-source-switch button { flex:1;padding:6px; }
                     .asclash-config #asclash-source-fields .btn { flex-grow:1; }
-                }
-                .asc-filter-tools { margin-inline-start:auto;min-width:0; }
-                .asc-filter-tools summary { cursor:pointer;color:var(--asc-accent);font:var(--asc-label);padding:8px 0; }
-                @container as-config (max-width:800px) {
-                    .asc-filter-tools { flex-basis:100%; }
-                    .asc-filter-tools summary { padding:11px 0; }
                 }
                 .asclash-editor-actions:not([hidden]) { display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px 6px; }
                 .asclash-editor-actions .btn { max-width:100%;white-space:normal; }
@@ -1825,10 +1840,10 @@ return view.extend({
                 symbol('M8 6l-6 6 6 6m8-12 6 6-6 6M14 3l-4 18'),
                 E('div', {}, [editorTitle, editStatus]),
                 view_asclash_utils.createExpandButton('YAML', () => editorSection.querySelector('#editor'), () => editor?.resize(true), [], tools),
-                fakeIPActions,
+                fakeIPToggle,
                 ...(additionalLocalButtons.length ? [hintsToggle] : [])
             ]),
-            previewBar, previewBody, localNotice, remoteNotice, fakeIPNotice, tools,
+            fakeIPActions, previewBar, previewBody, localNotice, remoteNotice, fakeIPNotice, tools,
             E('div', { id: 'editor' })
         ]);
         const emptyEditor = E('p', { class: 'asclash-config-card', hidden: '', role: 'status' });
@@ -1848,7 +1863,11 @@ return view.extend({
             if (mode !== editorMode) finishFakeIPPreview(false);
             if (editorMode === 'manual' && editor && manualBuffer !== null) manualBuffer = editor.getValue();
             editorMode = mode;
-            fakeIPActions.hidden = !sourceState.fakeIPAssistant || mode !== 'manual';
+            fakeIPToggle.hidden = !sourceState.fakeIPAssistant || mode !== 'manual';
+            if (fakeIPToggle.hidden) {
+                fakeIPActions.hidden = true;
+                fakeIPToggle.setAttribute('aria-expanded', 'false');
+            }
             const remote = mode === 'remote';
             const remoteYaml = remoteDraft?.url === url ? remoteDraft.yaml :
                 (remoteActive && sourceState.profile?.url === url ? config : null);

@@ -35,7 +35,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.release-tag }}
         run: |
           case "$GITHUB_REF" in refs/heads/main) ;; *) echo 'Publication blocked on this ref' >&2; exit 1 ;; esac
-          sh tools/check-release-version.sh "$RELEASE_TAG" luci-app-asclash/Makefile
+          sh tools/release-notes.sh "$RELEASE_TAG" > /dev/null
 
       - name: Set up Rust
         run: |
@@ -96,6 +96,7 @@ jobs:
             sh "$test"
           done
           msgfmt --check -o /dev/null luci-app-asclash/po/ru/asclash.po
+          msgfmt --check -o /dev/null luci-app-asclash/po/zh-cn/asclash.po
 
           node -e 'JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/rpcd/acl.d/luci-app-asclash.json", "utf8")); JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/luci/menu.d/luci-app-asclash.json", "utf8"));'
 
@@ -254,6 +255,7 @@ jobs:
             grep -Eq '^Depends:.*[ ,]curl([ ,]|$)' "$contents/control"
             tar -xzOf "$package" ./data.tar.gz | tar -xzf - -C "$contents"
           fi
+          sh "$GITHUB_WORKSPACE/tests/helpers/check-packaged-translations.sh" "$contents" "$SDK_HOME/staging_dir/hostpkg/bin/po2lmo"
           sh "$GITHUB_WORKSPACE/tests/helpers/check-packaged-helper.sh" "$contents/$helper" "${{ matrix.package_arch }}"
           test -x "$contents/$helper"
           legacy="$contents/opt/clash/lib/grouped-go/cidr-intersect"
@@ -302,7 +304,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.release-tag }}
         run: |
           set -euo pipefail
-          sh tools/check-release-version.sh "$RELEASE_TAG" luci-app-asclash/Makefile
+          sh tools/release-notes.sh "$RELEASE_TAG" > release_notes.md
 
           mkdir -p release_files
           while IFS= read -r -d '' package; do
@@ -318,19 +320,6 @@ jobs:
             echo "Expected three IPK and three APK assets" >&2
             exit 1
           fi
-
-          previous_tag="$(git tag --list 'v[0-9]*' --sort=-creatordate | grep -v -F "$RELEASE_TAG" | head -n 1 || true)"
-          {
-            echo "## ASClash $RELEASE_TAG"
-            echo
-            echo "MIPS (mipsel_24kc): [final Go release v4.9.1.5](https://github.com/Desonator/ASClash/releases/tag/v4.9.1.5)"
-            echo
-            if [[ -n "$previous_tag" ]]; then
-              git log --no-merges --pretty='- %s' "$previous_tag..HEAD"
-            else
-              git log --no-merges --pretty='- %s' -n 30 HEAD
-            fi
-          } > release_notes.md
 
       - name: Pin release tag to the build commit
         shell: bash

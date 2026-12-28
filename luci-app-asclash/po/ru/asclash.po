@@ -3232,8 +3232,11 @@ msgstr "Применение конфигурации и перезапуск с
 msgid "Checking service status"
 msgstr "Проверка состояния службы"
 
-msgid "Checking the Fake-IP policy"
-msgstr "Проверка политики Fake-IP"
+msgid "Checking DNS and Fake-IP settings"
+msgstr "Проверка настроек DNS и Fake-IP"
+
+msgid "DNS listener settings changed. Use Save & Restart core to apply them. Your draft is still in the editor."
+msgstr "Изменились настройки DNS-слушателя. Выберите «Применить с перезапуском». Черновик остался в редакторе."
 
 msgid "Saving the configuration"
 msgstr "Сохранение конфигурации"
@@ -3694,6 +3697,12 @@ msgstr "Статус восстановления устарел"
 msgid "Recovery monitoring active"
 msgstr "Контроль восстановления активен"
 
+msgid "DNS startup retry pending"
+msgstr "Повторный запуск отложен из-за DNS"
+
+msgid "Next startup attempt from %s"
+msgstr "Следующая попытка запуска с %s"
+
 msgid "Waiting for WAN"
 msgstr "Ожидание WAN"
 
@@ -3732,6 +3741,15 @@ msgstr "Обновление списка IP-CIDR"
 
 msgid "WAN event"
 msgstr "Событие WAN"
+
+msgid "Subscription DNS failures"
+msgstr "Ошибки DNS для доменов подписки"
+
+msgid "Unreadable subscription files"
+msgstr "Ошибки чтения файлов подписки"
+
+msgid "Proxy IPs unchanged"
+msgstr "IP-адреса прокси не изменились"
 
 msgid "List refresh deferred"
 msgstr "Обновление списков отложено"
@@ -4566,3 +4584,87 @@ msgstr "Как выбрать интерфейсы?"
 
 msgid "Entries: %s"
 msgstr "Записей · %s"
+
+msgid "Firewall plan"
+msgstr "План firewall"
+
+msgid "Full rebuild"
+msgstr "Полное перестроение"
+
+msgid "Sets only"
+msgstr "Только наборы"
+
+msgid "No rewrite"
+msgstr "Без перезаписи"
+
+msgid "No active ASClash table"
+msgstr "Нет активной таблицы ASClash"
+
+msgid "No saved rule snapshot"
+msgstr "Нет сохранённого снимка правил"
+
+msgid "New rule structure unavailable"
+msgstr "Не удалось определить структуру новых правил"
+
+msgid "Invalid rule snapshot"
+msgstr "Снимок правил не подходит"
+
+msgid "Generated rule structure changed"
+msgstr "Изменилась структура подготовленных правил"
+
+msgid "Could not read active rules"
+msgstr "Не удалось прочитать действующие правила"
+
+msgid "Active rules changed"
+msgstr "Изменились действующие правила"
+
+msgid "Set-only update unavailable"
+msgstr "Нельзя обновить только наборы"
+
+msgid "Policy routing not confirmed"
+msgstr "Не удалось подтвердить маршрутизацию по меткам"
+
+msgid "Low available memory"
+msgstr "Недостаточно свободной памяти"
+
+msgid "Set contents changed"
+msgstr "Изменился состав наборов"
+
+msgid "Rules and sets match"
+msgstr "Правила и наборы совпадают"
+
+msgid "Saving ASClash settings…"
+msgstr "Сохранение настроек ASClash…"
+
+msgid "Validating the configuration…"
+msgstr "Проверка конфигурации…"
+
+msgid "Preparing the previous package for recovery…"
+msgstr "Подготовка предыдущего пакета для отката…"
+
+msgid "Checking configuration and service state…"
+msgstr "Проверка конфигурации и состояния службы…"
+
+msgid "Restoring the previous ASClash version…"
+msgstr "Восстановление предыдущей версии ASClash…"
+
+msgid "Not enough free space for a safe update. No package was installed."
+msgstr "Недостаточно места для безопасного обновления. Пакет не установлен."
+
+msgid "Configuration check failed. Check YAML and the core before retrying."
+msgstr "Конфигурация не прошла проверку. Проверьте YAML и ядро перед повтором."
+
+msgid "Cannot save the current settings or service state. Update cancelled."
+msgstr "Не удалось сохранить настройки или состояние службы. Обновление отменено."
+
+msgid "Settings or service state changed. Check them and retry."
+msgstr "Настройки или состояние службы изменились. Проверьте их и повторите обновление."
+
+msgid "Cannot verify the previous package for recovery. Update cancelled."
+msgstr "Не удалось проверить пакет для отката. Обновление отменено."
+
+msgid "Update failed. The previous version and settings were restored."
+msgstr "Обновление не удалось. Предыдущая версия и настройки восстановлены."
+
+msgid "Automatic recovery failed. Check the system log and save the backup before rebooting."
+msgstr "Автоматический откат не удался. Проверьте журнал и сохраните резервную копию до перезагрузки."

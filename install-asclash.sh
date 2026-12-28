@@ -355,10 +355,20 @@ install_asclash() {
     validate_asclash_package "$PKG_MGR" "$package" ||
         die "Пакет ASClash повреждён или не соответствует версии и архитектуре; старый пакет не удалён"
 
+    if [ "$PKG_MGR" = apk ]; then
+        set -- add --allow-untrusted "$package"
+        if apk "$@" --simulate --no-network --repositories-file /dev/null >/dev/null 2>&1; then
+            set -- "$@" --no-network --repositories-file /dev/null
+        else
+            # Resolve prerequisites before stopping the legacy service.
+            pkg_update
+            install_deps
+        fi
+    fi
     remove_legacy_package
     log "Установка пакета..."
     if [ "$PKG_MGR" = apk ]; then
-        apk add --allow-untrusted "$package" || die "Ошибка установки .apk"
+        apk "$@" || die "Ошибка установки .apk"
     else
         opkg install "$package" || die "Ошибка установки .ipk"
     fi
@@ -535,7 +545,7 @@ fetch_asclash_release
 prepare_mihomo
 sep
 
-pkg_update
+[ "$PKG_MGR" = apk ] || pkg_update
 sep
 
 # Запоминаем, был ли сервис включён до установки/обновления пакета
@@ -560,7 +570,7 @@ if [ -x /etc/init.d/clash ] && /etc/init.d/clash enabled 2>/dev/null; then
     info "Сервис clash был включён — состояние будет восстановлено после обновления"
 fi
 
-install_deps
+[ "$PKG_MGR" = apk ] || install_deps
 sep
 install_asclash
 

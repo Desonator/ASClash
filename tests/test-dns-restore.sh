@@ -7,10 +7,12 @@ export CLASH_DIR="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
-sed -n -e '/^dnsmasq_restore_option() {/,/^}/p' -e '/^dnsmasq_option_matches_backup() {/,/^}/p' \
+sed -n -e '/^dnsmasq_option_matches_backup() {/,/^}/p' \
     -e '/^dnsmasq_read_servers() {/,/^}/p' -e '/^restore_dns() {/,/^}/p' \
     -e '/^restore_dnsmasq() {/,/^}/p' "$INIT_SCRIPT" > "$TEST_DIR/restore.sh"
 sed -n -e '/^write_dns_backup() {/,/^}/p' -e '/^general_dns_servers() {/,/^}/p' \
+    -e '/^dns_uci_[a-z_]*() {/,/^}/p' \
+    -e '/^setup_dns_staged() {/,/^}/p' -e '/^restore_dns_staged() {/,/^}/p' \
     -e '/^setup_dns() {/,/^}/p' -e '/^dns_settings_match() {/,/^}/p' "$INIT_SCRIPT" >> "$TEST_DIR/restore.sh"
 
 cat > "$TEST_DIR/test.sh" <<'EOF'
@@ -28,12 +30,37 @@ DNS_RESTART_FAIL="${6:-false}"
 msg() { :; }
 restart_attempts=0
 committed=false
+writes=0 commits=0
+committed_dhcp_fingerprint() {
+  [ "${CONFLICT:-}" != unreadable ] || return 1
+  if [ "${CONFLICT:-}" = changed ] && [ "$writes" -gt 0 ]; then echo changed; else echo original; fi
+}
 restart_dnsmasq() {
   restart_attempts=$((restart_attempts + 1))
   [ "$restart_attempts" -gt 1 ] || [ "$DNS_RESTART_FAIL" != true ]
 }
 uci() {
+  local private=""
+  if [ "$1" = -t ]; then
+    private=$2
+    [ -d "$private" ] || return 1
+    shift 2
+  fi
   [ "$1" != -q ] || shift
+  case "$1" in
+    changes)
+      [ -z "$private" ] && [ "$2" = dhcp ] || return 1
+      case "${CONFLICT:-}" in
+        error) return 1 ;;
+        pending) echo "dhcp.lan.limit=12" ;;
+        late) if [ "$writes" -gt 0 ]; then echo "dhcp.lan.limit=12"; fi ;;
+        after) if [ "$commits" -gt 0 ]; then echo "dhcp.lan.limit=12"; fi ;;
+      esac
+      return 0 ;;
+    set|delete|del_list|add_list|commit)
+      [ -n "$private" ] || { echo "Shared UCI write: $1" >&2; return 1; }
+      if [ "$1" = commit ]; then commits=$((commits+1)); else writes=$((writes+1)); fi ;;
+  esac
   case "$1" in
     get)
       case "$2" in
@@ -81,6 +108,21 @@ uci() {
     *) return 2 ;;
   esac
 }
+
+if [ -n "${CONFLICT:-}" ]; then
+  if [ "$CONFLICT_ACTION" = setup ]; then
+    DNS_CACHESIZE=150 DNS_NORESOLV=0
+    if setup_dns '127.0.0.1#7874'; then exit 1; fi
+    if [ "$CONFLICT" = after ]; then [ -f "$DNS_BACKUP_FILE" ]; else [ ! -e "$DNS_BACKUP_FILE" ]; fi
+  else
+    if restore_dnsmasq; then exit 1; fi
+    [ -f "$DNS_BACKUP_FILE" ]
+  fi
+  if [ "$CONFLICT" = after ]; then [ "$commits" -eq 1 ]; else [ "$commits" -eq 0 ]; fi
+  [ "$restart_attempts" -eq 0 ]
+  case "$CONFLICT" in late|changed|after) [ "$writes" -gt 0 ] ;; *) [ "$writes" -eq 0 ] ;; esac
+  exit 0
+fi
 
 if [ -n "${TEST_RESTORE_OPTION:-}" ]; then
   case "$TEST_RESTORE_OPTION" in
@@ -142,14 +184,19 @@ if [ "${7:-false}" = true ]; then
     [ "$committed" = false ]
   fi
   setup_dns '127.0.0.1#7874'
-  grep -Fxq 'DNS_SERVER_OWNED=0' "$DNS_BACKUP_FILE"
+  grep -Fxq "DNS_SERVER_OWNED=${EXPECT_OWNED:-0}" "$DNS_BACKUP_FILE"
+  [ "$DNS_CACHESIZE" = 0 ]
+  [ "$DNS_NORESOLV" = 1 ]
   grep -Fxq "CACHESIZE=$expected_cachesize" "$DNS_BACKUP_FILE"
   grep -Fxq "NORESOLV=$expected_noresolv" "$DNS_BACKUP_FILE"
   dns_settings_match '127.0.0.1#7874'
   case "$3" in
     */lan/*)
       [ "$DNS_SERVERS" = '/lan/192.168.1.1 127.0.0.1#7874' ]
+      writes=0 commits=0
       setup_dns '127.0.0.1#7874'
+      [ "$dns_unchanged_digest" = original ]
+      [ "$writes" -eq 0 ] && [ "$commits" -eq 0 ] || exit 1
       [ "$DNS_SERVERS" = '/lan/192.168.1.1 127.0.0.1#7874' ]
       ;;
   esac
@@ -161,6 +208,7 @@ if [ "${6:-false}" = true ]; then
   fi
   [ -f "$DNS_BACKUP_FILE" ]
   [ "$DNS_SERVERS" = "$5" ]
+  writes=0 commits=0
 fi
 restore_dnsmasq
 [ "$DNS_SERVERS" = "$5" ]
@@ -169,10 +217,17 @@ restore_dnsmasq
 [ ! -f "$DNS_BACKUP_FILE" ]
 if [ "${6:-false}" = true ]; then
   [ "$restart_attempts" -eq 2 ]
+  [ "$writes" -eq 0 ] && [ "$commits" -eq 0 ] || exit 1
 else
   [ "$restart_attempts" -eq 1 ]
 fi
 EOF
+
+for conflict in pending error unreadable late changed after; do
+    CONFLICT_ACTION=setup CONFLICT="$conflict" sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/empty" '192.0.2.2' false
+    printf 'CACHESIZE=150\nNORESOLV=0\nDNS_SERVER=127.0.0.1#7874\nDNS_SERVER_OWNED=1\n' > "$TEST_DIR/owned"
+    CONFLICT_ACTION=restore CONFLICT="$conflict" sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/owned" '127.0.0.1#7874' false
+done
 
 printf 'CACHESIZE=150\nNORESOLV=0\nDNS_SERVER=127.0.0.1#7874\nDNS_SERVER_OWNED=1\n' > "$TEST_DIR/backup"
 if sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/backup" '127.0.0.1#7874' true '' 2>/dev/null; then
@@ -231,6 +286,11 @@ for option in cachesize noresolv; do
 done
 TEST_UNSET_OPTIONS=true sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/setup-unset-options" \
 	'127.0.0.1#7874' false '127.0.0.1#7874' false true
+# Adding a conf-dir server would leave both old upstreams active. Check the
+# first takeover, an unchanged retry, failed restore restart and final retry.
+original='/lan/192.168.1.1 192.0.2.53 192.0.2.54'
+EXPECT_OWNED=1 sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/first-takeover" \
+    "$original" false "$original" true true
 sh "$TEST_DIR/test.sh" "$TEST_DIR/restore.sh" "$TEST_DIR/shared-wan" \
 	'/lan/192.168.1.1 127.0.0.1#1053 127.0.0.1#7874 /#/9.9.9.9 /*/9.9.9.10 /./9.9.9.11' false \
 	'/lan/192.168.1.1 127.0.0.1#1053 127.0.0.1#7874 /#/9.9.9.9 /*/9.9.9.10 /./9.9.9.11' true true
@@ -244,23 +304,23 @@ sed -n '/^dns_upstream_status() {/,/^}/p' "$CLASH_DIR/bin/clash-rules" |
 printf '%s\n' 'DNS_SERVER=127.0.0.1#7874' > "$TEST_DIR/status-backup"
 uci() {
     case "$3" in
-        *.server) printf '%s\n' "$servers" ;;
-        *.noresolv) [ -n "$noresolv" ] && printf '%s\n' "$noresolv" ;;
+        *.server) printf '%s\n' "$mock_servers" ;;
+        *.noresolv) [ -n "$mock_noresolv" ] && printf '%s\n' "$mock_noresolv" ;;
     esac
 }
-noresolv=1
+mock_noresolv=1
 for selector in /#/ '/*/' /./; do
-    servers="127.0.0.1#7874 ${selector}127.0.0.1#1053"
+    mock_servers="127.0.0.1#7874 ${selector}127.0.0.1#1053"
     [ "$(dns_upstream_status)" = competing-upstream ]
 done
-servers='127.0.0.1#7874 /lan/192.168.1.1'
+mock_servers='127.0.0.1#7874 /lan/192.168.1.1'
 [ -z "$(dns_upstream_status)" ]
-noresolv=
+mock_noresolv=
 [ "$(dns_upstream_status)" = system-resolver-enabled ]
-noresolv=0
-servers="$servers 9.9.9.9"
+mock_noresolv=0
+mock_servers="$mock_servers 9.9.9.9"
 [ "$(dns_upstream_status)" = 'competing-upstream
 system-resolver-enabled' ]
-noresolv=1
-servers='9.9.9.9'
+mock_noresolv=1
+mock_servers='9.9.9.9'
 [ "$(dns_upstream_status)" = managed-upstream-missing ]

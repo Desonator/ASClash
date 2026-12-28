@@ -2418,8 +2418,11 @@ msgstr "应用配置并重启服务"
 msgid "Checking service status"
 msgstr "检查服务状态"
 
-msgid "Checking the Fake-IP policy"
-msgstr "检查 Fake-IP 策略"
+msgid "Checking DNS and Fake-IP settings"
+msgstr "检查 DNS 和 Fake-IP 设置"
+
+msgid "DNS listener settings changed. Use Save & Restart core to apply them. Your draft is still in the editor."
+msgstr "DNS 监听设置已更改。请选择“保存并重启内核”以应用更改。草稿仍保留在编辑器中。"
 
 msgid "Saving the configuration"
 msgstr "保存配置"
@@ -3554,3 +3557,87 @@ msgstr "如何选择接口？"
 
 msgid "Entries: %s"
 msgstr "条目 · %s"
+
+msgid "Firewall plan"
+msgstr "防火墙计划"
+
+msgid "Full rebuild"
+msgstr "完整重建"
+
+msgid "Sets only"
+msgstr "仅更新集合"
+
+msgid "No rewrite"
+msgstr "无需重写"
+
+msgid "No active ASClash table"
+msgstr "没有活动的 ASClash 表"
+
+msgid "No saved rule snapshot"
+msgstr "没有已保存的规则快照"
+
+msgid "New rule structure unavailable"
+msgstr "无法确定新规则结构"
+
+msgid "Invalid rule snapshot"
+msgstr "规则快照无效"
+
+msgid "Generated rule structure changed"
+msgstr "生成的规则结构已更改"
+
+msgid "Could not read active rules"
+msgstr "无法读取当前规则"
+
+msgid "Active rules changed"
+msgstr "当前规则已更改"
+
+msgid "Set-only update unavailable"
+msgstr "无法仅更新集合"
+
+msgid "Policy routing not confirmed"
+msgstr "无法确认策略路由"
+
+msgid "Low available memory"
+msgstr "可用内存不足"
+
+msgid "Set contents changed"
+msgstr "集合内容已更改"
+
+msgid "Rules and sets match"
+msgstr "规则和集合一致"
+
+msgid "Saving ASClash settings…"
+msgstr "正在保存 ASClash 设置…"
+
+msgid "Validating the configuration…"
+msgstr "正在验证配置…"
+
+msgid "Preparing the previous package for recovery…"
+msgstr "正在准备用于回滚的旧版软件包…"
+
+msgid "Checking configuration and service state…"
+msgstr "正在检查配置和服务状态…"
+
+msgid "Restoring the previous ASClash version…"
+msgstr "正在恢复原来的 ASClash 版本…"
+
+msgid "Not enough free space for a safe update. No package was installed."
+msgstr "没有足够空间进行安全更新。未安装软件包。"
+
+msgid "Configuration check failed. Check YAML and the core before retrying."
+msgstr "配置验证失败。请检查 YAML 和内核后重试。"
+
+msgid "Cannot save the current settings or service state. Update cancelled."
+msgstr "无法保存设置或服务状态。已取消更新。"
+
+msgid "Settings or service state changed. Check them and retry."
+msgstr "设置或服务状态已变更。请检查后重试。"
+
+msgid "Cannot verify the previous package for recovery. Update cancelled."
+msgstr "无法验证用于回滚的软件包。已取消更新。"
+
+msgid "Update failed. The previous version and settings were restored."
+msgstr "更新失败。已恢复原来的版本和设置。"
+
+msgid "Automatic recovery failed. Check the system log and save the backup before rebooting."
+msgstr "自动回滚失败。请查看系统日志并在重启前保存备份。"

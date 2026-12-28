@@ -425,10 +425,16 @@ function parseListDiagnostics(text) {
 	};
 	for (const line of String(text || '').split(/\r?\n/).filter(Boolean)) {
 		const [kind, a, b, c, d] = line.split('|');
-		if (kind === 'timing') report.performance.timings.push({ stage: a, ms: Number(b) || 0, calls: Number(c) || 0, errors: Number(d) || 0 });
+		if (kind === 'timing') {
+			// A truncated record must never imply zero submission errors.
+			if (![b, c, d].every(value => /^\d+$/.test(value) && Number.isSafeInteger(Number(value))) ||
+				!Number(c) || Number(d) > Number(c)) continue;
+			report.performance.timings.push({ stage: a, ms: Number(b), calls: Number(c), errors: Number(d) });
+		}
 		else if (kind === 'cache') report.performance.cache.push({ stage: a, outcome: b, count: Number(c) || 0 });
 		else if (kind === 'subscription') report.performance.subscription[a] = { total: Number(b) || 0, unique: Number(c) || 0 };
-		else if (kind === 'nft') report.performance.nft.push(a);
+		else if (kind === 'nft' && /^[1-9]\d*$/.test(c) && Number.isSafeInteger(Number(c)))
+			report.performance.nft.push({ path: a, reason: b, count: Number(c) });
 		if (kind === 'cycle') report.cycle = { phase: a || 'unknown', time: Number(b) || 0, trigger: c || 'unknown' };
 		else if (kind === 'fakeip') report.fakeip = { ...report.fakeip, state: a || 'unknown', fallback: b === 'true' };
 		else if (kind === 'grouped') report.grouped = { ...report.grouped, state: a || 'unknown', fallback: b === 'true' };
@@ -447,10 +453,51 @@ function parseListDiagnostics(text) {
 	return report;
 }
 
+// Paths describe planner decisions. A full rebuild can still fail or be deferred.
+function firewallPlan(report) {
+	const paths = {
+		full: _('Full rebuild'), sets: _('Sets only'),
+		unchanged: _('No rewrite'), deferred: _('Deferred')
+	};
+	const reasons = {
+		'no-live-table': _('No active ASClash table'),
+		'missing-baseline': _('No saved rule snapshot'),
+		'missing-candidate-shape': _('New rule structure unavailable'),
+		'baseline-format': _('Invalid rule snapshot'),
+		'candidate-shape-changed': _('Generated rule structure changed'),
+		'live-read-failed': _('Could not read active rules'),
+		'live-shape-changed': _('Active rules changed'),
+		'set-plan-unsupported': _('Set-only update unavailable'),
+		'policy-routing-unconfirmed': _('Policy routing not confirmed'),
+		'low-memory': _('Low available memory'),
+		changed: _('Set contents changed'), identical: _('Rules and sets match')
+	};
+	return report.performance.nft.filter(row => Object.hasOwn(paths, row.path)).map(row =>
+		paths[row.path] + ' · ' + (Object.hasOwn(reasons, row.reason) ? reasons[row.reason] : _('Unknown')) +
+		(row.count > 1 ? ' × ' + row.count : ''));
+}
+
+function firewallPlanRows(report) {
+	const rows = firewallPlan(report);
+	if (!rows.length) return [];
+	return [E('div', { class: 'asc-firewall-plan' }, [
+		E('strong', {}, _('Firewall plan')),
+		...rows.map(label => E('div', {}, label))
+	])];
+}
+
 function lastListCycleResult(report) {
 	const { phase } = report.cycle;
 	if (phase === 'failed') return _('List update failed');
-	if (phase === 'deferred') return _('List refresh deferred');
+	if (phase === 'deferred') {
+		const { dns, provider_errors: files } = report.performance.subscription;
+		if (files && Number.isSafeInteger(files.total) && files.total > 0)
+			return _('Unreadable subscription files') + ': ' + files.total + ' · ' + _('Proxy IPs unchanged');
+		if (dns && Number.isSafeInteger(dns.total) && Number.isSafeInteger(dns.unique) &&
+			dns.unique > 0 && dns.unique <= dns.total)
+			return _('Subscription DNS failures') + ': ' + dns.unique + ' / ' + dns.total + ' · ' + _('Proxy IPs unchanged');
+		return _('List refresh deferred');
+	}
 	if (phase === 'timeout') return _('Provider wait timed out');
 	if (phase !== 'complete') return null;
 	const states = [report.fakeip.state, report.grouped.state];
@@ -460,9 +507,12 @@ function lastListCycleResult(report) {
 	if (states.includes('partial')) return _('Partially applied');
 	if (states.some(state => ['timeout', 'generated', 'not-applied'].includes(state)))
 		return _('Completed with warnings');
-	if (report.performance.timings.some(row => row.stage === 'firewall_nft_commit' && row.calls > 0 && !row.errors))
+	const commits = report.performance.timings.filter(row =>
+		row.stage === 'firewall_nft_commit' || row.stage === 'grouped_nft_atomic');
+	if (commits.some(row => row.errors > 0)) return _('Completed with warnings');
+	if (commits.some(row => row.calls > 0 && !row.errors))
 		return _('Firewall update applied');
-	if (report.performance.nft.includes('unchanged') && report.performance.nft.every(path => path === 'unchanged'))
+	if (report.performance.nft.length && report.performance.nft.every(row => row.path === 'unchanged'))
 		return _('Firewall rules unchanged');
 	return _('List check completed');
 }
@@ -624,6 +674,7 @@ function applyDiagnosticsCard(readApplication = async () => parseApplyDiagnostic
 				compactDate(startup.cycle.time), Object.hasOwn(states, startup.cycle.phase)
 					? statePill(...states[startup.cycle.phase]) : statePill('unknown')
 			]));
+			content.push(...firewallPlanRows(startup));
 			content.push(E('div', {}, startup.performance.timings.map(row => E('div', {},
 				performanceStageLabel(row.stage) + ': ' + _('%d ms · Calls: %d · Errors: %d').format(row.ms, row.calls, row.errors)))));
 		}
@@ -868,7 +919,7 @@ function maintenanceCard(light, changed) {
 		nodes.push(storage(data.usage));
 		if (data.history.length) nodes.push(E('details', { class: 'asc-history asc-fold' }, [
 			E('summary', {}, _('Operation log') + ' · ' + data.history.length),
-			...data.history.map(item => activity(item.action, item))
+			E('div', { class: 'asc-fold-body' }, data.history.map(item => activity(item.action, item)))
 		]));
 		body.replaceChildren(...nodes);
 		changed(tone);
@@ -1400,6 +1451,7 @@ return view.extend({
 			]),
 			detailsPane(_('Processing performance'), () => [
 						E('p', { 'class': 'cbi-section-descr' }, _('Last rule-list cycle. Timings include nested stages and must not be added together. Clock resolution: approximately 10 ms.')),
+						...firewallPlanRows(listDiagnostics),
 						!listDiagnostics.performance.timings.length && !listDiagnostics.performance.cache.length &&
 							!Object.keys(listDiagnostics.performance.subscription).length
 							? E('p', { class: 'cbi-section-descr' }, _('No timing data yet. Run a rule-list update to collect measurements.')) : null,
@@ -1519,7 +1571,7 @@ return view.extend({
 			: null;
 		const recovery = data.recovery || { state: 'unknown' };
 		const recoveryTone = recovery.state === 'error' ? 'error'
-			: ['waiting-wan', 'dns-fallback'].includes(recovery.state) ? 'warning'
+			: ['waiting-wan', 'retry-delay', 'dns-fallback'].includes(recovery.state) ? 'warning'
 			: recovery.state === 'monitoring' ? 'ok' : 'unknown';
 		const recoveryEvent = {
 			'dns-fallback': _('Switched DNS to dnsmasq'),
@@ -1622,7 +1674,8 @@ return view.extend({
 				label: routingOk && !conflict && (growing || externalOnly) ? _('Needs attention') : routingLabel, detail: modeLabel },
 			{ target: 'lists', title: _('Rule lists'), tone: listsState, label: listsStatus, detail: cycleResult },
 			{ target: 'events', title: _('Automatic recovery'), tone: recoveryTone, label: recoveryLabel,
-				detail: recovery.checkedAt ? _('Last recovery check: %s').format(compactDate(recovery.checkedAt)) : '' }
+				detail: recovery.retryAt ? _('Next startup attempt from %s').format(compactDate(recovery.retryAt))
+					: recovery.checkedAt ? _('Last recovery check: %s').format(compactDate(recovery.checkedAt)) : '' }
 		];
 		const priorities = E('div', { class: 'asc-priorities' }, [
 			actionable.length ? E('ul', { class: 'asclash-diagnostics-attention' },
@@ -1875,6 +1928,7 @@ return view.extend({
 				.asc-diag-group.asc-fold > summary::after { margin-inline-start:4px; }
 				.asclash-diagnostics .asc-diag-group > :not(summary) { padding:12px 14px;margin:0; }
 				.asc-list-cycle { display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px;margin:10px 0; }
+				.asc-firewall-plan { margin:8px 0;padding:8px 12px;border-inline-start:3px solid var(--asc-accent);background:var(--asc-band);overflow-wrap:anywhere; }
 				.asc-list-cycle small { color:var(--asc-muted);font-size:var(--asc-caption-size); }
 				@container as-diag (max-width:640px) {
 					.asc-list-cycle { display:grid;gap:4px; }
@@ -1894,6 +1948,27 @@ return view.extend({
 					#asclash-operations .asclash-diagnostics-row { display:grid;gap:4px;justify-items:start; }
 				}
 				.asc-diag-group[hidden] { display:none; }
+				.asclash-route-sample {
+					display:grid; grid-template-columns:minmax(0,1fr); gap:5px;
+					margin:12px 0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
+				}
+				.asclash-route-sample > [data-tone=info] {
+					justify-self:start; white-space:normal; max-width:100%; box-sizing:border-box;
+					padding:5px 9px; border-radius:5px; line-height:1.45;
+				}
+				.asclash-route-sample > small { color:var(--diag-muted); line-height:1.5; }
+				#asclash-diag-maintenance .asc-history > .asc-fold-body { padding:0 14px; }
+				#asclash-diag-maintenance .asc-history .asc-operation:first-child { border-top:0; }
+				#asclash-diag-maintenance .asc-history .asc-operation > * { min-width:0; overflow-wrap:anywhere; }
+				@container as-diag (min-width:601px) {
+					#asclash-diag-maintenance .asc-history .asc-operation {
+						grid-template-columns:minmax(0,1fr) auto; gap:4px 16px; align-items:baseline;
+					}
+					#asclash-diag-maintenance .asc-history .asc-operation > :nth-child(2) {
+						justify-self:end; font-variant-numeric:tabular-nums;
+					}
+					#asclash-diag-maintenance .asc-history .asc-operation > :nth-child(n+3) { grid-column:1/-1; }
+				}
 				#asclash-diag-maintenance .asc-operations {
 					display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:12px;
 				}

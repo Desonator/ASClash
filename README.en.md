@@ -31,7 +31,9 @@ Your `config.yaml` determines what happens to connections that reach Mihomo. Dev
 
 Check `grep '^DISTRIB_ARCH=' /etc/openwrt_release`. No packages are built for other MIPS variants. The `legacy/go` installer on all architectures and the `main` installer on `mipsel_24kc` require release `v4.9.1.5`. If unavailable, installation stops without switching versions. Never substitute another architecture.
 
-If an older updater missed the final Go package, download it from the link above and install it manually. Back up your configuration before upgrading from Go to Rust. The built-in app updater keeps the installed Mihomo core. The script below installs both the application and the core.
+[Release notes for v4.10.0.0](docs/releases/v4.10.0.0.md) · [Final Go packages](https://github.com/Desonator/ASClash/releases/tag/v4.9.1.5)
+
+**Upgrading from Go.** The tested path starts at 4.9.1.5. This release does not become Latest. If you need it, install the matching package from its release page. On supported architectures, once 4.10.0.0 is Latest, use the Status page in LuCI to update the app and keep your installed core. On `mipsel_24kc`, stay on 4.9.1.5. The installer below also installs the core.
 
 ## Quick start
 
@@ -313,6 +315,16 @@ Public GitHub file links include `blob`, `raw` and supported GitHub links throug
 
 #### Client DNS and WAN DNS
 
+Finish editing DHCP and DNS in OpenWrt before starting, restarting or stopping ASClash. If the shared UCI queue contains pending `dhcp` changes, ASClash stops the DNS handoff and logs a warning. Review the edits, apply or discard them in OpenWrt and retry the operation. Keep `/opt/clash/.dns_backup` for recovery.
+
+When applying unchanged settings again, ASClash keeps dnsmasq running if the `dhcp` checksum, port, PID and process start time match a previously confirmed restart. It repeats TCP and UDP DNS checks and verifies name resolution. During a normal core restart, switching to the original DNS and back still requires dnsmasq restarts when settings change.
+
+ASClash stages its edits in a private temporary directory, rechecks the committed DHCP file before writing and skips the commit if all values already match. These checks do not lock other programs. Avoid concurrent DHCP commits. If a previous dnsmasq restart failed, retrying restoration still checks the service even when settings match.
+
+Avoid adding a manual Mihomo `server=` entry to the main dnsmasq `conf-dir`. An existing general upstream can still receive queries. A duplicate `cache-size` can prevent startup. ASClash restores the saved settings through UCI on shutdown. Removing a configuration snippet and sending `SIGHUP` alone does not restore them.
+
+During a proxy IP refresh, `nslookup` can exit successfully without addresses, for example after a truncated DNS reply. In that case, if system tools find no IPv4 address, ASClash retries through its built-in helper using the system resolver with a timeout. Fake-IP addresses are excluded. Incomplete results leave the previous cache and active proxy IPs intact. **Diagnostics → Rule lists** shows the number of DNS failures out of all domains checked or the number of subscription files that could not be read.
+
 Forced DNS sends ordinary DNS requests from managed clients through the router, including requests from devices configured with another IPv4 resolver. A separate setting can block DoT, DoQ or both on port 853. Direct-access devices are exempt from this block.
 
 WAN DNS provides a local address for reaching WAN resolvers. The same DNS service handles direct-access devices. To use it from Mihomo, add the listener address to the relevant part of your YAML. Diagnostics shows listener status, upstream servers and the result of a test query.
@@ -480,6 +492,20 @@ The [downloader](luci-app-asclash/src/helper/src/source.rs) uses the profile in 
 
 ### Diagnostics and performance
 
+Under **Diagnostics → Rule lists → Processing performance** and in the last startup profile, **Firewall plan** explains the choice of a full rebuild, a set update or no rewrite. A multiplier counts identical decisions in this cycle. Check the cycle status and submission errors for the actual outcome. The panel stays hidden when the report has no plan.
+
+Developers can run `sh tests/test-wan-provider-hotplug.sh --benchmark` on Linux with the branch toolchain. The fixture simulates an HTTP provider failure followed by ten `ifupdate` events. It uses real delays and mock API and network commands. It measures the return from `ifup` and the completion log separately. Two seconds after the burst it counts additional WAN exclusion checks, including those that leave nftables unchanged.
+
+#### When WAN connects
+
+OpenWrt can process subsequent network events while ASClash waits for the route to settle and updates providers in the background. On a normal `ifup`, the worker waits 10 seconds. If the route arrives later, an `ifupdate` event can resume the update. WAN exclusions and fallback DNS are checked independently of provider updates.
+
+For ordinary WAN and LAN `ifupdate` bursts, ASClash checks WAN exclusions immediately. If more events arrive during the check or within one second afterwards, it checks again using the current state of all interfaces. Interface shutdown, WAN route loss and failover bypass this queue. DNS and TUN recovery remain independent.
+
+When refreshing interception and DNS exclusions, ASClash uses one snapshot of the IPv4 default routes. Before retiring an old WAN exclusion for a device reassigned to LAN, it checks the OpenWrt interface role and verifies the IPv4 address in Linux. If LAN data is unavailable or the address is missing, existing exclusions remain in place. A new WAN can still receive protection based on its live route. If routes change during the check or confirmation is pending, the event handler retries once after one second while the same core is running.
+
+Returning from `ifup` does not mean the lists are ready. Look for `clash-hotplug` in the system log. Before each new API request and local list update, the worker checks the uplink and core process and stops if its context is stale.
+
 #### Diagnostics and reliable rule refresh
 
 LuCI shows whether the service is running, whether the API responds, and whether the live firewall, routes and interfaces match the selected mode. The interception badge reflects observed LAN traffic. Diagnostics also reports DNS, bypass and the most recent rule-list cycle. The log provides details about failures and the last startup.
@@ -517,6 +543,8 @@ In **DNS listener checks**, select **Test DNS from the router**. ASClash queries
 **External DNS** shows the result of fresh TXT and SOA queries with randomized names. A resolver policy that rejects these lookups can give an inconclusive result. Diagnostics does not query the servers in the dnsmasq backup directly.
 
 After automatic failover to dnsmasq, ASClash checks external resolution. Diagnostics warns if verification fails. The watchdog retries and can restore forwarding to the core once it recovers.
+
+If boot or a manual start fails because upstream DNS is confirmed unavailable, ASClash waits for a WAN route after a safe shutdown. WAN events and the one-minute watchdog share one pending retry. The first automatic attempt is eligible as soon as a route is available. Repeated DNS failures delay the next attempt by 1, 2, 4 and then 5 minutes. A changed default route or WAN IPv4 address allows an earlier retry. **Diagnostics → Automatic recovery** shows when the next attempt becomes eligible. It runs on a WAN event or the next watchdog check. Manual start is immediate and stopping cancels retries. These delays do not affect live DNS recovery or emergency removal of interception.
 
 Open **Last configuration application** to see the recorded operation result, the latest firewall startup timings and the list status when it can be confirmed for that operation.
 
@@ -675,7 +703,8 @@ LuCI controls the OpenWrt service through `/etc/init.d/clash`. Published package
 ### Sources and package releases
 
 - Rust lives in `main` (`luci-app-asclash/src/helper/`), Go in `legacy/go` (`luci-app-asclash/src/cidr-intersect/`). Check out a release tag to reproduce a build.
-- Publish `v4.9.1.5` from `legacy/go` with four IPKs and four APKs. This release leaves Latest unchanged. Verify both `mipsel_24kc` packages. Stable Rust releases from `main` provide three IPKs and three APKs and update Latest.
+- Publish `v4.9.1.5` from `legacy/go` with four IPKs and four APKs. This release leaves Latest unchanged. Verify both `mipsel_24kc` packages. Stable Rust releases from `main` provide three IPKs and three APKs and update Latest. Before publishing Rust, verify that GitHub lists all eight Go files with SHA-256 digests. The updater needs a matching recovery package.
+- Release descriptions live in `docs/releases/<tag>.md`. The first line must match `## ASClash <tag>`.
 - Checks and builds run without publishing by default. To publish, manually enable `publish` in GitHub Actions and set `release-tag` to `v<PKG_VERSION>`. The updater selects GitHub release assets independently of branch names.
 
 </details>
@@ -690,6 +719,12 @@ The Rust helper `asclash-helper` reads the firewall projection of the configurat
 On a full start, the service validates the configuration, prepares the firewall and launches Mihomo through procd. It then verifies listeners and routes and points dnsmasq at the ready DNS listener. Providers that appear after the core launches are handled by a separate background cycle.
 
 The complete `inet clash` policy and required `fw4` hooks are submitted in a single transaction. ASClash can update just the sets when safe and rebuilds the complete policy when necessary. A parse, generation or transaction error stops the update. If a provider is unavailable, ASClash retains the last complete set when present. Diagnostics shows the latest cycle, including cache hits and nested timings. Nested timings should not be added together.
+
+A restart or grouped rule update can keep the live firewall when only IPv4 address lifetimes have counted down. For each affected address, positive `valid_lft` and `preferred_lft` values must decrease equally and agree with elapsed time within one second. ASClash restores the previous lifetimes in a copy of the live snapshot and verifies its checksum. The remaining checks for rules, routes and sources still apply.
+
+The temporary file `/tmp/clash/grouped-refresh-policy.timers` stores the sample time, row numbers and lifetimes without IP addresses. Lease extensions, transitions to zero or `forever`, and changes to addresses, flags or routes do not qualify. If lifetimes differ and evidence is missing, ASClash uses the full path. The debug log identifies a successful comparison as `address lifetime countdown`.
+
+On a full debug startup, ASClash records checksums in `/tmp/clash/grouped-refresh-policy.deps` if list sources can be confirmed. On a subsequent debug restart check, `Restart dependencies` reports source and runtime YAML plus settings (`yaml`), helper binary (`helper`), core binary (`core`), list sources (`lists`) and firewall policy (`policy`). Each field reports `same`, `changed` or `unknown` for insufficient evidence. The value `policy=countdown` denotes a verified IPv4 lifetime countdown. Lists and firewall policy use the last confirmed snapshot. Matching core bytes never bypass YAML validation by the core. Reading binaries adds debug overhead. Normal operation skips the extra checksums.
 
 A regular restart can keep the current firewall policy and dnsmasq when the configuration and live state pass reuse checks. A full `stop` restores DNS and removes ASClash rules.
 
@@ -714,7 +749,7 @@ Operation history in RAM is cleared on reboot. When a reference digest is availa
 
 **App updates:** check for an update on the Status tab and install it there, or download the matching IPK/APK from Releases. **Core updates:** on the same tab, select a source and download the matching core. The auto-installer can update both components in one run.
 
-Before upgrading, refresh the package index with `opkg update` on 24.10 or `apk update` on 25.12. The built-in updater delegates installation of the package and its dependencies to the package manager. On 24.10, the service may briefly restart during installation.
+On 24.10, refresh the package index with `opkg update` and allow for a brief service restart. On 25.12, the installer and built-in updater first check whether APK can install the local file offline. If dependencies are missing, make sure your firmware repositories are available and refresh the index with `apk update`. The updater still needs GitHub access to download the new and recovery packages.
 
 Before upgrading, back up `/opt/clash/config.yaml`, `/opt/clash/settings` and custom lists in `/opt/clash/lst/`. If your configuration or dashboard uses symbolic links, back up their targets too. For a custom core, check that a build is available for your architecture and that it supports the APIs you use.
 
@@ -760,3 +795,17 @@ To uninstall, use `opkg remove luci-app-asclash` or `apk del luci-app-asclash`. 
 ASClash is a fork of [SSClash by ZeroChaos](https://github.com/zerolabnet/SSClash), maintained by [Desonator](https://github.com/Desonator). Licensed under GNU GPL v2.
 
 [Back to top ↑](#asclash-for-openwrt)
+
+## ASClash package updates in LuCI
+
+With a core installed, ASClash validates a copy of config.yaml and checks firewall preparation before installation. A failure stops the upgrade before package replacement.
+
+The updater records service and boot state and copies YAML, settings, profile and source drafts into a private directory under /tmp. Retry if the inputs changed during validation.
+
+After installation, ASClash checks the version, configuration and prior service state. A running core must have ready listeners, valid routing and a stable PID. The boot setting is preserved separately.
+
+Version changes require a published package matching the installed revision with SHA-256. Free space is checked before replacement. Failed checks trigger recovery of the previous package and saved files. If recovery fails, the system log identifies the private backup. Save it before rebooting. This does not protect against power loss.
+
+The Status page shows preparation, service checks and recovery. Successful rollback leaves the previous release installed. Check the system log before retrying a failed recovery.
+
+A manually stopped service stays stopped independently of its boot setting. Automatic IPK recovery permits a downgrade only for the verified recovery package. Regular LuCI updates do not force downgrades.

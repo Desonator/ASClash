@@ -13,6 +13,9 @@ sed -n -e '/^restart_dnsmasq() {/,/^}/p' \
 . "$work/functions"
 
 DNS_BACKUP_FILE="$work/backup"
+DNS_RESTART_STATE="$work/confirmed"
+committed_dhcp_fingerprint() { echo original; }
+dns_uci_clean() { return 0; }
 CLASH_DIR="$work"
 mkdir -p "$CLASH_DIR/lib"
 sed -n -e '/^dnsmasq_option_is_absent() {/,/^}/p' -e '/^dnsmasq_read_option() {/,/^}/p' \
@@ -39,7 +42,7 @@ wait_for_main_dnsmasq() {
 target=127.0.0.1#7874
 asclash_dns_core_pid() { printf '%s\n' 42; }
 expected() {
-    printf '%s\n' "setup $target" 'dnsmasq restart' 'ready check-upstream' \
+    printf '%s\n' "setup $target" 'dnsmasq reload' 'ready check-upstream' \
         "readback $target" "$@" > "$work/expected"
     cmp "$work/expected" "$work/calls"
     : > "$work/calls"
@@ -138,7 +141,8 @@ expected restore stop
 )
 : > "$work/calls"
 if VERIFY_RC=1 complete_clash_start; then exit 1; fi
-printf '%s\n' "setup $target" 'dnsmasq restart' 'ready check-upstream' stop > "$work/expected"
+printf '%s\n' "setup $target" 'dnsmasq reload' 'ready check-upstream' \
+    'dnsmasq restart' 'ready check-upstream' stop > "$work/expected"
 cmp "$work/expected" "$work/calls"
 : > "$work/calls"
 [ ! -e "$DNS_COLD_RETRY" ]

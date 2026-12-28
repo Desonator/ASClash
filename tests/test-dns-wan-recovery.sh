@@ -7,6 +7,7 @@ init="$root/luci-app-asclash/rootfs/etc/init.d/clash"
 sed -n -e '/^complete_clash_start() {/,/^}/p' -e '/^activate_clash_dns() {/,/^}/p' \
     -e '/^report_clash_startup() {/,/^}/p' \
     -e '/^clash_procd_has_no_instances() {/,/^}/p' \
+    -e '/^cold_retry_[a-z_]*() {/,/^}/p' \
     -e '/^recover_wan() {/,/^}/p' -e '/^recover_core() {/,/^}/p' -e '/^recover_watch_check() {/,/^}/p' \
     -e '/^verify_fallback_dns() {/,/^}/p' -e '/^recover_running_dns() {/,/^}/p' -e '/^dns_health_record() (/,/^)/p' \
     -e '/^dnsmasq_settings_fingerprint() {/,/^}/p' -e '/^committed_dhcp_fingerprint() {/,/^}/p' "$init" |
@@ -38,7 +39,7 @@ stop() { record stop; rm -f "$DNS_COLD_RETRY" "$DNS_HEALTH_FILE"; }
 start() { [ "$locked" = true ]; record start; }
 procd_lock() { locked=true; }
 ip() { printf '%s\n' "$route"; }
-ubus() { printf '%s\n' "$registration"; }
+ubus() { echo call >> "$work/procd-reads"; printf '%s\n' "$registration"; }
 uci() {
     if [ "$*" = '-q changes dhcp' ]; then
         [ -z "${test_staged_changes:-}" ] || printf '%s\n' "$test_staged_changes"
@@ -110,8 +111,11 @@ recover_wan
 recover_wan
 [ ! -e "$DNS_COLD_RETRY" ]
 expect_calls stop start
+grep -Eq '\|monitoring\|[0-9]+\|wan-retry$' "$RECOVERY_STATUS_FILE"
+rm -f "$RECOVERY_STATUS_FILE"
 
 # A lost ifup is also picked up on the next watch check once the route exists.
+: > "$work/procd-reads"
 action=start
 ! complete_clash_start
 action=recover_core
@@ -123,6 +127,65 @@ route='default via 192.0.2.1 dev wan0'
 recover_core watch
 grep -Eq '^[0-9]+\|monitoring\|[0-9]+\|wan-retry$' "$RECOVERY_STATUS_FILE"
 [ ! -e "$DNS_COLD_RETRY" ]
+[ "$(wc -l < "$work/procd-reads")" -eq 2 ]
+
+# A burst of WAN events and the timer share a monotonic deadline. Only
+# confirmed upstream failures after successful cleanup may rearm it.
+(
+    now_tick=100
+    provider_wait_uptime() { echo "$now_tick"; }
+    address=192.0.2.10
+    ip() {
+        case "$*" in
+            *addr*) echo "2: wan0 inet $address/24 scope global wan0 valid_lft ${lease:-60}sec" ;;
+            *) echo "$route" ;;
+        esac
+    }
+    start() { echo start >> "$work/attempts"; complete_clash_start; }
+    action=recover_core
+    probe=2
+    : > "$DNS_COLD_RETRY"
+    for delay in 60 120 240 300 300; do
+        : > "$work/attempts"
+        recover_core watch || :
+        [ "$(wc -l < "$work/attempts")" -eq 1 ]
+        [ -s "$DNS_COLD_RETRY" ]
+        grep -Eq "\\|retry-delay\\|.*\\|$delay\$" "$RECOVERY_STATUS_FILE"
+        now_tick=$((now_tick + delay - 1))
+        cp "$RECOVERY_STATUS_FILE" "$work/before-hotplug"
+        lease=5 action=recover_wan recover_wan
+        cmp "$work/before-hotplug" "$RECOVERY_STATUS_FILE"
+        recover_core watch
+        [ "$(wc -l < "$work/attempts")" -eq 1 ]
+        if [ "$delay" != 300 ] || [ "${capped:-false}" = false ]; then
+            now_tick=$((now_tick + 1))
+        fi
+        if [ "$delay" = 300 ]; then capped=true; fi
+    done
+    address=192.0.2.11
+    action=recover_wan recover_wan || :
+    grep -Eq '\|retry-delay\|.*\|60$' "$RECOVERY_STATUS_FILE"
+    route='default via 192.0.2.2 dev wan0'
+    recover_core watch || :
+    [ "$(wc -l < "$work/attempts")" -eq 3 ]
+    now_tick=$((now_tick + 60))
+    probe=1
+    recover_core watch || :
+    [ ! -e "$DNS_COLD_RETRY" ]
+    recover_wan
+    [ "$(wc -l < "$work/attempts")" -eq 4 ]
+    # A successful retry disarms both triggers and removes the stale delay.
+    probe=2
+    : > "$DNS_COLD_RETRY"
+    recover_core watch || :
+    now_tick=$((now_tick + 60))
+    start() { echo start >> "$work/attempts"; }
+    action=recover_wan recover_wan
+    [ ! -e "$DNS_COLD_RETRY" ]
+    grep -Eq '\|monitoring\|[0-9]+\|wan-retry$' "$RECOVERY_STATUS_FILE"
+    action=recover_wan recover_wan
+    [ "$(wc -l < "$work/attempts")" -eq 6 ]
+)
 
 # Bad/missing sockets and user-triggered reload failures must not arm a retry.
 action=boot

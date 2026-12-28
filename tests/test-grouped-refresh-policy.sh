@@ -5,14 +5,22 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rules="$root/luci-app-asclash/rootfs/opt/clash/bin/clash-rules"
 sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
+    -e '/^profile_now_ms() {/,/^}/p' \
+    -e '/^capture_address_timers() (/,/^)/p' \
+    -e '/^address_countdown_matches() (/,/^)/p' \
     -e '/^capture_grouped_refresh_policy() (/,/^)/p' \
     -e '/^changed_firewall_policy_components() {/,/^}/p' \
     -e '/^restart_reuse_policy_view() {/,/^}/p' \
+    -e '/^capture_restart_dependencies() (/,/^)/p' \
+    -e '/^report_restart_dependencies() (/,/^)/p' \
     -e '/^core_listeners_ready() {/,/^}/p' \
     -e '/^remember_grouped_refresh_policy() {/,/^}/p' \
     -e '/^confirm_start_dns_policy() (/,/^)/p' \
     -e '/^check_restart_reuse_shadow() (/,/^)/p' "$rules" |
     sed -e "s@/tmp/clash/.grouped-policy@$work/.grouped-policy@g" \
+        -e "s@/opt/clash/config.yaml@$work/original.yaml@g" \
+        -e "s@/opt/clash/bin/clash@$work/core@g" \
+        -e "s@/tmp/clash/.meow-runtime.yaml@$work/meow.yaml@g" \
         -e "s@/opt/clash/lib/asclash-helper@$work/core-listener-probe@g" \
         -e "s@/tmp/clash/.restart-shadow@$work/.restart-shadow@g" > "$work/functions"
 . "$work/functions"
@@ -42,7 +50,7 @@ capture_live_grouped_evidence() {
 }
 ASCLASH_OPERATION_LOCK_HELD=true
 CLASH_RULES_UPDATE_LOCK="$work/lock"
-profile_now_ms() { printf '%s\n' 0; }
+profile_now_ms() { printf '%s\n' "${TEST_MS:-10000}"; }
 acquire_update_lock() { mkdir "$CLASH_RULES_UPDATE_LOCK"; }
 msg() { printf '%s\n' "$*"; }
 capture_grouped_refresh_policy > "$work/baseline"
@@ -110,16 +118,17 @@ ip() {
             [ "${TUN_GONE:-0}" -eq 1 ] || printf '18: clash-tun: UP\n'
             ;;
         '-o -4 addr show')
-            printf '2: br-lan inet 192.0.2.1/24\n'
+            printf '2: br-lan inet %s/24 scope global %s valid_lft %s preferred_lft %s\n' \
+                "${TEST_IP:-192.0.2.1}" "${TEST_FLAGS:-dynamic}" "${VALID:-600sec}" "${PREFERRED:-500sec}"
             [ "${TUN_GONE:-0}" -eq 1 ] || printf '18: clash-tun inet 198.18.0.1/30\n'
             ;;
         '-4 route show table all')
             printf 'default via %s dev pppoe-wan\n' "${WAN_GATEWAY:-192.0.2.254}"
-            if [ "$mode" = mixed ]; then
+            if [ "$fixture_mode" = mixed ]; then
                 printf 'local default dev lo table 100 scope host\n'
             fi
             if [ "${TUN_GONE:-0}" -eq 1 ]; then
-                case "$mode" in
+                case "$fixture_mode" in
                     tun) printf 'local default dev lo table 100 scope host\n' ;;
                     *) printf 'unreachable default table 101\n' ;;
                 esac
@@ -134,7 +143,7 @@ ip() {
                 printf 'unreachable default table %s proto static metric 42760\n' "$TUN_TABLE"
             fi
             if [ "${FOREIGN_FALLBACK:-0}" -eq 1 ]; then
-                case "$mode" in
+                case "$fixture_mode" in
                     tun) printf 'unreachable default table 101\n' ;;
                     redirect_tun) printf 'local default dev lo table 100 scope host\n' ;;
                 esac
@@ -143,15 +152,121 @@ ip() {
         *) printf '%s\n' "$*" ;;
     esac
 }
-for mode in mixed redirect_tun tun; do
-    printf 'PROXY_MODE=%s\n' "$mode" > "$SETTINGS_FILE"
-    case "$mode" in tun) TUN_TABLE=100 ;; *) TUN_TABLE=101 ;; esac
+for fixture_mode in tproxy redirect_tproxy mixed redirect_tun tun; do
+    printf 'PROXY_MODE=%s\n' "$fixture_mode" > "$SETTINGS_FILE"
+    case "$fixture_mode" in tun) TUN_TABLE=100 ;; *) TUN_TABLE=101 ;; esac
+    ASCLASH_LOG_LEVEL=info remember_grouped_refresh_policy
+    [ -s "$GROUPED_REFRESH_POLICY_FILE.timers" ]
+    TEST_MS=11000 VALID=599sec PREFERRED=499sec check_restart_reuse_shadow true > "$work/result"
+    grep -Fq 'candidate (address lifetime countdown)' "$work/result"
+    if TEST_MS=11000 VALID=601sec PREFERRED=501sec check_restart_reuse_shadow true >/dev/null; then exit 1; fi
+    if TEST_MS=11000 VALID=550sec PREFERRED=450sec check_restart_reuse_shadow true >/dev/null; then exit 1; fi
+    cp "$GROUPED_REFRESH_POLICY_FILE" "$work/strict"
+    ASCLASH_LOG_LEVEL=debug
+    remember_grouped_refresh_policy
+    cmp "$work/strict" "$GROUPED_REFRESH_POLICY_FILE"
+    TEST_MS=11000 VALID=599sec PREFERRED=499sec check_restart_reuse_shadow true > "$work/result"
+    grep -Fq 'candidate (address lifetime countdown)' "$work/result"
+    for change in TEST_MS=9000 TEST_MS=40000 VALID=601sec VALID=598sec VALID=0sec PREFERRED=0sec VALID=forever VALID=bad TEST_IP=192.0.2.2 TEST_FLAGS=deprecated WAN_GATEWAY=192.0.2.250 NFT_REVISION=2 TEST_REUSE_SOURCES=changed; do
+        (
+            TEST_MS=11000 VALID=599sec PREFERRED=499sec
+            export "$change"
+            if check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+            grep -q 'full apply' "$work/result"
+        )
+    done
+    printf 'stale\n' > "$GROUPED_REFRESH_POLICY_FILE.timers"
+    if TEST_MS=11000 VALID=599sec PREFERRED=499sec check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    check_restart_reuse_shadow true >/dev/null
+    # After a confirmed grouped update the new raw hashes and timer sample
+    # must advance together, including the restart view without the TUN.
+    TEST_MS=11000 VALID=599sec PREFERRED=499sec capture_grouped_refresh_policy "" "" "$work/verified" "$work/sample" > "$work/new-policy"
+    remember_grouped_refresh_policy "$work/verified" "$work/new-policy" "" "$work/sample"
+    grep -qx 'lft-v1 11000' "$GROUPED_REFRESH_POLICY_FILE.timers"
+    TEST_MS=12000 VALID=598sec PREFERRED=498sec check_restart_reuse_shadow true >/dev/null
+    case "$fixture_mode" in
+        mixed|tun|redirect_tun) TUN_GONE=1 TEST_MS=12000 VALID=598sec PREFERRED=498sec check_restart_reuse_shadow true >/dev/null ;;
+    esac
+done
+# The dependency report must not turn a strict rejection into acceptance
+# or reject a previously eligible firewall reuse just because the core changed.
+(
+    fixture_mode=tproxy
+    for name in grouped_provider_hashes attach_grouped_provider_hashes firewall_provider_content_rows capture_restart_reuse_provider_rows; do
+        sed -n "/^$name() {/,/^}/p" "$rules"
+    done > "$work/providers.sh"
+    . "$work/providers.sh"
+    get_providers_base_dir() { echo "$work"; }
+    extract_rule_providers() { printf '%s\n' 'first|ipcidr|file|one' 'second|ipcidr|file|two'; }
+    capture_restart_reuse_sources() { capture_restart_reuse_provider_rows; }
+    printf '192.0.2.0/24\n' > "$work/one"
+    printf '198.51.100.0/24\n' > "$work/two"
+    printf 'PROXY_MODE=tproxy\n' > "$SETTINGS_FILE"
+    printf 'private-source\n' > "$work/original.yaml"
+    printf 'binary-v1\n' > "$work/core"
+    printf 'helper-v1\n' > "$work/core-listener-probe"
+    chmod +x "$work/core" "$work/core-listener-probe"
+    startup_profile=true
+    ASCLASH_LOG_LEVEL=debug
+    remember_grouped_refresh_policy
+    check_restart_reuse_shadow true > "$work/result"
+    grep -Fq 'yaml=same helper=same core=same lists=same policy=same' "$work/result"
+    for file in original.yaml core core-listener-probe; do
+        cp "$work/$file" "$work/saved"
+        printf 'replacement\n' > "$work/$file"
+        check_restart_reuse_shadow true > "$work/result"
+        case "$file" in original.yaml) key=yaml ;; core) key=core ;; *) key=helper ;; esac
+        grep -Fq "$key=changed" "$work/result"
+        mv "$work/saved" "$work/$file"
+    done
+    printf 'meow runtime\n' > "$work/meow.yaml"
+    check_restart_reuse_shadow true > "$work/result"
+    grep -Fq 'yaml=changed' "$work/result"
+    rm "$work/meow.yaml"
+    chmod -x "$work/core"
+    check_restart_reuse_shadow true > "$work/result"
+    grep -Fq 'core=unknown' "$work/result"
+    chmod +x "$work/core"
+    cp "$CONFIG_FILE" "$work/config.saved"
+    printf 'different effective YAML\n' > "$CONFIG_FILE"
+    if check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'yaml=changed' "$work/result"
+    mv "$work/config.saved" "$CONFIG_FILE"
+    printf '192.0.2.0/25\n' > "$work/one"
+    if check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'lists=changed policy=same' "$work/result"
+    if NFT_REVISION=2 check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'lists=changed policy=changed' "$work/result"
+    rm "$work/one"
+    if check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'lists=unknown policy=same' "$work/result"
+    printf '192.0.2.0/24\n' > "$work/one"
+    if NFT_REVISION=2 check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'lists=same policy=changed' "$work/result"
+    if MISSING_JUMP=1 check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'policy=unknown' "$work/result"
+    printf 'PROXY_MODE=tun\n' > "$SETTINGS_FILE"
+    if check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'yaml=changed' "$work/result"
+    printf 'PROXY_MODE=tproxy\n' > "$SETTINGS_FILE"
+    if grep -q 'private-source' "$GROUPED_REFRESH_POLICY_FILE.deps" "$work/result"; then exit 1; fi
+    printf 'truncated\n' > "$GROUPED_REFRESH_POLICY_FILE.deps"
+    check_restart_reuse_shadow true > "$work/result"
+    grep -Fq 'yaml=unknown helper=unknown core=unknown' "$work/result"
+    ASCLASH_LOG_LEVEL=info remember_grouped_refresh_policy
+    [ ! -e "$GROUPED_REFRESH_POLICY_FILE.deps" ]
+    rm "$work/core-listener-probe"
+)
+ASCLASH_LOG_LEVEL=info
+for fixture_mode in mixed redirect_tun tun; do
+    printf 'PROXY_MODE=%s\n' "$fixture_mode" > "$SETTINGS_FILE"
+    case "$fixture_mode" in tun) TUN_TABLE=100 ;; *) TUN_TABLE=101 ;; esac
     remember_grouped_refresh_policy
     TUN_GONE=1 check_restart_reuse_shadow true | grep -Fq 'candidate (sources and live policy match)'
     TUN_GONE=1 WAN_GATEWAY=192.0.2.250 check_restart_reuse_shadow | grep -Fq 'live policy changed: restart-routes'
     if TUN_GONE=1 FOREIGN_DEFAULT=1 check_restart_reuse_shadow true >/dev/null; then exit 1; fi
     FOREIGN_GUARD=1 check_restart_reuse_shadow | grep -Fq 'live policy changed: restart-routes'
-    if [ "$mode" != mixed ]; then
+    if [ "$fixture_mode" != mixed ]; then
         FOREIGN_FALLBACK=1 check_restart_reuse_shadow | grep -Fq 'live policy changed: restart-routes'
     fi
 done
@@ -169,6 +284,24 @@ unshare -Urn sh -eu -c '
     ip link set clash-tun up
     ip route add default dev clash-tun table 100
     ip -4 rule add pref 1000 fwmark 0x1 table 100
+
+    # Use real kernel lifetimes and real ip -o formatting, including the
+    # backslash separating the lifetime fields from the address line.
+    GROUPED_REFRESH_POLICY_FILE="$1/kernel-policy"
+    ip link add lease0 type dummy
+    ip link set lease0 up
+    ip addr add 192.0.2.1/24 dev lease0 valid_lft 600 preferred_lft 500
+    ip addr add 198.51.100.1/24 dev lease0 valid_lft 900 preferred_lft 800
+    capture_grouped_refresh_policy "" "" "" "$GROUPED_REFRESH_POLICY_FILE.timers" > "$GROUPED_REFRESH_POLICY_FILE"
+    sleep 2
+    capture_grouped_refresh_policy "" "" "" "$1/timers" "$1" > "$1/current"
+    components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$1/current")
+    [ "$components" = addresses,restart-addresses ]
+    address_countdown_matches "$components" "$GROUPED_REFRESH_POLICY_FILE" "$1/current" "$1"
+    ip addr change 192.0.2.1/24 dev lease0 valid_lft 700 preferred_lft 600
+    capture_grouped_refresh_policy "" "" "" "$1/timers" "$1" > "$1/current"
+    if address_countdown_matches "$components" "$GROUPED_REFRESH_POLICY_FILE" "$1/current" "$1"; then exit 1; fi
+    ip link del lease0
 
     capture_reuse_view() {
         capture_grouped_refresh_policy > "$1/raw" &&

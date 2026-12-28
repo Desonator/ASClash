@@ -23,10 +23,12 @@ sed -e "s@/opt/clash/config.yaml@$work/config.yaml@g" \
     -e "s@/var/run/asclash-wan-provider-update.flock@$work/lockfile@g" \
     -e "s@/var/run/asclash-wan-provider-update@$work/lock@g" \
     -e "s@/var/run/asclash-wan-provider-pending@$work/pending@g" \
+    -e "s@/var/run/asclash-wan-provider-late.flock@$work/late-lock@g" \
     -e "s@/var/run/asclash-wan-provider-reconnect@$work/reconnect@g" \
     -e "s@/var/run/asclash-wan-backup-pending@$work/pending-failover@g" \
     -e "s@/var/run/asclash-uplink-provider-@$work/uplink-@g" \
     -e "s@/var/run/asclash-wan-dns-@$work/wan-dns-@g" \
+    -e "s@/var/run/asclash-wan-exclusions@$work/exclusions@g" \
     -e "s@/etc/hotplug.d/iface/40-clash@$work/hotplug@g" \
     "$root/luci-app-asclash/rootfs/etc/hotplug.d/iface/40-clash" > "$work/hotplug"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/yaml-scalar.sh" "$work/yaml-scalar.sh"
@@ -37,6 +39,15 @@ cat > "$work/bin/clash-rules" <<'EOF'
 #!/bin/sh
 if [ "$1" = refresh-wan-exclusions ]; then
     printf '%s\n' "$1" >> "$TEST_ROOT/forced-dns-refresh"
+    case "${SNAPSHOT_FIXTURE:-}" in
+        retry) [ -f "$TEST_ROOT/retry" ] || { : > "$TEST_ROOT/retry"; exit 75; } ;;
+        unstable) exit 75 ;;
+        stop) : > "$TEST_ROOT/stopped"; exit 75 ;;
+    esac
+    if [ -f "$TEST_ROOT/state" ]; then
+        cat "$TEST_ROOT/state" >> "$TEST_ROOT/seen"
+        while [ -f "$TEST_ROOT/hold" ]; do /bin/sleep .02; done
+    fi
     exit 0
 fi
 [ "$1" = wan-update ] || exit 1
@@ -127,7 +138,11 @@ for n in 1 2 3 4 5; do
     /bin/sleep 1
 done
 EOF
-printf '%s\n' '#!/bin/sh' 'exit 0' > "$work/bin/pgrep"
+cat > "$work/bin/pgrep" <<'EOF'
+#!/bin/sh
+[ ! -f "$TEST_ROOT/stopped" ] || exit 1
+if [ -f "$TEST_ROOT/replaced" ]; then echo 222; else echo 111; fi
+EOF
 printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$TEST_ROOT/messages"' > "$work/bin/logger"
 chmod +x "$work/bin/"*
 PATH="$work/bin:$PATH"
@@ -138,6 +153,95 @@ cat > "$work/bin/nft" <<'EOF'
 EOF
 chmod +x "$work/bin/nft"
 
+# Opt in to real delays only for the isolated WAN baseline. All API, network
+# and firewall commands still use the fixtures above. Never time compilation.
+if [ "${1:-}" = --benchmark ]; then
+    printf '%s\n' FORCE_DNS_REDIRECT=true INTERFACE_MODE=exclude AUTO_DETECT_WAN=true > "$work/settings"
+    replace_sleep <<'EOF'
+#!/bin/sh
+exec /bin/sleep "$@"
+EOF
+    now_ms() { awk '{printf "%.0f\n", $1 * 1000}' /proc/uptime; }
+    start=$(now_ms)
+    PROXY_FIXTURE=persistent ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+    returned=$(now_ms)
+    # Distinguish return from completion when provider work runs in the background.
+    for n in $(seq 1 400); do
+        if grep -q 'WAN update (iface=wan)' "$work/messages" 2>/dev/null &&
+           [ -s "$work/forced-dns-refresh" ]; then break; fi
+        /bin/sleep .1
+    done
+    grep -q 'WAN update (iface=wan)' "$work/messages"
+    [ -s "$work/local" ] && [ -s "$work/http" ] || exit 1
+    completed=$(now_ms)
+    before=$(wc -l < "$work/forced-dns-refresh")
+    for n in $(seq 1 10); do
+        ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+    done
+    # Fixed observation window after the last event, not a timing assertion.
+    /bin/sleep 2
+    after=$(wc -l < "$work/forced-dns-refresh")
+    printf 'ifup_return_ms=%s provider_complete_ms=%s api_calls=%s local_updates=%s ifupdate_events=10 extra_wan_refresh_calls=%s\n' \
+        "$((returned-start))" "$((completed-start))" "$(wc -l < "$work/http")" "$(wc -l < "$work/local")" "$((after-before))"
+    exit 0
+fi
+
+# The real hook must return before the settling delay ends. Test the sourced
+# form used by hotplug-call. No provider request may reach a replacement core.
+cp "$work/bin/sleep" "$work/normal-sleep"
+replace_sleep <<'EOF'
+#!/bin/sh
+: > "$TEST_ROOT/sleeping"
+for n in $(seq 1 80); do
+    [ ! -e "$TEST_ROOT/sleeping" ] && exit 0
+    /bin/sleep .1
+done
+exit 1
+EOF
+for state in stopped replaced disconnected; do
+    (
+        ACTION=ifup INTERFACE=wan DEVICE=pppoe-wan sh -c '. "$TEST_ROOT/hotplug"'
+        : > "$work/returned"
+    ) &
+    caller=$!
+    for n in $(seq 1 40); do
+        if [ -f "$work/returned" ] && [ -f "$work/sleeping" ]; then break; fi
+        /bin/sleep .05
+    done
+    [ -f "$work/returned" ] && [ -f "$work/sleeping" ] || {
+        echo "WAN hotplug did not return during the settling delay" >&2
+        : > "$work/stopped"
+        rm -f "$work/sleeping"
+        wait "$caller" || :
+        exit 1
+    }
+    wait "$caller"
+    if flock -n "$work/lockfile" true; then exit 1; fi
+    if [ "$state" = disconnected ]; then
+        # A delayed ifdown can still see the old route.
+        ACTION=ifdown INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+    else
+        : > "$work/$state"
+    fi
+    rm -f "$work/sleeping"
+    flock -w 3 "$work/lockfile" true
+    [ ! -e "$work/http" ] && [ ! -e "$work/local" ] || exit 1
+    if [ "$state" = disconnected ]; then
+        [ -f "$work/reconnect" ]
+        rm -f "$work/reconnect"
+        rmdir "$work/pending-failover"
+    fi
+    rm -f "$work/$state" "$work/returned" "$work/pending"
+done
+replace_sleep < "$work/normal-sleep"
+cp "$work/hotplug" "$work/async-hook"
+
+# Subsequent assertions inspect completed work. Only the test copy waits for
+# the provider child. Early exits (DNS only, duplicate, queued) stay immediate.
+cat >> "$work/hotplug" <<'EOF'
+if [ "${INTERRUPT_UPDATE:-0}" = 1 ]; then echo "$!" > "$TEST_ROOT/worker-pid"; fi
+wait "$!"
+EOF
 ACTION=ifup INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
 [ ! -e "$work/http" ]
 # Firewall WAN exclusions refresh even with the optional resolver disabled
@@ -154,6 +258,61 @@ printf '%s\n' FORCE_DNS_REDIRECT=false INTERFACE_MODE=exclude AUTO_DETECT_WAN=tr
     [ ! -e "$work/http" ] && [ ! -e "$work/dns-calls" ]
     flock -u 8
 ) 8>>"$work/lockfile"
+
+# Hold the leading refresh while mixed updates arrive. The follow-up must
+# use the latest live state, including changes made after the last event.
+printf 'first\n' > "$work/state"
+: > "$work/hold"
+ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+for n in $(seq 1 100); do [ ! -s "$work/seen" ] || break; /bin/sleep .02; done
+[ "$(cat "$work/seen")" = first ]
+for n in 1 2 3 4 5; do
+    ACTION=ifupdate INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
+    ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug"
+done
+printf 'latest\n' > "$work/state"
+rm "$work/hold"
+for n in $(seq 1 150); do grep -qx latest "$work/seen" && break; /bin/sleep .02; done
+flock -w 4 "$work/exclusions.flock" true
+printf 'first\nlatest\n' > "$work/expected"
+cmp "$work/expected" "$work/seen" || { echo 'Repeated WAN/LAN updates did not converge' >&2; exit 1; }
+rm "$work/state"
+
+# Route loss and a pending failover cannot wait behind ordinary updates.
+(
+    flock -n 5
+    for urgent in route-missing pending-failover; do
+        rm -f "$work/forced-dns-refresh"
+        mkdir "$work/$urgent"
+        ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" 5>&-
+        for n in $(seq 1 100); do
+            [ ! -s "$work/forced-dns-refresh" ] || break
+            /bin/sleep .02
+        done
+        [ -s "$work/forced-dns-refresh" ] && [ ! -e "$work/exclusions.pending" ] || exit 1
+        rmdir "$work/$urgent"
+    done
+) 5>>"$work/exclusions.flock"
+
+# No second ifupdate is needed. A stopped core cancels the retry and
+# persistent disagreement cannot start an unbounded loop.
+for scenario in retry unstable stop; do
+    rm -f "$work/forced-dns-refresh" "$work/messages"
+    SNAPSHOT_FIXTURE=$scenario ACTION=ifupdate INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
+    for n in $(seq 1 100); do
+        [ ! -s "$work/forced-dns-refresh" ] || break
+        /bin/sleep .02
+    done
+    flock -w 4 "$work/exclusions.flock" true
+    expected=2
+    if [ "$scenario" = stop ]; then expected=1; rm "$work/stopped"; fi
+    [ "$(wc -l < "$work/forced-dns-refresh")" -eq "$expected" ]
+    if [ "$scenario" = unstable ]; then
+        grep -q "WAN state still unconfirmed" "$work/messages"
+    else
+        [ ! -s "$work/messages" ]
+    fi
+done
 
 rm -f "$work/forced-dns-refresh"
 ACTION=ifupdate INTERFACE=lan DEVICE=br-lan sh "$work/hotplug"
@@ -261,7 +420,7 @@ for n in 1 2 3 4 5; do
 done
 [ -e "$work/interrupted-delay" ]
 replace_sleep < "$work/bin/sleep"
-kill -KILL "$interrupted"
+kill -KILL "$(cat "$work/worker-pid")"
 wait "$interrupted" 2>/dev/null || :
 rm -f "$work/interrupted-delay"
 for n in 1 2 3 4 5; do
@@ -296,17 +455,25 @@ fi
 EOF
 (
     flock -n 8
-    ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/hotplug" 8>&- &
+    (
+        ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/async-hook"
+        : > "$work/late-returned"
+    ) 8>&- &
     late_update=$!
     for n in 1 2 3 4 5; do
-        [ -e "$work/late-update-waiting" ] && break
+        if [ -e "$work/late-update-waiting" ] && [ -e "$work/late-returned" ]; then break; fi
         /bin/sleep 1
     done
     [ -e "$work/late-update-waiting" ]
+    [ -e "$work/late-returned" ]
+    if flock -n "$work/late-lock" true; then exit 1; fi
+    ACTION=ifupdate INTERFACE=wan DEVICE=pppoe-wan sh "$work/async-hook" 8>&-
     [ ! -e "$work/http" ]
     flock -u 8
     wait "$late_update"
 ) 8>>"$work/lockfile"
+flock -w 4 "$work/late-lock" true
+flock -w 4 "$work/lockfile" true
 cmp "$work/expected" "$work/http"
 [ "$(cat "$work/local")" = wan-update ]
 [ ! -e "$work/pending" ]

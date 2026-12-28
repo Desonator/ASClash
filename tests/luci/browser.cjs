@@ -210,15 +210,28 @@ async function config(page) {
     }
     for (const width of [1280, 360]) {
         await layout(page, width);
-        for (const selector of ['button.asclash-source-title', '.asc-filter-tools > summary', '.asclash-hints-toggle']) {
+        for (const selector of ['button.asclash-source-title', '.asc-filter-toggle', '.asclash-hints-toggle']) {
             const toggle = page.locator(selector);
             const arrow = () => toggle.evaluate(el => {
                 const style = getComputedStyle(el, '::after');
                 return [style.width, style.height, Math.sign(new DOMMatrix(style.transform).b)];
             });
+            const header = page.locator('.asclash-editor-header');
+            const before = await header.boundingBox();
+            const left = (await toggle.boundingBox()).x;
             assert.deepEqual(await arrow(), ['7px', '7px', -1], selector);
             await toggle.click();
             assert.deepEqual(await arrow(), ['7px', '7px', 1], selector);
+            if (selector !== 'button.asclash-source-title') {
+                assert.equal((await header.boundingBox()).height, before.height);
+                assert.equal((await toggle.boundingBox()).x, left);
+                assert.equal(await toggle.evaluate(el => getComputedStyle(el).boxShadow), 'none');
+            }
+            if (selector === '.asc-filter-toggle') {
+                const panel = await page.locator('#asc-filter-panel').boundingBox();
+                const box = await header.boundingBox();
+                assert(panel.y >= box.y + box.height);
+            }
             await toggle.click();
         }
     }
@@ -232,6 +245,10 @@ async function config(page) {
     const area = page.locator('#editor.ace_editor');
     await area.waitFor();
     const tools = page.locator('.asc-yaml-panel');
+    assert(await tools.locator('summary').evaluate(el => {
+        const style = getComputedStyle(el);
+        return style.display === 'grid' && parseFloat(style.columnGap) >= 6;
+    }), 'Keep the disclosure arrow apart from the YAML tools label');
     await page.setViewportSize({width:390,height:844});
     await page.waitForFunction(() => !document.querySelector('.asc-yaml-panel').open);
     assert((await area.boundingBox()).y < 700);
@@ -266,7 +283,12 @@ async function config(page) {
     assert(await page.locator('.asclash-source-switch').isVisible());
     const switcher = page.locator('.asclash-source-switch button');
     const draft = await page.evaluate(() => ace.edit('editor').getValue());
-    const choose = key => page.locator('[data-yaml-view="' + key + '"]').click();
+    const choose = async key => {
+        const header = page.locator('.asclash-editor-header');
+        const height = (await header.boundingBox()).height;
+        await page.locator('[data-yaml-view="' + key + '"]').click();
+        assert.equal((await header.boundingBox()).height, height, 'Stable YAML header in ' + key);
+    };
     const prepared = page.locator('.asc-prepared');
     await choose('prepared');
     await prepared.waitFor();
@@ -344,7 +366,7 @@ async function config(page) {
     await page.evaluate(() => ace.edit('editor').undo());
     assert(!(await guarded()));
     const assistant = page.locator('.asc-filter-tools');
-    if (!await assistant.evaluate(el => el.open)) await assistant.locator('summary').click();
+    if (!await assistant.isVisible()) await page.locator('.asc-filter-toggle').click();
     await page.locator('.asclash-editor-actions button').first().click();
     const cancel = page.locator('.asclash-preview-buttons button:last-child');
     await cancel.waitFor();
@@ -575,6 +597,8 @@ async function log(page) {
     for (const width of widths) {
         await layout(page, width);
         const line = output.locator('.asc-log-line').first();
+        assert.equal(await line.locator('.message').evaluate(el => getComputedStyle(el).fontSize), '12px');
+        assert(await line.evaluate(el => el.scrollWidth <= el.clientWidth), 'Log entry wraps inside the column');
         assert.equal(await line.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length),
             width >= 1280 ? 4 : 3);
         await fullscreen(page, output, async () => {
@@ -636,6 +660,16 @@ async function diagnostics(page) {
     assert(await lists.locator('#asclash-diag-lists').evaluate(el => parseFloat(getComputedStyle(el).paddingLeft) >= 10),
         'Lists must have an inset inside the panel');
     assert.equal(await lists.locator('.asc-list-cycle > *').count(), 3);
+    const wasOpen = await lists.evaluate(el => el.open);
+    await lists.evaluate(el => el.open = true);
+    const performance = lists.locator('.asclash-diagnostics-detail-card').last();
+    await performance.locator(':scope > summary').click();
+    const plan = performance.locator('.asc-firewall-plan');
+    await plan.waitFor();
+    assert.match(await plan.innerText(), /(?:Active rules changed|Изменились действующие правила) × 2/);
+    assert(await plan.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await performance.locator(':scope > summary').click();
+    await lists.evaluate((el, open) => el.open = open, wasOpen);
     const maintenanceFold = page.locator('[data-check=maintenance]');
     if (!await maintenanceFold.evaluate(e => e.open)) await maintenanceFold.locator(':scope > summary').click();
     const maintenanceButtons = maintenance.locator('button.btn');
@@ -654,6 +688,14 @@ async function diagnostics(page) {
     assert(await maintenanceButtons.last().isDisabled());
     await maintenance.locator('.asc-history summary').click();
     assert.equal(await maintenance.locator('.asc-history .asc-operation').count(), 2);
+    for (const width of [320, 1280]) {
+        await layout(page, width);
+        assert(await maintenance.locator('.asc-history .asc-operation').first().evaluate(row => {
+            const box = row.closest('details').getBoundingClientRect();
+            const r = row.getBoundingClientRect();
+            return r.left >= box.left + 10 && r.right <= box.right - 10 && row.scrollWidth <= row.clientWidth;
+        }), 'Operation history needs gutters and wrapping');
+    }
     assert((await maintenance.locator('.asc-operations [data-operation=cleanup]').innerText()).includes('900 B'));
     assert.deepEqual(await page.evaluate(() => window.maintenanceCalls), ['scan', 'cleanup']);
     await layout(page, 320);
@@ -699,6 +741,11 @@ async function diagnostics(page) {
     await networkToggle.click();
     const info = page.locator('.asclash-route-sample [data-tone=info]');
     await info.waitFor();
+    for (const width of [320, 1280]) {
+        await layout(page, width);
+        assert(await info.evaluate(el => el.nextElementSibling.getBoundingClientRect().top >=
+            el.getBoundingClientRect().bottom + 4), 'Separate Fake-IP status and route hint');
+    }
     await page.evaluate(() => (window.lanBlocked = 5));
     await refresh.click();
     await info.waitFor({ state: 'detached' });
@@ -716,6 +763,27 @@ async function diagnostics(page) {
     await page.evaluate(() => (window.routeConflict = false));
     await refresh.click();
     await warning.waitFor({ state: 'detached' });
+    await page.evaluate(() => (window.listReport = 'cycle|deferred|1730000001|update\nsubscription|dns|5|3'));
+    await refresh.click();
+    const reason = lists.locator('.asc-list-cycle span').filter({ hasText: '3 / 5' });
+    await reason.waitFor({ state: 'attached' });
+    await lists.evaluate(el => el.open = true);
+    assert.match(await reason.innerText(), /Proxy IPs unchanged|IP-адреса прокси не изменились/);
+    for (const width of [320, 1280]) await layout(page, width);
+    await page.evaluate(() => (window.listReport = ''));
+    await refresh.click();
+    await reason.waitFor({ state: 'detached' });
+    await page.evaluate(() => {
+        const checkedAt = Math.floor(Date.now() / 1000);
+        window.recoveryReport = { state: 'retry-delay', checkedAt, retryAt: checkedAt + 300 };
+    });
+    await refresh.click();
+    const retry = page.getByText(/Next startup attempt from|Следующая попытка запуска с/).first();
+    await retry.waitFor();
+    for (const width of [320, 1280]) await layout(page, width);
+    await page.evaluate(() => (window.recoveryReport = { state: 'monitoring', checkedAt: Date.now() / 1000 }));
+    await refresh.click();
+    await retry.waitFor({ state: 'detached' });
 }
 
 const checks = { status, config, settings, diagnostics, log };

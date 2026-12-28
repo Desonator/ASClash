@@ -44,6 +44,7 @@ PROXY_PROVIDERS_LINK="${CLASH_DIR}/proxy_providers"
 DNS_BACKUP_FILE="/opt/clash/.dns_backup"
 DNS_COLD_RETRY="/var/run/asclash-dns-cold-retry"
 DNS_HEALTH_FILE="/var/run/asclash-dns-health"
+DNS_RESTART_STATE="/var/run/asclash-dnsmasq-confirmed"
 RECOVERY_STATUS_FILE="/tmp/asclash-recovery-status"
 CONFIG_UPGRADE_BACKUP="${CLASH_DIR}/.config.yaml.upgrade.bak"
 SETTINGS_FILE="${CLASH_DIR}/settings"
@@ -173,8 +174,74 @@ general_dns_servers() {
 	asclash_general_dns_servers
 }
 
+dns_uci_clean() {
+	local changes
+	changes=$(uci -q changes dhcp) || {
+		msg "ERROR: Cannot check pending DHCP changes; DNS handoff cancelled"
+		return 1
+	}
+	[ -z "$changes" ] || {
+		msg "WARNING: Apply or discard pending DHCP changes before retrying the ASClash DNS handoff"
+		return 1
+	}
+}
+
+dns_uci_transaction() {
+	local operation="$1" dns_delta dns_before dns_dirty=0 rc=0
+	dns_unchanged_digest=""
+	shift
+	dns_before=$(committed_dhcp_fingerprint) && [ -n "$dns_before" ] || {
+		msg "ERROR: Cannot read committed DHCP configuration; DNS handoff cancelled"
+		return 1
+	}
+	dns_uci_clean || return 1
+	dns_delta=$(mktemp -d /tmp/.asclash-dhcp.XXXXXX) || {
+		msg "ERROR: Cannot prepare a private DHCP transaction"
+		return 1
+	}
+	"$operation" "$@" || rc=$?
+	rm -rf "$dns_delta"
+	if [ "$rc" = 0 ] && [ "$dns_dirty" = 0 ]; then
+		dns_unchanged_digest="$dns_before"
+	fi
+	return "$rc"
+}
+
+dns_uci_write() {
+	uci -t "$dns_delta" "$@" || return 1
+	dns_dirty=1
+}
+
+dns_uci_commit() {
+	local current backup="${1:-}" temp
+	# -t isolates our writes, but UCI still reads the shared delta path.
+	current=$(committed_dhcp_fingerprint) && [ "$current" = "$dns_before" ] || {
+		msg "WARNING: DHCP configuration changed or became unreadable during DNS handoff"
+		return 1
+	}
+	dns_uci_clean || return 1
+	if [ -n "$backup" ] && ! cmp -s "$DNS_BACKUP_FILE" "$backup"; then
+		# Publish ownership before the commit so interrupted activation is recoverable.
+		temp="${backup}.tmp.$$"
+		cp -p "$DNS_BACKUP_FILE" "$temp" && mv -f "$temp" "$backup" || {
+			rm -f "$temp"
+			return 1
+		}
+	fi
+	[ "$dns_dirty" = 1 ] || return 0
+	uci -t "$dns_delta" commit dhcp || return 1
+	# Do not restart dnsmasq with a new draft overlaid on committed data.
+	dns_uci_clean
+}
+
 setup_dns() {
+	dns_uci_transaction setup_dns_staged "$1" "$DNS_BACKUP_FILE"
+}
+
+setup_dns_staged() {
 	local dns_server="$1" dns_server_owned servers
+	local DNS_BACKUP_FILE="$dns_delta/backup"
+	if [ -f "$2" ]; then cp -p "$2" "$DNS_BACKUP_FILE" || return 1; fi
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
 
 	# Check if the server is already added
@@ -199,7 +266,7 @@ setup_dns() {
 			msg "ERROR: Could not read original dnsmasq options; DNS settings were not changed"
 			return 1
 		fi
-		mkdir -p "$(dirname "$DNS_BACKUP_FILE")" 2>/dev/null || return 1
+		mkdir -p "$(dirname "$2")" 2>/dev/null || return 1
 		write_dns_backup "$orig_cachesize" "$orig_noresolv" "$dns_server" "$dns_server_owned" || return 1
 	fi
 	if ! grep -q '^DNS_SERVER=' "$DNS_BACKUP_FILE"; then
@@ -237,29 +304,29 @@ setup_dns() {
 	fi
 	while IFS= read -r server; do
 		[ -n "$server" ] || continue
-		uci del_list dhcp.@dnsmasq[0].server="$server" || return 1
+		dns_uci_write del_list dhcp.@dnsmasq[0].server="$server" || return 1
 	done <<EOF
 $suppressed
 EOF
 
 	if [ -z "$existing_server" ]; then
-		uci add_list dhcp.@dnsmasq[0].server="$dns_server" || {
+		dns_uci_write add_list dhcp.@dnsmasq[0].server="$dns_server" || {
 			msg "ERROR: Failed to add DNS server"
 			return 1
 		}
 	fi
 
-	uci set dhcp.@dnsmasq[0].cachesize='0' || {
+	dns_uci_option cachesize 0 || {
 		msg "ERROR: Failed to set cachesize"
 		return 1
 	}
 
-	uci set dhcp.@dnsmasq[0].noresolv='1' || {
+	dns_uci_option noresolv 1 || {
 		msg "ERROR: Failed to set noresolv"
 		return 1
 	}
 
-	if ! uci commit dhcp; then
+	if ! dns_uci_commit "$2"; then
 		msg "ERROR: Failed to commit DNS changes"
 		return 1
 	fi
@@ -268,14 +335,18 @@ EOF
 	return 0
 }
 
-dnsmasq_restore_option() {
-	local option="$1" original="$2"
-	if [ -n "$original" ]; then
-		uci -q set "dhcp.@dnsmasq[0].$option=$original"
-	elif uci -q get "dhcp.@dnsmasq[0].$option" >/dev/null; then
-		uci -q delete "dhcp.@dnsmasq[0].$option"
+dns_uci_option() {
+	local option="$1" original="$2" current
+	if current=$(uci -q get "dhcp.@dnsmasq[0].$option"); then
+		if [ -n "$original" ] && [ "$current" = "$original" ]; then return 0; fi
 	else
-		dnsmasq_option_is_absent "$option"
+		dnsmasq_option_is_absent "$option" || return 1
+		[ -n "$original" ] || return 0
+	fi
+	if [ -n "$original" ]; then
+		dns_uci_write -q set "dhcp.@dnsmasq[0].$option=$original"
+	else
+		dns_uci_write -q delete "dhcp.@dnsmasq[0].$option"
 	fi
 }
 
@@ -302,6 +373,10 @@ restore_dns() {
 		msg "DEBUG: No DNS backup found; leaving dnsmasq settings unchanged"
 		return 0
 	fi
+	dns_uci_transaction restore_dns_staged
+}
+
+restore_dns_staged() {
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
 
 	local dns_server=""
@@ -329,14 +404,14 @@ restore_dns() {
 	}
 	if [ "$dns_server_owned" = "1" ]; then
 		if [ -n "$dns_server" ] && printf '%s\n' "$servers" | grep -F -x -q "$dns_server"; then
-			uci del_list dhcp.@dnsmasq[0].server="$dns_server" 2>/dev/null || {
+			dns_uci_write del_list dhcp.@dnsmasq[0].server="$dns_server" 2>/dev/null || {
 				msg "WARNING: Could not remove the ASClash DNS upstream; backup retained"
 				return 1
 			}
 		fi
 	fi
 	if [ "$legacy_dns_server_owned" = "1" ] && printf '%s\n' "$servers" | grep -F -x -q "$legacy_dns_server"; then
-		uci del_list dhcp.@dnsmasq[0].server="$legacy_dns_server" 2>/dev/null || {
+		dns_uci_write del_list dhcp.@dnsmasq[0].server="$legacy_dns_server" 2>/dev/null || {
 			msg "WARNING: Could not remove the legacy ASClash DNS upstream; backup retained"
 			return 1
 		}
@@ -351,12 +426,12 @@ restore_dns() {
 		if [ "$present" != "$suppressed" ]; then
 			while IFS= read -r server; do
 				[ -n "$server" ] || continue
-				uci del_list dhcp.@dnsmasq[0].server="$server" || return 1
+				dns_uci_write del_list dhcp.@dnsmasq[0].server="$server" || return 1
 			done <<EOF
 $present
 EOF
 			while IFS= read -r server; do
-				uci add_list dhcp.@dnsmasq[0].server="$server" || return 1
+				dns_uci_write add_list dhcp.@dnsmasq[0].server="$server" || return 1
 			done <<EOF
 $suppressed
 EOF
@@ -371,13 +446,13 @@ EOF
 		orig_noresolv=$(grep '^NORESOLV=' "$DNS_BACKUP_FILE" | cut -d= -f2)
 	fi
 
-	if ! dnsmasq_restore_option cachesize "$orig_cachesize" ||
-	   ! dnsmasq_restore_option noresolv "$orig_noresolv"; then
+	if ! dns_uci_option cachesize "$orig_cachesize" ||
+	   ! dns_uci_option noresolv "$orig_noresolv"; then
 		msg "WARNING: Could not restore dnsmasq options; backup retained"
 		return 1
 	fi
 
-	if ! uci commit dhcp; then
+	if ! dns_uci_commit; then
 		msg "WARNING: Failed to restore DNS settings"
 		return 1
 	fi
@@ -439,9 +514,10 @@ remove_firewall_rules() {
 	fi
 }
 
-# Function to restart dnsmasq
+# Apply committed DNS settings and confirm the main procd instance.
 restart_dnsmasq() {
-	local output old_pids port rc=0
+	local output old_pids="" port rc=0 dns_action=restart
+	local digest="" saved_pid saved_start saved_port saved_digest verify ready_dns_pid="" started tmp
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
 	port=$(dnsmasq_read_option port 53) || {
 		msg "ERROR: Could not read the main dnsmasq port before restart"
@@ -457,15 +533,88 @@ restart_dnsmasq() {
 	if [ "$port" != 0 ]; then
 		old_pids=$(main_dnsmasq_listeners "" "" "$port") || return 1
 		old_pids=$(printf '%s' "$old_pids" | tr '\n' ' ')
+		digest=$(committed_dhcp_fingerprint) || digest=""
+		# Identical UCI alone cannot prove that dnsmasq loaded the settings.
+		# Only a previous successful restart can authorize a live recheck.
+		verify="${1:-}"
+		[ "$verify" != allow-disabled ] || verify=check-fallback
+		if [ -n "$verify" ] && [ -n "${dns_unchanged_digest:-}" ]; then
+			if [ "$digest" != "$dns_unchanged_digest" ] || ! dns_uci_clean; then
+				msg "WARNING: DHCP changed before dnsmasq verification; DNS handoff cancelled"
+				rm -f "$DNS_RESTART_STATE"
+				return 1
+			fi
+		else
+			verify=""
+		fi
+		if [ -n "$verify" ] &&
+			[ -f "$DNS_RESTART_STATE" ] &&
+			read -r saved_pid saved_start saved_port saved_digest < "$DNS_RESTART_STATE" &&
+			[ "$saved_port" = "$port" ] && [ "$saved_digest" = "$digest" ]; then
+			case " $old_pids " in
+				*" $saved_pid "*)
+					if started=$(asclash_process_start_time "$saved_pid") && [ "$started" = "$saved_start" ]; then
+						wait_for_main_dnsmasq " " "$verify" "${2:-}" "$port" || rc=$?
+						if ! dns_uci_clean || [ "$(committed_dhcp_fingerprint)" != "$digest" ]; then
+							rm -f "$DNS_RESTART_STATE"
+							return 1
+						fi
+						if [ "$rc" = 0 ] &&
+							[ "$ready_dns_pid" = "$saved_pid" ] &&
+							[ "$(asclash_process_start_time "$saved_pid")" = "$saved_start" ]; then
+							msg "DEBUG: Keeping verified dnsmasq instance with unchanged settings"
+							return 0
+						fi
+						rc=0
+					fi
+					;;
+			esac
+		fi
 	fi
-	if ! output=$(/etc/init.d/dnsmasq restart 2>&1); then
-		msg "ERROR: Failed to restart dnsmasq${output:+: $output}"
-		return 1
+	rm -f "$DNS_RESTART_STATE" || return 1
+	ready_dns_pid=""
+	# OpenWrt reload prepares the config before procd replaces the instance.
+	# A successful command (or SIGHUP alone) does not prove replacement.
+	if [ -n "$old_pids" ] && [ -n "$digest" ] && [ -z "${dns_unchanged_digest:-}" ]; then
+		dns_uci_clean || return 1
+		if output=$(/etc/init.d/dnsmasq reload 2>&1); then
+			wait_for_main_dnsmasq " $old_pids " "${1:-}" "${2:-}" "$port" || rc=$?
+			# Upstream failures belong to the caller's rollback path.
+			case "$rc" in 0|2|3) dns_action=reload ;; esac
+		fi
+		if ! dns_uci_clean || [ "$(committed_dhcp_fingerprint)" != "$digest" ]; then
+			msg "WARNING: DHCP changed during dnsmasq reload; DNS handoff cancelled"
+			return 1
+		fi
+		if [ "$dns_action" = restart ]; then
+			msg "WARNING: Could not confirm dnsmasq reload; retrying with a full restart${output:+: $output}"
+			# A partial reload may already have replaced the original PID.
+			old_pids=$(main_dnsmasq_listeners "" "" "$port") || return 1
+			old_pids=$(printf '%s' "$old_pids" | tr '\n' ' ')
+			rc=0
+			ready_dns_pid=""
+		fi
+	fi
+	if [ "$dns_action" = restart ]; then
+		if ! output=$(/etc/init.d/dnsmasq restart 2>&1); then
+			msg "ERROR: Failed to restart dnsmasq${output:+: $output}"
+			return 1
+		fi
+		if [ "$port" != 0 ]; then
+			wait_for_main_dnsmasq " $old_pids " "${1:-}" "${2:-}" "$port" || rc=$?
+		fi
 	fi
 	if [ "$port" != 0 ]; then
-		wait_for_main_dnsmasq " $old_pids " "${1:-}" "${2:-}" "$port" || rc=$?
 		case "$rc" in
-			0) ;;
+			0)
+				if [ -n "$ready_dns_pid" ] && [ -n "$digest" ] &&
+					started=$(asclash_process_start_time "$ready_dns_pid") && [ -n "$started" ] &&
+					[ "$(committed_dhcp_fingerprint)" = "$digest" ] && dns_uci_clean &&
+					tmp=$(mktemp "$DNS_RESTART_STATE.XXXXXX"); then
+					printf '%s\n' "$ready_dns_pid $started $port $digest" > "$tmp" &&
+						mv -f "$tmp" "$DNS_RESTART_STATE" || rm -f "$tmp"
+				fi
+				;;
 			3)
 				msg "ERROR: External DNS verification was inconclusive after switching to Mihomo"
 				return 3
@@ -480,10 +629,11 @@ restart_dnsmasq() {
 				;;
 		esac
 	fi
-	msg "DEBUG: dnsmasq restarted successfully"
+	msg "DEBUG: dnsmasq $dns_action verified"
 }
 
 restore_dnsmasq() {
+	local dns_unchanged_digest=""
 	[ -f "$DNS_BACKUP_FILE" ] || return 0
 	restore_dns || return 1
 	restart_dnsmasq allow-disabled || return 1
@@ -622,11 +772,33 @@ validate_clash_config() {
 start_service() {
 	clash_start_prepared=false
 	restore_upgrade_config_backup || return 1
+	# apk resets inherited variables. Only its ASClash hook may use the
+	# marker, and only while the update worker still holds the lock.
+	local update_lock=/var/run/asclash-package-update.flock
+	if [ "${ASCLASH_UPDATE_KEEP_STOPPED:-}" = 1 ] ||
+	   { [ "${pkgname:-}" = luci-app-asclash ] &&
+	     grep -qx stopped "$update_lock" 2>/dev/null &&
+	     ! flock -n "$update_lock" true; }; then
+		msg "Keeping the stopped Clash service during package upgrade"
+		exit 0
+	fi
+	# APK exports pkgname before its hook. opkg runs the hook first.
+	if [ "${PKG_UPGRADE:-}" != 1 ] &&
+	   { [ "${pkgname:-}" = luci-app-asclash ] || rmdir "/var/run/asclash-first-start.$PPID" 2>/dev/null; } &&
+	   [ ! -e "$CLASH_BIN" ] && [ ! -L "$CLASH_BIN" ]; then
+		disable || return 1
+		msg "Core not installed yet; install it in LuCI before starting Clash"
+		exit 0
+	fi
 	# OpenWrt starts init scripts again in post-upgrade even when procd
 	# still runs the service. Exit before rc.common submits a new instance.
 	if [ "${PKG_UPGRADE:-}" = 1 ] && service_running; then
 		msg "Keeping the running Clash service during package upgrade"
 		exit 0
+	fi
+	# A manual start supersedes any previously advertised retry deadline.
+	if [ -f "${DNS_COLD_RETRY:?}" ]; then
+		rm -f "${RECOVERY_STATUS_FILE:?}" || return 1
 	fi
 	rm -f "${DNS_COLD_RETRY:?}" "${DNS_HEALTH_FILE:?}" || return 1
 	msg "Starting Clash service..."
@@ -1078,10 +1250,17 @@ complete_clash_start() {
 	       { [ "${keep_firewall:-false}" != true ] || "$CLASH_RULES" restart-reuse-tun-guard release; }; }; then
 		[ "${keep_firewall:-false}" != true ] || return 1
 		msg "ERROR: Clash startup checks failed, stopping Clash and restoring DNS"
-		case "${action:-}:$clash_dns_status" in boot:2|start:2) auto_retry=true ;; esac
+		case "${action:-}:$clash_dns_status" in
+			boot:2|start:2) auto_retry=true ;;
+			recover_core:2|recover_wan:2) [ -z "${cold_network:-}" ] || auto_retry=true ;;
+		esac
 		if stop && [ "$auto_retry" = true ]; then
-			(umask 077; : > "$DNS_COLD_RETRY") || return 1
-			msg "WARNING: Cold start could not reach upstream DNS; one retry is pending on WAN"
+			if [ -n "${cold_network:-}" ]; then
+				cold_retry_arm || return 1
+			else
+				(umask 077; : > "$DNS_COLD_RETRY") || return 1
+				msg "WARNING: Cold start could not reach upstream DNS; retry pending on WAN"
+			fi
 		fi
 		return 1
 	fi
@@ -1224,6 +1403,7 @@ wait_for_main_dnsmasq() {
 			if [ "$verify" = check-upstream ] || [ "$verify" = check-fallback ]; then
 				check_dnsmasq_upstream "$port" "$addresses" "$verified_core" "$verify" || return $?
 			fi
+			ready_dns_pid="$pid"
 			return 0
 		done
 		attempt=$((attempt + 1))
@@ -1237,6 +1417,7 @@ setup_dns_and_confirm_policy() {
 }
 
 apply_dns_and_confirm_policy() (
+	local dns_unchanged_digest=""
 	local operation="$1" target="$2" stage="" before after snapshot restart_rc=0
 	local expected_pid="${3:-}" current_pid verified_core=""
 	if [ -s /tmp/clash/grouped-refresh-policy.sources ] &&
@@ -1329,19 +1510,57 @@ clash_procd_has_no_instances() {
 }
 
 recover_wan() {
-	local status
 	[ -f "$DNS_COLD_RETRY" ] || return 0
-	procd_lock
-	[ -f "$DNS_COLD_RETRY" ] || return 0
-	status=$(ubus call service list '{"name":"clash"}') || return 1
-	# Respect procd respawn and explicit stop; only restart an absent instance.
-	clash_procd_has_no_instances "$status" || return 0
+	recover_watch_check wan
+}
+
+# Called only after a DNS-blocked automatic start has safely stopped.
+# Use uptime so NTP corrections during WAN recovery cannot extend the delay.
+cold_retry_arm() {
+	local tick tmp
+	tick=$(provider_wait_uptime) || return 1
+	tmp=$(mktemp "$DNS_COLD_RETRY.XXXXXX") || return 1
+	if ! printf '%s %s %s\n' "$((tick + cold_delay))" "$cold_delay" "$cold_network" > "$tmp" ||
+	   ! mv -f "$tmp" "$DNS_COLD_RETRY"; then
+		rm -f "$tmp"
+		return 1
+	fi
+	retry_remaining=$cold_delay
+	msg "WARNING: Upstream DNS still unavailable; retry in $cold_delay seconds on this uplink"
+}
+
+# Both callers hold the service lock and pass the current procd snapshot.
+cold_retry_start() {
+	local routes uplink addresses cold_network cold_delay=60 deadline previous network tick
+	clash_procd_has_no_instances "$1" || return 0
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
-	asclash_default_uplink >/dev/null || return 0
+	routes=$(ip -4 route show default) || return 1
+	uplink=$(asclash_default_uplink "" best "$routes") || return 0
+	addresses=$(ip -4 addr show dev "$uplink") || return 1
+	# Exclude changing DHCP lifetimes from the network identity.
+	cold_network=$({
+		printf '%s\n' "$uplink" "$routes"
+		printf '%s\n' "$addresses" | awk '{ for (i=1; i<NF; i++) if ($i=="inet") print $(i+1) }'
+	} | sha256sum) || return 1
+	cold_network=${cold_network%% *}
+	if read -r deadline previous network < "$DNS_COLD_RETRY" && [ "$network" = "$cold_network" ]; then
+		case "$previous" in 60) cold_delay=120 ;; 120) cold_delay=240 ;; 240|300) cold_delay=300 ;; esac
+		case "$deadline" in
+			''|*[!0-9]*|???????????*) ;;
+			*)
+				tick=$(provider_wait_uptime) || return 1
+				if [ "$deadline" -gt "$tick" ] && [ "$deadline" -le "$((tick + 300))" ]; then
+					retry_remaining=$((deadline - tick))
+					return 0
+				fi
+				;;
+		esac
+	fi
 	rm -f "$DNS_COLD_RETRY" || return 1
-	# Stay in this rc.common invocation and retain the procd lock.
+	cold_attempted=true
 	msg "WAN available; retrying Clash after a cold-start DNS failure"
-	start
+	start || return $?
+	[ -f "$DNS_COLD_RETRY" ] || recovery_event=wan-retry
 }
 
 dns_health_record() (
@@ -1495,9 +1714,21 @@ recover_watch_stop() {
 
 recover_watch_check() {
 	local recovery_event="" event_time="" ignored rc=0 watch_state=monitoring now tmp
-	# recover_core takes the service lock for the rest of this invocation.
-	recover_core || rc=$?
-	if [ "$rc" -ne 0 ]; then
+	local retry_remaining=0 suffix="" status cold_attempted=false
+	if [ "${1:-}" = wan ]; then
+		procd_lock
+		[ -f "$DNS_COLD_RETRY" ] || return 0
+		status=$(ubus call service list '{"name":"clash"}') || return 1
+		cold_retry_start "$status" || rc=$?
+		# An unrelated hotplug event is not a successful watchdog check.
+		[ "$cold_attempted" = true ] || return "$rc"
+	else
+		recover_core || rc=$?
+	fi
+	if [ "$retry_remaining" -gt 0 ]; then
+		watch_state=retry-delay
+		suffix="|$retry_remaining"
+	elif [ "$rc" -ne 0 ]; then
 		watch_state=error
 	elif [ -f "$DNS_COLD_RETRY" ]; then
 		watch_state=waiting-wan
@@ -1508,7 +1739,7 @@ recover_watch_check() {
 	if [ -n "$recovery_event" ]; then
 		event_time="$now"
 	elif [ -f "$RECOVERY_STATUS_FILE" ]; then
-		IFS='|' read -r ignored ignored event_time recovery_event < "$RECOVERY_STATUS_FILE" || :
+		IFS='|' read -r ignored ignored event_time recovery_event ignored < "$RECOVERY_STATUS_FILE" || :
 		case "$watch_state:$recovery_event" in
 			dns-fallback:dns-fallback-*)
 				recovery_event=dns-fallback
@@ -1517,7 +1748,7 @@ recover_watch_check() {
 		esac
 	fi
 	tmp=$(mktemp "${RECOVERY_STATUS_FILE}.XXXXXX") || return 1
-	if ! printf '%s|%s|%s|%s\n' "$now" "$watch_state" "$event_time" "$recovery_event" > "$tmp" ||
+	if ! printf '%s|%s|%s|%s%s\n' "$now" "$watch_state" "$event_time" "$recovery_event" "$suffix" > "$tmp" ||
 	   ! mv -f "$tmp" "$RECOVERY_STATUS_FILE"; then
 		rm -f "$tmp"
 		return 1
@@ -1650,9 +1881,8 @@ recover_core() {
 	if [ -z "$running" ]; then
 		if [ "${action:-}" = recover_core ] && [ -f "$DNS_COLD_RETRY" ] &&
 		   [ ! -f "$DNS_BACKUP_FILE" ]; then
-			recover_wan || return $?
-			[ -f "$DNS_COLD_RETRY" ] || recovery_event=wan-retry
-			return 0
+			cold_retry_start "$status"
+			return $?
 		fi
 		# An early startup failure can leave only the service triggers in
 		# procd. Make sure there is no instance before touching DNS.

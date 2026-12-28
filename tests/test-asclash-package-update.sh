@@ -6,11 +6,6 @@ HELPER="$SCRIPT_DIR/../luci-app-asclash/rootfs/opt/clash/bin/asclash-update"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT INT TERM
 
-if grep -Fq '/etc/init.d/clash' "$HELPER"; then
-	echo 'ASClash package updater must not restart the Mihomo service' >&2
-	exit 1
-fi
-
 extract_function() {
 	awk -v name="$1" '
 		$0 ~ ("^" name "\\(.*\\) \\{") { active=1 }
@@ -100,7 +95,10 @@ printf '%s\n' 'ASClash package release selection and installed version confirmat
 mkdir -p "$TEST_DIR/bin" "$TEST_DIR/legacy.lock"
 printf '%s\n' "DISTRIB_ARCH='aarch64_cortex-a53'" > "$TEST_DIR/release"
 printf '%s\n' aarch64_cortex-a53 > "$TEST_DIR/architectures"
-sed -e "s|/var/run/asclash-package-update.flock|$TEST_DIR/update.flock|g" \
+mkdir -p "$TEST_DIR/clash/bin"
+echo "mode: rule" > "$TEST_DIR/clash/config.yaml"
+sed -e "s|^CLASH_DIR=/opt/clash|CLASH_DIR=$TEST_DIR/clash|" \
+    -e "s|/var/run/asclash-package-update.flock|$TEST_DIR/update.flock|g" \
     -e "s|/tmp/asclash-update.lock|$TEST_DIR/legacy.lock|g" \
     -e "s|/tmp/asclash-update.status|$TEST_DIR/update.status|g" \
     -e "s|/tmp/asclash-update-install.log|$TEST_DIR/install.log|g" \
@@ -108,6 +106,9 @@ sed -e "s|/var/run/asclash-package-update.flock|$TEST_DIR/update.flock|g" \
     -e "s|/etc/openwrt_release|$TEST_DIR/release|g" \
     -e "s|/etc/apk/arch|$TEST_DIR/architectures|g" "$HELPER" > "$TEST_DIR/worker"
 export TEST_DIR
+# The worker fixture models a disabled, stopped service.
+sed -i -e "s|^INIT=.*|INIT=$TEST_DIR/bin/init|" -e '/^service_pid() {/,/^}/c service_pid() { echo stopped; }' "$TEST_DIR/worker"
+printf '#!/bin/sh\nexit 1\n' > "$TEST_DIR/bin/init"
 if ! command -v jsonfilter >/dev/null 2>&1; then
     cat > "$TEST_DIR/bin/jsonfilter" <<'STUB'
 #!/usr/bin/env node
@@ -171,6 +172,16 @@ case "$1" in
     add)
         [ ! -e "/proc/$$/fd/9" ] || exit 91
         [ -f "$3" ] || exit 92
+        case "${4:-}" in
+            --simulate)
+                [ "$5 $6 $7" = "--no-network --repositories-file /dev/null" ] || exit 93
+                [ ! -f "$TEST_DIR/need-deps" ]; exit $? ;;
+            --no-network)
+                [ "$5 $6" = "--repositories-file /dev/null" ] || exit 94
+                echo local >> "$TEST_DIR/paths" ;;
+            "") echo repo >> "$TEST_DIR/paths" ;;
+            *) exit 96 ;;
+        esac
         printf '%s\n' add >> "$TEST_DIR/installs"
         if [ -f "$TEST_DIR/fail" ]; then
             printf '%s\n' 'Package manager detail 1' 'Package manager detail 2'
@@ -242,11 +253,32 @@ done
 [ ! -e "$TEST_DIR/installs" ]
 printf "%s\\n" "DISTRIB_ARCH='aarch64_cortex-a53'" > "$TEST_DIR/release"
 : > "$TEST_DIR/downloads"
+ln -s /dev/null "$TEST_DIR/clash/settings"
+sh "$TEST_DIR/worker" start 4.8.2.46 >/dev/null
+wait_for_status backup-failed
+[ ! -e "$TEST_DIR/installs" ]
+rm "$TEST_DIR/clash/settings"
+touch "$TEST_DIR/clash/bin/clash"
+chmod +x "$TEST_DIR/clash/bin/clash"
+cat > "$TEST_DIR/clash/bin/asclash-config-save" <<'CHECK'
+#!/bin/sh
+[ "$1" = validate-config ] && [ "$3" = full ] || exit 2
+echo changed > "$2"
+exit 1
+CHECK
+chmod +x "$TEST_DIR/clash/bin/asclash-config-save"
+sh "$TEST_DIR/worker" start 4.8.2.46 >/dev/null
+wait_for_status config-failed
+grep -qx 'mode: rule' "$TEST_DIR/clash/config.yaml"
+[ ! -e "$TEST_DIR/installs" ]
+rm "$TEST_DIR/clash/bin/clash"
+: > "$TEST_DIR/journal"
+: > "$TEST_DIR/downloads"
 : > "$TEST_DIR/hold"
 [ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
 [ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = running ]
 case "$(sh "$TEST_DIR/worker" status)" in
-    'queued|4.8.2.46'|'downloading|4.8.2.46'|'verifying|4.8.2.46'|'installing|4.8.2.46'|'done|4.8.2.46') ;;
+    'queued|4.8.2.46'|'downloading|4.8.2.46'|'verifying|4.8.2.46'|'saving|4.8.2.46'|'preflight|4.8.2.46'|'preparing-return|4.8.2.46'|'installing|4.8.2.46'|'checking|4.8.2.46'|'done|4.8.2.46') ;;
     *) exit 1 ;;
 esac
 wait_for_status done
@@ -259,9 +291,12 @@ grep -Fxq -- "-p daemon.err -t asclash-update ASClash 4.8.2.46 installation fail
 [ "$(grep -c '^Package manager detail' "$TEST_DIR/install.log")" -eq 2 ]
 if grep -q 'Package manager detail' "$TEST_DIR/journal"; then exit 1; fi
 rm "$TEST_DIR/fail"
+[ "$(cat "$TEST_DIR/paths")" = "$(printf 'local\nlocal')" ]
+touch "$TEST_DIR/need-deps"
 [ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
 wait_for_status done
 [ "$(wc -l < "$TEST_DIR/installs")" -eq 3 ]
+[ "$(tail -1 "$TEST_DIR/paths")" = repo ]
 for metadata in latest missing invalid ambiguous wrong_arch draft prerelease; do
     printf '%s\n' "$metadata" > "$TEST_DIR/tag-response"
     [ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
@@ -275,7 +310,7 @@ wait_for_status integrity-failed
 [ "$(wc -l < "$TEST_DIR/installs")" -eq 3 ]
 rm "$TEST_DIR/tamper"
 
-for phase in queued downloading verifying installing; do
+for phase in queued downloading verifying saving preflight installing checking preparing-return rolling-back; do
     printf '%s|4.8.2.46\n' "$phase" > "$TEST_DIR/update.status"
     [ "$(sh "$TEST_DIR/worker" status)" = 'interrupted|4.8.2.46' ]
     grep -Fxq 'interrupted|4.8.2.46' "$TEST_DIR/update.status"
@@ -285,3 +320,110 @@ wait_for_status done
 [ "$(wc -l < "$TEST_DIR/installs")" -eq 4 ]
 for directory in "$TEST_DIR"/file.*; do [ ! -e "$directory" ]; done
 printf '%s\n' 'Updater locking, retry and package cleanup passed.'
+
+# No unconditional restart. A listener failure or a changed PID cannot pass.
+(
+    eval "$(sed -n '/^verify_service() {/,/^}/p' "$HELPER")"
+    old_enabled=disable
+    enabled_state() { echo disable; }
+    old_pid=123
+    service_pid() { echo 123; }
+    CLASH_DIR="$TEST_DIR/clash"
+    sleep() { :; }
+    printf '#!/bin/sh\nexit 1\n' > "$CLASH_DIR/bin/clash-rules"
+    chmod +x "$CLASH_DIR/bin/clash-rules"
+    if verify_service; then exit 1; fi
+    printf '#!/bin/sh\nexit 0\n' > "$CLASH_DIR/bin/clash-rules"
+    verify_service
+    old_pid=stopped
+    service_pid() { echo stopped; }
+    verify_service
+    INIT="$TEST_DIR/async-stop"
+    printf '#!/bin/sh\ntouch "$TEST_DIR/stop-request"\n' > "$INIT"
+    chmod +x "$INIT"
+    service_pid() {
+        if [ -f "$TEST_DIR/reaped" ]; then echo stopped; else echo 123; fi
+    }
+    sleep() { [ -e "$TEST_DIR/stop-request" ] && touch "$TEST_DIR/reaped"; }
+    verify_service
+    [ -f "$TEST_DIR/reaped" ]
+)
+
+# A corrupt rollback package must never reach the package manager.
+(
+    eval "$(sed -n '/^restore_state() {/,/^run_update() {/p' "$HELPER" | sed '$d')"
+    package_dir=$TEST_DIR/recovery
+    CLASH_DIR=$TEST_DIR/clash
+    USER_FILES=config.yaml
+    mkdir -p "$package_dir/state"
+    cp "$CLASH_DIR/config.yaml" "$package_dir/state/"
+    echo broken > "$CLASH_DIR/config.yaml"
+    return_file=$TEST_DIR/original.apk
+    return_url=old
+    format=ipk
+    package_install_confirmed() { [ -f "$TEST_DIR/restored" ]; }
+    opkg() { [ "$*" = "--force-downgrade install $return_file" ] && touch "$TEST_DIR/restored"; }
+    state_matches() { cmp -s "$CLASH_DIR/config.yaml" "$package_dir/state/config.yaml"; }
+    confirm_runtime() { state_matches; }
+    return_digest=invalid
+    if rollback; then exit 1; fi
+    [ ! -f "$TEST_DIR/restored" ]
+    return_digest=$(sha256sum "$return_file" | cut -d' ' -f1)
+    rollback
+    state_matches
+)
+
+# Drive an actual version change through the asynchronous worker. The package
+# manager drops settings after replacing the package, as in the OpenWrt lab.
+sed 's/4\.8\.2\.46/4.8.2.45/g' "$TEST_DIR/pinned.json" > "$TEST_DIR/previous.json"
+cat > "$TEST_DIR/bin/curl" <<'STUB'
+#!/bin/sh
+case "$*" in
+    *'/tags/v4.8.2.46') cat "$TEST_DIR/pinned.json" ;;
+    *'/tags/v4.8.2.45') cat "$TEST_DIR/previous.json" ;;
+    *'/download/'*)
+        for output do :; done
+        cp "$TEST_DIR/original.apk" "$output"
+        case "$output" in
+            */previous.apk) if [ -f "$TEST_DIR/bad-return" ]; then echo broken >> "$output"; fi ;;
+        esac ;;
+    *) exit 95 ;;
+esac
+STUB
+cat > "$TEST_DIR/bin/apk" <<'STUB'
+#!/bin/sh
+case "$1" in
+    list) echo "luci-app-asclash $(cat "$TEST_DIR/version")-r1" ;;
+    add)
+        [ ! -e "/proc/$$/fd/9" ] || exit 91
+        case "$*" in
+            *--simulate*) exit 0 ;;
+            *"--no-network --repositories-file /dev/null "*/previous.apk)
+                [ ! -f "$TEST_DIR/reject-return" ] || exit 97
+                echo 4.8.2.45 > "$TEST_DIR/version" ;;
+            *luci-app-asclash.apk*)
+                echo 4.8.2.46 > "$TEST_DIR/version"
+                rm -f "$TEST_DIR/clash/settings" ;;
+            *) exit 96 ;;
+        esac ;;
+    *) exit 98 ;;
+esac
+STUB
+echo 4.8.2.45 > "$TEST_DIR/version"
+echo PROXY_MODE=redirect_tproxy > "$TEST_DIR/clash/settings"
+touch "$TEST_DIR/bad-return"
+sh "$TEST_DIR/worker" start 4.8.2.46 >/dev/null
+wait_for_status return-unavailable
+grep -qx 4.8.2.45 "$TEST_DIR/version"
+rm "$TEST_DIR/bad-return"
+sh "$TEST_DIR/worker" start 4.8.2.46 >/dev/null
+wait_for_status rolled-back
+grep -qx 4.8.2.45 "$TEST_DIR/version"
+grep -qx PROXY_MODE=redirect_tproxy "$TEST_DIR/clash/settings"
+for directory in "$TEST_DIR"/file.*; do [ ! -e "$directory" ]; done
+touch "$TEST_DIR/reject-return"
+sh "$TEST_DIR/worker" start 4.8.2.46 >/dev/null
+wait_for_status rollback-failed
+grep -qx PROXY_MODE=redirect_tproxy "$TEST_DIR"/file.*/state/settings
+grep -q 'private backup retained' "$TEST_DIR/journal"
+printf '%s\n' 'Rollback checksum, previous version, settings and rescue copy passed.'

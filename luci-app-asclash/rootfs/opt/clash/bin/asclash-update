@@ -154,13 +154,13 @@ checked_status() (
 	local record
 	record=$(read_status) || exit 1
 	case "${record%%|*}" in
-		queued|downloading|verifying|installing)
+		queued|downloading|verifying|saving|preflight|installing|checking|preparing-return|rolling-back)
 			exec 9>>"$LOCK_FILE" || exit 1
 			if flock -n 9 && ! legacy_update_running; then
 				# Re-read after locking in case the worker finished while we waited.
 				record=$(read_status) || exit 1
 				case "${record%%|*}" in
-					queued|downloading|verifying|installing)
+					queued|downloading|verifying|saving|preflight|installing|checking|preparing-return|rolling-back)
 						write_status interrupted "${record#*|}" || exit 1
 						log warning "ASClash update was interrupted"
 						record="interrupted|${record#*|}"
@@ -172,10 +172,205 @@ checked_status() (
 	printf '%s\n' "$record"
 )
 
+CLASH_DIR=/opt/clash
+
+INIT=/etc/init.d/clash
+USER_FILES="config.yaml settings .config-source.json .subscription-profile.json
+.config-source-url-draft.json .config-source-manual-draft.yaml .config-source-manual.yaml .config-source-url-enabled"
+
+service_pid() {
+	local json pid
+	json=$(ubus call service list '{"name":"clash"}') || return 1
+	jsonfilter -s "$json" -e '@' >/dev/null || return 1
+	case "$(jsonfilter -s "$json" -e '@.clash.instances.*.running')" in
+		true)
+			pid=$(jsonfilter -s "$json" -e '@.clash.instances.*.pid') || return 1
+			case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
+			echo "$pid" ;;
+		false|'') echo stopped ;;
+		*) return 1 ;;
+	esac
+}
+
+enabled_state() {
+	if "$INIT" enabled; then echo enable
+	else [ "$?" = 1 ] || return 1; echo disable
+	fi
+}
+
+save_state() {
+	local name src
+	old_pid=$(service_pid) || return 1
+	old_enabled=$(enabled_state) || return 1
+	[ "$old_pid" = stopped ] || [ -x "$CLASH_DIR/bin/clash" ] || return 1
+	mkdir "$package_dir/state" || return 1
+	for name in $USER_FILES; do
+		src="$CLASH_DIR/$name"
+		[ ! -L "$src" ] || return 1
+		[ -e "$src" ] || continue
+		[ -f "$src" ] && cp -p "$src" "$package_dir/state/$name" || return 1
+	done
+	[ -s "$package_dir/state/config.yaml" ]
+}
+
+state_matches() {
+	local name src saved
+	for name in $USER_FILES; do
+		src="$CLASH_DIR/$name"
+		saved="$package_dir/state/$name"
+		[ ! -L "$src" ] || return 1
+		if [ -f "$saved" ]; then
+			[ -f "$src" ] && cmp -s "$src" "$saved" || return 1
+		else
+			[ ! -e "$src" ] || return 1
+		fi
+	done
+}
+
+validate_source() (
+	config="$CLASH_DIR/config.yaml"
+	[ -s "$config" ] && [ ! -L "$config" ] || exit 1
+	if [ ! -e "$CLASH_DIR/bin/clash" ] && [ ! -L "$CLASH_DIR/bin/clash" ]; then
+		# Fresh install, no core to validate against yet.
+		exit 0
+	fi
+	[ -x "$CLASH_DIR/bin/clash" ] || exit 1
+	stage=$(mktemp "$config.tmp-update-XXXXXX") || exit 1
+	trap 'rm -f "$stage"' EXIT
+	trap 'exit 1' HUP INT TERM
+	cp "$config" "$stage" || exit 1
+	"$CLASH_DIR/bin/asclash-config-save" validate-config "$stage" full
+)
+
+verify_service() {
+	local pid attempt=0 current
+	current=$(enabled_state) || return 1
+	if [ "$current" != "$old_enabled" ]; then
+		"$INIT" "$old_enabled" || return 1
+		[ "$(enabled_state)" = "$old_enabled" ] || return 1
+	fi
+	pid=$(service_pid) || return 1
+	if [ "$old_pid" = stopped ]; then
+		[ "$pid" = stopped ] || "$INIT" stop || return 1
+		# procd may still be reaping an instance after the stop hook.
+		while [ "$attempt" -lt 10 ]; do
+			[ "$(service_pid)" != stopped ] || return 0
+			attempt=$((attempt + 1))
+			sleep 1
+		done
+		return 1
+	fi
+	[ "$pid" != stopped ] || "$INIT" start || return 1
+	while [ "$attempt" -lt 15 ]; do
+		if pid=$(service_pid) && [ "$pid" != stopped ] &&
+		   "$CLASH_DIR/bin/clash-rules" core-listeners-ready "$pid" &&
+		   "$CLASH_DIR/bin/clash-rules" validate_policy &&
+		   [ "$(service_pid)" = "$pid" ]; then
+			return 0
+		fi
+		attempt=$((attempt + 1))
+		sleep 1
+	done
+	return 1
+}
+
+confirm_runtime() {
+	state_matches && validate_source && verify_service && state_matches
+}
+
+installed_version() {
+	case "$format" in
+		apk) apk list --installed --manifest luci-app-asclash |
+			awk '$1=="luci-app-asclash" {print $2}' ;;
+		ipk) opkg status luci-app-asclash | awk '/^Version: / {print $2}' ;;
+	esac
+}
+
+free_kib() {
+	df -k "$1" | awk 'END { if ($(NF-2) ~ /^[0-9]+$/) print $(NF-2); else exit 1 }'
+}
+
+# Download the exact installed revision before touching the package database.
+# No package manager lock is held while fetching release metadata.
+prepare_return() {
+	local previous asset actual
+	old_version=$(installed_version) || return 1
+	previous=${old_version%-r*}
+	valid_release_version "$previous" || return 1
+	if [ "$previous" = "$version" ]; then
+		package_install_confirmed "$format" "$url" || return 1
+		return_url=$url
+		return_digest=$digest
+		return_file=$package_file
+		return 0
+	fi
+	asset=$(fetch_release "$previous") || return 1
+	asset=${asset#*|}
+	return_url=${asset%%|*}
+	return_digest=${asset#*|}
+	package_install_confirmed "$format" "$return_url" || return 1
+	return_file="$package_dir/previous.$format"
+	curl -fLsS --retry 2 --connect-timeout 15 --max-time 300 "$return_url" -o "$return_file" || return 1
+	actual=$(sha256sum "$return_file") && [ "${actual%% *}" = "$return_digest" ]
+}
+
+restore_state() {
+	local name src saved tmp
+	for name in $USER_FILES; do
+		src="$CLASH_DIR/$name"
+		saved="$package_dir/state/$name"
+		[ ! -L "$src" ] || return 1
+		[ -f "$saved" ] || continue
+		if [ -e "$src" ]; then
+			[ -f "$src" ] || return 1
+			cmp -s "$src" "$saved" && continue
+		fi
+		tmp=$(mktemp "$CLASH_DIR/.restore-XXXXXX") || return 1
+		cp -p "$saved" "$tmp" && mv -f "$tmp" "$src" || {
+			rm -f "$tmp"
+			return 1
+		}
+	done
+	state_matches
+}
+
+rollback() {
+	local actual
+	actual=$(sha256sum "$return_file") && [ "${actual%% *}" = "$return_digest" ] || return 1
+	if ! package_install_confirmed "$format" "$return_url"; then
+		if [ "$format" = apk ]; then
+			apk add --allow-untrusted --no-network --repositories-file /dev/null "$return_file" || return 1
+		else
+			opkg --force-downgrade install "$return_file" || return 1
+		fi
+	fi
+	package_install_confirmed "$format" "$return_url" && restore_state && confirm_runtime
+}
+
+recover_update() {
+	# Resolver errors before replacement need no second package transaction.
+	if package_install_confirmed "$format" "$return_url" &&
+	   state_matches && verify_service >>"$INSTALL_LOG_FILE" 2>&1 9>&-; then
+		write_status failed "$version"
+		return 1
+	fi
+	write_status rolling-back "$version" || :
+	if rollback >>"$INSTALL_LOG_FILE" 2>&1 9>&-; then
+		write_status rolled-back "$version"
+		log warning "Update to $version failed; restored ASClash $old_version"
+	else
+		write_status rollback-failed "$version"
+		log err "ASClash recovery failed; private backup retained at $package_dir"
+		package_dir=""
+	fi
+	return 1
+}
+
 run_update() {
 	local release asset url digest actual format
 	version="$1" package_dir="" package_file=""
-	trap '[ -z "$package_file" ] || rm -f "$package_file"; [ -z "$package_dir" ] || rmdir "$package_dir"' EXIT
+	umask 077
+	trap '[ -z "$package_dir" ] || rm -rf "$package_dir"' EXIT
 	trap 'write_status interrupted "$version"; exit 1' INT TERM
 	format=$(get_package_format) || {
 		write_status failed "$version"
@@ -196,6 +391,10 @@ run_update() {
 		log err "Could not stage ASClash $version for installation"
 		return 1
 	fi
+	if ! [ "$(free_kib /tmp)" -ge 10240 ] || ! [ "$(free_kib /)" -ge 2048 ]; then
+		write_status space-failed "$version"
+		return 1
+	fi
 	package_file="$package_dir/luci-app-asclash.$format"
 	if ! curl -fLsS --retry 2 --connect-timeout 15 --max-time 300 "$url" -o "$package_file"; then
 		rm -f "$package_file"
@@ -209,22 +408,68 @@ run_update() {
 		log err "SHA-256 verification failed for ASClash $version"
 		return 1
 	fi
+	write_status saving "$version" || return 1
+	if ! save_state; then
+		write_status backup-failed "$version"
+		return 1
+	fi
+	write_status preflight "$version" || return 1
+	if ! validate_source >"$INSTALL_LOG_FILE" 2>&1 9>&-; then
+		write_status config-failed "$version"
+		log err "ASClash configuration validation failed before upgrade"
+		return 1
+	fi
+	write_status preparing-return "$version" || return 1
+	if ! prepare_return; then
+		write_status return-unavailable "$version"
+		return 1
+	fi
+	# Reserve unpacking space for either direction plus transaction overhead.
+	new_size=$(wc -c < "$package_file") || return 1
+	old_size=$(wc -c < "$return_file") || return 1
+	[ "$old_size" -le "$new_size" ] || new_size=$old_size
+	if ! [ "$(free_kib /)" -ge "$((new_size * 3 / 1024 + 2048))" ] ||
+	   ! [ "$(free_kib /tmp)" -ge 2048 ]; then
+		write_status space-failed "$version"
+		return 1
+	fi
+	if [ "$(installed_version)" != "$old_version" ] || ! state_matches || [ "$(service_pid)" != "$old_pid" ] || [ "$(enabled_state)" != "$old_enabled" ]; then
+		write_status state-changed "$version"
+		return 1
+	fi
 	write_status installing "$version" || return 1
+	# Package hooks run init even for manually stopped services. This flag
+	# lives only in the update worker and its descendants, including rollback.
+	if [ "$old_pid" = stopped ]; then
+		export ASCLASH_UPDATE_KEEP_STOPPED=1
+		# apk clears the hook environment. Mark the already locked inode.
+		echo stopped >&9 || { write_status failed "$version"; return 1; }
+	fi
 	if [ "$format" = "apk" ]; then
-		apk add --allow-untrusted "$package_file" >"$INSTALL_LOG_FILE" 2>&1 9>&-
+		# Only retry dependency resolution, never a transaction that may have run scripts.
+		set -- add --allow-untrusted "$package_file"
+		if apk "$@" --simulate --no-network --repositories-file /dev/null >/dev/null 2>&1 9>&-; then
+			set -- "$@" --no-network --repositories-file /dev/null
+		fi
+		apk "$@" >"$INSTALL_LOG_FILE" 2>&1 9>&-
 	else
 		opkg install "$package_file" >"$INSTALL_LOG_FILE" 2>&1 9>&-
 	fi
 	local install_result=$?
-	rm -f "$package_file"
 	if [ "$install_result" -ne 0 ]; then
-		write_status failed "$version"
 		log err "ASClash $version installation failed ($format exit $install_result); see $INSTALL_LOG_FILE"
-		return "$install_result"
+		recover_update
+		return 1
 	fi
 	if ! package_install_confirmed "$format" "$url"; then
-		write_status failed "$version"
 		log err "Could not confirm installation of ASClash $version; see $INSTALL_LOG_FILE"
+		recover_update
+		return 1
+	fi
+	write_status checking "$version" || :
+	if ! confirm_runtime >>"$INSTALL_LOG_FILE" 2>&1 9>&-; then
+		log err "Package installed but ASClash service or configuration checks failed"
+		recover_update
 		return 1
 	fi
 	write_status done "$version" || return 1
@@ -264,6 +509,8 @@ case "${1:-}" in
 			printf '%s\n' running
 			exit 0
 		fi
+		# Remove any marker from a previous worker only after taking its lock.
+		: > "$LOCK_FILE" || exit 1
 		write_status queued "$2" || exit 1
 		( trap '' HUP; run_update "$2" ) </dev/null >/dev/null 2>&1 &
 		printf '%s\n' started

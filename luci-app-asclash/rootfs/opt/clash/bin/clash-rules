@@ -799,6 +799,7 @@ parse_proxy_dns_ipv4() {
                 if (address ~ /:/ && address ~ /^[[:xdigit:].:]+$/) ipv6_hint = 1
                 return
             }
+            has_ipv4 = 1
             if (seen[address]++) return
             if (block_size && int(address_number(address)/block_size) == subnet) return
             print address
@@ -819,14 +820,19 @@ parse_proxy_dns_ipv4() {
             sub(/^Address([[:space:]]+[0-9]+)?:[[:space:]]+/, "")
             emit($1)
         }
-        END { if (!emitted && ipv6_hint) exit 2 }
+        END {
+            if (!emitted && ipv6_hint) exit 2
+            # BusyBox may exit successfully with only resolver metadata on TC.
+            # Never retry an answer discarded solely by the Fake-IP filter.
+            if (format == "nslookup" && !has_ipv4) exit 3
+        }
     '
 }
 
 # Resolve proxy endpoints without treating a synthetic DNS address as a server IP.
 resolve_domain() {
     local domain="$1" response resolved_ips fake_range="" filter_mode
-    local lookup parsed_rc ipv6_hint=false
+    local lookup parsed_rc retry_lookup=false
     # WAN hotplug refreshes the cache when a default route becomes available.
     if ! has_network_route; then
         msg "DEBUG: Skipping DNS resolve for '$domain' (no default route, WAN down)"
@@ -846,8 +852,8 @@ resolve_domain() {
         response=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" "$@") || continue
         parsed_rc=0
         resolved_ips=$(printf '%s\n' "$response" | parse_proxy_dns_ipv4 "$lookup" "$fake_range") || parsed_rc=$?
-        if [ "$parsed_rc" -eq 2 ]; then
-            ipv6_hint=true
+        if [ "$parsed_rc" -eq 2 ] || [ "$parsed_rc" -eq 3 ]; then
+            retry_lookup=true
         elif [ "$parsed_rc" -ne 0 ]; then
             return 1
         elif [ -n "$resolved_ips" ]; then
@@ -855,7 +861,7 @@ resolve_domain() {
             return $?
         fi
     done
-    [ "$ipv6_hint" = true ] || return 1
+    [ "$retry_lookup" = true ] || return 1
     # Buffer the bounded subprocess result so a timed-out lookup publishes no addresses.
     resolved_ips=$(run_with_timeout "$DOMAIN_RESOLVE_TIMEOUT" \
         "${ASCLASH_PROVIDER_GO_HELPER:-/opt/clash/lib/asclash-helper}" \
@@ -1024,7 +1030,8 @@ cache_subscription_ips() {
     raw_ips="${cache_path}.raw.$$"
     cached_ips="${cache_path}.tmp.$$"
     if ! extract_subscription_ips "$providers_info" > "$raw_ips"; then
-        msg "WARNING: Subscription refresh incomplete; preserving previous IP cache"
+        # The staged path reports the cause once when applying the cycle.
+        [ "${2:-}" = staged ] || msg "WARNING: Subscription refresh incomplete; preserving previous IP cache"
         ASCLASH_UPDATE_DEFERRED="true"
     elif ! LC_ALL=C sort -u "$raw_ips" > "$cached_ips"; then
         cache_rc=1
@@ -2801,7 +2808,11 @@ apply_nft_explicit_interface_mangle() {
 # A standby (or temporarily inactive) WAN must not be treated as a LAN.
 force_dns_wan_devices() {
     local routes
-    routes=$(ip -4 route show default 2>/dev/null) || return 1
+    if [ "$#" -gt 0 ]; then
+        routes=$1
+    else
+        routes=$(ip -4 route show default 2>/dev/null) || return 1
+    fi
     printf '%s\n' "$routes" | awk '
         $1 == "default" || $1 == "nexthop" {
             for (i=2; i<NF; i++) {
@@ -2838,7 +2849,11 @@ force_dns_known_wan_devices() {
 
 force_dns_confirmed_lan_device() {
     local status up device roles
-    status=$(ubus call network.interface dump) || return 1
+    if [ "$#" -gt 0 ]; then
+        status=$1
+    else
+        status=$(ubus call network.interface dump) || return 1
+    fi
     up=$(printf '%s\n' "$status" | jsonfilter -e "@.interface[@.interface='lan'].up") || return 1
     [ "$up" = true ] || return 1
     device=$(printf '%s\n' "$status" | jsonfilter -e "@.interface[@.interface='lan'].l3_device") || return 1
@@ -2856,7 +2871,11 @@ force_dns_wan_exclusions() {
     # A confirmed active LAN is only enough to retire a historical guard
     # when we also have live uplink routes to compare against it.
     if [ -n "$routes" ] && [ -n "$known" ]; then
-        lan=$(force_dns_confirmed_lan_device) || lan=""
+        if [ "$#" -ge 3 ]; then
+            lan=$3
+        else
+            lan=$(force_dns_confirmed_lan_device) || lan=""
+        fi
     fi
     printf '%s\n%s\n' "$routes" "$(printf '%s\n' "$known" | awk -v lan="$lan" '$0 != lan')" |
         LC_ALL=C sort -u | sed '/^$/d'
@@ -2887,8 +2906,8 @@ refresh_force_dns_wan_unlocked() {
         }
     ') || return 1
     known=$(printf '%s\n' "$guards" | awk 'NF && !seen[$1]++ { print $1 }') || return 1
-    routes=$(force_dns_wan_devices) || return 1
-    desired=$(force_dns_wan_exclusions "$routes" "$known") || return 1
+    routes=$(force_dns_wan_devices ${1+"$1"}) || return 1
+    desired=$(force_dns_wan_exclusions "$routes" "$known" ${2+"$2"}) || return 1
     changes=$(printf '%s\n' "$guards" | awk -v desired="$desired" '
         BEGIN {
             count = split(desired, ordered, "\n")
@@ -2907,6 +2926,7 @@ refresh_force_dns_wan_unlocked() {
         }
     ') || return 1
     [ -n "$changes" ] || return 0
+    if [ "$#" -gt 0 ]; then wan_snapshot_current "$@" || return 75; fi
     {
         while read -r action iface proto; do
             case "$action" in
@@ -2969,17 +2989,58 @@ refresh_wan_intercept_exclusions() {
     [ "$read_rc" -ne 2 ] || return 0
     [ "$read_rc" -eq 0 ] || return 1
     . /opt/clash/lib/asclash-dns-listener.sh || return 1
-    routes=$(asclash_default_uplink "" all) || return 1
-    desired=$(force_dns_wan_exclusions "$routes" "$known") || return 1
+    routes=$(asclash_default_uplink "" all ${1+"$1"}) || return 1
+    desired=$(force_dns_wan_exclusions "$routes" "$known" ${2+"$2"}) || return 1
     [ "$known" != "$desired" ] || return 0
+    if [ "$#" -gt 0 ]; then wan_snapshot_current "$@" || return 75; fi
     printf '%s\n' "$desired" | "$helper" apply-nft-wan-exclusions "$generation"
 }
 
+wan_snapshot_lan() {
+    local status device reported live
+    status=$(ubus call network.interface dump) || return 1
+    # No unique active LAN means no permission to remove a historical guard.
+    device=$(force_dns_confirmed_lan_device "$status") || return 0
+    reported=$(printf '%s\n' "$status" |
+        jsonfilter -e "@.interface[@.interface='lan']['ipv4-address'][*].address") || return 1
+    live=$(ip -o -4 addr show dev "$device") || return 1
+    printf '%s\n' "$live" | awk -v expected="$reported" '
+        BEGIN { n = split(expected, addresses, "\n") }
+        $3 == "inet" {
+            split($4, ip, "/")
+            for (i = 1; i <= n; i++) if (addresses[i] == ip[1]) found = 1
+        }
+        END { exit !found }
+    ' || return 1
+    printf '%s\n' "$device"
+}
+
+wan_snapshot_current() {
+    local routes lan
+    if [ -n "$2" ]; then
+        lan=$(wan_snapshot_lan) || return 1
+        [ "$lan" = "$2" ] || return 1
+    fi
+    routes=$(ip -4 route show default) || return 1
+    [ "$routes" = "$1" ]
+}
+
 refresh_wan_exclusions_unlocked() {
-    local rc=0
-    refresh_wan_intercept_exclusions || rc=1
-    refresh_force_dns_wan_unlocked || rc=1
-    return "$rc"
+    local rc=0 routes lan dns_rc=0 retry=0 current
+    # Keep different linkdown policies but derive both from the same routes.
+    routes=$(ip -4 route show default) || return 75
+    # Unavailable LAN evidence permits additions only. Never suppress a
+    # new kernel uplink merely because netifd is still catching up.
+    lan=$(wan_snapshot_lan) || { lan=""; retry=75; }
+    refresh_wan_intercept_exclusions "$routes" "$lan" || rc=$?
+    [ "$rc" -ne 75 ] || return 75
+    refresh_force_dns_wan_unlocked "$routes" "$lan" || dns_rc=$?
+    [ "$dns_rc" -eq 0 ] || return "$dns_rc"
+    [ "$rc" -eq 0 ] || return "$rc"
+    # Catch a change during submission or a no-op, even without ifupdate.
+    current=$(ip -4 route show default) || return 75
+    [ "$current" = "$routes" ] || return 75
+    return "$retry"
 }
 
 refresh_wan_exclusions() {
@@ -4596,7 +4657,9 @@ build_nft_rules() {
         grouped_use_regular_chain=true apply_grouped_port_nft_rules || return 1
     fi
 
-    profile_run firewall_nft_marking apply_nft_marking_mangle "$fake_ip_range" || return 1
+    # The guard above protects every synthetic range. Only an explicit
+    # filter mode limits LAN interception to Fake-IP and selected CIDRs.
+    profile_run firewall_nft_marking apply_nft_marking_mangle "${fake_ip_filter_mode:+$fake_ip_range}" || return 1
     apply_nft_traffic_observation || return 1
 
     profile_run firewall_nft_redirect apply_nft_tcp_redirect
@@ -4744,6 +4807,9 @@ prepare_proxy_dns_refresh() (
     prepare_firewall_config_snapshot "" quiet || exit 1
     # Same gating as update_rules: other DNS modes do not refresh this set.
     [ -s "$firewall_config_snapshot/fake-ip" ] || exit 0
+    local range filter
+    IFS='|' read -r range filter < "$firewall_config_snapshot/fake-ip" || exit 1
+    [ -n "$filter" ] || exit 0
     # Both private stages share /tmp/clash; do not duplicate YAML in tmpfs.
     ln "$firewall_config_snapshot/source" "$work/source" || exit 1
     grouped_nft_generation nft-generation > "$work/generation" || exit 1
@@ -4753,7 +4819,7 @@ prepare_proxy_dns_refresh() (
         proxy_dns_static=$(cat "$firewall_config_snapshot/proxy-servers") || exit 1
         proxy_dns_static="$newline$proxy_dns_static$newline"
     fi
-    cache_subscription_ips "$work/subscriptions" || exit 1
+    cache_subscription_ips "$work/subscriptions" staged || exit 1
     [ "$ASCLASH_UPDATE_DEFERRED" != true ] || exit 1
     extract_server_ips strict "$work/subscriptions" > "$work/raw" || exit 1
     LC_ALL=C sort -u "$work/raw" > "$work/proxy-servers" || exit 1
@@ -4770,14 +4836,23 @@ prepared_proxy_dns_is_current() {
 }
 
 apply_prepared_proxy_dns() {
-    local work="$1" proxy_rc=0
+    local work="$1" proxy_rc=0 failed_dns=""
     if [ -n "${ASCLASH_PROFILE_FILE:-}" ] && [ -f "$work/profile" ]; then
         cat "$work/profile" >> "$ASCLASH_PROFILE_FILE" || :
     fi
     if [ "${prepared_proxy_dns_current:-false}" != true ] ||
        ! proxy_dns_refresh_inputs > "$work/after" ||
        ! cmp -s "$work/inputs" "$work/after"; then
-        warn "Proxy DNS inputs changed or were incomplete; keeping active proxy server IPs"
+        if [ -f "$work/profile" ]; then
+            failed_dns=$(awk -F'|' '$1 == "subscription" && $2 == "dns" && $4 > 0 {
+                print $4 " of " $3; exit
+            }' "$work/profile")
+        fi
+        if [ -n "$failed_dns" ]; then
+            warn "Subscription DNS failed for $failed_dns domains; keeping previous IP cache and active proxy server IPs"
+        else
+            warn "Proxy DNS inputs changed or were incomplete; keeping active proxy server IPs"
+        fi
         ASCLASH_UPDATE_DEFERRED=true
         return 0
     fi
@@ -4816,8 +4891,11 @@ update_rules() {
         return 1
     }
     [ "$ASCLASH_UPDATE_DEFERRED" != "true" ] || return 0
-    if [ -n "${firewall_config_snapshot:-}" ] && [ ! -s "$firewall_config_snapshot/fake-ip" ]; then
-        return 0
+    if [ -n "${firewall_config_snapshot:-}" ]; then
+        local range filter
+        [ -s "$firewall_config_snapshot/fake-ip" ] || return 0
+        IFS='|' read -r range filter < "$firewall_config_snapshot/fake-ip" || return 1
+        [ -n "$filter" ] || return 0
     fi
 
     if [ -n "${prepared_proxy_dns:-}" ]; then
@@ -5448,7 +5526,7 @@ update_fakeip_whitelist_sets() {
         ASCLASH_FAKEIP_STATE="disabled"
         ASCLASH_FAKEIP_ISSUES=""
         ASCLASH_GROUPED_STATE="disabled"
-        msg "DEBUG: Fake-IP DNS inactive; clearing the derived CIDR set if present"
+        msg "DEBUG: Selective interception inactive; clearing the derived CIDR set if present"
         set_list_progress "applying"
         if nft -t list set inet clash fakeip_whitelist >/dev/null 2>&1; then
             apply_fakeip_whitelist_replacement /dev/null || apply_rc=$?
@@ -5970,7 +6048,7 @@ apply_firewall_policy() {
     if [ -n "$fake_ip_config" ]; then
         fake_ip_range="${fake_ip_config%|*}"
         fake_ip_filter_mode="${fake_ip_config#*|}"
-        if ! server_ips=$(collect_firewall_server_ips "$reason"); then
+        if [ -n "$fake_ip_filter_mode" ] && ! server_ips=$(collect_firewall_server_ips "$reason"); then
             if [ "$reason" = update ]; then
                 warn "Proxy server addresses are incomplete; keeping the active firewall policy"
                 set_list_progress "failed"
@@ -6023,7 +6101,7 @@ apply_firewall_policy() {
 
     if [ -n "$server_ips" ]; then
         msg "DEBUG: Extracted server IPs: $(echo "$server_ips" | tr '\n' ' ')"
-    elif [ -n "$fake_ip_range" ]; then
+    elif [ -n "$fake_ip_filter_mode" ]; then
         msg "DEBUG: No proxy server IPs to exclude from interception"
     fi
 
@@ -6497,9 +6575,78 @@ verify_grouped_refresh_snapshot() {
         "$stage/next" "$FAKEIP_WHITELIST_IPS_FILE" "$stage/clash-before" "$text_snapshot" < "$stage/live-policy"
 }
 
+# Persist only line numbers and finite lifetimes. The exact address hashes
+# in the policy remain authoritative, including device, prefix and flags.
+capture_address_timers() (
+    cd "$1" || exit 1
+    local stamp="$2"
+    set -- addresses
+    [ ! -f restart-addresses ] || set -- addresses restart-addresses
+    LC_ALL=C awk -v stamp="$stamp" '
+        $3 == "inet" && / valid_lft [1-9][0-9]*sec preferred_lft [1-9][0-9]*sec$/ {
+            if (!count++) print "lft-v1", stamp
+            print FILENAME, FNR, $(NF-2), $NF
+        }
+    ' "$@"
+)
+
+address_countdown_matches() (
+    case "$1" in addresses|restart-addresses|addresses,restart-addresses) ;; *) exit 1 ;; esac
+    local saved="$2" live="$3" stage="$4" evidence="$GROUPED_REFRESH_POLICY_FILE.timers"
+    local name stamp version hash current
+    [ -s "$evidence" ] && [ -s "$stage/timers" ] || exit 1
+    read -r version stamp < "$stage/timers" || exit 1
+    [ "$version" = lft-v1 ] || exit 1
+    # Reconstruct the old bytes from the live snapshot. Never accept a
+    # normalized hash from a side file as proof of unchanged addresses.
+    for name in addresses restart-addresses; do
+        case ",$1," in *",$name,"*) ;; *) continue ;; esac
+        current=$(sha256sum < "$stage/live-$name") || exit 1
+        LC_ALL=C awk -v name="$name" -v now="$stamp" '
+            FILENAME == ARGV[1] {
+                if (FNR == 1) {
+                    if (NF != 2 || $1 != "lft-v1" || $2 !~ /^[0-9]+$/ ||
+                        now !~ /^[0-9]+$/ || now+0 < $2+0) exit 1
+                    elapsed = (now - $2) / 1000
+                    next
+                }
+                if (NF != 4 || $1 !~ /^(restart-)?addresses$/ || $2 !~ /^[1-9][0-9]*$/ ||
+                    $3 !~ /^[1-9][0-9]*sec$/ || $4 !~ /^[1-9][0-9]*sec$/ ||
+                    $3+0 > 4294967294 || $4+0 > $3+0 || seen[$1,$2]++) exit 1
+                if ($1 == name) { valid[$2]=$3; pref[$2]=$4; pending++ }
+                next
+            }
+            FNR in valid {
+                if ($3 != "inet" || !/ valid_lft [1-9][0-9]*sec preferred_lft [1-9][0-9]*sec$/) exit 1
+                delta = valid[FNR] - $(NF-2)
+                # ip reports whole seconds. Both lifetimes must tick together.
+                if (delta < 0 || delta != pref[FNR] - $NF ||
+                    delta < elapsed-1 || delta > elapsed+1) exit 1
+                if (delta > 0) changed=1
+                sub(/ valid_lft [1-9][0-9]*sec preferred_lft [1-9][0-9]*sec$/,
+                    " valid_lft " valid[FNR] " preferred_lft " pref[FNR])
+                pending--
+            }
+            { print }
+            END { if (pending || !changed) exit 1 }
+        ' "$evidence" "$stage/live-$name" > "$stage/restored" || exit 1
+        hash=$(sha256sum < "$stage/restored") || exit 1
+        awk -v name="./$name" -v current="${current%% *}" -v hash="${hash%% *}" '
+            $2 == name {
+                if (NF != 2 || $1 != current) exit 1
+                print hash "  " name; count++; next
+            }
+            { print }
+            END { if (count != 1) exit 1 }
+        ' "$live" > "$stage/restored-$name" || exit 1
+        live="$stage/restored-$name"
+    done
+    cmp -s "$saved" "$live"
+)
+
 capture_grouped_refresh_policy() (
     [ "${ASCLASH_OPERATION_LOCK_HELD:-false}" = true ] || exit 1
-    local verified_clash="${1:-}" previous_policy="${2:-}" clash_snapshot="${3:-}" stage
+    local verified_clash="${1:-}" previous_policy="${2:-}" clash_snapshot="${3:-}" stage stamp name
     if [ -n "$verified_clash" ]; then
         # The grouped transaction only changes the clash table.
         local checksum
@@ -6523,8 +6670,9 @@ capture_grouped_refresh_policy() (
     uci export network > "$stage/network" &&
         uci export dhcp > "$stage/dhcp" &&
         uci export firewall > "$stage/firewall" &&
-        ip -o link show > "$stage/links" &&
-        ip -o -4 addr show > "$stage/addresses" &&
+        ip -o link show > "$stage/links" || exit 1
+    if [ -n "${4:-}" ]; then stamp=$(profile_now_ms) || stamp=""; fi
+    ip -o -4 addr show > "$stage/addresses" &&
         ip -4 rule show > "$stage/rules" &&
         ip -4 route show table all > "$stage/routes" &&
         nft -s -t list table inet fw4 > "$stage/fw4" || exit 1
@@ -6568,6 +6716,14 @@ capture_grouped_refresh_policy() (
         cd "$stage" || exit 1
         LC_ALL=C sha256sum ./*
     ) || exit 1
+    if [ -n "${4:-}" ] && [ -n "${stamp:-}" ]; then
+        capture_address_timers "$stage" "$stamp" > "$4" || rm -f "$4" || :
+        if [ -n "${5:-}" ] && [ -s "$4" ]; then
+            for name in addresses restart-addresses; do
+                [ ! -f "$stage/$name" ] || mv "$stage/$name" "$5/live-$name" || :
+            done
+        fi
+    fi
     if [ -n "$clash_snapshot" ]; then
         mv -f "$stage/clash" "$clash_snapshot" || exit 1
     fi
@@ -6633,15 +6789,89 @@ restart_reuse_policy_view() {
     esac
 }
 
+# Debug evidence only. Never feed these fingerprints into the firewall
+# eligibility test or use a matching binary to skip the core's YAML test.
+capture_restart_dependencies() (
+    local source=/opt/clash/config.yaml helper=/opt/clash/lib/asclash-helper core=/opt/clash/bin/clash
+    local runtime="$CONFIG_FILE" kind=native hashes
+    if [ -f /tmp/clash/.meow-runtime.yaml ]; then
+        runtime=/tmp/clash/.meow-runtime.yaml
+        kind=meow
+    elif [ "$source" = "$runtime" ]; then
+        kind=direct
+    fi
+    [ -x "$helper" ] && [ -x "$core" ] || exit 1
+    hashes=$(sha256sum "$source" "$runtime" "$SETTINGS_FILE" "$helper" "$core") || exit 1
+    printf '%s\n' "$hashes" | awk -v kind="$kind" '
+        length($1) != 64 || $1 ~ /[^a-f0-9]/ { bad=1 }
+        { digest[NR]=$1 }
+        END {
+            if (bad || NR != 5) exit 1
+            print "v1", kind, digest[1], digest[2], digest[3], digest[4], digest[5]
+        }'
+)
+
+report_restart_dependencies() (
+    local stage="$1" lists="$2" saved="$GROUPED_REFRESH_POLICY_FILE.deps"
+    local inputs="yaml=unknown helper=unknown core=unknown" policy="$3" mode
+    [ -s "$saved" ] || exit 0
+    if capture_restart_dependencies > "$stage/deps"; then
+        inputs=$(awk '
+            NF != 7 || $1 != "v1" || $2 !~ /^(native|direct|meow)$/ { bad=1 }
+            {
+                for (i=3; i<=7; i++)
+                    if (length($i)!=64 || $i ~ /[^a-f0-9]/) bad=1
+            }
+            NR==1 { for (i=2; i<=7; i++) old[i]=$i }
+            END {
+                if (bad || NR != 2) exit 1
+                print "yaml=" (($2==old[2] && $3==old[3] && $4==old[4] && $5==old[5]) ? "same" : "changed"),
+                      "helper=" ($6==old[6] ? "same" : "changed"),
+                      "core=" ($7==old[7] ? "same" : "changed")
+            }' "$saved" "$stage/deps") || inputs="yaml=unknown helper=unknown core=unknown"
+    fi
+    # A provider mismatch short-circuits normal reuse before policy capture.
+    # Only the diagnostic path may finish that comparison independently.
+    if [ "$lists" != same ] && [ -s "$GROUPED_REFRESH_POLICY_FILE" ] &&
+       capture_grouped_refresh_policy > "$stage/policy" &&
+       mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") &&
+       restart_reuse_policy_view "$mode" "$GROUPED_REFRESH_POLICY_FILE" > "$stage/saved" &&
+       restart_reuse_policy_view "$mode" "$stage/policy" > "$stage/live"; then
+        if cmp -s "$stage/saved" "$stage/live"; then policy=same
+        elif [ "$?" -eq 1 ]; then policy=changed; fi
+    fi
+    msg "DEBUG: Restart dependencies: $inputs lists=$lists policy=$policy"
+)
+
 remember_grouped_refresh_policy() {
     local stage sources="${GROUPED_REFRESH_POLICY_FILE}.sources"
     stage=$(mktemp /tmp/clash/.grouped-policy-record.XXXXXX) || return 0
+    if [ "${startup_profile:-false}" = true ]; then
+        rm -f "$GROUPED_REFRESH_POLICY_FILE.deps" || :
+    fi
     rm -f "$sources"
-    if ! capture_grouped_refresh_policy "$@" > "$stage" ||
+    if ! capture_grouped_refresh_policy "${1:-}" "${2:-}" "${3:-}" "$stage.timers" > "$stage" ||
        ! mv -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"; then
-        rm -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"
-    elif capture_restart_reuse_sources "${restart_reuse_provider_evidence:-}" > "$stage"; then
+        rm -f "$stage" "$stage.timers" "$GROUPED_REFRESH_POLICY_FILE" "$GROUPED_REFRESH_POLICY_FILE.timers"
+        return 0
+    fi
+    # Publish the timer sample paired with the newly confirmed policy.
+    if [ -n "${4:-}" ]; then
+        [ -s "$4" ] && mv -f "$4" "$GROUPED_REFRESH_POLICY_FILE.timers" || rm -f "$GROUPED_REFRESH_POLICY_FILE.timers"
+    elif [ -z "${1:-}" ]; then
+        if [ -s "$stage.timers" ]; then
+            mv -f "$stage.timers" "$GROUPED_REFRESH_POLICY_FILE.timers" || rm -f "$stage.timers"
+        elif [ -e "$stage.timers" ] || [ -e "$GROUPED_REFRESH_POLICY_FILE.timers" ]; then
+            rm -f "$stage.timers" "$GROUPED_REFRESH_POLICY_FILE.timers"
+        fi
+    fi
+    if capture_restart_reuse_sources "${restart_reuse_provider_evidence:-}" > "$stage"; then
         mv -f "$stage" "$sources" || rm -f "$stage"
+        if [ "${startup_profile:-false}" = true ] && [ "${ASCLASH_LOG_LEVEL:-}" = debug ] &&
+           [ -s "$sources" ]; then
+            (umask 077; capture_restart_dependencies > "$stage") &&
+                mv -f "$stage" "$GROUPED_REFRESH_POLICY_FILE.deps" || rm -f "$stage"
+        fi
     else
         rm -f "$stage"
     fi
@@ -6649,11 +6879,15 @@ remember_grouped_refresh_policy() {
 
 check_restart_reuse_shadow() (
     local stage sources="${GROUPED_REFRESH_POLICY_FILE}.sources" started ended components mode
-    local require_match="${1:-false}"
+    local require_match="${1:-false}" lists=unknown live_status=unknown
+    stage=""
     started=$(profile_now_ms)
     report() {
         local result="$1"
         shift
+        if [ "${ASCLASH_LOG_LEVEL:-}" = debug ] && [ -n "$stage" ]; then
+            report_restart_dependencies "$stage" "$lists" "$live_status" || :
+        fi
         ended=$(profile_now_ms)
         msg "DEBUG: Firewall restart shadow: $* ($((ended - started)) ms)"
         [ "$require_match" = true ] || result=0
@@ -6666,8 +6900,13 @@ check_restart_reuse_shadow() (
     [ -s "$sources" ] && [ -s "$GROUPED_REFRESH_POLICY_FILE" ] || report 1 "full apply (baseline unavailable)"
     with_firewall_config_snapshot quiet capture_restart_reuse_sources > "$stage/sources" ||
         report 1 "full apply (sources unavailable or mode unsupported)"
-    cmp -s "$stage/sources" "$sources" || report 1 "full apply (provider or whitelist contents changed)"
-    capture_grouped_refresh_policy > "$stage/policy" || report 1 "full apply (live policy unavailable)"
+    if cmp -s "$stage/sources" "$sources"; then
+        lists=same
+    else
+        [ "$?" -ne 1 ] || lists=changed
+        report 1 "full apply (provider or whitelist contents changed)"
+    fi
+    capture_grouped_refresh_policy "" "" "" "$stage/timers" "$stage" > "$stage/policy" || report 1 "full apply (live policy unavailable)"
     mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") || report 1 "full apply (mode unavailable)"
     case "$mode" in
         tun|mixed|redirect_tun)
@@ -6678,8 +6917,16 @@ check_restart_reuse_shadow() (
     restart_reuse_policy_view "$mode" "$GROUPED_REFRESH_POLICY_FILE" > "$stage/saved" &&
         restart_reuse_policy_view "$mode" "$stage/policy" > "$stage/live" ||
         report 1 "full apply (live policy unavailable)"
-    if ! cmp -s "$stage/live" "$stage/saved"; then
+    if cmp -s "$stage/live" "$stage/saved"; then
+        live_status=same
+    else
+        [ "$?" -ne 1 ] || live_status=changed
         components=$(changed_firewall_policy_components "$stage/saved" "$stage/live")
+        if [ "$live_status" = changed ] &&
+           address_countdown_matches "$components" "$stage/saved" "$stage/live" "$stage"; then
+            live_status=countdown
+            report 0 "candidate (address lifetime countdown)"
+        fi
         report 1 "full apply (live policy changed: ${components:-unknown})"
     fi
     report 0 "candidate (sources and live policy match)"
@@ -6820,14 +7067,18 @@ try_grouped_refresh_transaction() (
     # Keep the same snapshot that is hashed for the pre-commit policy comparison.
     if ! generation=$(grouped_nft_generation nft-generation) ||
        ! expected_generation=$(grouped_nft_generation nft-next-generation) ||
-       ! capture_grouped_refresh_policy "" "" "$stage/clash-before" > "$stage/current"; then
+       ! capture_grouped_refresh_policy "" "" "$stage/clash-before" "$stage/timers" "$stage" > "$stage/current"; then
         warn "Could not read live Fake-IP policy before refresh; keeping active nftables rules"
         exit 1
     fi
-    if ! cmp -s "$stage/current" "$GROUPED_REFRESH_POLICY_FILE"; then
-        local components
+    local compare_rc=0 components
+    cmp -s "$stage/current" "$GROUPED_REFRESH_POLICY_FILE" || compare_rc=$?
+    if [ "$compare_rc" -ne 0 ]; then
         components=$(changed_firewall_policy_components "$GROUPED_REFRESH_POLICY_FILE" "$stage/current")
-        fallback "policy-changed (${components:-unknown})"
+        [ "$compare_rc" -eq 1 ] &&
+            address_countdown_matches "$components" "$GROUPED_REFRESH_POLICY_FILE" "$stage/current" "$stage" ||
+            fallback "policy-changed (${components:-unknown})"
+        msg "DEBUG: Grouped refresh: address lifetime countdown"
     fi
     local plan_rc=0
     if cmp -s "$batch" "$stage/next"; then
@@ -6923,7 +7174,7 @@ try_grouped_refresh_transaction() (
     else
         rm -f "${GROUPED_FAKEIP_DIGEST_FILE}.complete.applied"
     fi
-    remember_grouped_refresh_policy "$stage/live-policy" "$stage/current"
+    remember_grouped_refresh_policy "$stage/live-policy" "$stage/current" "" "$stage/timers"
     if [ "$set_only" = false ]; then
         msg "Atomically refreshed whitelist and grouped firewall rules"
     elif [ -s "$stage/transaction" ]; then
