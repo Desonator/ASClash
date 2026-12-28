@@ -26,6 +26,8 @@ curl() {
     for arg do out="$arg"; done
     printf '%s\n' 'apk bytes' > "$out"
 }
+pkg_update() { [ -f "$work/legacy" ] || exit 26; }
+install_deps() { [ -f "$work/legacy" ] || exit 27; }
 apk() {
     case "$*" in
         'info -e luci-app-ssclash') [ -f "$work/legacy" ] ;;
@@ -37,6 +39,10 @@ apk() {
         'del luci-app-ssclash')
             [ ! -f "$work/running" ] || return 1
             printf '%s\n' legacy-remove >> "$work/events"; rm -f "$work/legacy" ;;
+        "add --allow-untrusted $INSTALL_WORK/luci-app-asclash.apk --simulate --no-network --repositories-file /dev/null")
+            [ ! -f "$work/legacy" ] ;;
+        "add --allow-untrusted $INSTALL_WORK/luci-app-asclash.apk --no-network --repositories-file /dev/null")
+            echo local >> "$work/events" ;;
         "add --allow-untrusted $INSTALL_WORK/luci-app-asclash.apk")
             [ ! -f "$work/legacy" ] || return 1
             printf '%s\n' install >> "$work/events" ;;
@@ -85,4 +91,7 @@ validate_asclash_package opkg "$work/fixture.ipk"
 if ASCLASH_VER=4.9.0.2 validate_asclash_package opkg "$work/fixture.ipk"; then exit 1; fi
 head -c 80 "$work/fixture.ipk" > "$work/truncated.ipk"
 if validate_asclash_package opkg "$work/truncated.ipk" >/dev/null 2>&1; then exit 1; fi
+: > "$work/events"
+install_asclash
+[ "$(tail -1 "$work/events")" = local ]
 echo 'Legacy migration verifies the staged package and confirms stop before uninstall.'
