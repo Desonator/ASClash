@@ -8,7 +8,13 @@ mkdir -p "$work/bin"
 mkdir -p "$work/lib/grouped-go"
 cp "$root/luci-app-asclash/rootfs/opt/clash/lib/asclash-core-assets.sh" "$work/lib/"
 cat >"$work/lib/asclash-dns-listener.sh" <<'SH'
-asclash_dns_spec() { :; }
+asclash_dns_spec() {
+    case "$1" in
+        *.tmp-*) printf '%s' "${TEST_NEW_DNS-}" ;;
+        *) printf '%s' "${TEST_OLD_DNS-}" ;;
+    esac
+}
+asclash_dns_target() { [ -z "$1" ] || printf '127.0.0.1#%s' "${1##*|}"; }
 asclash_dns_preflight() { [ "${TEST_DNS_CONFLICT:-false}" != true ] || return 21; }
 SH
 sed -e "s@/opt/clash@$work@g" \
@@ -336,6 +342,24 @@ for scenario in changed absent unreadable; do
     [ "$status" -eq 13 ] && [ ! -e "$work/reload-request" ]
 done
 rm "$work/nft-fails"
+(
+    export TEST_LIVE_POLICY='198.19.0.0/16|rule'
+    export TEST_OLD_DNS='127.0.0.1|127.0.0.1|7874'
+    for TEST_NEW_DNS in '' '127.0.0.1|127.0.0.1|7875' '0.0.0.0|127.0.0.1|7874'; do
+        export TEST_NEW_DNS
+        status=0
+        sh "$work/worker" check-reload-policy "$work/config.yaml.tmp-live-policy" || status=$?
+        [ "$status" -eq 25 ] || exit 1
+    done
+    TEST_NEW_DNS=$TEST_OLD_DNS
+    echo 'DNS_SERVER=127.0.0.1#7874' > "$work/.dns_backup"
+    sh "$work/worker" check-reload-policy "$work/config.yaml.tmp-live-policy"
+    echo 'DNS_SERVER=127.0.0.1#7875' > "$work/.dns_backup"
+    status=0
+    sh "$work/worker" verify-live-reload-policy || status=$?
+    [ "$status" -eq 25 ] || exit 1
+    rm "$work/.dns_backup"
+)
 TEST_LIVE_POLICY='198.19.0.0/16|rule' sh "$work/worker" check-reload-policy "$work/config.yaml.tmp-live-policy"
 test "$(TEST_LIVE_POLICY='198.19.0.0/16|rule' sh "$work/reload" "$(sh "$work/worker" config-revision)")" = "$(printf '\n204')"
 # Restore the ordinary fixture expectations for the existing stale-revision checks.

@@ -3232,8 +3232,11 @@ msgstr "Применение конфигурации и перезапуск с
 msgid "Checking service status"
 msgstr "Проверка состояния службы"
 
-msgid "Checking the Fake-IP policy"
-msgstr "Проверка политики Fake-IP"
+msgid "Checking DNS and Fake-IP settings"
+msgstr "Проверка настроек DNS и Fake-IP"
+
+msgid "DNS listener settings changed. Use Save & Restart core to apply them. Your draft is still in the editor."
+msgstr "Изменились настройки DNS-слушателя. Выберите «Применить с перезапуском». Черновик остался в редакторе."
 
 msgid "Saving the configuration"
 msgstr "Сохранение конфигурации"
