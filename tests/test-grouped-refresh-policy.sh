@@ -10,11 +10,16 @@ sed -n -e '/^TUN_RESTART_GUARD_PROTOCOL=/p' \
     -e '/^capture_grouped_refresh_policy() (/,/^)/p' \
     -e '/^changed_firewall_policy_components() {/,/^}/p' \
     -e '/^restart_reuse_policy_view() {/,/^}/p' \
+    -e '/^capture_restart_dependencies() (/,/^)/p' \
+    -e '/^report_restart_dependencies() (/,/^)/p' \
     -e '/^core_listeners_ready() {/,/^}/p' \
     -e '/^remember_grouped_refresh_policy() {/,/^}/p' \
     -e '/^confirm_start_dns_policy() (/,/^)/p' \
     -e '/^check_restart_reuse_shadow() (/,/^)/p' "$rules" |
     sed -e "s@/tmp/clash/.grouped-policy@$work/.grouped-policy@g" \
+        -e "s@/opt/clash/config.yaml@$work/original.yaml@g" \
+        -e "s@/opt/clash/bin/clash@$work/core@g" \
+        -e "s@/tmp/clash/.meow-runtime.yaml@$work/meow.yaml@g" \
         -e "s@/opt/clash/lib/grouped-go/cidr-intersect@$work/core-listener-probe@g" \
         -e "s@/tmp/clash/.restart-shadow@$work/.restart-shadow@g" > "$work/functions"
 . "$work/functions"
@@ -172,6 +177,75 @@ for fixture_mode in tproxy redirect_tproxy mixed redirect_tun tun; do
     if grep -q 'address timers only' "$work/result"; then exit 1; fi
     check_restart_reuse_shadow true >/dev/null
 done
+# The dependency report must not turn a strict rejection into acceptance
+# or reject a previously eligible firewall reuse just because the core changed.
+(
+    fixture_mode=tproxy
+    for name in grouped_provider_hashes attach_grouped_provider_hashes firewall_provider_content_rows capture_restart_reuse_provider_rows; do
+        sed -n "/^$name() {/,/^}/p" "$rules"
+    done > "$work/providers.sh"
+    . "$work/providers.sh"
+    get_providers_base_dir() { echo "$work"; }
+    extract_rule_providers() { printf '%s\n' 'first|ipcidr|file|one' 'second|ipcidr|file|two'; }
+    capture_restart_reuse_sources() { capture_restart_reuse_provider_rows; }
+    printf '192.0.2.0/24\n' > "$work/one"
+    printf '198.51.100.0/24\n' > "$work/two"
+    printf 'PROXY_MODE=tproxy\n' > "$SETTINGS_FILE"
+    printf 'private-source\n' > "$work/original.yaml"
+    printf 'binary-v1\n' > "$work/core"
+    printf 'helper-v1\n' > "$work/core-listener-probe"
+    chmod +x "$work/core" "$work/core-listener-probe"
+    startup_profile=true
+    ASCLASH_LOG_LEVEL=debug
+    remember_grouped_refresh_policy
+    check_restart_reuse_shadow true > "$work/result"
+    grep -Fq 'yaml=same helper=same core=same lists=same policy=same' "$work/result"
+    for file in original.yaml core core-listener-probe; do
+        cp "$work/$file" "$work/saved"
+        printf 'replacement\n' > "$work/$file"
+        check_restart_reuse_shadow true > "$work/result"
+        case "$file" in original.yaml) key=yaml ;; core) key=core ;; *) key=helper ;; esac
+        grep -Fq "$key=changed" "$work/result"
+        mv "$work/saved" "$work/$file"
+    done
+    printf 'meow runtime\n' > "$work/meow.yaml"
+    check_restart_reuse_shadow true > "$work/result"
+    grep -Fq 'yaml=changed' "$work/result"
+    rm "$work/meow.yaml"
+    chmod -x "$work/core"
+    check_restart_reuse_shadow true > "$work/result"
+    grep -Fq 'core=unknown' "$work/result"
+    chmod +x "$work/core"
+    cp "$CONFIG_FILE" "$work/config.saved"
+    printf 'different effective YAML\n' > "$CONFIG_FILE"
+    if check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'yaml=changed' "$work/result"
+    mv "$work/config.saved" "$CONFIG_FILE"
+    printf '192.0.2.0/25\n' > "$work/one"
+    if check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'lists=changed policy=same' "$work/result"
+    if NFT_REVISION=2 check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'lists=changed policy=changed' "$work/result"
+    rm "$work/one"
+    if check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'lists=unknown policy=same' "$work/result"
+    printf '192.0.2.0/24\n' > "$work/one"
+    if NFT_REVISION=2 check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'lists=same policy=changed' "$work/result"
+    if MISSING_JUMP=1 check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'policy=unknown' "$work/result"
+    printf 'PROXY_MODE=tun\n' > "$SETTINGS_FILE"
+    if check_restart_reuse_shadow true > "$work/result"; then exit 1; fi
+    grep -Fq 'yaml=changed' "$work/result"
+    printf 'PROXY_MODE=tproxy\n' > "$SETTINGS_FILE"
+    if grep -q 'private-source' "$GROUPED_REFRESH_POLICY_FILE.deps" "$work/result"; then exit 1; fi
+    printf 'truncated\n' > "$GROUPED_REFRESH_POLICY_FILE.deps"
+    check_restart_reuse_shadow true > "$work/result"
+    grep -Fq 'yaml=unknown helper=unknown core=unknown' "$work/result"
+    ASCLASH_LOG_LEVEL=info remember_grouped_refresh_policy
+    [ ! -e "$GROUPED_REFRESH_POLICY_FILE.deps" ]
+    rm "$work/core-listener-probe"
+)
 ASCLASH_LOG_LEVEL=info
 for fixture_mode in mixed redirect_tun tun; do
     printf 'PROXY_MODE=%s\n' "$fixture_mode" > "$SETTINGS_FILE"

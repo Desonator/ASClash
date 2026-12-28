@@ -708,6 +708,8 @@ The complete `inet clash` policy and required `fw4` hooks are submitted in a sin
 
 With `ASCLASH_LOG_LEVEL=debug`, the system log entry `shadow: address timers only` means that a restart or grouped refresh comparison differed only in positive IPv4 `valid_lft` and `preferred_lft` values in seconds. This requires a previous snapshot captured in debug mode. The temporary file `/tmp/clash/grouped-refresh-policy.timers` stores checksums without IP addresses. Zero lifetimes, `forever` and flag changes remain significant. Strict comparison still determines whether to apply the rules.
 
+On a full debug startup, ASClash records checksums in `/tmp/clash/grouped-refresh-policy.deps` if list sources can be confirmed. On a subsequent debug restart check, `Restart dependencies` reports source and runtime YAML plus settings (`yaml`), helper binary (`helper`), core binary (`core`), list sources (`lists`) and firewall policy (`policy`). Each field reports `same`, `changed` or `unknown` for insufficient evidence. Lists and firewall policy use the last confirmed snapshot. Matching core bytes never bypass YAML validation by the core. Reading binaries adds debug overhead. Normal operation skips the extra checksums.
+
 A regular restart can keep the current firewall policy and dnsmasq when the configuration and live state pass reuse checks. A full `stop` restores DNS and removes ASClash rules.
 
 The parsed-provider cache uses file contents and parsing parameters as its key. It holds up to 64 entries and 16 MiB. A valid empty result is distinct from a read or parse failure. Large lists and intermediate batches live in `/tmp/clash`. Temporary sets and live state are separate from user files under `/opt/clash`.

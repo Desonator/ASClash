@@ -6731,9 +6731,66 @@ restart_reuse_policy_view() {
     esac
 }
 
+# Debug evidence only. Never feed these fingerprints into the firewall
+# eligibility test or use a matching binary to skip the core's YAML test.
+capture_restart_dependencies() (
+    local source=/opt/clash/config.yaml helper=/opt/clash/lib/grouped-go/cidr-intersect core=/opt/clash/bin/clash
+    local runtime="$CONFIG_FILE" kind=native hashes
+    if [ -f /tmp/clash/.meow-runtime.yaml ]; then
+        runtime=/tmp/clash/.meow-runtime.yaml
+        kind=meow
+    elif [ "$source" = "$runtime" ]; then
+        kind=direct
+    fi
+    [ -x "$helper" ] && [ -x "$core" ] || exit 1
+    hashes=$(sha256sum "$source" "$runtime" "$SETTINGS_FILE" "$helper" "$core") || exit 1
+    printf '%s\n' "$hashes" | awk -v kind="$kind" '
+        length($1) != 64 || $1 ~ /[^a-f0-9]/ { bad=1 }
+        { digest[NR]=$1 }
+        END {
+            if (bad || NR != 5) exit 1
+            print "v1", kind, digest[1], digest[2], digest[3], digest[4], digest[5]
+        }'
+)
+
+report_restart_dependencies() (
+    local stage="$1" lists="$2" saved="$GROUPED_REFRESH_POLICY_FILE.deps"
+    local inputs="yaml=unknown helper=unknown core=unknown" policy="$3" mode
+    [ -s "$saved" ] || exit 0
+    if capture_restart_dependencies > "$stage/deps"; then
+        inputs=$(awk '
+            NF != 7 || $1 != "v1" || $2 !~ /^(native|direct|meow)$/ { bad=1 }
+            {
+                for (i=3; i<=7; i++)
+                    if (length($i)!=64 || $i ~ /[^a-f0-9]/) bad=1
+            }
+            NR==1 { for (i=2; i<=7; i++) old[i]=$i }
+            END {
+                if (bad || NR != 2) exit 1
+                print "yaml=" (($2==old[2] && $3==old[3] && $4==old[4] && $5==old[5]) ? "same" : "changed"),
+                      "helper=" ($6==old[6] ? "same" : "changed"),
+                      "core=" ($7==old[7] ? "same" : "changed")
+            }' "$saved" "$stage/deps") || inputs="yaml=unknown helper=unknown core=unknown"
+    fi
+    # A provider mismatch short-circuits normal reuse before policy capture.
+    # Only the diagnostic path may finish that comparison independently.
+    if [ "$lists" != same ] && [ -s "$GROUPED_REFRESH_POLICY_FILE" ] &&
+       capture_grouped_refresh_policy > "$stage/policy" &&
+       mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") &&
+       restart_reuse_policy_view "$mode" "$GROUPED_REFRESH_POLICY_FILE" > "$stage/saved" &&
+       restart_reuse_policy_view "$mode" "$stage/policy" > "$stage/live"; then
+        if cmp -s "$stage/saved" "$stage/live"; then policy=same
+        elif [ "$?" -eq 1 ]; then policy=changed; fi
+    fi
+    msg "DEBUG: Restart dependencies: $inputs lists=$lists policy=$policy"
+)
+
 remember_grouped_refresh_policy() {
     local stage sources="${GROUPED_REFRESH_POLICY_FILE}.sources"
     stage=$(mktemp /tmp/clash/.grouped-policy-record.XXXXXX) || return 0
+    if [ "${startup_profile:-false}" = true ]; then
+        rm -f "$GROUPED_REFRESH_POLICY_FILE.deps" || :
+    fi
     rm -f "$sources"
     if ! capture_grouped_refresh_policy "${1:-}" "${2:-}" "${3:-}" "$stage.timers" > "$stage" ||
        ! mv -f "$stage" "$GROUPED_REFRESH_POLICY_FILE"; then
@@ -6750,6 +6807,11 @@ remember_grouped_refresh_policy() {
     fi
     if capture_restart_reuse_sources "${restart_reuse_provider_evidence:-}" > "$stage"; then
         mv -f "$stage" "$sources" || rm -f "$stage"
+        if [ "${startup_profile:-false}" = true ] && [ "${ASCLASH_LOG_LEVEL:-}" = debug ] &&
+           [ -s "$sources" ]; then
+            (umask 077; capture_restart_dependencies > "$stage") &&
+                mv -f "$stage" "$GROUPED_REFRESH_POLICY_FILE.deps" || rm -f "$stage"
+        fi
     else
         rm -f "$stage"
     fi
@@ -6757,11 +6819,15 @@ remember_grouped_refresh_policy() {
 
 check_restart_reuse_shadow() (
     local stage sources="${GROUPED_REFRESH_POLICY_FILE}.sources" started ended components mode
-    local require_match="${1:-false}"
+    local require_match="${1:-false}" lists=unknown live_status=unknown
+    stage=""
     started=$(profile_now_ms)
     report() {
         local result="$1"
         shift
+        if [ "${ASCLASH_LOG_LEVEL:-}" = debug ] && [ -n "$stage" ]; then
+            report_restart_dependencies "$stage" "$lists" "$live_status" || :
+        fi
         ended=$(profile_now_ms)
         msg "DEBUG: Firewall restart shadow: $* ($((ended - started)) ms)"
         [ "$require_match" = true ] || result=0
@@ -6774,7 +6840,12 @@ check_restart_reuse_shadow() (
     [ -s "$sources" ] && [ -s "$GROUPED_REFRESH_POLICY_FILE" ] || report 1 "full apply (baseline unavailable)"
     with_firewall_config_snapshot quiet capture_restart_reuse_sources > "$stage/sources" ||
         report 1 "full apply (sources unavailable or mode unsupported)"
-    cmp -s "$stage/sources" "$sources" || report 1 "full apply (provider or whitelist contents changed)"
+    if cmp -s "$stage/sources" "$sources"; then
+        lists=same
+    else
+        [ "$?" -ne 1 ] || lists=changed
+        report 1 "full apply (provider or whitelist contents changed)"
+    fi
     capture_grouped_refresh_policy "" "" "" "$stage/timers" > "$stage/policy" || report 1 "full apply (live policy unavailable)"
     mode=$(sed -n 's/^PROXY_MODE=//p' "$SETTINGS_FILE") || report 1 "full apply (mode unavailable)"
     case "$mode" in
@@ -6786,7 +6857,10 @@ check_restart_reuse_shadow() (
     restart_reuse_policy_view "$mode" "$GROUPED_REFRESH_POLICY_FILE" > "$stage/saved" &&
         restart_reuse_policy_view "$mode" "$stage/policy" > "$stage/live" ||
         report 1 "full apply (live policy unavailable)"
-    if ! cmp -s "$stage/live" "$stage/saved"; then
+    if cmp -s "$stage/live" "$stage/saved"; then
+        live_status=same
+    else
+        [ "$?" -ne 1 ] || live_status=changed
         components=$(changed_firewall_policy_components "$stage/saved" "$stage/live")
         if [ "${ASCLASH_LOG_LEVEL:-}" = debug ] &&
            address_timer_shadow_matches "$components" "$stage/saved" "$stage/live" "$stage"; then
