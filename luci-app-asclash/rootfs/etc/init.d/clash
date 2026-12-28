@@ -514,9 +514,9 @@ remove_firewall_rules() {
 	fi
 }
 
-# Function to restart dnsmasq
+# Apply committed DNS settings and confirm the main procd instance.
 restart_dnsmasq() {
-	local output old_pids port rc=0
+	local output old_pids="" port rc=0 dns_action=restart
 	local digest="" saved_pid saved_start saved_port saved_digest verify ready_dns_pid="" started tmp
 	. "$CLASH_DIR/lib/asclash-dns-listener.sh" || return 1
 	port=$(dnsmasq_read_option port 53) || {
@@ -573,12 +573,38 @@ restart_dnsmasq() {
 	fi
 	rm -f "$DNS_RESTART_STATE" || return 1
 	ready_dns_pid=""
-	if ! output=$(/etc/init.d/dnsmasq restart 2>&1); then
-		msg "ERROR: Failed to restart dnsmasq${output:+: $output}"
-		return 1
+	# OpenWrt reload prepares the config before procd replaces the instance.
+	# A successful command (or SIGHUP alone) does not prove replacement.
+	if [ -n "$old_pids" ] && [ -n "$digest" ] && [ -z "${dns_unchanged_digest:-}" ]; then
+		dns_uci_clean || return 1
+		if output=$(/etc/init.d/dnsmasq reload 2>&1); then
+			wait_for_main_dnsmasq " $old_pids " "${1:-}" "${2:-}" "$port" || rc=$?
+			# Upstream failures belong to the caller's rollback path.
+			case "$rc" in 0|2|3) dns_action=reload ;; esac
+		fi
+		if ! dns_uci_clean || [ "$(committed_dhcp_fingerprint)" != "$digest" ]; then
+			msg "WARNING: DHCP changed during dnsmasq reload; DNS handoff cancelled"
+			return 1
+		fi
+		if [ "$dns_action" = restart ]; then
+			msg "WARNING: Could not confirm dnsmasq reload; retrying with a full restart${output:+: $output}"
+			# A partial reload may already have replaced the original PID.
+			old_pids=$(main_dnsmasq_listeners "" "" "$port") || return 1
+			old_pids=$(printf '%s' "$old_pids" | tr '\n' ' ')
+			rc=0
+			ready_dns_pid=""
+		fi
+	fi
+	if [ "$dns_action" = restart ]; then
+		if ! output=$(/etc/init.d/dnsmasq restart 2>&1); then
+			msg "ERROR: Failed to restart dnsmasq${output:+: $output}"
+			return 1
+		fi
+		if [ "$port" != 0 ]; then
+			wait_for_main_dnsmasq " $old_pids " "${1:-}" "${2:-}" "$port" || rc=$?
+		fi
 	fi
 	if [ "$port" != 0 ]; then
-		wait_for_main_dnsmasq " $old_pids " "${1:-}" "${2:-}" "$port" || rc=$?
 		case "$rc" in
 			0)
 				if [ -n "$ready_dns_pid" ] && [ -n "$digest" ] &&
@@ -603,7 +629,7 @@ restart_dnsmasq() {
 				;;
 		esac
 	fi
-	msg "DEBUG: dnsmasq restarted successfully"
+	msg "DEBUG: dnsmasq $dns_action verified"
 }
 
 restore_dnsmasq() {
