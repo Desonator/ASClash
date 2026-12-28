@@ -4,12 +4,9 @@ on:
   push:
     branches:
       - main
-      - 4.10.0.0
-      - dev/test
   pull_request:
     branches:
       - main
-      - 4.10.0.0
   workflow_dispatch:
     inputs:
       release-tag:
