@@ -310,7 +310,7 @@ wait_for_status integrity-failed
 [ "$(wc -l < "$TEST_DIR/installs")" -eq 3 ]
 rm "$TEST_DIR/tamper"
 
-for phase in queued downloading verifying saving preflight installing; do
+for phase in queued downloading verifying saving preflight installing checking; do
     printf '%s|4.8.2.46\n' "$phase" > "$TEST_DIR/update.status"
     [ "$(sh "$TEST_DIR/worker" status)" = 'interrupted|4.8.2.46' ]
     grep -Fxq 'interrupted|4.8.2.46' "$TEST_DIR/update.status"
@@ -320,3 +320,22 @@ wait_for_status done
 [ "$(wc -l < "$TEST_DIR/installs")" -eq 4 ]
 for directory in "$TEST_DIR"/file.*; do [ ! -e "$directory" ]; done
 printf '%s\n' 'Updater locking, retry and package cleanup passed.'
+
+# No unconditional restart. A listener failure or a changed PID cannot pass.
+(
+    eval "$(sed -n '/^verify_service() {/,/^}/p' "$HELPER")"
+    old_enabled=disable
+    enabled_state() { echo disable; }
+    old_pid=123
+    service_pid() { echo 123; }
+    CLASH_DIR="$TEST_DIR/clash"
+    sleep() { :; }
+    printf '#!/bin/sh\nexit 1\n' > "$CLASH_DIR/bin/clash-rules"
+    chmod +x "$CLASH_DIR/bin/clash-rules"
+    if verify_service; then exit 1; fi
+    printf '#!/bin/sh\nexit 0\n' > "$CLASH_DIR/bin/clash-rules"
+    verify_service
+    old_pid=stopped
+    service_pid() { echo stopped; }
+    verify_service
+)
