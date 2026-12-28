@@ -278,7 +278,7 @@ rm "$TEST_DIR/clash/bin/clash"
 [ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = started ]
 [ "$(sh "$TEST_DIR/worker" start 4.8.2.46)" = running ]
 case "$(sh "$TEST_DIR/worker" status)" in
-    'queued|4.8.2.46'|'downloading|4.8.2.46'|'verifying|4.8.2.46'|'installing|4.8.2.46'|'done|4.8.2.46') ;;
+    'queued|4.8.2.46'|'downloading|4.8.2.46'|'verifying|4.8.2.46'|'saving|4.8.2.46'|'preflight|4.8.2.46'|'preparing-return|4.8.2.46'|'installing|4.8.2.46'|'checking|4.8.2.46'|'done|4.8.2.46') ;;
     *) exit 1 ;;
 esac
 wait_for_status done
@@ -338,6 +338,15 @@ printf '%s\n' 'Updater locking, retry and package cleanup passed.'
     old_pid=stopped
     service_pid() { echo stopped; }
     verify_service
+    INIT="$TEST_DIR/async-stop"
+    printf '#!/bin/sh\ntouch "$TEST_DIR/stop-request"\n' > "$INIT"
+    chmod +x "$INIT"
+    service_pid() {
+        if [ -f "$TEST_DIR/reaped" ]; then echo stopped; else echo 123; fi
+    }
+    sleep() { [ -e "$TEST_DIR/stop-request" ] && touch "$TEST_DIR/reaped"; }
+    verify_service
+    [ -f "$TEST_DIR/reaped" ]
 )
 
 # A corrupt rollback package must never reach the package manager.
@@ -363,3 +372,58 @@ printf '%s\n' 'Updater locking, retry and package cleanup passed.'
     rollback
     state_matches
 )
+
+# Drive an actual version change through the asynchronous worker. The package
+# manager drops settings after replacing the package, as in the OpenWrt lab.
+sed 's/4\.8\.2\.46/4.8.2.45/g' "$TEST_DIR/pinned.json" > "$TEST_DIR/previous.json"
+cat > "$TEST_DIR/bin/curl" <<'STUB'
+#!/bin/sh
+case "$*" in
+    *'/tags/v4.8.2.46') cat "$TEST_DIR/pinned.json" ;;
+    *'/tags/v4.8.2.45') cat "$TEST_DIR/previous.json" ;;
+    *'/download/'*)
+        for output do :; done
+        cp "$TEST_DIR/original.apk" "$output"
+        case "$output" in
+            */previous.apk) if [ -f "$TEST_DIR/bad-return" ]; then echo broken >> "$output"; fi ;;
+        esac ;;
+    *) exit 95 ;;
+esac
+STUB
+cat > "$TEST_DIR/bin/apk" <<'STUB'
+#!/bin/sh
+case "$1" in
+    list) echo "luci-app-asclash $(cat "$TEST_DIR/version")-r1" ;;
+    add)
+        [ ! -e "/proc/$$/fd/9" ] || exit 91
+        case "$*" in
+            *--simulate*) exit 0 ;;
+            *"--no-network --repositories-file /dev/null "*/previous.apk)
+                [ ! -f "$TEST_DIR/reject-return" ] || exit 97
+                echo 4.8.2.45 > "$TEST_DIR/version" ;;
+            *luci-app-asclash.apk*)
+                echo 4.8.2.46 > "$TEST_DIR/version"
+                rm -f "$TEST_DIR/clash/settings" ;;
+            *) exit 96 ;;
+        esac ;;
+    *) exit 98 ;;
+esac
+STUB
+echo 4.8.2.45 > "$TEST_DIR/version"
+echo PROXY_MODE=redirect_tproxy > "$TEST_DIR/clash/settings"
+touch "$TEST_DIR/bad-return"
+sh "$TEST_DIR/worker" start 4.8.2.46 >/dev/null
+wait_for_status return-unavailable
+grep -qx 4.8.2.45 "$TEST_DIR/version"
+rm "$TEST_DIR/bad-return"
+sh "$TEST_DIR/worker" start 4.8.2.46 >/dev/null
+wait_for_status rolled-back
+grep -qx 4.8.2.45 "$TEST_DIR/version"
+grep -qx PROXY_MODE=redirect_tproxy "$TEST_DIR/clash/settings"
+for directory in "$TEST_DIR"/file.*; do [ ! -e "$directory" ]; done
+touch "$TEST_DIR/reject-return"
+sh "$TEST_DIR/worker" start 4.8.2.46 >/dev/null
+wait_for_status rollback-failed
+grep -qx PROXY_MODE=redirect_tproxy "$TEST_DIR"/file.*/state/settings
+grep -q 'private backup retained' "$TEST_DIR/journal"
+printf '%s\n' 'Rollback checksum, previous version, settings and rescue copy passed.'

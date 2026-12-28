@@ -804,3 +804,5 @@ After installation, ASClash checks the version, configuration and prior service 
 Version changes require a published package matching the installed revision with SHA-256. Free space is checked before replacement. Failed checks trigger recovery of the previous package and saved files. If recovery fails, the system log identifies the private backup. Save it before rebooting. This does not protect against power loss.
 
 The Status page shows preparation, service checks and recovery. Successful rollback leaves the previous release installed. Check the system log before retrying a failed recovery.
+
+A manually stopped service stays stopped independently of its boot setting. Automatic IPK recovery permits a downgrade only for the verified recovery package. Regular LuCI updates do not force downgrades.
