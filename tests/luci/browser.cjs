@@ -736,6 +736,17 @@ async function diagnostics(page) {
     await page.evaluate(() => (window.listReport = ''));
     await refresh.click();
     await reason.waitFor({ state: 'detached' });
+    await page.evaluate(() => {
+        const checkedAt = Math.floor(Date.now() / 1000);
+        window.recoveryReport = { state: 'retry-delay', checkedAt, retryAt: checkedAt + 300 };
+    });
+    await refresh.click();
+    const retry = page.getByText(/Next startup attempt from|Следующая попытка запуска с/).first();
+    await retry.waitFor();
+    for (const width of [320, 1280]) await layout(page, width);
+    await page.evaluate(() => (window.recoveryReport = { state: 'monitoring', checkedAt: Date.now() / 1000 }));
+    await refresh.click();
+    await retry.waitFor({ state: 'detached' });
 }
 
 const checks = { status, config, settings, diagnostics, log };

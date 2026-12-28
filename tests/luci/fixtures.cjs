@@ -349,7 +349,7 @@ return view.extend({`
         };
         Object.assign(u, {
             getClashRunning: async () => true,
-            getRecoveryStatus: async () => ({ state: 'stale', checkedAt: Date.now() / 1000 - 3600 })
+            getRecoveryStatus: async () => window.recoveryReport || ({ state: 'stale', checkedAt: Date.now() / 1000 - 3600 })
         });
         const mocks = {
             L,
