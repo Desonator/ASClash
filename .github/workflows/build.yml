@@ -85,6 +85,7 @@ jobs:
           (cd luci-app-asclash/src/cidr-intersect && GO111MODULE=on go test -mod=readonly -tags listparser ./...)
           go build -o "$RUNNER_TEMP/asclash-nft-full-generation" tools/prototypes/nft-full-generation/main_linux_amd64.go
           msgfmt --check -o /dev/null luci-app-asclash/po/ru/asclash.po
+          msgfmt --check -o /dev/null luci-app-asclash/po/zh-cn/asclash.po
 
           node -e 'JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/rpcd/acl.d/luci-app-asclash.json", "utf8")); JSON.parse(require("fs").readFileSync("luci-app-asclash/rootfs/usr/share/luci/menu.d/luci-app-asclash.json", "utf8"));'
 
@@ -238,9 +239,9 @@ jobs:
           else
             tar -xzOf "$package" ./control.tar.gz | tar -xzOf - ./control > "$contents/control"
             grep -Eq '^Depends:.*[ ,]ip([ ,]|$)' "$contents/control"
-            mkdir -p "$contents/${helper%/*}"
-            tar -xzOf "$package" ./data.tar.gz | tar -xzOf - "./$helper" > "$contents/$helper"
+            tar -xzOf "$package" ./data.tar.gz | tar -xzf - -C "$contents"
           fi
+          sh "$GITHUB_WORKSPACE/tests/helpers/check-packaged-translations.sh" "$contents" "$SDK_HOME/staging_dir/hostpkg/bin/po2lmo"
           if ! LC_ALL=C readelf -SW "$contents/$helper" > "$contents/elf-sections" 2> "$contents/elf-errors" ||
              [[ -s "$contents/elf-errors" ]] || ! grep -Eq '[[:space:]]\.shstrtab[[:space:]]' "$contents/elf-sections"; then
             echo "Invalid ELF section table in packaged cidr-intersect" >&2
