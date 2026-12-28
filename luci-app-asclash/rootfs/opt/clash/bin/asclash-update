@@ -154,13 +154,13 @@ checked_status() (
 	local record
 	record=$(read_status) || exit 1
 	case "${record%%|*}" in
-		queued|downloading|verifying|preflight|installing)
+		queued|downloading|verifying|saving|preflight|installing)
 			exec 9>>"$LOCK_FILE" || exit 1
 			if flock -n 9 && ! legacy_update_running; then
 				# Re-read after locking in case the worker finished while we waited.
 				record=$(read_status) || exit 1
 				case "${record%%|*}" in
-					queued|downloading|verifying|preflight|installing)
+					queued|downloading|verifying|saving|preflight|installing)
 						write_status interrupted "${record#*|}" || exit 1
 						log warning "ASClash update was interrupted"
 						record="interrupted|${record#*|}"
@@ -174,7 +174,60 @@ checked_status() (
 
 CLASH_DIR=/opt/clash
 
- validate_source() (
+ INIT=/etc/init.d/clash
+USER_FILES="config.yaml settings .config-source.json .subscription-profile.json
+.config-source-url-draft.json .config-source-manual-draft.yaml .config-source-manual.yaml .config-source-url-enabled"
+
+service_pid() {
+	local json pid
+	json=$(ubus call service list '{"name":"clash"}') || return 1
+	jsonfilter -s "$json" -e '@' >/dev/null || return 1
+	case "$(jsonfilter -s "$json" -e '@.clash.instances.*.running')" in
+		true)
+			pid=$(jsonfilter -s "$json" -e '@.clash.instances.*.pid') || return 1
+			case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
+			echo "$pid" ;;
+		false|'') echo stopped ;;
+		*) return 1 ;;
+	esac
+}
+
+enabled_state() {
+	if "$INIT" enabled; then echo enable
+	else [ "$?" = 1 ] || return 1; echo disable
+	fi
+}
+
+save_state() {
+	local name src
+	old_pid=$(service_pid) || return 1
+	old_enabled=$(enabled_state) || return 1
+	[ "$old_pid" = stopped ] || [ -x "$CLASH_DIR/bin/clash" ] || return 1
+	mkdir "$package_dir/state" || return 1
+	for name in $USER_FILES; do
+		src="$CLASH_DIR/$name"
+		[ ! -L "$src" ] || return 1
+		[ -e "$src" ] || continue
+		[ -f "$src" ] && cp -p "$src" "$package_dir/state/$name" || return 1
+	done
+	[ -s "$package_dir/state/config.yaml" ]
+}
+
+state_matches() {
+	local name src saved
+	for name in $USER_FILES; do
+		src="$CLASH_DIR/$name"
+		saved="$package_dir/state/$name"
+		[ ! -L "$src" ] || return 1
+		if [ -f "$saved" ]; then
+			[ -f "$src" ] && cmp -s "$src" "$saved" || return 1
+		else
+			[ ! -e "$src" ] || return 1
+		fi
+	done
+}
+
+validate_source() (
 	config="$CLASH_DIR/config.yaml"
 	[ -s "$config" ] && [ ! -L "$config" ] || exit 1
 	if [ ! -e "$CLASH_DIR/bin/clash" ] && [ ! -L "$CLASH_DIR/bin/clash" ]; then
@@ -192,7 +245,8 @@ CLASH_DIR=/opt/clash
 run_update() {
 	local release asset url digest actual format
 	version="$1" package_dir="" package_file=""
-	trap '[ -z "$package_file" ] || rm -f "$package_file"; [ -z "$package_dir" ] || rmdir "$package_dir"' EXIT
+	umask 077
+	trap '[ -z "$package_dir" ] || rm -rf "$package_dir"' EXIT
 	trap 'write_status interrupted "$version"; exit 1' INT TERM
 	format=$(get_package_format) || {
 		write_status failed "$version"
@@ -226,10 +280,19 @@ run_update() {
 		log err "SHA-256 verification failed for ASClash $version"
 		return 1
 	fi
+	write_status saving "$version" || return 1
+	if ! save_state; then
+		write_status backup-failed "$version"
+		return 1
+	fi
 	write_status preflight "$version" || return 1
 	if ! validate_source >"$INSTALL_LOG_FILE" 2>&1 9>&-; then
 		write_status config-failed "$version"
 		log err "ASClash configuration validation failed before upgrade"
+		return 1
+	fi
+	if ! state_matches || [ "$(service_pid)" != "$old_pid" ] || [ "$(enabled_state)" != "$old_enabled" ]; then
+		write_status state-changed "$version"
 		return 1
 	fi
 	write_status installing "$version" || return 1
