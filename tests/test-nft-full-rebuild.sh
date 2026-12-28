@@ -46,6 +46,7 @@ EOF
 chmod +x "$work/bin/nft"
 REAL_NFT=${NFT_BIN:-$(command -v nft)}
 export REAL_NFT
+export ASCLASH_TEST_HELPERS="$root/tests/helpers"
 PATH="$work/bin:$PATH" unshare -Urn sh -eu -c '
     w=$1
     . "$w/functions"
@@ -1181,6 +1182,11 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             grep -Eq "counter packets 1 .*comment \"$path\"" "$w/dynamic-egress"
         done
         echo "Dynamic DNAT installation and removal passed"
+
+        # Run an actual IGD only in the isolated router namespace.
+        if [ "${ASCLASH_TEST_UPNP:-0}" = 1 ]; then
+            sh "$ASCLASH_TEST_HELPERS/upnp-forward.sh" "$w" "$peer" "$server"
+        fi
 
         # Optional kernel integration: wg, ping, WireGuard and 802.1Q required.
         if [ "${ASCLASH_TEST_VPN:-0}" = 1 ]; then
