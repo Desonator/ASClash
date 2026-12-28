@@ -772,6 +772,14 @@ validate_clash_config() {
 start_service() {
 	clash_start_prepared=false
 	restore_upgrade_config_backup || return 1
+	# APK exports pkgname before its hook. opkg runs the hook first.
+	if [ "${PKG_UPGRADE:-}" != 1 ] &&
+	   { [ "${pkgname:-}" = luci-app-asclash ] || rmdir "/var/run/asclash-first-start.$PPID" 2>/dev/null; } &&
+	   [ ! -e "$CLASH_BIN" ] && [ ! -L "$CLASH_BIN" ]; then
+		disable || return 1
+		msg "Core not installed yet; install it in LuCI before starting Clash"
+		exit 0
+	fi
 	# OpenWrt starts init scripts again in post-upgrade even when procd
 	# still runs the service. Exit before rc.common submits a new instance.
 	if [ "${PKG_UPGRADE:-}" = 1 ] && service_running; then
