@@ -799,3 +799,5 @@ ASClash is a fork of [SSClash by ZeroChaos](https://github.com/zerolabnet/SSClas
 With a core installed, ASClash validates a copy of config.yaml and checks firewall preparation before installation. A failure stops the upgrade before package replacement.
 
 The updater records service and boot state and copies YAML, settings, profile and source drafts into a private directory under /tmp. Retry if the inputs changed during validation.
+
+After installation, ASClash checks the version, configuration and prior service state. A running core must have ready listeners, valid routing and a stable PID. The boot setting is preserved separately.
