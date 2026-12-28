@@ -29,8 +29,20 @@ check_dnsmasq_upstream() {
     return "$result"
 }
 mock_restart() {
-    echo restart >> "$work/restarts"
+    echo "$1" >> "$work/restarts"
     [ "$fail" = false ] || return 1
+    if [ "$1" = reload ]; then
+        case "${reload_behavior:-replace}" in
+            unchanged) return 0 ;;
+            fail) return 1 ;;
+            partial) echo 900 > "$work/pid"; return 1 ;;
+            race) echo changed > "$work/race" ;;
+        esac
+    fi
+    if [ "${reload_behavior:-}" = partial ]; then
+        # A failed restart that leaves the partial replacement alive.
+        return 0
+    fi
     echo "$(( $(cat "$work/pid") + 1 ))" > "$work/pid"
 }
 expect() {
@@ -90,3 +102,41 @@ config_hash=C
 if activate; then exit 1; fi
 expect 11
 echo 'dnsmasq restart reuse checks passed'
+
+# A real settings change should normally replace only the affected instance.
+dns_unchanged_digest=''
+result=0
+committed_dhcp_fingerprint() { if [ -f "$work/race" ]; then echo changed; else echo C; fi; }
+for reload_behavior in replace unchanged fail; do
+    : > "$work/restarts"
+    activate
+    [ -s "$DNS_RESTART_STATE" ]
+    case "$reload_behavior" in
+        replace) [ "$(cat "$work/restarts")" = reload ] ;;
+        *) [ "$(cat "$work/restarts")" = "$(printf 'reload\nrestart')" ] ;;
+    esac
+done
+reload_behavior=replace
+for result in 2 3; do
+    : > "$work/restarts"
+    rc=0
+    activate || rc=$?
+    [ "$rc" = "$result" ] && [ ! -e "$DNS_RESTART_STATE" ] || exit 1
+    [ "$(cat "$work/restarts")" = reload ]
+done
+result=0
+reload_behavior=partial
+: > "$work/restarts"
+if activate; then exit 1; fi
+[ ! -e "$DNS_RESTART_STATE" ]
+[ "$(cat "$work/restarts")" = "$(printf 'reload\nrestart')" ]
+reload_behavior=replace
+: > "$work/restarts"
+pending=yes
+if activate; then exit 1; fi
+[ ! -s "$work/restarts" ]
+pending=no
+reload_behavior=race
+if activate; then exit 1; fi
+[ ! -e "$DNS_RESTART_STATE" ]
+echo 'dnsmasq reload and fallback checks passed'

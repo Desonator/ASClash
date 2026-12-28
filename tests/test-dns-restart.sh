@@ -496,6 +496,7 @@ iifname \"wan\" meta nfproto ipv4 tcp dport 53 counter accept comment \"asclash-
     DNS_BACKUP_FILE="$work/dns-ready-backup"
     DNS_RESTART_STATE="$work/confirmed"
     committed_dhcp_fingerprint() { echo original; }
+    dns_uci_clean() { return 0; }
     : > "$DNS_BACKUP_FILE"
     uci() {
         case "$2" in
